@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { defineConfig } from 'vitest/config';
+import { jsdomExecArgv } from './vitest-jsdom';
 
 export default defineConfig({
   test: {
+    execArgv: jsdomExecArgv,
     projects: [
       'packages/*/vite{,st}.config.{ts,mts}',
       // app keeps dev (vite.config.ts) and test (vitest.config.ts) configs separate

@@ -349,5 +349,19 @@ export const medplumEslintConfig = [
   {
     files: ['**/vite.config.{ts,mts}', '**/vite.*.config.ts', '**/vitest.config.{ts,mts}'],
     extends: [tseslint.configs.disableTypeChecked],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: String.raw`vitest\.config(\.mts)?$`,
+              message:
+                'Import jsdomExecArgv from vitest-jsdom instead; the root vitest config is vitest.config.mts and is not resolvable as vitest.config when Vite bundles config files.',
+            },
+          ],
+        },
+      ],
+    },
   },
 ];
