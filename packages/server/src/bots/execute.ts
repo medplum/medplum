@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { runInLambda } from '../cloud/aws/execute';
 import { runInLambdaStreaming } from '../cloud/aws/executestreaming';
-import { executeMicrovmBot, getMicrovmAccessTokenLifetime } from '../cloud/aws/microvm';
+import { executeMicrovmBot, getMicrovmAccessTokenLifetime, isMicrovmEnabledForProject } from '../cloud/aws/microvm';
 import { executeFissionBot } from '../cloud/fission/execute';
 import { getConfig } from '../config/loader';
 import { recordHistogramValue } from '../otel/otel';
@@ -36,7 +36,9 @@ export async function executeBot(request: BotExecutionRequest): Promise<BotExecu
   // The bot runs with runAs's identity in runAs's project, so that is the project entitled to
   // run bots -- not the one that happens to own the bot.
   const project = await getRunAsProject(runAs, request.runAsProject);
-  if (isBotEnabledForProject(project)) {
+  if (bot.runtimeVersion === 'awslambdamicrovm' && !(await isMicrovmEnabledForProject(project.id))) {
+    result = { success: false, logResult: 'AWS Lambda MicroVM bots not enabled' };
+  } else if (isBotEnabledForProject(project)) {
     if (getConfig().storeBotInput) {
       await writeBotInputToStorage(request);
     }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { AccessPolicyInteraction, allOk, assert, badRequest, forbidden } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
-import { MICROVM_ASYNC_JOB_TYPE, terminateMicrovm } from '../../cloud/aws/microvm';
+import { isMicrovmJob, terminateMicrovm } from '../../cloud/aws/microvm';
 import { getAuthenticatedContext } from '../../context';
 import { getLogger } from '../../logger';
 import { makeOperationDefinition } from './definitions';
@@ -37,7 +37,7 @@ export async function asyncJobCancelHandler(req: FhirRequest): Promise<FhirRespo
   switch (job.status) {
     case 'accepted':
     case 'active':
-      if (job.type === MICROVM_ASYNC_JOB_TYPE) {
+      if (await isMicrovmJob(job)) {
         // Cancelling a MicroVM job has to actually stop the MicroVM; nothing else will
         await terminateMicrovm(job);
       }
