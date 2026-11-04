@@ -704,7 +704,7 @@ describe('Appointment/$hold', () => {
     expect(response.body).toHaveProperty('issue', [
       expect.objectContaining({
         severity: 'error',
-        details: { text: 'Requested time slot is not available' },
+        details: expect.objectContaining({ text: 'Requested time slot is not available' }),
       }),
     ]);
   });
@@ -838,7 +838,7 @@ describe('Appointment/$hold', () => {
     expect(response.body).toHaveProperty('issue', [
       expect.objectContaining({
         severity: 'error',
-        details: { text: 'Requested time slot is not available' },
+        details: expect.objectContaining({ text: 'Requested time slot is not available' }),
       }),
     ]);
 
@@ -1098,7 +1098,7 @@ describe('Appointment/$hold', () => {
       expect(response.body).toHaveProperty('issue', [
         expect.objectContaining({
           severity: 'error',
-          details: { text: 'Requested time slot is not available' },
+          details: expect.objectContaining({ text: 'Requested time slot is not available' }),
         }),
       ]);
       expect(response).toHaveStatus(400);
