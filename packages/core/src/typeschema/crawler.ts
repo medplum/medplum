@@ -7,6 +7,7 @@ import { isResource } from '../types';
 import type { InternalSchemaElement, InternalTypeSchema } from './types';
 import { getDataType, tryGetDataType } from './types';
 import { isPrimitiveType } from './validation';
+import { getXmlLogicalName } from './xml';
 
 export interface CrawlerVisitor {
   onEnterObject?: (path: string, value: TypedValueWithPath, schema: InternalTypeSchema) => void;
@@ -155,6 +156,30 @@ function getPropertyUnlessAbsentOptional(
 }
 
 /**
+ * Returns the values of a property of an XML logical model. Paths use the property's logical name
+ * (e.g. "use" for `@_use`), so that they are valid FHIRPath on the model.
+ * @param parent - The parsed XML element.
+ * @param key - The property name in parsed XML.
+ * @param element - The element definition.
+ * @param name - The logical name of the property.
+ * @param skipAbsentOptional - Return undefined for absent optional properties.
+ * @returns The property values, or undefined if skipped.
+ */
+function getXmlProperty(
+  parent: TypedValueWithPath,
+  key: string,
+  element: InternalSchemaElement,
+  name: string,
+  skipAbsentOptional: boolean | undefined
+): PropertyValues | undefined {
+  const value = parent.value ? getTypedPropertyValueWithSchema(parent, key, element) : undefined;
+  if (value === undefined && element.min === 0 && skipAbsentOptional) {
+    return undefined;
+  }
+  return [withPath(value, parent.path, name)];
+}
+
+/**
  * Returns whether the schema is the one `getTypedPropertyValue` uses for the object, so that its elements can be
  * passed straight to `getTypedPropertyValueWithSchema`. Profile schemas are not.
  * @param obj - The object being crawled.
@@ -198,7 +223,16 @@ class Crawler {
       this.visitor.onEnterObject(path, obj, schema);
     }
 
-    if (this.excludeMissingProperties) {
+    if (schema.xmlPropertyNames) {
+      for (const key of Object.keys(schema.elements)) {
+        const element = schema.elements[key];
+        const name = getXmlLogicalName(element);
+        const propertyValues = getXmlProperty(obj, key, element, name, this.skipAbsentOptionalProperties);
+        if (propertyValues) {
+          this.crawlPropertyValues(obj, key, schema, `${path}.${name}`, propertyValues);
+        }
+      }
+    } else if (this.excludeMissingProperties) {
       for (const key of Object.keys(obj.value)) {
         this.crawlPropertyValues(obj, key, schema, `${path}.${key}`, getNestedProperty(obj, key, WITH_PATH));
       }
@@ -289,7 +323,16 @@ class AsyncCrawler {
       await this.visitor.onEnterObject(path, obj, schema);
     }
 
-    if (this.excludeMissingProperties && obj.value) {
+    if (schema.xmlPropertyNames) {
+      for (const key of Object.keys(schema.elements)) {
+        const element = schema.elements[key];
+        const name = getXmlLogicalName(element);
+        const propertyValues = getXmlProperty(obj, key, element, name, this.skipAbsentOptionalProperties);
+        if (propertyValues) {
+          await this.crawlPropertyValues(obj, key, schema, `${path}.${name}`, propertyValues);
+        }
+      }
+    } else if (this.excludeMissingProperties && obj.value) {
       for (const key of Object.keys(obj.value)) {
         await this.crawlPropertyValues(obj, key, schema, `${path}.${key}`, getNestedProperty(obj, key, WITH_PATH));
       }
