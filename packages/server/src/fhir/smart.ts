@@ -349,7 +349,7 @@ function narrowEntry(
  * @param entry - The AccessPolicy resource entry.
  * @returns The entry's filters, or undefined if the entry cannot be safely narrowed.
  */
-function getEntryParams(entry: AccessPolicyResource): URLSearchParams | undefined {
+export function getEntryParams(entry: AccessPolicyResource): URLSearchParams | undefined {
   if (entry.criteria && !entry.criteria.startsWith(entry.resourceType + '?')) {
     // Rejected by the repository; must not be repaired into usable criteria
     return undefined;

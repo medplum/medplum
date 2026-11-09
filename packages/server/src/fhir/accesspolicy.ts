@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ProfileResource, WithId } from '@medplum/core';
 import {
+  AccessPolicyInteraction,
   badRequest,
   createReference,
   EMPTY,
   getReferenceString,
+  isDefined,
   isNotFound,
   isResource,
   isString,
@@ -32,7 +34,7 @@ import { membershipProfileTypes, readMembershipReference } from './projectmember
 import type { SystemRepository } from './repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from './repo';
 import { PLACEHOLDER_SHARD_ID } from './sharding';
-import { applySmartScopes, parseSmartScopes } from './smart';
+import { applySmartScopes, getEntryParams, parseSmartScopes } from './smart';
 
 export type PopulatedAccessPolicy = AccessPolicy & { resource: AccessPolicyResource[] };
 
@@ -335,8 +337,72 @@ function ownProjectWriteConstraint(membership: ProjectMembership): Expression {
 }
 
 /**
+ * Returns the interactions a rule grants.
+ * @param rule - The access policy rule.
+ * @returns `interaction` if set; otherwise the read interactions for `readonly` rules, or all interactions.
+ */
+function effectiveInteractions(rule: AccessPolicyResource): AccessPolicyInteraction[] {
+  return rule.interaction ?? (rule.readonly ? readInteractions : allInteractions);
+}
+
+/**
+ * Returns a rule that only allows what both the system grant and the explicit rule allow.
+ * @param systemRule - The server's project admin grant for the resource type.
+ * @param explicit - An explicit rule for the same resource type from the admin's access policy.
+ * @returns The intersected rule, or undefined if the explicit rule grants nothing usable.
+ */
+function intersectAdminRule(
+  systemRule: AccessPolicyResource,
+  explicit: AccessPolicyResource
+): AccessPolicyResource | undefined {
+  // System rules have no compartment and only criteria prefixed with their own type
+  const systemParams = getEntryParams(systemRule) as URLSearchParams;
+  const explicitParams = getEntryParams(explicit);
+  if (!explicitParams) {
+    getLogger().warn('Invalid project admin access policy criteria', {
+      resourceType: explicit.resourceType,
+      criteria: explicit.criteria,
+    });
+    return undefined;
+  }
+
+  const explicitInteractions = effectiveInteractions(explicit);
+  const interaction = effectiveInteractions(systemRule).filter((i) => explicitInteractions.includes(i));
+  if (interaction.length === 0) {
+    return undefined;
+  }
+
+  // Never copy compartment: the repository ignores criteria on entries with a compartment
+  const result: AccessPolicyResource = { resourceType: systemRule.resourceType, interaction };
+  for (const [key, value] of explicitParams) {
+    systemParams.append(key, value);
+  }
+  if (systemParams.size > 0) {
+    result.criteria = `${systemRule.resourceType}?${systemParams.toString()}`;
+  }
+
+  const readonlyFields = [...new Set([...(systemRule.readonlyFields ?? []), ...(explicit.readonlyFields ?? [])])];
+  if (readonlyFields.length > 0) {
+    result.readonlyFields = readonlyFields;
+  }
+  const hiddenFields = [...new Set([...(systemRule.hiddenFields ?? []), ...(explicit.hiddenFields ?? [])])];
+  if (hiddenFields.length > 0) {
+    result.hiddenFields = hiddenFields;
+  }
+  const writeConstraint = [...(systemRule.writeConstraint ?? []), ...(explicit.writeConstraint ?? [])];
+  if (writeConstraint.length > 0) {
+    result.writeConstraint = writeConstraint;
+  }
+  return result;
+}
+
+const allInteractions = Object.values(AccessPolicyInteraction);
+
+/**
  * Updates the access policy to include project admin rules.
  * This includes ensuring no admin rights for non-admins and restricted access for admins.
+ * For admins, explicit rules for project admin resource types narrow the admin grant: a resource must satisfy both
+ * the server's grant and the explicit rule. `'*'` rules never cover project admin resource types.
  * @param project - The project.
  * @param membership - The active project membership.
  * @param accessPolicy - The existing access policy.
@@ -355,11 +421,13 @@ function applyProjectAdminAccessPolicy(
     }
   } else if (membership.admin) {
     // If the user is a project admin,
-    // then grant limited access to the project admin resource types
+    // then grant limited access to the project admin resource types,
+    // narrowed by any explicit rules for those types in the admin's access policy
+    const explicitAdminRules = accessPolicy.resource.filter((r) => projectAdminResourceTypes.includes(r.resourceType));
     accessPolicy.resource = accessPolicy.resource?.filter((r) => !projectAdminResourceTypes.includes(r.resourceType));
 
     // Project admins can edit their own project
-    accessPolicy.resource.push(
+    const systemRules: AccessPolicyResource[] = [
       {
         resourceType: 'AccessPolicy',
         criteria: `AccessPolicy?_project=${resolveId(membership.project)}`,
@@ -411,8 +479,17 @@ function applyProjectAdminAccessPolicy(
       {
         resourceType: 'PackageInstallation',
         readonly: true,
+      },
+    ];
+    for (const systemRule of systemRules) {
+      // Each explicit rule for the type narrows the system grant; with none, the system grant applies unchanged
+      const explicitRules = explicitAdminRules.filter((r) => r.resourceType === systemRule.resourceType);
+      if (explicitRules.length === 0) {
+        accessPolicy.resource.push(systemRule);
+      } else {
+        accessPolicy.resource.push(...explicitRules.map((r) => intersectAdminRule(systemRule, r)).filter(isDefined));
       }
-    );
+    }
   } else {
     // Preserve policy reads, including wildcard grants, but never grant non-admins policy writes.
     const policyReadRules = accessPolicy.resource

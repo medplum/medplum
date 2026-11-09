@@ -2362,6 +2362,115 @@ describe('AccessPolicy', () => {
       await expect(repo.createResource({ resourceType: 'Project', name: 'Test Project' })).rejects.toThrow('Forbidden');
     }));
 
+  test('Project admin access to admin types is narrowed by explicit rules', () =>
+    withTestContext(async () => {
+      const { project, login, membership, accessPolicy } = await createTestProject({
+        withAccessToken: true,
+        withClient: true,
+        membership: { admin: true },
+        accessPolicy: {
+          resource: [
+            {
+              resourceType: 'ProjectMembership',
+              criteria: 'ProjectMembership?profile-type=Practitioner&admin=false',
+              readonlyFields: ['admin', 'accessPolicy', 'access'],
+            },
+            { resourceType: 'AccessPolicy', readonly: true },
+            { resourceType: 'User', readonly: true },
+          ],
+        },
+      });
+      const repo = await getRepoForLogin({ login, project, membership, userConfig: {} as UserConfiguration });
+
+      const pract = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: { reference: 'User/' + randomUUID() },
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        admin: false,
+      });
+      const practAdmin = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: { reference: 'User/' + randomUUID() },
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        admin: true,
+      });
+      await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: { reference: 'User/' + randomUUID() },
+        profile: { reference: 'Patient/' + randomUUID() },
+      });
+      const user = await systemRepo.createResource<User>({
+        resourceType: 'User',
+        meta: { project: project.id },
+        project: createReference(project),
+        firstName: 'Test',
+        lastName: 'User',
+        email: randomUUID() + '@example.com',
+      });
+
+      // Only non-admin Practitioner memberships are visible
+      const memberships = await repo.searchResources<ProjectMembership>({ resourceType: 'ProjectMembership' });
+      expect(memberships.map((m) => m.id)).toContainExactly([pract.id]);
+      await expect(repo.readResource('ProjectMembership', practAdmin.id)).rejects.toThrow();
+
+      // Allowed updates succeed; admin=false survives the readonly field restore
+      const updated = await repo.updateResource<ProjectMembership>({ ...pract, externalId: randomUUID() });
+      expect(updated.meta?.versionId).not.toStrictEqual(pract.meta?.versionId);
+
+      // Readonly field change is a no-op
+      const promoted = await repo.updateResource<ProjectMembership>({ ...updated, admin: true });
+      expect(promoted.admin).toBeFalsy();
+
+      // Cannot move a membership outside the allowed set
+      await expect(
+        repo.updateResource<ProjectMembership>({ ...updated, profile: { reference: 'Patient/' + randomUUID() } })
+      ).rejects.toThrow('Forbidden');
+      await expect(
+        repo.createResource<ProjectMembership>({
+          resourceType: 'ProjectMembership',
+          project: createReference(project),
+          user: { reference: 'User/' + randomUUID() },
+          profile: { reference: 'Patient/' + randomUUID() },
+        })
+      ).rejects.toThrow('Forbidden');
+      await expect(repo.deleteResource('ProjectMembership', practAdmin.id)).rejects.toThrow();
+
+      // Read-only AccessPolicy: the admin cannot widen their own policy
+      const policy = await repo.readResource<AccessPolicy>('AccessPolicy', accessPolicy.id);
+      await expect(repo.updateResource<AccessPolicy>({ ...policy, resource: [{ resourceType: '*' }] })).rejects.toThrow(
+        'Forbidden'
+      );
+
+      // Read-only User: interactions are intersected
+      const readUser = await repo.readResource<User>('User', user.id);
+      await expect(repo.updateResource<User>({ ...readUser, firstName: 'Changed' })).rejects.toThrow('Forbidden');
+    }));
+
+  test('Project admin explicit rules with compartment or unusable entries', () =>
+    withTestContext(async () => {
+      const { project, login, membership } = await createTestProject({
+        withAccessToken: true,
+        withClient: true,
+        membership: { admin: true },
+        accessPolicy: {
+          resource: [
+            { resourceType: 'ProjectMembership', compartment: { reference: 'Patient/' + randomUUID() } },
+            { resourceType: 'User', compartment: { display: 'No reference' } },
+          ],
+        },
+      });
+      const repo = await getRepoForLogin({ login, project, membership, userConfig: {} as UserConfiguration });
+
+      // Compartment becomes a filter combined with the system rule
+      await expect(repo.searchResources({ resourceType: 'ProjectMembership' })).resolves.toStrictEqual([]);
+
+      // Unusable rule grants nothing
+      await expect(repo.searchResources({ resourceType: 'User' })).rejects.toThrow('Forbidden');
+    }));
+
   test.each([true, false])('Cron is admin-only (admin=%s)', (admin) =>
     withTestContext(async () => {
       const { project, login, membership } = await createTestProject({

@@ -26,6 +26,33 @@ Project Admins have the following privileges:
 
 If you want to limit these privileges, you can apply Access Policies to your Admin users. See the [Access Policies docs](/docs/access/access-policies) for more details.
 
+Wildcard (`'*'`) entries never cover the admin resource types (`AccessPolicy`, `Cron`, `Package`, `PackageRelease`, `PackageInstallation`, `Project`, `ProjectMembership`, `User`, and `UserSecurityRequest`). Entries in an admin's access policy that name one of these types explicitly **narrow** the admin grant: a resource must satisfy both the admin grant (for example, belonging to the admin's own project) and the entry's `criteria`, `interaction`, `readonly`, `readonlyFields`, `hiddenFields`, and `writeConstraint`. Admin types with no explicit entry keep the full admin grant. Explicit entries from any of the membership's access policies apply.
+
+For example, this policy limits an admin to managing non-admin Practitioner memberships, without being able to grant admin rights or change their access policies, and makes `AccessPolicy` read-only so the admin cannot widen their own policy:
+
+```json
+{
+  "resourceType": "AccessPolicy",
+  "name": "Limited Admin",
+  "resource": [
+    { "resourceType": "*" },
+    {
+      "resourceType": "ProjectMembership",
+      "criteria": "ProjectMembership?profile-type=Practitioner&admin=false",
+      "readonlyFields": ["admin", "accessPolicy", "access"]
+    },
+    { "resourceType": "AccessPolicy", "readonly": true }
+  ]
+}
+```
+
+An entry whose `compartment` has no single literal `reference` (such as `Patient/123`) grants nothing for that type.
+
+**Known limitation:** some admin endpoints check only the `admin` flag and write with system privileges, so explicit entries do not restrict them:
+
+- Not restricted at all: [inviting users](/docs/app/invite), `POST /admin/projects/setpassword`, `User/$update-email`, [on-behalf-of](/docs/auth/on-behalf-of) requests, and creating Bots and ClientApplications.
+- Restricted only for reading the target: removing a member with a project-scoped User, `members/:id/mfa/reset`, `members/:id/resetpassword`, and `User/$rescope`. The target must be readable under the narrowed grant, but read access is enough to perform these actions.
+
 :::
 
 ## Super Admin
