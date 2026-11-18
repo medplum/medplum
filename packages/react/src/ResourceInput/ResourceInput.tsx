@@ -10,10 +10,7 @@ export interface ResourceInputProps<T extends Resource = Resource> {
   readonly resourceType: T['resourceType'];
   readonly name: string;
   readonly defaultValue?: T | Reference<T>;
-  /**
-   * The selected value, as a resource or a reference to resolve. Passing this (`null` for none) makes
-   * the input controlled; see `AsyncAutocompleteProps.value`.
-   */
+  /** A resource or a reference to resolve. Passing this (`null` for none) makes the input controlled. */
   readonly value?: T | Reference<T> | null;
   readonly searchCriteria?: Record<string, string>;
   /** The search parameter, with any modifier, that the typed text is sent as (e.g. `name:contains`). Defaults to one chosen by resource type. */
