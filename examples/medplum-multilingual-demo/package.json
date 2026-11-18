@@ -24,7 +24,7 @@
     "@medplum/fhirtypes": "5.2.18",
     "@medplum/react": "5.2.18",
     "@tabler/icons-react": "3.53.0",
-    "@types/node": "22.20.7",
+    "@types/node": "24.19.2",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
@@ -38,6 +38,6 @@
   },
   "packageManager": "npm@11.21.3",
   "engines": {
-    "node": "^22.18.0 || >=24.2.0"
+    "node": ">=24.2.0"
   }
 }
