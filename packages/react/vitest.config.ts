@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
-import { defineConfig } from 'vitest/config';
+import { coverageConfigDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
   plugins: [
@@ -49,6 +49,13 @@ export default defineConfig({
        * requiring manual vi.advanceTimersByTime in every test.
        */
       shouldAdvanceTime: true,
+    },
+    coverage: {
+      // Coverage omits files outside this package root unless allowExternal is set.
+      // These tests load @medplum/react-hooks through the package alias, and v5 stopped
+      // counting that sibling source. Keep react-hooks and drop every other sibling package.
+      allowExternal: true,
+      exclude: [...coverageConfigDefaults.exclude, '../!(react-hooks)/**'],
     },
   },
 });

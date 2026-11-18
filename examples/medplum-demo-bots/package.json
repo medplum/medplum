@@ -29,8 +29,8 @@
     "@medplum/fhirtypes": "5.2.19",
     "@medplum/mock": "5.2.19",
     "@types/node": "22.20.7",
-    "@vitest/coverage-v8": "4.1.12",
-    "@vitest/ui": "4.1.12",
+    "@vitest/coverage-v8": "5.1.1",
+    "@vitest/ui": "5.1.1",
     "esbuild": "0.28.2",
     "fast-glob": "3.3.3",
     "fast-xml-parser": "5.12.1",
@@ -41,7 +41,7 @@
     "stripe": "23.2.0",
     "twilio": "^6.3.1",
     "typescript": "6.0.3",
-    "vitest": "4.1.12"
+    "vitest": "5.1.1"
   },
   "packageManager": "npm@11.21.3",
   "engines": {

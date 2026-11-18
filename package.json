@@ -45,7 +45,7 @@
     "@types/jsdom": "30.0.0",
     "@types/node": "22.20.7",
     "@vitejs/plugin-react": "6.3.1",
-    "@vitest/coverage-v8": "4.1.12",
+    "@vitest/coverage-v8": "5.1.1",
     "esbuild": "0.28.2",
     "jsdom": "29.1.1",
     "npm-check-updates": "22.2.9",
@@ -61,8 +61,8 @@
     "turbo": "2.11.13",
     "typescript": "6.0.3",
     "vite": "8.4.1",
-    "vitest": "4.1.12",
-    "vitest-websocket-mock": "0.5.0"
+    "vitest": "5.1.1",
+    "vitest-websocket-mock": "0.8.0"
   },
   "packageManager": "npm@11.21.3+sha512.e427fe8c4f9772d6e11ffce338ea970be8adcbb79e73f4e4938425dfcb5feb0fb586da76c183c7984e1cd51d44b370d8db6ec0735e3e48bae5609c2406271b4e",
   "engines": {
