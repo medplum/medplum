@@ -12,11 +12,13 @@ export NODE_OPTIONS='--max-old-space-size=8192'
 # Set coverage flags unless NO_COVERAGE is set
 if [ -z "$NO_COVERAGE" ]; then
   # The blob reporter records each package's results and coverage for the merge step below.
-  COVERAGE_FLAGS="--coverage --reporter=default --reporter=blob"
+  # Blob paths are explicit because Vitest 5 moved the default to .vitest/blob/.
+  BASE_COVERAGE_FLAGS="--coverage --reporter=default --reporter=blob"
+  COVERAGE_FLAGS="$BASE_COVERAGE_FLAGS --outputFile.blob=.vitest-reports/blob.json"
 
   # The seed run shares a package with the main server run, so it writes to its own blob
-  # file. Sharing the default path lets a leftover seed blob stand in for the server blob.
-  SEED_COVERAGE_FLAGS="$COVERAGE_FLAGS --outputFile.blob=.vitest-reports/blob-seed.json"
+  # file. Sharing a path lets a leftover seed blob stand in for the server blob.
+  SEED_COVERAGE_FLAGS="$BASE_COVERAGE_FLAGS --outputFile.blob=.vitest-reports/blob-seed.json"
 
   # Clear old code coverage data
   rm -rf coverage .vitest-reports packages/*/.vitest-reports
