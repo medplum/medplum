@@ -87,6 +87,7 @@ describe('buildRangeColumns', () => {
     expect(columns.__valueDateSort).toStrictEqual('2026-04-01T12:34:56.000Z');
   });
 
+  // stubEnv('TZ') only takes effect in a forked process, which is why this file is *.int.test.ts
   test.each([
     ['2025-11-02T09:11:52Z', '2025-11-02T09:11:53.000Z'],
     ['2025-11-02T09:11:52.039Z', '2025-11-02T09:11:52.040Z'],
