@@ -30,6 +30,15 @@ import {
   sendMfaEmailCode,
 } from './utils';
 
+const { mockCreateTransport } = vi.hoisted(() => ({
+  mockCreateTransport: vi.fn(() => ({ sendMail: vi.fn().mockResolvedValue({ messageId: '123' }) })),
+}));
+
+vi.mock('nodemailer', () => ({
+  createTransport: mockCreateTransport,
+  default: { createTransport: mockCreateTransport },
+}));
+
 const app = express();
 
 let mockSESv2Client: AwsClientStub<SESv2Client>;
@@ -59,6 +68,27 @@ async function setProjectSetting(project: WithId<Project>, name: string, valueSt
  */
 async function setAllowedMfaMethods(project: WithId<Project>, value: string): Promise<void> {
   await setProjectSetting(project, 'allowedMfaMethods', value);
+}
+
+/**
+ * Configures the project to send its email through its own SMTP relay.
+ * @param project - The project to update.
+ */
+async function setProjectSmtp(project: WithId<Project>): Promise<void> {
+  await withTestContext(async () => {
+    const systemRepo = getGlobalSystemRepo();
+    const current = await systemRepo.readResource<Project>('Project', project.id);
+    await systemRepo.updateResource<Project>({
+      ...current,
+      secret: [
+        { name: 'smtpHost', valueString: 'smtp.project.example.com' },
+        { name: 'smtpPort', valueInteger: 587 },
+        { name: 'smtpUsername', valueString: 'projectuser' },
+        { name: 'smtpPassword', valueString: 'projectpass' },
+        { name: 'smtpFromAddress', valueString: 'support@project.example.com' },
+      ],
+    });
+  });
 }
 
 /**
@@ -1422,6 +1452,108 @@ describe('MFA', () => {
       .send({});
     expect(res).toHaveStatus(400);
     expect(res.body).toMatchObject(badRequest('Email MFA not available'));
+  });
+
+  test('send-email-challenge uses the server relay for a server-scoped user', async () => {
+    const email = `email-mfa${randomUUID()}@example.com`;
+    const { accessToken, project } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Email',
+        lastName: 'Relay',
+        projectName: `Project SMTP ${randomUUID()}`,
+        email,
+        password: 'password!@#',
+      })
+    );
+    await setAllowedMfaMethods(project, 'totp,email');
+    await setProjectSmtp(project);
+    mockCreateTransport.mockClear();
+    mockSESv2Client.resetHistory();
+
+    const res = await request(app)
+      .post('/auth/mfa/send-email-challenge')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .type('json')
+      .send({});
+    expect(res).toHaveStatus(200);
+
+    expect(mockCreateTransport).not.toHaveBeenCalled();
+    expect(mockSESv2Client.commandCalls(SendEmailCommand)).toHaveLength(1);
+    const parsed = await getLastEmail();
+    expect(parsed.to).toMatchObject({ text: email });
+    expect(parsed.from?.text).not.toContain('support@project.example.com');
+  });
+
+  test('Sign-in codes for a server-scoped user use the server relay, not the project SMTP relay', async () => {
+    const email = `email-mfa${randomUUID()}@example.com`;
+    const password = 'password!@#';
+    const { accessToken, project: homeProject } = await withTestContext(() =>
+      registerNew({ firstName: 'Email', lastName: 'Home', projectName: `Home ${randomUUID()}`, email, password })
+    );
+    await setAllowedMfaMethods(homeProject, 'totp,email');
+    await enrollEmailMfa(accessToken);
+
+    // The same server-scoped user also belongs to a project that sends through its own SMTP relay
+    const { project: smtpProject } = await withTestContext(() =>
+      registerNew({ firstName: 'Email', lastName: 'Other', projectName: `Other ${randomUUID()}`, email, password })
+    );
+    await setProjectSmtp(smtpProject);
+    mockCreateTransport.mockClear();
+    mockSESv2Client.resetHistory();
+
+    // Email is the only factor, so signing in to that project sends a code right away
+    const loginRes = await request(app)
+      .post('/auth/login')
+      .type('json')
+      .send({ email, password, scope: 'openid', projectId: smtpProject.id });
+    expect(loginRes).toHaveStatus(200);
+    expect(loginRes.body.mfaRequired).toBe(true);
+
+    // Resending goes the same way
+    const resendRes = await request(app).post('/auth/mfa/send-email').type('json').send({ login: loginRes.body.login });
+    expect(resendRes).toHaveStatus(200);
+
+    expect(mockCreateTransport).not.toHaveBeenCalled();
+    expect(mockSESv2Client.commandCalls(SendEmailCommand)).toHaveLength(2);
+    const parsed = await getLastEmail();
+    expect(parsed.to).toMatchObject({ text: email });
+    expect(parsed.from?.text).not.toContain('support@project.example.com');
+  });
+
+  test('MFA codes use the project SMTP relay only for users of that project', async () => {
+    const { project: created } = await createTestProject();
+    await setProjectSmtp(created);
+    const systemRepo = getGlobalSystemRepo();
+    const project = await systemRepo.readResource<Project>('Project', created.id);
+
+    for (const [userProject, expectProjectSmtp] of [
+      [createReference(project), true],
+      [undefined, false],
+    ] as const) {
+      const user = await withTestContext(() =>
+        systemRepo.createResource<User>({
+          resourceType: 'User',
+          firstName: 'Email',
+          lastName: 'Scope',
+          email: `email-scope${randomUUID()}@example.com`,
+          project: userProject,
+        })
+      );
+      const login = await withTestContext(() =>
+        systemRepo.createResource<Login>({
+          resourceType: 'Login',
+          user: createReference(user),
+          project: createReference(project),
+          authMethod: 'password',
+          authTime: new Date().toISOString(),
+        })
+      );
+      mockCreateTransport.mockClear();
+      mockSESv2Client.resetHistory();
+      await withTestContext(() => sendMfaEmailCode(login, user, project));
+      expect(mockCreateTransport).toHaveBeenCalledTimes(expectProjectSmtp ? 1 : 0);
+      expect(mockSESv2Client.commandCalls(SendEmailCommand)).toHaveLength(expectProjectSmtp ? 0 : 1);
+    }
   });
 
   /**
