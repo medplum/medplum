@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+// Imported, not global: the vmcontext Bot runtime (the default on a self-hosted server) has no Buffer global
+import { Buffer } from 'buffer';
 
 /*
  * A minimal client for Sandata's alternate EVV REST API.
