@@ -493,7 +493,7 @@ export async function getMembershipsForLogin(login: Login): Promise<WithId<Proje
  * Returns the project membership for the client application.
  * @param systemRepo - The system repository.
  * @param client - The client application.
- * @param projectId - Optional project ID (e.g. from a project-scoped URL) to restrict the search to.
+ * @param projectId - Optional project ID (e.g. from a project-scoped URL); defaults to the client's own project.
  * @returns The project membership for the client application if found; otherwise undefined.
  */
 export function getClientApplicationMembership(
@@ -508,8 +508,10 @@ export function getClientApplicationMembership(
       value: getReferenceString(client),
     },
   ];
-  if (projectId) {
-    filters.push({ code: 'project', operator: Operator.EQUALS, value: 'Project/' + projectId });
+  // Without a project-scoped URL, only the client's own Project can sign it in
+  const membershipProjectId = projectId ?? client.meta?.project;
+  if (membershipProjectId) {
+    filters.push({ code: 'project', operator: Operator.EQUALS, value: 'Project/' + membershipProjectId });
   }
   return systemRepo.searchOne<ProjectMembership>({ resourceType: 'ProjectMembership', filters });
 }
