@@ -57,6 +57,7 @@ describe('GeoIP', () => {
   afterEach(async () => {
     rmSync(dir, { recursive: true, force: true });
     await initGeoIp(dir); // Reset readers
+    vi.restoreAllMocks();
   });
 
   test('Resolves IPv4, IPv6, and IPv4-mapped IPv6', async () => {
@@ -117,5 +118,13 @@ describe('GeoIP', () => {
       'GeoIP database unavailable',
       expect.objectContaining({ error: expect.stringContaining('Unexpected database type') })
     );
+  });
+
+  test('Missing directory logs info, not a warning', async () => {
+    const warnSpy = vi.spyOn(globalLogger, 'warn');
+    const infoSpy = vi.spyOn(globalLogger, 'info');
+    await initGeoIp(join(dir, 'does-not-exist'));
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(infoSpy).toHaveBeenCalledWith('GeoIP databases not found; IP lookups disabled', expect.anything());
   });
 });
