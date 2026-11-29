@@ -1,0 +1,13 @@
+IP geolocation and ASN data provided by DB-IP (https://db-ip.com), licensed under
+Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/).
+
+Files:
+  asn.mmdb      DB-IP IP to ASN Lite (https://db-ip.com/db/download/ip-to-asn-lite)
+  country.mmdb  DB-IP IP to Country Lite (https://db-ip.com/db/download/ip-to-country-lite)
+
+Modifications: the databases are decompressed from the gzip files published by DB-IP
+and renamed. Their contents are otherwise unmodified. The release month and SHA-256
+digest of each file are recorded in metadata.json.
+
+This data is licensed separately from Medplum, which is licensed under the Apache License 2.0.
+The full text of the CC BY 4.0 license is in LICENSE-CC-BY-4.0.txt.
