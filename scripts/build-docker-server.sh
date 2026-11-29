@@ -47,6 +47,9 @@ tar \
   packages/fhir-router/dist \
   packages/server/dist
 
+# Download and validate GeoIP databases into build-assets/geoip
+./scripts/download-geoip.sh
+
 # Supply chain attestations
 # See: https://docs.docker.com/scout/policy/#supply-chain-attestations
 ATTESTATIONS="--provenance=true --sbom=true"

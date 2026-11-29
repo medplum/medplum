@@ -40,6 +40,7 @@ import { sendOutcome } from './fhir/outcomes';
 import { fhirRouter } from './fhir/routes';
 import { loadStructureDefinitions } from './fhir/structure';
 import { fhircastSTU2Router, fhircastSTU3Router } from './fhircast/routes';
+import { initGeoIp } from './geoip';
 import { cleanupReservedDatabaseConnections, healthcheckHandler } from './healthcheck';
 import { cleanupHeartbeat, initHeartbeat } from './heartbeat';
 import { hl7BodyParser } from './hl7/parser';
@@ -310,6 +311,7 @@ export async function initAppServices(config: ServerConfig): Promise<void> {
   await seedDatabase(config);
   await initKeys(config);
   initBinaryStorage(config.binaryStorage);
+  await initGeoIp();
   runWorkers();
   initHeartbeat(config);
   initOtelHeartbeat();
