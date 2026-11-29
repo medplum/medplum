@@ -105,9 +105,22 @@ jq -n \
     }
   }' > "$TMP_DIR/metadata.json"
 
+cat > "$TMP_DIR/ATTRIBUTION.txt" <<EOF
+IP geolocation and ASN data provided by DB-IP (https://db-ip.com), licensed under
+Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/).
+
+Files:
+  asn.mmdb      DB-IP IP to ASN Lite, release $ASN_RELEASE (https://db-ip.com/db/download/ip-to-asn-lite)
+  country.mmdb  DB-IP IP to Country Lite, release $COUNTRY_RELEASE (https://db-ip.com/db/download/ip-to-country-lite)
+
+Modifications: the databases are decompressed from the gzip files published by DB-IP
+and renamed. Their contents are otherwise unmodified. SHA-256 digests are in metadata.json.
+
+This data is licensed separately from Medplum, which is licensed under the Apache License 2.0.
+EOF
+
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
-cp "$TMP_DIR/asn.mmdb" "$TMP_DIR/country.mmdb" "$TMP_DIR/metadata.json" \
-  scripts/geoip/ATTRIBUTION.txt scripts/geoip/LICENSE-CC-BY-4.0.txt "$OUT_DIR/"
+cp "$TMP_DIR/asn.mmdb" "$TMP_DIR/country.mmdb" "$TMP_DIR/metadata.json" "$TMP_DIR/ATTRIBUTION.txt" "$OUT_DIR/"
 chmod 0644 "$OUT_DIR"/*
 cat "$OUT_DIR/metadata.json"
