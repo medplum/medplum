@@ -564,6 +564,37 @@ describe('OAuth2 Token', () => {
     expect(res3.body.error_description).toBe('Invalid client');
   });
 
+  test('Client credentials without project-scoped URL uses membership in project of client', async () => {
+    const { client, project: homeProject, membership } = await createTestProject({ withClient: true });
+    const { project: otherProject } = await createTestProject();
+    const systemRepo = getGlobalSystemRepo();
+    await withTestContext(() =>
+      systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(otherProject),
+        user: createReference(client),
+        profile: createReference(client),
+      })
+    );
+    // Rewrite the home membership so the other one is stored first
+    await withTestContext(() => systemRepo.updateResource({ ...membership, userName: randomUUID() }));
+
+    const credentials = { grant_type: 'client_credentials', client_id: client.id, client_secret: client.secret };
+    const res = await request(app).post('/oauth2/token').type('form').send(credentials);
+    expect(res).toHaveStatus(200);
+    expect(res.body.project.reference).toBe(getReferenceString(homeProject));
+
+    await withTestContext(() => systemRepo.deleteResource('ProjectMembership', membership.id));
+
+    const res2 = await request(app).post('/oauth2/token').type('form').send(credentials);
+    expect(res2).toHaveStatus(400);
+    expect(res2.body.error_description).toBe('Invalid client');
+
+    const basicAuth = 'Basic ' + encodeBase64(client.id + ':' + client.secret);
+    const res3 = await request(app).get('/fhir/R4/Patient').set('Authorization', basicAuth).send();
+    expect(res3).toHaveStatus(401);
+  });
+
   test('Client credentials IP address restriction', async () => {
     const { client } = await createTestProject({
       withClient: true,
