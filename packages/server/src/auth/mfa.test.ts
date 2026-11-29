@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { SendEmailCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import type { WithId } from '@medplum/core';
-import { allOk, badRequest, getReferenceString, OAuthGrantType } from '@medplum/core';
-import type { Login, Project, Reference, User } from '@medplum/fhirtypes';
+import { allOk, badRequest, createReference, getReferenceString, OAuthGrantType } from '@medplum/core';
+import type { ClientApplication, Login, Project, ProjectMembership, Reference, User } from '@medplum/fhirtypes';
 import type { AwsClientStub } from 'aws-sdk-client-mock';
 import { mockClient } from 'aws-sdk-client-mock';
 import { randomUUID } from 'crypto';
@@ -215,6 +215,85 @@ describe('MFA', () => {
     const res4 = await send().set('Authorization', `Bearer ${res3.body.access_token}`);
     expect(res4).toHaveStatus(issuedTokenStatus);
     expect(res4.body.enrollUri).toBeUndefined();
+  });
+
+  test('Status requires a login in the project that owns the user', async () => {
+    const { project: ownerProject, client: ownerClient } = await withTestContext(() =>
+      createTestProject({ withClient: true, membership: { admin: true } })
+    );
+    const { user, membership: ownerMembership } = await withTestContext(() =>
+      inviteUser({
+        project: ownerProject,
+        resourceType: 'Patient',
+        firstName: 'Scoped',
+        lastName: 'User',
+        email: `user${randomUUID()}@example.com`,
+        sendEmail: false,
+      })
+    );
+    expect(user.project?.reference).toBe(getReferenceString(ownerProject));
+
+    const { project, client } = await withTestContext(() =>
+      createTestProject({ withClient: true, membership: { admin: true } })
+    );
+    const { profile } = await withTestContext(() => addTestUser(project));
+    const membership = await withTestContext(() =>
+      getGlobalSystemRepo().createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: createReference(user),
+        profile: createReference(profile),
+      })
+    );
+
+    const getStatus = async (
+      issuer: WithId<ClientApplication>,
+      target: WithId<ProjectMembership>
+    ): Promise<request.Response> => {
+      const res1 = await request(app)
+        .post('/auth/preauthorize')
+        .set('Authorization', 'Basic ' + Buffer.from(issuer.id + ':' + issuer.secret).toString('base64'))
+        .set('X-Medplum-On-Behalf-Of', getReferenceString(target))
+        .type('json')
+        .send({ clientId: issuer.id });
+      expect(res1).toHaveStatus(200);
+      const res2 = await request(app).post('/oauth2/token').type('form').send({
+        grant_type: OAuthGrantType.PreAuthorizedCode,
+        client_id: issuer.id,
+        'pre-authorized_code': res1.body.preAuthorizedCode,
+      });
+      expect(res2).toHaveStatus(200);
+      return request(app).get('/auth/mfa/status').set('Authorization', `Bearer ${res2.body.access_token}`);
+    };
+
+    const res1 = await getStatus(client, membership);
+    expect(res1).toHaveStatus(403);
+    expect(res1.body.email).toBeUndefined();
+
+    const res2 = await getStatus(ownerClient, ownerMembership);
+    expect(res2).toHaveStatus(200);
+  });
+
+  test('Status requires the membership user to match the login user', async () => {
+    const { project } = await withTestContext(() => createTestProject());
+    const { accessToken, membership } = await withTestContext(() => addTestUser(project));
+    const { user: other } = await withTestContext(() =>
+      inviteUser({
+        project,
+        resourceType: 'Practitioner',
+        firstName: 'Other',
+        lastName: 'User',
+        email: `other${randomUUID()}@example.com`,
+        sendEmail: false,
+      })
+    );
+    await withTestContext(() =>
+      getGlobalSystemRepo().updateResource<ProjectMembership>({ ...membership, user: createReference(other) })
+    );
+
+    const res = await request(app).get('/auth/mfa/status').set('Authorization', `Bearer ${accessToken}`);
+    expect(res).toHaveStatus(403);
+    expect(res.body.email).toBeUndefined();
   });
 
   test('Login with SMART resource scopes cannot read status', async () => {
