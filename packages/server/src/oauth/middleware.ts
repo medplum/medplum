@@ -13,6 +13,7 @@ import type {
 } from '@medplum/fhirtypes';
 import type { NextFunction, Request, Response } from 'express';
 import type { IncomingMessage } from 'node:http';
+import { isBotRunningAsAdminCaller, logBotAdminCallerAccess } from '../bots/admin-caller-logging';
 import { getConfig } from '../config/loader';
 import { AuthenticatedRequestContext, getRequestContext } from '../context';
 import type { Repository } from '../fhir/repo';
@@ -47,6 +48,11 @@ export function authenticateRequest(req: Request, res: Response, next: NextFunct
       next(new OperationOutcomeError(forbidden));
       return;
     }
+    const { login, membership } = ctx.authState;
+    const path = req.baseUrl + req.path;
+    if (isBotRunningAsAdminCaller(login, membership, ctx.project) && isAdminRoute(path)) {
+      logBotAdminCallerAccess(login.id as string, `${req.method} ${path}`);
+    }
     next();
   } else {
     const requestAuthScheme = req.headers.authorization?.split(' ')[0] ?? 'Bearer';
@@ -54,6 +60,10 @@ export function authenticateRequest(req: Request, res: Response, next: NextFunct
     res.set('WWW-Authenticate', `${responseAuthScheme} realm="${getConfig().baseUrl}"`);
     next(new OperationOutcomeError(unauthorized));
   }
+}
+
+function isAdminRoute(path: string): boolean {
+  return path.startsWith('/admin/') || path.startsWith('/scim/') || path.split('/').some((p) => p.startsWith('$'));
 }
 
 export async function authenticateTokenImpl(req: Request): Promise<AuthenticationResult | undefined> {

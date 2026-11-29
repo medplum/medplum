@@ -344,19 +344,23 @@ export function getBotAccessToken(bot: WithId<Bot>, runAs: WithId<ProjectMembers
   const versionId = runAs.meta?.versionId;
   if (!versionId) {
     // Without a versionId, changes to the membership can't be detected, so the token is never cached
-    return ensureBotAccessToken(runAs, undefined);
+    return ensureBotAccessToken(bot, runAs, undefined);
   }
 
   const cacheKey = `${bot.id}:${runAs.id}:${versionId}`;
   let pending = botAccessTokenInFlight.get(cacheKey);
   if (!pending) {
-    pending = ensureBotAccessToken(runAs, cacheKey).finally(() => botAccessTokenInFlight.delete(cacheKey));
+    pending = ensureBotAccessToken(bot, runAs, cacheKey).finally(() => botAccessTokenInFlight.delete(cacheKey));
     botAccessTokenInFlight.set(cacheKey, pending);
   }
   return pending;
 }
 
-async function ensureBotAccessToken(runAs: WithId<ProjectMembership>, cacheKey: string | undefined): Promise<string> {
+async function ensureBotAccessToken(
+  bot: WithId<Bot>,
+  runAs: WithId<ProjectMembership>,
+  cacheKey: string | undefined
+): Promise<string> {
   const systemRepo = getGlobalSystemRepo();
   if (cacheKey) {
     const cached = botAccessTokenCache.get(cacheKey);
@@ -378,6 +382,17 @@ async function ensureBotAccessToken(runAs: WithId<ProjectMembership>, cacheKey: 
     scope: 'openid',
     granted: true,
   });
+
+  if (!runAs.profile?.reference?.startsWith('Bot/')) {
+    getLogger().info('Bot login created for caller', {
+      loginId: login.id,
+      botId: bot.id,
+      botProject: bot.meta?.project,
+      membership: getReferenceString(runAs),
+      profile: runAs.profile?.reference,
+      admin: Boolean(runAs.admin),
+    });
+  }
 
   // Create the access token
   const accessToken = await generateAccessToken({

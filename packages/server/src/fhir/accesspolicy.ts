@@ -26,6 +26,7 @@ import type {
   ProjectMembershipAccess,
   Reference,
 } from '@medplum/fhirtypes';
+import { isBotRunningAsAdminCaller } from '../bots/admin-caller-logging';
 import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
 import { membershipProfileTypes, readMembershipReference } from './projectmembership';
@@ -98,6 +99,7 @@ export async function getRepoForLogin(
     validateTerminology: project.features?.includes('validate-terminology'),
     onBehalfOf: authState.onBehalfOf ? createReference(authState.onBehalfOf) : undefined,
     client: login.client,
+    botAdminCallerLoginId: isBotRunningAsAdminCaller(login, realMembership, project) ? login.id : undefined,
   });
 }
 

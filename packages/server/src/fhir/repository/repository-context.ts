@@ -72,6 +72,12 @@ export interface RepositoryContext {
   projectAdmin?: boolean;
 
   /**
+   * Temporary diagnostics: the login ID when a Bot runs as an admin caller, so its use of
+   * project admin resource types is logged.
+   */
+  botAdminCallerLoginId?: string;
+
+  /**
    * Optional flag to validate resources in strict mode.
    * Strict mode validates resources against StructureDefinition resources,
    * which includes strict date validation, backbone elements, and more.

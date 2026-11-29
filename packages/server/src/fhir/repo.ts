@@ -75,6 +75,7 @@ import assert from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { QueryResult, QueryResultRow } from 'pg';
+import { logBotAdminCallerAccess } from '../bots/admin-caller-logging';
 import { getConfig } from '../config/loader';
 import { syntheticR4Project } from '../constants';
 import { AuthenticatedRequestContext, tryGetRequestContext } from '../context';
@@ -2498,10 +2499,13 @@ export class Repository extends FhirRepository implements Disposable {
     if (!this.isSuperAdmin() && protectedResourceTypes.includes(resourceType)) {
       return false;
     }
-    if (!this.context.accessPolicy) {
-      return true;
+    const supported =
+      !this.context.accessPolicy ||
+      accessPolicySupportsInteraction(this.context.accessPolicy, interaction, resourceType as ResourceType);
+    if (supported && this.context.botAdminCallerLoginId && projectAdminResourceTypes.includes(resourceType)) {
+      logBotAdminCallerAccess(this.context.botAdminCallerLoginId, `${resourceType} ${interaction}`);
     }
-    return accessPolicySupportsInteraction(this.context.accessPolicy, interaction, resourceType as ResourceType);
+    return supported;
   }
 
   /**
