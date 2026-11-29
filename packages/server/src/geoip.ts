@@ -4,6 +4,7 @@ import { normalizeErrorString } from '@medplum/core';
 import ipaddr from 'ipaddr.js';
 import type { AsnResponse, CountryResponse, Response } from 'maxmind';
 import { Reader } from 'maxmind';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { globalLogger } from './logger';
@@ -30,6 +31,13 @@ let countryReader: Reader<CountryResponse> | undefined;
  * @param dir - Directory containing `asn.mmdb` and `country.mmdb`.
  */
 export async function initGeoIp(dir = DEFAULT_GEOIP_DIR): Promise<void> {
+  if (!existsSync(dir)) {
+    // Expected outside the official Docker image (local development, npm installs)
+    globalLogger.info('GeoIP databases not found; IP lookups disabled', { dir });
+    asnReader = undefined;
+    countryReader = undefined;
+    return;
+  }
   asnReader = await openReader<AsnResponse>(join(dir, 'asn.mmdb'), 'ASN');
   countryReader = await openReader<CountryResponse>(join(dir, 'country.mmdb'), 'Country');
 }
