@@ -64,7 +64,13 @@ import {
   LoginEvent,
   UserAuthenticationEvent,
 } from '../util/auditevent';
-import { getProjectIdFromUrl, getProjectScopedUrl, matchesIpAccessRule, safeFetch } from '../util/url';
+import {
+  getNormalizedPath,
+  getProjectIdFromUrl,
+  getProjectScopedUrl,
+  matchesIpAccessRule,
+  safeFetch,
+} from '../util/url';
 import { getClientRedirectUri, getStandardClientById } from './clients';
 import type { MedplumAccessTokenClaims } from './keys';
 import { generateAccessToken, generateIdToken, generateRefreshToken, generateSecret, verifyJwt } from './keys';
@@ -1413,6 +1419,17 @@ async function tryAddOnBehalfOf(
     return;
   }
 
+  // OAuth routes act on the caller's own login. Log On-Behalf-Of use there before rejecting it.
+  const path = getNormalizedPath(req?.url ?? '').toLowerCase();
+  if (path.startsWith('/oauth2/')) {
+    getLogger().warn('On-Behalf-Of used on OAuth route', {
+      path,
+      project: authState.project.id,
+      membership: authState.membership.id,
+      onBehalfOf: onBehalfOfHeader,
+    });
+  }
+
   if (!authState.membership.admin && !authState.project.superAdmin) {
     throw new OperationOutcomeError(forbidden);
   }
@@ -1495,7 +1512,12 @@ async function tryExternalAuth(
     return undefined;
   }
 
-  const claims = parseJWTPayload(accessToken);
+  let claims: JWTPayload;
+  try {
+    claims = parseJWTPayload(accessToken);
+  } catch {
+    return undefined;
+  }
   if (!hasIssuer(claims)) {
     return undefined;
   }
