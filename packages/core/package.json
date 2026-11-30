@@ -59,8 +59,8 @@
   "devDependencies": {
     "@medplum/definitions": "5.2.18",
     "@medplum/fhirtypes": "5.2.18",
-    "fast-check": "4.10.3",
-    "@fast-check/vitest": "0.5.0"
+    "fast-check": "4.11.0",
+    "@fast-check/vitest": "0.6.0"
   },
   "peerDependencies": {
     "pdfmake": "^0.2.5"
