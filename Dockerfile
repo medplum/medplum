@@ -3,7 +3,6 @@
 # This Dockerfile depends on files created by scripts/build-docker-server.sh:
 #  1. `medplum-server-metadata.tar.gz` - contains package.json and package-lock.json files
 #  2. `medplum-server-runtime.tar.gz` - contains the compiled JavaScript files and other runtime assets
-#  3. `build-assets/geoip/` - DB-IP GeoIP databases and notices (from scripts/download-geoip.sh)
 
 # The archive files are decompressed and extracted into the specified destinations.
 # We do this to preserve the folder structure in a single layer.
@@ -35,8 +34,8 @@ ENV NODE_ENV=production
 WORKDIR /usr/src/medplum
 COPY --from=build-stage /usr/src/medplum/ ./
 
-# DB-IP Lite ASN and Country databases from scripts/download-geoip.sh, licensed separately under CC BY 4.0.
-COPY build-assets/geoip/ /usr/share/medplum/geoip/
+# The runtime tarball includes DB-IP Lite ASN and Country databases in packages/server/geoip,
+# licensed separately under CC BY 4.0.
 LABEL com.medplum.geoip.provider="DB-IP" \
   com.medplum.geoip.license="CC-BY-4.0" \
   com.medplum.geoip.url="https://db-ip.com"

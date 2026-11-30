@@ -15,7 +15,7 @@ import { isUnsafeIpAddress } from './util/url';
  * IP geolocation and ASN data provided by DB-IP (https://db-ip.com),
  * licensed under Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/).
  */
-export const DEFAULT_GEOIP_DIR = '/usr/share/medplum/geoip';
+export const DEFAULT_GEOIP_DIR = join(import.meta.dirname, '../geoip'); // packages/server/geoip from src/ or dist/
 
 export interface IpAddressInfo {
   readonly asn?: number;

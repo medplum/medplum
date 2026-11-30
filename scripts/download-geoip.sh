@@ -3,8 +3,8 @@
 # Downloads and validates the DB-IP Lite ASN and Country databases.
 #
 # Usage: scripts/download-geoip.sh [destination]
-#   destination defaults to build-assets/geoip (used by the server Docker image build).
-#   For local development: scripts/download-geoip.sh packages/server/geoip
+#   destination defaults to packages/server/geoip, where the server looks by default
+#   (both in local development and in the Docker image).
 #
 # Uses the current UTC month, falling back to the previous month only when the current month
 # is not yet published (HTTP 404). Any other failure exits non-zero.
@@ -13,12 +13,13 @@
 
 set -euo pipefail
 
-DEST="${1:-build-assets/geoip}"
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+DEST="${1:-$ROOT/packages/server/geoip}"
 mkdir -p "$DEST"
 DEST=$(cd "$DEST" && pwd)
 
 # Run from the repository root so node can resolve the `maxmind` package
-cd "$(dirname "$0")/.."
+cd "$ROOT"
 
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TMP_DIR"' EXIT

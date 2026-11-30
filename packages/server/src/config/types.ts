@@ -16,7 +16,7 @@ export interface MedplumServerConfig {
   appBaseUrl: string;
   logLevel?: string;
   binaryStorage?: string;
-  /** Directory containing the GeoIP `asn.mmdb` and `country.mmdb` databases. Defaults to `/usr/share/medplum/geoip`. */
+  /** Directory containing the GeoIP `asn.mmdb` and `country.mmdb` databases. Defaults to `packages/server/geoip`. */
   geoipDir?: string;
   storageBaseUrl: string;
   signingKey?: string;
