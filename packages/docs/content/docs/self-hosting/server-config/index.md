@@ -288,6 +288,24 @@ Optional flag whether new user registration is enabled. When `false`, the server
 
 **Default:** `true`
 
+### newProjectRegistrationEnabled
+
+Optional flag whether users can create new projects. When `false`, the server rejects new project creation (`/auth/newproject`, and `/auth/newuser` or Google sign-up without a `projectId`), but users can still register into an existing project that allows it, such as one with [open patient registration](/docs/user-management/open-patient-registration). Super Admins can still create projects with [`Project/$init`](/docs/api/fhir/operations/project-init). See the [Security Hardening Checklist](/docs/self-hosting/security-checklist#registration).
+
+**Default:** `true`
+
+### requireVerifiedEmailForProjectCreation
+
+Optional flag to require a verified email address before a user can create a new project.
+
+**Default:** `false`
+
+### blockedEmailDomains
+
+Optional comma separated list of email domains that cannot be invited to any project as a Practitioner, for example disposable email providers. Matched case-insensitively. This takes precedence over a project's `allowedPractitionerEmailDomain` setting. Invites sent by a Super Admin are not checked.
+
+**Default:** None
+
 ### mfaAuthenticatorWindow
 
 Optional TOTP authenticator window for MFA token validation. This controls how many time steps (each 30 seconds) are accepted before and after the current time. A higher value is more lenient but less secure.
