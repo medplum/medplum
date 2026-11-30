@@ -205,9 +205,10 @@ export async function handler(_medplum: MedplumClient, event: BotEvent<NppesLook
 // --- NPPES -> FHIR field mappers ---
 // Each returns undefined for missing input so empty FHIR fields are omitted, not set to [] or ''.
 
-// trimmed, or undefined if empty
+// trimmed, or undefined if empty. NPPES uses "--" for an empty name prefix/suffix.
 function clean(value: string | undefined): string | undefined {
-  return value?.trim() || undefined;
+  const trimmed = value?.trim();
+  return trimmed && trimmed !== '--' ? trimmed : undefined;
 }
 
 export function mapNppesName(basic: NppesBasic): HumanName | undefined {

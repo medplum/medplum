@@ -301,6 +301,23 @@ test('mapNppesName builds an official HumanName', () => {
   expect(mapNppesName({})).toBeUndefined();
 });
 
+test('mapNppesName treats the NPPES "--" placeholder as an empty prefix or suffix', () => {
+  const name = mapNppesName({ first_name: 'CASEY', last_name: 'EXAMPLE', name_prefix: '--', name_suffix: '--' });
+  expect(name).toEqual({
+    use: 'official',
+    family: 'EXAMPLE',
+    given: ['CASEY'],
+    prefix: undefined,
+    suffix: undefined,
+  });
+
+  const bundle = toPractitionerBundle([
+    { ...MOCKINGTON_JONES, basic: { ...MOCKINGTON_JONES.basic, name_prefix: '--', name_suffix: '--' } },
+  ]);
+  const role = bundle.entry?.[1]?.resource as PractitionerRole;
+  expect(role.practitioner?.display).toBe("MARY-JANE O'MOCKINGTON-JONES");
+});
+
 test('mapNppesSex and mapNppesStatus', () => {
   expect(mapNppesSex('M')).toBe('male');
   expect(mapNppesSex('f')).toBe('female');
