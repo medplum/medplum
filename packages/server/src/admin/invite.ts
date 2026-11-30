@@ -353,7 +353,8 @@ async function upsertProfileResource(
         {
           resourceTypes: [resourceType],
           source: 'upsertProfileResource',
-          serializable: true, // serializable to ensure unique resource creation
+          // Serializable covers profile search and creation only; membership assignment happens separately.
+          serializable: true,
         }
       );
     } else {
