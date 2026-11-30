@@ -311,7 +311,7 @@ export async function initAppServices(config: ServerConfig): Promise<void> {
   await seedDatabase(config);
   await initKeys(config);
   initBinaryStorage(config.binaryStorage);
-  await initGeoIp();
+  await initGeoIp(config);
   runWorkers();
   initHeartbeat(config);
   initOtelHeartbeat();

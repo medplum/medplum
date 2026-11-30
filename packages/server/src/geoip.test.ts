@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { vi } from 'vitest';
+import type { ServerConfig } from './config/utils';
 import { initGeoIp, lookupIpAddress } from './geoip';
 import { globalLogger } from './logger';
 
@@ -56,13 +57,13 @@ describe('GeoIP', () => {
 
   afterEach(async () => {
     rmSync(dir, { recursive: true, force: true });
-    await initGeoIp(dir); // Reset readers
+    await initGeoIp({ geoipDir: dir } as ServerConfig); // Reset readers
     vi.restoreAllMocks();
   });
 
   test('Resolves IPv4, IPv6, and IPv4-mapped IPv6', async () => {
     writeDbs(asnDb, countryDb);
-    await initGeoIp(dir);
+    await initGeoIp({ geoipDir: dir } as ServerConfig);
     expect(lookupIpAddress('8.8.8.8')).toStrictEqual({ asn: 15169, asOrganization: 'Google LLC', countryCode: 'US' });
     expect(lookupIpAddress('::ffff:8.8.8.8')).toStrictEqual(lookupIpAddress('8.8.8.8'));
     expect(lookupIpAddress('2606:4700:0:0:0:0:0:1111')).toStrictEqual({
@@ -74,7 +75,7 @@ describe('GeoIP', () => {
 
   test('Returns partial results, and undefined for missing records or unexpected schemas', async () => {
     writeDbs(asnDb, countryDb);
-    await initGeoIp(dir);
+    await initGeoIp({ geoipDir: dir } as ServerConfig);
     expect(lookupIpAddress('1.2.3.4')).toStrictEqual({ asn: undefined, asOrganization: undefined, countryCode: 'AU' });
     expect(lookupIpAddress('9.9.9.9')).toBeUndefined();
     expect(lookupIpAddress('4.4.4.4')).toBeUndefined();
@@ -92,23 +93,23 @@ describe('GeoIP', () => {
     '::ffff:10.0.0.1',
   ])('Returns undefined for invalid or non-public address %j', async (ip) => {
     writeDbs({ ...asnDb, records: { [ip]: asnDb.records['8.8.8.8'] } }, countryDb);
-    await initGeoIp(dir);
+    await initGeoIp({ geoipDir: dir } as ServerConfig);
     expect(lookupIpAddress(ip)).toBeUndefined();
   });
 
   test('Missing, corrupt, or wrong-type databases do not throw and do not affect the other database', async () => {
     const warnSpy = vi.spyOn(globalLogger, 'warn');
 
-    await initGeoIp(dir);
+    await initGeoIp({ geoipDir: dir } as ServerConfig);
     expect(lookupIpAddress('8.8.8.8')).toBeUndefined();
     expect(warnSpy).toHaveBeenCalledTimes(2);
 
     writeDbs('corrupt', countryDb);
-    await initGeoIp(dir);
+    await initGeoIp({ geoipDir: dir } as ServerConfig);
     expect(lookupIpAddress('8.8.8.8')).toStrictEqual({ asn: undefined, asOrganization: undefined, countryCode: 'US' });
 
     writeDbs(asnDb, asnDb);
-    await initGeoIp(dir);
+    await initGeoIp({ geoipDir: dir } as ServerConfig);
     expect(lookupIpAddress('8.8.8.8')).toStrictEqual({
       asn: 15169,
       asOrganization: 'Google LLC',
@@ -123,7 +124,7 @@ describe('GeoIP', () => {
   test('Missing directory logs info, not a warning', async () => {
     const warnSpy = vi.spyOn(globalLogger, 'warn');
     const infoSpy = vi.spyOn(globalLogger, 'info');
-    await initGeoIp(join(dir, 'does-not-exist'));
+    await initGeoIp({ geoipDir: join(dir, 'does-not-exist') } as ServerConfig);
     expect(warnSpy).not.toHaveBeenCalled();
     expect(infoSpy).toHaveBeenCalledWith('GeoIP databases not found; IP lookups disabled', expect.anything());
   });
