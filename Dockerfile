@@ -36,7 +36,6 @@ WORKDIR /usr/src/medplum
 COPY --from=build-stage /usr/src/medplum/ ./
 
 # DB-IP Lite ASN and Country databases from scripts/download-geoip.sh, licensed separately under CC BY 4.0.
-# Separate layer so unchanged monthly datasets are cached.
 COPY build-assets/geoip/ /usr/share/medplum/geoip/
 LABEL com.medplum.geoip.provider="DB-IP" \
   com.medplum.geoip.license="CC-BY-4.0" \

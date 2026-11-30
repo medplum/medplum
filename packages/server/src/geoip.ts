@@ -71,8 +71,8 @@ export function lookupIpAddress(ip: string): IpAddressInfo | undefined {
     return undefined;
   }
   const normalized = ipaddr.process(ip).toString();
-  const asnRecord = asnReader?.get(normalized);
-  const countryCode = countryReader?.get(normalized)?.country?.iso_code;
+  const asnRecord = safeGet(asnReader, normalized);
+  const countryCode = safeGet(countryReader, normalized)?.country?.iso_code;
   const info: IpAddressInfo = {
     asn: typeof asnRecord?.autonomous_system_number === 'number' ? asnRecord.autonomous_system_number : undefined,
     asOrganization:
@@ -84,4 +84,13 @@ export function lookupIpAddress(ip: string): IpAddressInfo | undefined {
   return info.asn === undefined && info.asOrganization === undefined && info.countryCode === undefined
     ? undefined
     : info;
+}
+
+// Lookups run on request paths such as login, so a corrupt search tree must not throw
+function safeGet<T extends Response>(reader: Reader<T> | undefined, ip: string): T | null | undefined {
+  try {
+    return reader?.get(ip);
+  } catch {
+    return undefined;
+  }
 }
