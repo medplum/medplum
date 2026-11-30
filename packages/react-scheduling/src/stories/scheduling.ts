@@ -1378,6 +1378,7 @@ export const DrBrownAppointments: WithId<Appointment>[] = DrBrownSlots.map((slot
     ],
     createReference(DrBrownPractitioner)
   ),
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
   ...(idx === 1 && garciaSeriesOccurrence(2)),
 }));
 
@@ -1454,6 +1455,7 @@ export const MondayTelehealthAppointment: WithId<Appointment> = {
     ],
     createReference(DrBrownPractitioner)
   ),
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
 };
 
 /**

@@ -15,8 +15,9 @@ import { ServiceFacilityInput } from '../ServiceFacilityInput';
  */
 export interface CalendarFilterValues {
   /**
-   * The chosen site, or absent for every site. A reference only when it is the site the
-   * filters started on and the user has not changed it.
+   * The chosen site, or absent until one is chosen: no calendars are shown without one.
+   * A reference only when it is the site the filters started on and the user has not
+   * changed it.
    */
   readonly serviceFacility?: WithId<Location> | (Reference<Location> & { reference: string });
   /** The chosen visit type, or absent for every visit type. */
@@ -43,7 +44,8 @@ export interface CalendarFiltersProps {
  * The filters are not peers. A site decides which visit types are available
  * there, so choosing a site drops a chosen visit type the new site does not
  * hold — the same rule `AppointmentProposalForm` applies when its site
- * changes. A visit type never changes the sites on offer.
+ * changes. A visit type never changes the sites on offer, and is not offered
+ * until there is a site.
  *
  * @param props - Component props
  * @returns A React Node with the Service Facility and Visit Type fields in it
@@ -85,10 +87,11 @@ export function CalendarFilters(props: CalendarFiltersProps): JSX.Element {
     <Stack gap="xs">
       <ServiceFacilityInput
         label="Service Facility"
-        placeholder="All service facilities"
+        placeholder="Choose a service facility"
         searchCriteria={BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA}
         defaultValue={serviceFacility}
         onChange={selectServiceFacility}
+        required
       />
       <AppointmentServiceSelect
         key={serviceFieldKey}
@@ -98,6 +101,7 @@ export function CalendarFilters(props: CalendarFiltersProps): JSX.Element {
         serviceFacility={serviceFacility}
         defaultValue={service}
         onChange={selectService}
+        disabled={!serviceFacility}
       />
     </Stack>
   );

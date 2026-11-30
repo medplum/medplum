@@ -18,6 +18,7 @@ export interface ServiceFacilityInputProps {
   readonly onChange: (location: WithId<Location> | undefined) => void;
   /** Whether to show a button that clears the choice. Defaults to false. */
   readonly clearable?: boolean;
+  readonly required?: boolean;
 }
 
 /**
@@ -38,6 +39,7 @@ export function ServiceFacilityInput(props: Readonly<ServiceFacilityInputProps>)
       itemComponent={ServiceFacilityItem}
       onChange={props.onChange}
       clearable={props.clearable ?? false}
+      required={props.required}
     />
   );
 }

@@ -90,8 +90,13 @@ import { describeConflict, findBookingConflicts } from './findConflicts';
 import { floorToNow, useDaySearch } from './useDaySearch';
 import { getRescheduleDurationMinutes } from './writeElevatedReschedule';
 
-// The visit type decides which actors can be asked for at all, so nothing below it
-// is answerable yet. Unanswered, not answered wrongly, so it reads as a prompt.
+// The site decides which visit types and actors can be asked for, and the visit type which
+// actors, so nothing below either is answerable yet. Unanswered, not answered wrongly, so
+// each reads as a prompt.
+const NO_SERVICE_FACILITY_BLOCKER: SelectionBlocker = {
+  message: 'Choose a service facility first.',
+  severity: 'incomplete',
+};
 const NO_SERVICE_BLOCKER: SelectionBlocker = { message: 'Choose a visit type first.', severity: 'incomplete' };
 
 // No month-wide scan exists, so every day is offered and the search answers.
@@ -127,7 +132,10 @@ export type AppointmentProposalMode = 'book' | 'reschedule';
 export interface AppointmentProposalFormProps {
   /** What the proposal is for. Defaults to booking a new visit. */
   readonly mode?: AppointmentProposalMode;
-  /** Pre-fills where the visit is, for a host that already knows. */
+  /**
+   * Pre-fills where the visit is, for a host that already knows. Without one, the form
+   * asks for it before anything else: every visit is held at a service facility.
+   */
   readonly defaultServiceFacility?: Reference<Location> | WithId<Location>;
   /** Pre-fills the visit type, for a deep link or a reschedule. */
   readonly defaultService?: WithId<HealthcareService>;
@@ -564,7 +572,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   // Proposes the time and length on screen, typed or prefilled, against whichever schedules
   // are chosen, so a reassignment needs nothing retyped. A searched time is never replaced,
   // and nothing is proposed while the form is blocked and the field with it.
-  const blockedBy = service ? selectionError : NO_SERVICE_BLOCKER;
+  const blockedBy = getBlocker(serviceFacility, service, selectionError);
   const reproposeKey = offersManualTime && !blockedBy && (mode === 'book' || storedStart) ? scheduleKey : undefined;
   const [reproposedKey, setReproposedKey] = useState<string>();
   if (reproposeKey !== reproposedKey) {
@@ -761,10 +769,11 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       <Stack className={classes.form} gap="sm">
         <ServiceFacilityInput
           label="Service facility"
-          placeholder="Any service facility"
+          placeholder="Choose a service facility"
           searchCriteria={BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA}
           defaultValue={defaultServiceFacility}
           onChange={chooseServiceFacility}
+          required
         />
 
         {fixedService && service ? (
@@ -786,6 +795,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
             defaultValue={service}
             onChange={chooseService}
             required
+            disabled={!serviceFacility}
           />
         )}
 
@@ -803,7 +813,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
           value={selections}
           service={service}
           serviceFacility={serviceFacility}
-          disabled={!service}
+          disabled={!service || !serviceFacility}
           errors={actorErrors}
           onChange={chooseResources}
         />
@@ -1433,4 +1443,26 @@ function formatZonedDateTime(value: Date, timezone: string | undefined): string 
     minute: '2-digit',
     timeZoneName: isViewerTimezone(timezone) ? undefined : 'shortGeneric',
   }).format(value);
+}
+
+/**
+ * The first thing the form still needs before it can search, in the order it asks for them.
+ *
+ * @param serviceFacility - The chosen site, if any.
+ * @param service - The chosen visit type, if any.
+ * @param selectionError - Why the chosen actors cannot be searched, if they cannot.
+ * @returns What blocks the search, or undefined when nothing does.
+ */
+function getBlocker(
+  serviceFacility: Reference<Location> | Location | undefined,
+  service: HealthcareService | undefined,
+  selectionError: SelectionBlocker | undefined
+): SelectionBlocker | undefined {
+  if (!serviceFacility) {
+    return NO_SERVICE_FACILITY_BLOCKER;
+  }
+  if (!service) {
+    return NO_SERVICE_BLOCKER;
+  }
+  return selectionError;
 }

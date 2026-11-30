@@ -59,7 +59,8 @@ export default {
  * The whole form, mounted the way a host with no configuration mounts it:
  * `onBooked` and nothing else.
  *
- * Choose "Ultrasound Imaging" and the three role fields search against it: it is
+ * With no site handed in, the form asks for a service facility before anything else. Choose
+ * "Uro Associates - Main Clinic", then "Ultrasound Imaging", and the three role fields search against it: it is
  * held on practitioners, rooms and devices, and any one of them is enough. So
  * "Find a time" stays unusable until a provider, room or device is named, and says so.
  *
@@ -89,7 +90,7 @@ Basic.decorators = [withFindStub()];
  */
 export const UntypedMedicalRecordNumbers = (): JSX.Element => (
   <Document>
-    <AppointmentBookingForm mrnSystem={MRN_SYSTEM} onBooked={reportBooking} />
+    <AppointmentBookingForm defaultServiceFacility={MainClinic} mrnSystem={MRN_SYSTEM} onBooked={reportBooking} />
   </Document>
 );
 UntypedMedicalRecordNumbers.decorators = [withFindStub()];
@@ -200,7 +201,7 @@ AuthRequiredMissingValueSets.decorators = [withFindStub(), withValueSets({})];
  */
 export const NoAvailability = (): JSX.Element => (
   <Document>
-    <AppointmentBookingForm onBooked={reportBooking} />
+    <AppointmentBookingForm defaultServiceFacility={MainClinic} onBooked={reportBooking} />
   </Document>
 );
 NoAvailability.decorators = [withFindStub({ empty: true })];

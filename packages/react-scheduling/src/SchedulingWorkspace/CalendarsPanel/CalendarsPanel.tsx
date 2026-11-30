@@ -28,6 +28,8 @@ export interface CalendarsPanelProps {
   /** The rows to show in each section, keyed by the actor type whose schedules they are. */
   readonly items: Readonly<Record<BookableActorType, readonly CalendarsPanelItem[]>>;
   readonly onToggle?: (actorType: BookableActorType, id: string) => void;
+  /** Shown in place of every section, for when the filters must be filled in before any calendar is listed. */
+  readonly emptyMessage?: string;
   readonly className?: string;
 }
 
@@ -64,7 +66,7 @@ const SECTIONS: readonly CalendarsPanelSection[] = [
  * @returns A React Node with the Calendars panel UI in it
  */
 export function CalendarsPanel(props: CalendarsPanelProps): JSX.Element {
-  const { items, candidatesLoading, filters, onToggle, className } = props;
+  const { items, candidatesLoading, filters, onToggle, emptyMessage, className } = props;
 
   return (
     <Stack gap="xs" className={className}>
@@ -82,32 +84,39 @@ export function CalendarsPanel(props: CalendarsPanelProps): JSX.Element {
         </>
       )}
 
-      {SECTIONS.map((section) => {
-        const sectionItems = items[section.actorType];
-        return (
-          <Fragment key={section.actorType}>
-            <SectionHeader title={section.title} loading={candidatesLoading}>
-              {sectionItems.length === 0 && !candidatesLoading ? (
-                <Text fz="sm" c="dimmed" p="xs">
-                  No {section.emptyLabel} found
-                </Text>
-              ) : (
-                <Stack gap={2}>
-                  {sectionItems.map((item) => (
-                    <CalendarRow
-                      key={item.id}
-                      item={item}
-                      onToggle={onToggle && ((id) => onToggle(section.actorType, id))}
-                      icon={section.icon}
-                    />
-                  ))}
-                </Stack>
-              )}
-            </SectionHeader>
-            <Divider />
-          </Fragment>
-        );
-      })}
+      {emptyMessage !== undefined && (
+        <Text fz="sm" c="dimmed" p="xs">
+          {emptyMessage}
+        </Text>
+      )}
+
+      {emptyMessage === undefined &&
+        SECTIONS.map((section) => {
+          const sectionItems = items[section.actorType];
+          return (
+            <Fragment key={section.actorType}>
+              <SectionHeader title={section.title} loading={candidatesLoading}>
+                {sectionItems.length === 0 && !candidatesLoading ? (
+                  <Text fz="sm" c="dimmed" p="xs">
+                    No {section.emptyLabel} found
+                  </Text>
+                ) : (
+                  <Stack gap={2}>
+                    {sectionItems.map((item) => (
+                      <CalendarRow
+                        key={item.id}
+                        item={item}
+                        onToggle={onToggle && ((id) => onToggle(section.actorType, id))}
+                        icon={section.icon}
+                      />
+                    ))}
+                  </Stack>
+                )}
+              </SectionHeader>
+              <Divider />
+            </Fragment>
+          );
+        })}
     </Stack>
   );
 }
