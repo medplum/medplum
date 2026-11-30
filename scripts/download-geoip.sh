@@ -41,7 +41,10 @@ download() {
     status=$(curl --silent --show-error --location --proto '=https' --tlsv1.2 \
       --retry 3 --retry-delay 5 --retry-connrefused --max-filesize 209715200 \
       --output "$TMP_DIR/$name.mmdb.gz" --write-out '%{http_code}' \
-      "https://download.db-ip.com/free/dbip-$name-lite-$release.mmdb.gz")
+      "https://download.db-ip.com/free/dbip-$name-lite-$release.mmdb.gz") || {
+      echo "curl failed downloading $name $release" >&2
+      return 1
+    }
     if [[ "$status" == "200" ]]; then
       echo "$release"
       return 0
