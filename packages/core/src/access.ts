@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { AccessPolicy, AccessPolicyResource, Resource, ResourceType } from '@medplum/fhirtypes';
+import { LRUCache } from './cache';
 import { matchesSearchRequest } from './search/match';
+import type { SearchRequest } from './search/search';
 import { parseSearchRequest } from './search/search';
 
 const universalAccessPolicy: AccessPolicyResource = {
@@ -179,11 +181,51 @@ function matchesResourcePolicyFilters(resource: Resource, resourcePolicy: Access
       // Parameters that type does not define never match.
       criteria = resource.resourceType + criteria.slice(1);
     }
-    if (!matchesSearchRequest(resource, parseSearchRequest(criteria))) {
+    if (!matchesSearchRequest(resource, parseAccessPolicyCriteria(criteria))) {
       return false;
     }
   }
   return true;
+}
+
+let criteriaCache: LRUCache<Readonly<SearchRequest>> | undefined;
+
+/**
+ * Enables caching of parsed access policy criteria in `parseAccessPolicyCriteria()`.
+ * Parsing depends on the indexed search parameters, so enable the cache only once all of them are indexed, as on the server.
+ * Clients index search parameters lazily as schemas load, where a cached result could outlive the schema it was parsed against.
+ */
+export function enableAccessPolicyCriteriaCache(): void {
+  criteriaCache ??= new LRUCache(1000);
+}
+
+/**
+ * Parses access policy criteria into a search request.
+ * Criteria are applied to every resource read and searched, so the parsed results are cached once
+ * `enableAccessPolicyCriteriaCache()` is called. A cached result is shared and deeply frozen, so it must not be modified.
+ * @param criteria - The access policy criteria, such as `Observation?subject=Patient/123`.
+ * @returns The parsed search request.
+ */
+export function parseAccessPolicyCriteria(criteria: string): Readonly<SearchRequest> {
+  if (!criteriaCache) {
+    return parseSearchRequest(criteria);
+  }
+  let result = criteriaCache.get(criteria);
+  if (!result) {
+    result = deepFreeze(parseSearchRequest(criteria));
+    criteriaCache.set(criteria, result);
+  }
+  return result;
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object') {
+    for (const child of Object.values(value)) {
+      deepFreeze(child);
+    }
+    Object.freeze(value);
+  }
+  return value;
 }
 
 /**

@@ -31,6 +31,7 @@ import {
   normalizeOperationOutcome,
   notFound,
   OperationOutcomeError,
+  parseAccessPolicyCriteria,
   parseReference,
   parseSearchRequest,
   preconditionFailed,
@@ -693,9 +694,13 @@ export class Repository extends FhirRepository implements Disposable {
 
     const startTime = Date.now();
     try {
-      const result = this.removeHiddenFields(
-        await this.readResourceImpl<T>(resourceType, id, AccessPolicyInteraction.READ, options)
+      const { resource, policy } = await this.readAuthorizedResource<T>(
+        resourceType,
+        id,
+        AccessPolicyInteraction.READ,
+        options
       );
+      const result = this.removeReadHiddenFields(resource, policy);
       const durationMs = Date.now() - startTime;
       this.logEvent(ReadInteraction, AuditEventOutcome.Success, undefined, { resource: result, durationMs });
       return result;
@@ -715,6 +720,23 @@ export class Repository extends FhirRepository implements Disposable {
     interaction: AccessPolicyInteraction,
     options?: ReadResourceOptions
   ): Promise<WithId<T>> {
+    return (await this.readAuthorizedResource<T>(resourceType, id, interaction, options)).resource;
+  }
+
+  /**
+   * Reads a resource that the current user can perform the interaction on.
+   * @param resourceType - The resource type.
+   * @param id - The resource ID.
+   * @param interaction - The interaction to be performed.
+   * @param options - Optional read options.
+   * @returns The resource, and the access policy entry that permits the interaction when it was already evaluated.
+   */
+  private async readAuthorizedResource<T extends Resource>(
+    resourceType: T['resourceType'],
+    id: string,
+    interaction: AccessPolicyInteraction,
+    options?: ReadResourceOptions
+  ): Promise<{ resource: WithId<T>; policy?: AccessPolicyResource }> {
     if (!id || !isUUID(id)) {
       throw new OperationOutcomeError(notFound);
     }
@@ -734,8 +756,13 @@ export class Repository extends FhirRepository implements Disposable {
       // if (!this.canReadCacheEntry(cacheRecord)) {
       //   throw new OperationOutcomeError(notFound);
       // }
-      if (interactions.some((i) => this.canPerformInteraction(i, cacheRecord.resource))) {
-        return this.authorizeBinarySecurityContext(cacheRecord.resource);
+      for (const i of interactions) {
+        const policy = this.canPerformInteraction(i, cacheRecord.resource);
+        if (policy) {
+          const resource = await this.authorizeBinarySecurityContext(cacheRecord.resource);
+          // With more than one interaction, the entry may permit one other than `interaction`
+          return { resource, policy: interactions.length === 1 ? policy : undefined };
+        }
       }
     }
 
@@ -743,7 +770,7 @@ export class Repository extends FhirRepository implements Disposable {
       throw new OperationOutcomeError(notFound);
     }
 
-    return this.readResourceFromDatabase(resourceType, id, interactions);
+    return { resource: await this.readResourceFromDatabase(resourceType, id, interactions) };
   }
 
   private async readResourceFromDatabase<T extends Resource>(
@@ -810,20 +837,21 @@ export class Repository extends FhirRepository implements Disposable {
       const startTime = Date.now();
       const reference = references[i];
       const cacheEntry = cacheEntries[i];
-      let entryResult = await this.processReadReferenceEntry(reference, cacheEntry);
+      const entry = await this.processReadReferenceEntry(reference, cacheEntry);
       const durationMs = Date.now() - startTime;
 
-      if (entryResult instanceof Error) {
+      if (entry instanceof Error) {
         const reference = references[i];
-        this.logEvent(ReadInteraction, AuditEventOutcome.MinorFailure, entryResult, {
+        this.logEvent(ReadInteraction, AuditEventOutcome.MinorFailure, entry, {
           resource: reference,
           durationMs,
         });
+        result[i] = entry;
       } else {
-        entryResult = this.removeHiddenFields(entryResult);
-        this.logEvent(ReadInteraction, AuditEventOutcome.Success, undefined, { resource: entryResult, durationMs });
+        const resource = this.removeReadHiddenFields(entry.resource, entry.policy);
+        this.logEvent(ReadInteraction, AuditEventOutcome.Success, undefined, { resource, durationMs });
+        result[i] = resource as WithId<T>;
       }
-      result[i] = entryResult as WithId<T> | Error;
     }
 
     return result;
@@ -832,7 +860,7 @@ export class Repository extends FhirRepository implements Disposable {
   private async processReadReferenceEntry(
     reference: Reference,
     cacheEntry: CacheEntry | undefined
-  ): Promise<Resource | Error> {
+  ): Promise<{ resource: Resource; policy?: AccessPolicyResource } | Error> {
     if (!reference.reference?.match(/^[A-Z][a-zA-Z]+\//)) {
       // Non-local references cannot be resolved
       return new OperationOutcomeError(notFound);
@@ -847,12 +875,13 @@ export class Repository extends FhirRepository implements Disposable {
       }
 
       if (cacheEntry) {
-        if (!this.canPerformInteraction(AccessPolicyInteraction.READ, cacheEntry.resource)) {
+        const policy = this.canPerformInteraction(AccessPolicyInteraction.READ, cacheEntry.resource);
+        if (!policy) {
           return new OperationOutcomeError(notFound);
         }
-        return await this.authorizeBinarySecurityContext(cacheEntry.resource);
+        return { resource: await this.authorizeBinarySecurityContext(cacheEntry.resource), policy };
       }
-      return await this.readResourceFromDatabase(resourceType, id, interactionsWithRead.read);
+      return { resource: await this.readResourceFromDatabase(resourceType, id, interactionsWithRead.read) };
     } catch (err) {
       if (err instanceof OperationOutcomeError) {
         if (isNotFound(err.outcome) || isGone(err.outcome)) {
@@ -2157,7 +2186,7 @@ export class Repository extends FhirRepository implements Disposable {
             continue;
           }
           seenCriteria.add(criteria);
-          const searchRequest = parseSearchRequest(criteria);
+          const searchRequest = parseAccessPolicyCriteria(criteria);
           const accessPolicyExpression = buildSearchExpression(
             this,
             builder,
@@ -2649,6 +2678,19 @@ export class Repository extends FhirRepository implements Disposable {
     const interactions = typeof interaction === 'string' ? [interaction] : interaction;
     const policies = satisfiedAccessPolicies(input, interactions, accessPolicy);
     return this.removePolicyHiddenFields(input, policies, extendedMode);
+  }
+
+  /**
+   * Removes hidden fields from a resource being read.
+   * @param input - The input resource.
+   * @param policy - The access policy entry that permitted reading the resource, if already evaluated.
+   * @returns The resource with hidden fields removed.
+   */
+  private removeReadHiddenFields<T extends Resource>(input: T, policy: AccessPolicyResource | undefined): T {
+    if (!policy) {
+      return this.removeHiddenFields(input);
+    }
+    return this.removePolicyHiddenFields(input, [policy], this.context.extendedMode);
   }
 
   /**

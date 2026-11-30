@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { EMPTY, indexSearchParameter, indexStructureDefinitionBundle } from '@medplum/core';
+import {
+  EMPTY,
+  enableAccessPolicyCriteriaCache,
+  indexSearchParameter,
+  indexStructureDefinitionBundle,
+} from '@medplum/core';
 import { SEARCH_PARAMETER_BUNDLE_FILES, readJson } from '@medplum/definitions';
 import type { Bundle, SearchParameter } from '@medplum/fhirtypes';
 import type { ServerConfig } from '../config/utils';
@@ -30,6 +35,8 @@ export function loadStructureDefinitions(config?: ServerConfig): void {
         }
       }
     }
+    // Every search parameter is now indexed, so parsed access policy criteria can be cached
+    enableAccessPolicyCriteriaCache();
     loaded = true;
   }
 }
