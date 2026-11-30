@@ -8,11 +8,13 @@ import type {
   BundleEntry,
   CodeableConcept,
   ContactPoint,
+  Extension,
   HumanName,
   Identifier,
   OperationOutcome,
   OperationOutcomeIssue,
   Practitioner,
+  PractitionerQualification,
   PractitionerRole,
   Reference,
 } from '@medplum/fhirtypes';
@@ -33,6 +35,11 @@ export type PractitionerBundle = Bundle<Practitioner | PractitionerRole | Operat
 // FHIR systems
 export const NPI_SYSTEM = 'http://hl7.org/fhir/sid/us-npi';
 export const NUCC_SYSTEM = 'http://nucc.org/provider-taxonomy';
+export const DEGREE_LICENSE_SYSTEM = 'http://terminology.hl7.org/CodeSystem/v2-0360';
+export const USPS_SYSTEM = 'https://www.usps.com/';
+// Da Vinci Plan-Net extension carrying where a qualification is valid; see provider-credentials docs
+export const PLAN_NET_QUALIFICATION_EXT =
+  'http://hl7.org/fhir/us/davinci-pdex-plan-net/StructureDefinition/practitioner-qualification';
 // Role identifier (value = NPI) for update-or-create. Don't change: saved roles depend on it.
 // Roles have no standard business id; mirrors SERVICE_FACILITY_ROLE_SYSTEM in react-scheduling.
 export const NPPES_PRACTITIONER_ROLE_SYSTEM = 'https://medplum.com/fhir/nppes-practitioner-role';
@@ -77,7 +84,7 @@ export interface NppesBasic {
   last_name?: string;
   name_prefix?: string;
   name_suffix?: string;
-  credential?: string; // not mapped yet
+  credential?: string; // free text, e.g. "M.D." or "MSW, LICSW"
   sex?: string; // M | F
   status?: string; // A = active
 }
@@ -390,6 +397,61 @@ export function mapNppesTaxonomies(taxonomies: NppesTaxonomy[] | undefined): Cod
   return specialties.length > 0 ? specialties : undefined;
 }
 
+// NPPES credential (normalized: no periods/spaces, upper case) -> v2-0360 code, exact matches only.
+// Deliberately short: v2-0360 has codes that collide with other meanings (MA = Master of Arts, not Medical Assistant).
+const DEGREE_LICENSE_CODES: Record<string, string> = {
+  MD: 'MD',
+  DO: 'DO',
+  NP: 'NP',
+  PA: 'PA',
+  RN: 'RN',
+  PHARMD: 'PharmD',
+  PHD: 'PHD',
+};
+
+// one qualification per comma-separated credential ("MSW, LICSW" -> 2). Coded only on an exact allowlist match.
+export function mapNppesCredentials(credential: string | null | undefined): PractitionerQualification[] {
+  const quals: PractitionerQualification[] = [];
+  for (const part of credential?.split(',') ?? []) {
+    const text = clean(part);
+    if (!text) {
+      continue;
+    }
+    const code = DEGREE_LICENSE_CODES[text.replace(/[.\s]/g, '').toUpperCase()];
+    quals.push({ code: { coding: code ? [{ system: DEGREE_LICENSE_SYSTEM, code }] : undefined, text } });
+  }
+  return quals;
+}
+
+// one qualification per taxonomy row with a license number (NPPES repeats a code once per state license).
+// Plan-Net requires a status; NPPES doesn't report license status, so it is always 'unknown'.
+export function mapNppesLicenses(taxonomies: NppesTaxonomy[] | undefined): PractitionerQualification[] {
+  const quals: PractitionerQualification[] = [];
+  for (const t of taxonomies ?? []) {
+    const code = clean(t.code);
+    const license = clean(t.license);
+    if (!code || !license) {
+      continue;
+    }
+    const state = clean(t.state)?.toUpperCase();
+    const planNet: Extension[] = [{ url: 'status', valueCode: 'unknown' }];
+    if (state) {
+      planNet.push({ url: 'whereValid', valueCodeableConcept: { coding: [{ system: USPS_SYSTEM, code: state }] } });
+    }
+    quals.push({
+      identifier: [{ value: license }],
+      code: { coding: [{ system: NUCC_SYSTEM, code }], text: clean(t.desc) },
+      extension: [{ url: PLAN_NET_QUALIFICATION_EXT, extension: planNet }],
+    });
+  }
+  return quals;
+}
+
+export function mapNppesQualifications(record: NppesRecord): PractitionerQualification[] | undefined {
+  const quals = [...mapNppesCredentials(record.basic.credential), ...mapNppesLicenses(record.taxonomies)];
+  return quals.length > 0 ? quals : undefined;
+}
+
 // --- NPPES -> Practitioner / PractitionerRole ---
 
 // NPI-1 with 10-digit NPI only. Throws so toPractitionerBundle can skip the record and report it.
@@ -408,7 +470,7 @@ export function getNpiIdentifier(record: NppesRecord): Identifier {
   return { system: NPI_SYSTEM, value: record.number };
 }
 
-// not mapped yet: credential, licenses, mailing address, endpoints
+// not mapped yet: mailing address, endpoints
 export function convertNppesToPractitioner(record: NppesRecord): Practitioner {
   assertIndividualProvider(record);
   const practice = getPracticeAddress(record.addresses);
@@ -421,6 +483,7 @@ export function convertNppesToPractitioner(record: NppesRecord): Practitioner {
     gender: mapNppesSex(record.basic.sex),
     telecom: mapNppesTelecom(practice),
     address: address ? [address] : undefined,
+    qualification: mapNppesQualifications(record),
   };
 }
 

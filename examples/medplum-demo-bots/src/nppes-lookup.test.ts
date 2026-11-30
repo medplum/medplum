@@ -5,10 +5,13 @@ import type { Bot, OperationOutcome, Practitioner, PractitionerRole, Reference }
 import { MockClient } from '@medplum/mock';
 import { afterEach, expect, test, vi } from 'vitest';
 import {
+  DEGREE_LICENSE_SYSTEM,
   formatPostalCode,
   getPracticeAddress,
   handler,
   mapNppesAddress,
+  mapNppesCredentials,
+  mapNppesLicenses,
   mapNppesName,
   mapNppesNames,
   mapNppesSex,
@@ -18,7 +21,9 @@ import {
   NPI_SYSTEM,
   NPPES_PRACTITIONER_ROLE_SYSTEM,
   NUCC_SYSTEM,
+  PLAN_NET_QUALIFICATION_EXT,
   toPractitionerBundle,
+  USPS_SYSTEM,
 } from './nppes-lookup';
 import type { NppesLookupInput, NppesRecord } from './nppes-lookup';
 
@@ -449,6 +454,76 @@ test('mapNppesTaxonomies puts the primary first and removes repeated codes', () 
   });
   expect(mapNppesTaxonomies([])).toBeUndefined();
   expect(mapNppesTaxonomies(undefined)).toBeUndefined();
+});
+
+test('mapNppesCredentials splits on commas and codes only exact v2-0360 matches', () => {
+  expect(mapNppesCredentials('MSW, LICSW')).toEqual([{ code: { text: 'MSW' } }, { code: { text: 'LICSW' } }]);
+  // normalized for matching, emitted with the code system's own spelling
+  expect(mapNppesCredentials('M.D., Ph.D.')).toEqual([
+    { code: { coding: [{ system: DEGREE_LICENSE_SYSTEM, code: 'MD' }], text: 'M.D.' } },
+    { code: { coding: [{ system: DEGREE_LICENSE_SYSTEM, code: 'PHD' }], text: 'Ph.D.' } },
+  ]);
+  expect(mapNppesCredentials('PHARMD')[0].code.coding).toEqual([{ system: DEGREE_LICENSE_SYSTEM, code: 'PharmD' }]);
+  expect(mapNppesCredentials('R.N.')[0].code.coding).toEqual([{ system: DEGREE_LICENSE_SYSTEM, code: 'RN' }]);
+  // not in the allowlist: kept as text, never guessed (PA-C is not PA)
+  expect(mapNppesCredentials('PA-C')).toEqual([{ code: { text: 'PA-C' } }]);
+  expect(mapNppesCredentials('--')).toEqual([]);
+  expect(mapNppesCredentials(undefined)).toEqual([]);
+});
+
+test('mapNppesLicenses makes one qualification per licensed taxonomy row, with Plan-Net whereValid', () => {
+  const licenses = mapNppesLicenses(EXAMPLEWORTH.taxonomies);
+  // the unlicensed 104100000X row is skipped
+  expect(licenses).toHaveLength(3);
+  expect(licenses[0]).toEqual({
+    identifier: [{ value: 'FAKE-IL-0005' }],
+    code: { coding: [{ system: NUCC_SYSTEM, code: '1041C0700X' }], text: 'Social Worker, Clinical' },
+    extension: [
+      {
+        url: PLAN_NET_QUALIFICATION_EXT,
+        extension: [
+          { url: 'status', valueCode: 'unknown' },
+          { url: 'whereValid', valueCodeableConcept: { coding: [{ system: USPS_SYSTEM, code: 'IL' }] } },
+        ],
+      },
+    ],
+  });
+  const states = licenses.map((q) => q.extension?.[0].extension?.[1]?.valueCodeableConcept?.coding?.[0]?.code);
+  expect(states).toEqual(['IL', 'MA', 'RI']);
+
+  // license without a state: still gets the required status, no whereValid
+  const [noState] = mapNppesLicenses([
+    { code: '1041C0700X', desc: 'Social Worker, Clinical', primary: true, license: 'X1' },
+  ]);
+  expect(noState.extension).toEqual([
+    { url: PLAN_NET_QUALIFICATION_EXT, extension: [{ url: 'status', valueCode: 'unknown' }] },
+  ]);
+  expect(mapNppesLicenses(undefined)).toEqual([]);
+});
+
+test('Practitioner.qualification holds credentials, then licenses', () => {
+  const sampleson = toPractitionerBundle([SAMPLESON]).entry?.[0]?.resource as Practitioner;
+  expect(sampleson.qualification?.map((q) => q.code.coding?.[0]?.code)).toEqual([
+    'MD',
+    '207RE0101X',
+    '207R00000X',
+    '207R00000X',
+  ]);
+  expect(sampleson.qualification?.[0].code.coding?.[0].system).toBe(DEGREE_LICENSE_SYSTEM);
+
+  const exampleworth = toPractitionerBundle([EXAMPLEWORTH]).entry?.[0]?.resource as Practitioner;
+  expect(exampleworth.qualification?.map((q) => q.identifier?.[0]?.value ?? q.code.text)).toEqual([
+    'MSW',
+    'LICSW',
+    'FAKE-IL-0005',
+    'FAKE-MA-0005',
+    'FAKE-RI-0005',
+  ]);
+
+  const none = toPractitionerBundle([
+    { ...MOCKINGTON_JONES, basic: { ...MOCKINGTON_JONES.basic, credential: undefined } },
+  ]).entry?.[0]?.resource as Practitioner;
+  expect(none.qualification).toBeUndefined();
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
