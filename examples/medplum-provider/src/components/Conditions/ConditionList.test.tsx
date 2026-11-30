@@ -176,6 +176,7 @@ describe('ConditionList', () => {
     const user = userEvent.setup();
 
     const deleteSpy = vi.spyOn(medplum, 'deleteResource');
+    const patchSpy = vi.spyOn(medplum, 'patchResource');
 
     setup({
       conditions: [mockCondition],
@@ -190,6 +191,55 @@ describe('ConditionList', () => {
       expect(onDiagnosisChange).toHaveBeenCalledWith([]);
     });
     expect(deleteSpy).not.toHaveBeenCalled();
+    expect(patchSpy).not.toHaveBeenCalled();
+  });
+
+  test('marks a condition created on this encounter as entered-in-error when removed', async () => {
+    medplum = new MockClient({ seedDefaultData: false });
+    const encounter = await medplum.createResource<Encounter>({ ...mockEncounter, diagnosis: undefined });
+    const created = await medplum.createResource<Condition>({
+      ...mockCondition,
+      encounter: { reference: `Encounter/${encounter.id}` },
+      clinicalStatus: { coding: [{ code: 'active' }] },
+    });
+    const setConditions = vi.fn();
+    setup({ encounter, conditions: [created], setConditions });
+
+    await userEvent.setup().click(findRemoveButtons()[0]);
+
+    expect(setConditions).toHaveBeenCalledWith([]);
+    await waitFor(async () => {
+      const updated = await medplum.readResource('Condition', created.id, { cache: 'no-cache' });
+      expect(updated.verificationStatus?.coding?.[0]?.code).toBe('entered-in-error');
+      expect(updated.clinicalStatus).toBeUndefined();
+    });
+  });
+
+  test('only unlinks a condition created on this encounter that another encounter uses', async () => {
+    medplum = new MockClient({ seedDefaultData: false });
+    const encounter = await medplum.createResource<Encounter>({ ...mockEncounter, diagnosis: undefined });
+    const created = await medplum.createResource<Condition>({
+      ...mockCondition,
+      encounter: { reference: `Encounter/${encounter.id}` },
+    });
+    await medplum.createResource<Encounter>({
+      ...mockEncounter,
+      id: undefined,
+      diagnosis: [{ condition: { reference: `Condition/${created.id}` } }],
+    });
+    const searchSpy = vi.spyOn(medplum, 'searchResources');
+    const patchSpy = vi.spyOn(medplum, 'patchResource');
+    const setConditions = vi.fn();
+    setup({ encounter, conditions: [created], setConditions });
+
+    await userEvent.setup().click(findRemoveButtons()[0]);
+
+    expect(setConditions).toHaveBeenCalledWith([]);
+    await waitFor(() => expect(searchSpy).toHaveBeenCalled());
+    await act(async () => {
+      await searchSpy.mock.results[0].value;
+    });
+    expect(patchSpy).not.toHaveBeenCalled();
   });
 
   test('reindexes remaining diagnosis ranks after removing a condition', async () => {
@@ -323,29 +373,30 @@ describe('ConditionList', () => {
     });
   }, 15000);
 
-  test('reuses the patient existing condition with the same code and applies the chosen status', async () => {
+  test('links the patient existing condition with the same code unchanged', async () => {
     const setConditions = vi.fn();
     const onDiagnosisChange = vi.fn();
     const existing = await medplum.createResource<Condition>({
       resourceType: 'Condition',
       subject: { reference: 'Patient/patient-123' },
       clinicalStatus: { coding: [{ code: 'resolved' }] },
+      abatementDateTime: '2025-01-01',
       code: { coding: [{ code: 'A00.9', display: 'Cholera, unspecified' }] },
     });
     const createSpy = vi.spyOn(medplum, 'createResource');
+    const patchSpy = vi.spyOn(medplum, 'patchResource');
     mockValueSetExpand(medplum);
     setup({ conditions: [mockCondition], setConditions, onDiagnosisChange });
     await submitCholeraDiagnosis(userEvent.setup());
 
     await waitFor(() => expect(setConditions).toHaveBeenCalled(), { timeout: 10000 });
-    const linked = setConditions.mock.calls[0][0][1] as Condition;
-    expect(linked.id).toBe(existing.id);
-    expect(linked.clinicalStatus?.coding?.[0]?.code).toBe('active');
+    expect(setConditions).toHaveBeenCalledWith([mockCondition, existing]);
     expect(onDiagnosisChange).toHaveBeenCalledWith([
       { condition: { reference: 'Condition/condition-123' }, rank: 1 },
       { condition: { reference: `Condition/${existing.id}` }, rank: 2 },
     ]);
     expect(createSpy).not.toHaveBeenCalled();
+    expect(patchSpy).not.toHaveBeenCalled();
   }, 15000);
 
   test('does not add a diagnosis code already on the encounter', async () => {

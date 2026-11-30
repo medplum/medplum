@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Button, Divider, Group, Paper, Stack, Text } from '@mantine/core';
 import type { WithId } from '@medplum/core';
-import { getReferenceString } from '@medplum/core';
+import { getReferenceString, HTTP_TERMINOLOGY_HL7_ORG } from '@medplum/core';
 import type { Condition, Encounter, EncounterDiagnosis, Patient } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react';
 import { IconPlus } from '@tabler/icons-react';
@@ -123,6 +123,44 @@ export const ConditionList = (props: ConditionListProps): JSX.Element => {
 
     setConditions(conditions.filter((c) => c.id !== condition.id));
     onDiagnosisChange(reindexedDiagnosis);
+    retireIfCreatedHere(condition).catch((err) => showErrorNotification(err));
+  };
+
+  /**
+   * A Condition created on this encounter and not used by any other encounter is marked entered-in-error,
+   * so a mistaken diagnosis does not stay on the patient's problem list.
+   * @param condition - The Condition just removed from the encounter.
+   */
+  const retireIfCreatedHere = async (condition: Condition): Promise<void> => {
+    if (!condition.id || !encounter.id || condition.encounter?.reference !== getReferenceString(encounter)) {
+      return;
+    }
+
+    const users = await medplum.searchResources(
+      'Encounter',
+      { diagnosis: getReferenceString(condition), _count: '2' },
+      { cache: 'no-cache' }
+    );
+    if (users.some((e) => e.id !== encounter.id)) {
+      return;
+    }
+
+    await medplum.patchResource('Condition', condition.id, [
+      {
+        op: condition.verificationStatus ? 'replace' : 'add',
+        path: '/verificationStatus',
+        value: {
+          coding: [
+            {
+              system: HTTP_TERMINOLOGY_HL7_ORG + '/CodeSystem/condition-ver-status',
+              code: 'entered-in-error',
+              display: 'Entered in Error',
+            },
+          ],
+        },
+      },
+      ...(condition.clinicalStatus ? [{ op: 'remove' as const, path: '/clinicalStatus' }] : []),
+    ]);
   };
 
   const handleConditionSubmit = async (condition: Condition): Promise<void> => {
@@ -133,14 +171,7 @@ export const ConditionList = (props: ConditionListProps): JSX.Element => {
       }
 
       const existing = condition.code && (await findExistingPatientCondition(medplum, encounter, condition.code));
-      const pickedStatus = condition.clinicalStatus;
-      let resolved = existing || (await medplum.createResource(condition));
-      if (existing && pickedStatus && existing.clinicalStatus?.coding?.[0]?.code !== pickedStatus.coding?.[0]?.code) {
-        resolved = await medplum.patchResource('Condition', existing.id, [
-          { op: existing.clinicalStatus ? 'replace' : 'add', path: '/clinicalStatus', value: pickedStatus },
-        ]);
-      }
-      linkCondition(resolved);
+      linkCondition(existing || (await medplum.createResource(condition)));
     } catch (err) {
       showErrorNotification(err);
     } finally {

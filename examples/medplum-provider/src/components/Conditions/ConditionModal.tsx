@@ -59,22 +59,20 @@ export default function ConditionModal(props: ConditionDialogProps): JSX.Element
   const coding = diagnosis?.coding?.[0];
   const statusCoding = clinicalStatus?.coding?.[0];
 
-  const reset = (): void => {
-    setTab('existing');
-    setExisting(undefined);
-    setDiagnosis(undefined);
-    setClinicalStatus(ACTIVE_STATUS);
-  };
-
-  const close = (): void => {
-    reset();
-    onClose();
-  };
+  const [wasOpened, setWasOpened] = useState(opened);
+  if (opened !== wasOpened) {
+    setWasOpened(opened);
+    if (!opened) {
+      setTab('existing');
+      setExisting(undefined);
+      setDiagnosis(undefined);
+      setClinicalStatus(ACTIVE_STATUS);
+    }
+  }
 
   const handleSubmit = (): void => {
     if (tab === 'existing') {
       if (existing) {
-        reset();
         onSelectExisting(existing);
       }
       return;
@@ -108,14 +106,13 @@ export default function ConditionModal(props: ConditionDialogProps): JSX.Element
       HTTP_HL7_ORG + '/fhir/us/core/StructureDefinition/us-core-condition-problems-health-concerns'
     );
 
-    reset();
     onSubmit(newCondition);
   };
 
   return (
     <Modal
       opened={opened}
-      onClose={close}
+      onClose={onClose}
       title="Add Diagnosis"
       size="lg"
       bodyHeight="26rem"

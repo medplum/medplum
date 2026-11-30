@@ -4,7 +4,7 @@ import type { WithId } from '@medplum/core';
 import type { Condition, Encounter, Patient } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { JSX } from 'react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -99,5 +99,23 @@ describe('ConditionModal', () => {
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Searching')).toBeInTheDocument();
     expect(await screen.findByRole('radio', { name: 'J45.909 Asthma' })).toBeInTheDocument();
+  });
+
+  test('stays on the new tab while the submitted diagnosis is saving', async () => {
+    medplum.valueSetExpand = vi.fn().mockResolvedValue({
+      resourceType: 'ValueSet',
+      expansion: { contains: [{ code: 'A00.9', display: 'Cholera, unspecified' }] },
+    });
+    const onSubmit = vi.fn();
+    const user = userEvent.setup();
+    render(modal({ onSubmit }));
+
+    await user.click(screen.getByRole('tab', { name: 'New Diagnosis' }));
+    await user.type(await screen.findByRole('searchbox', { name: 'ICD-10 Code' }), 'cholera');
+    await user.click(await screen.findByText('Cholera, unspecified'));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add Diagnosis' }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('tab', { name: 'New Diagnosis' })).toHaveAttribute('aria-selected', 'true');
   });
 });
