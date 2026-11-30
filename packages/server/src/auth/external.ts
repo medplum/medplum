@@ -25,7 +25,7 @@ import { getClientRedirectUri } from '../oauth/clients';
 import type { CodeChallengeMethod } from '../oauth/utils';
 import { getClientApplication, hashCode, isExternalEmailUnverified, tryLogin } from '../oauth/utils';
 import { getCacheRedis } from '../redis';
-import { safeFetch } from '../util/url';
+import { getProjectScopedUrl, safeFetch } from '../util/url';
 import { makeValidationMiddleware } from '../util/validator';
 import { getDomainConfiguration } from './method';
 
@@ -142,7 +142,7 @@ export async function externalStartHandler(req: Request, res: Response): Promise
 
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', idp.clientId);
-  url.searchParams.set('redirect_uri', getExternalCallbackUrl(callbackClientId));
+  url.searchParams.set('redirect_uri', getExternalCallbackUrl(req, callbackClientId));
   // Matches the scope sent by `getExternalAuthRedirectUri` (client) and `isExternalAuth` (domain)
   url.searchParams.set(
     'scope',
@@ -225,7 +225,7 @@ export async function externalCallbackHandler(req: Request, res: Response): Prom
     return;
   }
 
-  const userInfo = await verifyExternalCode(idp, code, idpVerifier, callbackClientId);
+  const userInfo = await verifyExternalCode(idp, code, idpVerifier, getExternalCallbackUrl(req, callbackClientId));
 
   let identity: ExternalLoginIdentity;
   try {
@@ -451,14 +451,14 @@ function getIdentityMappingMode(idp: IdentityProvider): IdentityMappingMode {
  * @param idp - The identity provider configuration.
  * @param code - The authorization code.
  * @param codeVerifier - The code verifier.
- * @param callbackClientId - The client ID from the per-client callback path, if any.
+ * @param redirectUri - The redirect URI sent in the authorization request.
  * @returns ID token claims.
  */
 async function verifyExternalCode(
   idp: IdentityProvider,
   code: string,
   codeVerifier: string | undefined,
-  callbackClientId: string | undefined
+  redirectUri: string
 ): Promise<Record<string, unknown>> {
   if (!idp.tokenUrl) {
     throw new OperationOutcomeError(badRequest('Missing token URL for external identity provider'));
@@ -473,7 +473,7 @@ async function verifyExternalCode(
   const params = new URLSearchParams();
   params.append('grant_type', OAuthGrantType.AuthorizationCode);
   // Must match the redirect_uri of the authorization request
-  params.append('redirect_uri', getExternalCallbackUrl(callbackClientId));
+  params.append('redirect_uri', redirectUri);
   params.append('code', code);
 
   if (idp.usePkce && codeVerifier) {
@@ -552,12 +552,15 @@ async function verifyExternalIdToken(idp: IdentityProvider, idToken: unknown): P
 }
 
 /**
- * Returns the redirect URI registered with the identity provider.
+ * Returns the redirect URI registered with the identity provider, scoped to the request's project, if any.
+ * @param req - The HTTP request.
  * @param callbackClientId - The client ID for the per-client callback, or undefined for the shared callback.
  * @returns The callback URL.
  */
-function getExternalCallbackUrl(callbackClientId: string | undefined): string {
-  return getConfig().baseUrl + 'auth/external' + (callbackClientId === undefined ? '' : '/' + callbackClientId);
+function getExternalCallbackUrl(req: Request, callbackClientId: string | undefined): string {
+  const baseUrl = getConfig().baseUrl;
+  const path = 'auth/external' + (callbackClientId === undefined ? '' : '/' + callbackClientId);
+  return getProjectScopedUrl(req.originalUrl, baseUrl, concatUrls(baseUrl, path));
 }
 
 function getExternalAuthStateKey(state: string): string {

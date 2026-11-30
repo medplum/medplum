@@ -1390,6 +1390,26 @@ describe('External', () => {
       expect(redirect.searchParams.get('code_challenge')).toBe(codeChallenge);
     });
 
+    test('Project-scoped start and callback use the project-scoped redirect URI', async () => {
+      const scopedPath = `projects/${otherProject.id}/auth/external/${otherClient.id}`;
+      const res = await request(app)
+        .post(`/projects/${otherProject.id}/auth/external/start`)
+        .type('json')
+        .send({ clientId: otherClient.id, redirectUri, codeChallenge, codeChallengeMethod });
+      expect(res).toHaveStatus(200);
+      const url = new URL(res.body.url);
+      expect(url.searchParams.get('redirect_uri')).toBe(getConfig().baseUrl + scopedPath);
+
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(() => mockFetchJson(buildTokens(otherEmail)));
+      const res2 = await request(app).get(
+        appendQueryParams('/' + scopedPath, { code: randomUUID(), state: url.searchParams.get('state') as string })
+      );
+      expect(res2).toHaveStatus(302);
+      const tokenBody = new URLSearchParams(fetchMock.mock.calls[0][1]?.body as string);
+      expect(tokenBody.get('redirect_uri')).toBe(getConfig().baseUrl + scopedPath);
+    });
+
     test('Plain code challenge is not copied to the sign-in page URL', async () => {
       const state = await startState({ domain, codeChallenge: randomUUID(), codeChallengeMethod: 'plain' });
       fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email)));
