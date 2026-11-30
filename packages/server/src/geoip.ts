@@ -7,6 +7,7 @@ import { Reader } from 'maxmind';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { ServerConfig } from './config/utils';
 import { globalLogger } from './logger';
 import { isUnsafeIpAddress } from './util/url';
 
@@ -28,9 +29,10 @@ let countryReader: Reader<CountryResponse> | undefined;
 /**
  * Opens the ASN and Country MMDB databases.
  * Never throws: a missing or invalid database is logged and its lookups return undefined.
- * @param dir - Directory containing `asn.mmdb` and `country.mmdb`.
+ * @param config - The server config. `geoipDir` is the directory containing `asn.mmdb` and `country.mmdb`.
  */
-export async function initGeoIp(dir = DEFAULT_GEOIP_DIR): Promise<void> {
+export async function initGeoIp(config: ServerConfig): Promise<void> {
+  const dir = config.geoipDir ?? DEFAULT_GEOIP_DIR;
   if (!existsSync(dir)) {
     // Expected outside the official Docker image (local development, npm installs)
     globalLogger.info('GeoIP databases not found; IP lookups disabled', { dir });

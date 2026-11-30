@@ -39,8 +39,9 @@ tsconfig.build.tsbuildinfo
 # Tarballs
 *.tar.gz
 
-# Generated Docker build assets (scripts/download-geoip.sh)
+# GeoIP databases (scripts/download-geoip.sh)
 build-assets/
+packages/server/geoip/
 
 # Deb files
 *.deb
