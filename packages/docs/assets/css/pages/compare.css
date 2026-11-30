@@ -28,6 +28,12 @@
   overflow: visible;
 }
 
+.compare-corrections {
+  margin: 1.5rem 0 0;
+  color: var(--landing-color-muted);
+  font: 0.875rem/1.5 var(--landing-font-body);
+}
+
 .compare-detail-title {
   max-width: 60rem;
 }
