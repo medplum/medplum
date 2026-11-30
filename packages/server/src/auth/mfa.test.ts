@@ -246,7 +246,7 @@ describe('MFA', () => {
       })
     );
 
-    const getStatus = async (
+    const getMfaStatus = async (
       issuer: WithId<ClientApplication>,
       target: WithId<ProjectMembership>
     ): Promise<request.Response> => {
@@ -266,11 +266,11 @@ describe('MFA', () => {
       return request(app).get('/auth/mfa/status').set('Authorization', `Bearer ${res2.body.access_token}`);
     };
 
-    const res1 = await getStatus(client, membership);
+    const res1 = await getMfaStatus(client, membership);
     expect(res1).toHaveStatus(403);
     expect(res1.body.email).toBeUndefined();
 
-    const res2 = await getStatus(ownerClient, ownerMembership);
+    const res2 = await getMfaStatus(ownerClient, ownerMembership);
     expect(res2).toHaveStatus(200);
   });
 
@@ -2304,13 +2304,13 @@ describe('MFA', () => {
       new URL(body.enrollUri).searchParams.get('secret') as string;
     const startLogin = async (): Promise<any> =>
       (await request(app).post('/auth/login').type('json').send({ email, password, scope: 'openid' })).body;
-    const getStatus = async (): Promise<any> =>
+    const getMfaStatus = async (): Promise<any> =>
       (await request(app).get('/auth/mfa/status').set('Authorization', `Bearer ${accessToken}`)).body;
 
     // Each login and session is offered its own secret, stable across repeated reads
     const otherLogin = await startLogin();
-    const sessionSecret = getSecret(await getStatus());
-    expect(getSecret(await getStatus())).toBe(sessionSecret);
+    const sessionSecret = getSecret(await getMfaStatus());
+    expect(getSecret(await getMfaStatus())).toBe(sessionSecret);
     const login = await startLogin();
     const secret = getSecret(login);
     expect(getSecret((await request(app).get(`/auth/login/${login.login}`)).body)).toBe(secret);
