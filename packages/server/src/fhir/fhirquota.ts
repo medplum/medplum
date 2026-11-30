@@ -152,42 +152,83 @@ export class FhirRateLimiter {
     this.delta += points;
     await this.checkInMemoryBlock(points);
 
-    try {
-      const result = await this.limiter.consume(this.userKey, points);
-      if (this.delta > this.logThreshold) {
-        this.logger.warn('High rate limit consumption', {
-          limit: this.limiter.points,
-          used: result.consumedPoints,
-          msToReset: result.msBeforeNext,
-        });
-        this.logThreshold = Number.POSITIVE_INFINITY; // Disable additional logs for this request
-      }
-      const projectResult = await this.projectLimiter.consume(this.projectKey, points);
-      this.setState(result, projectResult);
-      this.trackActiveConsumer(result.consumedPoints);
-    } catch (err: unknown) {
-      if (err instanceof Error) {
-        this.logger.error('Error updating FHIR quota', err);
+    // Consume both limits concurrently, so they share one round trip to Redis
+    const [userOutcome, projectOutcome] = await Promise.allSettled([
+      this.limiter.consume(this.userKey, points),
+      this.projectLimiter.consume(this.projectKey, points),
+    ]);
 
-        if (!this.enabled) {
-          return;
-        }
-        throw err;
-      } else if (!(err instanceof RateLimiterRes)) {
-        this.logger.error('Unhandled rate limiter response', { response: JSON.stringify(err) });
+    if (userOutcome.status === 'rejected') {
+      const userLimited = this.getLimitedResult(userOutcome.reason);
+      if (!userLimited) {
         return;
       }
-      const result = err;
-      this.setState(result);
-      this.trackActiveConsumer(result.consumedPoints);
-      this.logger.warn('User rate limited', {
-        limit: this.limiter.points,
-        used: result.consumedPoints,
-        msToReset: result.msBeforeNext,
-        enabled: this.enabled,
-      });
-      await this.block(points, result);
+      // A request rejected by the user limit is not charged to the project, so one user cannot exhaust the Project's quota.
+      // The project outcome is otherwise ignored: the user limit already decides the response.
+      if (projectOutcome.status === 'fulfilled' || projectOutcome.reason instanceof RateLimiterRes) {
+        await this.projectLimiter
+          .reward(this.projectKey, points)
+          .catch((err: Error) => this.logger.error('Error refunding FHIR project quota', err));
+      }
+      this.trackActiveConsumer(userLimited.consumedPoints);
+      await this.reject(points, userLimited);
+      return;
     }
+
+    const userResult = userOutcome.value;
+    if (this.delta > this.logThreshold) {
+      this.logger.warn('High rate limit consumption', {
+        limit: this.limiter.points,
+        used: userResult.consumedPoints,
+        msToReset: userResult.msBeforeNext,
+      });
+      this.logThreshold = Number.POSITIVE_INFINITY; // Disable additional logs for this request
+    }
+
+    if (projectOutcome.status === 'rejected') {
+      const projectLimited = this.getLimitedResult(projectOutcome.reason);
+      if (!projectLimited) {
+        return;
+      }
+      this.trackActiveConsumer(userResult.consumedPoints);
+      await this.reject(points, projectLimited);
+      return;
+    }
+
+    this.setState(userResult, projectOutcome.value);
+    this.trackActiveConsumer(userResult.consumedPoints);
+  }
+
+  /**
+   * Interprets a rejected rate limiter consume.
+   * @param reason - The rejection reason.
+   * @returns The over-limit result, or undefined if the consume failed and the request should proceed.
+   * @throws {Error} The consume error, when the FHIR quota is enabled.
+   */
+  private getLimitedResult(reason: unknown): RateLimiterRes | undefined {
+    if (reason instanceof RateLimiterRes) {
+      return reason;
+    }
+    if (reason instanceof Error) {
+      this.logger.error('Error updating FHIR quota', reason);
+      if (!this.enabled) {
+        return undefined;
+      }
+      throw reason;
+    }
+    this.logger.error('Unhandled rate limiter response', { response: JSON.stringify(reason) });
+    return undefined;
+  }
+
+  private async reject(points: number, result: RateLimiterRes): Promise<void> {
+    this.setState(result);
+    this.logger.warn('User rate limited', {
+      limit: this.limiter.points,
+      used: result.consumedPoints,
+      msToReset: result.msBeforeNext,
+      enabled: this.enabled,
+    });
+    await this.block(points, result);
   }
 
   async checkInMemoryBlock(points: number): Promise<void> {

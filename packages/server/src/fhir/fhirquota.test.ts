@@ -6,14 +6,15 @@ import type { Express } from 'express';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
+import { vi } from 'vitest';
 import { inviteUser } from '../admin/invite';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
-import { getRateLimitRedis } from '../redis';
+import { getRateLimitRedis, getRedisRateLimiter } from '../redis';
 import type { TestRedisConfig } from '../test.setup';
-import { createTestProject, deleteRedisKeys } from '../test.setup';
-import { getActiveRateLimitKey } from './fhirquota';
+import { addTestUser, createTestProject, deleteRedisKeys } from '../test.setup';
+import { FHIR_RATE_LIMIT_DURATION, FHIR_RATE_LIMIT_PROJECT_PREFIX, getActiveRateLimitKey } from './fhirquota';
 
 describe('FHIR Rate Limits', () => {
   let app: Express;
@@ -345,5 +346,80 @@ describe('FHIR Rate Limits', () => {
     const activeKey = getActiveRateLimitKey(project.id);
     const members = await redis.zrevrange(activeKey, 0, -1);
     expect(members).toContain(membership.id);
+  });
+
+  test('Tracks own consumption of user rejected by Project level limit', async () => {
+    config.defaultFhirQuota = 1000;
+    await initApp(app, config);
+    const { accessToken, project } = await createTestProject({
+      withAccessToken: true,
+      project: { systemSetting: [{ name: 'totalFhirQuota', valueInteger: 100 }] },
+    });
+    const other = await addTestUser(project);
+
+    const res = await request(app)
+      .post('/fhir/R4/Patient')
+      .auth(accessToken, { type: 'bearer' })
+      .send({ resourceType: 'Patient' });
+    expect(res).toHaveStatus(201);
+
+    const res2 = await request(app)
+      .post('/fhir/R4/Patient')
+      .auth(other.accessToken, { type: 'bearer' })
+      .send({ resourceType: 'Patient' });
+    expect(res2).toHaveStatus(429);
+
+    // Scored by the user's own consumption, not the Project's
+    const score = await getRateLimitRedis().zscore(getActiveRateLimitKey(project.id), other.membership.id);
+    expect(score).toStrictEqual('100');
+  });
+
+  test('Does not charge Project for request rejected by user limit', async () => {
+    config.defaultFhirQuota = 20;
+    await initApp(app, config);
+    const { accessToken, project } = await createTestProject({
+      withAccessToken: true,
+      project: { systemSetting: [{ name: 'totalFhirQuota', valueInteger: 1000 }] },
+    });
+
+    const res = await request(app).get('/fhir/R4/Patient?_count=20').auth(accessToken, { type: 'bearer' }).send();
+    expect(res).toHaveStatus(200);
+    const res2 = await request(app).get('/fhir/R4/Patient').auth(accessToken, { type: 'bearer' }).send();
+    expect(res2).toHaveStatus(429);
+
+    const projectLimiter = getRedisRateLimiter(
+      getRateLimitRedis(),
+      FHIR_RATE_LIMIT_PROJECT_PREFIX,
+      1000,
+      FHIR_RATE_LIMIT_DURATION
+    );
+    expect((await projectLimiter.get(project.id))?.consumedPoints).toStrictEqual(20);
+  });
+
+  test('Rejects over user limit when Project limit errors', async () => {
+    config.defaultFhirQuota = 20;
+    await initApp(app, config);
+    const { accessToken } = await createTestProject({
+      withAccessToken: true,
+      project: { systemSetting: [{ name: 'totalFhirQuota', valueInteger: 1000 }] },
+    });
+
+    const res = await request(app).get('/fhir/R4/Patient?_count=20').auth(accessToken, { type: 'bearer' }).send();
+    expect(res).toHaveStatus(200);
+
+    const projectLimiter = getRedisRateLimiter(
+      getRateLimitRedis(),
+      FHIR_RATE_LIMIT_PROJECT_PREFIX,
+      1000,
+      FHIR_RATE_LIMIT_DURATION
+    );
+    const consumeSpy = vi.spyOn(projectLimiter, 'consume').mockRejectedValueOnce(new Error('Redis unavailable'));
+    try {
+      const res2 = await request(app).get('/fhir/R4/Patient').auth(accessToken, { type: 'bearer' }).send();
+      expect(res2).toHaveStatus(429);
+      expect(consumeSpy).toHaveBeenCalled();
+    } finally {
+      consumeSpy.mockRestore();
+    }
   });
 });
