@@ -298,6 +298,8 @@ export function mapNppesTelecom(address: NppesAddress | undefined): ContactPoint
 
 // NUCC specialties: primary first, no duplicate codes
 // Same code repeats once per state license in NPPES. Codes come from NPPES as-is; nothing is mapped or invented.
+// No Coding.display: NPPES `desc` is "Classification, Specialization" ("Social Worker, Clinical"), not NUCC's
+// display ("Clinical Social Worker"), so it goes in `text` only.
 export function mapNppesTaxonomies(taxonomies: NppesTaxonomy[] | undefined): CodeableConcept[] | undefined {
   const seen = new Set<string>();
   const specialties: CodeableConcept[] = [];
@@ -308,7 +310,7 @@ export function mapNppesTaxonomies(taxonomies: NppesTaxonomy[] | undefined): Cod
       continue;
     }
     seen.add(code);
-    specialties.push({ coding: [{ system: NUCC_SYSTEM, code, display: t.desc }], text: t.desc });
+    specialties.push({ coding: [{ system: NUCC_SYSTEM, code }], text: t.desc });
   }
   return specialties.length > 0 ? specialties : undefined;
 }

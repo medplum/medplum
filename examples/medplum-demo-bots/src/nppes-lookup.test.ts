@@ -365,7 +365,7 @@ test('mapNppesTaxonomies puts the primary first and removes repeated codes', () 
   const specialties = mapNppesTaxonomies(SAMPLESON.taxonomies);
   expect(specialties?.map((s) => s.coding?.[0]?.code)).toEqual(['207R00000X', '207RE0101X']);
   expect(specialties?.[0]).toEqual({
-    coding: [{ system: NUCC_SYSTEM, code: '207R00000X', display: 'Internal Medicine' }],
+    coding: [{ system: NUCC_SYSTEM, code: '207R00000X' }],
     text: 'Internal Medicine',
   });
   expect(mapNppesTaxonomies([])).toBeUndefined();
