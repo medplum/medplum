@@ -40,7 +40,6 @@ tsconfig.build.tsbuildinfo
 *.tar.gz
 
 # GeoIP databases (scripts/download-geoip.sh)
-build-assets/
 packages/server/geoip/
 
 # Deb files
