@@ -44,6 +44,8 @@ Execution audit events that pass the trigger filter are also sent to the server 
 
 The captured console output in `outcomeDesc` retains the end of the output, so earlier messages can be truncated. The server settings `maxBotLogLengthForResource` and `maxBotLogLengthForLogs` control the limits independently; both default to 10,240 UTF-16 code units.
 
+On the `awslambda` runtime, AWS returns only the last 4 KB of the function's execution log in the invocation response. This truncation happens before Medplum applies `maxBotLogLengthForResource` and `maxBotLogLengthForLogs`; increasing those settings cannot recover earlier output.
+
 <span id="troubleshooting"></span>
 
 ## Diagnose by workflow stage

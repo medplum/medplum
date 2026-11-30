@@ -76,7 +76,7 @@ Retain the artifact and its source revision for each release. Promoting the test
 
 ## Set up deployment and execution identities {#setting-up-your-permissions}
 
-Create a [ClientApplication](/docs/auth/client-credentials) for the deployment environment. Bot deployment requires project-administrator or super-administrator status and write access to the Bot. Scope the CI credential to the intended project and store its secret in your CI secret manager.
+Create a [ClientApplication](/docs/auth/client-credentials) for the deployment environment. Bot deployment requires project-administrator or super-administrator status and write access to the Bot. Set `admin: true` on the deployment client's `ProjectMembership` and assign it an `AccessPolicy` that grants write access to `Bot`. Scope the CI credential to the intended project and store its secret in your CI secret manager.
 
 The CLI accepts these environment variables:
 
