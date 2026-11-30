@@ -40,15 +40,16 @@ export async function initGeoIp(config: ServerConfig): Promise<void> {
     countryReader = undefined;
     return;
   }
-  asnReader = await openReader<AsnResponse>(join(dir, 'asn.mmdb'), 'ASN');
-  countryReader = await openReader<CountryResponse>(join(dir, 'country.mmdb'), 'Country');
+  // Also accept MaxMind's GeoIP2 ISP and City databases, which share these record schemas
+  asnReader = await openReader<AsnResponse>(join(dir, 'asn.mmdb'), ['ASN', 'ISP']);
+  countryReader = await openReader<CountryResponse>(join(dir, 'country.mmdb'), ['Country', 'City']);
 }
 
-async function openReader<T extends Response>(path: string, expectedType: string): Promise<Reader<T> | undefined> {
+async function openReader<T extends Response>(path: string, expectedTypes: string[]): Promise<Reader<T> | undefined> {
   try {
     const reader = new Reader<T>(await readFile(path));
     const { databaseType, buildEpoch } = reader.metadata;
-    if (!databaseType.includes(expectedType)) {
+    if (!expectedTypes.some((type) => databaseType.includes(type))) {
       throw new Error(`Unexpected database type: ${databaseType}`);
     }
     globalLogger.info('GeoIP database loaded', { path, databaseType, buildEpoch: buildEpoch.toISOString() });

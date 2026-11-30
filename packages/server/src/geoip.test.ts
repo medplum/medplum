@@ -121,6 +121,12 @@ describe('GeoIP', () => {
     );
   });
 
+  test('Accepts MaxMind GeoIP2 ISP and City databases', async () => {
+    writeDbs({ ...asnDb, databaseType: 'GeoIP2-ISP' }, { ...countryDb, databaseType: 'GeoIP2-City' });
+    await initGeoIp({ geoipDir: dir } as ServerConfig);
+    expect(lookupIpAddress('8.8.8.8')).toStrictEqual({ asn: 15169, asOrganization: 'Google LLC', countryCode: 'US' });
+  });
+
   test('Missing directory logs info, not a warning', async () => {
     const warnSpy = vi.spyOn(globalLogger, 'warn');
     const infoSpy = vi.spyOn(globalLogger, 'info');
