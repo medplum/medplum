@@ -15,7 +15,7 @@ export interface PractitionerCardProps {
 }
 
 /**
- * Shows one practitioner as a card: name, specialty, address, and phone.
+ * Shows one practitioner as a card: name, former names, specialty, address, and phone.
  * Everything is read from the FHIR Practitioner and PractitionerRole, not from the NPPES JSON.
  * Lines with no data are left out.
  * @param props - The FHIR Practitioner and PractitionerRole to show.
@@ -24,6 +24,12 @@ export interface PractitionerCardProps {
 export function PractitionerCard(props: PractitionerCardProps): JSX.Element {
   const { practitioner, role } = props;
   const name = formatDisplayName(practitioner.name?.[0]);
+  // NPPES name searches also match former names, so show them: otherwise a "Smith" search can return "Deanna Aguiar"
+  // with nothing on the card explaining the match.
+  const formerNames = (practitioner.name ?? [])
+    .filter((n) => n.use === 'old')
+    .map(formatDisplayName)
+    .filter(Boolean);
   // The converter puts the primary specialty first.
   const [primarySpecialty, ...otherSpecialties] = role.specialty ?? [];
   const address = formatAddress(practitioner.address?.[0]);
@@ -35,6 +41,11 @@ export function PractitionerCard(props: PractitionerCardProps): JSX.Element {
         <Text fw={600} size="lg">
           {name || 'Name not listed'}
         </Text>
+        {formerNames.length > 0 && (
+          <Text size="sm" c="dimmed">
+            Formerly {formerNames.join(', ')}
+          </Text>
+        )}
 
         {primarySpecialty && <Text c="blue.7">{primarySpecialty.text}</Text>}
         {otherSpecialties.length > 0 && (
