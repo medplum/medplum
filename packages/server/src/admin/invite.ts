@@ -7,6 +7,7 @@ import {
   badRequest,
   conflict,
   createReference,
+  DEFAULT_MAX_SEARCH_COUNT,
   escapeSearchValue,
   getReferenceString,
   isCreated,
@@ -39,7 +40,7 @@ import { sendEmail } from '../email/email';
 import { getAllowedProjects, getRepoForProjects } from '../fhir/accesspolicy';
 import { getDefaultAccessPolicy, getDefaultPatientAccessPolicy } from '../fhir/default-access-policies';
 import type { SystemRepository } from '../fhir/repo';
-import { getProjectSystemRepo } from '../fhir/repo';
+import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
 import { sendFhirResponse } from '../fhir/response';
 import { getLogger } from '../logger';
 import { generateSecret } from '../oauth/keys';
@@ -318,7 +319,11 @@ async function upsertProfileResource(
 
       // Match RelatedPerson for the requested patient
       if (resourceType === 'RelatedPerson' && patient) {
-        filters.push({ code: 'patient', operator: Operator.EQUALS, value: patient.reference as string });
+        filters.push({
+          code: 'patient',
+          operator: Operator.EQUALS,
+          value: (resource as RelatedPerson).patient.reference as string,
+        });
       }
 
       // Inviting by email may match an existing profile (e.g. a previously
@@ -346,7 +351,7 @@ async function upsertProfileResource(
           return profile;
         },
         {
-          resourceTypes: [resourceType, 'ProjectMembership'],
+          resourceTypes: [resourceType],
           source: 'upsertProfileResource',
           serializable: true, // serializable to ensure unique resource creation
         }
@@ -370,29 +375,41 @@ async function upsertProfileResource(
 
 /**
  * Searches for existing profile resources for the invited user.
- * @param systemRepo - The system repository.
+ * A profile is unavailable if any membership in the project for another user references it,
+ * including inactive memberships, so that reactivating a membership never leaves two users on one profile.
+ * @param projectSystemRepo - The project system repository.
  * @param searchRequest - The profile search criteria.
  * @param project - The project.
  * @param user - The invited user.
  * @returns The matching profiles.
  */
 async function searchAvailableProfiles(
-  systemRepo: SystemRepository,
+  projectSystemRepo: SystemRepository,
   searchRequest: SearchRequest<ProfileResource>,
   project: WithId<Project>,
   user: WithId<User>
 ): Promise<WithId<ProfileResource>[]> {
-  const profiles = await systemRepo.searchResources(searchRequest);
+  const profiles = await projectSystemRepo.searchResources<ProfileResource>({
+    ...searchRequest,
+    count: DEFAULT_MAX_SEARCH_COUNT,
+  });
   if (profiles.length === 0) {
     return profiles;
   }
-  const memberships = await systemRepo.searchResources<ProjectMembership>({
+  if (profiles.length >= DEFAULT_MAX_SEARCH_COUNT) {
+    throw new OperationOutcomeError(badRequest('Too many matching profiles'));
+  }
+  const memberships = await getGlobalSystemRepo().searchResources<ProjectMembership>({
     resourceType: 'ProjectMembership',
     filters: [
       { code: 'project', operator: Operator.EQUALS, value: getReferenceString(project) },
       { code: 'profile', operator: Operator.EQUALS, value: profiles.map(getReferenceString).join(',') },
     ],
+    count: DEFAULT_MAX_SEARCH_COUNT,
   });
+  if (memberships.length >= DEFAULT_MAX_SEARCH_COUNT) {
+    throw new OperationOutcomeError(badRequest('Too many matching profiles'));
+  }
   const userRef = getReferenceString(user);
   const assigned = new Set(
     memberships.filter((m) => m.user?.reference !== userRef).map((m) => m.profile?.reference as string)

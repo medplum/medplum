@@ -387,6 +387,29 @@ describe('Admin Invite', () => {
     expect(res2.body.profile.reference).toStrictEqual(res1.body.profile.reference);
   });
 
+  test('Invite patient by email with inactive existing member', () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject();
+      const email = `bob${randomUUID()}@example.com`;
+      const member = await addTestUser(project, { resourceType: 'Patient' });
+      const systemRepo = await getProjectSystemRepo(project);
+      const existing = await systemRepo.updateResource({
+        ...member.profile,
+        telecom: [...(member.profile.telecom ?? []), { system: 'email', value: email }],
+      });
+      await getGlobalSystemRepo().updateResource({ ...member.membership, active: false });
+
+      const { profile } = await inviteUser({
+        project,
+        resourceType: 'Patient',
+        firstName: 'Bob',
+        lastName: 'Jones',
+        email,
+        sendEmail: false,
+      });
+      expect(profile.id).not.toStrictEqual(existing.id);
+    }));
+
   test('Specified practitioner to project', async () => {
     // First, Alice creates a project
     const { project, accessToken } = await withTestContext(() =>
