@@ -33,6 +33,9 @@ tar \
   packages/fhir-router/package.json \
   packages/server/package.json
 
+# Download and validate GeoIP databases into packages/server/geoip
+./scripts/download-geoip.sh
+
 # Build server "runtime" tarball
 tar \
   --no-xattrs \
@@ -45,7 +48,8 @@ tar \
   packages/core/dist \
   packages/definitions/dist \
   packages/fhir-router/dist \
-  packages/server/dist
+  packages/server/dist \
+  packages/server/geoip
 
 # Supply chain attestations
 # See: https://docs.docker.com/scout/policy/#supply-chain-attestations
