@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { sleep } from '@medplum/core';
+import { LRUCache, sleep } from '@medplum/core';
 import Redis from 'ioredis';
 import { randomUUID } from 'node:crypto';
+import { RateLimiterRedis } from 'rate-limiter-flexible';
 import type { ServerConfig } from './config/utils';
 import { getLogger, globalLogger } from './logger';
 
@@ -133,6 +134,41 @@ export function getCacheRedis(): RedisWithoutDuplicate {
  */
 export function getRateLimitRedis(): RedisWithoutDuplicate {
   return getRedisInstance('rateLimit');
+}
+
+const rateLimiters = new WeakMap<Redis, LRUCache<RateLimiterRedis>>();
+
+/**
+ * Returns a shared rate limiter for the given Redis client and limit settings.
+ *
+ * Constructing a `RateLimiterRedis` registers its Lua script on the client: the script is hashed,
+ * and the next call sends the full script (`EVAL`) instead of its hash (`EVALSHA`).
+ * Limiters hold no per-key state, so they are reused across requests instead.
+ *
+ * @param client - The Redis client that stores the rate limit counters.
+ * @param keyPrefix - The prefix for the rate limit keys.
+ * @param points - The maximum number of points per duration.
+ * @param duration - The duration in seconds.
+ * @returns The rate limiter.
+ */
+export function getRedisRateLimiter(
+  client: Redis,
+  keyPrefix: string,
+  points: number,
+  duration: number
+): RateLimiterRedis {
+  let limiters = rateLimiters.get(client);
+  if (!limiters) {
+    limiters = new LRUCache(1000);
+    rateLimiters.set(client, limiters);
+  }
+  const key = `${keyPrefix}|${points}|${duration}`;
+  let limiter = limiters.get(key);
+  if (!limiter) {
+    limiter = new RateLimiterRedis({ keyPrefix, storeClient: client, points, duration });
+    limiters.set(key, limiter);
+  }
+  return limiter;
 }
 
 /**

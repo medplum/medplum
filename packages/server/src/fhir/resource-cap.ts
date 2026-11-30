@@ -10,8 +10,10 @@ import {
 } from '@medplum/core';
 import type { ResourceType } from '@medplum/fhirtypes';
 import type Redis from 'ioredis';
-import { RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible';
+import type { RateLimiterRedis } from 'rate-limiter-flexible';
+import { RateLimiterRes } from 'rate-limiter-flexible';
 import type { AuthState } from '../oauth/middleware';
+import { getRedisRateLimiter } from '../redis';
 import { getRepoForLogin } from './accesspolicy';
 import { repoAccess } from './repository/access-tracker';
 import { SelectQuery, Union } from './sql';
@@ -32,12 +34,7 @@ export class ResourceCap {
   private initPromise?: Promise<void>;
 
   constructor(redis: Redis, authState: AuthState, projectLimit: number, logger: Logger) {
-    this.limiter = new RateLimiterRedis({
-      keyPrefix: 'medplum:resource-cap:',
-      storeClient: redis,
-      points: projectLimit,
-      duration: ONE_DAY,
-    });
+    this.limiter = getRedisRateLimiter(redis, 'medplum:resource-cap:', projectLimit, ONE_DAY);
     this.projectKey = authState.project.id;
     this.authState = authState;
     this.logger = logger;

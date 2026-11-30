@@ -4,9 +4,11 @@ import type { Logger } from '@medplum/core';
 import { deepClone, LRUCache, OperationOutcomeError, setRateLimitReset, tooManyRequests } from '@medplum/core';
 import type { Response } from 'express';
 import type Redis from 'ioredis';
-import { RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible';
+import type { RateLimiterRedis } from 'rate-limiter-flexible';
+import { RateLimiterRes } from 'rate-limiter-flexible';
 import { getConfig } from '../config/loader';
 import type { AuthState } from '../oauth/middleware';
+import { getRedisRateLimiter } from '../redis';
 
 export const FHIR_RATE_LIMIT_MEMBERSHIP_PREFIX = 'medplum:rl:fhir:membership:';
 export const FHIR_RATE_LIMIT_PROJECT_PREFIX = 'medplum:rl:fhir:project:';
@@ -89,20 +91,15 @@ export class FhirRateLimiter {
 
   constructor(redis: Redis, authState: AuthState, userLimit: number, projectLimit: number, logger: Logger) {
     this.redis = redis;
-    this.limiter = new RateLimiterRedis({
-      keyPrefix: FHIR_RATE_LIMIT_MEMBERSHIP_PREFIX,
-      storeClient: redis,
-      points: userLimit,
-      duration: FHIR_RATE_LIMIT_DURATION,
-    });
+    this.limiter = getRedisRateLimiter(redis, FHIR_RATE_LIMIT_MEMBERSHIP_PREFIX, userLimit, FHIR_RATE_LIMIT_DURATION);
     this.userKey = authState.membership.id;
 
-    this.projectLimiter = new RateLimiterRedis({
-      keyPrefix: FHIR_RATE_LIMIT_PROJECT_PREFIX,
-      storeClient: redis,
-      points: projectLimit,
-      duration: FHIR_RATE_LIMIT_DURATION,
-    });
+    this.projectLimiter = getRedisRateLimiter(
+      redis,
+      FHIR_RATE_LIMIT_PROJECT_PREFIX,
+      projectLimit,
+      FHIR_RATE_LIMIT_DURATION
+    );
     this.projectKey = authState.project.id;
 
     this.delta = 0;

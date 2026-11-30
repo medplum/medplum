@@ -3,11 +3,10 @@
 import { deepClone, LRUCache, setRateLimitReset, tooManyRequests } from '@medplum/core';
 import type { OperationOutcome } from '@medplum/fhirtypes';
 import type { Handler, Request, Response } from 'express';
-import type { RateLimiterRes } from 'rate-limiter-flexible';
-import { RateLimiterRedis } from 'rate-limiter-flexible';
+import type { RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible';
 import type { ServerConfig } from './config/utils';
 import { AuthenticatedRequestContext, getRequestContext } from './context';
-import { getRateLimitRedis } from './redis';
+import { getRateLimitRedis, getRedisRateLimiter } from './redis';
 import { getNormalizedPath, matchesIpAccessRule } from './util/url';
 
 // There are four separate rate limits:
@@ -120,13 +119,7 @@ function blockRequest(res: Response, result: RateLimiterRes, limiter: RateLimite
 }
 
 export function getRateLimiter(req: Request, config?: ServerConfig): RateLimiterRedis {
-  const client = getRateLimitRedis();
-  return new RateLimiterRedis({
-    keyPrefix: 'medplum:rl:',
-    storeClient: client,
-    points: getRateLimitForRequest(req, config), // Number of points
-    duration: 60, // Per minute
-  });
+  return getRedisRateLimiter(getRateLimitRedis(), 'medplum:rl:', getRateLimitForRequest(req, config), 60);
 }
 
 function getRateLimitKey(req: Request, config?: ServerConfig): string {
