@@ -5,7 +5,7 @@ import { createReference } from '@medplum/core';
 import type { Appointment, Slot } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { formatZonedDateTimeInput } from '../AppointmentFinder/AppointmentFinder.times';
+import { addDays, formatZonedDateTimeInput } from '../AppointmentFinder/AppointmentFinder.times';
 import { DrRiveraPractitioner, DrRiveraSchedule, SchedulingFixtures } from '../stories/scheduling';
 import { pillRemoveButton } from '../test-utils/asyncAutocomplete';
 import { renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
@@ -77,7 +77,7 @@ describe('SchedulingWorkspace blocked time details', () => {
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
-    expect(pane.getByText('busy-unavailable')).toBeInTheDocument();
+    expect(pane.getByText('Status').nextElementSibling).toHaveTextContent('busy-unavailable');
     expect(await pane.findByText('Dr. Maya Rivera')).toBeInTheDocument();
     expect(pane.getByText(formatWhen(BLOCKED_SLOT) as string)).toBeInTheDocument();
     expect(pane.getByText('Lunch')).toBeInTheDocument();
@@ -128,6 +128,21 @@ describe('SchedulingWorkspace blocked time details', () => {
     expect(screen.getByText('Blocked').closest('.slot')).not.toHaveClass('selected');
   });
 
+  test('blocked time that began before the week shows on it', async () => {
+    await medplum.deleteResource('Slot', BLOCKED_SLOT.id);
+    await medplum.createResource<Slot>({
+      ...BLOCKED_SLOT,
+      id: 'slot-rivera-vacation',
+      start: addDays(new Date(), -14).toISOString(),
+      end: addDays(new Date(), 14).toISOString(),
+      comment: 'Vacation',
+    });
+    renderWithMedplum(<SchedulingWorkspace />, medplum);
+
+    await userEvent.click((await screen.findAllByText('Blocked'))[0]);
+    expect(within(slotDetails() as HTMLElement).getByText('Vacation')).toBeInTheDocument();
+  });
+
   test('a filter hiding a visit hides the Slots it holds, saying so on one left open', async () => {
     await medplum.deleteResource('Slot', BLOCKED_SLOT.id);
     const buffer = await medplum.createResource<Slot>({
@@ -163,7 +178,8 @@ describe('SchedulingWorkspace blocked time details', () => {
     // Cancelling leaves the slot as it was.
     await userEvent.click(pane.getByRole('button', { name: 'Edit' }));
     expect(save()).toBeDisabled();
-    await userEvent.click(pane.getByRole('button', { name: 'Cancel' }));
+    expect(pane.getByRole('heading', { name: 'Edit blocked time' })).toBeInTheDocument();
+    await userEvent.click(pane.getByRole('button', { name: 'Back to Blocked Time' }));
     expect(pane.queryByLabelText('Starts')).not.toBeInTheDocument();
     expect(pane.getByText(formatWhen(BLOCKED_SLOT) as string)).toBeInTheDocument();
 
@@ -232,7 +248,8 @@ describe('SchedulingWorkspace blocked time details', () => {
 
     // Backing out deletes nothing.
     await userEvent.click(pane.getByRole('button', { name: 'Delete' }));
-    await userEvent.click(pane.getByRole('button', { name: 'Back' }));
+    expect(pane.getByRole('heading', { name: 'Delete blocked time' })).toBeInTheDocument();
+    await userEvent.click(pane.getByRole('button', { name: 'Back to Blocked Time' }));
     expect(pane.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
     expect(await medplum.readResource('Slot', BLOCKED_SLOT.id)).toBeDefined();
 
@@ -241,7 +258,7 @@ describe('SchedulingWorkspace blocked time details', () => {
     await userEvent.click(pane.getByRole('button', { name: 'Delete' }));
     await userEvent.click(pane.getByRole('button', { name: 'Confirm Delete' }));
     expect(await pane.findByText('Forbidden')).toBeInTheDocument();
-    await userEvent.click(pane.getByRole('button', { name: 'Back' }));
+    await userEvent.click(pane.getByRole('button', { name: 'Back to Blocked Time' }));
     expect(pane.queryByText('Forbidden')).not.toBeInTheDocument();
 
     await userEvent.click(pane.getByRole('button', { name: 'Delete' }));

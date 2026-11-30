@@ -80,7 +80,7 @@ Retain the artifact and its source revision for each release. Promoting the test
 
 ## Set up deployment and execution identities {#setting-up-your-permissions}
 
-Create a [ClientApplication](/docs/auth/client-credentials) for the deployment environment. Bot deployment requires project-administrator or super-administrator status and write access to the Bot. Scope the CI credential to the intended project and store its secret in your CI secret manager.
+Create a [ClientApplication](/docs/auth/client-credentials) for the deployment environment. Bot deployment requires project-administrator or super-administrator status and write access to the Bot. Set `admin: true` on the deployment client's `ProjectMembership` and assign it an `AccessPolicy` that grants write access to `Bot`. Scope the CI credential to the intended project and store its secret in your CI secret manager.
 
 The CLI accepts these environment variables:
 
@@ -198,7 +198,7 @@ Choose the trigger separately for each Bot, according to the source of work. See
 
 | Work starts when                               | Use                                                                                                                  |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| A matching FHIR resource changes               | A [Subscription](/docs/subscriptions/fhir-event-notifications) with narrow criteria and appropriate interaction or transition filters         |
+| A matching FHIR resource is created or updated | A [Subscription](/docs/subscriptions/fhir-event-notifications) with narrow criteria and appropriate interaction or transition filters         |
 | An application makes an explicit request       | [Execute the Bot](/docs/api/fhir/operations/bot-execute) or expose a [custom FHIR operation](/docs/bots/custom-fhir-operations)      |
 | A scheduled time arrives                       | A [Cron schedule](/docs/bots/bot-cron-job)                                                                           |
 | An external service sends an event             | A [webhook handler](/docs/bots/consuming-webhooks), including the service's authentication or signature verification |

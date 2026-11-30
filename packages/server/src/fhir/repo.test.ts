@@ -63,7 +63,7 @@ import { getRepoForLogin } from './accesspolicy';
 import type { SystemRepository } from './repo';
 import { getShardSystemRepo, Repository } from './repo';
 import { repoAccess } from './repository/access-tracker';
-import { deleteResourceCacheEntry, getResourceCacheEntry } from './repository/resource-cache';
+import { buildResourceCacheDelete, getResourceCacheEntry, writeResourceCache } from './repository/resource-cache';
 import { ExpungedHistoryTag } from './repository/row-builder';
 import { PLACEHOLDER_SHARD_ID } from './sharding';
 import { SelectQuery } from './sql';
@@ -89,6 +89,26 @@ describe('FHIR Repo', () => {
     await shutdownApp();
     stdoutSpy.mockRestore();
   });
+
+  test('Reject non-UUID meta.project', () =>
+    withTestContext(async () => {
+      await expect(
+        systemRepo.createResource<Patient>({ resourceType: 'Patient', meta: { project: 'new' } })
+      ).rejects.toThrow('Invalid meta.project');
+    }));
+
+  test('Login with membership and Project/new placeholder', () =>
+    withTestContext(async () => {
+      const login = await systemRepo.createResource<Login>({
+        resourceType: 'Login',
+        authMethod: 'password',
+        authTime: new Date().toISOString(),
+        user: { reference: 'User/' + randomUUID() },
+        project: { reference: 'Project/new' },
+        membership: { reference: 'ProjectMembership/' + randomUUID() },
+      });
+      expect(login.meta?.project).toBeUndefined();
+    }));
 
   test('getRepoForLogin', async () => {
     await expect(
@@ -336,7 +356,7 @@ describe('FHIR Repo', () => {
   test('Does not cache reads from the reader', () =>
     withTestContext(async () => {
       const patient = await testProjectRepo.createResource<Patient>({ resourceType: 'Patient' });
-      await deleteResourceCacheEntry('Patient', patient.id);
+      await writeResourceCache([buildResourceCacheDelete('Patient', [patient.id])]);
 
       const repo = testProjectRepo.clone();
       repo.setMode(RepositoryMode.READER);
@@ -1231,6 +1251,24 @@ describe('FHIR Repo', () => {
       });
       // Resource should be returned unaltered
       expect(patched.meta?.versionId).toStrictEqual(patient.meta?.versionId);
+    }));
+
+  test('Patch preserves resource type and ID', () =>
+    withTestContext(async () => {
+      const patient = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+
+      await expect(
+        systemRepo.patchResource('Patient', patient.id, [{ op: 'replace', path: '/resourceType', value: ['Patient'] }])
+      ).rejects.toThrow('Patch cannot change resource type');
+      await expect(
+        systemRepo.patchResource('Patient', patient.id, [{ op: 'replace', path: '/id', value: randomUUID() }])
+      ).rejects.toThrow('Patch cannot change resource ID');
+      await expect(
+        systemRepo.updateResource({ ...patient, resourceType: ['Patient'] } as unknown as Patient)
+      ).rejects.toThrow('Invalid resource type');
+
+      const check = await systemRepo.readResource<Patient>('Patient', patient.id);
+      expect(check.meta?.versionId).toStrictEqual(patient.meta?.versionId);
     }));
 
   test('Compartment permissions', () =>
