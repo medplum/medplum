@@ -10,6 +10,7 @@ import {
   handler,
   mapNppesAddress,
   mapNppesName,
+  mapNppesNames,
   mapNppesSex,
   mapNppesStatus,
   mapNppesTaxonomies,
@@ -93,6 +94,63 @@ const MOCKINGTON_JONES: NppesRecord = {
     },
   ],
   taxonomies: [{ code: '363LF0000X', desc: 'Nurse Practitioner, Family', primary: true }],
+};
+
+/**
+ * Individual with other names and multi-state licenses, shaped like a live NPPES record:
+ * a Former Name, a Professional Name that repeats the current name, an Other Name, "--" placeholders and nulls,
+ * a comma-separated credential, one code licensed in three states, and a taxonomy with no license.
+ */
+const EXAMPLEWORTH: NppesRecord = {
+  number: '9990000005',
+  enumeration_type: 'NPI-1',
+  basic: {
+    first_name: 'TAYLOR',
+    middle_name: 'C',
+    last_name: 'EXAMPLEWORTH',
+    name_prefix: '--',
+    name_suffix: '--',
+    credential: 'MSW, LICSW',
+    sex: 'F',
+    status: 'A',
+  },
+  other_names: [
+    {
+      type: 'Former Name',
+      first_name: 'TAYLOR',
+      middle_name: 'C',
+      last_name: 'SAMPLEFORD',
+      prefix: '--',
+      suffix: '--',
+    },
+    {
+      type: 'Professional Name',
+      first_name: 'TAYLOR',
+      middle_name: 'C',
+      last_name: 'EXAMPLEWORTH',
+      prefix: '--',
+      suffix: null,
+      credential: 'LICSW',
+    },
+    { type: 'Other Name', first_name: 'TAY', middle_name: null, last_name: 'EXAMPLEWORTH' },
+  ],
+  addresses: [
+    {
+      address_purpose: 'LOCATION',
+      address_1: '400 SAMPLE AVE',
+      city: 'BOSTON',
+      state: 'MA',
+      postal_code: '02101',
+      country_code: 'US',
+      telephone_number: '617-555-0105',
+    },
+  ],
+  taxonomies: [
+    { code: '1041C0700X', desc: 'Social Worker, Clinical', primary: false, state: 'il', license: 'FAKE-IL-0005' },
+    { code: '1041C0700X', desc: 'Social Worker, Clinical', primary: true, state: 'MA', license: 'FAKE-MA-0005' },
+    { code: '1041C0700X', desc: 'Social Worker, Clinical', primary: false, state: 'RI', license: 'FAKE-RI-0005' },
+    { code: '104100000X', desc: 'Social Worker', primary: false, state: null, license: null },
+  ],
 };
 
 /** An organization (NPI-2): not a Practitioner, so the bot skips it. */
@@ -316,6 +374,27 @@ test('mapNppesName treats the NPPES "--" placeholder as an empty prefix or suffi
   ]);
   const role = bundle.entry?.[1]?.resource as PractitionerRole;
   expect(role.practitioner?.display).toBe("MARY-JANE O'MOCKINGTON-JONES");
+});
+
+test('mapNppesNames keeps the official name first and maps other names by type', () => {
+  expect(mapNppesNames(EXAMPLEWORTH)).toEqual([
+    { use: 'official', family: 'EXAMPLEWORTH', given: ['TAYLOR', 'C'] },
+    // Former Name -> old
+    { use: 'old', family: 'SAMPLEFORD', given: ['TAYLOR', 'C'] },
+    // Professional Name repeats the official name ("--" and null both clean to empty), so it is skipped
+    // Other Name -> no use
+    { family: 'EXAMPLEWORTH', given: ['TAY'] },
+  ]);
+  expect(mapNppesNames({ basic: {} })).toBeUndefined();
+  expect(mapNppesNames(SAMPLESON)).toHaveLength(1);
+});
+
+test('a provider matched on a former name keeps the current name as the display', () => {
+  const bundle = toPractitionerBundle([EXAMPLEWORTH]);
+  const practitioner = bundle.entry?.[0]?.resource as Practitioner;
+  const role = bundle.entry?.[1]?.resource as PractitionerRole;
+  expect(practitioner.name?.map((n) => n.family)).toEqual(['EXAMPLEWORTH', 'SAMPLEFORD', 'EXAMPLEWORTH']);
+  expect(role.practitioner?.display).toBe('TAYLOR C EXAMPLEWORTH');
 });
 
 test('mapNppesSex and mapNppesStatus', () => {

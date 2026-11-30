@@ -68,6 +68,7 @@ export interface NppesRecord {
   basic: NppesBasic;
   addresses?: NppesAddress[];
   taxonomies?: NppesTaxonomy[];
+  other_names?: NppesOtherName[];
 }
 
 export interface NppesBasic {
@@ -79,6 +80,17 @@ export interface NppesBasic {
   credential?: string; // not mapped yet
   sex?: string; // M | F
   status?: string; // A = active
+}
+
+// other names on file; NPPES name searches match these too. Empty fields can be null.
+export interface NppesOtherName {
+  type?: string; // Former Name | Professional Name | Other Name
+  first_name?: string | null;
+  middle_name?: string | null;
+  last_name?: string | null;
+  prefix?: string | null;
+  suffix?: string | null;
+  credential?: string | null;
 }
 
 export interface NppesAddress {
@@ -206,26 +218,89 @@ export async function handler(_medplum: MedplumClient, event: BotEvent<NppesLook
 // Each returns undefined for missing input so empty FHIR fields are omitted, not set to [] or ''.
 
 // trimmed, or undefined if empty. NPPES uses "--" for an empty name prefix/suffix.
-function clean(value: string | undefined): string | undefined {
+function clean(value: string | null | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed && trimmed !== '--' ? trimmed : undefined;
 }
 
-export function mapNppesName(basic: NppesBasic): HumanName | undefined {
-  const given = [clean(basic.first_name), clean(basic.middle_name)].filter((n): n is string => !!n);
-  const family = clean(basic.last_name);
+interface NameParts {
+  first?: string | null;
+  middle?: string | null;
+  last?: string | null;
+  prefix?: string | null;
+  suffix?: string | null;
+}
+
+function buildHumanName(parts: NameParts, use: HumanName['use']): HumanName | undefined {
+  const given = [clean(parts.first), clean(parts.middle)].filter((n): n is string => !!n);
+  const family = clean(parts.last);
   if (!family && given.length === 0) {
     return undefined;
   }
-  const prefix = clean(basic.name_prefix);
-  const suffix = clean(basic.name_suffix);
+  const prefix = clean(parts.prefix);
+  const suffix = clean(parts.suffix);
   return {
-    use: 'official',
+    use,
     family,
     given: given.length > 0 ? given : undefined,
     prefix: prefix ? [prefix] : undefined,
     suffix: suffix ? [suffix] : undefined,
   };
+}
+
+export function mapNppesName(basic: NppesBasic): HumanName | undefined {
+  return buildHumanName(
+    {
+      first: basic.first_name,
+      middle: basic.middle_name,
+      last: basic.last_name,
+      prefix: basic.name_prefix,
+      suffix: basic.name_suffix,
+    },
+    'official'
+  );
+}
+
+// NPPES other-name type -> HumanName.use. Other Name (and any unknown type) gets no use.
+const OTHER_NAME_USE: Record<string, HumanName['use']> = {
+  'Former Name': 'old',
+  'Professional Name': 'usual',
+};
+
+function isSameName(a: HumanName, b: HumanName): boolean {
+  return (
+    a.family === b.family &&
+    a.given?.join(' ') === b.given?.join(' ') &&
+    a.prefix?.join(' ') === b.prefix?.join(' ') &&
+    a.suffix?.join(' ') === b.suffix?.join(' ')
+  );
+}
+
+// official name first (callers and the role display read name[0]), then other names.
+// Other names are mapped so a result matched on, say, a former name shows that name.
+// A name that repeats an earlier one (some providers list their current name as a Professional Name) is skipped.
+export function mapNppesNames(record: Pick<NppesRecord, 'basic' | 'other_names'>): HumanName[] | undefined {
+  const names: HumanName[] = [];
+  const official = mapNppesName(record.basic);
+  if (official) {
+    names.push(official);
+  }
+  for (const other of record.other_names ?? []) {
+    const name = buildHumanName(
+      {
+        first: other.first_name,
+        middle: other.middle_name,
+        last: other.last_name,
+        prefix: other.prefix,
+        suffix: other.suffix,
+      },
+      OTHER_NAME_USE[other.type?.trim() ?? '']
+    );
+    if (name && !names.some((n) => isSameName(n, name))) {
+      names.push(name);
+    }
+  }
+  return names.length > 0 ? names : undefined;
 }
 
 // M/F -> male/female, other -> unknown
@@ -333,17 +408,16 @@ export function getNpiIdentifier(record: NppesRecord): Identifier {
   return { system: NPI_SYSTEM, value: record.number };
 }
 
-// not mapped yet: credential, licenses, other names, mailing address, endpoints
+// not mapped yet: credential, licenses, mailing address, endpoints
 export function convertNppesToPractitioner(record: NppesRecord): Practitioner {
   assertIndividualProvider(record);
   const practice = getPracticeAddress(record.addresses);
-  const name = mapNppesName(record.basic);
   const address = mapNppesAddress(practice);
   return {
     resourceType: 'Practitioner',
     identifier: [getNpiIdentifier(record)],
     active: mapNppesStatus(record.basic.status),
-    name: name ? [name] : undefined,
+    name: mapNppesNames(record),
     gender: mapNppesSex(record.basic.sex),
     telecom: mapNppesTelecom(practice),
     address: address ? [address] : undefined,
