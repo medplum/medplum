@@ -19,7 +19,6 @@ import {
   normalizeErrorString,
   normalizeOperationOutcome,
   parseSearchRequest,
-  resolveId,
   resourceMatchesSubscriptionCriteria,
   satisfiedAccessPolicy,
   stringify,
@@ -42,7 +41,7 @@ import type { Job, MinimalJob } from 'bullmq';
 import { Queue, UnrecoverableError, Worker } from 'bullmq';
 import { createHmac } from 'node:crypto';
 import { executeBot } from '../bots/execute';
-import { canProjectReadBot, isBotEnabledForProject } from '../bots/utils';
+import { canProjectReadBot, getRunAsProject, isBotEnabledForProject } from '../bots/utils';
 import { getConfig } from '../config/loader';
 import type { SubscriptionAutoDisableTrigger } from '../config/types';
 import { WEBSOCKET_SUB_PUBLISH_CHANNEL } from '../constants';
@@ -103,7 +102,7 @@ const DEFAULT_ATTEMPTS = 4;
  * The default number of retries for a failed Bot execution when subscription-max-attempts is not specified.
  * Bot handlers are not guaranteed to be idempotent, so they run once unless retries are opted into.
  */
-const DEFAULT_BOT_HANDLER_RETRIES = 0;
+const DEFAULT_BOT_EXECUTION_FAILURE_ATTEMPTS = 0;
 
 /**
  * Thrown when executeBot returns an unsuccessful result: the handler failed, or the invocation itself failed
@@ -1067,10 +1066,7 @@ async function execBot(
   const body = interaction === 'delete' ? { deletedResource: resource } : resource;
   const headers = buildRestHookHeaders(job, subscription, resource, interaction, JSON.stringify(body));
 
-  const runAsProject =
-    project && project.id === resolveId(runAs.project)
-      ? project
-      : await getGlobalSystemRepo().readReference<Project>(runAs.project);
+  const runAsProject = await getRunAsProject(runAs, project);
 
   const result = await executeBot({
     subscription,
@@ -1106,7 +1102,8 @@ async function catchJobError(
 ): Promise<void> {
   const maxJobAttempts =
     getExtension(subscription, 'https://medplum.com/fhir/StructureDefinition/subscription-max-attempts')
-      ?.valueInteger ?? (err instanceof BotExecutionFailedError ? DEFAULT_BOT_HANDLER_RETRIES : DEFAULT_ATTEMPTS);
+      ?.valueInteger ??
+    (err instanceof BotExecutionFailedError ? DEFAULT_BOT_EXECUTION_FAILURE_ATTEMPTS : DEFAULT_ATTEMPTS);
 
   if (job.attemptsMade >= maxJobAttempts) {
     // All retries exhausted - record as a final failure for auto-disable tracking
