@@ -23,7 +23,12 @@ import * as pubsub from '../../pubsub';
 import { initTestAuth, waitForAsyncJob } from '../../test.setup';
 import type { AgentPushParameters } from './agentpush';
 import { getAgentCallbackChannel } from './utils/agentcallback';
-import { cleanupMockAgents, configMockAgents, mockAgentResponse } from './utils/agenttestutils';
+import {
+  cleanupMockAgents,
+  configMockAgents,
+  createAgentAccessFixture,
+  mockAgentResponse,
+} from './utils/agenttestutils';
 
 describe('Agent Push', () => {
   const app = express();
@@ -140,6 +145,49 @@ describe('Agent Push', () => {
       });
     expect(res).toHaveStatus(200);
     expect(res.body).toMatchObject(allOk);
+  });
+
+  test('Agents of linked projects cannot be pushed to', async () => {
+    const { adminToken, linkedProjectToken, linkedProjectRepo } = await createAgentAccessFixture();
+    const res1 = await request(app)
+      .post(`/fhir/R4/Agent`)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({
+        resourceType: 'Agent',
+        identifier: [{ system: 'https://example.com/agent', value: randomUUID() }],
+        name: 'Shared Agent',
+        status: 'active',
+      } satisfies Agent);
+    expect(res1).toHaveStatus(201);
+    const sharedAgent = res1.body as WithId<Agent>;
+    const ownDevice = await linkedProjectRepo.createResource<Device>({
+      resourceType: 'Device',
+      url: 'mllp://192.168.50.10:56001',
+    });
+
+    const publishSpy = vi.spyOn(pubsub, 'publish');
+    try {
+      // The Agent of the linked project is readable
+      const res2 = await request(app)
+        .get(`/fhir/R4/Agent/${sharedAgent.id}`)
+        .set('Authorization', 'Bearer ' + linkedProjectToken);
+      expect(res2).toHaveStatus(200);
+
+      const push = (path: string): request.Test =>
+        request(app)
+          .post(`/fhir/R4/${path}`)
+          .set('Content-Type', ContentType.JSON)
+          .set('Authorization', 'Bearer ' + linkedProjectToken)
+          .send({ contentType: ContentType.TEXT, body: 'input', destination: getReferenceString(ownDevice) });
+
+      expect(await push(`Agent/${sharedAgent.id}/$push`)).toHaveStatus(403);
+      const identifier = sharedAgent.identifier?.[0];
+      expect(await push(`Agent/$push?identifier=${identifier?.system}|${identifier?.value}`)).toHaveStatus(400);
+      expect(publishSpy).not.toHaveBeenCalled();
+    } finally {
+      publishSpy.mockRestore();
+    }
   });
 
   test('Destination by device search', async () => {
