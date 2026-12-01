@@ -1659,7 +1659,6 @@ describe('AppointmentProposalForm', () => {
     test('Refreshing times drops the refused time and searches again, keeping every other answer', async () => {
       onSubmit.mockRejectedValue(timeRefusal());
       const get = vi.spyOn(medplum, 'get');
-      const invalidate = vi.spyOn(medplum, 'invalidateUrl');
       setup(medplum);
       await fillBooking();
       await clickBook();
@@ -1673,7 +1672,7 @@ describe('AppointmentProposalForm', () => {
       expect(chosenTimeField()).toBeNull();
       expect(screen.getByText('Jordan Reyes')).toBeInTheDocument();
       expect(findRequests(get).length).toBeGreaterThan(searched);
-      expect(invalidate).toHaveBeenCalledWith(findRequests(get).at(-1));
+      expect(get).toHaveBeenCalledWith(findRequests(get).at(-1), expect.objectContaining({ cache: 'reload' }));
       expect(bookButton()).toBeDisabled();
 
       await chooseSecondOfferedTime();

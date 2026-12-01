@@ -73,7 +73,7 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
   const medplum = useMedplum();
   const [answered, setAnswered] = useState<SearchState>(NOTHING_ASKED);
   const [refreshCount, setRefreshCount] = useState(0);
-  const invalidatedRefresh = useRef(refreshCount);
+  const reloadedRefresh = useRef(refreshCount);
   const refresh = useCallback((): void => setRefreshCount((n) => n + 1), []);
 
   const { start, end } = range;
@@ -97,15 +97,11 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
 
     const controller = new AbortController();
     const requests = urlsKey.split(URL_SEPARATOR);
-    if (invalidatedRefresh.current !== refreshCount) {
-      invalidatedRefresh.current = refreshCount;
-      for (const url of requests) {
-        medplum.invalidateUrl(url);
-      }
-    }
+    const cache = reloadedRefresh.current === refreshCount ? undefined : 'reload';
+    reloadedRefresh.current = refreshCount;
 
     Promise.allSettled(
-      requests.map(async (url) => medplum.get<Bundle<Appointment>>(url, { signal: controller.signal }))
+      requests.map(async (url) => medplum.get<Bundle<Appointment>>(url, { signal: controller.signal, cache }))
     )
       .then((results) => {
         if (controller.signal.aborted) {
