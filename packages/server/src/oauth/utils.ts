@@ -43,13 +43,14 @@ import assert from 'node:assert/strict';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { getUserConfiguration } from '../auth/me';
+import { hasExternalAuth } from '../auth/method';
 import { assertMfaLoginActive, reserveMfaAttempt, tryReleaseMfaAttempt, verifyTotpToken } from '../auth/mfalimit';
 import { enrollTotp, getEnrolledMfaMethods } from '../auth/utils';
 import { getConfig } from '../config/loader';
 import { MFA_LOGIN_ATTEMPT_LIMIT } from '../constants';
 import { getAccessPolicyForLogin, getRepoForLogin } from '../fhir/accesspolicy';
 import { getInactiveReason, membershipProfileTypes, readMembershipReference } from '../fhir/projectmembership';
-import type { Repository, SystemRepository } from '../fhir/repo';
+import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, getShardSystemRepo } from '../fhir/repo';
 import { TODO_SHARD_ID } from '../fhir/sharding';
 import type { SmartScope } from '../fhir/smart';
@@ -63,7 +64,13 @@ import {
   LoginEvent,
   UserAuthenticationEvent,
 } from '../util/auditevent';
-import { getProjectIdFromUrl, getProjectScopedUrl, matchesIpAccessRule, safeFetch } from '../util/url';
+import {
+  getNormalizedPath,
+  getProjectIdFromUrl,
+  getProjectScopedUrl,
+  matchesIpAccessRule,
+  safeFetch,
+} from '../util/url';
 import { getClientRedirectUri, getStandardClientById } from './clients';
 import type { MedplumAccessTokenClaims } from './keys';
 import { generateAccessToken, generateIdToken, generateRefreshToken, generateSecret, verifyJwt } from './keys';
@@ -175,6 +182,14 @@ export async function tryLogin(request: LoginRequest): Promise<WithId<Login>> {
   let launch: SmartAppLaunch | undefined;
   if (request.launchId) {
     launch = await systemRepo.readResource<SmartAppLaunch>('SmartAppLaunch', request.launchId);
+  }
+
+  // Domain-level identity providers apply to every sign-in from the domain, not only clients that call /auth/method.
+  // Checked before the user lookup and password check, so the response reveals neither.
+  if (request.password && request.email && (await hasExternalAuth(request.email))) {
+    throw new OperationOutcomeError(
+      badRequest('Cannot sign in with password for external auth. Use your identity provider.')
+    );
   }
 
   let user: WithId<User> | undefined = undefined;
@@ -478,7 +493,7 @@ export async function getMembershipsForLogin(login: Login): Promise<WithId<Proje
  * Returns the project membership for the client application.
  * @param systemRepo - The system repository.
  * @param client - The client application.
- * @param projectId - Optional project ID (e.g. from a project-scoped URL) to restrict the search to.
+ * @param projectId - Optional project ID (e.g. from a project-scoped URL); defaults to the client's own project.
  * @returns The project membership for the client application if found; otherwise undefined.
  */
 export function getClientApplicationMembership(
@@ -493,8 +508,10 @@ export function getClientApplicationMembership(
       value: getReferenceString(client),
     },
   ];
-  if (projectId) {
-    filters.push({ code: 'project', operator: Operator.EQUALS, value: 'Project/' + projectId });
+  // Without a project-scoped URL, only the client's own Project can sign it in
+  const membershipProjectId = projectId ?? client.meta?.project;
+  if (membershipProjectId) {
+    filters.push({ code: 'project', operator: Operator.EQUALS, value: 'Project/' + membershipProjectId });
   }
   return systemRepo.searchOne<ProjectMembership>({ resourceType: 'ProjectMembership', filters });
 }
@@ -561,7 +578,7 @@ export async function setLoginMembership(
     try {
       const profile = await readMembershipReference(
         projectSystemRepo,
-        membership,
+        membership.project,
         membership.profile,
         membershipProfileTypes
       );
@@ -1395,13 +1412,24 @@ async function makeAuthResult(
  * @param authState - The existing auth state.
  */
 async function tryAddOnBehalfOf(
-  systemRepo: Repository,
+  systemRepo: SystemRepository,
   req: IncomingMessage | undefined,
   authState: AuthState
 ): Promise<void> {
   const onBehalfOfHeader = req?.headers?.['x-medplum-on-behalf-of'];
   if (!onBehalfOfHeader || !isString(onBehalfOfHeader)) {
     return;
+  }
+
+  // OAuth routes act on the caller's own login. Log On-Behalf-Of use there before rejecting it.
+  const path = getNormalizedPath(req?.url ?? '').toLowerCase();
+  if (path.startsWith('/oauth2/')) {
+    getLogger().warn('On-Behalf-Of used on OAuth route', {
+      path,
+      project: authState.project.id,
+      membership: authState.membership.id,
+      onBehalfOf: onBehalfOfHeader,
+    });
   }
 
   if (!authState.membership.admin && !authState.project.superAdmin) {
@@ -1447,7 +1475,18 @@ async function tryAddOnBehalfOf(
     throw new OperationOutcomeError(forbidden);
   }
 
-  const onBehalfOf = await systemRepo.readReference(onBehalfOfMembership.profile as Reference<ProfileResource>);
+  let onBehalfOf: WithId<ProfileResource>;
+  try {
+    onBehalfOf = await readMembershipReference<ProfileResource>(
+      systemRepo,
+      onBehalfOfMembership.project,
+      onBehalfOfMembership.profile as Reference<ProfileResource>,
+      membershipProfileTypes,
+      { allowLinkedProjects: true }
+    );
+  } catch {
+    throw new OperationOutcomeError(forbidden);
+  }
   authState.onBehalfOf = onBehalfOf;
   authState.onBehalfOfMembership = onBehalfOfMembership;
 }
@@ -1475,7 +1514,12 @@ async function tryExternalAuth(
     return undefined;
   }
 
-  const claims = parseJWTPayload(accessToken);
+  let claims: JWTPayload;
+  try {
+    claims = parseJWTPayload(accessToken);
+  } catch {
+    return undefined;
+  }
   if (!hasIssuer(claims)) {
     return undefined;
   }

@@ -68,6 +68,8 @@ The value of "access_token" can then be used in future requests for authenticati
 
 Alternatively, you can initiate the process in the Medplum Client by using the [`startClientLogin`](/docs/sdk/core.medplumclient.startclientlogin) convenience method.
 
+If your server calls Medplum on behalf of users, see [Server-to-Server Communication](/docs/auth/server-to-server-communication).
+
 For more details about OAuth2 Client Credentials Flow:
 
 - https://datatracker.ietf.org/doc/html/rfc6749#section-4.4
