@@ -64,7 +64,7 @@ interface ZonedParts {
  * @param timezone - IANA timezone identifier. Defaults to the browser's.
  * @returns The year, month, day, and hour in that timezone.
  */
-function getZonedParts(date: Date, timezone: string | undefined): ZonedParts {
+export function getZonedParts(date: Date, timezone: string | undefined): ZonedParts {
   const parts = getFormatter(
     {
       timeZone: timezone,
@@ -92,10 +92,10 @@ function getZonedParts(date: Date, timezone: string | undefined): ZonedParts {
 /**
  * Returns how far a timezone is from UTC at a given instant.
  * @param instant - The instant to read the offset at.
- * @param timezone - IANA timezone identifier.
+ * @param timezone - IANA timezone identifier. Defaults to the browser's.
  * @returns The offset in milliseconds, positive east of UTC.
  */
-function getTimezoneOffsetMs(instant: Date, timezone: string): number {
+export function getTimezoneOffsetMs(instant: Date, timezone: string | undefined): number {
   const { year, month, day, hour, minute } = getZonedParts(instant, timezone);
   // No zone is offset by part of a minute, so comparing whole minutes is enough
   // and avoids having to format seconds.
