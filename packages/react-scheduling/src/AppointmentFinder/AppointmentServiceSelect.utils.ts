@@ -47,16 +47,3 @@ export function isServiceKeptAtLocation(
   }
   return held.some((site) => site.reference === reference);
 }
-
-/**
- * Reports whether a chosen service survives a change of sites, for a field holding several.
- * @param service - The service being checked.
- * @param locations - The sites chosen, or none for no site at all.
- * @returns Whether the service stands at one of the sites, or no site is chosen.
- */
-export function isServiceKeptAtAnyLocation(
-  service: HealthcareService,
-  locations: readonly (Reference<Location> | WithId<Location>)[]
-): boolean {
-  return locations.length === 0 || locations.some((location) => isServiceKeptAtLocation(service, location));
-}
