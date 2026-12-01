@@ -7,6 +7,7 @@ import type { JSX, Ref } from 'react';
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import type { CalendarHandle } from '../MultiCalendar/MultiCalendar';
 import { installFindStub } from '../stories/mockFind';
+import { MainClinic } from '../stories/scheduling';
 import { installAutocompleteTimers } from '../test-utils/asyncAutocomplete';
 import { chooseActor, chooseImagingService, MONDAY_MORNING, setupBookingClient } from '../test-utils/bookingForm';
 import { act, fireEvent, renderWithMedplum, screen, within } from '../test-utils/render';
@@ -104,7 +105,7 @@ describe('SchedulingWorkspace blocking', () => {
 
   test('Blocks the time dragged out on only the calendar named, and draws it', async () => {
     const onBlocked = vi.fn();
-    renderWithMedplum(<SchedulingWorkspace onBlocked={onBlocked} />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} onBlocked={onBlocked} />, medplum);
 
     await dragCalendar();
     await chooseTab('Block Time');
@@ -140,9 +141,10 @@ describe('SchedulingWorkspace blocking', () => {
   });
 
   test('Opens a block over several calendars on one drawn, listing the others', async () => {
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    const rivera = await screen.findByRole('button', { name: /Dr. Maya Rivera/, pressed: true });
     await act(async () => {
-      fireEvent.click(await screen.findByRole('button', { name: /Dr. Maya Rivera/, pressed: true }));
+      fireEvent.click(rivera);
     });
 
     await dragCalendar();
@@ -166,7 +168,7 @@ describe('SchedulingWorkspace blocking', () => {
   });
 
   test('Pages to a block written in another week', async () => {
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await dragCalendar();
     await chooseTab('Block Time');
@@ -183,6 +185,23 @@ describe('SchedulingWorkspace blocking', () => {
 
     expect(screen.getByRole('region', { name: 'Blocked time details' })).toBeInTheDocument();
     expect(screen.getByTestId('paged-to')).toHaveTextContent(new Date(2026, 7, 25, 12, 0).toISOString());
+  });
+
+  test('Stays on a week that a block from an earlier week reaches into', async () => {
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+
+    await dragCalendar();
+    await chooseTab('Block Time');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Start/), { target: { value: '2026-08-10T12:00' } });
+    });
+    await chooseActor(/Provider/, 'riv', 'Dr. Maya Rivera');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Block Time on 1 Calendar' }));
+    });
+
+    expect(screen.getByRole('region', { name: 'Blocked time details' })).toBeInTheDocument();
+    expect(screen.getByTestId('paged-to')).toHaveTextContent('none');
   });
 
   test('Draws a block written under a filter, with no notice', async () => {
@@ -202,7 +221,7 @@ describe('SchedulingWorkspace blocking', () => {
   });
 
   test('Keeps each tab’s answers and its own highlight across a switch, and the tab across clicks', async () => {
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
     await dragCalendar();
     await chooseImagingService();
 

@@ -7,6 +7,7 @@ import {
   RecurrenceIdExtensionURI,
   SchedulingExternalUrlURI,
   SchedulingMedicalNecessityURI,
+  toAppointmentSiteReference,
   toServiceTypeCodeableConcepts,
 } from '@medplum/core';
 import type { Appointment } from '@medplum/fhirtypes';
@@ -32,6 +33,7 @@ import {
   DrChenPractitioner,
   ElderJordanPatient,
   InfusionService,
+  MainClinic,
   MilesCooperPatient,
   PatientFixtures,
   PROCEDURE_VALUE_SET,
@@ -74,6 +76,7 @@ const AuthorizedAppointment: WithId<Appointment> = {
   serviceType: [...toServiceTypeCodeableConcepts(InfusionService), { coding: [ProcedureCodes[0]] }],
   reasonCode: [{ coding: [DiagnosisCodes[0]] }],
   extension: [{ url: SchedulingMedicalNecessityURI, valueBoolean: true }],
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
   participant: [
     { status: 'accepted', actor: createReference(ElderJordanPatient) },
     { status: 'accepted', actor: createReference(DrChenPractitioner) },
