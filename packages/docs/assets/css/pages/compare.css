@@ -28,8 +28,17 @@
   overflow: visible;
 }
 
+.compare-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin-top: 1.5rem;
+}
+
 .compare-corrections {
-  margin: 1.5rem 0 0;
+  margin: 0;
   color: var(--landing-color-muted);
   font: 0.875rem/1.5 var(--landing-font-body);
 }
@@ -299,19 +308,19 @@
 }
 
 .compare-cell {
-  display: flow-root;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
 }
 
-.compare-cell strong {
-  display: block;
-  margin-bottom: 0.25rem;
+.compare-cell-text {
+  min-width: 0;
 }
 
 .compare-legend {
-  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 1rem;
-  margin-bottom: 1rem;
+  margin: 0;
   font-size: 0.8125rem;
 }
 
@@ -321,7 +330,7 @@
   gap: 0.375rem;
 }
 
-/* Reuse Pricing's marks; keep explanations full-width on narrow screens. */
+/* Reuse Pricing's marks; cell text hangs beside the mark, or below it on narrow screens. */
 .compare-legend .pricing-included,
 .compare-legend .pricing-excluded,
 .compare-cell .pricing-included,
@@ -332,8 +341,8 @@
 
 .compare-cell .pricing-included,
 .compare-cell .pricing-excluded {
-  float: left;
-  margin: 0.125rem 0.5rem 0 0;
+  flex-shrink: 0;
+  margin-top: 0.125rem;
 }
 
 .compare-legend svg,
@@ -431,6 +440,11 @@
 
   .compare-table tbody tr {
     grid-template-rows: max-content 1fr;
+  }
+
+  .compare-cell {
+    flex-direction: column;
+    gap: 0.5rem;
   }
 
   .compare-cta-buttons {
