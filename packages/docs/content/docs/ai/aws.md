@@ -21,7 +21,7 @@ The workflow is as follows:
 7.  The raw JSON output from AWS Comprehend is also stored as a new `Binary` and `Media` resource.
 8.  The final result of the Textract operation is returned in the API response.
 
-This approach ensures that the original document remains untouched while the processed outputs (Textract and Comprehend JSON) are persistently stored as new FHIR resources. This allows for easy retrieval and auditing of the OCR and NLP results.
+This approach ensures that the original document remains untouched while the processed outputs (Textract and Comprehend JSON) are persistently stored as new FHIR resources. This allows for easy retrieval and auditing of the OCR and NLP results. For a `DocumentReference` input, you can optionally ask Medplum to add the outputs to the document's `context.related` (see [Finding the outputs](#finding-the-outputs)).
 
 ### Prerequisites
 
@@ -43,7 +43,7 @@ To start the text and entity detection process, send a `POST` request to one of 
 
 The `<id>` is the unique identifier of the `Media` or `DocumentReference` resource containing the document you wish to process.
 
-The request body is optional and can be used to enable the AWS Comprehend Medical integration.
+The request body is optional. It can enable the AWS Comprehend Medical integration and, for a `DocumentReference`, linking the outputs from the document.
 
 - **To run Textract only:**
   ```json
@@ -53,6 +53,13 @@ The request body is optional and can be used to enable the AWS Comprehend Medica
   ```json
   {
     "comprehend": true
+  }
+  ```
+- **To also link the outputs from the source `DocumentReference`** (see [Finding the outputs](#finding-the-outputs)):
+  ```json
+  {
+    "comprehend": true,
+    "linkResults": true
   }
   ```
 
@@ -72,7 +79,19 @@ Each output `Media` records where it came from and which tool produced it:
 - `Media.partOf` references the input `Media` or `DocumentReference`.
 - `Media.content.title` is `textract.json` or `comprehend.json`.
 
-FHIR R4 does not define a search parameter for `Media.partOf`, so you can read the source from an output but cannot search on it.
+FHIR R4 does not define a search parameter for `Media.partOf`. To find a document's outputs later, send `"linkResults": true` with a `DocumentReference` input. Medplum then appends each output `Media` to the document's `context.related`, and you can use the `related` search parameter:
+
+```http
+# A document together with its outputs
+GET /fhir/R4/DocumentReference?_id=<id>&_include=DocumentReference:related
+
+# The document an output came from
+GET /fhir/R4/DocumentReference?related=Media/<media-id>
+```
+
+Linking is off by default because it updates the `DocumentReference`. The document gets a new version, and the update can trigger `Subscription`s that watch `DocumentReference` updates. If such a Subscription runs a Bot that calls `$aws-textract` with `linkResults`, each run triggers the next. Restrict that Subscription to `create` with the [`subscription-supported-interaction` extension](/docs/subscriptions/subscription-extensions), or don't link from it. Linking is skipped when Textract does not return a result. If the link cannot be saved, for example because the caller can read but not update the document, the operation still succeeds and the outputs are still saved with `partOf`; only the `context.related` entry is missing. The entry is also missing if the caller's `AccessPolicy` makes `DocumentReference.context` read-only or hidden. Each run adds its outputs, so running the operation again on the same document adds more `context.related` entries.
+
+For a `Media` input there is no `context.related` link. The outputs reference the input only through `Media.partOf`, which you can read from an output but cannot search on.
 
 #### Examples
 
