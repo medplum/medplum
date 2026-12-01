@@ -1,9 +1,4 @@
 {{- $group := .group -}} {{- $columns := slice (index (where $group.competitors "id" "medplum") 0) .competitor -}}
-<div class="pricing-legend compare-legend" aria-label="Comparison key">
-  <span>{{ partial "pricing/mark.html" (dict "included" true) }} Yes</span>
-  <span>{{ partial "pricing/mark.html" (dict "included" false "excludedIcon" "outline/circle-half-2") }} Qualified</span>
-  <span>{{ partial "pricing/mark.html" (dict "included" false "excludedIcon" "outline/x") }} No</span>
-</div>
 <div class="compare-table-wrap" role="region" aria-label="Medplum and {{ .competitor.name }} comparison" tabindex="0">
   <table class="compare-table">
     <caption class="compare-sr-only">
@@ -30,9 +25,9 @@
         <td data-competitor="{{ .id }}" headers="{{ $group.id }}-{{ .id }} {{ $group.id }}-{{ $row.id }}">
           <div class="compare-cell">
             {{ if isset ($row.availability | default dict) .id }} {{ $status := printf "%v" (index $row.availability .id) }} {{ $included := eq $status "true"
-            }} {{ $qualified := eq $status "qualified" }} {{ $label := cond $qualified "Qualified" (cond $included "Yes" "No") }} {{ if hasPrefix $cell (printf
-            "**%s." $label) }}{{ $label = "" }}{{ end }} {{ partial "pricing/mark.html" (dict "included" $included "excludedIcon" (cond $qualified
-            "outline/circle-half-2" "outline/x") "label" $label) }} {{ end }} {{ $cell | markdownify }}
+            }} {{ $qualified := eq $status "qualified" }} {{ $label := cond $qualified "Partial" (cond $included "Yes" "No") }} {{ partial "pricing/mark.html"
+            (dict "included" $included "excludedIcon" (cond $qualified "outline/circle-half-2" "outline/x") "label" $label) }} {{ end }}
+            <span class="compare-cell-text">{{ $cell | markdownify }}</span>
           </div>
         </td>
         {{ end }}
