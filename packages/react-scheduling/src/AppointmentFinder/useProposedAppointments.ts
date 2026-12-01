@@ -4,7 +4,7 @@ import type { MedplumClient, WithId } from '@medplum/core';
 import { getReferenceString, isDefined, isError, normalizeErrorString } from '@medplum/core';
 import type { Appointment, Bundle, HealthcareService, Reference } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ActorCombination } from './AppointmentFinder.schedules';
 import type { DateRange } from './AppointmentFinder.times';
 import { getFindWindowError } from './AppointmentFinder.times';
@@ -41,8 +41,6 @@ export interface UseProposedAppointmentsOptions {
    * first occurrence of a series, and the days searched may span at most a week.
    */
   readonly occurrenceCount?: number;
-  /** Changing this asks `$find` again, bypassing the client's cache of the last answers. */
-  readonly refreshCount?: number;
 }
 
 export interface UseProposedAppointmentsResult {
@@ -57,6 +55,8 @@ export interface UseProposedAppointmentsResult {
   readonly error: Error | undefined;
   /** A window `$find` will not answer, caught before the request is made. */
   readonly windowError: string | undefined;
+  /** Asks `$find` again, bypassing the client's cache of the last answers. */
+  readonly refresh: () => void;
 }
 
 /**
@@ -69,18 +69,12 @@ export interface UseProposedAppointmentsResult {
  * @returns The times offered, plus load and error state.
  */
 export function useProposedAppointments(options: UseProposedAppointmentsOptions): UseProposedAppointmentsResult {
-  const {
-    service,
-    combinations,
-    range,
-    count = DEFAULT_COUNT,
-    ignoreAppointment,
-    occurrenceCount = 1,
-    refreshCount = 0,
-  } = options;
+  const { service, combinations, range, count = DEFAULT_COUNT, ignoreAppointment, occurrenceCount = 1 } = options;
   const medplum = useMedplum();
   const [answered, setAnswered] = useState<SearchState>(NOTHING_ASKED);
+  const [refreshCount, setRefreshCount] = useState(0);
   const invalidatedRefresh = useRef(refreshCount);
+  const refresh = useCallback((): void => setRefreshCount((n) => n + 1), []);
 
   const { start, end } = range;
   const windowError = getFindWindowError(range, occurrenceCount);
@@ -141,6 +135,7 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
     loading: urls.length > 0 && stale,
     error: stale ? undefined : answered.error,
     windowError,
+    refresh,
   };
 }
 

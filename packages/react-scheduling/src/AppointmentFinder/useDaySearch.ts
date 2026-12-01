@@ -119,7 +119,6 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
 
   const [daySearch, setDaySearch] = useState<DaySearch>(() => openDaySearch(defaultStart ?? new Date()));
   const [combinationLimit, setCombinationLimit] = useState(COMBINATION_WAVE);
-  const [refreshCount, setRefreshCount] = useState(0);
 
   const searchedCombinations = useMemo(() => combinations.slice(0, combinationLimit), [combinations, combinationLimit]);
 
@@ -134,8 +133,8 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
     count: TIMES_PER_DAY * getDayCount(siteWindow.start, siteWindow.end),
     ignoreAppointment,
     occurrenceCount,
-    refreshCount,
   });
+  const { refresh: refreshSearch } = search;
 
   const selectedDayRange = useMemo(
     () => ({ start: daySearch.original.start, end: daySearch.range.end }),
@@ -194,9 +193,9 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
   }, [reaskDaysOnShow]);
 
   const refresh = useCallback((): void => {
-    setRefreshCount((count) => count + 1);
+    refreshSearch();
     reaskDaysOnShow();
-  }, [reaskDaysOnShow]);
+  }, [refreshSearch, reaskDaysOnShow]);
 
   // A spinner rather than empty days: only while the first window is still out, before
   // "Show more days" has moved the search past it.
