@@ -422,7 +422,7 @@ groups:
         availability:
           medplum: true
           oystehr: true
-          aidbox: true
+          aidbox: qualified
           hapi: false
           firely: false
           healthlake: false
@@ -430,7 +430,7 @@ groups:
         cells:
           medplum: 'Prebuilt clinical integrations.'
           oystehr: 'Prebuilt clinical integrations.'
-          aidbox: 'eRxbox prescribing integration (preview); requires your own Surescripts agreement and certification.'
+          aidbox: 'Prescribing (preview) and EHR connections.'
           hapi: 'Build or source the clinical connections.'
           firely: 'Build or source the clinical connections.'
           healthlake: 'Build or source the clinical connections.'
