@@ -4,10 +4,12 @@ import type { WithId } from '@medplum/core';
 import { TimezoneExtensionURI } from '@medplum/core';
 import type { Appointment, Practitioner, Schedule, Slot } from '@medplum/fhirtypes';
 import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
+import { MainClinic, SatelliteClinic, TelehealthService, UltrasoundImagingService } from '../stories/scheduling';
 import { formatZonedTime, isViewerTimezone } from '../timezones';
 import {
   filterSlotsByDrawnAppointments,
   formatWhen,
+  getBookingFormDefaults,
   getCalendarTimezones,
   isPastEditWindow,
 } from './SchedulingWorkspace.utils';
@@ -60,6 +62,34 @@ describe('getCalendarTimezones', () => {
 
   test('Reads nothing off no calendars', () => {
     expect(getCalendarTimezones([])).toStrictEqual({ timezones: [], anyUnknown: false });
+  });
+});
+
+describe('getBookingFormDefaults', () => {
+  test.each([
+    [
+      'one visit type: the first site holding it',
+      [SatelliteClinic, MainClinic],
+      [UltrasoundImagingService],
+      MainClinic,
+      UltrasoundImagingService,
+    ],
+    [
+      'one visit type no site holds: the first site, and no visit type',
+      [SatelliteClinic],
+      [UltrasoundImagingService],
+      SatelliteClinic,
+      undefined,
+    ],
+    [
+      'several visit types: the first site, and no visit type',
+      [SatelliteClinic, MainClinic],
+      [UltrasoundImagingService, TelehealthService],
+      SatelliteClinic,
+      undefined,
+    ],
+  ])('%s', (_, serviceFacilities, services, serviceFacility, service) => {
+    expect(getBookingFormDefaults({ serviceFacilities, services })).toEqual({ serviceFacility, service });
   });
 });
 

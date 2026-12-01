@@ -378,11 +378,12 @@ describe('SchedulingWorkspace booking', () => {
     expect(within(pane).getByText('Uro Associates - Satellite')).toBeInTheDocument();
   });
 
-  test('Starts on the first of several filtered sites, and on a visit type only while one is filtered', async () => {
-    setup();
+  test('Starts on the one filtered visit type at a filtered site holding it, and otherwise on the first site', async () => {
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={SatelliteClinic} />, medplum);
     await settleAutocomplete();
-    // With no booking form open, these are the sidebar's filters.
-    await chooseSite('Satellite', 'Uro Associates - Satellite');
+    // With no booking form open, these are the sidebar's filters. Ultrasound Imaging is held at the
+    // main clinic alone, the second site filtered.
+    await chooseSite('Main', 'Uro Associates - Main Clinic');
     await chooseImagingService();
 
     await clickCalendar();
@@ -398,7 +399,7 @@ describe('SchedulingWorkspace booking', () => {
 
     await clickCalendar();
     pane = screen.getByRole('region', { name: 'Book appointment' });
-    expect(within(pane).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+    expect(within(pane).getByText('Uro Associates - Satellite')).toBeInTheDocument();
     expect(within(pane).queryByText('Ultrasound Imaging')).not.toBeInTheDocument();
     expect(within(pane).queryByText('Telehealth Consult')).not.toBeInTheDocument();
   });

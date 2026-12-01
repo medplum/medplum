@@ -64,6 +64,7 @@ import { PaneHeader } from './PaneHeader';
 import classes from './SchedulingWorkspace.module.css';
 import {
   filterSlotsByDrawnAppointments,
+  getBookingFormDefaults,
   getCalendarTimezones,
   groupAppointmentsByService,
   matchesCalendarFilters,
@@ -206,8 +207,8 @@ export interface SchedulingWorkspaceProps {
  *   filtering, or hiding its calendars takes it off the calendar, with a notice saying when the
  *   filters or hidden calendars are why.
  * - Can open on a site the host chooses: `defaultServiceFacility` is where the Service facility filter,
- *   and so the booking form, starts. The form starts on the filter's first site, and on the Visit
- *   Type filter's visit type when it holds exactly one.
+ *   and so the booking form, starts. The form starts on the filter's first site, or, when the Visit
+ *   Type filter holds exactly one visit type, on that visit type and the first filtered site holding it.
  *
  * @param props - Component props
  * @returns A React Node with the coordinated Calendars panel + calendar UI in it
@@ -654,6 +655,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   // closes the others, so this only decides which wins if they ever hold something together.
   const showSlot = openSlot !== undefined && openAppointment === undefined;
   const showBooking = bookingSelection !== undefined && openAppointment === undefined && openSlot === undefined;
+  const bookingDefaults = getBookingFormDefaults(filters);
   const blocking = showBooking && paneTab === 'block';
 
   return (
@@ -815,8 +817,8 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
                 onChangeProposal={setProposal}
                 onDirtyChange={discard.onBookingDirtyChange}
                 onBooked={finishBooking}
-                defaultServiceFacility={selectedServiceFacilities?.[0]}
-                defaultService={selectedServices?.length === 1 ? selectedServices[0] : undefined}
+                defaultServiceFacility={bookingDefaults.serviceFacility}
+                defaultService={bookingDefaults.service}
               />
             </Tabs.Panel>
             <Tabs.Panel value="block">
