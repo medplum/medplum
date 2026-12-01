@@ -412,7 +412,7 @@ export async function createProfile(
   email: string | undefined
 ): Promise<WithId<ProfileResource>> {
   const logger = getLogger();
-  logger.info('Creating profile', { resourceType, firstName, lastName });
+  logger.info('Creating profile', { resourceType });
   let telecom: ContactPoint[] | undefined = undefined;
   if (email) {
     telecom = [{ system: 'email', use: 'work', value: email }];

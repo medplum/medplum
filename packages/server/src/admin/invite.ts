@@ -161,7 +161,7 @@ export async function inviteUser(request: ServerInviteRequest): Promise<ServerIn
     user = await systemRepo.createResource(userResource);
   }
 
-  logger.info('User created', { id: user.id, email });
+  logger.info('User created', { id: user.id });
   // Users on a domain with an external identity provider cannot set a password, so they get no link
   if (!existingUser && !(email && (await hasExternalAuth(email)))) {
     passwordResetUrl = await resetPassword(systemRepo, user, 'invite');

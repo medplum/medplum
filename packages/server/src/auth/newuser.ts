@@ -141,7 +141,7 @@ export async function createUser(request: NewUserRequest): Promise<WithId<User>>
     throw badRequest('Password found in breach database', 'password');
   }
 
-  globalLogger.info('User creation request received', { email });
+  globalLogger.info('User creation request received');
   const passwordHash = await bcryptHashPassword(password);
 
   const systemRepo = getGlobalSystemRepo();
@@ -155,7 +155,7 @@ export async function createUser(request: NewUserRequest): Promise<WithId<User>>
     project: projectId && projectId !== 'new' ? { reference: `Project/${projectId}` } : undefined,
   });
 
-  globalLogger.info('User created', { id: result.id, email });
+  globalLogger.info('User created', { id: result.id });
   return result;
 }
 
