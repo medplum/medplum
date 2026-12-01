@@ -4,6 +4,7 @@ import { Alert, List, Stack, Text } from '@mantine/core';
 import { Document } from '@medplum/react';
 import type { Meta } from '@storybook/react';
 import type { JSX } from 'react';
+import { useState } from 'react';
 import { withBookStub, withFindStub, withFixtures, withMockedDate, withValueSets } from '../stories/decorators';
 import {
   AuthorizationFixtures,
@@ -22,8 +23,10 @@ import {
   SurgicalFixtures,
   UltrasoundImagingService,
 } from '../stories/scheduling';
+import type { DateTimeRange } from '../types';
 import type { AppointmentBooking } from './AppointmentBookingForm';
 import { AppointmentBookingForm } from './AppointmentBookingForm';
+import { addDays, startOfDay } from './AppointmentFinder.times';
 
 const STORY_FIXTURES = [
   ...SchedulingFixtures,
@@ -79,6 +82,40 @@ export const Basic = (): JSX.Element => (
   </Document>
 );
 Basic.decorators = [withFindStub()];
+
+/**
+ * The form as a host with a calendar of its own mounts it: the time search always open beside
+ * the form, over the week the host has on show.
+ *
+ * `finderAlwaysOpen` takes the place of "Find a time". Until a visit type and a provider, room
+ * or device are chosen, the column says what is still needed, and picking a time leaves it open.
+ *
+ * `searchRange` takes the place of the date picker. The story hands it this week, Sunday to
+ * Saturday, and the days of it already gone are not searched. Paging is the host's, through
+ * `onNextRange`.
+ * @returns The story.
+ */
+export const AlwaysOpenFinder = (): JSX.Element => {
+  const [week, setWeek] = useState<DateTimeRange>(() => {
+    const today = startOfDay(new Date());
+    const sunday = addDays(today, -today.getDay());
+    return { start: sunday, end: addDays(sunday, 7) };
+  });
+
+  return (
+    <Document width={900}>
+      <AppointmentBookingForm
+        defaultServiceFacility={MainClinic}
+        finderAlwaysOpen
+        searchRange={week}
+        nextRangeLabel="Next week"
+        onNextRange={() => setWeek({ start: week.end, end: addDays(week.end, 7) })}
+        onBooked={reportBooking}
+      />
+    </Document>
+  );
+};
+AlwaysOpenFinder.decorators = [withFindStub()];
 
 /**
  * A project whose identifiers carry no `type`, so nothing on an identifier says

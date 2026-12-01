@@ -51,6 +51,7 @@ import { useChanged } from '../hooks/useChanged';
 import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import { ServiceFacilityInput } from '../ServiceFacilityInput';
 import { formatTimezoneLabel, isViewerTimezone } from '../timezones';
+import type { DateTimeRange } from '../types';
 import { AppointmentActorSelections } from './AppointmentActorSelections';
 import { AppointmentDayTimes } from './AppointmentDayTimes';
 import classes from './AppointmentFinder.module.css';
@@ -100,6 +101,11 @@ const NO_SERVICE_BLOCKER: SelectionBlocker = { message: 'Choose a visit type fir
 
 // No month-wide scan exists, so every day is offered and the search answers.
 const NO_MARKED_DATES: Date[] = [];
+
+const SEARCH_RANGE_PAST_BLOCKER: SelectionBlocker = {
+  message: 'These days have passed. Move to later days to see available times.',
+  severity: 'incomplete',
+};
 
 // Long enough that typing a time does not search on every keystroke, short enough
 // that the warning is there before the user reaches the book button.
@@ -170,6 +176,29 @@ export interface AppointmentProposalFormProps {
    */
   readonly defaultStart?: Date;
   /**
+   * Keeps the time search open beside the form, in place of the button that opens and closes
+   * it. Until there is enough to search for, the column says what is still needed. Picking a
+   * time leaves it open.
+   */
+  readonly finderAlwaysOpen?: boolean;
+  /**
+   * The days to search, `end` exclusive, for a host that decides them itself, such as the days
+   * its calendar has on show. Takes the place of `defaultStart`, the date picker and "Show
+   * more days", and a new range is searched as it arrives.
+   *
+   * Days already gone are not searched, and a range that has gone entirely says so in place of
+   * times. Of the rest, no more are searched than `Appointment/$find` answers at once: the first
+   * {@link MAX_FIND_WINDOW_DAYS}, or {@link MAX_RECURRING_FIND_WINDOW_DAYS} for a series.
+   */
+  readonly searchRange?: DateTimeRange;
+  /**
+   * Moves the host's `searchRange` on to the days after it. Offered as a button under the times,
+   * and under the note that the days have gone. Only offered with `searchRange`.
+   */
+  readonly onNextRange?: () => void;
+  /** What the `onNextRange` button reads, such as "Next week". Defaults to "Next days". */
+  readonly nextRangeLabel?: string;
+  /**
    * Where a typed time starts out, such as the time clicked on a calendar, for those who
    * may bypass scheduling rules. Read when the form opens, and ignored if it has passed by
    * then or when rescheduling, which starts from the visit's own time.
@@ -185,7 +214,7 @@ export interface AppointmentProposalFormProps {
   readonly mrnSystem?: string;
   /**
    * Called when the time search opens or closes, including when picking an offered
-   * time closes it.
+   * time closes it. With `finderAlwaysOpen`, called once on mount, with `true`.
    *
    * The times render beside the form, not under it, so a host in a side panel has
    * to widen it to fit them.
@@ -269,6 +298,10 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     ignoreAppointment,
     ignoreAppointmentSchedules,
     defaultStart,
+    finderAlwaysOpen = false,
+    searchRange,
+    onNextRange,
+    nextRangeLabel = 'Next days',
     defaultDateTime,
     mrnSystem,
     onToggleTimeFinder,
@@ -324,6 +357,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   const [debouncedChoice] = useDebouncedValue(manualChoice, CONFLICT_DEBOUNCE_MS);
 
   const selectionError = useMemo(() => getSelectionError(selections), [selections]);
+  const blockedBy = getBlocker(serviceFacility, service, selectionError);
 
   // Only a booking writes the patient, the visit type's codes, and the notes, so only a booking
   // asks for them: `$reschedule` takes a time and the schedules to hold it on.
@@ -353,7 +387,11 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
 
   // Derived, not a flag: closing is never its own rule, so losing the last resource
   // closes the search however it was lost.
-  const searching = finding && !selectionError;
+  const finderOpen = finderAlwaysOpen || (finding && !selectionError);
+  // The button cannot open a blocked search, but one that is always open can be. Days already gone
+  // hold nothing to find, and `$find` would answer for today instead.
+  const finderBlocker = blockedBy ?? (searchRange && hasPassed(searchRange) ? SEARCH_RANGE_PAST_BLOCKER : undefined);
+  const searching = finderOpen && !finderBlocker;
 
   // Nothing is searched until the time search is open, so the answers above cost no
   // request per keystroke.
@@ -399,6 +437,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     combinations,
     timezone,
     defaultStart,
+    searchRange,
     actorResources,
     ignoreAppointment,
     occurrenceCount: effectiveOccurrenceCount,
@@ -445,11 +484,11 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   // search that closed on its own is reported like one closed by hand.
   const reported = useRef(false);
   useEffect(() => {
-    if (reported.current !== searching) {
-      reported.current = searching;
-      onToggleTimeFinder?.(searching);
+    if (reported.current !== finderOpen) {
+      reported.current = finderOpen;
+      onToggleTimeFinder?.(finderOpen);
     }
-  }, [searching, onToggleTimeFinder]);
+  }, [finderOpen, onToggleTimeFinder]);
 
   useEffect(() => {
     onChangeProposal?.(chosen);
@@ -572,7 +611,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   // Proposes the time and length on screen, typed or prefilled, against whichever schedules
   // are chosen, so a reassignment needs nothing retyped. A searched time is never replaced,
   // and nothing is proposed while the form is blocked and the field with it.
-  const blockedBy = getBlocker(serviceFacility, service, selectionError);
   const reproposeKey = offersManualTime && !blockedBy && (mode === 'book' || storedStart) ? scheduleKey : undefined;
   const [reproposedKey, setReproposedKey] = useState<string>();
   if (reproposeKey !== reproposedKey) {
@@ -726,6 +764,12 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     };
   }
 
+  const nextRangeButton = searchRange && onNextRange && (
+    <Button variant="outline" onClick={onNextRange}>
+      {nextRangeLabel}
+    </Button>
+  );
+
   async function handleSubmit(): Promise<void> {
     if (!chosen || !serviceFacility || detailsOutstanding) {
       return;
@@ -833,8 +877,9 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         <ChosenTime
           appointment={chosen}
           timezone={timezone}
-          searching={searching}
+          finderOpen={finderOpen}
           blockedBy={blockedBy}
+          hideFinderButton={finderAlwaysOpen}
           onToggleFinder={toggleFinder}
           finderButtonRef={finderButtonRef}
           // Only a pick flashes, as the search closes on it. Typing keeps the key, so the field
@@ -898,43 +943,48 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         </Stack>
       </Stack>
 
+      {finderOpen && finderBlocker && (
+        <FinderPanel>
+          <FinderZeroState blocker={finderBlocker} />
+          {nextRangeButton}
+        </FinderPanel>
+      )}
       {searching && (
-        <div className={classes.results}>
-          <Title order={5} size="h4">
-            Select a time
-          </Title>
-          <Divider mt="sm" />
+        <FinderPanel>
           <Stack ref={resultsRef} className={classes.resultsList} gap="xl">
-            <div className={classes.monthPicker}>
-              <CalendarDateInput
-                availableDates={NO_MARKED_DATES}
-                allowUnavailableDates
-                earliestDate={new Date()}
-                month={month}
-                range={daySearch.selectedDayRange}
-                onChangeMonth={setMonth}
-                onClick={daySearch.chooseDayRange}
-                onSelectRange={daySearch.chooseDayRange}
-                monthLabel={
-                  <MonthPickerButton
-                    label={
-                      <Text component="span" fz="md" fw={800}>
-                        {formatMonth(month ?? new Date())}
-                      </Text>
-                    }
-                    date={month ?? new Date()}
-                    minDate={new Date()}
-                    onChange={setMonth}
-                  />
-                }
-              />
-              {daySearch.windowError && (
-                <Alert color="yellow" mt={4}>
-                  {daySearch.windowError}
-                </Alert>
-              )}
-              <Divider mt="sm" />
-            </div>
+            {!searchRange && (
+              <div className={classes.monthPicker}>
+                <CalendarDateInput
+                  availableDates={NO_MARKED_DATES}
+                  allowUnavailableDates
+                  earliestDate={new Date()}
+                  month={month}
+                  range={daySearch.selectedDayRange}
+                  onChangeMonth={setMonth}
+                  onClick={daySearch.chooseDayRange}
+                  onSelectRange={daySearch.chooseDayRange}
+                  monthLabel={
+                    <MonthPickerButton
+                      label={
+                        <Text component="span" fz="md" fw={800}>
+                          {formatMonth(month ?? new Date())}
+                        </Text>
+                      }
+                      date={month ?? new Date()}
+                      minDate={new Date()}
+                      onChange={setMonth}
+                    />
+                  }
+                />
+                {daySearch.windowError && (
+                  <Alert color="yellow" mt={4}>
+                    {daySearch.windowError}
+                  </Alert>
+                )}
+                <Divider mt="sm" />
+              </div>
+            )}
+            {searchRange && daySearch.windowError && <Alert color="yellow">{daySearch.windowError}</Alert>}
             {daySearch.loadingFirstDays && <Loader size="sm" />}
             {daySearch.findRequestError && (
               <Alert color="red">{normalizeErrorString(daySearch.findRequestError)}</Alert>
@@ -971,14 +1021,17 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
                     </Button>
                   </Stack>
                 )}
+                {nextRangeButton}
                 {/* No signal for how far ahead there's anything to find, so this has no end state. */}
-                <Button variant="outline" loading={daySearch.loadingMoreDays} onClick={daySearch.showMoreDays}>
-                  Show more days
-                </Button>
+                {!searchRange && (
+                  <Button variant="outline" loading={daySearch.loadingMoreDays} onClick={daySearch.showMoreDays}>
+                    Show more days
+                  </Button>
+                )}
               </>
             )}
           </Stack>
-        </div>
+        </FinderPanel>
       )}
     </div>
   );
@@ -988,10 +1041,12 @@ interface ChosenTimeProps {
   readonly appointment: Appointment | undefined;
   /** IANA timezone the visit is held in. */
   readonly timezone: string | undefined;
-  readonly searching: boolean;
+  readonly finderOpen: boolean;
   /** What is still owed before a time can be searched for, if anything. */
   readonly blockedBy: SelectionBlocker | undefined;
   readonly onToggleFinder: () => void;
+  /** Leaves out the button and what blocks it, for a search that is always open. */
+  readonly hideFinderButton?: boolean;
   readonly finderButtonRef: RefObject<HTMLButtonElement | null>;
   /** Changing this flashes the chosen time; at 0, the time is shown without a flash. */
   readonly flashKey: number;
@@ -1009,7 +1064,17 @@ interface ChosenTimeProps {
  * @returns The chosen time, once there is one or it can be typed, and the action.
  */
 function ChosenTime(props: ChosenTimeProps): JSX.Element {
-  const { appointment, timezone, searching, blockedBy, onToggleFinder, finderButtonRef, flashKey, manualTime } = props;
+  const {
+    appointment,
+    timezone,
+    finderOpen,
+    blockedBy,
+    onToggleFinder,
+    hideFinderButton,
+    finderButtonRef,
+    flashKey,
+    manualTime,
+  } = props;
   // Taken off once played, as the browser replays an animation each time its element is shown
   // again, as switching back to the field's tab does.
   const [flashedKey, setFlashedKey] = useState(0);
@@ -1057,27 +1122,71 @@ function ChosenTime(props: ChosenTimeProps): JSX.Element {
         />
       )}
 
-      <Stack gap={4}>
-        {/* With no time field to label, it describes the button instead. */}
-        {noTimeField && (
-          <Input.Label id={finderLabelId} labelElement="div" required>
-            Date & Time
-          </Input.Label>
-        )}
-        <Button
-          ref={finderButtonRef}
-          variant="outline"
-          fullWidth
-          leftSection={<IconCalendarSearch size={16} stroke={1.8} />}
-          disabled={!!blockedBy}
-          onClick={onToggleFinder}
-          aria-describedby={noTimeField ? finderLabelId : undefined}
-        >
-          {getFinderLabel(searching, !!appointment)}
-        </Button>
-        {blockedBy && <BlockerMessage blocker={blockedBy} />}
-      </Stack>
+      {!hideFinderButton && (
+        <Stack gap={4}>
+          {/* With no time field to label, it describes the button instead. */}
+          {noTimeField && (
+            <Input.Label id={finderLabelId} labelElement="div" required>
+              Date & Time
+            </Input.Label>
+          )}
+          <Button
+            ref={finderButtonRef}
+            variant="outline"
+            fullWidth
+            leftSection={<IconCalendarSearch size={16} stroke={1.8} />}
+            disabled={!!blockedBy}
+            onClick={onToggleFinder}
+            aria-describedby={noTimeField ? finderLabelId : undefined}
+          >
+            {getFinderLabel(finderOpen, !!appointment)}
+          </Button>
+          {blockedBy && <BlockerMessage blocker={blockedBy} />}
+        </Stack>
+      )}
     </>
+  );
+}
+
+interface FinderPanelProps {
+  readonly children: ReactNode;
+}
+
+/**
+ * The column the time search takes beside the form, under its heading.
+ * @param props - The React props.
+ * @returns The column.
+ */
+function FinderPanel(props: FinderPanelProps): JSX.Element {
+  return (
+    <div className={classes.results}>
+      <Title order={5} size="h4">
+        Select a time
+      </Title>
+      <Divider mt="sm" />
+      {props.children}
+    </div>
+  );
+}
+
+interface FinderZeroStateProps {
+  readonly blocker: SelectionBlocker;
+}
+
+/**
+ * What the time search shows in place of times while there is nothing it can search.
+ * @param props - The React props.
+ * @returns What the search is waiting on.
+ */
+function FinderZeroState(props: FinderZeroStateProps): JSX.Element {
+  const { message, severity } = props.blocker;
+  return (
+    <Stack align="center" gap="xs" py="xl" px="md">
+      <IconCalendarSearch size={32} stroke={1.4} color="var(--mantine-color-dimmed)" />
+      <Text c={severity === 'invalid' ? 'var(--mantine-color-error)' : 'dimmed'} ta="center">
+        {message}
+      </Text>
+    </Stack>
   );
 }
 
@@ -1423,6 +1532,14 @@ function getSearchedOptionsHint(searched: number, total: number): string {
 
 function formatMonth(month: Date): string {
   return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(month);
+}
+
+/**
+ * @param range - Some days, `end` exclusive.
+ * @returns Whether every one of them has gone.
+ */
+function hasPassed(range: DateTimeRange): boolean {
+  return range.end <= new Date();
 }
 
 /**

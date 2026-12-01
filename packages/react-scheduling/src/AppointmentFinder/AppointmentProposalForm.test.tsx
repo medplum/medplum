@@ -18,6 +18,7 @@ import {
 import type { Appointment, Device, Patient, Schedule } from '@medplum/fhirtypes';
 import type { MockClient } from '@medplum/mock';
 import type { JSX } from 'react';
+import { useState } from 'react';
 import { installFindStub } from '../stories/mockFind';
 import { installValueSetStub } from '../stories/mockValueSet';
 import {
@@ -1333,6 +1334,94 @@ describe('AppointmentProposalForm', () => {
 
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Jul' }).disabled).toBe(true);
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Aug' }).disabled).toBe(false);
+    });
+  });
+
+  describe('Searching beside the form, over days a host decides', () => {
+    // The clock is on the Monday of the first of these weeks, a day after it began.
+    const THIS_WEEK = { start: new Date(2026, 7, 16), end: new Date(2026, 7, 23) };
+    const NEXT_WEEK = { start: new Date(2026, 7, 23), end: new Date(2026, 7, 30) };
+    const LAST_WEEK = { start: new Date(2026, 7, 9), end: new Date(2026, 7, 16) };
+
+    // Gets an always-open form as far as a search, which naming an actor is enough to start.
+    async function setupSearching(props?: Partial<AppointmentProposalFormProps>): Promise<void> {
+      setup(medplum, { finderAlwaysOpen: true, defaultService: UltrasoundImagingService, ...props });
+      await settleAutocomplete();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+    }
+
+    test('Says what is still needed where the times will be, with no button to open them', async () => {
+      const onToggleTimeFinder = vi.fn();
+      setup(medplum, { finderAlwaysOpen: true, onToggleTimeFinder });
+      await settleAutocomplete();
+
+      expect(screen.getByRole('heading', { name: 'Select a time' })).toBeInTheDocument();
+      expect(screen.getByText('Choose a visit type first.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /find a time/i })).not.toBeInTheDocument();
+
+      await chooseImagingService();
+
+      expect(screen.getByText(/^Choose at least one provider/)).toBeInTheDocument();
+      // Open from the start, so the host is told once and never of a close.
+      expect(onToggleTimeFinder.mock.calls).toEqual([[true]]);
+    });
+
+    test('Offers times once a visit type and an actor are chosen, and stays open on a pick', async () => {
+      await setupSearching();
+      expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
+
+      const label = await chooseFirstOfferedTime();
+
+      expect(chosenTimeField()?.value).toContain(label);
+      expect(screen.getByText(/Monday, August 17/)).toBeInTheDocument();
+    });
+
+    test('Searches the days it is handed, less the ones already gone', async () => {
+      const get = vi.spyOn(medplum, 'get');
+      await setupSearching({ searchRange: THIS_WEEK });
+
+      expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
+      expect(screen.getByText(/Saturday, August 22/)).toBeInTheDocument();
+      expect(screen.queryByText(/Sunday, August 16/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Sunday, August 23/)).not.toBeInTheDocument();
+      expect(findRequests(get)).toHaveLength(1);
+      // The days are the host's to pick and to page.
+      expect(screen.queryByRole('button', { name: 'August 2026' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /show more days/i })).not.toBeInTheDocument();
+    });
+
+    test('Searches the next days when the host pages to them', async () => {
+      function PagingHost(): JSX.Element {
+        const [range, setRange] = useState(THIS_WEEK);
+        return (
+          <AppointmentProposalForm
+            onSubmit={onSubmit}
+            defaultServiceFacility={MainClinic}
+            defaultService={UltrasoundImagingService}
+            finderAlwaysOpen
+            searchRange={range}
+            nextRangeLabel="Next week"
+            onNextRange={() => setRange(NEXT_WEEK)}
+          />
+        );
+      }
+      renderWithMedplum(<PagingHost />, medplum);
+      await settleAutocomplete();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      await screen.findByText(/Monday, August 17/);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next week' }));
+
+      expect(await screen.findByText(/Monday, August 24/)).toBeInTheDocument();
+      expect(screen.queryByText(/Monday, August 17/)).not.toBeInTheDocument();
+    });
+
+    test('Says so, and searches nothing, when every day it is handed has gone', async () => {
+      const get = vi.spyOn(medplum, 'get');
+      await setupSearching({ searchRange: LAST_WEEK });
+
+      expect(screen.getByText(/^These days have passed\./)).toBeInTheDocument();
+      expect(findRequests(get)).toHaveLength(0);
     });
   });
 

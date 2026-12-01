@@ -14,6 +14,8 @@ import {
   getFindWindowError,
   getZonedDayRange,
   groupAppointmentsByDay,
+  MAX_FIND_WINDOW_DAYS,
+  MAX_RECURRING_FIND_WINDOW_DAYS,
   startOfDay,
 } from './AppointmentFinder.times';
 import { useProposedAppointments } from './useProposedAppointments';
@@ -45,6 +47,12 @@ export interface UseDaySearchOptions {
   readonly timezone: string | undefined;
   /** The day to open on. Defaults to today. */
   readonly defaultStart?: Date;
+  /**
+   * The days to search, `end` exclusive, for a caller that decides them itself. Followed as it
+   * changes, in place of `defaultStart` and the days chosen or added here. Days already gone are
+   * left out, and no more days are asked about than `$find` answers at once.
+   */
+  readonly searchRange?: DateTimeRange;
   /**
    * The actors' own resources, keyed by reference, for whichever of them the caller has
    * already read, so a group can be headed by the actor itself rather than by whatever
@@ -113,10 +121,31 @@ export interface UseDaySearchResult {
  * @returns The days on show with their times, load and error state, and the ways in.
  */
 export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
-  const { service, combinations, timezone, defaultStart, actorResources, ignoreAppointment, occurrenceCount } = options;
+  const {
+    service,
+    combinations,
+    timezone,
+    defaultStart,
+    searchRange,
+    actorResources,
+    ignoreAppointment,
+    occurrenceCount,
+  } = options;
 
-  const [daySearch, setDaySearch] = useState<DaySearch>(() => openDaySearch(defaultStart ?? new Date()));
+  const [chosenDaySearch, setDaySearch] = useState<DaySearch>(() => openDaySearch(defaultStart ?? new Date()));
   const [combinationLimit, setCombinationLimit] = useState(COMBINATION_WAVE);
+
+  // Keyed by day, so bounds that drift within their days, as `new Date()` does, ask nothing new.
+  const firstDay = searchRange && startOfDay(searchRange.start).getTime();
+  const lastDay = searchRange && startOfDay(new Date(searchRange.end.getTime() - 1)).getTime();
+  const rangeDaySearch = useMemo(
+    () =>
+      firstDay !== undefined && lastDay !== undefined
+        ? openSearchRange(new Date(firstDay), new Date(lastDay), occurrenceCount)
+        : undefined,
+    [firstDay, lastDay, occurrenceCount]
+  );
+  const daySearch = rangeDaySearch ?? chosenDaySearch;
 
   const searchedCombinations = useMemo(() => combinations.slice(0, combinationLimit), [combinations, combinationLimit]);
 
@@ -273,6 +302,21 @@ function openDaySearch(start: Date, end: Date = start): DaySearch {
   const from = floorToNow(start);
   const window = { start: from, end: endOfDay(end > from ? end : from) };
   return { original: window, range: window, found: [] };
+}
+
+/**
+ * Opens the search on days a caller decided, from now on, and no more of them than `$find`
+ * answers at once.
+ * @param firstDay - Local midnight of the first day.
+ * @param lastDay - Local midnight of the last day.
+ * @param occurrenceCount - How many weekly occurrences the search is for. Above 1, fewer days fit.
+ * @returns The window, with nothing found yet.
+ */
+function openSearchRange(firstDay: Date, lastDay: Date, occurrenceCount = 1): DaySearch {
+  const from = floorToNow(firstDay);
+  const maxDays = occurrenceCount > 1 ? MAX_RECURRING_FIND_WINDOW_DAYS : MAX_FIND_WINDOW_DAYS;
+  const furthest = addDays(startOfDay(from), maxDays - 1);
+  return openDaySearch(from, lastDay < furthest ? lastDay : furthest);
 }
 
 /**
