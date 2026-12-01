@@ -4,7 +4,7 @@ import type { MedplumClient, WithId } from '@medplum/core';
 import { RecurrenceTemplateExtensionURI } from '@medplum/core';
 import type { Appointment, Bundle, HealthcareService, Schedule } from '@medplum/fhirtypes';
 import { getServiceDurationMinutes } from '../AppointmentFinder/AppointmentServiceSelect.utils';
-import { computeBookingShading, firstStartFrom, resolveStartGrid } from '../availabilityShading';
+import { computeBookingShading, firstStartFrom, resolveStartGrid, withoutAppointment } from '../availabilityShading';
 import { buildFindBundle, buildProposedAppointment } from './scheduling';
 
 /** Clinic hours the stub offers times within, as local hours of the day. */
@@ -64,6 +64,7 @@ async function findTimes(medplum: MedplumClient, url: URL, options: FindStubOpti
   const serviceReference = url.searchParams.get('service-type-reference') ?? '';
   const count = Number(url.searchParams.get('_count') ?? '20');
   const occurrenceCount = Number(url.searchParams.get('occurrence-count') ?? '1');
+  const ignoreReference = url.searchParams.get('ignore-appointment') ?? undefined;
 
   if (options.empty || scheduleReferences.length === 0 || Number.isNaN(start.getTime())) {
     return buildFindBundle([]);
@@ -80,7 +81,7 @@ async function findTimes(medplum: MedplumClient, url: URL, options: FindStubOpti
   const actorReferences = schedules.map((schedule) => schedule.actor[0]);
 
   const starts = options.respectAvailability
-    ? await enumerateOpenTimes(medplum, { schedules, service, start, end, durationMinutes, options })
+    ? await enumerateOpenTimes(medplum, { schedules, service, start, end, durationMinutes, options, ignoreReference })
     : enumerateSlots(start, end, durationMinutes);
 
   const appointments: Appointment[] = [];
@@ -118,6 +119,8 @@ interface OpenTimesInput {
   readonly end: Date;
   readonly durationMinutes: number;
   readonly options: FindStubOptions;
+  /** The appointment being moved, whose own time counts as open. */
+  readonly ignoreReference?: string;
 }
 
 /**
@@ -130,14 +133,18 @@ interface OpenTimesInput {
  * @returns Each time a visit could start at, in order.
  */
 async function enumerateOpenTimes(medplum: MedplumClient, input: OpenTimesInput): Promise<Date[]> {
-  const { schedules, service, start, end, durationMinutes, options } = input;
+  const { schedules, service, start, end, durationMinutes, options, ignoreReference } = input;
+  const ignored = ignoreReference
+    ? await medplum.readReference<Appointment>({ reference: ignoreReference })
+    : undefined;
   const rows = await Promise.all(
     schedules.map(async (schedule) => {
       const [appointments, slots] = await Promise.all([
         medplum.searchResources('Appointment', { actor: schedule.actor[0].reference ?? '', _count: '1000' }),
         medplum.searchResources('Slot', { schedule: `Schedule/${schedule.id}`, _count: '1000' }),
       ]);
-      return [{ schedule, appointments, slots }];
+      const calendar = { schedule, appointments, slots };
+      return [ignored ? withoutAppointment(calendar, ignored) : calendar];
     })
   );
   const facility = options.getServiceFacility?.();

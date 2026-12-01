@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { showNotification } from '@mantine/notifications';
 import { getReferenceString, SchedulingColorURI } from '@medplum/core';
-import type { Appointment } from '@medplum/fhirtypes';
+import type { Appointment, HealthcareServiceAvailableTime } from '@medplum/fhirtypes';
 import type { Meta } from '@storybook/react';
 import { IconCalendarCancel, IconCalendarCheck, IconCalendarEvent } from '@tabler/icons-react';
 import type { JSX } from 'react';
@@ -33,6 +33,12 @@ import {
 import type { SchedulingWorkspaceProps } from './SchedulingWorkspace';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
 
+// Prototype: the hours a visit type that sets none is given here, so the booking pane and a reschedule
+// have open time to shade. Most of these fixtures predate the shading and say when nothing is offered.
+const CLINIC_HOURS: HealthcareServiceAvailableTime[] = [
+  { daysOfWeek: ['mon', 'tue', 'wed', 'thu', 'fri'], availableStartTime: '09:00:00', availableEndTime: '17:00:00' },
+];
+
 /**
  * The clinic as the fixtures keep it: Dr. Rivera in Eastern time, Dr. Okafor in Central.
  *
@@ -47,7 +53,11 @@ const ELSEWHERE_FIXTURES = [
   ...CalendarWeekFixtures,
   ...PatientFixtures,
   ...AppointmentPatientFixtures,
-];
+].map((resource) =>
+  resource.resourceType === 'HealthcareService' && !resource.availableTime?.length
+    ? { ...resource, availableTime: CLINIC_HOURS }
+    : resource
+);
 
 /**
  * The same clinic, moved onto whatever clock the reader is on, with Telehealth Consult naming the
@@ -74,7 +84,8 @@ export default {
     withRescheduleStub(),
     // Cancellation reasons, plus the code value sets for visit types that ask for codes.
     withValueSets({ ...CancellationReasonValueSets, ...AuthorizationValueSets }),
-    withFindStub(),
+    // Offers the times the shading draws: inside each calendar's hours, clear of what is held on it.
+    withFindStub({ respectAvailability: true }),
     withMockedDate,
   ],
   parameters: {
@@ -277,7 +288,14 @@ let findAndBookSite: string | undefined = getReferenceString(riverside);
  *
  * While a visit type is chosen, the pointer goes through the appointments to the shading behind them, as
  * one provider's appointment is no bar to booking another provider then. Hovering one draws the offered
- * time over it, and clicking picks it. The appointments open nothing meanwhile.
+ * time over it, and clicking picks it. A double click opens one, after asking about any answers the form holds.
+ *
+ * Moving a visit works the same way. Open an appointment and choose Reschedule: its form takes the
+ * booking pane's place, with the time search beside it, and drives the calendar. The visit stays drawn
+ * where it is, as it was, and its own time counts as open. Name Dr. Alvarez, then hover and click the
+ * shading as when booking: the time picked is drawn as the draft, marked "Moving to", and both times are
+ * listed above the form. Leaving with a new time or provider picked asks first. Once moved, the visit's
+ * details open again and the calendar pages to its new day.
  *
  * @returns The story.
  */

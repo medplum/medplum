@@ -66,6 +66,25 @@ export interface AvailabilityShadingCalendar {
   readonly slots: readonly Slot[];
 }
 
+/**
+ * A calendar as a search on behalf of an appointment being moved reads it: without that appointment,
+ * and without the Slots it holds, since the time it is leaving is time it can be moved into.
+ * @param calendar - The calendar with everything held on it.
+ * @param appointment - The appointment being moved.
+ * @returns The calendar less the appointment and its Slots.
+ */
+export function withoutAppointment(
+  calendar: AvailabilityShadingCalendar,
+  appointment: Appointment
+): AvailabilityShadingCalendar {
+  const held = new Set((appointment.slot ?? []).map((slot) => slot.reference));
+  return {
+    ...calendar,
+    appointments: calendar.appointments.filter((other) => other.id !== appointment.id),
+    slots: calendar.slots.filter((slot) => !held.has(`Slot/${slot.id}`)),
+  };
+}
+
 export interface AvailabilityShadingInput {
   readonly calendars: readonly AvailabilityShadingCalendar[];
   /** The visit types whose windows are drawn when the filters choose none. */

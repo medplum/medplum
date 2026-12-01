@@ -22,6 +22,7 @@ import {
   computeAvailabilityShading,
   computeBookingShading,
   resolveStartGrid,
+  withoutAppointment,
 } from './availabilityShading';
 
 // Monday 4 May 2020, read in the runner's zone throughout.
@@ -364,5 +365,29 @@ describe('computeBookingShading', () => {
 
     expect(resolveStartGrid(silent)).toEqual({ interval: 60, offset: 0, timezone: 'Etc/UTC' });
     expect(resolveStartGrid(zero).interval).toBe(60);
+  });
+});
+
+describe('withoutAppointment', () => {
+  test('drops the appointment and the Slots it holds, and nothing else', () => {
+    const alvarez = schedule('alvarez', [[newPatient, window('09:00:00', '12:00:00')]]);
+    const slot = (id: string): Slot => ({
+      resourceType: 'Slot',
+      id,
+      status: 'busy',
+      schedule: { reference: 'Schedule/alvarez' },
+      start: at(9).toISOString(),
+      end: at(10).toISOString(),
+    });
+    const moving = { ...appointment(newPatient, at(9), at(10)), id: 'moving', slot: [{ reference: 'Slot/held' }] };
+    const other = { ...appointment(newPatient, at(10), at(11)), id: 'other' };
+
+    const left = withoutAppointment(
+      calendar(alvarez, { appointments: [moving, other], slots: [slot('held'), slot('block')] }),
+      moving
+    );
+
+    expect(left.appointments).toEqual([other]);
+    expect(left.slots.map((kept) => kept.id)).toEqual(['block']);
   });
 });

@@ -68,6 +68,11 @@ export interface AppointmentDetailsProps {
    */
   readonly onRescheduled?: (reschedule: AppointmentReschedule) => void | Promise<void>;
   /**
+   * Prototype. Called by the Reschedule button in place of opening the reschedule form here, for a
+   * host that shows that form somewhere of its own.
+   */
+  readonly onReschedule?: () => void;
+  /**
    * Called when the reschedule form's time search opens or closes, including when
    * picking an offered time closes it.
    *
@@ -204,6 +209,7 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
     onConfirmed,
     onToggleTimeFinder,
     onRescheduled,
+    onReschedule,
     onUpdated,
     procedureBinding,
     diagnosisBinding,
@@ -421,7 +427,7 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
                 <Button
                   variant="outline"
                   leftSection={<IconCalendarEvent size={16} stroke={1.8} />}
-                  onClick={() => setRescheduling(true)}
+                  onClick={onReschedule ?? (() => setRescheduling(true))}
                 >
                   Reschedule
                 </Button>

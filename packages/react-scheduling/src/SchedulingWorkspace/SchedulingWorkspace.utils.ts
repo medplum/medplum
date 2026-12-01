@@ -11,11 +11,13 @@ import {
   TimezoneExtensionURI,
 } from '@medplum/core';
 import type { Appointment, Extension, Slot } from '@medplum/fhirtypes';
+import { getNonPatientActors } from '../actors';
 import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
 import {
   formatDayHeading,
   formatZonedTime,
   formatZonedTimeRange,
+  getActorsKey,
   isViewerTimezone,
 } from '../AppointmentFinder/AppointmentFinder.times';
 import { getOwnTimezone } from '../timezones';
@@ -171,6 +173,23 @@ export function formatWhen(period: {
 }
 
 /** How many hours after an appointment ends it can still be changed. */
+/**
+ * Whether a proposed time would leave an appointment where it is: the same start and end, held on the
+ * same actors, its patients aside.
+ * @param appointment - The appointment being moved.
+ * @param proposal - Where a form would move it to.
+ * @returns True when the move would change nothing a calendar draws.
+ */
+export function isSamePlacement(appointment: Appointment, proposal: Appointment): boolean {
+  const sameInstant = (left: string | undefined, right: string | undefined): boolean =>
+    left !== undefined && right !== undefined && new Date(left).getTime() === new Date(right).getTime();
+  return (
+    sameInstant(appointment.start, proposal.start) &&
+    sameInstant(appointment.end, proposal.end) &&
+    getActorsKey(getNonPatientActors(appointment)) === getActorsKey(getNonPatientActors(proposal))
+  );
+}
+
 export const EDIT_WINDOW_HOURS = 12;
 
 /**

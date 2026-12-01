@@ -10,6 +10,7 @@ import {
   formatWhen,
   getCalendarTimezones,
   isPastEditWindow,
+  isSamePlacement,
 } from './SchedulingWorkspace.utils';
 
 const EASTERN = 'America/New_York';
@@ -115,6 +116,41 @@ describe('isPastEditWindow', () => {
     expect(isPastEditWindow({ ...visit, start: undefined, end: undefined }, new Date('2020-05-05T09:00:00Z'))).toBe(
       false
     );
+  });
+});
+
+describe('isSamePlacement', () => {
+  const visit: Appointment = {
+    resourceType: 'Appointment',
+    status: 'booked',
+    start: '2020-05-04T09:00:00Z',
+    end: '2020-05-04T10:00:00Z',
+    participant: [
+      { actor: { reference: 'Patient/homer' }, status: 'accepted' },
+      { actor: { reference: 'Practitioner/dr-rivera' }, status: 'accepted' },
+    ],
+  };
+  // As `$find` proposes one: no patient, and its times written on another clock.
+  const proposal: Appointment = {
+    resourceType: 'Appointment',
+    status: 'proposed',
+    start: '2020-05-04T05:00:00-04:00',
+    end: '2020-05-04T06:00:00-04:00',
+    participant: [{ actor: { reference: 'Practitioner/dr-rivera' }, status: 'needs-action' }],
+  };
+
+  test('Reads the same instants on the same actors as no move, the patient aside', () => {
+    expect(isSamePlacement(visit, proposal)).toBe(true);
+  });
+
+  test('Reads another time, or another actor at the same time, as a move', () => {
+    expect(isSamePlacement(visit, { ...proposal, start: '2020-05-04T05:30:00-04:00' })).toBe(false);
+    expect(
+      isSamePlacement(visit, {
+        ...proposal,
+        participant: [{ actor: { reference: 'Practitioner/dr-chen' }, status: 'needs-action' }],
+      })
+    ).toBe(false);
   });
 });
 

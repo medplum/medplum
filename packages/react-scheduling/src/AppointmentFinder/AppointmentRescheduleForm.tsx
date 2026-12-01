@@ -12,7 +12,7 @@ import {
 import type { Appointment, Bundle, Parameters, Slot } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
 import type { JSX } from 'react';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import classes from './AppointmentFinder.module.css';
 import type { AppointmentWrite } from './AppointmentFinder.writes';
 import { readAppointmentWrite } from './AppointmentFinder.writes';
@@ -90,8 +90,16 @@ export interface AppointmentRescheduleFormProps extends Omit<
  */
 export function AppointmentRescheduleForm(props: AppointmentRescheduleFormProps): JSX.Element {
   const { appointment, onRescheduled, defaultStart, canBypassSchedulingRules, ...formProps } = props;
+  const { onChangeService } = formProps;
   const medplum = useMedplum();
   const defaults = useRescheduleDefaults(appointment);
+
+  // The visit type is shown, not asked for, so the field never reports it.
+  useEffect(() => {
+    if (defaults.service) {
+      onChangeService?.(defaults.service);
+    }
+  }, [defaults.service, onChangeService]);
 
   const reschedule = useCallback(
     async (proposal: Appointment, options: BookOptions): Promise<void> => {

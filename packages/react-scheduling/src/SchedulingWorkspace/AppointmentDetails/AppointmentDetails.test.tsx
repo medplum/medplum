@@ -692,6 +692,16 @@ describe('AppointmentDetails', () => {
     expect(onToggleTimeFinder).toHaveBeenLastCalledWith(false);
   });
 
+  test('hands the move to a host that shows the reschedule form itself', async () => {
+    const onReschedule = vi.fn();
+    renderWithMedplum(<AppointmentDetails appointment={BOOKED_APPOINTMENT} onReschedule={onReschedule} />, medplum);
+
+    await userEvent.click(rescheduleButton() as HTMLElement);
+
+    expect(onReschedule).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('heading', { name: 'Reschedule appointment' })).not.toBeInTheDocument();
+  });
+
   test('swaps the details for the form that moves the visit, and back again', async () => {
     // The two are one view: the same visit, described and then moved. A host showing
     // this in a panel of its own titles it for the details, so the form says what it is.
