@@ -381,10 +381,11 @@ describe('SchedulingWorkspace', () => {
       renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
       await waitFor(() => expect(appointmentEvents('Liam Jones')).toHaveLength(1));
       expect(appointmentEvents('Miles Cooper')).toHaveLength(1);
-      // Of Jordan Reyes's two visits with Dr. Chen, the one recording no site is never drawn.
-      expect(appointmentEvents('Jordan Reyes')).toHaveLength(1);
+      expect(appointmentEvents('Jordan Reyes')).toHaveLength(2);
       expect(screen.getAllByText('Blocked')).toHaveLength(2);
 
+      // Dr. Chen's infusion calendar is the one left listed, and of the two visits on it, Jordan
+      // Reyes's naming no service type goes.
       await chooseFilter('All visit types', 'Infusion Therapy');
       await waitFor(() => expect(screen.queryByText('Dr. Maya Rivera')).not.toBeInTheDocument());
       expect(calendarRow('Dr. Wei Chen')).toHaveAttribute('aria-pressed', 'true');

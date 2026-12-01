@@ -73,7 +73,7 @@ import { useBookingPaneGuard } from './useBookingPaneGuard';
 
 type CandidatesByActorType = Readonly<Record<BookableActorType, ScheduleCandidate[]>>;
 
-interface FoundCandidates {
+interface FacilityCandidates {
   readonly serviceFacility: string;
   readonly candidates: CandidatesByActorType;
 }
@@ -227,7 +227,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 
   const [schedulesLoadingError, setSchedulesLoadingError] = useState<unknown>();
 
-  const [found, setFound] = useState<FoundCandidates>();
+  const [facilityCandidates, setFacilityCandidates] = useState<FacilityCandidates>();
   const [candidatesLoading, setCandidatesLoading] = useState(false);
 
   const [deselectedIds, setDeselectedIds] = useState<DeselectedIdsByActorType>(NONE_DESELECTED);
@@ -291,7 +291,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       .then((results) => {
         if (!controller.signal.aborted) {
           setSchedulesLoadingError(undefined);
-          setFound({
+          setFacilityCandidates({
             serviceFacility: getReferenceString(selectedServiceFacility),
             candidates: Object.fromEntries(results) as CandidatesByActorType,
           });
@@ -314,7 +314,9 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   // listed, or searched for Slots, while its replacement's search runs or once it is removed.
   const serviceFacilityReference = selectedServiceFacility && getReferenceString(selectedServiceFacility);
   const candidatesByActorType =
-    found && found.serviceFacility === serviceFacilityReference ? found.candidates : NO_CANDIDATES;
+    facilityCandidates && facilityCandidates.serviceFacility === serviceFacilityReference
+      ? facilityCandidates.candidates
+      : NO_CANDIDATES;
 
   const activeCandidates = useMemo(() => {
     return BOOKABLE_ACTOR_TYPES.flatMap((actorType) =>
