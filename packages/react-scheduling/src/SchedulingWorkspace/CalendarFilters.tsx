@@ -15,12 +15,12 @@ import { ServiceFacilitiesInput } from '../ServiceFacilityInput';
  */
 export interface CalendarFilterValues {
   /**
-   * The chosen sites, any of which will do. Absent or empty until one is chosen: no
+   * The chosen sites. Absent or empty until one is chosen: no
    * calendars are shown without one. A reference only when it is a site the filters
    * started on and the user has not changed them.
    */
   readonly serviceFacilities?: readonly (WithId<Location> | (Reference<Location> & { reference: string }))[];
-  /** The chosen visit types, any of which will do. Absent or empty for every visit type. */
+  /** The chosen visit types. Absent or empty for every visit type. */
   readonly services?: readonly WithId<HealthcareService>[];
 }
 

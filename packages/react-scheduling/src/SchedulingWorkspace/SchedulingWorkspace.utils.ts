@@ -10,9 +10,8 @@ import {
   serviceTypeIncludesService,
   TimezoneExtensionURI,
 } from '@medplum/core';
-import type { Appointment, Extension, HealthcareService, Location, Reference, Slot } from '@medplum/fhirtypes';
+import type { Appointment, Extension, Slot } from '@medplum/fhirtypes';
 import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
-import { isServiceKeptAtLocation } from '../AppointmentFinder/AppointmentServiceSelect.utils';
 import {
   formatDayHeading,
   formatZonedTime,
@@ -106,31 +105,6 @@ export function matchesCalendarFilters(appointment: Appointment, filters: Calend
     }
   }
   return !services?.length || services.some((service) => serviceTypeIncludesService(appointment.serviceType, service));
-}
-
-/** Where the booking form starts, and on what visit type. */
-export interface BookingFormDefaults {
-  readonly serviceFacility?: WithId<Location> | Reference<Location>;
-  readonly service?: WithId<HealthcareService>;
-}
-
-/**
- * Starts the booking form from the calendar filters. The form books at one site for one visit type,
- * so it takes the filters' visit type only when they hold exactly one, and then the first filtered
- * site that holds it: the form does not check a visit type against the site it starts on.
- *
- * @param filters - The calendar filters.
- * @returns The first filtered site, or with a single filtered visit type, the first filtered site
- * holding it and that visit type. With no filtered site holding it, the first site and no visit type.
- */
-export function getBookingFormDefaults(filters: CalendarFilterValues): BookingFormDefaults {
-  const { serviceFacilities = [], services = [] } = filters;
-  if (services.length !== 1) {
-    return { serviceFacility: serviceFacilities[0] };
-  }
-  const [service] = services;
-  const holding = serviceFacilities.find((site) => isServiceKeptAtLocation(service, site));
-  return holding ? { serviceFacility: holding, service } : { serviceFacility: serviceFacilities[0] };
 }
 
 /**
