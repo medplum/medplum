@@ -7,16 +7,7 @@ import {
   TextractClient,
 } from '@aws-sdk/client-textract';
 import type { Operation } from '@medplum/core';
-import {
-  ContentType,
-  allOk,
-  badRequest,
-  createReference,
-  getReferenceString,
-  normalizeOperationOutcome,
-  preconditionFailed,
-  sleep,
-} from '@medplum/core';
+import { ContentType, allOk, badRequest, createReference, getReferenceString, sleep } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { Binary, DocumentReference, Media, Reference, Resource } from '@medplum/fhirtypes';
 import { Readable } from 'node:stream';
@@ -184,38 +175,33 @@ export async function awsTextractHandler(req: FhirRequest): Promise<FhirResponse
   return [allOk, textractResult as unknown as Resource];
 }
 
-const LINK_MAX_ATTEMPTS = 3;
-
 /**
  * Appends the output Media to the source document's `context.related`.
- * The document is re-read first because it may have changed while Textract was running.
- * The patch is pinned to the version that was read, because a JSON Patch `add` on an existing
- * `context` or `context.related` would replace it; if another write lands first, re-read and retry.
+ * The read and the patch run in one transaction, so the patch is built from the current document.
+ * If another write to the document commits in between, the transaction fails with a serialization
+ * error and `withTransaction` retries it, so a JSON Patch `add` on `context` or `context.related`
+ * never replaces entries written concurrently.
  * @param repo - The caller's repository.
  * @param id - The source DocumentReference ID.
  * @param outputs - The output Media to link.
  */
 async function linkOutputsToDocument(repo: Repository, id: string, outputs: Media[]): Promise<void> {
   const refs = outputs.map((media) => createReference(media));
-  for (let attempt = 1; ; attempt++) {
-    const doc = await repo.readResource<DocumentReference>('DocumentReference', id);
-    let ops: Operation[];
-    if (!doc.context) {
-      ops = [{ op: 'add', path: '/context', value: { related: refs } }];
-    } else if (!doc.context.related) {
-      ops = [{ op: 'add', path: '/context/related', value: refs }];
-    } else {
-      ops = refs.map((ref) => ({ op: 'add', path: '/context/related/-', value: ref }));
-    }
-    try {
-      await repo.patchResource('DocumentReference', id, ops, { ifMatch: doc.meta?.versionId });
-      return;
-    } catch (err) {
-      if (attempt >= LINK_MAX_ATTEMPTS || normalizeOperationOutcome(err).id !== preconditionFailed.id) {
-        throw err;
+  await repo.withTransaction(
+    async (txRepo) => {
+      const doc = await txRepo.readResource<DocumentReference>('DocumentReference', id);
+      let ops: Operation[];
+      if (!doc.context) {
+        ops = [{ op: 'add', path: '/context', value: { related: refs } }];
+      } else if (!doc.context.related) {
+        ops = [{ op: 'add', path: '/context/related', value: refs }];
+      } else {
+        ops = refs.map((ref) => ({ op: 'add', path: '/context/related/-', value: ref }));
       }
-    }
-  }
+      await txRepo.patchResource('DocumentReference', id, ops);
+    },
+    { resourceTypes: 'DocumentReference', source: 'awsTextract.linkOutputsToDocument' }
+  );
 }
 
 async function createBinaryAndMedia(

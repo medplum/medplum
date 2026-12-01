@@ -7,7 +7,7 @@ import {
   StartDocumentTextDetectionCommand,
   TextractClient,
 } from '@aws-sdk/client-textract';
-import { ContentType, OperationOutcomeError, preconditionFailed } from '@medplum/core';
+import { ContentType } from '@medplum/core';
 import type { Binary, DocumentReference, Media } from '@medplum/fhirtypes';
 import type { AwsClientStub } from 'aws-sdk-client-mock';
 import { mockClient } from 'aws-sdk-client-mock';
@@ -506,8 +506,9 @@ describe('AWS Textract', () => {
       });
     expect(docRes).toHaveStatus(201);
 
-    // Another writer adds context.period after the link step reads the document but before it patches.
-    // Without the version check, `add /context` would replace context and drop the period.
+    // A separate request adds context.period after the link transaction reads the document but before it
+    // patches. The transaction must fail and retry; otherwise `add /context` would replace context and
+    // drop the period.
     const docId = docRes.body.id;
     const period = { start: '2026-01-01T00:00:00Z' };
     const originalPatch = Repository.prototype.patchResource;
@@ -515,8 +516,12 @@ describe('AWS Textract', () => {
       this: Repository,
       ...args: Parameters<Repository['patchResource']>
     ) {
-      const current = await this.readResource<DocumentReference>('DocumentReference', docId);
-      await this.updateResource<DocumentReference>({ ...current, context: { period } });
+      const concurrentRes = await request(app)
+        .put(`/fhir/R4/DocumentReference/${docId}`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({ ...docRes.body, context: { period } });
+      expect(concurrentRes).toHaveStatus(200);
       return originalPatch.apply(this, args);
     });
 
@@ -534,7 +539,7 @@ describe('AWS Textract', () => {
     expect(doc.context?.related?.map((r) => r.reference)).toStrictEqual(['Media/' + media.id]);
   });
 
-  test('DocumentReference link gives up after repeated version conflicts', async () => {
+  test('DocumentReference link gives up after repeated transaction conflicts', async () => {
     const accessToken = await initTestAuth({ project: { features: ['aws-textract'] } });
 
     const binaryRes = await request(app)
@@ -555,9 +560,10 @@ describe('AWS Textract', () => {
       });
     expect(docRes).toHaveStatus(201);
 
+    // A Postgres serialization failure, which withTransaction retries
     const patchSpy = vi
       .spyOn(Repository.prototype, 'patchResource')
-      .mockRejectedValue(new OperationOutcomeError(preconditionFailed));
+      .mockRejectedValue(Object.assign(new Error('could not serialize access'), { code: '40001' }));
 
     const res = await request(app)
       .post(`/fhir/R4/DocumentReference/${docRes.body.id}/$aws-textract`)
