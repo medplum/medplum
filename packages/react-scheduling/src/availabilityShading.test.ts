@@ -8,8 +8,18 @@ import {
   TimezoneExtensionURI,
 } from '@medplum/core';
 import type { Appointment, Extension, HealthcareService, Practitioner, Schedule, Slot } from '@medplum/fhirtypes';
-import type { AvailabilityShadingScheduleCandidate, ScheduleOpenTimeInput } from './availabilityShading';
-import { getScheduleOpenTime, withoutAppointment } from './availabilityShading';
+import type {
+  AvailabilityShade,
+  AvailabilityShadingScheduleCandidate,
+  BookingShadingInput,
+  ScheduleOpenTimeInput,
+} from './availabilityShading';
+import {
+  computeBookingShading,
+  getScheduleOpenTime,
+  resolveStartGrid,
+  withoutAppointment,
+} from './availabilityShading';
 
 // Monday 4 May 2020, read in the runner's zone unless a test names another.
 const MONDAY = new Date(2020, 4, 4);
@@ -21,6 +31,7 @@ function at(hours: number, minutes = 0): Date {
 
 const VISIT_TYPE = { system: 'http://example.com/visit-types', code: 'visit' };
 
+// Starts on any minute unless a test says otherwise, and on a grid read in the runner's zone, as the hours are.
 function visit(parameters: Record<string, number>): WithId<HealthcareService> {
   return {
     resourceType: 'HealthcareService',
@@ -29,7 +40,13 @@ function visit(parameters: Record<string, number>): WithId<HealthcareService> {
     extension: [
       {
         url: SchedulingParametersURI,
-        extension: Object.entries(parameters).map(([url, value]) => ({ url, valueDuration: { value, unit: 'min' } })),
+        extension: [
+          ...Object.entries({ alignmentInterval: 1, ...parameters }).map(([url, value]) => ({
+            url,
+            valueDuration: { value, unit: 'min' },
+          })),
+          { url: 'alignmentTimezone', valueCode: Intl.DateTimeFormat().resolvedOptions().timeZone },
+        ],
       },
     ],
   };
@@ -189,5 +206,106 @@ describe('withoutAppointment', () => {
 
     expect(left.slots.map((kept) => kept.id)).toEqual(['block']);
     expect(open(halfHour, left).map(drawn)).toEqual(['9:00-10:00', '11:00-12:00']);
+  });
+});
+
+function shade(
+  service: WithId<HealthcareService>,
+  rows: AvailabilityShadingScheduleCandidate[][],
+  options?: Partial<BookingShadingInput>
+): AvailabilityShade[] {
+  return computeBookingShading({ rows, service, range, color: 'green', ...options });
+}
+
+function listed(block: AvailabilityShade): string[] {
+  return block.details.map((detail) => detail.schedule.id);
+}
+
+describe('computeBookingShading', () => {
+  test('does not join two schedules each free for less than the visit', () => {
+    const alvarez = schedule('alvarez', halfHour, window('09:00:00', '09:20:00'), window('10:00:00', '11:00:00'));
+    const bennett = schedule('bennett', halfHour, window('09:20:00', '09:40:00'));
+
+    const shades = shade(halfHour, [[candidate(alvarez), candidate(bennett)]]);
+
+    expect(shades.map(drawn)).toEqual(['10:00-11:00']);
+    expect(shades[0]).toMatchObject({ color: 'green', details: [{ schedule: alvarez, start: at(10), end: at(11) }] });
+  });
+
+  test('asks the length of the visit of one schedule from each row at a time', () => {
+    // Together the providers cover 9:15 to 9:45 of the room's morning, but neither for a whole visit.
+    const alvarez = schedule('alvarez', halfHour, window('09:00:00', '09:30:00'), window('11:00:00', '12:00:00'));
+    const bennett = schedule('bennett', halfHour, window('09:30:00', '10:00:00'));
+    const room = schedule('room', halfHour, window('09:15:00', '09:45:00'), window('11:15:00', '12:00:00'));
+
+    const shades = shade(halfHour, [[candidate(alvarez), candidate(bennett)], [candidate(room)]]);
+
+    expect(shades.map(drawn)).toEqual(['11:15-12:00']);
+    expect(listed(shades[0])).toEqual(['alvarez', 'room']);
+  });
+
+  test('combines only schedules resolving the same length for the visit', () => {
+    const morning = window('09:00:00', '12:00:00');
+    const hour = { url: 'duration', valueDuration: { value: 60, unit: 'min' } } as const;
+    const alvarez = schedule('alvarez', halfHour, morning);
+    const bennett = setScheduleSchedulingParameter(schedule('bennett', halfHour, morning), halfHour, hour);
+    const room = setScheduleSchedulingParameter(schedule('room', halfHour, morning), halfHour, hour);
+
+    const shades = shade(halfHour, [[candidate(alvarez), candidate(bennett)], [candidate(room)]]);
+
+    expect(shades.map(drawn)).toEqual(['9:00-12:00']);
+    expect(listed(shades[0])).toEqual(['bennett', 'room']);
+  });
+
+  test('runs from the first start on the alignment grid to the end of a visit begun at the last', () => {
+    const hourly = visit({ duration: 60, alignmentInterval: 60 });
+    // No hour falls in the first window. The second opens half an hour before one and closes 45 minutes after one.
+    const alvarez = schedule('alvarez', hourly, window('09:10:00', '10:50:00'), window('12:30:00', '16:45:00'));
+
+    expect(shade(hourly, [[candidate(alvarez)]]).map(drawn)).toEqual(['13:00-16:00']);
+  });
+
+  test('begins the alignment grid again at each midnight', () => {
+    // Lines at ten past midnight and every 50 minutes after, the last of a day at 23:30.
+    const uneven = visit({ duration: 10, alignmentInterval: 50, alignmentOffset: 10 });
+    const alvarez = schedule(
+      'alvarez',
+      uneven,
+      window('23:00:00', '00:15:00', 'mon'),
+      window('23:35:00', '01:10:00', 'tue')
+    );
+
+    const shades = shade(uneven, [[candidate(alvarez)]], { range: { start: MONDAY, end: new Date(2020, 4, 7) } });
+
+    expect(shades.map(drawn)).toEqual(['23:30-23:40', '0:10-1:10']);
+  });
+
+  test('cuts a block at each midnight of the zone the calendar is drawn in', () => {
+    // Neither the visit type nor the schedule sets hours, which leaves the schedule open around the clock.
+    const rows = [[candidate(schedule('alvarez', halfHour))]];
+
+    const local = shade(halfHour, rows, { range: { start: MONDAY, end: new Date(2020, 4, 6) } });
+    const zoned = shade(halfHour, rows, {
+      range: { start: new Date('2020-05-04T00:00:00Z'), end: new Date('2020-05-06T00:00:00Z') },
+      timezone: 'Asia/Kolkata',
+    });
+
+    expect(local.map((block) => block.start)).toEqual([MONDAY, new Date(2020, 4, 5)]);
+    expect(zoned.map(instants)).toEqual([
+      '2020-05-04T00:00:00.000Z/2020-05-04T18:30:00.000Z',
+      '2020-05-04T18:30:00.000Z/2020-05-05T18:30:00.000Z',
+      '2020-05-05T18:30:00.000Z/2020-05-06T00:00:00.000Z',
+    ]);
+    expect(zoned[1].details.map(instants)).toEqual([instants(zoned[1])]);
+  });
+});
+
+describe('resolveStartGrid', () => {
+  test('reads a visit type that sets no alignment, or zero, as starting on the hour in UTC', () => {
+    const silent: WithId<HealthcareService> = { resourceType: 'HealthcareService', id: 'visit' };
+    const zero = visit({ duration: 30, alignmentInterval: 0 });
+
+    expect(resolveStartGrid(silent)).toEqual({ interval: 60, offset: 0, timezone: 'Etc/UTC' });
+    expect(resolveStartGrid(zero).interval).toBe(60);
   });
 });
