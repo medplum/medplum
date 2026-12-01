@@ -7,7 +7,7 @@ import {
   StartDocumentTextDetectionCommand,
   TextractClient,
 } from '@aws-sdk/client-textract';
-import { ContentType } from '@medplum/core';
+import { ContentType, OperationOutcomeError, preconditionFailed } from '@medplum/core';
 import type { Binary, DocumentReference, Media } from '@medplum/fhirtypes';
 import type { AwsClientStub } from 'aws-sdk-client-mock';
 import { mockClient } from 'aws-sdk-client-mock';
@@ -467,6 +467,93 @@ describe('AWS Textract', () => {
     // The output is saved and points at its source; only the document link is missing
     const [media] = await getOutputMedia(accessToken);
     expect(media.partOf?.map((r) => r.reference)).toStrictEqual(['DocumentReference/' + docRes.body.id]);
+    const doc = await getDocumentReference(accessToken, docRes.body.id);
+    expect(doc.context?.related).toBeUndefined();
+  });
+
+  test('DocumentReference link retries when the document changes first', async () => {
+    const accessToken = await initTestAuth({ project: { features: ['aws-textract'] } });
+
+    const binaryRes = await request(app)
+      .post('/fhir/R4/Binary')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.TEXT)
+      .send('Hello world');
+    expect(binaryRes).toHaveStatus(201);
+
+    const docRes = await request(app)
+      .post('/fhir/R4/DocumentReference')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'DocumentReference',
+        status: 'current',
+        content: [{ attachment: { contentType: 'application/pdf', url: 'Binary/' + binaryRes.body.id } }],
+      });
+    expect(docRes).toHaveStatus(201);
+
+    // Another writer adds context.period after the link step reads the document but before it patches.
+    // Without the version check, `add /context` would replace context and drop the period.
+    const docId = docRes.body.id;
+    const period = { start: '2026-01-01T00:00:00Z' };
+    const originalPatch = Repository.prototype.patchResource;
+    const patchSpy = vi.spyOn(Repository.prototype, 'patchResource').mockImplementationOnce(async function (
+      this: Repository,
+      ...args: Parameters<Repository['patchResource']>
+    ) {
+      const current = await this.readResource<DocumentReference>('DocumentReference', docId);
+      await this.updateResource<DocumentReference>({ ...current, context: { period } });
+      return originalPatch.apply(this, args);
+    });
+
+    const res = await request(app)
+      .post(`/fhir/R4/DocumentReference/${docId}/$aws-textract`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ linkResults: true });
+    expect(res).toHaveStatus(200);
+    expect(patchSpy).toHaveBeenCalledTimes(2);
+    patchSpy.mockRestore();
+
+    const [media] = await getOutputMedia(accessToken);
+    const doc = await getDocumentReference(accessToken, docId);
+    expect(doc.context?.period).toStrictEqual(period);
+    expect(doc.context?.related?.map((r) => r.reference)).toStrictEqual(['Media/' + media.id]);
+  });
+
+  test('DocumentReference link gives up after repeated version conflicts', async () => {
+    const accessToken = await initTestAuth({ project: { features: ['aws-textract'] } });
+
+    const binaryRes = await request(app)
+      .post('/fhir/R4/Binary')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.TEXT)
+      .send('Hello world');
+    expect(binaryRes).toHaveStatus(201);
+
+    const docRes = await request(app)
+      .post('/fhir/R4/DocumentReference')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'DocumentReference',
+        status: 'current',
+        content: [{ attachment: { contentType: 'application/pdf', url: 'Binary/' + binaryRes.body.id } }],
+      });
+    expect(docRes).toHaveStatus(201);
+
+    const patchSpy = vi
+      .spyOn(Repository.prototype, 'patchResource')
+      .mockRejectedValue(new OperationOutcomeError(preconditionFailed));
+
+    const res = await request(app)
+      .post(`/fhir/R4/DocumentReference/${docRes.body.id}/$aws-textract`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ linkResults: true });
+    expect(res).toHaveStatus(200);
+    expect(res.body.Blocks).toBeDefined();
+    expect(patchSpy).toHaveBeenCalledTimes(3);
+    patchSpy.mockRestore();
+
     const doc = await getDocumentReference(accessToken, docRes.body.id);
     expect(doc.context?.related).toBeUndefined();
   });
