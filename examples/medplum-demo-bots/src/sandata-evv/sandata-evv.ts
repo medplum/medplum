@@ -187,8 +187,8 @@ export interface BuildOptions {
   /** The SequenceIDs for this transmission, by record type. */
   readonly sequenceIds: { readonly employees: number; readonly clients: number; readonly visits: number };
   /**
-   * When Sandata last accepted this visit, if it has. Any change since then is an update, which must be explained by
-   * a Provenance recorded after this time.
+   * When the version of the visit Sandata last accepted was sent, if Sandata has accepted one. Any change since then
+   * is an update, which must be explained by a Provenance recorded after this time.
    */
   readonly acceptedAt?: string;
 }
@@ -428,7 +428,7 @@ function buildVisitChanges(
 ): NonNullable<SandataVisit['VisitChanges']> {
   const since = options.acceptedAt;
   const changes = context.corrections
-    .filter((provenance) => !since || provenance.recorded > since)
+    .filter((provenance) => !since || Date.parse(provenance.recorded) > Date.parse(since))
     .flatMap((provenance) => {
       const reason = provenance.reason?.find((r) => getCodeBySystem(r, config.reasonCodeSystem));
       // Who made the change: the person's name, or failing that their reference

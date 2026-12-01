@@ -111,9 +111,13 @@ export async function sendVisit(
     return undefined;
   }
   const tracker = new Tracker(await findSubmission(medplum, encounter), encounter);
-  // A visit voided before Sandata ever accepted it has nothing to report
-  if (VOIDED.includes(encounter.status) && !tracker.get('visits', 'accepted-at')) {
-    return tracker.task;
+  // Find out what happened to a visit still in flight before replacing it, so an acceptance isn't lost
+  if (tracker.get('visits', 'status') === 'pending') {
+    await check(medplum, tracker, 'visits', options);
+  }
+  // A visit voided before it was ever sent has nothing to report
+  if (VOIDED.includes(encounter.status) && !tracker.get('visits', 'sequence-id')) {
+    return tracker.task?.status === 'in-progress' ? notSent(medplum, tracker) : tracker.task;
   }
 
   let records: SandataRecords;
@@ -162,6 +166,10 @@ export async function checkVisit(
 
   const accepted = (type: SandataRecordType): boolean => tracker.get(type, 'status') === 'accepted';
   if (accepted('clients') && accepted('employees') && !tracker.get('visits', 'status')) {
+    // Voided while waiting for its client and employee: don't send it
+    if (VOIDED.includes(encounter.status) && !tracker.get('visits', 'sequence-id')) {
+      return notSent(medplum, tracker);
+    }
     try {
       const records = await buildVisit(medplum, encounter, options.config, tracker);
       await post(medplum, tracker, 'visits', records.visits, options);
@@ -179,10 +187,19 @@ export async function checkVisit(
     return tracker.save(medplum, 'failed', `${rejected[0]}-rejected`, reasons);
   }
   if (accepted('visits')) {
-    tracker.set('visits', 'accepted-at', new Date().toISOString());
     return tracker.save(medplum, 'completed', 'accepted');
   }
   return tracker.save(medplum, 'in-progress', 'awaiting-sandata');
+}
+
+/**
+ * Closes the submission of a visit that was cancelled before it was ever sent to Sandata.
+ * @param medplum - The Medplum client.
+ * @param tracker - The tracking Task's outputs.
+ * @returns The tracking Task.
+ */
+function notSent(medplum: MedplumClient, tracker: Tracker): Promise<WithId<Task>> {
+  return tracker.save(medplum, 'cancelled', 'not-sent', ['The visit was cancelled before it was sent to Sandata']);
 }
 
 /**
@@ -220,6 +237,7 @@ async function post(
   tracker.set(type, 'status', 'pending');
   tracker.set(type, 'transaction-uuid', outcome.uuid);
   tracker.set(type, 'sequence-id', String(record.SequenceID));
+  tracker.set(type, 'sent-at', new Date().toISOString());
   if (outcome.state === 'done') {
     recordOutcome(tracker, type, outcome.errors); // Rejected while validating the POST itself
   }
@@ -247,6 +265,10 @@ function recordOutcome(tracker: Tracker, type: SandataRecordType, outcomeErrors:
   // A client or employee that another visit sent in the same second is a duplicate of the same person
   const errors = outcomeErrors.filter((e) => type === 'visits' || e.code !== DUPLICATE_SEQUENCE_ERROR);
   tracker.set(type, 'status', errors.length > 0 ? 'rejected' : 'accepted');
+  if (type === 'visits' && errors.length === 0) {
+    // Later changes are updates to this version: they need a reason recorded after it was sent
+    tracker.set('visits', 'accepted-at', tracker.get('visits', 'sent-at') ?? new Date().toISOString());
+  }
   if (errors.length > 0) {
     tracker.set(type, 'errors', errors.map(formatError).join('\n'));
   }

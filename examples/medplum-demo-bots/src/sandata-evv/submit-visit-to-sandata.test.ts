@@ -310,6 +310,36 @@ describe('Sandata EVV submission', () => {
     expect(sent.visits[1]).toMatchObject({ BillVisit: false, VisitCancelledIndicator: false });
   });
 
+  test('Does not send a visit cancelled while it waited for its client and employee', async () => {
+    const sent = fakeSandata();
+    const encounter = await finishedVisit();
+    await submit(medplum, { bot, input: encounter, contentType, secrets: httpSecrets });
+    const cancelled = await medplum.updateResource<Encounter>({ ...encounter, status: 'cancelled' });
+
+    const [task] = await check(medplum, { bot, input: cancelled, contentType, secrets: httpSecrets });
+
+    expect(task).toMatchObject({ status: 'cancelled', businessStatus: { text: 'not-sent' } });
+    expect(sent.visits).toHaveLength(0);
+  });
+
+  test('Keeps an acceptance when the visit is sent again while Sandata was still processing it', async () => {
+    const sent = fakeSandata();
+    const encounter = await finishedVisit();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await submit(medplum, { bot, input: encounter, contentType, secrets: httpSecrets });
+    await check(medplum, { bot, input: encounter, contentType, secrets: httpSecrets }); // visit posted, pending
+
+    // Corrected before anyone checked on the visit: it is resent as an update to the accepted version
+    vi.setSystemTime(Date.now() + 60_000);
+    const corrected = await medplum.updateResource<Encounter>({
+      ...encounter,
+      period: { start: CLOCK_IN, end: '2026-11-23T17:30:00.000Z' },
+    });
+    await correction(corrected, '160');
+    expect((await sendAndCheck(corrected))?.status).toBe('completed');
+    expect(sent.visits[1].VisitChanges).toEqual([expect.objectContaining({ ReasonCode: '160' })]);
+  });
+
   test('Refuses a visit with problems, listing every one', async () => {
     fakeSandata();
     await medplum.updateResource<Patient>({ ...patient, name: [{ family: 'Johnson' }], address: [] });

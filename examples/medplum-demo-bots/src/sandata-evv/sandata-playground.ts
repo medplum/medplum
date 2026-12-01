@@ -12,6 +12,7 @@ import type { SandataRecordType, SandataResponse, SandataTransport } from './san
  * rejects records the way Sandata does for a few common mistakes:
  *   - A client whose identifier starts with 999 is "not in the state's member file": -1021 Client_ID Not Found.
  *   - A visit whose employee identifier starts with 999 references an unknown caregiver: -1031 Worker_ID Not Found.
+ *     (With a masked SSN as the identifier, as in the example configuration, it never does: use a custom ID.)
  *   - A visit whose procedure code or modifiers aren't upper case letters and digits: -553 (Missouri's service error).
  *   - A visit that ends before it starts.
  * Everything else is accepted. The error codes and messages are the ones Missouri's vendor support guide documents.

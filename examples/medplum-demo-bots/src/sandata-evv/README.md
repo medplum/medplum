@@ -30,6 +30,7 @@ The tracking `Task` has code `sandata-evv-submission` and `focus` = the Encounte
 | `completed`   | `accepted`         | Sandata accepted the visit                                                                        |
 | `failed`      | `{type}-rejected`  | Sandata rejected a record; `statusReason` has its errors                                          |
 | `failed`      | `invalid`          | The visit's data can't be sent as it is; `statusReason` lists every problem, and nothing was sent |
+| `cancelled`   | `not-sent`         | The visit was cancelled before it was ever sent to Sandata                                        |
 
 `Task.output` holds, for each record type, the status, transaction UUID, last SequenceID, and the latest request and response as JSON attachments. The attachments contain Medicaid IDs and dates of birth, so they are saved with the patient as their [security context](https://www.medplum.com/docs/access/binary-security-context), which AccessPolicies can restrict.
 
@@ -49,7 +50,7 @@ The tracking `Task` has code `sandata-evv-submission` and `focus` = the Encounte
 | `Tasks`                                               | Completed `Task`s with `encounter` pointing at the Encounter, through the `taskIds` setting                                     |
 | `BillVisit`, `VisitCancelledIndicator`                | A `cancelled` or `entered-in-error` Encounter that Sandata already accepted: not billable, or cancelled if it has no calls      |
 
-**VisitChanges.** EVV rules require a reason for any visit not captured entirely by a device: manual calls, corrected times, and any change to a visit Sandata already accepted. Each reason is a `Provenance`. For a change to an accepted visit, only Provenances recorded since Sandata accepted it count, so an old reason isn't reused. A visit that needs a reason and has none is marked `invalid` and not sent. A visit cancelled before Sandata ever accepted it isn't sent at all.
+**VisitChanges.** EVV rules require a reason for any visit not captured entirely by a device: manual calls, corrected times, and any change to a visit Sandata already accepted. Each reason is a `Provenance`. For a change to an accepted visit, only Provenances recorded since Sandata accepted it count, so an old reason isn't reused. A visit that needs a reason and has none is marked `invalid` and not sent. A visit cancelled before it was ever sent isn't sent at all. Any change to an accepted visit, even to a field Sandata doesn't receive, marks it `invalid` until a reason is recorded: in production, trigger the Send Bot only for changes Sandata needs to hear about.
 
 ## Configuring for Your State
 
@@ -78,13 +79,13 @@ Missouri's settings come from the JSON samples in Missouri's EVV vendor material
 
 Set `SANDATA_BASE_URL` to `playground` to use a built-in stand-in for Sandata. No other Sandata secrets are needed. It answers instantly, so one Send finishes a visit, and it rejects records the way Sandata does for a few common mistakes, with the error codes Missouri's vendor support guide documents:
 
-| To see                         | Do this                                                        | Result                                                    |
-| ------------------------------ | -------------------------------------------------------------- | --------------------------------------------------------- |
-| An accepted visit              | Send any complete visit                                        | `completed`                                               |
-| A client not in the state file | Give the patient a client ID starting with `999`               | `-1021 Client_ID Not Found` on the client                 |
-| An unknown caregiver           | Give the caregiver an employee ID starting with `999`          | `-1031 Worker_ID Not Found` on the visit                  |
-| A bad service code             | Configure a lower case procedure code without `uppercaseCodes` | `-553 Error during retrieving service service_id entered` |
-| Sandata still processing       | Set `SANDATA_PLAYGROUND_DELAY_SECONDS`, for example `20`       | `in-progress` until Check runs after the delay            |
+| To see                         | Do this                                                        | Result                                                                                                             |
+| ------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| An accepted visit              | Send any complete visit                                        | `completed`                                                                                                        |
+| A client not in the state file | Give the patient a client ID starting with `999`               | `-1021 Client_ID Not Found` on the client                                                                          |
+| An unknown caregiver           | Give the caregiver an employee ID starting with `999`          | `-1031 Worker_ID Not Found` on the visit (needs a custom employee ID, as in Missouri's settings, not a masked SSN) |
+| A bad service code             | Configure a lower case procedure code without `uppercaseCodes` | `-553 Error during retrieving service service_id entered`                                                          |
+| Sandata still processing       | Set `SANDATA_PLAYGROUND_DELAY_SECONDS`, for example `20`       | `in-progress` until Check runs after the delay                                                                     |
 
 The [Sandata EVV demo app](../../../medplum-sandata-evv-demo/README.md) walks through these scenarios in a browser.
 
