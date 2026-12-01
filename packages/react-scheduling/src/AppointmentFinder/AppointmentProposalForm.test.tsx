@@ -1352,12 +1352,14 @@ describe('AppointmentProposalForm', () => {
 
     test('Says what is still needed where the times will be, with no button to open them', async () => {
       const onToggleTimeFinder = vi.fn();
-      setup(medplum, { finderAlwaysOpen: true, onToggleTimeFinder });
+      setup(medplum, { finderAlwaysOpen: true, onToggleTimeFinder, searchRange: THIS_WEEK, onNextRange: vi.fn() });
       await settleAutocomplete();
 
       expect(screen.getByRole('heading', { name: 'Select a time' })).toBeInTheDocument();
       expect(screen.getByText('Choose a visit type first.')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /find a time/i })).not.toBeInTheDocument();
+      // Other days would need the same answers first.
+      expect(screen.queryByRole('button', { name: 'Next days' })).not.toBeInTheDocument();
 
       await chooseImagingService();
 
@@ -1416,11 +1418,12 @@ describe('AppointmentProposalForm', () => {
       expect(screen.queryByText(/Monday, August 17/)).not.toBeInTheDocument();
     });
 
-    test('Says so, and searches nothing, when every day it is handed has gone', async () => {
+    test('Says so, searching nothing but offering the next days, when every day it is handed has gone', async () => {
       const get = vi.spyOn(medplum, 'get');
-      await setupSearching({ searchRange: LAST_WEEK });
+      await setupSearching({ searchRange: LAST_WEEK, onNextRange: vi.fn() });
 
       expect(screen.getByText(/^These days have passed\./)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Next days' })).toBeInTheDocument();
       expect(findRequests(get)).toHaveLength(0);
     });
   });

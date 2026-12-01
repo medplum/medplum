@@ -141,9 +141,9 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
   const rangeDaySearch = useMemo(
     () =>
       firstDay !== undefined && lastDay !== undefined
-        ? openSearchRange(new Date(firstDay), new Date(lastDay), occurrenceCount)
+        ? openSearchRange(new Date(firstDay), new Date(lastDay), timezone, occurrenceCount)
         : undefined,
-    [firstDay, lastDay, occurrenceCount]
+    [firstDay, lastDay, timezone, occurrenceCount]
   );
   const daySearch = rangeDaySearch ?? chosenDaySearch;
 
@@ -309,14 +309,25 @@ function openDaySearch(start: Date, end: Date = start): DaySearch {
  * answers at once.
  * @param firstDay - Local midnight of the first day.
  * @param lastDay - Local midnight of the last day.
+ * @param timezone - The site's IANA timezone, whose midnights bound the window `$find` is asked.
  * @param occurrenceCount - How many weekly occurrences the search is for. Above 1, fewer days fit.
  * @returns The window, with nothing found yet.
  */
-function openSearchRange(firstDay: Date, lastDay: Date, occurrenceCount = 1): DaySearch {
+function openSearchRange(firstDay: Date, lastDay: Date, timezone: string | undefined, occurrenceCount = 1): DaySearch {
   const from = floorToNow(firstDay);
   const maxDays = occurrenceCount > 1 ? MAX_RECURRING_FIND_WINDOW_DAYS : MAX_FIND_WINDOW_DAYS;
-  const furthest = addDays(startOfDay(from), maxDays - 1);
-  return openDaySearch(from, lastDay < furthest ? lastDay : furthest);
+  let last = addDays(startOfDay(from), maxDays - 1);
+  if (lastDay < last) {
+    last = lastDay;
+  }
+  // The site's days run an hour long where its clocks go back, which can take the most days
+  // `$find` answers past its limit. The caller offers no other way to pick fewer.
+  let search = openDaySearch(from, last);
+  while (getFindWindowError(toSiteWindow(search.range, timezone), occurrenceCount) && last > from) {
+    last = addDays(last, -1);
+    search = openDaySearch(from, last);
+  }
+  return search;
 }
 
 /**

@@ -40,11 +40,12 @@ function Harness(props: {
   readonly combinations: readonly ActorCombination[];
   readonly occurrenceCount?: number;
   readonly searchRange?: DateTimeRange;
+  readonly timezone?: string;
 }): JSX.Element {
   const search = useDaySearch({
     service: UltrasoundImagingService,
     combinations: props.combinations,
-    timezone: 'UTC',
+    timezone: props.timezone ?? 'UTC',
     defaultStart: DAY,
     occurrenceCount: props.occurrenceCount,
     searchRange: props.searchRange,
@@ -239,6 +240,7 @@ describe('useDaySearch combination rounds', () => {
 describe('useDaySearch over days the caller decides', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   // Two months from today, more than any one search answers.
@@ -276,5 +278,21 @@ describe('useDaySearch over days the caller decides', () => {
 
     expect(daysAsked(get)).toStrictEqual([`${isoDay(range.start)}/${isoDay(addDays(range.start, 7))}`]);
     expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
+  });
+
+  test('Asks about a day fewer where the site’s clocks go back, rather than an hour too many', async () => {
+    vi.setSystemTime(new Date('2026-10-01T12:00:00Z'));
+    const get = respond();
+    // New York's clocks go back on November 1st, so its 31 days from here run 31 days and an hour.
+    const range = { start: new Date(2026, 9, 25), end: new Date(2026, 11, 6) };
+
+    render(
+      <Harness combinations={[combinationOf(1)]} searchRange={range} timezone="America/New_York" />,
+      medplumWrapper
+    );
+    await settle();
+
+    expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
+    expect(daysAsked(get)).toStrictEqual(['2026-10-25/2026-11-24']);
   });
 });

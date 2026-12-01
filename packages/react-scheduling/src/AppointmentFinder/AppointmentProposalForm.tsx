@@ -946,7 +946,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       {finderOpen && finderBlocker && (
         <FinderPanel>
           <FinderZeroState blocker={finderBlocker} />
-          {nextRangeButton}
+          {finderBlocker === SEARCH_RANGE_PAST_BLOCKER && nextRangeButton}
         </FinderPanel>
       )}
       {searching && (
