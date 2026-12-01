@@ -7,7 +7,9 @@ import {
   isResource,
   MEDPLUM_VERSION,
   parseSearchRequest,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingBookedByOperationURI,
+  TIME_UNAVAILABLE_CODE,
   toServiceTypeCodeableConcepts,
 } from '@medplum/core';
 import type {
@@ -704,7 +706,10 @@ describe('Appointment/$hold', () => {
     expect(response.body).toHaveProperty('issue', [
       expect.objectContaining({
         severity: 'error',
-        details: expect.objectContaining({ text: 'Requested time slot is not available' }),
+        details: {
+          coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
+          text: 'Requested time slot is not available',
+        },
       }),
     ]);
   });
