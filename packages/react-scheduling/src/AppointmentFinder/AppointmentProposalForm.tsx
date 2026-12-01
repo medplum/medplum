@@ -50,6 +50,7 @@ import { BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA } from '../constants';
 import { useChanged } from '../hooks/useChanged';
 import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import { ServiceFacilityInput } from '../ServiceFacilityInput';
+import { formatTimezoneLabel, isViewerTimezone } from '../timezones';
 import { AppointmentActorSelections } from './AppointmentActorSelections';
 import { AppointmentDayTimes } from './AppointmentDayTimes';
 import classes from './AppointmentFinder.module.css';
@@ -70,13 +71,11 @@ import {
   getUnsatisfiableRows,
 } from './AppointmentFinder.schedules';
 import {
-  formatTimezoneLabel,
   formatZonedDateTimeInput,
   getAppointmentActors,
   getDurationMinutes,
   getLaterOccurrenceStarts,
   getNativeInputType,
-  isViewerTimezone,
   parseZonedDateTimeInput,
   startOfDay,
 } from './AppointmentFinder.times';
@@ -91,8 +90,12 @@ import { describeConflict, findBookingConflicts } from './findConflicts';
 import { floorToNow, useDaySearch } from './useDaySearch';
 import { getRescheduleDurationMinutes } from './writeElevatedReschedule';
 
-// The visit type decides which actors can be asked for at all, so nothing below it
-// is answerable yet. Unanswered, not answered wrongly, so it reads as a prompt.
+// The site decides which visit types and actors can be asked for, and the visit type which
+// actors. Unanswered rather than answered wrongly, so each reads as a prompt.
+const NO_SERVICE_FACILITY_BLOCKER: SelectionBlocker = {
+  message: 'Choose a service facility first.',
+  severity: 'incomplete',
+};
 const NO_SERVICE_BLOCKER: SelectionBlocker = { message: 'Choose a visit type first.', severity: 'incomplete' };
 
 // No month-wide scan exists, so every day is offered and the search answers.
@@ -128,7 +131,10 @@ export type AppointmentProposalMode = 'book' | 'reschedule';
 export interface AppointmentProposalFormProps {
   /** What the proposal is for. Defaults to booking a new visit. */
   readonly mode?: AppointmentProposalMode;
-  /** Pre-fills where the visit is, for a host that already knows. */
+  /**
+   * Pre-fills where the visit is, for a host that already knows. Without one, the form
+   * asks for it before anything else: every visit is held at a service facility.
+   */
   readonly defaultServiceFacility?: Reference<Location> | WithId<Location>;
   /** Pre-fills the visit type, for a deep link or a reschedule. */
   readonly defaultService?: WithId<HealthcareService>;
@@ -508,7 +514,8 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     clearResources();
     // A fixed visit type is not the site's to drop: the appointment is on file for it
     // whatever site is being searched, and a site that cannot hold it simply offers no
-    // actors. Dropping it would put the field back, editable.
+    // actors. Dropping it would put the field back, editable. With no site at all, any visit
+    // type is kept, unoffered, for the next site to be checked against.
     if (!fixedService && service && !isServiceKeptAtLocation(service, next)) {
       setService(undefined);
       onChangeService?.(undefined);
@@ -565,7 +572,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   // Proposes the time and length on screen, typed or prefilled, against whichever schedules
   // are chosen, so a reassignment needs nothing retyped. A searched time is never replaced,
   // and nothing is proposed while the form is blocked and the field with it.
-  const blockedBy = service ? selectionError : NO_SERVICE_BLOCKER;
+  const blockedBy = getBlocker(serviceFacility, service, selectionError);
   const reproposeKey = offersManualTime && !blockedBy && (mode === 'book' || storedStart) ? scheduleKey : undefined;
   const [reproposedKey, setReproposedKey] = useState<string>();
   if (reproposeKey !== reproposedKey) {
@@ -701,14 +708,18 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
    * already at.
    *
    * @param proposal - An unsaved Appointment proposal.
+   * @param chosenSite - The service facility chosen in the form.
    * @returns The proposal, with the new site among its `supportingInformation`.
    */
-  async function withChangedSite(proposal: Appointment): Promise<Appointment> {
+  async function withChangedSite(
+    proposal: Appointment,
+    chosenSite: Reference<Location> | WithId<Location>
+  ): Promise<Appointment> {
     const onFile = ignoreAppointment && getAppointmentSite(ignoreAppointment);
-    if (!serviceFacility || getReferenceString(serviceFacility) === onFile?.reference) {
+    if (getReferenceString(chosenSite) === onFile?.reference) {
       return proposal;
     }
-    const site = isResource(serviceFacility) ? serviceFacility : await medplum.readReference(serviceFacility);
+    const site = isResource(chosenSite) ? chosenSite : await medplum.readReference(chosenSite);
     return {
       ...proposal,
       supportingInformation: [...(proposal.supportingInformation ?? []), toAppointmentSiteReference(site)],
@@ -716,7 +727,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   }
 
   async function handleSubmit(): Promise<void> {
-    if (!chosen || detailsOutstanding) {
+    if (!chosen || !serviceFacility || detailsOutstanding) {
       return;
     }
 
@@ -729,9 +740,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         }
         // The site stamped on the booking carries its name, so a pre-filled reference is
         // read here rather than holding up the form while it loads.
-        const site =
-          serviceFacility &&
-          (isResource(serviceFacility) ? serviceFacility : await medplum.readReference(serviceFacility));
+        const site = isResource(serviceFacility) ? serviceFacility : await medplum.readReference(serviceFacility);
         const booking = buildBooking({
           proposal: chosen,
           patient,
@@ -745,7 +754,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       } else {
         // A reschedule updates a subset of fields, and does not collect all
         // the other fields that an original booking requires.
-        await onSubmit(await withChangedSite(chosen), { manual });
+        await onSubmit(await withChangedSite(chosen, serviceFacility), { manual });
       }
       setWritten(true);
     } catch (error) {
@@ -762,10 +771,11 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       <Stack className={classes.form} gap="sm">
         <ServiceFacilityInput
           label="Service facility"
-          placeholder="Any service facility"
+          placeholder="Choose a service facility"
           searchCriteria={BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA}
           defaultValue={defaultServiceFacility}
           onChange={chooseServiceFacility}
+          required
         />
 
         {fixedService && service ? (
@@ -787,6 +797,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
             defaultValue={service}
             onChange={chooseService}
             required
+            disabled={!serviceFacility}
           />
         )}
 
@@ -804,7 +815,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
           value={selections}
           service={service}
           serviceFacility={serviceFacility}
-          disabled={!service}
+          disabled={!service || !serviceFacility}
           errors={actorErrors}
           onChange={chooseResources}
         />
@@ -1326,7 +1337,7 @@ interface BuildBookingOptions {
   readonly proposal: Appointment;
   readonly patient: WithId<Patient>;
   /** The site it is held at: the facility, not the room. */
-  readonly site: WithId<Location> | undefined;
+  readonly site: WithId<Location>;
   /** The codes and attestation given. */
   readonly values: BookingRequirementValues;
   /** The notes, as typed. */
@@ -1362,9 +1373,7 @@ function buildBooking(options: BuildBookingOptions): Appointment {
       : []),
     ...(extensions ?? []),
   ];
-  const supportingInformation = site
-    ? [...(proposal.supportingInformation ?? []), toAppointmentSiteReference(site)]
-    : undefined;
+  const supportingInformation = [...(proposal.supportingInformation ?? []), toAppointmentSiteReference(site)];
   // FHIR has no empty strings, so blank notes are left off.
   const trimmedComment = comment.trim();
 
@@ -1380,7 +1389,7 @@ function buildBooking(options: BuildBookingOptions): Appointment {
     ...(serviceType.length > 0 && { serviceType }),
     ...(reasonCode.length > 0 && { reasonCode }),
     ...(extension.length > 0 && { extension }),
-    ...(supportingInformation && { supportingInformation }),
+    supportingInformation,
     ...(trimmedComment && { comment: trimmedComment }),
   };
 }
@@ -1434,4 +1443,26 @@ function formatZonedDateTime(value: Date, timezone: string | undefined): string 
     minute: '2-digit',
     timeZoneName: isViewerTimezone(timezone) ? undefined : 'shortGeneric',
   }).format(value);
+}
+
+/**
+ * The first thing the form still needs before it can search, in the order it asks for them.
+ *
+ * @param serviceFacility - The chosen site, if any.
+ * @param service - The chosen visit type, if any.
+ * @param selectionError - Why the chosen actors cannot be searched, if they cannot.
+ * @returns What blocks the search, or undefined when nothing does.
+ */
+function getBlocker(
+  serviceFacility: Reference<Location> | Location | undefined,
+  service: HealthcareService | undefined,
+  selectionError: SelectionBlocker | undefined
+): SelectionBlocker | undefined {
+  if (!serviceFacility) {
+    return NO_SERVICE_FACILITY_BLOCKER;
+  }
+  if (!service) {
+    return NO_SERVICE_BLOCKER;
+  }
+  return selectionError;
 }

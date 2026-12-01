@@ -439,7 +439,7 @@ Here is an example `Subscription` resource with a `fhir-path-criteria-expression
 ```
 
 {{< warning title="Note" >}}
-Upon the creation of a resource, there won't be a previous version of the resource: `%previous` will be empty.
+Upon creation, there is no previous resource version. Medplum supplies an empty object for `%previous`, so fields such as `%previous.id` and `%previous.status` are empty.
 
 FHIRPath generally [treats empty values as "null"](https://www.hl7.org/fhirpath/#null-and-empty) and most operators
 and functions — including `!=` — evaluate to be empty if any of their operands are empty. This means that when a
@@ -447,8 +447,11 @@ resource is created, the above expression will always be falsy, and the subscrip
 {{< /warning >}}
 
 If resource creations should also be included, the FHIRPath expression must account for that case
-specifically: `%previous.exists() implies %previous.status != %current.status`. With this expression,
-if `%previous` is empty, the overall expression will still evaluate to `true` and trigger the subscription.
+specifically: `%previous.id.exists() implies %previous.status != %current.status`. On creation,
+`%previous.id.exists()` is false, so the implication is true. On update, the expression compares
+the statuses. Test for the previous resource's `id`, rather than `%previous.exists()`, because
+the empty object supplied on creation still exists as a FHIRPath value. Use the interaction
+extensions above to explicitly exclude deletes when handling only creations and updates.
 
 ### Handling array fields
 
