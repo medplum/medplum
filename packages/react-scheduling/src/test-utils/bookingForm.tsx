@@ -15,7 +15,7 @@ import {
   SubClinicProviderFixtures,
   SurgicalFixtures,
 } from '../stories/scheduling';
-import { clickAutocompleteOption, settleAutocomplete, typeInAutocomplete } from './asyncAutocomplete';
+import { clickAutocompleteOption, removePill, settleAutocomplete, typeInAutocomplete } from './asyncAutocomplete';
 import { act, fireEvent, screen, within } from './render';
 
 // Drives the booking form the way a user does, for the tests of both the proposal
@@ -204,6 +204,18 @@ export async function chooseSite(query: string, name: string): Promise<void> {
     fireEvent.click(within(listbox).getByText(name));
   });
   await settleAutocomplete();
+}
+
+/**
+ * Moves the service facility field to another site. Holding one value hides its search
+ * box, so the pill comes off first, as it does for a user.
+ * @param from - The site chosen now.
+ * @param query - What to type for the new one.
+ * @param name - The new site, as the field lists it.
+ */
+export async function changeSite(from: string, query: string, name: string): Promise<void> {
+  await removePill(from);
+  await chooseSite(query, name);
 }
 
 /** Opens the time search, which is what sends the `$find` request. */

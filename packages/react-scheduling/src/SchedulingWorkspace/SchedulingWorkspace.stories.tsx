@@ -24,6 +24,7 @@ import {
   DIAGNOSIS_VALUE_SET,
   ImagingBenchFixtures,
   inViewerTimezone,
+  MainClinic,
   PatientFixtures,
   PROCEDURE_VALUE_SET,
   SchedulingFixtures,
@@ -160,7 +161,7 @@ export default {
  * @param args - The props set from the Controls panel.
  * @returns The story.
  */
-export const Basic = (args: WorkspaceProps): JSX.Element => <Workspace {...args} />;
+export const Basic = (args: WorkspaceProps): JSX.Element => <Workspace defaultServiceFacility={MainClinic} {...args} />;
 Basic.decorators = [withFixtures(LOCAL_FIXTURES)];
 Basic.argTypes = {
   appointmentCommentMaxLength: { control: { type: 'number', min: 1 } },
@@ -189,7 +190,7 @@ Basic.parameters = { controls: { include: ['appointmentCommentMaxLength'] } };
  *
  * @returns The story.
  */
-export const FromADifferentTimezone = (): JSX.Element => <Workspace />;
+export const FromADifferentTimezone = (): JSX.Element => <Workspace defaultServiceFacility={MainClinic} />;
 FromADifferentTimezone.decorators = [withFixtures(ELSEWHERE_FIXTURES)];
 
 /**
@@ -233,7 +234,9 @@ FromADifferentTimezone.decorators = [withFixtures(ELSEWHERE_FIXTURES)];
  *
  * @returns The story.
  */
-export const BypassSchedulingRules = (): JSX.Element => <Workspace canBypassSchedulingRules />;
+export const BypassSchedulingRules = (): JSX.Element => (
+  <Workspace defaultServiceFacility={MainClinic} canBypassSchedulingRules />
+);
 BypassSchedulingRules.decorators = [withFixtures(LOCAL_FIXTURES)];
 
 /**
@@ -246,8 +249,8 @@ BypassSchedulingRules.decorators = [withFixtures(LOCAL_FIXTURES)];
  * visit types on offer are the ones the satellite holds. Click open time and the booking form starts on the
  * satellite too, which is the site the booked appointment records.
  *
- * It is only where the filter starts. Take the pill off and every calendar and appointment comes
- * back.
+ * It is only where the filter starts. Take the pill off and choose the main clinic to see its
+ * calendars instead.
  *
  * @returns The story.
  */
@@ -255,6 +258,17 @@ export const AtASite = (): JSX.Element => (
   <Workspace defaultServiceFacility={{ reference: 'Location/satellite-clinic' }} />
 );
 AtASite.decorators = [withFixtures(LOCAL_FIXTURES)];
+
+/**
+ * The workspace as a host opens it without naming a site.
+ *
+ * Every calendar is held somewhere, so nothing is listed or searched for until a service facility
+ * is chosen, and the visit type filter waits on it. The booking form asks for the site first too.
+ *
+ * @returns The story.
+ */
+export const NoSiteChosen = (): JSX.Element => <Workspace />;
+NoSiteChosen.decorators = [withFixtures(LOCAL_FIXTURES)];
 
 interface WorkspaceProps {
   readonly canBypassSchedulingRules?: boolean;
