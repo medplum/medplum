@@ -6,10 +6,7 @@ import type { Task } from '@medplum/fhirtypes';
 export const STATUS_LABELS: Record<string, { label: string; color: string }> = {
   accepted: { label: 'Accepted', color: 'green' },
   'awaiting-sandata': { label: 'Waiting for Sandata', color: 'blue' },
-  'retry-later': { label: 'Retry later', color: 'yellow' },
   invalid: { label: 'Missing data', color: 'orange' },
-  'not-processed': { label: 'Not processed in 24h', color: 'red' },
-  'check-failed': { label: "Couldn't check", color: 'red' },
 };
 
 /**

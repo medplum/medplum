@@ -5,7 +5,7 @@
 
 Home care agencies that bill Medicaid must record Electronic Visit Verification (EVV) data for every visit and send it to the state's aggregator, often [Sandata](https://www.sandata.com/). This app shows the whole loop with the [Sandata EVV example Bots](../medplum-demo-bots/src/sandata-evv/README.md), using their **playground**: a built-in stand-in for Sandata, so no Sandata credentials are needed.
 
-- **Clock in / out**: a caregiver starts and finishes a visit. The app records it with the [home care visit model](https://www.medplum.com/docs/scheduling/home-care-visits): an `Encounter`, and a `Location` for each clock event with the device's GPS position. Clocking out runs the Send Bot.
+- **Clock in / out**: a caregiver starts and finishes a visit. The app records it with the [home care visit model](https://www.medplum.com/docs/scheduling/home-care-visits): an `Encounter`, and a `Location` for each clock event with its position. Choose the device's GPS, a **sample location** (for laptops, which often can't get a GPS fix; never do this in a real EVV app), or no GPS. Clocking out runs the Send Bot.
 - **Visits**: every finished visit with its Sandata status.
 - **Visit page**:
   - The six EVV data elements.
@@ -55,7 +55,7 @@ In the Medplum app, open **Project Admin** → **Secrets** and add:
 | Secret                             | Value        | Why                                                                               |
 | ---------------------------------- | ------------ | --------------------------------------------------------------------------------- |
 | `SANDATA_BASE_URL`                 | `playground` | Use the built-in stand-in for Sandata                                             |
-| `SANDATA_CONFIG`                   | `missouri`   | Missouri's identifiers, required fields, codes, and retryable errors              |
+| `SANDATA_CONFIG`                   | `missouri`   | Missouri's identifiers, required fields, and codes                                |
 | `SANDATA_PLAYGROUND_DELAY_SECONDS` | `20`         | Optional: Sandata "processes" for 20 seconds, so you can see **Check** do its job |
 
 ### 3. Run the app
@@ -70,16 +70,16 @@ The app runs on `http://localhost:3000` and connects to `https://api.medplum.com
 
 ## Things to Try
 
-| Do this                                                               | What happens                                                                                                                                                                                                                           |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Clock **Ruth Alvarez** in and out with **Alice Moreno**, GPS on       | **Accepted**. On the visit page, see the DCN padded to `01234567` and Missouri's `ClientBirthDate` in what was sent                                                                                                                    |
-| Same, with `SANDATA_PLAYGROUND_DELAY_SECONDS` set                     | **Waiting for Sandata**. After the delay, **Check**: the patient and caregiver are accepted and the visit is sent. After another delay, **Check** again: the visit is accepted                                                         |
-| Clock **June Park** in and out                                        | **Missing data**: Missouri requires a date of birth, so nothing is sent. Add one to the Patient, then **Resend**                                                                                                                       |
-| Clock **Walter Okafor** in and out                                    | **Retry later**: `-1021 Client_ID Not Found`. In Missouri this can clear once the state's member file loads, so the patient is resent after 24 hours. The playground always rejects his ID, so after 3 sends the visit is **Rejected** |
-| Use caregiver **Ben Lee**                                             | **Rejected**: `-1031 Worker_ID Not Found` on the visit                                                                                                                                                                                 |
-| Turn GPS off, clock in and out                                        | **Missing data**: manual calls need a reason. Enter one in **Supervisor correction** and **Save and send**                                                                                                                             |
-| On an accepted visit, change the end time with a reason               | Resent as an update: adjusted times and VisitChanges. Only the visit is resent, since the patient and caregiver didn't change                                                                                                          |
-| **Resend** a rejected or missing-data visit without changing anything | Nothing is sent: the Bots resend only what changed. Fix the data, then **Resend**                                                                                                                                                      |
+| Do this                                                                   | What happens                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clock **Ruth Alvarez** in and out with **Alice Moreno** (sample location) | **Accepted**. On the visit page, see the DCN padded to `01234567` and Missouri's `ClientBirthDate` in what was sent                                                                                                           |
+| Same, with `SANDATA_PLAYGROUND_DELAY_SECONDS` set                         | **Waiting for Sandata**. After the delay, **Check**: the patient and caregiver are accepted and the visit is sent. After another delay, **Check** again: the visit is accepted                                                |
+| Clock **June Park** in and out                                            | **Missing data**: Missouri requires a date of birth, so nothing is sent. Add one to the Patient, then **Resend**                                                                                                              |
+| Clock **Walter Okafor** in and out                                        | **Rejected**: `-1021 Client_ID Not Found` on the patient record, so the visit isn't sent. In Missouri this can mean the state's member file hasn't loaded the client yet; a production integration would retry after 24 hours |
+| Use caregiver **Ben Lee**                                                 | **Rejected**: `-1031 Worker_ID Not Found` on the visit                                                                                                                                                                        |
+| Choose **No GPS**, clock in and out                                       | **Missing data**: manual calls need a reason. Enter one in **Supervisor correction** and **Save and send**                                                                                                                    |
+| On an accepted visit, change the end time with a reason                   | Resent as an update: adjusted times and VisitChanges. Only the visit is resent, since the patient and caregiver didn't change                                                                                                 |
+| **Resend** a rejected visit without fixing anything                       | It's rejected again: Resend sends the visit as it is now                                                                                                                                                                      |
 
 Every visit's submission is tracked on a `Task` (code `sandata-evv-submission`). Open it in the Medplum app to see everything the Bots record.
 

@@ -1,16 +1,41 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Alert, Anchor, Button, Group, Select, Stack, Switch, Table, Text, Title } from '@mantine/core';
+import { Alert, Anchor, Button, Group, Radio, Select, Stack, Table, Text, Title } from '@mantine/core';
 import { formatDateTime, getReferenceString, normalizeErrorString } from '@medplum/core';
 import type { WithId } from '@medplum/core';
-import type { Encounter, Task } from '@medplum/fhirtypes';
+import type { Encounter, Location, Task } from '@medplum/fhirtypes';
 import { Document, ResourceName, useMedplum } from '@medplum/react';
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import { Link } from 'react-router';
-import { clockIn, clockOut, getDemoPeople, getPosition, loadDemoData, runBot } from '../evv';
+import { clockIn, clockOut, getDemoPeople, getLocationError, getPosition, loadDemoData, runBot } from '../evv';
 import type { DemoPerson } from '../evv';
 import { statusColor, statusText } from '../status';
+
+type LocationMode = 'sample' | 'device' | 'none';
+
+/**
+ * A made-up point in Jefferson City, Missouri, near the demo patients' address, for demos on a laptop that can't get a
+ * GPS fix. It is sent to the playground as if it were GPS: a real EVV app must only ever send the device's position.
+ */
+const SAMPLE_POSITION = { latitude: 38.5767, longitude: -92.1735 };
+
+async function locate(mode: LocationMode): Promise<Location['position'] | undefined> {
+  if (mode === 'sample') {
+    return SAMPLE_POSITION;
+  }
+  return mode === 'device' ? getPosition() : undefined;
+}
+
+function clockInMessage(mode: LocationMode, located: boolean): string {
+  if (mode === 'sample') {
+    return 'Clocked in with the sample location.';
+  }
+  if (located) {
+    return "Clocked in with this device's GPS.";
+  }
+  return `Clocked in without GPS (a manual call)${mode === 'device' ? `: ${getLocationError()}` : ''}.`;
+}
 
 export function ClockPage(): JSX.Element {
   const medplum = useMedplum();
@@ -18,7 +43,7 @@ export function ClockPage(): JSX.Element {
   const [active, setActive] = useState<WithId<Encounter>[]>([]);
   const [patient, setPatient] = useState<string | null>(null);
   const [caregiver, setCaregiver] = useState<string | null>(null);
-  const [useGps, setUseGps] = useState(true);
+  const [locationMode, setLocationMode] = useState<LocationMode>('sample');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ color: string; text: string; encounterId?: string }>();
 
@@ -66,7 +91,7 @@ export function ClockPage(): JSX.Element {
       if (!agency || !patient || !caregiver) {
         throw new Error('Load the demo data and choose a patient and a caregiver');
       }
-      const position = useGps ? await getPosition() : undefined;
+      const position = await locate(locationMode);
       await clockIn(medplum, {
         agency: { reference: getReferenceString(agency) },
         patient: { reference: patient },
@@ -75,13 +100,13 @@ export function ClockPage(): JSX.Element {
       });
       setMessage({
         color: 'blue',
-        text: position ? 'Clocked in with GPS.' : 'Clocked in without GPS (a manual call).',
+        text: clockInMessage(locationMode, !!position),
       });
     });
 
   const handleClockOut = (encounter: WithId<Encounter>): Promise<void> =>
     run(async () => {
-      const position = useGps ? await getPosition() : undefined;
+      const position = await locate(locationMode);
       const finished = await clockOut(medplum, encounter, position);
       // Submitting is the Send Bot's job. In production a Subscription on finished visits runs it; here the app runs it.
       try {
@@ -132,11 +157,17 @@ export function ClockPage(): JSX.Element {
           <Title order={4}>Start a visit</Title>
           <Select label="Patient" data={options(people?.patients)} value={patient} onChange={setPatient} />
           <Select label="Caregiver" data={options(people?.caregivers)} value={caregiver} onChange={setCaregiver} />
-          <Switch
-            label="Use this device's location (otherwise the clock-in is manual, which needs a supervisor's reason)"
-            checked={useGps}
-            onChange={(e) => setUseGps(e.currentTarget.checked)}
-          />
+          <Radio.Group
+            label="Location at clock-in and clock-out"
+            value={locationMode}
+            onChange={(v) => setLocationMode(v as LocationMode)}
+          >
+            <Stack gap={4} mt={4}>
+              <Radio value="sample" label="Sample location near the patient's home (for demos on a laptop)" />
+              <Radio value="device" label="This device's GPS" />
+              <Radio value="none" label="No GPS: a manual call, which needs a supervisor's reason" />
+            </Stack>
+          </Radio.Group>
           <Group>
             <Button onClick={handleClockIn} loading={busy} disabled={!patient || !caregiver}>
               Clock in

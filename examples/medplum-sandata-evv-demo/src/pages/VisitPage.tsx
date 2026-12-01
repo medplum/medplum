@@ -82,7 +82,7 @@ export function VisitPage(): JSX.Element {
   // Only finished (or voided) visits are sent to Sandata
   const ended = ['finished', 'cancelled', 'entered-in-error'].includes(encounter.status);
   // Sandata hasn't processed it in 24 hours: Check asks again about the pending transactions
-  const canCheck = status === 'in-progress' || status === 'on-hold' || task?.businessStatus?.text === 'not-processed';
+  const canCheck = status === 'in-progress';
   const clockEvents = (encounter.location ?? []).map((entry, i) => ({
     event: locations[i]?.type?.[0]?.coding?.find((c) => c.system === SYSTEMS.visitEvents)?.code,
     time: entry.period?.start,
@@ -162,7 +162,7 @@ export function VisitPage(): JSX.Element {
                   Check
                 </Button>
               )}
-              {status === 'failed' && task?.businessStatus?.text !== 'not-processed' && (
+              {status === 'failed' && (
                 <Button loading={busy} onClick={() => run(() => runBot(medplum, 'send', encounter))}>
                   Resend
                 </Button>

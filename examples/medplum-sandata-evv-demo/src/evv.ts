@@ -55,7 +55,7 @@ const DEMO_PATIENTS = [
 ];
 
 const DEMO_CAREGIVERS = [
-  { key: 'cg-alice', given: 'Alice', family: 'Moreno', fcsr: '99987', note: 'Accepted' },
+  { key: 'cg-alice', given: 'Alice', family: 'Moreno', fcsr: '4567', note: 'Accepted' },
   { key: 'cg-ben', given: 'Ben', family: 'Lee', fcsr: '99900001', note: 'Unknown to Sandata: -1031 on the visit' },
 ];
 
@@ -189,15 +189,40 @@ function displayName(resource: Patient | Practitioner): string {
 export function getPosition(): Promise<Location['position'] | undefined> {
   return new Promise((resolve) => {
     if (!navigator.geolocation) {
+      lastLocationError = 'this browser has no location support';
       resolve(undefined);
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude }),
-      () => resolve(undefined),
-      { timeout: 10000 }
+      (p) => {
+        lastLocationError = undefined;
+        resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude });
+      },
+      (err) => {
+        lastLocationError = LOCATION_ERRORS[err.code] ?? err.message;
+        console.warn('Location unavailable', err);
+        resolve(undefined);
+      },
+      // Laptops are slow to get a fix: wait longer, and accept a position from the last few minutes
+      { timeout: 20000, maximumAge: 5 * 60_000 }
     );
   });
+}
+
+const LOCATION_ERRORS: Record<number, string> = {
+  1: 'location permission was denied',
+  2: "the device couldn't determine its location (on a Mac, check System Settings → Privacy & Security → Location Services for your browser)",
+  3: 'getting the location timed out',
+};
+
+let lastLocationError: string | undefined;
+
+/**
+ * Says why the last attempt to get the device's position failed.
+ * @returns The reason, or undefined if it succeeded.
+ */
+export function getLocationError(): string | undefined {
+  return lastLocationError;
 }
 
 async function createClockEvent(
@@ -306,7 +331,11 @@ export async function correctVisit(
     reason: [{ coding: [CORRECTION_REASON], text: reason }],
   });
   try {
-    return await medplum.updateResource<Encounter>({ ...encounter, period });
+    // If-Match: don't overwrite a change someone else saved since this page loaded the visit
+    return await medplum.updateResource<Encounter>(
+      { ...encounter, period },
+      { headers: { 'If-Match': `W/"${encounter.meta?.versionId}"` } }
+    );
   } catch (err) {
     // Don't leave a reason behind for a change that didn't happen: it would be sent with every later update
     await medplum.deleteResource('Provenance', provenance.id).catch(() => undefined);
@@ -380,6 +409,11 @@ export async function getAttachmentText(
   if (!url) {
     return undefined;
   }
-  const blob = await medplum.download(url);
+  // The attachment URL is a presigned storage link, which only the Medplum app's origin may fetch from a browser.
+  // Read the content through the FHIR API instead, which allows other origins such as localhost.
+  const id = /binary\/([0-9a-f-]{36})/i.exec(url)?.[1];
+  const blob = await medplum.download(id ? medplum.fhirUrl('Binary', id).toString() : url, {
+    headers: { Accept: '*/*' },
+  });
   return blob.text();
 }
