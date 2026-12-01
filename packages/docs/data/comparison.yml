@@ -8,7 +8,7 @@ groups:
       - id: athenaone
         name: athenaOne
         slug: athenaone
-        summary: Your EHR should evolve with the way you deliver care. Medplum gives your team control of the application itself, so you can redesign screens, create workflows, and set access rules beyond what you can configure in athenaOne.
+        summary: Your EHR should evolve with the way you deliver care. Teams considering athenaOne can choose Medplum for full application source, programmable workflows, and access rules they define.
       - id: elation
         name: Elation
         slug: elation
@@ -44,109 +44,221 @@ groups:
         summary: Salesforce Health Cloud brings care management to its CRM platform. Medplum gives your team an open-source clinical app and backend, standard FHIR records, and the freedom to run on our cloud or your own infrastructure.
     rows:
       - id: customize-app
-        label: Change the clinical app
+        label: Modify the full clinical app source
+        availability:
+          medplum: true
+          epic: false
+          oracle: false
+          eclinicalworks: false
+          healthie: false
+          canvas: false
+          elation: false
+          athenaone: false
+          modmed: false
+          salesforce: false
         cells:
-          medplum: '**Full application source.** Change any screen or application logic in Provider.'
-          epic: '**Configuration and extensions.** Configure workflows and embed custom apps in Epic.'
-          oracle: '**Configuration and extensions.** Extend PowerChart with custom screens and embedded SMART apps.'
-          eclinicalworks: '**Configuration and SMART apps.** Customize templates and launch apps from the EHR.'
-          healthie: '**Configuration and extensions.** Configure Healthie and embed custom apps (Enterprise + full white-label).'
-          canvas: '**Plugins and embedded apps.** Extend screens, workflows, and data models through the SDK.'
-          elation: '**Configuration and extensions.** Configure Elation and launch SMART apps from the chart.'
-          athenaone: '**Configuration and extensions.** Configure athenaOne and embed SMART apps.'
-          modmed: '**Configuration and extensions.** Configure EMA and connect approved partner apps.'
-          salesforce: '**Configurable care apps.** Extend supplied screens and workflows with Salesforce tools and code.'
+          medplum: '**Yes.** Change any screen or application logic using the full Provider source.'
+          epic: '**No.** Configure workflows and embed custom apps in Epic.'
+          oracle: '**No.** Extend PowerChart with custom screens and embedded SMART apps.'
+          eclinicalworks: '**No.** Customize templates and launch SMART apps from the EHR.'
+          healthie: '**No.** Configure Healthie and embed custom apps (Enterprise + full white-label).'
+          canvas: '**No.** Use plugins and embedded apps; extend screens, workflows, and data models through the SDK.'
+          elation: '**No.** Configure Elation and launch SMART apps from the chart.'
+          athenaone: '**No.** Configure athenaOne and embed SMART apps.'
+          modmed: '**No.** Configure EMA and connect approved partner apps.'
+          salesforce: '**No.** Configure care apps and extend supplied screens and workflows with Salesforce tools and code.'
       - id: custom-app
         label: Build a custom clinical app
+        availability:
+          medplum: true
+          epic: true
+          oracle: true
+          eclinicalworks: true
+          healthie: true
+          canvas: true
+          elation: true
+          athenaone: true
+          modmed: true
+          salesforce: true
         cells:
-          medplum: '**FHIR APIs + healthcare React library.** Build with the APIs and components behind Provider.'
-          epic: '**FHIR and Epic APIs.** Build apps for your Epic environment; writes vary by resource and workflow.'
-          oracle: '**FHIR and Millennium APIs.** Build embedded or standalone apps; writes vary by resource.'
-          eclinicalworks: '**FHIR read/write APIs.** Writes require a contract; coverage varies by resource.'
-          healthie: '**GraphQL APIs + React SDKs.** SDKs for chat, forms, booking, and packages.'
-          canvas: '**FHIR APIs + SDK.** Build with supported FHIR writes and custom plugin endpoints.'
-          elation: '**REST APIs.** Build around supported workflows; FHIR access is read-only.'
-          athenaone: '**Partner APIs.** Broad write access through proprietary APIs; limited FHIR writes.'
-          modmed: '**Approved APIs.** Use proprietary APIs for writes; the ONC-certified FHIR API is read-only.'
-          salesforce: '**Salesforce tools and APIs.** Build with Lightning components or connect your own application.'
+          medplum: '**Yes.** Use the FHIR APIs and healthcare React library behind Provider.'
+          epic: '**Yes.** Build apps for your Epic environment using FHIR and Epic APIs; writes vary by resource and workflow.'
+          oracle: '**Yes.** Build embedded or standalone apps with FHIR and Millennium APIs; writes vary by resource.'
+          eclinicalworks: '**Yes.** Use FHIR read/write APIs; writes require a contract and vary by resource.'
+          healthie: '**Yes.** Use GraphQL APIs; React SDKs cover chat, forms, booking, and packages.'
+          canvas: '**Yes.** Build with supported FHIR writes and custom SDK plugin endpoints.'
+          elation: '**Yes.** Use REST APIs for supported workflows; FHIR access is read-only.'
+          athenaone: '**Yes.** Use partner APIs with broad proprietary write access and limited FHIR writes.'
+          modmed: '**Yes.** Use approved proprietary APIs for writes; the ONC-certified FHIR API is read-only.'
+          salesforce: '**Yes.** Build with Lightning components or connect your own application through APIs.'
+      - id: data-model
+        label: Native FHIR data model
+        availability:
+          medplum: true
+          epic: false
+          oracle: false
+          eclinicalworks: false
+          healthie: false
+          canvas: false
+          elation: false
+          athenaone: false
+          modmed: false
+          salesforce: false
+        cells:
+          medplum: '**Yes.** Store FHIR resources directly and use read/write APIs.'
+          epic: '**No.** Epic schema, with FHIR read/write APIs and standard or Epic-native exports.'
+          oracle: '**No.** Millennium schema, with FHIR read/write APIs and database exports.'
+          eclinicalworks: '**No.** eClinicalWorks schema, with FHIR read/write APIs and database-table exports.'
+          healthie: '**No.** Healthie schema and GraphQL APIs; FHIR exchange is an Enterprise add-on.'
+          canvas: '**No.** Canvas schema with FHIR APIs and custom SDK models; writes vary by resource.'
+          elation: '**No.** Elation schema and REST APIs, with FHIR read access and export.'
+          athenaone: '**No.** athenahealth schema and proprietary APIs, with mostly read-only FHIR and export.'
+          modmed: '**No.** EMA schema and proprietary APIs, with FHIR read access and export.'
+          salesforce: '**No.** Map Salesforce’s FHIR-aligned objects to standard FHIR resources.'
       - id: organization
-        label: Organize practices and service lines
+        label: Custom tenancy and sharing rules
+        availability:
+          medplum: true
+          epic: qualified
+          oracle: qualified
+          eclinicalworks: qualified
+          healthie: qualified
+          canvas: true
+          elation: qualified
+          athenaone: qualified
+          modmed: qualified
+          salesforce: true
         cells:
-          medplum: '**Custom organizational model.** Define which practices, services, and teams share records.'
+          medplum: '**Yes.** Define boundaries around practices or service lines, with care-team access and sharing rules you control.'
           epic: '**Shared EHR.** Extend your Epic environment to other organizations through Community Connect.'
           oracle: '**Shared EHR.** Share a Millennium environment across organizations and care settings.'
           eclinicalworks: '**Enterprise Directory.** Consolidate clinical and financial data across practices.'
-          healthie: '**Sub-organizations.** Organize clinics and configure sharing (Enterprise).'
-          canvas: '**Patient groups.** Share patients across panels, sites, and programs.'
+          healthie: '**Parent/sub-organizations.** One sub-organization level, with data separated between sub-organizations (Enterprise).'
+          canvas: '**Yes.** Define patient groups across panels, sites, and programs.'
           elation: '**Workspaces and patient cohorts.** Organize schedules and chart access by group (Premium EHR).'
-          athenaone: '**Chart-sharing groups.** Choose which practices share patient charts.'
+          athenaone: '**Practice-based tenancy.** Share clinical charts across provider groups within each practice; keep financial data separate.'
           modmed: '**Multi-practice support.** Practice groups and MSOs.'
-          salesforce: '**Custom sharing model.** Define record sharing across teams with roles, groups, and code.'
+          salesforce: '**Yes.** Define record sharing across teams with roles, groups, and code.'
       - id: access
-        label: Set detailed permissions
+        label: Record- and field-level access policies
+        availability:
+          medplum: true
+          epic: qualified
+          oracle: qualified
+          eclinicalworks: qualified
+          healthie: qualified
+          canvas: qualified
+          elation: qualified
+          athenaone: qualified
+          modmed: qualified
+          salesforce: true
         cells:
-          medplum: '**Custom access policies.** Control access to records, individual fields, and actions.'
+          medplum: '**Yes.** Define which records and fields users can view or change, and which actions they can take.'
           epic: '**Configurable roles.** Set permissions for users, actions, and emergency chart access.'
           oracle: '**Configurable roles and privileges.** Restrict access by role, organization, and encounter.'
           eclinicalworks: '**Role-based permissions.** Control access through roles and security settings.'
-          healthie: '**User and team permissions.** Configure permissions with templates and care-team settings.'
-          canvas: '**Custom roles.** Set permissions for record types, actions, and features.'
-          elation: '**Custom roles.** Define user privileges and restrict access to patient charts.'
+          healthie: '**Team and note permissions.** Configure member access, care teams, and sensitive-note visibility.'
+          canvas: '**Record and patient-group controls.** Configure roles and patient groups; add custom note restrictions through plugins.'
+          elation: '**Custom roles and chart access.** Some billing fields cannot be hidden per user.'
           athenaone: '**Configurable roles.** Tailor user permissions to staff responsibilities.'
           modmed: '**Role permissions.** Assign access by staff role.'
-          salesforce: '**Granular permissions.** Configure record, field, and action access.'
+          salesforce: '**Yes.** Configure record, field, and action access.'
       - id: automation
         label: Add custom workflow logic
+        availability:
+          medplum: true
+          epic: true
+          oracle: true
+          eclinicalworks: true
+          healthie: true
+          canvas: true
+          elation: true
+          athenaone: true
+          modmed: true
+          salesforce: true
         cells:
-          medplum: '**Hosted or external code.** Run Bots on Medplum or send events directly to your services.'
-          epic: '**Configured workflows and external services.** Connect custom logic through APIs, events, and decision-support hooks.'
-          oracle: '**Rules, scripts, and external services.** Add Millennium rules and code, or connect through APIs.'
-          eclinicalworks: '**AI Workbench and APIs.** Build custom agents and workflows; availability varies.'
-          healthie: '**External code.** Use APIs and webhooks; configurable automations are also available.'
-          canvas: '**Hosted or external code.** Run Python plugins and connect them to your services.'
-          elation: '**External code.** Use APIs and webhooks to run your own workflows.'
-          athenaone: '**External code.** Use APIs, event notifications, and clinical decision-support hooks.'
-          modmed: '**External code.** Connect your services through approved APIs and HL7 feeds.'
-          salesforce: '**Hosted or external code.** Run Apex and Flow, or connect your services through APIs and events.'
-      - id: data-model
-        label: Clinical data model
+          medplum: '**Yes.** Run custom workflow code on Medplum or send events to your own services.'
+          epic: '**Yes.** Configure workflows and connect external logic through APIs, events, and decision-support hooks.'
+          oracle: '**Yes.** Add Millennium rules and scripts, or connect external services through APIs.'
+          eclinicalworks: '**Yes.** Use APIs or build agents and workflows in AI Workbench; availability varies.'
+          healthie: '**Yes.** Connect your own services through APIs and webhooks; configurable automations are also available.'
+          canvas: '**Yes.** Run hosted Python plugins or connect your own services.'
+          elation: '**Yes.** Connect your own services through APIs and webhooks.'
+          athenaone: '**Yes.** Connect your own services through APIs, event notifications, and clinical decision-support hooks.'
+          modmed: '**Yes.** Connect your services through approved APIs and HL7 feeds.'
+          salesforce: '**Yes.** Run hosted Apex and Flow, or connect your services through APIs and events.'
+      - id: open-source-backend
+        label: Open-source backend
+        availability:
+          medplum: true
+          epic: false
+          oracle: false
+          eclinicalworks: false
+          healthie: false
+          canvas: false
+          elation: false
+          athenaone: false
+          modmed: false
+          salesforce: false
         cells:
-          medplum: '**FHIR-native.** Build directly on FHIR records and read/write APIs.'
-          epic: '**Epic schema.** FHIR read/write APIs; standard and Epic-native exports.'
-          oracle: '**Millennium schema.** FHIR read/write APIs and database exports.'
-          eclinicalworks: '**eClinicalWorks schema.** FHIR read/write APIs and database-table exports.'
-          healthie: '**Healthie schema.** Build through GraphQL; a FHIR exchange API is an Enterprise add-on.'
-          canvas: '**Canvas schema.** FHIR APIs and custom SDK models; writes vary by resource.'
-          elation: '**Elation schema.** REST application APIs; FHIR read access and export.'
-          athenaone: '**athenahealth schema.** Proprietary application APIs; mostly read-only FHIR, plus export.'
-          modmed: '**EMA schema.** Proprietary application APIs; FHIR read access and export.'
-          salesforce: '**FHIR-aligned Salesforce objects.** Map between Salesforce records and standard FHIR.'
-      - id: platform-control
-        label: Platform source and hosting
+          medplum: '**Yes.** Apache 2.0 server, apps, and SDKs.'
+          epic: '**No.** Proprietary platform.'
+          oracle: '**No.** Proprietary platform.'
+          eclinicalworks: '**No.** Proprietary platform.'
+          healthie: '**No.** Proprietary platform.'
+          canvas: '**No.** Proprietary platform.'
+          elation: '**No.** Proprietary platform.'
+          athenaone: '**No.** Proprietary platform.'
+          modmed: '**No.** Proprietary platform.'
+          salesforce: '**No.** Proprietary platform.'
+      - id: hosting
+        label: Managed hosting and self-hosting
+        availability:
+          medplum: true
+          epic: true
+          oracle: true
+          eclinicalworks: true
+          healthie: qualified
+          canvas: qualified
+          elation: qualified
+          athenaone: qualified
+          modmed: qualified
+          salesforce: qualified
         cells:
-          medplum: '**Open source.** Apache 2.0 server, apps, and SDKs; managed or self-hosted.'
-          epic: '**Proprietary platform.** Epic-hosted, self-hosted, or hosted by a third party.'
-          oracle: '**Proprietary platform.** Oracle-hosted or self-hosted.'
-          eclinicalworks: '**Proprietary platform.** Cloud or customer-hosted deployments.'
-          healthie: '**Proprietary platform.** Healthie-hosted.'
-          canvas: '**Proprietary platform.** Canvas-hosted, with a dedicated customer instance.'
-          elation: '**Proprietary platform.** Elation-hosted.'
-          athenaone: '**Proprietary platform.** athenahealth-hosted.'
-          modmed: '**Proprietary platform.** ModMed-hosted.'
-          salesforce: '**Proprietary platform.** Salesforce-hosted.'
+          medplum: '**Both.** Choose Medplum’s cloud or your own infrastructure.'
+          epic: '**Both.** Choose Epic, self, or third-party hosting.'
+          oracle: '**Both.** Choose Oracle hosting or your own infrastructure.'
+          eclinicalworks: '**Both.** Choose cloud or customer hosting.'
+          healthie: '**Managed only.** Hosted by Healthie.'
+          canvas: '**Managed only.** Canvas hosts a dedicated customer instance.'
+          elation: '**Managed only.** Hosted by Elation.'
+          athenaone: '**Managed only.** Hosted by athenahealth.'
+          modmed: '**Managed only.** Hosted by ModMed.'
+          salesforce: '**Managed only.** Hosted by Salesforce.'
       - id: certification
         label: ONC certification
+        availability:
+          medplum: true
+          epic: true
+          oracle: true
+          eclinicalworks: true
+          healthie: true
+          canvas: true
+          elation: true
+          athenaone: true
+          modmed: true
+          salesforce: false
         cells:
-          medplum: '**ONC-certified.**'
-          epic: '**ONC-certified.**'
-          oracle: '**ONC-certified.**'
-          eclinicalworks: '**ONC-certified.**'
-          healthie: '**ONC-certified.**'
-          canvas: '**ONC-certified.**'
-          elation: '**ONC-certified.**'
-          athenaone: '**ONC-certified.**'
-          modmed: '**ONC-certified.**'
-          salesforce: '**Not ONC-certified.**'
+          medplum: '**Yes.**'
+          epic: '**Yes.**'
+          oracle: '**Yes.**'
+          eclinicalworks: '**Yes.**'
+          healthie: '**Yes.**'
+          canvas: '**Yes.**'
+          elation: '**Yes.**'
+          athenaone: '**Yes.**'
+          modmed: '**Yes.**'
+          salesforce: '**No.**'
   - id: platforms
     title: Developer Platforms
     icon: outline/code
@@ -180,92 +292,182 @@ groups:
         summary: An open-source clinical app and FHIR backend, flexible hosting, and a platform averaging 2.5 billion API calls a month are a few reasons to choose Medplum over Oystehr. Our team maintains the platform, while yours shapes the clinical experience.
     rows:
       - id: clinical-app
-        label: Start with a clinical app
+        label: Ready-to-use clinical app
+        availability:
+          medplum: true
+          oystehr: true
+          aidbox: false
+          hapi: false
+          firely: false
+          healthlake: false
+          google: false
         cells:
-          medplum: '**Open-source Provider.** Use it as-is or customize its full application source.'
-          oystehr: '**Source-available Ottehr.** Customize its app under a license with reuse restrictions.'
-          aidbox: '**Assemble your app.** Start with backend modules and Formbox forms.'
-          hapi: '**Build your app.** The platform supplies the FHIR server.'
-          firely: '**Build your app.** Firely supplies the FHIR server and development tools.'
-          healthlake: '**Build your app.** The service supplies the FHIR data backend.'
-          google: '**Build your app.** The service supplies healthcare data APIs.'
+          medplum: '**Yes.** Use open-source Provider as-is or customize its full application source.'
+          oystehr: '**Yes.** Customize source-available Ottehr under a license with reuse restrictions.'
+          aidbox: '**No.** Assemble your app using backend modules and Formbox forms.'
+          hapi: '**No.** Build your app around the supplied FHIR server.'
+          firely: '**No.** Build your app using the supplied FHIR server and development tools.'
+          healthlake: '**No.** Build your app around the healthcare data backend.'
+          google: '**No.** Build your app around the healthcare data APIs.'
       - id: ui-components
-        label: Reuse clinical UI
+        label: Reusable clinical UI
+        availability:
+          medplum: true
+          oystehr: true
+          aidbox: qualified
+          hapi: false
+          firely: false
+          healthlake: false
+          google: false
         cells:
-          medplum: '**Healthcare React library.** Reuse forms, search, timelines, scheduling, and messaging.'
-          oystehr: "**Bundled with Ottehr.** Reuse app components under Ottehr's license."
+          medplum: '**Yes.** Healthcare React library with forms, search, timelines, scheduling, and messaging.'
+          oystehr: '**Yes.** Reuse components bundled with Ottehr under its license.'
           aidbox: '**React UI toolkit (alpha).** UI primitives and FHIR tools; Formbox for clinical forms.'
-          hapi: '**Build or source.** Add your own clinical UI.'
-          firely: '**Build or source.** Add your own clinical UI.'
-          healthlake: '**Build or source.** Add your own clinical UI.'
-          google: '**Build or source.** Add your own clinical UI.'
-      - id: platform-control
-        label: Platform source and hosting
+          hapi: '**No.** Build or source your own clinical UI.'
+          firely: '**No.** Build or source your own clinical UI.'
+          healthlake: '**No.** Build or source your own clinical UI.'
+          google: '**No.** Build or source your own clinical UI.'
+      - id: open-source-backend
+        label: Open-source backend
+        availability:
+          medplum: true
+          oystehr: false
+          aidbox: false
+          hapi: true
+          firely: false
+          healthlake: false
+          google: false
         cells:
-          medplum: '**Open source.** Apache 2.0 server, apps, and SDKs; managed or self-hosted.'
-          oystehr: "**Proprietary backend.** Oystehr-hosted; Ottehr's app source is available separately."
-          aidbox: '**Proprietary core.** Managed or self-hosted under a commercial license.'
-          hapi: '**Open-source core.** Apache 2.0; you host and operate the server.'
-          firely: '**Proprietary server.** Open-source .NET SDK; self-host or partner-managed hosting.'
-          healthlake: '**Proprietary managed service.** AWS hosts and operates the backend.'
-          google: '**Proprietary managed service.** Google hosts and operates the backend.'
+          medplum: '**Yes.** Apache 2.0 server, apps, and SDKs.'
+          oystehr: "**No.** Proprietary backend; Ottehr's app source is available separately."
+          aidbox: '**No.** Proprietary core.'
+          hapi: '**Yes.** Apache 2.0 core.'
+          firely: '**No.** Proprietary server; open-source .NET SDK.'
+          healthlake: '**No.** Proprietary managed service.'
+          google: '**No.** Proprietary managed service.'
       - id: organization
-        label: Organize practices and service lines
+        label: Custom tenancy and sharing rules
+        availability:
+          medplum: true
+          oystehr: true
+          aidbox: true
+          hapi: true
+          firely: true
+          healthlake: true
+          google: qualified
         cells:
-          medplum: '**Custom organizational model.** Define which practices, services, and teams share records.'
-          oystehr: '**Project-based data.** Build your sharing model within a project.'
-          aidbox: '**Hierarchy or custom policies.** Share records across organizations using either approach.'
-          hapi: '**Server-defined partitions.** Implement separation and sharing in your server.'
-          firely: '**Tenant labels and custom policies.** Label each tenant’s records and define access by user or group (Scale or Prior Authorization).'
-          healthlake: '**Separate data stores.** Build cross-practice sharing around the service.'
-          google: '**Separate data stores.** Use consent rules for access within a store.'
+          medplum: '**Yes.** Define boundaries around practices or service lines, with care-team access and sharing rules you control.'
+          oystehr: '**Yes.** Build your sharing model within a project.'
+          aidbox: '**Yes.** Share records across organizations using hierarchies or custom policies.'
+          hapi: '**Yes.** Implement separation and sharing with server-defined partitions.'
+          firely: '**Yes.** Label each tenant’s records and define access by user or group (Scale or Prior Authorization).'
+          healthlake: '**Yes.** Use custom SMART filters to control sharing within a data store.'
+          google: '**Data stores and consent.** Define consent-based sharing within a store; write controls are separate.'
       - id: access
-        label: Set detailed permissions
+        label: Record- and field-level access policies
+        availability:
+          medplum: true
+          oystehr: qualified
+          aidbox: true
+          hapi: true
+          firely: true
+          healthlake: qualified
+          google: qualified
         cells:
-          medplum: '**Custom access policies.** Control access to records, individual fields, and actions.'
-          oystehr: '**Resource/action policies.** Define which records users can access and change.'
-          aidbox: '**Custom policies and masking.** Define access rules and hide sensitive fields.'
-          hapi: '**Server-side code.** Implement authorization and field redaction in Java.'
-          firely: '**Custom access policies.** Filter records and actions using SMART scopes and user claims (Scale or Prior Authorization).'
-          healthlake: '**IAM and SMART scopes.** Configure service permissions and patient-access rules.'
-          google: '**IAM and consent.** Configure service permissions and consent-based read access.'
+          medplum: '**Yes.** Define which records and fields users can view or change, and which actions they can take.'
+          oystehr: '**Resource and action policies.** Add field-level filtering in your application backend.'
+          aidbox: '**Yes.** Define custom access policies and mask sensitive fields.'
+          hapi: '**Yes.** Implement authorization and field redaction in Java server code.'
+          firely: '**Yes.** Use SMART record policies and custom .NET plugins for field controls (Scale or Prior Authorization).'
+          healthlake: '**Record-level SMART policies.** Filter records and permitted actions using resource attributes.'
+          google: '**Consent-based record access.** Custom consent rules govern reads; writes use separate permissions.'
       - id: identity
-        label: Sign-in and identity
+        label: Built-in application accounts
+        availability:
+          medplum: true
+          oystehr: true
+          aidbox: true
+          hapi: false
+          firely: true
+          healthlake: false
+          google: false
         cells:
-          medplum: '**Built-in accounts.** Custom sign-in, external identity providers, and SCIM user provisioning.'
-          oystehr: '**Built-in accounts.** Connect external identity providers, including SAML SSO.'
-          aidbox: '**Built-in accounts.** Connect external identity providers and SMART apps.'
-          hapi: '**Integrate your own.** Add an identity provider and application authentication.'
-          firely: '**Included Firely Auth.** Manage accounts and connect external OpenID Connect providers.'
-          healthlake: '**Integrate your own.** Add application authentication and configure SMART access.'
-          google: '**Integrate your own.** Add application authentication and a SMART proxy.'
+          medplum: '**Yes.** Built-in accounts, custom sign-in, external identity providers, and SCIM provisioning.'
+          oystehr: '**Yes.** Built-in accounts and external identity providers, including SAML SSO.'
+          aidbox: '**Yes.** Built-in accounts, external identity providers, and SMART apps.'
+          hapi: '**No.** Add an identity provider and application authentication.'
+          firely: '**Yes.** Included Firely Auth supports accounts and external OpenID Connect providers.'
+          healthlake: '**No.** Add application authentication and configure SMART access.'
+          google: '**No.** Add application authentication and a SMART proxy.'
       - id: automation
         label: Add custom workflow logic
+        availability:
+          medplum: true
+          oystehr: true
+          aidbox: true
+          hapi: true
+          firely: true
+          healthlake: true
+          google: true
         cells:
-          medplum: '**Hosted or external code.** Run Bots on Medplum or send events directly to your services.'
-          oystehr: '**Hosted or external code.** Run Zambdas and connect them to your services.'
-          aidbox: '**External code.** Run your services through webhooks or proxied endpoints.'
-          hapi: '**Server or external code.** Run Java interceptors or send events to your services.'
-          firely: '**Server or external code.** Run .NET plugins or send events to your services (Scale or Prior Authorization).'
-          healthlake: '**External code.** Run your services from FHIR Subscription notifications.'
-          google: '**External code.** Run your services in response to Pub/Sub notifications.'
+          medplum: '**Yes.** Run custom workflow code on Medplum or send events to your own services.'
+          oystehr: '**Yes.** Run hosted Zambdas or connect your own services.'
+          aidbox: '**Yes.** Run your services through webhooks or proxied endpoints.'
+          hapi: '**Yes.** Run Java interceptors on your server or send events to your services.'
+          firely: '**Yes.** Run .NET plugins on your server or send events to your services (Scale or Prior Authorization).'
+          healthlake: '**Yes.** Run your services from FHIR Subscription notifications.'
+          google: '**Yes.** Run your services in response to Pub/Sub notifications.'
       - id: integrations
         label: Prebuilt clinical integrations
+        availability:
+          medplum: true
+          oystehr: true
+          aidbox: qualified
+          hapi: false
+          firely: false
+          healthlake: false
+          google: false
         cells:
-          medplum: '**Prebuilt integrations.**'
-          oystehr: '**Prebuilt integrations.**'
+          medplum: '**Yes.**'
+          oystehr: '**Yes.**'
           aidbox: '**Optional modules.**'
-          hapi: '**Integrate separately.** Build or source the clinical connections.'
-          firely: '**Integrate separately.** Build or source the clinical connections.'
-          healthlake: '**Integrate separately.** Build or source the clinical connections.'
-          google: '**Integrate separately.** Build or source the clinical connections.'
+          hapi: '**No.** Build or source the clinical connections.'
+          firely: '**No.** Build or source the clinical connections.'
+          healthlake: '**No.** Build or source the clinical connections.'
+          google: '**No.** Build or source the clinical connections.'
+      - id: hosting
+        label: Managed hosting and self-hosting
+        availability:
+          medplum: true
+          oystehr: qualified
+          aidbox: true
+          hapi: qualified
+          firely: true
+          healthlake: qualified
+          google: qualified
+        cells:
+          medplum: '**Both.** Choose Medplum’s cloud or your own infrastructure.'
+          oystehr: '**Managed only.** Hosted by Oystehr.'
+          aidbox: '**Both.** Managed or self-hosted, with a commercial license.'
+          hapi: '**Self-hosted only.** You host and operate the server.'
+          firely: '**Both.** Self-host or use partner-managed hosting.'
+          healthlake: '**Managed only.** AWS hosts and operates the backend.'
+          google: '**Managed only.** Google hosts and operates the backend.'
       - id: certification
         label: ONC certification scope
+        availability:
+          medplum: true
+          oystehr: true
+          aidbox: true
+          hapi: false
+          firely: true
+          healthlake: false
+          google: false
         cells:
-          medplum: '**Certified EHR and API.**'
-          oystehr: '**Certified API module.**'
-          aidbox: '**Certified API module.**'
-          hapi: '**Not ONC-certified.**'
-          firely: '**Certified API module.**'
-          healthlake: '**Not ONC-certified.**'
-          google: '**Not ONC-certified.**'
+          medplum: '**Yes.** Certified EHR and API.'
+          oystehr: '**Yes.** Certified API module.'
+          aidbox: '**Yes.** Certified API module.'
+          hapi: '**No.** Not ONC-certified.'
+          firely: '**Yes.** Certified API module.'
+          healthlake: '**No.** Not ONC-certified.'
+          google: '**No.** Not ONC-certified.'

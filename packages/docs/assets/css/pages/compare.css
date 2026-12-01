@@ -298,10 +298,49 @@
   gap: 1rem;
 }
 
-@media (min-width: 768px) {
-  .compare-table td strong {
-    display: block;
-  }
+.compare-cell {
+  display: flow-root;
+}
+
+.compare-cell strong {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.compare-legend {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.8125rem;
+}
+
+.compare-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+/* Reuse Pricing's marks; keep explanations full-width on narrow screens. */
+.compare-legend .pricing-included,
+.compare-legend .pricing-excluded,
+.compare-cell .pricing-included,
+.compare-cell .pricing-excluded {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.compare-cell .pricing-included,
+.compare-cell .pricing-excluded {
+  float: left;
+  margin: 0.125rem 0.5rem 0 0;
+}
+
+.compare-legend svg,
+.compare-cell .pricing-included svg,
+.compare-cell .pricing-excluded svg {
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
 @media (max-width: 996px) {
