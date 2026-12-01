@@ -353,6 +353,8 @@ items:
         id: "docs/auth/on-behalf-of"
         label: "On-Behalf-Of Delegation"
       - type: "doc"
+        id: "docs/auth/server-to-server-communication"
+      - type: "doc"
         id: "docs/auth/pre-authorized-code"
       - type: "doc"
         id: "docs/auth/direct-external-auth"
