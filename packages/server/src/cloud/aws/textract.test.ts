@@ -59,12 +59,20 @@ describe('AWS Textract', () => {
     vi.restoreAllMocks();
   });
 
-  async function getOutputMedia(accessToken: string, count = 1): Promise<Media[]> {
+  /**
+   * Returns the output Media of a source, matched by partOf rather than by _lastUpdated order,
+   * which is not stable for resources written in the same millisecond.
+   * @param accessToken - The access token.
+   * @param source - The source reference string, e.g. `DocumentReference/123`.
+   * @returns The output Media whose partOf references the source.
+   */
+  async function getOutputMedia(accessToken: string, source: string): Promise<Media[]> {
     const searchRes = await request(app)
-      .get(`/fhir/R4/Media?_sort=-_lastUpdated&_count=${count}`)
+      .get('/fhir/R4/Media?_count=100')
       .set('Authorization', 'Bearer ' + accessToken);
     expect(searchRes).toHaveStatus(200);
-    return searchRes.body.entry.map((e: { resource: Media }) => e.resource);
+    const media: Media[] = (searchRes.body.entry ?? []).map((e: { resource: Media }) => e.resource);
+    return media.filter((m) => m.partOf?.some((r) => r.reference === source));
   }
 
   async function getDocumentReference(accessToken: string, id: string): Promise<DocumentReference> {
@@ -75,8 +83,10 @@ describe('AWS Textract', () => {
     return res.body as DocumentReference;
   }
 
-  async function getOutputBinary(accessToken: string): Promise<Binary> {
-    const [output] = await getOutputMedia(accessToken);
+  async function getOutputBinary(accessToken: string, source: string): Promise<Binary> {
+    const outputs = await getOutputMedia(accessToken, source);
+    expect(outputs).toHaveLength(1);
+    const [output] = outputs;
     // content.url is a presigned storage URL of the form /storage/<id>/<versionId>
     const binaryId = new URL(output.content.url as string).pathname.split('/').filter(Boolean)[1];
     const binaryRes = await request(app)
@@ -129,10 +139,10 @@ describe('AWS Textract', () => {
     expect(res3).toHaveStatus(200);
     expect(res3.body.Blocks).toBeDefined();
 
-    const output = await getOutputBinary(accessToken);
+    const output = await getOutputBinary(accessToken, 'Media/' + res2.body.id);
     expect(output.securityContext?.reference).toStrictEqual(patientRef);
 
-    const [media] = await getOutputMedia(accessToken);
+    const [media] = await getOutputMedia(accessToken, 'Media/' + res2.body.id);
     expect(media.partOf?.map((r) => r.reference)).toStrictEqual(['Media/' + res2.body.id]);
     expect(media.content.title).toBe('textract.json');
   });
@@ -282,10 +292,10 @@ describe('AWS Textract', () => {
     expect(res3).toHaveStatus(200);
     expect(res3.body.Blocks).toBeDefined();
 
-    const output = await getOutputBinary(accessToken);
+    const output = await getOutputBinary(accessToken, 'DocumentReference/' + res2.body.id);
     expect(output.securityContext?.reference).toStrictEqual('DocumentReference/' + res2.body.id);
 
-    const [media] = await getOutputMedia(accessToken);
+    const [media] = await getOutputMedia(accessToken, 'DocumentReference/' + res2.body.id);
     expect(media.partOf?.map((r) => r.reference)).toStrictEqual(['DocumentReference/' + res2.body.id]);
     expect(media.content.title).toBe('textract.json');
 
@@ -337,7 +347,8 @@ describe('AWS Textract', () => {
     expect(res3).toHaveStatus(200);
     expect(res3.body.Blocks).toBeDefined();
 
-    const outputs = await getOutputMedia(accessToken, 2);
+    const outputs = await getOutputMedia(accessToken, 'DocumentReference/' + res2.body.id);
+    expect(outputs).toHaveLength(2);
     expect(outputs.map((m) => m.content.title).sort()).toStrictEqual(['comprehend.json', 'textract.json']);
     for (const media of outputs) {
       expect(media.partOf?.map((r) => r.reference)).toStrictEqual(['DocumentReference/' + res2.body.id]);
@@ -419,14 +430,16 @@ describe('AWS Textract', () => {
       .set('Authorization', 'Bearer ' + accessToken)
       .send({ linkResults: true });
     expect(run1).toHaveStatus(200);
-    const [first] = await getOutputMedia(accessToken);
+    const [first] = await getOutputMedia(accessToken, 'DocumentReference/' + docId);
 
     const run2 = await request(app)
       .post(`/fhir/R4/DocumentReference/${docId}/$aws-textract`)
       .set('Authorization', 'Bearer ' + accessToken)
       .send({ linkResults: true });
     expect(run2).toHaveStatus(200);
-    const [second] = await getOutputMedia(accessToken);
+    const outputs = await getOutputMedia(accessToken, 'DocumentReference/' + docId);
+    expect(outputs).toHaveLength(2);
+    const second = outputs.find((m) => m.id !== first.id) as Media;
 
     const doc = await getDocumentReference(accessToken, docId);
     expect(doc.context?.period).toStrictEqual(period);
@@ -466,8 +479,8 @@ describe('AWS Textract', () => {
     patchSpy.mockRestore();
 
     // The output is saved and points at its source; only the document link is missing
-    const [media] = await getOutputMedia(accessToken);
-    expect(media.partOf?.map((r) => r.reference)).toStrictEqual(['DocumentReference/' + docRes.body.id]);
+    const outputs = await getOutputMedia(accessToken, 'DocumentReference/' + docRes.body.id);
+    expect(outputs).toHaveLength(1);
     const doc = await getDocumentReference(accessToken, docRes.body.id);
     expect(doc.context?.related).toBeUndefined();
   });
@@ -515,7 +528,7 @@ describe('AWS Textract', () => {
     expect(patchSpy).toHaveBeenCalledTimes(2);
     patchSpy.mockRestore();
 
-    const [media] = await getOutputMedia(accessToken);
+    const [media] = await getOutputMedia(accessToken, 'DocumentReference/' + docId);
     const doc = await getDocumentReference(accessToken, docId);
     expect(doc.context?.period).toStrictEqual(period);
     expect(doc.context?.related?.map((r) => r.reference)).toStrictEqual(['Media/' + media.id]);
