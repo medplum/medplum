@@ -3,7 +3,7 @@
 import { useDisclosure } from '@mantine/hooks';
 import { getReferenceString } from '@medplum/core';
 import { useDoseSpotNotifications } from '@medplum/dosespot-react';
-import type { SpotlightLinkAction } from '@medplum/react';
+import type { AppShellMenuItem, NavbarMenu, SpotlightLinkAction } from '@medplum/react';
 import { AppShell, Loading, Logo, useMedplum, useMedplumProfile } from '@medplum/react';
 import {
   IconApps,
@@ -13,14 +13,14 @@ import {
   IconMail,
   IconPill,
   IconPrinter,
-  IconReceipt2,
+  IconSettings,
   IconSettingsAutomation,
   IconUserPlus,
   IconUsers,
 } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { Suspense, useState } from 'react';
-import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router';
+import { Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { hasScriptSureIdentifier } from './components/utils';
 import { useDoseSpotAccess } from './hooks/useDoseSpotAccess';
 import './index.css';
@@ -64,18 +64,27 @@ import { InternalSchedulingConfigWorkspacePage } from './pages/scheduling/Intern
 import { InternalSchedulingWorkspacePage } from './pages/scheduling/InternalSchedulingWorkspacePage';
 import { SearchPage } from './pages/SearchPage';
 import { BillingSetupPage } from './pages/settings/BillingSetupPage';
+import { EligibilitySettingsPage } from './pages/settings/EligibilitySettingsPage';
+import {
+  ELIGIBILITY_SETTINGS_URL,
+  getSettingsMenus,
+  getSettingsNavbarPathname,
+  isSettingsPathname,
+} from './pages/settings/settingsMenus';
 import { SignInPage } from './pages/SignInPage';
 import { SmartHealthLinkImportModal } from './pages/smart/SmartHealthLinkImportModal';
 import { SmartHealthLinkImportPage } from './pages/smart/SmartHealthLinkImportPage';
 import { SmartLogo } from './pages/smart/SmartLogo';
 import { SpacesPage } from './pages/spaces/SpacesPage';
 import { TasksPage } from './pages/tasks/TasksPage';
+import { BILLING_SETTINGS_BASE_URL, SETTINGS_BASE_URL } from './utils/billingSettings';
 
 export function App(): JSX.Element | null {
   const medplum = useMedplum();
   const profile = useMedplumProfile();
   const doseSpotCount = useDoseSpotNotifications();
   const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const project = medplum.getProject();
   const setupDisabledByProject =
@@ -88,6 +97,9 @@ export function App(): JSX.Element | null {
   const membership = medplum.getProjectMembership();
   const hasScriptSure = hasScriptSureIdentifier(membership);
   const hasBilling = project?.features?.includes('billing') ?? false;
+  const accountUrl = profile ? `${SETTINGS_BASE_URL}/${getReferenceString(profile)}` : SETTINGS_BASE_URL;
+  const settingsMenus = getSettingsMenus(accountUrl, hasBilling);
+  const inSettings = !!profile && isSettingsPathname(location.pathname);
 
   const [shlOpened, shlHandlers] = useDisclosure(false);
 
@@ -136,92 +148,95 @@ export function App(): JSX.Element | null {
     return null;
   }
 
+  const appMenus: NavbarMenu[] | undefined = profile
+    ? [
+        {
+          links: [
+            { icon: <IconBook2 />, label: 'Spaces', href: '/Spaces/Communication' },
+            {
+              icon: <IconUsers />,
+              label: 'Patients',
+              href: '/Patient?_count=20&_fields=name,email,gender&_sort=-_lastUpdated',
+            },
+            { icon: <IconCalendarEvent />, label: 'Schedule', href: `/Calendar/Schedule` },
+            {
+              icon: <IconMail />,
+              label: 'Messages',
+              href: `/Communication?status=in-progress`,
+              notificationCount: {
+                resourceType: 'Communication',
+                countCriteria:
+                  'status=in-progress&_has:Communication:part-of:_id:not=null&identifier:not=ai-message-topic&_summary=count',
+                subscriptionCriteria: `Communication?status=in-progress&_has:Communication:part-of:_id:not=null&identifier:not=ai-message-topic`,
+              },
+            },
+            {
+              icon: <IconClipboardCheck />,
+              label: 'Tasks',
+              href: `/Task?owner=${getReferenceString(profile)}&_sort=-_lastUpdated&status=requested,ready,received,accepted,in-progress,draft`,
+              notificationCount: {
+                resourceType: 'Task',
+                countCriteria: `owner=${getReferenceString(profile)}&status=requested,ready,received,accepted,in-progress,draft&_summary=count`,
+                subscriptionCriteria: `Task?owner=${getReferenceString(profile)}&status=requested,ready,received,accepted,in-progress,draft`,
+              },
+            },
+            { icon: <IconPrinter />, label: 'Faxes', href: '/Fax/Communication' },
+          ],
+        },
+        {
+          title: 'Quick Links',
+          links: [
+            ...(!setupDismissed
+              ? [
+                  {
+                    icon: <IconSettingsAutomation />,
+                    label: 'Get Started',
+                    href: '/getstarted',
+                    onDismiss: handleDismissSetup,
+                  },
+                ]
+              : []),
+            { icon: <IconUserPlus />, label: 'New Patient', href: '/onboarding' },
+            { icon: <IconApps />, label: 'Integrations', href: '/integrations' },
+            ...(hasDoseSpot
+              ? [
+                  {
+                    icon: <IconPill />,
+                    label: 'DoseSpot',
+                    href: '/dosespot',
+                    alert: true,
+                    count: doseSpotCount ?? 0,
+                  },
+                ]
+              : []),
+            ...(hasScriptSure
+              ? [
+                  {
+                    icon: <IconPill />,
+                    label: 'ScriptSure',
+                    href: '/scriptsure',
+                  },
+                ]
+              : []),
+          ],
+        },
+      ]
+    : undefined;
+
+  const userMenuItems: AppShellMenuItem[] = [
+    { label: 'Settings', icon: IconSettings, onClick: () => navigate(accountUrl) },
+  ];
+
   const appShellContent = (
     <AppShell
       logo={<Logo size={24} />}
-      pathname={location.pathname}
+      pathname={inSettings ? getSettingsNavbarPathname(location.pathname, settingsMenus) : location.pathname}
       searchParams={searchParams}
       layoutVersion="v2"
       showLayoutVersionToggle={false}
-      menus={
-        profile
-          ? [
-              {
-                links: [
-                  { icon: <IconBook2 />, label: 'Spaces', href: '/Spaces/Communication' },
-                  {
-                    icon: <IconUsers />,
-                    label: 'Patients',
-                    href: '/Patient?_count=20&_fields=name,email,gender&_sort=-_lastUpdated',
-                  },
-                  { icon: <IconCalendarEvent />, label: 'Schedule', href: `/Calendar/Schedule` },
-                  {
-                    icon: <IconMail />,
-                    label: 'Messages',
-                    href: `/Communication?status=in-progress`,
-                    notificationCount: {
-                      resourceType: 'Communication',
-                      countCriteria:
-                        'status=in-progress&_has:Communication:part-of:_id:not=null&identifier:not=ai-message-topic&_summary=count',
-                      subscriptionCriteria: `Communication?status=in-progress&_has:Communication:part-of:_id:not=null&identifier:not=ai-message-topic`,
-                    },
-                  },
-                  {
-                    icon: <IconClipboardCheck />,
-                    label: 'Tasks',
-                    href: `/Task?owner=${getReferenceString(profile)}&_sort=-_lastUpdated&status=requested,ready,received,accepted,in-progress,draft`,
-                    notificationCount: {
-                      resourceType: 'Task',
-                      countCriteria: `owner=${getReferenceString(profile)}&status=requested,ready,received,accepted,in-progress,draft&_summary=count`,
-                      subscriptionCriteria: `Task?owner=${getReferenceString(profile)}&status=requested,ready,received,accepted,in-progress,draft`,
-                    },
-                  },
-                  { icon: <IconPrinter />, label: 'Faxes', href: '/Fax/Communication' },
-                ],
-              },
-              {
-                title: 'Quick Links',
-                links: [
-                  ...(!setupDismissed
-                    ? [
-                        {
-                          icon: <IconSettingsAutomation />,
-                          label: 'Get Started',
-                          href: '/getstarted',
-                          onDismiss: handleDismissSetup,
-                        },
-                      ]
-                    : []),
-                  { icon: <IconUserPlus />, label: 'New Patient', href: '/onboarding' },
-                  { icon: <IconApps />, label: 'Integrations', href: '/integrations' },
-                  ...(hasBilling
-                    ? [{ icon: <IconReceipt2 />, label: 'Billing Settings', href: '/Settings/Billing' }]
-                    : []),
-                  ...(hasDoseSpot
-                    ? [
-                        {
-                          icon: <IconPill />,
-                          label: 'DoseSpot',
-                          href: '/dosespot',
-                          alert: true,
-                          count: doseSpotCount ?? 0,
-                        },
-                      ]
-                    : []),
-                  ...(hasScriptSure
-                    ? [
-                        {
-                          icon: <IconPill />,
-                          label: 'ScriptSure',
-                          href: '/scriptsure',
-                        },
-                      ]
-                    : []),
-                ],
-              },
-            ]
-          : undefined
-      }
+      navbarSearchHidden={inSettings}
+      menus={inSettings ? settingsMenus : appMenus}
+      menuItems={userMenuItems}
       resourceTypeSearchDisabled={true}
       spotlightPatientsOnly={true}
       spotlightActions={spotlightActions}
@@ -311,7 +326,16 @@ export function App(): JSX.Element | null {
               {hasScriptSure && <Route path="/scriptsure" element={<ScriptSurePage />} />}
               <Route path="/integrations" element={<IntegrationsPage />} />
               {/* Must precede the /:resourceType catch-alls below */}
-              {hasBilling && <Route path="/Settings/Billing/*" element={<BillingSetupPage />} />}
+              {hasBilling && <Route path={`${BILLING_SETTINGS_BASE_URL}/*`} element={<BillingSetupPage />} />}
+              <Route path={ELIGIBILITY_SETTINGS_URL} element={<EligibilitySettingsPage />} />
+              <Route
+                path={`${SETTINGS_BASE_URL}/:resourceType/:id`}
+                element={<ResourcePage urlPrefix={SETTINGS_BASE_URL} />}
+              >
+                <Route path="" element={<ResourceDetailPage />} />
+                <Route path="edit" element={<ResourceEditPage />} />
+                <Route path="history" element={<ResourceHistoryPage />} />
+              </Route>
               <Route path="/smart-health-link" element={<SmartHealthLinkImportPage />} />
               <Route path="/:resourceType" element={<SearchPage />} />
               <Route path="/:resourceType/new" element={<ResourceCreatePage />} />
