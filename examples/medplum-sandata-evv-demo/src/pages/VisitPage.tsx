@@ -79,9 +79,8 @@ export function VisitPage(): JSX.Element {
   }
 
   const status = task?.status;
-  // Only finished (or voided) visits are sent to Sandata
+  // Only finished visits are sent to Sandata (a voided one only if Sandata already has it)
   const ended = ['finished', 'cancelled', 'entered-in-error'].includes(encounter.status);
-  // Sandata hasn't processed it in 24 hours: Check asks again about the pending transactions
   const canCheck = status === 'in-progress';
   const clockEvents = (encounter.location ?? []).map((entry, i) => ({
     event: locations[i]?.type?.[0]?.coding?.find((c) => c.system === SYSTEMS.visitEvents)?.code,
@@ -152,7 +151,7 @@ export function VisitPage(): JSX.Element {
           <Group justify="space-between" mb="sm">
             <Title order={4}>Sandata</Title>
             <Group>
-              {!task && ended && (
+              {!task && encounter.status === 'finished' && (
                 <Button loading={busy} onClick={() => run(() => runBot(medplum, 'send', encounter))}>
                   Submit
                 </Button>
@@ -207,7 +206,6 @@ function SubmissionDetails({ task }: { task: Task | undefined }): JSX.Element {
   if (!task) {
     return <Text c="dimmed">Not sent yet.</Text>;
   }
-  const nextCheck = getOutput(task, 'next-check-at');
   return (
     <Stack gap="sm">
       {task.statusReason?.text && (
@@ -239,10 +237,9 @@ function SubmissionDetails({ task }: { task: Task | undefined }): JSX.Element {
           ))}
         </Table.Tbody>
       </Table>
-      {(task.status === 'in-progress' || task.status === 'on-hold') && nextCheck && (
+      {task.status === 'in-progress' && (
         <Text size="sm" c="dimmed">
-          In production, the scheduled Check Bot would check again after {formatDateTime(nextCheck)}. Click Check to do
-          it now.
+          Sandata never calls back. In production, the Check Bot runs on a schedule; here, click Check.
         </Text>
       )}
     </Stack>

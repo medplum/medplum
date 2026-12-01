@@ -7,6 +7,7 @@ export const STATUS_LABELS: Record<string, { label: string; color: string }> = {
   accepted: { label: 'Accepted', color: 'green' },
   'awaiting-sandata': { label: 'Waiting for Sandata', color: 'blue' },
   invalid: { label: 'Missing data', color: 'orange' },
+  'not-sent': { label: 'Cancelled before sending', color: 'gray' },
 };
 
 /**
