@@ -454,20 +454,20 @@ groups:
           healthlake: '**Managed only.** AWS hosts and operates the backend.'
           google: '**Managed only.** Google hosts and operates the backend.'
       - id: certification
-        label: ONC certification scope
+        label: ONC-certified EHR and API
         availability:
           medplum: true
-          oystehr: true
-          aidbox: true
+          oystehr: qualified
+          aidbox: qualified
           hapi: false
-          firely: true
+          firely: qualified
           healthlake: false
           google: false
         cells:
-          medplum: '**Yes.** Certified EHR and API.'
-          oystehr: '**Yes.** Certified API module.'
-          aidbox: '**Yes.** Certified API module.'
-          hapi: '**No.** Not ONC-certified.'
-          firely: '**Yes.** Certified API module.'
-          healthlake: '**No.** Not ONC-certified.'
-          google: '**No.** Not ONC-certified.'
+          medplum: '**Yes.**'
+          oystehr: '**API module.**'
+          aidbox: '**API module.**'
+          hapi: '**No.**'
+          firely: '**API module.**'
+          healthlake: '**No.**'
+          google: '**No.**'
