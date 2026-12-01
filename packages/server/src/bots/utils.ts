@@ -218,10 +218,7 @@ export function normalizeBotExecutionResult(result: BotExecutionResult): BotExec
  * @param candidate - Optional already-loaded project to reuse if its ID matches `runAs.project`.
  * @returns The resolved Project resource.
  */
-export async function getRunAsProject(
-  runAs: ProjectMembership,
-  candidate?: WithId<Project>
-): Promise<WithId<Project>> {
+export async function getRunAsProject(runAs: ProjectMembership, candidate?: WithId<Project>): Promise<WithId<Project>> {
   if (candidate && candidate.id === resolveId(runAs.project)) {
     return candidate;
   }
