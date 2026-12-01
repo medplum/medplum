@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { createReference } from '@medplum/core';
+import { createReference, toAppointmentSiteReference } from '@medplum/core';
 import type { Appointment, Slot } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { formatZonedDateTimeInput } from '../AppointmentFinder/AppointmentFinder.times';
-import { DrRiveraPractitioner, DrRiveraSchedule, SchedulingFixtures } from '../stories/scheduling';
-import { pillRemoveButton } from '../test-utils/asyncAutocomplete';
+import { addDays, formatZonedDateTimeInput } from '../AppointmentFinder/AppointmentFinder.times';
+import { DrRiveraPractitioner, DrRiveraSchedule, MainClinic, SchedulingFixtures } from '../stories/scheduling';
 import { renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
+import { changeFilterSite } from '../test-utils/workspaceFilters';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
 import { formatWhen } from './SchedulingWorkspace.utils';
 
@@ -36,6 +36,7 @@ const APPOINTMENT: WithId<Appointment> = {
     { status: 'accepted', actor: { reference: 'Patient/pt-cooper', display: 'Miles Cooper' } },
     { status: 'accepted', actor: createReference(DrRiveraPractitioner) },
   ],
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
 };
 
 let medplum: MockClient;
@@ -73,11 +74,11 @@ function appointmentDetails(): HTMLElement | null {
 
 describe('SchedulingWorkspace blocked time details', () => {
   test('clicking blocked time opens its details, in the pane appointments use', async () => {
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
-    expect(pane.getByText('busy-unavailable')).toBeInTheDocument();
+    expect(pane.getByText('Status').nextElementSibling).toHaveTextContent('busy-unavailable');
     expect(await pane.findByText('Dr. Maya Rivera')).toBeInTheDocument();
     expect(pane.getByText(formatWhen(BLOCKED_SLOT) as string)).toBeInTheDocument();
     expect(pane.getByText('Lunch')).toBeInTheDocument();
@@ -87,7 +88,9 @@ describe('SchedulingWorkspace blocked time details', () => {
     await userEvent.click(screen.getByText('Miles Cooper'));
     expect(appointmentDetails()).toBeInTheDocument();
     expect(slotDetails()).not.toBeInTheDocument();
-    expect(screen.getByText('Miles Cooper').closest('.appointment')).toHaveClass('selected');
+    expect(screen.getByText('Miles Cooper', { selector: '.appointment *' }).closest('.appointment')).toHaveClass(
+      'selected'
+    );
     expect(screen.getByText('Blocked').closest('.slot')).not.toHaveClass('selected');
     await userEvent.click(screen.getByText('Blocked'));
     expect(slotDetails()).toBeInTheDocument();
@@ -111,19 +114,33 @@ describe('SchedulingWorkspace blocked time details', () => {
     expect(within(slotDetails() as HTMLElement).queryByRole('alert')).not.toBeInTheDocument();
 
     // A filter leaves blocked time on a calendar it keeps listed: no appointment holds it. The
-    // visit records no site, so it is what the filter takes off.
-    await userEvent.click(screen.getByPlaceholderText('All service facilities'));
-    await userEvent.click(await within(await screen.findByRole('listbox')).findByText('Uro Associates - Main Clinic'));
+    // visit records the main clinic, so it is what the satellite takes off.
+    await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
     await waitFor(() => expect(screen.queryByText('Miles Cooper')).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: /Dr. Maya Rivera/, pressed: true })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Dr. Maya Rivera/, pressed: true })).toBeInTheDocument();
     expect(await screen.findByText('Blocked')).toBeInTheDocument();
     expect(within(slotDetails() as HTMLElement).queryByRole('alert')).not.toBeInTheDocument();
-    await userEvent.click(pillRemoveButton('Uro Associates - Main Clinic'));
+    await changeFilterSite('Uro Associates - Satellite', 'Uro Associates - Main Clinic');
     await screen.findByText('Miles Cooper');
 
     await userEvent.click(screen.getByRole('button', { name: 'Close blocked time details' }));
     await waitFor(() => expect(slotDetails()).not.toBeInTheDocument());
     expect(screen.getByText('Blocked').closest('.slot')).not.toHaveClass('selected');
+  });
+
+  test('blocked time that began before the week shows on it', async () => {
+    await medplum.deleteResource('Slot', BLOCKED_SLOT.id);
+    await medplum.createResource<Slot>({
+      ...BLOCKED_SLOT,
+      id: 'slot-rivera-vacation',
+      start: addDays(new Date(), -14).toISOString(),
+      end: addDays(new Date(), 14).toISOString(),
+      comment: 'Vacation',
+    });
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+
+    await userEvent.click((await screen.findAllByText('Blocked'))[0]);
+    expect(within(slotDetails() as HTMLElement).getByText('Vacation')).toBeInTheDocument();
   });
 
   test('a filter hiding a visit hides the Slots it holds, saying so on one left open', async () => {
@@ -137,20 +154,19 @@ describe('SchedulingWorkspace blocked time details', () => {
       comment: 'buffer after appointment',
     });
     await medplum.updateResource({ ...APPOINTMENT, slot: [createReference(buffer)] });
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await userEvent.click(await screen.findByText('Blocked'));
 
-    // The visit records no site, so a site filter hides it, and its buffer with it.
-    await userEvent.click(screen.getByPlaceholderText('All service facilities'));
-    await userEvent.click(await within(await screen.findByRole('listbox')).findByText('Uro Associates - Main Clinic'));
+    // The visit records the main clinic, so the satellite hides it, and its buffer with it.
+    await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
     await waitFor(() => expect(screen.queryByText('Blocked')).not.toBeInTheDocument());
     expect(within(slotDetails() as HTMLElement).getByText(FILTERED_NOTICE)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Dr. Maya Rivera/, pressed: true })).toBeInTheDocument();
   });
 
   test('editing moves blocked time and changes its notes', async () => {
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
@@ -161,7 +177,8 @@ describe('SchedulingWorkspace blocked time details', () => {
     // Cancelling leaves the slot as it was.
     await userEvent.click(pane.getByRole('button', { name: 'Edit' }));
     expect(save()).toBeDisabled();
-    await userEvent.click(pane.getByRole('button', { name: 'Cancel' }));
+    expect(pane.getByRole('heading', { name: 'Edit blocked time' })).toBeInTheDocument();
+    await userEvent.click(pane.getByRole('button', { name: 'Back to Blocked Time' }));
     expect(pane.queryByLabelText('Starts')).not.toBeInTheDocument();
     expect(pane.getByText(formatWhen(BLOCKED_SLOT) as string)).toBeInTheDocument();
 
@@ -222,7 +239,7 @@ describe('SchedulingWorkspace blocked time details', () => {
   });
 
   test('deleting blocked time takes it off the calendar, once confirmed', async () => {
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
@@ -230,7 +247,8 @@ describe('SchedulingWorkspace blocked time details', () => {
 
     // Backing out deletes nothing.
     await userEvent.click(pane.getByRole('button', { name: 'Delete' }));
-    await userEvent.click(pane.getByRole('button', { name: 'Back' }));
+    expect(pane.getByRole('heading', { name: 'Delete blocked time' })).toBeInTheDocument();
+    await userEvent.click(pane.getByRole('button', { name: 'Back to Blocked Time' }));
     expect(pane.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
     expect(await medplum.readResource('Slot', BLOCKED_SLOT.id)).toBeDefined();
 
@@ -239,7 +257,7 @@ describe('SchedulingWorkspace blocked time details', () => {
     await userEvent.click(pane.getByRole('button', { name: 'Delete' }));
     await userEvent.click(pane.getByRole('button', { name: 'Confirm Delete' }));
     expect(await pane.findByText('Forbidden')).toBeInTheDocument();
-    await userEvent.click(pane.getByRole('button', { name: 'Back' }));
+    await userEvent.click(pane.getByRole('button', { name: 'Back to Blocked Time' }));
     expect(pane.queryByText('Forbidden')).not.toBeInTheDocument();
 
     await userEvent.click(pane.getByRole('button', { name: 'Delete' }));
@@ -252,7 +270,7 @@ describe('SchedulingWorkspace blocked time details', () => {
   test('blocked time an appointment holds is left to the appointment', async () => {
     // As `$book` holds a buffer: a Slot of its own, apart from the visit's time.
     await medplum.updateResource<Appointment>({ ...APPOINTMENT, slot: [createReference(BLOCKED_SLOT)] });
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
@@ -272,7 +290,7 @@ describe('SchedulingWorkspace blocked time details', () => {
       end: twoDaysAgo(11),
       slot: [createReference(BLOCKED_SLOT)],
     });
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
@@ -285,7 +303,7 @@ describe('SchedulingWorkspace blocked time details', () => {
       status: 'fulfilled',
       slot: [createReference(BLOCKED_SLOT)],
     });
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
@@ -296,7 +314,7 @@ describe('SchedulingWorkspace blocked time details', () => {
 
   test('blocked time stays locked when the check for an appointment fails', async () => {
     vi.spyOn(medplum, 'searchOne').mockRejectedValue(new Error('Forbidden'));
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);

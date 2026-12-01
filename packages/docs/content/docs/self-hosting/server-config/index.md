@@ -347,6 +347,28 @@ See [BullMQ Worker Concurrency](https://docs.bullmq.io/guide/workers/concurrency
 
 **Default:** `1`
 
+#### bullmq.limiter
+
+Rate limit for each queue: at most `max` jobs are started every `duration` milliseconds. Unlike `concurrency`, which applies to each worker separately, the limit is shared by all workers for a queue across the cluster.
+Use the same value on every server that runs a queue's worker. To limit a single queue, set it in `workers.bullmq.<workerName>.limiter` instead.
+See [BullMQ Rate Limiting](https://docs.bullmq.io/guide/rate-limiting).
+
+```json
+{
+  "workers": {
+    "bullmq": {
+      "batch": {
+        "limiter": { "max": 2, "duration": 1000 }
+      }
+    }
+  }
+}
+```
+
+When using environment variable config, set the value as JSON: `MEDPLUM_BULLMQ_LIMITER='{"max":2,"duration":1000}'`.
+
+**Default:** None (no rate limit)
+
 #### bullmq.removeOnComplete
 
 Configuration for removing jobs from the queue when they are completed.
@@ -720,9 +742,9 @@ Number of milliseconds to use as a base for exponential backoff in transaction r
 
 **Default:** None
 
-### preCommitSubscriptionsEnabled
+### preCommitSubscriptionsEnabled (deprecated)
 
-Flag to enable pre-commit subscriptions for the interceptor pattern.
+Flag to enable pre-commit subscriptions for the interceptor pattern. This setting is deprecated, and pre-commit subscriptions will be removed in the next major version.
 
 **Default:** `false`
 

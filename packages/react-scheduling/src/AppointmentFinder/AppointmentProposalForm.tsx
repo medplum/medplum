@@ -1,10 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { TextInputProps } from '@mantine/core';
 import {
+  ActionIcon,
   Alert,
+  Anchor,
   Button,
   Divider,
   Group,
+  Input,
   Loader,
   NumberInput,
   Select,
@@ -12,6 +16,7 @@ import {
   Text,
   TextInput,
   Title,
+  Tooltip,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import type { SchedulingRequirement, WithId } from '@medplum/core';
@@ -35,9 +40,9 @@ import {
 import type { Appointment, Extension, HealthcareService, Location, Patient, Reference } from '@medplum/fhirtypes';
 import { CalendarDateInput, ResourceName } from '@medplum/react';
 import { useMedplum } from '@medplum/react-hooks';
-import { IconAlertCircle, IconCalendarSearch } from '@tabler/icons-react';
-import type { JSX, RefObject } from 'react';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { IconAlertCircle, IconArrowBackUp, IconCalendarSearch } from '@tabler/icons-react';
+import type { JSX, ReactNode, RefObject } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SchedulingActorValue } from '../actors';
 import { getActorType, getActorTypeLabel } from '../actors';
 import { resolveBookingGeometry } from '../bookingGeometry';
@@ -45,6 +50,7 @@ import { BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA } from '../constants';
 import { useChanged } from '../hooks/useChanged';
 import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import { ServiceFacilityInput } from '../ServiceFacilityInput';
+import { formatTimezoneLabel, isViewerTimezone } from '../timezones';
 import { AppointmentActorSelections } from './AppointmentActorSelections';
 import { AppointmentDayTimes } from './AppointmentDayTimes';
 import classes from './AppointmentFinder.module.css';
@@ -65,13 +71,11 @@ import {
   getUnsatisfiableRows,
 } from './AppointmentFinder.schedules';
 import {
-  formatTimezoneLabel,
   formatZonedDateTimeInput,
   getAppointmentActors,
   getDurationMinutes,
   getLaterOccurrenceStarts,
   getNativeInputType,
-  isViewerTimezone,
   parseZonedDateTimeInput,
   startOfDay,
 } from './AppointmentFinder.times';
@@ -86,8 +90,12 @@ import { describeConflict, findBookingConflicts } from './findConflicts';
 import { floorToNow, useDaySearch } from './useDaySearch';
 import { getRescheduleDurationMinutes } from './writeElevatedReschedule';
 
-// The visit type decides which actors can be asked for at all, so nothing below it
-// is answerable yet. Unanswered, not answered wrongly, so it reads as a prompt.
+// The site decides which visit types and actors can be asked for, and the visit type which
+// actors. Unanswered rather than answered wrongly, so each reads as a prompt.
+const NO_SERVICE_FACILITY_BLOCKER: SelectionBlocker = {
+  message: 'Choose a service facility first.',
+  severity: 'incomplete',
+};
 const NO_SERVICE_BLOCKER: SelectionBlocker = { message: 'Choose a visit type first.', severity: 'incomplete' };
 
 // No month-wide scan exists, so every day is offered and the search answers.
@@ -123,7 +131,10 @@ export type AppointmentProposalMode = 'book' | 'reschedule';
 export interface AppointmentProposalFormProps {
   /** What the proposal is for. Defaults to booking a new visit. */
   readonly mode?: AppointmentProposalMode;
-  /** Pre-fills where the visit is, for a host that already knows. */
+  /**
+   * Pre-fills where the visit is, for a host that already knows. Without one, the form
+   * asks for it before anything else: every visit is held at a service facility.
+   */
   readonly defaultServiceFacility?: Reference<Location> | WithId<Location>;
   /** Pre-fills the visit type, for a deep link or a reschedule. */
   readonly defaultService?: WithId<HealthcareService>;
@@ -221,6 +232,11 @@ export interface AppointmentProposalFormProps {
    * to six. Only offered when booking: `$reschedule` moves a single visit.
    */
   readonly allowRecurring?: boolean;
+  /**
+   * Controls of the host's own, such as the way back to where the form was opened from.
+   * Listed under the submit button.
+   */
+  readonly children?: ReactNode;
 }
 
 /** What `onBook` is told about the proposal it was handed. */
@@ -266,6 +282,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     canBypassSchedulingRules,
     appointmentExtensions,
     allowRecurring,
+    children,
   } = props;
 
   const [serviceFacility, setServiceFacility] = useState<Reference<Location> | WithId<Location> | undefined>(
@@ -287,14 +304,21 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   const [written, setWritten] = useState(false);
   const [writeError, setWriteError] = useState<unknown>(undefined);
   const [manualChoice, setManualChoice] = useState<Appointment | undefined>(undefined);
-  const [manualDateTime, setManualDateTime] = useState<string | undefined>(undefined);
-  const [manualDurationMinutes, setManualDurationMinutes] = useState<number | undefined>(undefined);
+  // The time and length as typed, held together, so a length emptied out stays empty rather
+  // than bringing a default back.
+  const [typed, setTyped] = useState<TypedTime | undefined>(undefined);
+  // Set while the length is being changed, holding the length to reset to: the one on screen
+  // when the change began, which the first keystroke would otherwise move off a picked time's.
+  // Goes with the typed time, as a length changed from the default is part of it.
+  const [durationResetTo, setDurationResetTo] = useState<number>();
   const [conflicts, setConflicts] = useState<readonly BookingConflict[]>([]);
   const [occurrenceCount, setOccurrenceCount] = useState(1);
   const [pickCount, setPickCount] = useState(0);
   const [initial] = useState({ serviceFacility, service, selections, patient });
 
   const manual = chosen !== undefined && chosen === manualChoice;
+  // A time picked from the search fills the fields, so adjusting it starts from there.
+  const picked = manual ? undefined : chosen;
 
   // Settles once the time and length fields stop moving; only the conflict lookup waits.
   const [debouncedChoice] = useDebouncedValue(manualChoice, CONFLICT_DEBOUNCE_MS);
@@ -362,18 +386,10 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
 
   const clearManualTime = useCallback((): void => {
     setManualChoice(undefined);
-    setManualDateTime(undefined);
-    setManualDurationMinutes(undefined);
+    setTyped(undefined);
+    setDurationResetTo(undefined);
     setConflicts([]);
   }, []);
-
-  // A proposal carries the Slots it was found for, so it cannot outlive the days it was
-  // offered from. A typed time carries none: dropping it here would take the proposal
-  // away while its fields, and their warnings, stayed on screen saying otherwise.
-  const clearChosen = useCallback(
-    (): void => setChosen((current) => (current === manualChoice ? current : undefined)),
-    [manualChoice]
-  );
 
   // All actor resources, keyed by their reference.
   const actorResources = useMemo(() => getSelectedActorResources(selections), [selections]);
@@ -386,7 +402,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     actorResources,
     ignoreAppointment,
     occurrenceCount: effectiveOccurrenceCount,
-    onResultsReplaced: clearChosen,
   });
   const { reset: resetDaySearch } = daySearch;
 
@@ -424,6 +439,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   }, [daySearch.selectedDayRange.start]);
 
   const chosenActors = getAppointmentActors(chosen, actorResources);
+  const chosenActorsId = useId();
 
   // The ref holds what the host was last told, so mounting reports nothing and a
   // search that closed on its own is reported like one closed by hand.
@@ -455,9 +471,8 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     requirementValues !== EMPTY_REQUIREMENT_VALUES ||
     comment !== '' ||
     occurrenceCount !== 1 ||
-    manualDateTime !== undefined ||
-    manualDurationMinutes !== undefined ||
-    (chosen !== undefined && chosen !== manualChoice);
+    typed !== undefined ||
+    picked !== undefined;
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   function toggleFinder(): void {
@@ -499,7 +514,8 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     clearResources();
     // A fixed visit type is not the site's to drop: the appointment is on file for it
     // whatever site is being searched, and a site that cannot hold it simply offers no
-    // actors. Dropping it would put the field back, editable.
+    // actors. Dropping it would put the field back, editable. With no site at all, any visit
+    // type is kept, unoffered, for the next site to be checked against.
     if (!fixedService && service && !isServiceKeptAtLocation(service, next)) {
       setService(undefined);
       onChangeService?.(undefined);
@@ -523,7 +539,8 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
 
   function chooseTime(next: Appointment): void {
     setChosen(next);
-    setConflicts([]);
+    // The fields show the picked time, so a typed one goes.
+    clearManualTime();
     setWritten(false);
     setFinding(false);
     setPickCount((count) => count + 1);
@@ -536,21 +553,27 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     [service, manualCandidates]
   );
 
+  // A series is only ever found by the search: a typed time books a single visit.
+  const offersManualTime = !!canBypassSchedulingRules && effectiveOccurrenceCount === 1;
+
   const storedDurationMinutes = ignoreAppointment ? getRescheduleDurationMinutes(ignoreAppointment) : undefined;
+  const openingDurationMinutes = mode === 'reschedule' ? storedDurationMinutes : configuredDurationMinutes;
+  const shownDurationMinutes = picked ? getDurationMinutes(picked) : openingDurationMinutes;
   // State holds the edit rather than the value, so a different visit type falls back to
   // its own default instead of keeping the last length typed.
-  const effectiveDurationMinutes =
-    manualDurationMinutes ?? (mode === 'reschedule' ? storedDurationMinutes : configuredDurationMinutes);
+  const effectiveDurationMinutes = typed ? typed.durationMinutes : shownDurationMinutes;
   // A move starts from where the visit is now, so only what changes needs typing.
   const storedStart = mode === 'reschedule' && ignoreAppointment?.start ? new Date(ignoreAppointment.start) : undefined;
   const [bookingStart] = useState(() => upcoming(defaultDateTime));
   const openingTime = mode === 'reschedule' ? storedStart : bookingStart;
-  const effectiveDateTime = manualDateTime ?? (openingTime ? formatZonedDateTimeInput(openingTime, timezone) : '');
+  const shownStart = picked?.start ? new Date(picked.start) : openingTime;
+  const effectiveDateTime = typed?.dateTime ?? (shownStart ? formatZonedDateTimeInput(shownStart, timezone) : '');
 
   // Proposes the time and length on screen, typed or prefilled, against whichever schedules
-  // are chosen, so a reassignment needs nothing retyped. A searched time is never replaced.
-  const reproposeKey =
-    searching && canBypassSchedulingRules && (mode === 'book' || storedStart) ? scheduleKey : undefined;
+  // are chosen, so a reassignment needs nothing retyped. A searched time is never replaced,
+  // and nothing is proposed while the form is blocked and the field with it.
+  const blockedBy = getBlocker(serviceFacility, service, selectionError);
+  const reproposeKey = offersManualTime && !blockedBy && (mode === 'book' || storedStart) ? scheduleKey : undefined;
   const [reproposedKey, setReproposedKey] = useState<string>();
   if (reproposeKey !== reproposedKey) {
     setReproposedKey(reproposeKey);
@@ -572,9 +595,21 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
    * @param durationMinutes - How long the visit runs.
    */
   function enterManualTime(dateTime: string, durationMinutes: number | undefined): void {
-    setManualDateTime(dateTime);
-    setManualDurationMinutes(durationMinutes);
+    setTyped({ dateTime, durationMinutes });
     proposeManualTime(dateTime, durationMinutes);
+  }
+
+  /**
+   * Puts back the length the visit had before it was changed, and hides the field it was changed in.
+   */
+  function resetDuration(): void {
+    setDurationResetTo(undefined);
+    // Re-entered at the time on screen rather than cleared: editing the length already turned a
+    // picked time into a typed one, and with nothing typed the field would fall back to the time
+    // the form opened on.
+    if (durationResetTo !== undefined && effectiveDurationMinutes !== durationResetTo) {
+      enterManualTime(effectiveDateTime, durationResetTo);
+    }
   }
 
   /**
@@ -596,8 +631,8 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       durationMinutes === storedDurationMinutes;
     if (!start || !durationMinutes || durationMinutes <= 0 || !service || manualCandidates.length === 0 || unchanged) {
       setManualChoice(undefined);
-      // Only ever clears a manual time: a time from the search is not this field's to drop.
-      setChosen((current) => (current === manualChoice ? undefined : current));
+      // The fields show a searched time too, so emptying them drops it.
+      setChosen(undefined);
       return;
     }
 
@@ -673,14 +708,18 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
    * already at.
    *
    * @param proposal - An unsaved Appointment proposal.
+   * @param chosenSite - The service facility chosen in the form.
    * @returns The proposal, with the new site among its `supportingInformation`.
    */
-  async function withChangedSite(proposal: Appointment): Promise<Appointment> {
+  async function withChangedSite(
+    proposal: Appointment,
+    chosenSite: Reference<Location> | WithId<Location>
+  ): Promise<Appointment> {
     const onFile = ignoreAppointment && getAppointmentSite(ignoreAppointment);
-    if (!serviceFacility || getReferenceString(serviceFacility) === onFile?.reference) {
+    if (getReferenceString(chosenSite) === onFile?.reference) {
       return proposal;
     }
-    const site = isResource(serviceFacility) ? serviceFacility : await medplum.readReference(serviceFacility);
+    const site = isResource(chosenSite) ? chosenSite : await medplum.readReference(chosenSite);
     return {
       ...proposal,
       supportingInformation: [...(proposal.supportingInformation ?? []), toAppointmentSiteReference(site)],
@@ -688,7 +727,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   }
 
   async function handleSubmit(): Promise<void> {
-    if (!chosen || detailsOutstanding) {
+    if (!chosen || !serviceFacility || detailsOutstanding) {
       return;
     }
 
@@ -701,9 +740,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         }
         // The site stamped on the booking carries its name, so a pre-filled reference is
         // read here rather than holding up the form while it loads.
-        const site =
-          serviceFacility &&
-          (isResource(serviceFacility) ? serviceFacility : await medplum.readReference(serviceFacility));
+        const site = isResource(serviceFacility) ? serviceFacility : await medplum.readReference(serviceFacility);
         const booking = buildBooking({
           proposal: chosen,
           patient,
@@ -717,7 +754,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       } else {
         // A reschedule updates a subset of fields, and does not collect all
         // the other fields that an original booking requires.
-        await onSubmit(await withChangedSite(chosen), { manual });
+        await onSubmit(await withChangedSite(chosen, serviceFacility), { manual });
       }
       setWritten(true);
     } catch (error) {
@@ -734,10 +771,11 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       <Stack className={classes.form} gap="sm">
         <ServiceFacilityInput
           label="Service facility"
-          placeholder="Any service facility"
+          placeholder="Choose a service facility"
           searchCriteria={BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA}
           defaultValue={defaultServiceFacility}
           onChange={chooseServiceFacility}
+          required
         />
 
         {fixedService && service ? (
@@ -759,6 +797,16 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
             defaultValue={service}
             onChange={chooseService}
             required
+            disabled={!serviceFacility}
+          />
+        )}
+
+        {takesDetails && (
+          <AppointmentPatientInput
+            defaultValue={defaultPatient}
+            mrnSystem={mrnSystem}
+            required
+            onChange={choosePatient}
           />
         )}
 
@@ -767,7 +815,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
           value={selections}
           service={service}
           serviceFacility={serviceFacility}
-          disabled={!service}
+          disabled={!service || !serviceFacility}
           errors={actorErrors}
           onChange={chooseResources}
         />
@@ -785,24 +833,27 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         <ChosenTime
           appointment={chosen}
           timezone={timezone}
-          actors={chosenActors}
           searching={searching}
-          blockedBy={service ? selectionError : NO_SERVICE_BLOCKER}
+          blockedBy={blockedBy}
           onToggleFinder={toggleFinder}
           finderButtonRef={finderButtonRef}
-          // Only a picked time flashes, as the search closes on it. A typed time changes with
-          // every keystroke, with the search still open.
-          flashKey={manual ? 0 : pickCount}
+          // Only a pick flashes, as the search closes on it. Typing keeps the key, so the field
+          // isn't remounted out from under the cursor.
+          flashKey={pickCount}
+          manualTime={
+            offersManualTime
+              ? {
+                  dateTime: effectiveDateTime,
+                  durationMinutes: effectiveDurationMinutes,
+                  durationResetTo,
+                  onCustomizeDuration: () => setDurationResetTo(effectiveDurationMinutes),
+                  onResetDuration: resetDuration,
+                  conflicts,
+                  onChange: enterManualTime,
+                }
+              : undefined
+          }
         />
-
-        {takesDetails && (
-          <AppointmentPatientInput
-            defaultValue={defaultPatient}
-            mrnSystem={mrnSystem}
-            required
-            onChange={choosePatient}
-          />
-        )}
 
         {takesDetails && (
           <AppointmentNotesInput
@@ -827,10 +878,24 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
           />
         )}
 
-        {writeError !== undefined && <Alert color="red">{normalizeErrorString(writeError)}</Alert>}
-        <Button fullWidth disabled={!chosen || written || detailsOutstanding} loading={writing} onClick={handleSubmit}>
-          {getSubmitLabel(mode, effectiveOccurrenceCount)}
-        </Button>
+        <Stack gap="sm" className={classes.controls}>
+          <Divider />
+          {writeError !== undefined && <Alert color="red">{normalizeErrorString(writeError)}</Alert>}
+          <Stack gap={4}>
+            <Button
+              fullWidth
+              disabled={!chosen || written || detailsOutstanding}
+              loading={writing}
+              onClick={handleSubmit}
+              aria-describedby={chosenActors.length > 0 ? chosenActorsId : undefined}
+            >
+              {getSubmitLabel(mode, effectiveOccurrenceCount)}
+            </Button>
+            {/* Read off the proposal, as the search may be what settled who holds it. */}
+            {chosenActors.length > 0 && <ChosenActors id={chosenActorsId} actors={chosenActors} />}
+          </Stack>
+          {children}
+        </Stack>
       </Stack>
 
       {searching && (
@@ -870,15 +935,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
               )}
               <Divider mt="sm" />
             </div>
-            {canBypassSchedulingRules && effectiveOccurrenceCount === 1 && (
-              <ManualTime
-                dateTime={effectiveDateTime}
-                durationMinutes={effectiveDurationMinutes}
-                timezone={timezone}
-                conflicts={conflicts}
-                onChange={enterManualTime}
-              />
-            )}
             {daySearch.loadingFirstDays && <Loader size="sm" />}
             {daySearch.findRequestError && (
               <Alert color="red">{normalizeErrorString(daySearch.findRequestError)}</Alert>
@@ -892,7 +948,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
                   groups={day.groups}
                   timezone={timezone}
                   // A typed time is written as typed, even when the search offers the same one.
-                  selected={manual ? undefined : chosen}
+                  selected={picked}
                   onSelectAppointment={chooseTime}
                 />
               ))}
@@ -932,8 +988,6 @@ interface ChosenTimeProps {
   readonly appointment: Appointment | undefined;
   /** IANA timezone the visit is held in. */
   readonly timezone: string | undefined;
-  /** Who the chosen time is held on. */
-  readonly actors: readonly SchedulingActorValue[];
   readonly searching: boolean;
   /** What is still owed before a time can be searched for, if anything. */
   readonly blockedBy: SelectionBlocker | undefined;
@@ -941,43 +995,62 @@ interface ChosenTimeProps {
   readonly finderButtonRef: RefObject<HTMLButtonElement | null>;
   /** Changing this flashes the chosen time; at 0, the time is shown without a flash. */
   readonly flashKey: number;
+  /** The time and length as typed, when the user may type them; the time is read-only otherwise. */
+  readonly manualTime?: ManualTimeValue;
 }
 
 /**
  * The chosen time, and under it the action that found it.
  *
- * Read-only whichever way the time was arrived at: a time offered by the search and a
- * time typed into {@link ManualTime} both land here.
+ * Editable when the user may type a time of their own, and then always on show: a time
+ * picked from the search fills it, and changing it makes a typed time.
  *
  * @param props - The React props.
- * @returns The chosen time, once there is one, and the action.
+ * @returns The chosen time, once there is one or it can be typed, and the action.
  */
 function ChosenTime(props: ChosenTimeProps): JSX.Element {
-  const { appointment, timezone, actors, searching, blockedBy, onToggleFinder, finderButtonRef, flashKey } = props;
+  const { appointment, timezone, searching, blockedBy, onToggleFinder, finderButtonRef, flashKey, manualTime } = props;
   // Taken off once played, as the browser replays an animation each time its element is shown
   // again, as switching back to the field's tab does.
   const [flashedKey, setFlashedKey] = useState(0);
+  const flash: FlashProps = {
+    classNames: flashKey > 0 && flashKey !== flashedKey ? { input: classes.justPicked } : undefined,
+    onAnimationEnd: (event) => {
+      if (event.animationName === classes.justPicked) {
+        setFlashedKey(flashKey);
+      }
+    },
+  };
+
+  const durationMinutes = appointment ? getDurationMinutes(appointment) : 0;
+  const noTimeField = !manualTime && !appointment?.start;
+  const finderLabelId = useId();
 
   return (
     <>
-      {appointment?.start && (
-        <TextInput
+      {manualTime && (
+        <ManualTime
           // Remounted on each change, so the flash replays even when the field was already showing.
           key={flashKey}
-          classNames={flashKey > 0 && flashKey !== flashedKey ? { input: classes.justPicked } : undefined}
-          onAnimationEnd={(event) => {
-            if (event.animationName === classes.justPicked) {
-              setFlashedKey(flashKey);
-            }
-          }}
-          label="Date & time"
+          {...manualTime}
+          flash={flash}
+          timezone={timezone}
+          disabled={!!blockedBy}
+        />
+      )}
+      {!manualTime && appointment?.start && (
+        <TextInput
+          key={flashKey}
+          {...flash}
+          label="Date & Time"
+          withAsterisk
           readOnly
           value={formatZonedDateTime(new Date(appointment.start), timezone)}
           // Mantine puts the description above the input by default.
           inputWrapperOrder={['label', 'input', 'description']}
           description={
             <>
-              <ChosenTimeCommitment appointment={appointment} actors={actors} />
+              {durationMinutes > 0 && `${durationMinutes} min visit`}
               <LaterOccurrences appointment={appointment} timezone={timezone} />
             </>
           }
@@ -985,6 +1058,12 @@ function ChosenTime(props: ChosenTimeProps): JSX.Element {
       )}
 
       <Stack gap={4}>
+        {/* With no time field to label, it describes the button instead. */}
+        {noTimeField && (
+          <Input.Label id={finderLabelId} labelElement="div" required>
+            Date & Time
+          </Input.Label>
+        )}
         <Button
           ref={finderButtonRef}
           variant="outline"
@@ -992,6 +1071,7 @@ function ChosenTime(props: ChosenTimeProps): JSX.Element {
           leftSection={<IconCalendarSearch size={16} stroke={1.8} />}
           disabled={!!blockedBy}
           onClick={onToggleFinder}
+          aria-describedby={noTimeField ? finderLabelId : undefined}
         >
           {getFinderLabel(searching, !!appointment)}
         </Button>
@@ -1035,54 +1115,134 @@ function BlockerMessage(props: BlockerMessageProps): JSX.Element {
   );
 }
 
-interface ManualTimeProps {
+/** Flashes the chosen time's field as a pick lands in it. */
+type FlashProps = Pick<TextInputProps, 'classNames' | 'onAnimationEnd'>;
+
+interface TypedTime {
   /** A `YYYY-MM-DDTHH:MM` wall-clock value, read in the visit's timezone. */
   readonly dateTime: string;
   readonly durationMinutes: number | undefined;
-  /** IANA timezone the visit is held in. */
-  readonly timezone: string | undefined;
+}
+
+interface ManualTimeValue extends TypedTime {
+  /** Set while the length is being changed, in a field of its own: the length to go back to. */
+  readonly durationResetTo: number | undefined;
+  readonly onCustomizeDuration: () => void;
+  readonly onResetDuration: () => void;
   readonly conflicts: readonly BookingConflict[];
   readonly onChange: (dateTime: string, durationMinutes: number | undefined) => void;
 }
 
+interface ManualTimeProps extends ManualTimeValue {
+  /** IANA timezone the visit is held in. */
+  readonly timezone: string | undefined;
+  readonly disabled: boolean;
+  readonly flash: FlashProps;
+}
+
 /**
- * Fields prompting the user for a datetime and a duration, used to manually choose
- * when an appointment should be scheduled and for how long.
+ * A field prompting the user for a datetime, used to manually choose when an appointment
+ * should be scheduled, with the visit's length beneath it. The length is rarely changed, so
+ * it opens a field of its own to change it, which stays on show as part of the visit until
+ * it is reset.
  * @param props - The React props.
  * @returns The fields, and what the time entered clashes with.
  */
 function ManualTime(props: ManualTimeProps): JSX.Element {
-  const { dateTime, durationMinutes, timezone, conflicts, onChange } = props;
+  const {
+    dateTime,
+    durationMinutes,
+    durationResetTo,
+    onCustomizeDuration,
+    onResetDuration,
+    conflicts,
+    onChange,
+    timezone,
+    disabled,
+    flash,
+  } = props;
+  const customizingDuration = durationResetTo !== undefined;
+  const resetLabel = customizingDuration ? `Reset to ${Math.round(durationResetTo)} min` : undefined;
+  // The visit is held where it is held, not where the person booking it is sitting, and a
+  // typed time is read there.
+  const timezoneNote =
+    !isViewerTimezone(timezone) && timezone ? `Times are ${formatTimezoneLabel(timezone)}.` : undefined;
+
+  // Until the visit type gives it a length, there is nothing to show or change yet.
+  const durationNote = !customizingDuration && durationMinutes !== undefined && (
+    <>
+      {Math.round(durationMinutes)} min visit
+      {/* An anchor looks clickable whether or not it is, so a blocked form shows plain text. */}
+      {!disabled && (
+        <>
+          {' · '}
+          <Anchor
+            component="button"
+            type="button"
+            fz="inherit"
+            aria-label="Change duration"
+            onClick={onCustomizeDuration}
+          >
+            Change
+          </Anchor>
+        </>
+      )}
+    </>
+  );
 
   return (
-    <Stack gap={4}>
-      <Text fw={500} size="sm">
-        Or enter a time
-      </Text>
-      <Group align="flex-start" gap="xs" wrap="nowrap">
-        <TextInput
-          label="Date & time"
-          type={getNativeInputType('datetime-local')}
-          flex={1}
-          value={dateTime}
-          onChange={(event) => onChange(event.currentTarget.value, durationMinutes)}
-        />
+    <>
+      <TextInput
+        {...flash}
+        label="Date & Time"
+        withAsterisk
+        type={getNativeInputType('datetime-local')}
+        value={dateTime}
+        disabled={disabled}
+        onChange={(event) => onChange(event.currentTarget.value, durationMinutes)}
+        // Mantine puts the description above the input by default.
+        inputWrapperOrder={['label', 'input', 'description']}
+        description={
+          (durationNote || timezoneNote) && (
+            <>
+              {durationNote}
+              {durationNote && timezoneNote && <br />}
+              {timezoneNote}
+            </>
+          )
+        }
+      />
+
+      {customizingDuration && (
         <NumberInput
-          label="Minutes"
+          label="Custom duration (minutes)"
           min={1}
+          step={5}
           allowDecimal={false}
-          w={110}
+          // Typed rather than stepped, as any length goes; the arrow keys still step it.
+          hideControls
+          disabled={disabled}
+          // Only ever opened from its Change link, which it takes the place of.
+          autoFocus
+          // Selected as it opens, so typing replaces the length rather than adding to it.
+          onFocus={(event) => event.currentTarget.select()}
           value={durationMinutes === undefined ? '' : Math.round(durationMinutes)}
           onChange={(value) => onChange(dateTime, typeof value === 'number' ? value : undefined)}
+          rightSectionPointerEvents="all"
+          rightSection={
+            <Tooltip label={resetLabel} withArrow>
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                aria-label={resetLabel}
+                disabled={disabled}
+                onClick={onResetDuration}
+              >
+                <IconArrowBackUp size={16} stroke={1.8} />
+              </ActionIcon>
+            </Tooltip>
+          }
         />
-      </Group>
-
-      {/* The visit is held where it is held, not where the person booking it is
-          sitting, and a typed time is read there. */}
-      {!isViewerTimezone(timezone) && timezone && (
-        <Text size="xs" c="dimmed">
-          Times are {formatTimezoneLabel(timezone)}.
-        </Text>
       )}
 
       {conflicts.map((conflict) => (
@@ -1090,43 +1250,32 @@ function ManualTime(props: ManualTimeProps): JSX.Element {
           {describeConflict(conflict)}
         </Text>
       ))}
-    </Stack>
+    </>
   );
 }
 
-interface ChosenTimeCommitmentProps {
-  readonly appointment: Appointment;
+interface ChosenActorsProps {
+  readonly id: string;
   /** Who the time is held on. */
   readonly actors: readonly SchedulingActorValue[];
 }
 
 /**
- * What the chosen time commits to: how long the visit runs, and what holds it.
- *
- * Read off the proposal rather than the answers above, since the proposal is what
- * gets booked. Inline elements only: it renders inside a `description`, which is a
- * paragraph.
- *
+ * Who the chosen time holds, under the action that books it.
  * @param props - The React props.
- * @returns The detail beneath the time.
+ * @returns A line naming each actor.
  */
-function ChosenTimeCommitment(props: ChosenTimeCommitmentProps): JSX.Element {
-  const { appointment, actors } = props;
-  const durationMinutes = getDurationMinutes(appointment);
+function ChosenActors(props: ChosenActorsProps): JSX.Element {
+  const { id, actors } = props;
 
   return (
-    <>
-      {durationMinutes > 0 && `${durationMinutes} min visit`}
-      {actors.map((actor, index) => {
-        const actorLabel = getActorTypeLabel(getActorType(actor));
-        return (
-          <Fragment key={getReferenceString(actor)}>
-            {(index > 0 || durationMinutes > 0) && ' · '}
-            {actorLabel}: <ResourceName value={actor} link={false} inherit />
-          </Fragment>
-        );
-      })}
-    </>
+    <div id={id}>
+      {actors.map((actor) => (
+        <Text key={getReferenceString(actor)} size="xs" c="dimmed">
+          {getActorTypeLabel(getActorType(actor))}: <ResourceName value={actor} link={false} inherit />
+        </Text>
+      ))}
+    </div>
   );
 }
 
@@ -1188,7 +1337,7 @@ interface BuildBookingOptions {
   readonly proposal: Appointment;
   readonly patient: WithId<Patient>;
   /** The site it is held at: the facility, not the room. */
-  readonly site: WithId<Location> | undefined;
+  readonly site: WithId<Location>;
   /** The codes and attestation given. */
   readonly values: BookingRequirementValues;
   /** The notes, as typed. */
@@ -1224,9 +1373,7 @@ function buildBooking(options: BuildBookingOptions): Appointment {
       : []),
     ...(extensions ?? []),
   ];
-  const supportingInformation = site
-    ? [...(proposal.supportingInformation ?? []), toAppointmentSiteReference(site)]
-    : undefined;
+  const supportingInformation = [...(proposal.supportingInformation ?? []), toAppointmentSiteReference(site)];
   // FHIR has no empty strings, so blank notes are left off.
   const trimmedComment = comment.trim();
 
@@ -1242,7 +1389,7 @@ function buildBooking(options: BuildBookingOptions): Appointment {
     ...(serviceType.length > 0 && { serviceType }),
     ...(reasonCode.length > 0 && { reasonCode }),
     ...(extension.length > 0 && { extension }),
-    ...(supportingInformation && { supportingInformation }),
+    supportingInformation,
     ...(trimmedComment && { comment: trimmedComment }),
   };
 }
@@ -1296,4 +1443,26 @@ function formatZonedDateTime(value: Date, timezone: string | undefined): string 
     minute: '2-digit',
     timeZoneName: isViewerTimezone(timezone) ? undefined : 'shortGeneric',
   }).format(value);
+}
+
+/**
+ * The first thing the form still needs before it can search, in the order it asks for them.
+ *
+ * @param serviceFacility - The chosen site, if any.
+ * @param service - The chosen visit type, if any.
+ * @param selectionError - Why the chosen actors cannot be searched, if they cannot.
+ * @returns What blocks the search, or undefined when nothing does.
+ */
+function getBlocker(
+  serviceFacility: Reference<Location> | Location | undefined,
+  service: HealthcareService | undefined,
+  selectionError: SelectionBlocker | undefined
+): SelectionBlocker | undefined {
+  if (!serviceFacility) {
+    return NO_SERVICE_FACILITY_BLOCKER;
+  }
+  if (!service) {
+    return NO_SERVICE_BLOCKER;
+  }
+  return selectionError;
 }

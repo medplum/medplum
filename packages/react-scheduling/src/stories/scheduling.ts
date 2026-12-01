@@ -46,13 +46,13 @@ import type {
   Schedule,
   Slot,
 } from '@medplum/fhirtypes';
-import { getBrowserTimezone } from '../AppointmentFinder/AppointmentFinder.times';
 import { setScheduleAvailability } from '../availability';
 import { LOCATION_PHYSICAL_TYPE_CODE_SYSTEM, NPI_SYSTEM, SERVICE_FACILITY_ROLE_SYSTEM } from '../constants';
 import {
   getHealthcareServiceSchedulingParameterValues,
   setHealthcareServiceSchedulingParameterValues,
 } from '../parameterValues';
+import { getBrowserTimezone } from '../timezones';
 
 /** Who an appointment can be held on, as FHIR allows. */
 export type ParticipantActor = NonNullable<AppointmentParticipant['actor']>;
@@ -1221,6 +1221,8 @@ export const RiveraImagingAppointment: WithId<Appointment> = {
   start: '2020-05-05T17:00:00Z',
   end: '2020-05-05T17:30:00Z',
   serviceType: toServiceTypeCodeableConcepts(UltrasoundImagingService),
+  // Held in Dr. Rivera's zone, so its card and details tell it on Eastern time.
+  extension: [{ url: TimezoneExtensionURI, valueCode: 'America/New_York' }],
   comment: 'Bring prior films',
   slot: RiveraImagingHeldSlots.map(createReference),
   supportingInformation: [toAppointmentSiteReference(MainClinic)],
@@ -1269,6 +1271,8 @@ export const OkaforImagingAppointment: WithId<Appointment> = {
       url: SchedulingExternalUrlURI,
       valueUrl: 'https://foomedical.com/appointments?date=05%2F06%2F2020&mrn=456',
     },
+    // Held in Dr. Okafor's zone, so its card and details tell it on Central time.
+    { url: TimezoneExtensionURI, valueCode: 'America/Chicago' },
   ],
   participant: setPrimaryProvider(
     [
@@ -1374,6 +1378,7 @@ export const DrBrownAppointments: WithId<Appointment>[] = DrBrownSlots.map((slot
     ],
     createReference(DrBrownPractitioner)
   ),
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
   ...(idx === 1 && garciaSeriesOccurrence(2)),
 }));
 
@@ -1450,6 +1455,7 @@ export const MondayTelehealthAppointment: WithId<Appointment> = {
     ],
     createReference(DrBrownPractitioner)
   ),
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
 };
 
 /**
@@ -1581,6 +1587,7 @@ export const LonelyAppointment: WithId<Appointment> = {
   status: 'booked',
   start: '2020-05-07T18:00:00Z',
   end: '2020-05-07T19:00:00Z',
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
   participant: [
     { status: 'accepted', actor: createReference(ElderJordanPatient) },
     { status: 'accepted', actor: createReference(DrChenPractitioner) },
