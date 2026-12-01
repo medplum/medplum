@@ -164,10 +164,11 @@ export async function awsTextractHandler(req: FhirRequest): Promise<FhirResponse
     );
   }
 
-  // Opt-in: linking updates the caller's document, which can fire Subscriptions on DocumentReference
-  // updates; one that runs $aws-textract again would loop. Skip when Textract did not produce a result.
+  // Opt-in, and only for a literal true: linking updates the caller's document, which can fire Subscriptions
+  // on DocumentReference updates; one that runs $aws-textract again would loop. Skip when Textract did not
+  // produce a result.
   const textractSucceeded = !!textractResult && textractResult.JobStatus !== 'FAILED';
-  if (options?.linkResults && resourceType === 'DocumentReference' && textractSucceeded) {
+  if (options?.linkResults === true && resourceType === 'DocumentReference' && textractSucceeded) {
     // The outputs are already saved, so a failed link should not fail the whole operation
     try {
       await linkOutputsToDocument(repo, id, outputs);

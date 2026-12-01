@@ -274,10 +274,11 @@ describe('AWS Textract', () => {
       });
     expect(res2).toHaveStatus(201);
 
-    // Step 3: Submit the DocumentReference to Textract
+    // Step 3: Submit the DocumentReference to Textract. A non-boolean linkResults does not enable linking.
     const res3 = await request(app)
       .post(`/fhir/R4/DocumentReference/${res2.body.id}/$aws-textract`)
-      .set('Authorization', 'Bearer ' + accessToken);
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ linkResults: 'true' });
     expect(res3).toHaveStatus(200);
     expect(res3.body.Blocks).toBeDefined();
 
@@ -288,7 +289,7 @@ describe('AWS Textract', () => {
     expect(media.partOf?.map((r) => r.reference)).toStrictEqual(['DocumentReference/' + res2.body.id]);
     expect(media.content.title).toBe('textract.json');
 
-    // Without linkResults, the source document is not modified
+    // Without linkResults: true, the source document is not modified
     const doc = await getDocumentReference(accessToken, res2.body.id);
     expect(doc.meta?.versionId).toBe(res2.body.meta.versionId);
     expect(doc.context).toBeUndefined();
