@@ -120,22 +120,16 @@ export async function awsTextractHandler(req: FhirRequest): Promise<FhirResponse
     getLogger().error('Error getting text detection:', err);
   }
 
-  const mediaProps: Partial<Media> = {
-    subject: subject,
-    partOf: [source],
-  };
-
-  const outputs: Media[] = [];
-  outputs.push(
-    await createBinaryAndMedia(
+  const saveOutput = (result: unknown, filename: string): Promise<Media> =>
+    createBinaryAndMedia(
       repo,
-      JSON.stringify(textractResult, null, 2),
-      ContentType.JSON,
-      'textract.json',
-      mediaProps,
+      JSON.stringify(result, null, 2),
+      filename,
+      { subject, partOf: [source] },
       securityContext
-    )
-  );
+    );
+
+  const outputs = [await saveOutput(textractResult, 'textract.json')];
 
   const options = req.body as undefined | { comprehend?: boolean; linkResults?: boolean };
   if (options?.comprehend && textractResult?.Blocks) {
@@ -143,16 +137,7 @@ export async function awsTextractHandler(req: FhirRequest): Promise<FhirResponse
     const text = lines.join('\n');
     const comprehendMedicalClient = new ComprehendMedicalClient({ region: awsRegion });
     const comprehendResult = await comprehendMedicalClient.send(new DetectEntitiesV2Command({ Text: text }));
-    outputs.push(
-      await createBinaryAndMedia(
-        repo,
-        JSON.stringify(comprehendResult, null, 2),
-        ContentType.JSON,
-        'comprehend.json',
-        mediaProps,
-        securityContext
-      )
-    );
+    outputs.push(await saveOutput(comprehendResult, 'comprehend.json'));
   }
 
   // Opt-in, and only for a literal true: linking updates the caller's document, which can fire Subscriptions
@@ -207,11 +192,11 @@ async function linkOutputsToDocument(repo: Repository, id: string, outputs: Medi
 async function createBinaryAndMedia(
   repo: Repository,
   content: string,
-  contentType: string,
   filename: string,
   mediaProps: Partial<Media>,
   securityContext: Reference
 ): Promise<Media> {
+  const contentType = ContentType.JSON;
   const binary = await repo.createResource<Binary>({
     resourceType: 'Binary',
     contentType,
