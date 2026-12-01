@@ -7,21 +7,15 @@ import {
   getPrimaryProvider,
   getReferenceString,
   isDefined,
+  serviceTypeOffersService,
 } from '@medplum/core';
 import type { Appointment, HealthcareService, Schedule, Slot } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
 import { useEffect, useState } from 'react';
 import type { SchedulingActor, SchedulingActorResource, SchedulingActorType } from '../actors';
-import { getActorType, isBookableActorType } from '../actors';
+import { BOOKABLE_ACTOR_TYPES, getActorType, getNonPatientActors, isBookableActorType } from '../actors';
 import type { ActorRequirement, ActorSelections, ScheduleCandidate } from './AppointmentFinder.schedules';
 import { createActorRequirement, getCandidateActor, toScheduleCandidate } from './AppointmentFinder.schedules';
-
-/**
- * Separates the references packed into the effect's dependency.
- *
- * A FHIR reference cannot contain a newline, so none can be split in two by one.
- */
-const KEY_SEPARATOR = '\n';
 
 const NO_SELECTIONS: ActorSelections = {};
 
@@ -68,6 +62,10 @@ export interface RescheduleDefaults {
  * name the Schedules — the appointment's own participants would not say which of an
  * actor's schedules is the one being moved off.
  *
+ * A visit holding no Slots, as one written by an import or another system's feed does, has
+ * only its participants to go by: each bookable one is opened on the schedule of theirs that
+ * offers the visit type.
+ *
  * An actor that cannot be read keeps its schedule, shown under the name the schedule
  * gives it: the move is written against the schedule, not the actor.
  *
@@ -80,19 +78,21 @@ export function useRescheduleDefaults(appointment: WithId<Appointment>): Resched
 
   // Packed into one string so the effect turns on what is being read rather than on
   // arrays that every render builds anew.
-  const key = [
-    extractServiceTypeReferences(appointment.serviceType)[0]?.reference ?? '',
-    getPrimaryProvider(appointment)?.reference ?? '',
-    ...(appointment.slot ?? []).map((slot) => slot.reference).filter(isDefined),
-  ].join(KEY_SEPARATOR);
+  const slots = (appointment.slot ?? []).map((slot) => slot.reference).filter(isDefined);
+  // A string, so the effect below runs only when what it reads changes.
+  const key = JSON.stringify({
+    service: extractServiceTypeReferences(appointment.serviceType)[0]?.reference ?? '',
+    primary: getPrimaryProvider(appointment)?.reference ?? '',
+    slots,
+    // Only read for a visit holding no Slots.
+    actors: slots.length > 0 ? [] : getBookableActorReferences(appointment),
+  } satisfies HeldOn);
 
   const [loaded, setLoaded] = useState<LoadedDefaults>(NOTHING_LOADED);
 
   useEffect(() => {
     const controller = new AbortController();
-    const [serviceReference, primaryReference, ...slotReferences] = key.split(KEY_SEPARATOR);
-
-    loadDefaults(medplum, serviceReference, primaryReference, slotReferences, controller.signal)
+    loadDefaults(medplum, JSON.parse(key) as HeldOn, controller.signal)
       .then((defaults) => {
         if (!controller.signal.aborted) {
           setLoaded({ key, ...defaults, error: undefined });
@@ -127,6 +127,18 @@ export function useRescheduleDefaults(appointment: WithId<Appointment>): Resched
 }
 
 /** What was read, stamped with the appointment it was read for. */
+/** What an appointment says about where it is held, which is all the defaults are read from. */
+interface HeldOn {
+  /** The HealthcareService it names, or empty for one naming none. */
+  readonly service: string;
+  /** The provider it marks primary, or empty for one marking none. */
+  readonly primary: string;
+  /** The Slots it holds. */
+  readonly slots: readonly string[];
+  /** The bookable actors it names, for one holding no Slots. */
+  readonly actors: readonly string[];
+}
+
 interface LoadedDefaults {
   readonly key: string | undefined;
   readonly service: WithId<HealthcareService> | undefined;
@@ -152,26 +164,25 @@ const NOTHING_LOADED: LoadedDefaults = {
 /**
  * Reads the visit type and the held schedules.
  * @param medplum - The Medplum client.
- * @param serviceReference - The HealthcareService the appointment names, or empty for one naming none.
- * @param primaryReference - The provider the appointment marks primary, or empty for one marking none.
- * @param slotReferences - The Slots the appointment holds.
+ * @param heldOn - What the appointment says about where it is held.
  * @param signal - Abort signal.
  * @returns The defaults to open a form on. Rejects when the visit type, or a Slot or
  * Schedule the visit is held on, cannot be read.
  */
 async function loadDefaults(
   medplum: MedplumClient,
-  serviceReference: string,
-  primaryReference: string,
-  slotReferences: readonly string[],
+  heldOn: HeldOn,
   signal: AbortSignal
 ): Promise<Omit<RescheduleDefaults, 'loading' | 'error'>> {
-  const [service, schedules] = await Promise.all([
+  const { service: serviceReference, primary: primaryReference, slots: slotReferences } = heldOn;
+  const [service, heldSchedules] = await Promise.all([
     serviceReference
       ? medplum.readReference<HealthcareService>({ reference: serviceReference }, { signal })
       : undefined,
     loadHeldSchedules(medplum, slotReferences, signal),
   ]);
+  const schedules =
+    slotReferences.length > 0 ? heldSchedules : await loadActorSchedules(medplum, heldOn.actors, service, signal);
 
   const actors = await loadActors(medplum, schedules, signal);
   const candidates = schedules.map((schedule) => toScheduleCandidate(schedule, service, actors)).filter(isDefined);
@@ -210,6 +221,46 @@ async function loadHeldSchedules(
   const scheduleReferences = [...new Set(slots.map((slot) => slot.schedule.reference))].filter(isDefined);
 
   return Promise.all(scheduleReferences.map((reference) => medplum.readReference<Schedule>({ reference }, { signal })));
+}
+
+/**
+ * The Schedules a visit holding no Slots is taken to be on: for each actor, the one that offers
+ * the visit type, or failing that their first, so an actor who cannot be moved with the visit is
+ * still named as one a move would drop.
+ *
+ * @param medplum - The Medplum client.
+ * @param actorReferences - The bookable actors the appointment names.
+ * @param service - The visit type, where the appointment records one.
+ * @param signal - Abort signal.
+ * @returns One schedule for each actor that has any.
+ */
+async function loadActorSchedules(
+  medplum: MedplumClient,
+  actorReferences: readonly string[],
+  service: WithId<HealthcareService> | undefined,
+  signal: AbortSignal
+): Promise<WithId<Schedule>[]> {
+  const found = await Promise.all(
+    actorReferences.map(async (reference) => {
+      const schedules = await medplum.searchResources(
+        'Schedule',
+        { actor: reference, 'active:not': 'false' },
+        { signal }
+      );
+      const offering = schedules.find(
+        (schedule) => !service || serviceTypeOffersService(schedule.serviceType, service)
+      );
+      return offering ?? schedules[0];
+    })
+  );
+  return found.filter(isDefined);
+}
+
+function getBookableActorReferences(appointment: Appointment): string[] {
+  return getNonPatientActors(appointment)
+    .map((actor) => actor.reference)
+    .filter(isDefined)
+    .filter((reference) => BOOKABLE_ACTOR_TYPES.some((actorType) => reference.startsWith(`${actorType}/`)));
 }
 
 /**

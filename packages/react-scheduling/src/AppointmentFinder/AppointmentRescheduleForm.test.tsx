@@ -375,6 +375,18 @@ describe('AppointmentRescheduleForm', () => {
       expect(screen.queryByText(/will be removed/i)).not.toBeInTheDocument();
     });
 
+    test('Fills in everyone a visit holding no Slots names, from the schedules that offer its visit type', async () => {
+      // Written by something other than `$book`, such as an import, so only its participants say who attends.
+      const imported = await medplum.createResource({ ...APPOINTMENT, id: undefined, slot: undefined });
+
+      await setup(medplum, { appointment: imported });
+
+      expect(hasPill(/Rivera/)).toBe(true);
+      expect(hasPill(/Ultrasound 1/)).toBe(true);
+      expect(hasPill(/Exam Room A/)).toBe(true);
+      expect(screen.queryByText(/will be removed/i)).not.toBeInTheDocument();
+    });
+
     test('Names who a move would take off the visit, and still offers the move', async () => {
       // A schedule that can no longer be offered back cannot be moved with the visit, and
       // `$reschedule` drops the actors of the schedules it moves off. Refusing outright
