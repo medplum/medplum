@@ -62,7 +62,17 @@ The API will return the raw JSON response from AWS Textract. The response will b
 
 A successful response will have a status code of `200 OK`.
 
-Simultaneously, Medplum will have created new `Binary` and `Media` resources for the Textract output. If Comprehend was enabled, additional resources will be created for its output as well. These resources will have a `subject` field that references the original `Media` or `DocumentReference` resource, creating a clear link between the input document and its processed outputs.
+Simultaneously, Medplum will have created new `Binary` and `Media` resources for the Textract output. If Comprehend was enabled, additional resources will be created for its output as well.
+
+#### Finding the outputs
+
+Each output `Media` records where it came from and which tool produced it:
+
+- `Media.subject` is copied from the input (usually the `Patient`).
+- `Media.partOf` references the input `Media` or `DocumentReference`.
+- `Media.content.title` is `textract.json` or `comprehend.json`.
+
+FHIR R4 does not define a search parameter for `Media.partOf`, so you can read the source from an output but cannot search on it.
 
 #### Examples
 
