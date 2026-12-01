@@ -2784,6 +2784,50 @@ describe('OAuth2 Token', () => {
     expect(res.body['hub.url']).not.toBeDefined();
   });
 
+  test('FHIRcast topic is per project for a server-scoped user', async () => {
+    const userEmail = `fhircast-${randomUUID()}@example.com`;
+    const userPassword = randomUUID();
+    const { project: project1 } = await createTestProject();
+    const { project: project2 } = await createTestProject();
+    for (const p of [project1, project2]) {
+      await inviteUser({
+        project: p,
+        resourceType: 'Practitioner',
+        firstName: 'FHIRcast',
+        lastName: 'User',
+        email: userEmail,
+        password: userPassword,
+        sendEmail: false,
+      });
+    }
+
+    const getTopic = async (projectId: string): Promise<string> => {
+      const res = await request(app).post('/auth/login').type('json').send({
+        email: userEmail,
+        password: userPassword,
+        projectId,
+        codeChallenge: 'xyz',
+        codeChallengeMethod: 'plain',
+        scope: 'openid fhircast/Patient-open.read',
+      });
+      expect(res).toHaveStatus(200);
+
+      const res2 = await request(app).post('/oauth2/token').type('form').send({
+        grant_type: 'authorization_code',
+        code: res.body.code,
+        code_verifier: 'xyz',
+      });
+      expect(res2).toHaveStatus(200);
+      expect(res2.body.project.reference).toBe(`Project/${projectId}`);
+      expect(res2.body['hub.topic']).toBeDefined();
+      return res2.body['hub.topic'];
+    };
+
+    const topic1 = await getTopic(project1.id);
+    expect(await getTopic(project2.id)).not.toBe(topic1);
+    expect(await getTopic(project1.id)).toBe(topic1);
+  });
+
   test('Refresh tokens disabled for super admins', async () => {
     // Create a super admin project
     const { project: superAdminProject } = await getSuperAdminTestProject();

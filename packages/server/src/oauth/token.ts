@@ -1160,7 +1160,7 @@ async function sendTokenResponse(
     const userId = resolveId(login.user) as string;
     let topic: string;
     try {
-      topic = await getTopicForUser(userId);
+      topic = await getTopicForUser(resolveId(membership.project) as string, userId);
     } catch (err: unknown) {
       sendTokenError(res, normalizeErrorString(err));
       return;

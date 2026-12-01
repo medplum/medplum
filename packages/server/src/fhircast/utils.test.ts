@@ -34,15 +34,25 @@ describe('FHIRcast Utils', () => {
   describe('getTopicForUser', () => {
     test("User doesn't have an existing topic", async () => {
       const userId = generateId();
-      await expect(getTopicForUser(userId)).resolves.toBeDefined();
+      await expect(getTopicForUser(generateId(), userId)).resolves.toBeDefined();
     });
 
     test('User has existing topic', async () => {
+      const projectId = generateId();
       const userId = generateId();
       const topic = generateId();
-      await getCacheRedis().set(`medplum:fhircast:topic:${userId}`, topic);
+      await getCacheRedis().set(`medplum:fhircast:project:${projectId}:user:${userId}:topic`, topic);
 
-      await expect(getTopicForUser(userId)).resolves.toBe(topic);
+      await expect(getTopicForUser(projectId, userId)).resolves.toBe(topic);
+    });
+
+    test('Topic is per project', async () => {
+      const projectId = generateId();
+      const userId = generateId();
+      const topic = await getTopicForUser(projectId, userId);
+
+      await expect(getTopicForUser(projectId, userId)).resolves.toBe(topic);
+      await expect(getTopicForUser(generateId(), userId)).resolves.not.toBe(topic);
     });
 
     test('Failed to get key from Redis', async () => {
@@ -70,7 +80,7 @@ describe('FHIRcast Utils', () => {
 
       let err!: OperationOutcomeError;
       try {
-        await getTopicForUser(userId);
+        await getTopicForUser(generateId(), userId);
         // Should not get here
         expect(true).toBeFalsy();
       } catch (_err: unknown) {
@@ -114,7 +124,7 @@ describe('FHIRcast Utils', () => {
 
       let err!: OperationOutcomeError;
       try {
-        await getTopicForUser(userId);
+        await getTopicForUser(generateId(), userId);
         // Should not get here
         expect(true).toBeFalsy();
       } catch (_err: unknown) {

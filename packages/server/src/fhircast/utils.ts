@@ -279,9 +279,16 @@ export async function cleanupAllContextsForTopic(projectId: string, topic: strin
   await getCacheRedis().del(topicContextsStorageKey);
 }
 
-export async function getTopicForUser(userId: string): Promise<string> {
+/**
+ * Gets the FHIRcast topic of a user within a project, creating it if there is none.
+ * The topic is kept per project, like the contexts and subscriptions on it.
+ * @param projectId - The project the token is issued for.
+ * @param userId - The user the token is issued to.
+ * @returns The topic.
+ */
+export async function getTopicForUser(projectId: string, userId: string): Promise<string> {
   const newTopic = generateId();
-  const topicKey = `medplum:fhircast:topic:${userId}`;
+  const topicKey = `medplum:fhircast:project:${projectId}:user:${userId}:topic`;
 
   // Sets the topic key to the new topic if it doesn't exist, then gets either existing or the new topic
   // The topic expires with the lease granted to subscriptions against it, see FHIRCAST_LEASE_SECONDS
