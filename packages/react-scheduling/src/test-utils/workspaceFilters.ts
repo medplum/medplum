@@ -37,7 +37,7 @@ export async function clearFilter(name: string): Promise<void> {
  * @param from - The site the filter is on.
  * @param to - The site to move it to.
  */
-export async function changeSite(from: string, to: string): Promise<void> {
+export async function changeFilterSite(from: string, to: string): Promise<void> {
   await clearFilter(from);
   await chooseFilter('Choose a service facility', to);
 }

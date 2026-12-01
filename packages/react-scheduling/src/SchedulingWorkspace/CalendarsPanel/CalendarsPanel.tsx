@@ -84,38 +84,38 @@ export function CalendarsPanel(props: CalendarsPanelProps): JSX.Element {
         </>
       )}
 
-      {emptyMessage !== undefined && (
+      {emptyMessage === undefined ? (
+        SECTIONS.map((section) => {
+          const sectionItems = items[section.actorType];
+          return (
+            <Fragment key={section.actorType}>
+              <SectionHeader title={section.title} loading={candidatesLoading}>
+                {sectionItems.length === 0 && !candidatesLoading ? (
+                  <Text fz="sm" c="dimmed" p="xs">
+                    No {section.emptyLabel} found
+                  </Text>
+                ) : (
+                  <Stack gap={2}>
+                    {sectionItems.map((item) => (
+                      <CalendarRow
+                        key={item.id}
+                        item={item}
+                        onToggle={onToggle && ((id) => onToggle(section.actorType, id))}
+                        icon={section.icon}
+                      />
+                    ))}
+                  </Stack>
+                )}
+              </SectionHeader>
+              <Divider />
+            </Fragment>
+          );
+        })
+      ) : (
         <Text fz="sm" c="dimmed" p="xs">
           {emptyMessage}
         </Text>
       )}
-
-      {(emptyMessage === undefined ? SECTIONS : []).map((section) => {
-        const sectionItems = items[section.actorType];
-        return (
-          <Fragment key={section.actorType}>
-            <SectionHeader title={section.title} loading={candidatesLoading}>
-              {sectionItems.length === 0 && !candidatesLoading ? (
-                <Text fz="sm" c="dimmed" p="xs">
-                  No {section.emptyLabel} found
-                </Text>
-              ) : (
-                <Stack gap={2}>
-                  {sectionItems.map((item) => (
-                    <CalendarRow
-                      key={item.id}
-                      item={item}
-                      onToggle={onToggle && ((id) => onToggle(section.actorType, id))}
-                      icon={section.icon}
-                    />
-                  ))}
-                </Stack>
-              )}
-            </SectionHeader>
-            <Divider />
-          </Fragment>
-        );
-      })}
     </Stack>
   );
 }

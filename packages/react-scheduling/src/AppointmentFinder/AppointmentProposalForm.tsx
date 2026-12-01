@@ -514,7 +514,8 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     clearResources();
     // A fixed visit type is not the site's to drop: the appointment is on file for it
     // whatever site is being searched, and a site that cannot hold it simply offers no
-    // actors. Dropping it would put the field back, editable.
+    // actors. Dropping it would put the field back, editable. With no site at all, any visit
+    // type is kept, unoffered, for the next site to be checked against.
     if (!fixedService && service && !isServiceKeptAtLocation(service, next)) {
       setService(undefined);
       onChangeService?.(undefined);

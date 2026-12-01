@@ -64,7 +64,8 @@ export function CalendarFilters(props: CalendarFiltersProps): JSX.Element {
   const selectServiceFacility = useCallback(
     (next: WithId<Location> | undefined): void => {
       setServiceFacility(next);
-      // Clear a service selection if it is not available at the newly selected service facility
+      // Clear a service selection if it is not available at the newly selected service facility.
+      // With no facility it is kept, unoffered, for the next one to be checked against.
       const kept = service && isServiceKeptAtLocation(service, next) ? service : undefined;
       if (kept !== service) {
         setService(undefined);

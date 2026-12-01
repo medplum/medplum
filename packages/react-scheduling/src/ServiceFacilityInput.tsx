@@ -18,6 +18,7 @@ export interface ServiceFacilityInputProps {
   readonly onChange: (location: WithId<Location> | undefined) => void;
   /** Whether to show a button that clears the choice. Defaults to false. */
   readonly clearable?: boolean;
+  /** Whether the field is marked required. Defaults to false. */
   readonly required?: boolean;
 }
 

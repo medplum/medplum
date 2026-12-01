@@ -16,7 +16,7 @@ import {
   TelehealthService,
 } from '../stories/scheduling';
 import { act, renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
-import { changeSite, chooseFilter, clearFilter } from '../test-utils/workspaceFilters';
+import { changeFilterSite, chooseFilter, clearFilter } from '../test-utils/workspaceFilters';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
 
 async function setupClient(resources: readonly Resource[] = SchedulingFixtures): Promise<MockClient> {
@@ -174,11 +174,11 @@ describe('SchedulingWorkspace', () => {
     // The site itself never counts: every view has one.
     await userEvent.click(calendarRow('Exam Room A'));
     expect(toggle).toHaveAccessibleDescription('1 Applied');
-    await changeSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
+    await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
     await waitFor(() => expect(screen.queryByText('Exam Room A')).not.toBeInTheDocument());
     expect(toggle).not.toHaveAccessibleDescription();
 
-    await changeSite('Uro Associates - Satellite', 'Uro Associates - Main Clinic');
+    await changeFilterSite('Uro Associates - Satellite', 'Uro Associates - Main Clinic');
     await waitFor(() => expect(calendarRow('Exam Room A')).toHaveAttribute('aria-pressed', 'false'));
     expect(toggle).toHaveAccessibleDescription('1 Applied');
   });
@@ -216,7 +216,7 @@ describe('SchedulingWorkspace', () => {
 
       await waitFor(() => expect(screen.getByText('Exam Room A')).toBeInTheDocument());
 
-      await changeSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
+      await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
 
       // Exam Room A sits under the main clinic, two `partOf` hops from the satellite.
       await waitFor(() => expect(screen.queryByText('Exam Room A')).not.toBeInTheDocument());
@@ -251,7 +251,7 @@ describe('SchedulingWorkspace', () => {
       await waitFor(() => expect(screen.getByText('No providers or staff found')).toBeInTheDocument());
 
       search.mockClear();
-      await changeSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
+      await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
       await waitFor(() => expect(screen.queryByPlaceholderText('Choose a service facility')).not.toBeInTheDocument());
       await waitFor(() => expect(screen.queryByLabelText(/^Loading /)).not.toBeInTheDocument());
 
@@ -366,6 +366,18 @@ describe('SchedulingWorkspace', () => {
     });
   });
 
+  test('drops a failed search with the site it was for', async () => {
+    const medplum = await setupClient();
+    vi.spyOn(medplum, 'search').mockRejectedValue(new Error('Schedule search failed'));
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    await screen.findByText('Schedule search failed');
+
+    await clearFilter('Uro Associates - Main Clinic');
+
+    expect(await screen.findByText('Choose a service facility to see its calendars.')).toBeInTheDocument();
+    expect(screen.queryByText('Schedule search failed')).not.toBeInTheDocument();
+  });
+
   describe('with CalendarWeekFixtures', () => {
     let clock: SinonFakeTimers | undefined;
 
@@ -405,7 +417,7 @@ describe('SchedulingWorkspace', () => {
 
       // Dr. Brown names no site, so stays listed, but Liam Jones's visit with Dr. Brown records the main
       // clinic, so goes. Exam Room A is held at the main clinic, so goes too.
-      await changeSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
+      await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
       await waitFor(() => expect(appointmentEvents('Liam Jones')).toHaveLength(0));
       expect(within(appointmentDetails).getByText(FILTERED_NOTICE)).toBeInTheDocument();
       expect(appointmentEvents('Priya Shah')).toHaveLength(1);
@@ -449,7 +461,7 @@ describe('SchedulingWorkspace', () => {
         );
 
         // It is only where the filter starts.
-        await changeSite('Uro Associates - Satellite', 'Uro Associates - Main Clinic');
+        await changeFilterSite('Uro Associates - Satellite', 'Uro Associates - Main Clinic');
         await waitFor(() => expect(appointmentEvents('Miles Cooper')).toHaveLength(1));
         expect(calendarRow('Exam Room A')).toHaveAttribute('aria-pressed', 'true');
         expect(screen.getAllByText('Blocked')).toHaveLength(2);

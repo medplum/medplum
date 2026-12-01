@@ -265,6 +265,15 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const appliedFiltersId = useId();
   const [rescheduleFinderOpen, setRescheduleFinderOpen] = useState(false);
 
+  // Without a facility there is no search, so the last one's loading flag and error go with it.
+  const changeFilters = useCallback((next: CalendarFilterValues): void => {
+    setFilters(next);
+    if (!next.serviceFacility) {
+      setCandidatesLoading(false);
+      setSchedulesLoadingError(undefined);
+    }
+  }, []);
+
   // Finds all bookable Schedules, with one search per bookable actor type.
   useEffect(() => {
     if (!selectedServiceFacility) {
@@ -661,7 +670,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
           items={panelItems}
           candidatesLoading={candidatesLoading}
           onToggle={toggleCandidate}
-          filters={<CalendarFilters defaultValue={initialFilters} onChange={setFilters} />}
+          filters={<CalendarFilters defaultValue={initialFilters} onChange={changeFilters} />}
           emptyMessage={selectedServiceFacility ? undefined : 'Choose a service facility to see its calendars.'}
         />
       </Box>

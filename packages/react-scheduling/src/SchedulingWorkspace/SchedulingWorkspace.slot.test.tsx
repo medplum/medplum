@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { addDays, formatZonedDateTimeInput } from '../AppointmentFinder/AppointmentFinder.times';
 import { DrRiveraPractitioner, DrRiveraSchedule, MainClinic, SchedulingFixtures } from '../stories/scheduling';
 import { renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
-import { changeSite } from '../test-utils/workspaceFilters';
+import { changeFilterSite } from '../test-utils/workspaceFilters';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
 import { formatWhen } from './SchedulingWorkspace.utils';
 
@@ -115,12 +115,12 @@ describe('SchedulingWorkspace blocked time details', () => {
 
     // A filter leaves blocked time on a calendar it keeps listed: no appointment holds it. The
     // visit records the main clinic, so it is what the satellite takes off.
-    await changeSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
+    await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
     await waitFor(() => expect(screen.queryByText('Miles Cooper')).not.toBeInTheDocument());
     expect(await screen.findByRole('button', { name: /Dr. Maya Rivera/, pressed: true })).toBeInTheDocument();
     expect(await screen.findByText('Blocked')).toBeInTheDocument();
     expect(within(slotDetails() as HTMLElement).queryByRole('alert')).not.toBeInTheDocument();
-    await changeSite('Uro Associates - Satellite', 'Uro Associates - Main Clinic');
+    await changeFilterSite('Uro Associates - Satellite', 'Uro Associates - Main Clinic');
     await screen.findByText('Miles Cooper');
 
     await userEvent.click(screen.getByRole('button', { name: 'Close blocked time details' }));
@@ -159,7 +159,7 @@ describe('SchedulingWorkspace blocked time details', () => {
     await userEvent.click(await screen.findByText('Blocked'));
 
     // The visit records the main clinic, so the satellite hides it, and its buffer with it.
-    await changeSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
+    await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
     await waitFor(() => expect(screen.queryByText('Blocked')).not.toBeInTheDocument());
     expect(within(slotDetails() as HTMLElement).getByText(FILTERED_NOTICE)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Dr. Maya Rivera/, pressed: true })).toBeInTheDocument();
