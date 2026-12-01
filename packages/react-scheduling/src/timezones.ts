@@ -23,6 +23,59 @@ export function getFormatter(options: Intl.DateTimeFormatOptions, locale?: strin
   return formatter;
 }
 
+export interface ZonedParts {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hour: number;
+  readonly minute: number;
+}
+
+/**
+ * Breaks an instant into calendar parts in a given timezone.
+ *
+ * @param date - The instant to read.
+ * @param timezone - IANA timezone identifier. Defaults to the browser's.
+ * @returns The year, month, day, and hour in that timezone.
+ */
+export function getZonedParts(date: Date, timezone: string | undefined): ZonedParts {
+  const parts = getFormatter(
+    {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    },
+    'en-US'
+  ).formatToParts(date);
+
+  const read = (type: Intl.DateTimeFormatPartTypes): number => Number(parts.find((p) => p.type === type)?.value);
+
+  return {
+    year: read('year'),
+    month: read('month'),
+    day: read('day'),
+    hour: read('hour'),
+    minute: read('minute'),
+  };
+}
+
+/**
+ * Returns how far a timezone is from UTC at a given instant.
+ * @param instant - The instant to read the offset at.
+ * @param timezone - IANA timezone identifier. Defaults to the browser's.
+ * @returns The offset in milliseconds, positive east of UTC.
+ */
+export function getTimezoneOffsetMs(instant: Date, timezone: string | undefined): number {
+  const { year, month, day, hour, minute } = getZonedParts(instant, timezone);
+  // No zone is offset by part of a minute, so comparing whole minutes is enough
+  // and avoids having to format seconds.
+  return Date.UTC(year, month - 1, day, hour, minute) - Math.floor(instant.getTime() / 60000) * 60000;
+}
+
 /** Timezone format to display beside a time. */
 const TIMEZONE_NAME_STYLE = 'shortGeneric' as const;
 

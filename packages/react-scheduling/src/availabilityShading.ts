@@ -4,10 +4,9 @@ import type { DayOfWeek, WithId } from '@medplum/core';
 import { DAYS_OF_WEEK, getSchedulingTimezone, isDefined, resolveId, serviceTypeOffersService } from '@medplum/core';
 import type { Appointment, Coding, HealthcareService, HealthcareServiceAvailableTime, Slot } from '@medplum/fhirtypes';
 import type { ScheduleCandidate } from './AppointmentFinder/AppointmentFinder.schedules';
-import { getTimezoneOffsetMs, getZonedParts } from './AppointmentFinder/AppointmentFinder.times';
 import { getEffectiveAvailability } from './availability';
 import { resolveBookingGeometry } from './bookingGeometry';
-import { isSupportedTimezone } from './timezones';
+import { getTimezoneOffsetMs, getZonedParts, isSupportedTimezone } from './timezones';
 import type { DateTimeRange } from './types';
 
 const MINUTE_MS = 60_000;
