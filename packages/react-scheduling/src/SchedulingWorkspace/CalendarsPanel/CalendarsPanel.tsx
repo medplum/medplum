@@ -28,7 +28,7 @@ export interface CalendarsPanelProps {
   /** The rows to show in each section, keyed by the actor type whose schedules they are. */
   readonly items: Readonly<Record<BookableActorType, readonly CalendarsPanelItem[]>>;
   readonly onToggle?: (actorType: BookableActorType, id: string) => void;
-  /** Shown in place of every section, for when the filters must be filled in before any calendar is listed. */
+  /** Shown in place of the sections, while no calendar can be listed yet. */
   readonly emptyMessage?: string;
   readonly className?: string;
 }
@@ -90,33 +90,32 @@ export function CalendarsPanel(props: CalendarsPanelProps): JSX.Element {
         </Text>
       )}
 
-      {emptyMessage === undefined &&
-        SECTIONS.map((section) => {
-          const sectionItems = items[section.actorType];
-          return (
-            <Fragment key={section.actorType}>
-              <SectionHeader title={section.title} loading={candidatesLoading}>
-                {sectionItems.length === 0 && !candidatesLoading ? (
-                  <Text fz="sm" c="dimmed" p="xs">
-                    No {section.emptyLabel} found
-                  </Text>
-                ) : (
-                  <Stack gap={2}>
-                    {sectionItems.map((item) => (
-                      <CalendarRow
-                        key={item.id}
-                        item={item}
-                        onToggle={onToggle && ((id) => onToggle(section.actorType, id))}
-                        icon={section.icon}
-                      />
-                    ))}
-                  </Stack>
-                )}
-              </SectionHeader>
-              <Divider />
-            </Fragment>
-          );
-        })}
+      {(emptyMessage === undefined ? SECTIONS : []).map((section) => {
+        const sectionItems = items[section.actorType];
+        return (
+          <Fragment key={section.actorType}>
+            <SectionHeader title={section.title} loading={candidatesLoading}>
+              {sectionItems.length === 0 && !candidatesLoading ? (
+                <Text fz="sm" c="dimmed" p="xs">
+                  No {section.emptyLabel} found
+                </Text>
+              ) : (
+                <Stack gap={2}>
+                  {sectionItems.map((item) => (
+                    <CalendarRow
+                      key={item.id}
+                      item={item}
+                      onToggle={onToggle && ((id) => onToggle(section.actorType, id))}
+                      icon={section.icon}
+                    />
+                  ))}
+                </Stack>
+              )}
+            </SectionHeader>
+            <Divider />
+          </Fragment>
+        );
+      })}
     </Stack>
   );
 }

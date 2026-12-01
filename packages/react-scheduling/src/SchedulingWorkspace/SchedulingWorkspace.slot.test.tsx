@@ -7,8 +7,8 @@ import { MockClient } from '@medplum/mock';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { addDays, formatZonedDateTimeInput } from '../AppointmentFinder/AppointmentFinder.times';
 import { DrRiveraPractitioner, DrRiveraSchedule, MainClinic, SchedulingFixtures } from '../stories/scheduling';
-import { pillRemoveButton } from '../test-utils/asyncAutocomplete';
 import { renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
+import { changeSite } from '../test-utils/workspaceFilters';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
 import { formatWhen } from './SchedulingWorkspace.utils';
 
@@ -70,17 +70,6 @@ async function retype(field: HTMLElement, text: string): Promise<void> {
 
 function appointmentDetails(): HTMLElement | null {
   return screen.queryByRole('region', { name: 'Appointment details' });
-}
-
-/**
- * Moves the Service Facility filter to another site, taking the pill off first as a user must.
- * @param from - The site the filter is on.
- * @param to - The site to move it to.
- */
-async function changeSite(from: string, to: string): Promise<void> {
-  await userEvent.click(pillRemoveButton(from));
-  await userEvent.click(screen.getByPlaceholderText('Choose a service facility'));
-  await userEvent.click(await within(await screen.findByRole('listbox')).findByText(to));
 }
 
 describe('SchedulingWorkspace blocked time details', () => {

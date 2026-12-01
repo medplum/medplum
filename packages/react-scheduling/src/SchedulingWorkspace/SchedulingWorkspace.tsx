@@ -72,6 +72,12 @@ import { SlotDetails } from './SlotDetails';
 import { useBookingPaneGuard } from './useBookingPaneGuard';
 
 type CandidatesByActorType = Readonly<Record<BookableActorType, ScheduleCandidate[]>>;
+
+interface FoundCandidates {
+  readonly serviceFacility: string;
+  readonly candidates: CandidatesByActorType;
+}
+
 type DeselectedIdsByActorType = Readonly<Record<BookableActorType, ReadonlySet<string>>>;
 type PaneTab = 'appointment' | 'block';
 
@@ -221,7 +227,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 
   const [schedulesLoadingError, setSchedulesLoadingError] = useState<unknown>();
 
-  const [candidatesByActorType, setCandidatesByActorType] = useState<CandidatesByActorType>(NO_CANDIDATES);
+  const [found, setFound] = useState<FoundCandidates>();
   const [candidatesLoading, setCandidatesLoading] = useState(false);
 
   const [deselectedIds, setDeselectedIds] = useState<DeselectedIdsByActorType>(NONE_DESELECTED);
@@ -285,7 +291,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       .then((results) => {
         if (!controller.signal.aborted) {
           setSchedulesLoadingError(undefined);
-          setCandidatesByActorType(Object.fromEntries(results) as CandidatesByActorType);
+          setFound({
+            serviceFacility: getReferenceString(selectedServiceFacility),
+            candidates: Object.fromEntries(results) as CandidatesByActorType,
+          });
         }
       })
       .catch((err: unknown) => {
@@ -301,14 +310,17 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     return () => controller.abort();
   }, [medplum, selectedService, selectedServiceFacility]);
 
-  // Nothing is listed without a facility, including what was found for one since removed.
-  const listedCandidates = selectedServiceFacility ? candidatesByActorType : NO_CANDIDATES;
+  // Only what was found for the facility chosen now, so none of the last one's calendars are
+  // listed, or searched for Slots, while its replacement's search runs or once it is removed.
+  const serviceFacilityReference = selectedServiceFacility && getReferenceString(selectedServiceFacility);
+  const candidatesByActorType =
+    found && found.serviceFacility === serviceFacilityReference ? found.candidates : NO_CANDIDATES;
 
   const activeCandidates = useMemo(() => {
     return BOOKABLE_ACTOR_TYPES.flatMap((actorType) =>
-      listedCandidates[actorType].filter((c) => !deselectedIds[actorType].has(c.schedule.id))
+      candidatesByActorType[actorType].filter((c) => !deselectedIds[actorType].has(c.schedule.id))
     );
-  }, [listedCandidates, deselectedIds]);
+  }, [candidatesByActorType, deselectedIds]);
 
   const schedules = useMemo(() => activeCandidates.map((c) => c.schedule), [activeCandidates]);
   const {
@@ -350,12 +362,9 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     // Appointments are drawn by service type rather than on the calendars they are held on,
     // so the Slots they hold have to be cleared here: a source only clears the ones behind
     // its own appointments. A held-back appointment's Slots stay, so its time isn't shown as free.
-    // Under a filter, the Slots of an appointment it hides go with it. Blocked time stays: the
+    // The Slots of an appointment the filters hide go with it. Blocked time stays: the
     // calendars listed are already the ones the filters keep.
-    const shownSlots =
-      filters.service || filters.serviceFacility
-        ? filterSlotsByDrawnAppointments(slots ?? [], appointments ?? [], visibleAppointments)
-        : (slots ?? []);
+    const shownSlots = filterSlotsByDrawnAppointments(slots ?? [], appointments ?? [], visibleAppointments);
     const openSlots = filterBookedSlots(
       shownSlots,
       groups.flatMap(({ group }) => group)
@@ -600,7 +609,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       ? newBlockSlots.filter((slot) => slot.id !== openSlot.id)
       : [];
   const getCalendarName = (slot: Slot): string => {
-    const candidate = BOOKABLE_ACTOR_TYPES.flatMap((actorType) => listedCandidates[actorType]).find(
+    const candidate = BOOKABLE_ACTOR_TYPES.flatMap((actorType) => candidatesByActorType[actorType]).find(
       (c) => getReferenceString(c.schedule) === slot.schedule.reference
     );
     return candidate ? getCandidateDisplay(candidate) : (slot.schedule.display ?? slot.schedule.reference ?? '');
@@ -615,13 +624,13 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const panelItems = Object.fromEntries(
     BOOKABLE_ACTOR_TYPES.map((actorType) => [
       actorType,
-      listedCandidates[actorType].map((c) => toItem(c, !deselectedIds[actorType].has(c.schedule.id))),
+      candidatesByActorType[actorType].map((c) => toItem(c, !deselectedIds[actorType].has(c.schedule.id))),
     ])
   ) as Record<BookableActorType, CalendarsPanelItem[]>;
 
   const displayError = resourcesError ?? schedulesLoadingError;
   const calendarsLabel = calendarsOpen ? 'Hide Calendar Filters' : 'Show Calendar Filters';
-  // The facility is required, so it narrows nothing beyond what every view is narrowed to.
+  // Not counted: every view has a facility.
   const filterCount =
     (filters.service ? 1 : 0) +
     Object.values(panelItems)
@@ -800,7 +809,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
             </Tabs.Panel>
             <Tabs.Panel value="block">
               <BlockTimeForm
-                candidatesByActorType={listedCandidates}
+                candidatesByActorType={candidatesByActorType}
                 defaultRange={bookingSelection}
                 onChangeTime={setBlockHighlight}
                 onDirtyChange={discard.onBlockDirtyChange}

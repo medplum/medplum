@@ -91,8 +91,7 @@ import { floorToNow, useDaySearch } from './useDaySearch';
 import { getRescheduleDurationMinutes } from './writeElevatedReschedule';
 
 // The site decides which visit types and actors can be asked for, and the visit type which
-// actors, so nothing below either is answerable yet. Unanswered, not answered wrongly, so
-// each reads as a prompt.
+// actors. Unanswered rather than answered wrongly, so each reads as a prompt.
 const NO_SERVICE_FACILITY_BLOCKER: SelectionBlocker = {
   message: 'Choose a service facility first.',
   severity: 'incomplete',
@@ -708,14 +707,18 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
    * already at.
    *
    * @param proposal - An unsaved Appointment proposal.
+   * @param chosenSite - The service facility chosen in the form.
    * @returns The proposal, with the new site among its `supportingInformation`.
    */
-  async function withChangedSite(proposal: Appointment): Promise<Appointment> {
+  async function withChangedSite(
+    proposal: Appointment,
+    chosenSite: Reference<Location> | WithId<Location>
+  ): Promise<Appointment> {
     const onFile = ignoreAppointment && getAppointmentSite(ignoreAppointment);
-    if (!serviceFacility || getReferenceString(serviceFacility) === onFile?.reference) {
+    if (getReferenceString(chosenSite) === onFile?.reference) {
       return proposal;
     }
-    const site = isResource(serviceFacility) ? serviceFacility : await medplum.readReference(serviceFacility);
+    const site = isResource(chosenSite) ? chosenSite : await medplum.readReference(chosenSite);
     return {
       ...proposal,
       supportingInformation: [...(proposal.supportingInformation ?? []), toAppointmentSiteReference(site)],
@@ -723,7 +726,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   }
 
   async function handleSubmit(): Promise<void> {
-    if (!chosen || detailsOutstanding) {
+    if (!chosen || !serviceFacility || detailsOutstanding) {
       return;
     }
 
@@ -736,9 +739,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         }
         // The site stamped on the booking carries its name, so a pre-filled reference is
         // read here rather than holding up the form while it loads.
-        const site =
-          serviceFacility &&
-          (isResource(serviceFacility) ? serviceFacility : await medplum.readReference(serviceFacility));
+        const site = isResource(serviceFacility) ? serviceFacility : await medplum.readReference(serviceFacility);
         const booking = buildBooking({
           proposal: chosen,
           patient,
@@ -752,7 +753,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       } else {
         // A reschedule updates a subset of fields, and does not collect all
         // the other fields that an original booking requires.
-        await onSubmit(await withChangedSite(chosen), { manual });
+        await onSubmit(await withChangedSite(chosen, serviceFacility), { manual });
       }
       setWritten(true);
     } catch (error) {
@@ -1335,7 +1336,7 @@ interface BuildBookingOptions {
   readonly proposal: Appointment;
   readonly patient: WithId<Patient>;
   /** The site it is held at: the facility, not the room. */
-  readonly site: WithId<Location> | undefined;
+  readonly site: WithId<Location>;
   /** The codes and attestation given. */
   readonly values: BookingRequirementValues;
   /** The notes, as typed. */
@@ -1371,9 +1372,7 @@ function buildBooking(options: BuildBookingOptions): Appointment {
       : []),
     ...(extensions ?? []),
   ];
-  const supportingInformation = site
-    ? [...(proposal.supportingInformation ?? []), toAppointmentSiteReference(site)]
-    : undefined;
+  const supportingInformation = [...(proposal.supportingInformation ?? []), toAppointmentSiteReference(site)];
   // FHIR has no empty strings, so blank notes are left off.
   const trimmedComment = comment.trim();
 
@@ -1389,7 +1388,7 @@ function buildBooking(options: BuildBookingOptions): Appointment {
     ...(serviceType.length > 0 && { serviceType }),
     ...(reasonCode.length > 0 && { reasonCode }),
     ...(extension.length > 0 && { extension }),
-    ...(supportingInformation && { supportingInformation }),
+    supportingInformation,
     ...(trimmedComment && { comment: trimmedComment }),
   };
 }

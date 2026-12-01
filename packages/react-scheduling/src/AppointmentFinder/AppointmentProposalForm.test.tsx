@@ -50,6 +50,7 @@ import {
 import {
   addRow,
   bookButton,
+  changeSite,
   chooseActor,
   chooseAuthorizedService,
   chooseDay,
@@ -129,19 +130,6 @@ function proposedAppointment(): Appointment {
  */
 function withoutActorDisplay(schedule: WithId<Schedule>): WithId<Schedule> {
   return { ...schedule, actor: schedule.actor.map(({ display: _display, ...actor }) => actor) };
-}
-
-/**
- * Moves the site field to another site. Holding one value hides its search box, so the
- * pill comes off first, as it does for a user.
- *
- * @param from - The site chosen now.
- * @param query - What to type for the new one.
- * @param to - The new site, as the field lists it.
- */
-async function changeSite(from: string, query: string, to: string): Promise<void> {
-  await removePill(from);
-  await chooseSite(query, to);
 }
 
 describe('AppointmentProposalForm', () => {

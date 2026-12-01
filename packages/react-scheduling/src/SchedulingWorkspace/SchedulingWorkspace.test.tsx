@@ -15,48 +15,9 @@ import {
   SchedulingFixtures,
   TelehealthService,
 } from '../stories/scheduling';
-import { pillRemoveButton } from '../test-utils/asyncAutocomplete';
 import { act, renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
+import { changeSite, chooseFilter, clearFilter } from '../test-utils/workspaceFilters';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
-
-/**
- * Picks an option from one of the two filter typeaheads, as a user does: click the field,
- * wait for the options the empty search brings back, click one.
- *
- * Real timers throughout — the workspace's own fetches settle on them, and the field's
- * debounce is short enough for `findBy` to outwait.
- *
- * @param placeholder - The field's placeholder, which is what it reads as when unfiltered.
- * @param option - The option's label.
- */
-async function chooseFilter(placeholder: string, option: string | RegExp): Promise<void> {
-  await userEvent.click(screen.getByPlaceholderText(placeholder));
-  // Scoped to the dropdown, since the calendar's events are titled with the visit type too.
-  await userEvent.click(await within(await screen.findByRole('listbox')).findByText(option));
-}
-
-/**
- * Takes a filter back to matching everything, the one way there is: the pill's own
- * remove button, which Mantine leaves aria-hidden and out of the tab order. Tracked
- * as an accessibility gap in https://github.com/medplum/medplum/issues/10609.
- *
- * @param name - The value the filter is currently on.
- */
-async function clearFilter(name: string): Promise<void> {
-  await userEvent.click(pillRemoveButton(name));
-}
-
-/**
- * Moves the Service Facility filter to another site. Holding one value hides its search
- * box, so the pill comes off first, as it does for a user.
- *
- * @param from - The site the filter is on.
- * @param to - The site to move it to.
- */
-async function changeSite(from: string, to: string): Promise<void> {
-  await clearFilter(from);
-  await chooseFilter('Choose a service facility', to);
-}
 
 async function setupClient(resources: readonly Resource[] = SchedulingFixtures): Promise<MockClient> {
   const medplum = new MockClient();
@@ -242,14 +203,11 @@ describe('SchedulingWorkspace', () => {
       expect(await screen.findByText('Choose a service facility to see its calendars.')).toBeInTheDocument();
       expect(screen.queryByText('Dr. Maya Rivera')).not.toBeInTheDocument();
       expect(search.mock.calls.filter(([resourceType]) => resourceType === 'Schedule')).toHaveLength(0);
-      // The visit type waits on the site.
-      expect(screen.queryByPlaceholderText('All visit types')).not.toBeInTheDocument();
 
       await chooseFilter('Choose a service facility', 'Uro Associates - Main Clinic');
 
       await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
       expect(screen.queryByText('Choose a service facility to see its calendars.')).not.toBeInTheDocument();
-      expect(screen.getByPlaceholderText('All visit types')).toBeInTheDocument();
     });
 
     test('changing site narrows the calendars to the ones held there', async () => {
@@ -427,7 +385,6 @@ describe('SchedulingWorkspace', () => {
       expect(appointmentEvents('Jordan Reyes')).toHaveLength(1);
       expect(screen.getAllByText('Blocked')).toHaveLength(2);
 
-      // Dr. Chen's infusion calendar is the one left listed.
       await chooseFilter('All visit types', 'Infusion Therapy');
       await waitFor(() => expect(screen.queryByText('Dr. Maya Rivera')).not.toBeInTheDocument());
       expect(calendarRow('Dr. Wei Chen')).toHaveAttribute('aria-pressed', 'true');

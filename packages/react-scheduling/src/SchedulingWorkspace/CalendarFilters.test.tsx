@@ -11,6 +11,7 @@ import {
   settleAutocomplete,
   typeInAutocomplete,
 } from '../test-utils/asyncAutocomplete';
+import { changeSite, chooseSite } from '../test-utils/bookingForm';
 import { renderWithMedplum, screen } from '../test-utils/render';
 import type { CalendarFilterValues } from './CalendarFilters';
 import { CalendarFilters } from './CalendarFilters';
@@ -51,23 +52,6 @@ function serviceFacilityField(): HTMLElement {
 
 function serviceField(): HTMLElement {
   return screen.getByPlaceholderText('All visit types');
-}
-
-async function chooseSite(name: string): Promise<void> {
-  await openAutocomplete(serviceFacilityField());
-  await clickAutocompleteOption(name);
-  await settleAutocomplete();
-}
-
-/**
- * Moves the site field from one site to another. Holding one value hides the search box,
- * so the pill comes off first, as it does for a user.
- * @param from - The site chosen now.
- * @param to - The site to choose instead.
- */
-async function changeSite(from: string, to: string): Promise<void> {
-  await removePill(from);
-  await chooseSite(to);
 }
 
 describe('CalendarFilters', () => {
@@ -127,7 +111,7 @@ describe('CalendarFilters', () => {
 
     test('taking the pill off leaves no site chosen', async () => {
       const { latest } = setup();
-      await chooseSite('Uro Associates - Satellite');
+      await chooseSite('Satellite', 'Uro Associates - Satellite');
       expect(latest().serviceFacility?.id).toBe('satellite-clinic');
 
       // The pill's own remove button: it is aria-hidden with tabindex=-1, and capping the
@@ -149,7 +133,7 @@ describe('CalendarFilters', () => {
 
       expect(screen.queryByPlaceholderText('All visit types')).not.toBeInTheDocument();
 
-      await chooseSite('Uro Associates - Main Clinic');
+      await chooseSite('Main', 'Uro Associates - Main Clinic');
 
       expect(serviceField()).toBeInTheDocument();
     });
@@ -197,7 +181,7 @@ describe('CalendarFilters', () => {
 
     test('a chosen site narrows the visit types to the ones held there', async () => {
       setup();
-      await chooseSite('Uro Associates - Satellite');
+      await chooseSite('Satellite', 'Uro Associates - Satellite');
 
       await openAutocomplete(serviceField());
 
@@ -245,7 +229,7 @@ describe('CalendarFilters', () => {
       await clickAutocompleteOption('Ultrasound Imaging');
       expect(latest().service?.id).toBe('ultrasound-imaging');
 
-      await changeSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
+      await changeSite('Uro Associates - Main Clinic', 'Satellite', 'Uro Associates - Satellite');
 
       expect(latest().service).toBeUndefined();
       // Reported *and* shown: the field ignores `defaultValue` after mount, so a stale
@@ -259,7 +243,7 @@ describe('CalendarFilters', () => {
       await openAutocomplete(serviceField());
       await clickAutocompleteOption('Telehealth Consult');
 
-      await changeSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
+      await changeSite('Uro Associates - Main Clinic', 'Satellite', 'Uro Associates - Satellite');
 
       expect(latest().service?.id).toBe('telehealth-consult');
     });
