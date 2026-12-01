@@ -80,10 +80,10 @@ async function candidatesFor(
   actorType: SchedulingActorType,
   options?: { query?: string; location?: WithId<Location> }
 ): Promise<ScheduleCandidate[]> {
-  return searchScheduleCandidates(medplum, service, {
+  return searchScheduleCandidates(medplum, [service], {
     actorType,
     query: options?.query ?? '',
-    location: options?.location,
+    locations: options?.location && [options.location],
   });
 }
 
@@ -341,7 +341,7 @@ describe('searchScheduleCandidates', () => {
   test('Lists every active, bookable schedule unconstrained by service type when no service is given', async () => {
     const medplum = await setupSurgicalClient();
 
-    const candidates = await searchScheduleCandidates(medplum, undefined, { actorType: 'Practitioner', query: '' });
+    const candidates = await searchScheduleCandidates(medplum, [], { actorType: 'Practitioner', query: '' });
 
     // No `service-type` criteria sent, and schedules tied to different services
     // (ultrasound imaging, surgery) are offered side by side.
@@ -413,7 +413,7 @@ describe('searchScheduleCandidates', () => {
   test('Throws on a non-bookable actor type', async () => {
     const medplum = await setupClient();
     await expect(() =>
-      searchScheduleCandidates(medplum, undefined, { actorType: 'HealthcareService', query: '' })
+      searchScheduleCandidates(medplum, [], { actorType: 'HealthcareService', query: '' })
     ).rejects.toThrow();
   });
 });
@@ -440,10 +440,10 @@ describe('narrowing to a location', () => {
   test('Keeps the rooms at any one of several sites', async () => {
     const medplum = await setupClient();
 
-    const kept = await searchScheduleCandidates(medplum, UltrasoundImagingService, {
+    const kept = await searchScheduleCandidates(medplum, [UltrasoundImagingService], {
       actorType: 'Location',
       query: '',
-      location: [SatelliteClinic, MainClinic],
+      locations: [SatelliteClinic, MainClinic],
     });
 
     expect(roomsOf(kept)).toStrictEqual(['Exam Room A', 'Exam Room B', 'Satellite Exam Room']);
@@ -642,10 +642,10 @@ describe('narrowing to a location', () => {
     await addSitedSurgeon(medplum, 'Dr. Elsewhere', ['Location/other-clinic']);
     const searchResources = vi.spyOn(medplum, 'searchResources');
 
-    const kept = await searchScheduleCandidates(medplum, SurgeryService, {
+    const kept = await searchScheduleCandidates(medplum, [SurgeryService], {
       actorType: 'Practitioner',
       query: '',
-      location: [MainClinic, SatelliteClinic],
+      locations: [MainClinic, SatelliteClinic],
     });
 
     expect(providersOf(kept)).toEqual(expect.arrayContaining(['Dr. Main', 'Dr. Satellite']));

@@ -292,10 +292,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
         // We search for a large number of schedule candidates here because we
         // do client-side filtering based on locations in the list. Follow up:
         // https://github.com/medplum/medplum/issues/10618
-        const candidates = await searchScheduleCandidates(medplum, selectedServices, {
+        const candidates = await searchScheduleCandidates(medplum, selectedServices ?? [], {
           actorType,
           query: '',
-          location: selectedServiceFacilities,
+          locations: selectedServiceFacilities,
           signal: controller.signal,
           count: 250,
         });
