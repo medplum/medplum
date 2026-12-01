@@ -121,6 +121,7 @@ export async function awsTextractHandler(req: FhirRequest): Promise<FhirResponse
 
   const mediaProps: Partial<Media> = {
     subject: subject,
+    partOf: [source],
   };
 
   await createBinaryAndMedia(
@@ -173,6 +174,7 @@ async function createBinaryAndMedia(
     content: {
       contentType,
       url: getReferenceString(binary),
+      title: filename,
     },
     ...mediaProps,
   });

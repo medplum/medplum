@@ -8,7 +8,7 @@ import {
   TextractClient,
 } from '@aws-sdk/client-textract';
 import { ContentType } from '@medplum/core';
-import type { Binary, Media } from '@medplum/fhirtypes';
+import type { Binary, DocumentReference, Media } from '@medplum/fhirtypes';
 import type { AwsClientStub } from 'aws-sdk-client-mock';
 import { mockClient } from 'aws-sdk-client-mock';
 import express from 'express';
@@ -57,12 +57,24 @@ describe('AWS Textract', () => {
     mockComprehendClient.restore();
   });
 
-  async function getOutputBinary(accessToken: string): Promise<Binary> {
+  async function getOutputMedia(accessToken: string, count = 1): Promise<Media[]> {
     const searchRes = await request(app)
-      .get('/fhir/R4/Media?_sort=-_lastUpdated&_count=1')
+      .get(`/fhir/R4/Media?_sort=-_lastUpdated&_count=${count}`)
       .set('Authorization', 'Bearer ' + accessToken);
     expect(searchRes).toHaveStatus(200);
-    const output = searchRes.body.entry[0].resource as Media;
+    return searchRes.body.entry.map((e: { resource: Media }) => e.resource);
+  }
+
+  async function getDocumentReference(accessToken: string, id: string): Promise<DocumentReference> {
+    const res = await request(app)
+      .get(`/fhir/R4/DocumentReference/${id}`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(200);
+    return res.body as DocumentReference;
+  }
+
+  async function getOutputBinary(accessToken: string): Promise<Binary> {
+    const [output] = await getOutputMedia(accessToken);
     // content.url is a presigned storage URL of the form /storage/<id>/<versionId>
     const binaryId = new URL(output.content.url as string).pathname.split('/').filter(Boolean)[1];
     const binaryRes = await request(app)
@@ -117,6 +129,10 @@ describe('AWS Textract', () => {
 
     const output = await getOutputBinary(accessToken);
     expect(output.securityContext?.reference).toStrictEqual(patientRef);
+
+    const [media] = await getOutputMedia(accessToken);
+    expect(media.partOf?.map((r) => r.reference)).toStrictEqual(['Media/' + res2.body.id]);
+    expect(media.content.title).toBe('textract.json');
   });
 
   test('Paginated results', async () => {
@@ -265,6 +281,15 @@ describe('AWS Textract', () => {
 
     const output = await getOutputBinary(accessToken);
     expect(output.securityContext?.reference).toStrictEqual('DocumentReference/' + res2.body.id);
+
+    const [media] = await getOutputMedia(accessToken);
+    expect(media.partOf?.map((r) => r.reference)).toStrictEqual(['DocumentReference/' + res2.body.id]);
+    expect(media.content.title).toBe('textract.json');
+
+    // The source document is not modified
+    const doc = await getDocumentReference(accessToken, res2.body.id);
+    expect(doc.meta?.versionId).toBe(res2.body.meta.versionId);
+    expect(doc.context).toBeUndefined();
   });
 
   test('DocumentReference with Comprehend', async () => {
@@ -308,6 +333,12 @@ describe('AWS Textract', () => {
       .send({ comprehend: true });
     expect(res3).toHaveStatus(200);
     expect(res3.body.Blocks).toBeDefined();
+
+    const outputs = await getOutputMedia(accessToken, 2);
+    expect(outputs.map((m) => m.content.title).sort()).toStrictEqual(['comprehend.json', 'textract.json']);
+    for (const media of outputs) {
+      expect(media.partOf?.map((r) => r.reference)).toStrictEqual(['DocumentReference/' + res2.body.id]);
+    }
   });
 
   test('DocumentReference with no attachment URL', async () => {
