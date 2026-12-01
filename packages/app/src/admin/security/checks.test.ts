@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AccessPolicy, AccessPolicyIpAccessRule, Project, ProjectMembership, User } from '@medplum/fhirtypes';
 import type { SecretRotation, SecurityCheckInput } from './checks';
-import { analyzeProjectSecurity, isAdminFinding, listAdmins, listClients } from './checks';
+import { analyzeProjectSecurity, isAdminFinding, listAdmins, listClients, MAX_FINDINGS_PER_CHECK } from './checks';
 
 const NOW = new Date('2026-11-23T00:00:00Z');
 const DAY = 86_400_000;
@@ -232,6 +232,18 @@ describe('security checks', () => {
     ]);
     input.accessPolicies.push(policy('pc', { resource: [{ resourceType: '*', criteria: '*?_compartment=%patient' }] }));
     expect(findingIds(input)).toEqual(expected);
+  });
+
+  test('caps findings per check', () => {
+    const clients = Array.from({ length: MAX_FINDINGS_PER_CHECK + 50 }, (_, i) =>
+      member(`c${i}`, `ClientApplication/c${i}`, { accessPolicy: { reference: 'AccessPolicy/a1' } })
+    );
+    const findings = analyzeProjectSecurity(projectInput(clients));
+    expect(findings).toHaveLength(MAX_FINDINGS_PER_CHECK + 1);
+    expect(findings.find((f) => f.id === 'client-no-ip/more')).toMatchObject({
+      severity: 'medium',
+      title: expect.stringMatching(/^…and 50 more findings like "Client ".+" has no IP restriction"$/),
+    });
   });
 
   test('inactive members', () => {

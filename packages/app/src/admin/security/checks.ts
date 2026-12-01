@@ -12,6 +12,8 @@ export const MAX_STAFF_ADMIN_RATIO = 0.25;
 export const MIN_STAFF_FOR_ADMIN_RATIO = 8;
 export const SECRET_MAX_AGE_DAYS = 180;
 export const STAFF_ADMINS_FINDING_ID = 'staff-admins';
+export const MAX_FINDINGS_PER_CHECK = 100;
+export const MAX_FINDINGS = 1000;
 const CLIENT_ADMIN_FINDING_PREFIX = 'client-admin';
 
 const PUBLIC_EMAIL_DOMAINS = new Set([
@@ -179,6 +181,8 @@ export function listClients(input: SecurityCheckInput): ClientEntry[] {
 
 /**
  * Runs all deterministic security checks against a project's configuration.
+ * Each check keeps at most `MAX_FINDINGS_PER_CHECK` findings and the total is capped at `MAX_FINDINGS`; findings
+ * beyond a cap are replaced by a summary finding with the true count.
  * @param input - The project resources to analyze.
  * @returns Findings sorted by severity, most severe first.
  */
@@ -193,9 +197,66 @@ export function analyzeProjectSecurity(input: SecurityCheckInput): SecurityFindi
   findings.push(...checkAdmins(active));
   findings.push(...checkStaffEmails(input.project, active, input.users));
 
+  return capTotal(sortFindings(capPerCheck(sortFindings(findings))));
+}
+
+function sortFindings(findings: SecurityFinding[]): SecurityFinding[] {
   return findings.sort(
     (a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity) || a.title.localeCompare(b.title)
   );
+}
+
+/**
+ * Keeps the first `MAX_FINDINGS_PER_CHECK` findings of each check and summarizes the rest.
+ * @param findings - Findings sorted by severity.
+ * @returns The kept findings plus one summary finding per check that overflowed.
+ */
+function capPerCheck(findings: SecurityFinding[]): SecurityFinding[] {
+  const byCheck = new Map<string, SecurityFinding[]>();
+  for (const finding of findings) {
+    const check = finding.id.split('/')[0];
+    const group = byCheck.get(check);
+    if (group) {
+      group.push(finding);
+    } else {
+      byCheck.set(check, [finding]);
+    }
+  }
+  const result: SecurityFinding[] = [];
+  for (const [check, group] of byCheck) {
+    result.push(...group.slice(0, MAX_FINDINGS_PER_CHECK));
+    const dropped = group.slice(MAX_FINDINGS_PER_CHECK);
+    if (dropped.length > 0) {
+      result.push({
+        id: `${check}/more`,
+        severity: dropped[0].severity,
+        title: `…and ${dropped.length} more findings like "${dropped[0].title}"`,
+        description: `This check found ${group.length} issues. Only the first ${MAX_FINDINGS_PER_CHECK} are listed. Fix those and run the check again to see the rest.`,
+      });
+    }
+  }
+  return result;
+}
+
+/**
+ * Keeps the first `MAX_FINDINGS` findings and summarizes the rest.
+ * @param findings - Findings sorted by severity.
+ * @returns At most `MAX_FINDINGS` findings, plus one summary finding when any were dropped.
+ */
+function capTotal(findings: SecurityFinding[]): SecurityFinding[] {
+  if (findings.length <= MAX_FINDINGS) {
+    return findings;
+  }
+  const dropped = findings.slice(MAX_FINDINGS);
+  return [
+    ...findings.slice(0, MAX_FINDINGS),
+    {
+      id: 'findings-truncated',
+      severity: dropped[0].severity,
+      title: `…and ${dropped.length} more findings`,
+      description: `This check found ${findings.length} issues. Only the first ${MAX_FINDINGS} are listed. Fix those and run the check again to see the rest.`,
+    },
+  ];
 }
 
 function checkMembership(

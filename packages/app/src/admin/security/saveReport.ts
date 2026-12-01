@@ -75,7 +75,7 @@ export async function saveSecurityReport(
 export async function loadLatestSecurityReport(medplum: MedplumClient): Promise<SecurityCheckResult | undefined> {
   const doc = await medplum.searchOne(
     'DocumentReference',
-    { identifier: `${SECURITY_REPORT_IDENTIFIER_SYSTEM}|`, _sort: '-date' },
+    { identifier: `${SECURITY_REPORT_IDENTIFIER_SYSTEM}|`, _project: getProjectId(medplum), _sort: '-date' },
     { cache: 'no-cache' }
   );
   const url = doc?.content[0]?.attachment.url;

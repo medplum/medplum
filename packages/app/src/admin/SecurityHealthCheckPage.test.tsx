@@ -39,8 +39,9 @@ describe('SecurityHealthCheckPage', () => {
 
   test('flags a client admin with no access policy', async () => {
     const { medplum, project } = await setup();
-    const client = await medplum.createResource({
+    const client = await medplum.createResource<ClientApplication>({
       resourceType: 'ClientApplication',
+      meta: { project: project.id },
       name: 'Test Client',
       secret: 'abc',
     });
@@ -87,26 +88,30 @@ describe('SecurityHealthCheckPage', () => {
     expect(binary).toMatchObject({ contentType: 'application/json', securityContext: { reference: 'Project/p123' } });
   });
 
-  test('opens the last saved report without running a new check', async () => {
-    const { medplum } = await setup();
-    await medplum.createResource<DocumentReference>({
+  test('opens the last saved report of the current project without running a new check', async () => {
+    const { medplum, project } = await setup();
+    const savedReport = (projectId: string, date: string, url: string): DocumentReference => ({
       resourceType: 'DocumentReference',
+      meta: { project: projectId },
       status: 'current',
-      identifier: [{ system: 'https://medplum.com/fhir/security-health-check-report', value: 'r1' }],
-      date: '2026-11-01T00:00:00.000Z',
-      content: [{ attachment: { url: 'https://example.com/binary/report', contentType: 'application/json' } }],
+      identifier: [{ system: 'https://medplum.com/fhir/security-health-check-report', value: url }],
+      date,
+      content: [{ attachment: { url, contentType: 'application/json' } }],
     });
+    await medplum.createResource(savedReport(project.id, '2026-11-01T00:00:00.000Z', 'https://example.com/report'));
+    await medplum.createResource(savedReport('other', '2026-11-02T00:00:00.000Z', 'https://example.com/other'));
     const report = {
       checkedAt: '2026-11-01T00:00:00.000Z',
       findings: [{ id: 'f1', severity: 'high', title: 'Saved finding', description: 'From the saved report' }],
       clients: [],
       admins: [],
     };
-    vi.spyOn(medplum, 'download').mockResolvedValue(new Blob([JSON.stringify(report)]));
+    const download = vi.spyOn(medplum, 'download').mockResolvedValue(new Blob([JSON.stringify(report)]));
     const search = vi.spyOn(medplum, 'searchResourcePages');
 
     renderAppRoutes(medplum, '/admin/security');
     expect(await screen.findByText('Saved finding')).toBeInTheDocument();
+    expect(download).toHaveBeenCalledWith('https://example.com/report');
     expect(screen.getByText(/^Last checked/)).toBeInTheDocument();
     expect(search).not.toHaveBeenCalled();
 
@@ -176,6 +181,7 @@ describe('SecurityHealthCheckPage', () => {
     const { medplum, project } = await setup();
     const client = await medplum.createResource<ClientApplication>({
       resourceType: 'ClientApplication',
+      meta: { project: project.id },
       name: 'Old Client',
       secret: 'abc',
     });
@@ -201,6 +207,23 @@ describe('SecurityHealthCheckPage', () => {
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: /^Clients \(/ }));
     expect(await screen.findByText('At least 200 days')).toBeInTheDocument();
+  });
+
+  test('flags patients without an access policy', async () => {
+    const { medplum, project } = await setup();
+    for (const active of [true, false, undefined]) {
+      await medplum.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: { reference: `Project/${project.id}` },
+        user: { reference: 'User/patient' },
+        profile: { reference: 'Patient/pt1' },
+        active,
+      });
+    }
+
+    renderAppRoutes(medplum, '/admin/security');
+    expect(await screen.findAllByText('Patient "Patient/pt1" has no access policy')).toHaveLength(2);
+    expect(screen.getByText('High (2)')).toBeInTheDocument();
   });
 
   test('shows an error and runs again', async () => {

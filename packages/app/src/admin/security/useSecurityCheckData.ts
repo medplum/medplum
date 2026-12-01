@@ -3,6 +3,7 @@
 import type { MedplumClient, MedplumRequestOptions, WithId } from '@medplum/core';
 import { DEFAULT_MAX_SEARCH_COUNT, isReference, normalizeErrorString, resolveId } from '@medplum/core';
 import type {
+  AccessPolicy,
   Bot,
   ClientApplication,
   ExtractResource,
@@ -19,8 +20,9 @@ import { analyzeProjectSecurity, listAdmins, listClients } from './checks';
 import { loadLatestSecurityReport, saveSecurityReport } from './saveReport';
 
 const NO_CACHE: MedplumRequestOptions = { cache: 'no-cache' };
-const USER_ID_CHUNK_SIZE = 100;
+const ID_CHUNK_SIZE = 100;
 const HISTORY_PAGE_SIZE = 100;
+const MAX_CONCURRENT_REQUESTS = 5;
 
 export interface SecurityCheckResult {
   readonly checkedAt: Date;
@@ -105,29 +107,36 @@ async function loadOrRunSecurityCheck(
 
 async function runSecurityCheck(medplum: MedplumClient): Promise<SecurityCheckResult> {
   const projectId = getProjectId(medplum);
-  const [projectResult, projectResource, memberships, accessPolicies, clients, bots] = await Promise.all([
+  const [projectResult, projectResource, otherMemberships, projectPolicies, clients, bots] = await Promise.all([
     medplum.get<{ project: Project }>(`admin/projects/${projectId}`, NO_CACHE),
     medplum.readResource('Project', projectId, NO_CACHE),
-    searchAll(medplum, 'ProjectMembership', { project: `Project/${projectId}` }),
-    searchAll(medplum, 'AccessPolicy'),
-    searchAll(medplum, 'ClientApplication'),
-    searchAll(medplum, 'Bot'),
+    searchAll(medplum, 'ProjectMembership', { project: `Project/${projectId}`, 'profile-type:not': 'Patient' }),
+    searchAll(medplum, 'AccessPolicy', { _project: projectId }),
+    searchAll(medplum, 'ClientApplication', { _project: projectId }),
+    searchAll(medplum, 'Bot', { _project: projectId }),
   ]);
 
-  const staffUserIds = memberships
+  const staffUserIds = otherMemberships
     .filter((m) => isReference(m.profile, 'Practitioner') && isReference(m.user, 'User'))
     .map((m) => resolveId(m.user))
     .filter((id): id is string => !!id);
 
   const [users, secretRotations] = await Promise.all([
-    searchUsers(medplum, staffUserIds),
+    searchByIds(medplum, 'User', staffUserIds),
     getSecretRotationTimes(medplum, clients),
   ]);
+
+  const patientMemberships = await searchAll(medplum, 'ProjectMembership', {
+    project: `Project/${projectId}`,
+    'profile-type': 'Patient',
+  });
+  const memberships = [...otherMemberships, ...patientMemberships];
+  const linkedPolicies = await searchByIds(medplum, 'AccessPolicy', getMissingPolicyIds(memberships, projectPolicies));
 
   const input: SecurityCheckInput = {
     project: projectResult.project,
     memberships,
-    accessPolicies,
+    accessPolicies: [...projectPolicies, ...linkedPolicies],
     users,
     secretRotations,
     names: getProfileNames(memberships, clients, bots, users),
@@ -198,13 +207,66 @@ function getProfileNames(
   return names;
 }
 
-async function searchUsers(medplum: MedplumClient, ids: string[]): Promise<User[]> {
-  const chunks: string[][] = [];
-  for (let i = 0; i < ids.length; i += USER_ID_CHUNK_SIZE) {
-    chunks.push(ids.slice(i, i + USER_ID_CHUNK_SIZE));
+/**
+ * Returns the ids of access policies referenced by memberships that were not loaded with the project,
+ * such as policies from a linked project.
+ * @param memberships - The project's memberships.
+ * @param loaded - The access policies already loaded.
+ * @returns The ids of the referenced policies that still need to be read.
+ */
+function getMissingPolicyIds(memberships: ProjectMembership[], loaded: AccessPolicy[]): string[] {
+  const loadedIds = new Set(loaded.map((p) => p.id));
+  const missing = new Set<string>();
+  for (const membership of memberships) {
+    for (const ref of [membership.accessPolicy, ...(membership.access?.map((a) => a.policy) ?? [])]) {
+      const id = resolveId(ref);
+      if (id && !loadedIds.has(id)) {
+        missing.add(id);
+      }
+    }
   }
-  const results = await Promise.all(chunks.map((chunk) => searchAll(medplum, 'User', { _id: chunk.join(',') })));
+  return [...missing];
+}
+
+/**
+ * Reads resources by ID in chunks, a few chunks at a time.
+ * @param medplum - The Medplum client.
+ * @param resourceType - The resource type to read.
+ * @param ids - The resource IDs.
+ * @returns The resources that could be read.
+ */
+async function searchByIds<RT extends ResourceType>(
+  medplum: MedplumClient,
+  resourceType: RT,
+  ids: string[]
+): Promise<WithId<ExtractResource<RT>>[]> {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += ID_CHUNK_SIZE) {
+    chunks.push(ids.slice(i, i + ID_CHUNK_SIZE));
+  }
+  const results = await mapWithConcurrency(chunks, (chunk) =>
+    searchAll(medplum, resourceType, { _id: chunk.join(',') })
+  );
   return results.flat();
+}
+
+/**
+ * Maps items through an async function, running at most `MAX_CONCURRENT_REQUESTS` at a time.
+ * @param items - The items to map.
+ * @param fn - The async mapping function.
+ * @returns The results, in item order.
+ */
+async function mapWithConcurrency<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_REQUESTS, items.length) }, worker));
+  return results;
 }
 
 /**
@@ -220,15 +282,14 @@ async function getSecretRotationTimes(
   clients: ClientApplication[]
 ): Promise<Map<string, SecretRotation>> {
   const result = new Map<string, SecretRotation>();
-  await Promise.all(
-    clients
-      .filter((client) => client.secret)
-      .map(async (client) => {
-        const rotation = await findSecretRotation(medplum, client);
-        if (rotation) {
-          result.set(`ClientApplication/${client.id}`, rotation);
-        }
-      })
+  await mapWithConcurrency(
+    clients.filter((client) => client.secret),
+    async (client) => {
+      const rotation = await findSecretRotation(medplum, client);
+      if (rotation) {
+        result.set(`ClientApplication/${client.id}`, rotation);
+      }
+    }
   );
   return result;
 }
