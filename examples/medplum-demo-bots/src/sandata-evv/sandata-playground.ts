@@ -11,7 +11,6 @@ import type { SandataRecordType, SandataResponse, SandataTransport } from './san
  * It answers instantly, with response bodies shaped like the samples in Sandata's alternate EVV specifications, and
  * rejects records the way Sandata does for a few common mistakes:
  *   - A client whose identifier starts with 999 is "not in the state's member file": -1021 Client_ID Not Found.
- *     In Missouri, this can clear after the state loads its data, so the Missouri config retries it.
  *   - A visit whose employee identifier starts with 999 references an unknown caregiver: -1031 Worker_ID Not Found.
  *   - A visit whose procedure code or modifiers aren't upper case letters and digits: -553 (Missouri's service error).
  *   - A visit that ends before it starts.

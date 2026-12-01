@@ -1,54 +1,29 @@
 {
-  "_comment": "Missouri (MO HealthNet / DSS), from the JSON samples and support guide in Missouri's EVV vendor materials. Codes are examples from those samples: verify every value against the current Missouri EVV vendor specification before use.",
   "provider": {
     "qualifier": "MedicaidID",
     "identifierSystem": "https://example.com/fhir/mo-medicaid-provider-id"
   },
   "client": {
-    "_comment": "The DCN (Departmental Client Number): exactly 8 digits, with leading zeros",
     "qualifier": "ClientMedicaidID",
     "visitQualifier": "ClientMedicaidID",
     "identifierSystem": "https://example.com/fhir/mo-dcn",
-    "transform": ["digitsOnly", { "padStart": [8, "0"] }],
-    "pattern": "^\\d{8}$"
+    "idLength": 8
   },
   "employee": {
-    "_comment": "The FCSR (Family Care Safety Registry) number: 8 digits, with leading zeros. Missouri doesn't use SSNs.",
     "qualifier": "EmployeeCustomID",
     "identifierSystem": "https://example.com/fhir/mo-fcsr",
-    "transform": ["digitsOnly", { "padStart": [8, "0"] }],
-    "pattern": "^\\d{8}$"
+    "idLength": 8
   },
   "timeZone": "US/Central",
   "serviceCodeSystem": "https://example.com/fhir/CodeSystem/home-care-services",
   "services": {
-    "_comment": "MODSS / DSDS / S5120 is the example from Missouri's visit JSON sample. TODO-VERIFY against the Missouri code table.",
     "personal-care": { "payerId": "MODSS", "payerProgram": "DSDS", "procedureCode": "S5120" }
   },
   "uppercaseCodes": true,
+  "clientExtras": { "birthDate": true, "phone": true, "county": true },
+  "fixedClientFields": { "MissingMedicaidID": false },
   "taskCodeSystem": "https://example.com/fhir/CodeSystem/home-care-tasks",
   "taskIds": {},
   "reasonCodeSystem": "https://example.com/fhir/CodeSystem/evv-reason-codes",
-  "visitEventSystem": "https://example.com/fhir/CodeSystem/visit-verification-event",
-  "fields": {
-    "clients": {
-      "_comment": "Missouri matches clients on the DCN and date of birth together",
-      "ClientBirthDate": { "from": "%patient.birthDate", "transform": ["date"], "required": true },
-      "ClientPhone": {
-        "from": "%patient.telecom.where(system = 'phone')",
-        "items": {
-          "ClientPhoneType": { "from": "iif(use = 'mobile', 'Mobile', iif(use = 'work', 'Business', 'Home'))" },
-          "ClientPhone": { "from": "value", "transform": ["digitsOnly"] }
-        }
-      },
-      "ClientCounty": { "from": "%patient.address.where(use = 'home').district" },
-      "MissingMedicaidID": { "value": false }
-    }
-  },
-  "sendOrder": ["clients", "employees"],
-  "retry": {
-    "_comment": "Missouri: Client_ID Not Found can clear once the state's member file loads; resubmit after 24 hours",
-    "errorCodes": ["-1021"],
-    "afterMinutes": 1440
-  }
+  "visitEventSystem": "https://example.com/fhir/CodeSystem/visit-verification-event"
 }
