@@ -6,6 +6,7 @@ import {
   StartDocumentTextDetectionCommand,
   TextractClient,
 } from '@aws-sdk/client-textract';
+import type { Operation } from '@medplum/core';
 import { ContentType, allOk, badRequest, createReference, getReferenceString, sleep } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { Binary, DocumentReference, Media, Reference, Resource } from '@medplum/fhirtypes';
@@ -124,32 +125,76 @@ export async function awsTextractHandler(req: FhirRequest): Promise<FhirResponse
     partOf: [source],
   };
 
-  await createBinaryAndMedia(
-    repo,
-    JSON.stringify(textractResult, null, 2),
-    ContentType.JSON,
-    'textract.json',
-    mediaProps,
-    securityContext
+  const outputs: Media[] = [];
+  outputs.push(
+    await createBinaryAndMedia(
+      repo,
+      JSON.stringify(textractResult, null, 2),
+      ContentType.JSON,
+      'textract.json',
+      mediaProps,
+      securityContext
+    )
   );
 
-  const options = req.body as undefined | { comprehend?: boolean };
+  const options = req.body as undefined | { comprehend?: boolean; linkResults?: boolean };
   if (options?.comprehend && textractResult?.Blocks) {
     const lines = textractResult.Blocks.filter((b) => b.BlockType === 'LINE').map((b) => b.Text ?? '');
     const text = lines.join('\n');
     const comprehendMedicalClient = new ComprehendMedicalClient({ region: awsRegion });
     const comprehendResult = await comprehendMedicalClient.send(new DetectEntitiesV2Command({ Text: text }));
-    await createBinaryAndMedia(
-      repo,
-      JSON.stringify(comprehendResult, null, 2),
-      ContentType.JSON,
-      'comprehend.json',
-      mediaProps,
-      securityContext
+    outputs.push(
+      await createBinaryAndMedia(
+        repo,
+        JSON.stringify(comprehendResult, null, 2),
+        ContentType.JSON,
+        'comprehend.json',
+        mediaProps,
+        securityContext
+      )
     );
   }
 
+  // Opt-in: linking updates the caller's document, which can fire Subscriptions on DocumentReference
+  // updates; one that runs $aws-textract again would loop. Skip when Textract did not produce a result.
+  const textractSucceeded = !!textractResult && textractResult.JobStatus !== 'FAILED';
+  if (options?.linkResults && resourceType === 'DocumentReference' && textractSucceeded) {
+    // The outputs are already saved, so a failed link should not fail the whole operation
+    try {
+      await linkOutputsToDocument(repo, id, outputs);
+    } catch (err) {
+      getLogger().warn('Failed to link Textract outputs to DocumentReference', {
+        documentReference: id,
+        outputs: outputs.map((media) => getReferenceString(media)),
+        error: err,
+      });
+    }
+  }
+
   return [allOk, textractResult as unknown as Resource];
+}
+
+/**
+ * Appends the output Media to the source document's `context.related`.
+ * The document is re-read first because it may have changed while Textract was running.
+ * The patch is pinned to the version that was read, because a JSON Patch `add` on an existing
+ * `context` or `context.related` would replace it.
+ * @param repo - The caller's repository.
+ * @param id - The source DocumentReference ID.
+ * @param outputs - The output Media to link.
+ */
+async function linkOutputsToDocument(repo: Repository, id: string, outputs: Media[]): Promise<void> {
+  const refs = outputs.map((media) => createReference(media));
+  const doc = await repo.readResource<DocumentReference>('DocumentReference', id);
+  let ops: Operation[];
+  if (!doc.context) {
+    ops = [{ op: 'add', path: '/context', value: { related: refs } }];
+  } else if (!doc.context.related) {
+    ops = [{ op: 'add', path: '/context/related', value: refs }];
+  } else {
+    ops = refs.map((ref) => ({ op: 'add', path: '/context/related/-', value: ref }));
+  }
+  await repo.patchResource('DocumentReference', id, ops, { ifMatch: doc.meta?.versionId });
 }
 
 async function createBinaryAndMedia(
