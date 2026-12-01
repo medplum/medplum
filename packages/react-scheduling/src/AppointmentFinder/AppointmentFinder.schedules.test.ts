@@ -356,6 +356,41 @@ describe('searchScheduleCandidates', () => {
     ]);
   });
 
+  test('Lists the schedules offering any one of several services, in one search', async () => {
+    const medplum = await setupSurgicalClient();
+
+    const either = await searchScheduleCandidates(medplum, [UltrasoundImagingService, SurgeryService], {
+      actorType: 'Practitioner',
+      query: '',
+    });
+
+    expect(medplum.search).toHaveBeenCalledTimes(1);
+    // Dr. Rivera and Dr. Okafor offer imaging alone, and the rest surgery alone.
+    expect(providersOf(either)).toStrictEqual([
+      'Dr. James Kim',
+      'Dr. Maria Martinez',
+      'Dr. Maya Rivera',
+      'Dr. Tunde Okafor',
+      'Dr. Wei Chen',
+    ]);
+  });
+
+  test('Checks each of several services itself when one of them has no codings to search by', async () => {
+    const medplum = await setupSurgicalClient();
+    const untyped: WithId<HealthcareService> = { ...UltrasoundImagingService, type: undefined };
+
+    const either = await searchScheduleCandidates(medplum, [untyped, SurgeryService], {
+      actorType: 'Practitioner',
+      query: '',
+    });
+
+    expect(querySentTo(medplum)).not.toHaveProperty('service-type');
+    // Alice Smith's schedule, which a MockClient seeds, offers neither.
+    expect(providersOf(either)).not.toContain('Alice Smith');
+    expect(providersOf(either)).toContain('Dr. Maya Rivera');
+    expect(providersOf(either)).toContain('Dr. Wei Chen');
+  });
+
   test('Lists actors by name, which is the order a field offers them in', async () => {
     const medplum = await setupClient();
     const abbot = await medplum.createResource<Practitioner>({
@@ -400,6 +435,18 @@ describe('narrowing to a location', () => {
     const kept = await candidatesFor(medplum, UltrasoundImagingService, 'Location', { location: SatelliteClinic });
 
     expect(roomsOf(kept)).toStrictEqual(['Satellite Exam Room']);
+  });
+
+  test('Keeps the rooms at any one of several sites', async () => {
+    const medplum = await setupClient();
+
+    const kept = await searchScheduleCandidates(medplum, UltrasoundImagingService, {
+      actorType: 'Location',
+      query: '',
+      location: [SatelliteClinic, MainClinic],
+    });
+
+    expect(roomsOf(kept)).toStrictEqual(['Exam Room A', 'Exam Room B', 'Satellite Exam Room']);
   });
 
   test('Keeps every room when no clinic was chosen', async () => {
@@ -585,6 +632,24 @@ describe('narrowing to a location', () => {
 
     // All four hold a role naming the clinic, so all four survive.
     expect(providersOf(kept).filter((name) => name.startsWith('Dr. Theatre'))).toHaveLength(4);
+    expect(searchResources.mock.calls.filter(([type]) => type === 'PractitionerRole')).toHaveLength(1);
+  });
+
+  test('Keeps a practitioner whose role names any one of several sites, with one search of the roles', async () => {
+    const medplum = await setupSurgicalClient();
+    await addSitedSurgeon(medplum, 'Dr. Main', ['Location/main-clinic']);
+    await addSitedSurgeon(medplum, 'Dr. Satellite', ['Location/satellite-clinic']);
+    await addSitedSurgeon(medplum, 'Dr. Elsewhere', ['Location/other-clinic']);
+    const searchResources = vi.spyOn(medplum, 'searchResources');
+
+    const kept = await searchScheduleCandidates(medplum, SurgeryService, {
+      actorType: 'Practitioner',
+      query: '',
+      location: [MainClinic, SatelliteClinic],
+    });
+
+    expect(providersOf(kept)).toEqual(expect.arrayContaining(['Dr. Main', 'Dr. Satellite']));
+    expect(providersOf(kept)).not.toContain('Dr. Elsewhere');
     expect(searchResources.mock.calls.filter(([type]) => type === 'PractitionerRole')).toHaveLength(1);
   });
 

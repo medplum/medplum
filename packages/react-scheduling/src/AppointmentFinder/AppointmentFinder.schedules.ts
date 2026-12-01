@@ -96,6 +96,10 @@ export function createActorRequirement(candidates: readonly ScheduleCandidate[] 
   return { id: `requirement-${nextRequirementId}`, candidates };
 }
 
+/** One site, or several of which any will do. */
+export type CandidateLocations =
+  Reference<Location> | WithId<Location> | readonly (Reference<Location> | WithId<Location>)[];
+
 export interface SearchScheduleCandidatesOptions {
   /** Which of the service's actors to offer. */
   readonly actorType: SchedulingActorType;
@@ -104,9 +108,9 @@ export interface SearchScheduleCandidatesOptions {
   /**
    * The site being booked at. Actors sited elsewhere are left out: a room or a
    * device anywhere inside it counts, a provider only if one of their
-   * PractitionerRoles names it.
+   * PractitionerRoles names it. Given several sites, an actor at any one of them is kept.
    */
-  readonly location?: Reference<Location> | WithId<Location>;
+  readonly location?: CandidateLocations;
   readonly signal?: AbortSignal;
   /** Maximum schedules to consider. Defaults to 25. */
   readonly count?: number;
@@ -156,19 +160,26 @@ function getActorCriteria(actorType: SchedulingActorType, query: string): Record
  * whose name matches what was typed.
  * @param medplum - The Medplum client.
  * @param service - The HealthcareService being booked, or undefined to search
- *   unconstrained by service type — every active, bookable schedule for the role.
+ *   unconstrained by service type — every active, bookable schedule for the role. Given
+ *   several, a schedule offering any one of them is found; given none, as for undefined.
  * @param options - The role, the text typed, the site, an abort signal, and a page size.
  * @returns The matching schedules, each with its actor, by display name.
  */
 export async function searchScheduleCandidates(
   medplum: MedplumClient,
-  service: WithId<HealthcareService> | undefined,
+  service: WithId<HealthcareService> | readonly WithId<HealthcareService>[] | undefined,
   options: SearchScheduleCandidatesOptions
 ): Promise<ScheduleCandidate[]> {
   const count = (options.count ?? DEFAULT_COUNT).toString();
   const actorCriteria = getActorCriteria(options.actorType, options.query);
 
-  const tokens = service ? getServiceTypeTokens(service) : [];
+  const services = [service].flat().filter(isDefined);
+  // A service naming no type can't be searched by one, so the search is left open for
+  // `toScheduleCandidate` to narrow.
+  const tokensByService = services.map(getServiceTypeTokens);
+  const tokens = tokensByService.every((serviceTokens) => serviceTokens.length > 0)
+    ? [...new Set(tokensByService.flat())]
+    : [];
   const typeCriteria = tokens.length > 0 ? { 'service-type': [...tokens, ALL_SERVICE_TYPES_TOKEN].join(',') } : {};
 
   const bundle = await medplum.search(
@@ -193,7 +204,7 @@ export async function searchScheduleCandidates(
   }
 
   const found = schedules
-    .map((schedule) => toScheduleCandidate(schedule, service, actorsByReference))
+    .map((schedule) => toScheduleCandidate(schedule, services, actorsByReference))
     .filter(isDefined);
 
   // Filter by location
@@ -211,10 +222,13 @@ function getServiceTypeTokens(service: HealthcareService): string[] {
 
 export function toScheduleCandidate(
   schedule: WithId<Schedule>,
-  service: WithId<HealthcareService> | undefined,
+  service: WithId<HealthcareService> | readonly WithId<HealthcareService>[] | undefined,
   actors: Map<string, SchedulingActorResource>
 ): ScheduleCandidate | undefined {
-  if (schedule.active === false || (service && !serviceTypeOffersService(schedule.serviceType, service))) {
+  const services = [service].flat().filter(isDefined);
+  const offersAny =
+    services.length === 0 || services.some((offered) => serviceTypeOffersService(schedule.serviceType, offered));
+  if (schedule.active === false || !offersAny) {
     return undefined;
   }
 
@@ -243,7 +257,7 @@ export interface FilterCandidatesOptions {
 }
 
 /**
- * Narrows candidates to the ones available at one location.
+ * Narrows candidates to the ones available at a location, or at any one of several.
  *
  * A candidate that says nothing about where it is, or whose ancestry cannot be
  * read, is kept: hiding something the caller may be entitled to book is worse
@@ -251,18 +265,19 @@ export interface FilterCandidatesOptions {
  *
  * @param medplum - The Medplum client.
  * @param candidates - Candidates to narrow.
- * @param location - The site being booked at, or undefined to keep everything.
+ * @param location - The site being booked at, or several of which any will do. Undefined or
+ *   empty keeps everything.
  * @param options - Abort signal.
  * @returns The candidates, minus the ones sited elsewhere.
  */
 export async function filterCandidatesByLocation(
   medplum: MedplumClient,
   candidates: readonly ScheduleCandidate[],
-  location: Reference<Location> | WithId<Location> | undefined,
+  location: CandidateLocations | undefined,
   options?: FilterCandidatesOptions
 ): Promise<ScheduleCandidate[]> {
-  const locationReference = location && getReferenceString(location);
-  if (!locationReference) {
+  const locationReferences = new Set([location].flat().filter(isDefined).map(getReferenceString).filter(isDefined));
+  if (locationReferences.size === 0) {
     return [...candidates];
   }
 
@@ -272,7 +287,9 @@ export async function filterCandidatesByLocation(
   // Test candidates concurrently & let the client's request cache collapse repeated
   // Location reads.
   const verdicts = await Promise.all(
-    candidates.map(async (candidate) => isCandidateAtLocation(candidate, medplum, locationReference, getRoles, options))
+    candidates.map(async (candidate) =>
+      isCandidateAtLocation(candidate, medplum, locationReferences, getRoles, options)
+    )
   );
 
   return candidates.filter((_, index) => verdicts[index]);
@@ -339,22 +356,22 @@ async function searchRolesByPractitioner(
 }
 
 /**
- * Reports whether one candidate can be booked at a location.
+ * Reports whether one candidate can be booked at any of the locations.
  *
  * Each role records where it is in a different place, so the role decides which
  * question to ask; a role that records nothing is kept.
  *
  * @param candidate - The candidate to site.
  * @param medplum - The Medplum client.
- * @param locationReference - The site being booked at.
+ * @param locationReferences - The sites being booked at.
  * @param getRoles - Reads the candidates' PractitionerRoles, once between them all.
  * @param options - Abort signal.
- * @returns Whether the candidate is available at the location, or says nothing about it.
+ * @returns Whether the candidate is available at one of the locations, or says nothing about it.
  */
 async function isCandidateAtLocation(
   candidate: ScheduleCandidate,
   medplum: MedplumClient,
-  locationReference: string,
+  locationReferences: ReadonlySet<string>,
   getRoles: () => Promise<ReadonlyMap<string, readonly PractitionerRole[]>>,
   options: FilterCandidatesOptions | undefined
 ): Promise<boolean> {
@@ -365,15 +382,15 @@ async function isCandidateAtLocation(
   switch (actorType) {
     case 'Location':
       // A room is the Location, so it sites itself.
-      return isWithinLocation(medplum, actorReference.reference, locationReference, options);
+      return isWithinLocation(medplum, actorReference.reference, locationReferences, options);
     case 'Device': {
       // Where a device is kept is recorded on the Device itself, which is only
       // to hand when the search could include it.
       const device = actor?.resourceType === 'Device' ? actor : undefined;
-      return isWithinLocation(medplum, device?.location?.reference, locationReference, options);
+      return isWithinLocation(medplum, device?.location?.reference, locationReferences, options);
     }
     case 'Practitioner':
-      return isPractitionerAtLocation(actorReference.reference, locationReference, getRoles);
+      return isPractitionerAtLocation(actorReference.reference, locationReferences, getRoles);
     case 'HealthcareService':
     case 'Patient':
     case 'PractitionerRole':
@@ -386,19 +403,19 @@ async function isCandidateAtLocation(
 }
 
 /**
- * Reports whether a practitioner practices at a location.
+ * Reports whether a practitioner practices at any of the locations.
  *
  * Where someone practices lives on their PractitionerRoles, and a person with no
  * role that names a location is kept rather than hidden.
  *
  * @param actorReference - The practitioner the schedule is held on.
- * @param locationReference - The site being booked at.
+ * @param locationReferences - The sites being booked at.
  * @param getRoles - Reads the candidates' PractitionerRoles, once between them all.
- * @returns Whether one of their roles names the site.
+ * @returns Whether one of their roles names one of the sites.
  */
 async function isPractitionerAtLocation(
   actorReference: string | undefined,
-  locationReference: string,
+  locationReferences: ReadonlySet<string>,
   getRoles: () => Promise<ReadonlyMap<string, readonly PractitionerRole[]>>
 ): Promise<boolean> {
   const roles = await getRoles();
@@ -408,21 +425,23 @@ async function isPractitionerAtLocation(
     // Nothing records where this person practices.
     return true;
   }
-  return practiceLocations.some((roleLocation) => roleLocation.reference === locationReference);
+  return practiceLocations.some(
+    (roleLocation) => roleLocation.reference !== undefined && locationReferences.has(roleLocation.reference)
+  );
 }
 
 /**
- * Walks up from a Location to the one being booked at.
+ * Walks up from a Location to one of those being booked at.
  * @param medplum - The Medplum client.
  * @param reference - The Location to start from, or undefined to say nothing.
- * @param locationReference - The Location being looked for.
+ * @param locationReferences - The Locations being looked for.
  * @param options - Abort signal.
- * @returns Whether the target is at or above the Location, or unknowable.
+ * @returns Whether a target is at or above the Location, or unknowable.
  */
 async function isWithinLocation(
   medplum: MedplumClient,
   reference: string | undefined,
-  locationReference: string,
+  locationReferences: ReadonlySet<string>,
   options: FilterCandidatesOptions | undefined
 ): Promise<boolean> {
   if (!reference) {
@@ -432,7 +451,7 @@ async function isWithinLocation(
   let current: string = reference;
 
   for (let depth = 0; depth < MAX_LOCATION_DEPTH; depth++) {
-    if (current === locationReference) {
+    if (locationReferences.has(current)) {
       return true;
     }
     const location = await readLocation(medplum, current, options);
@@ -441,7 +460,7 @@ async function isWithinLocation(
     }
     const parent = location.partOf?.reference;
     if (!parent) {
-      // The chain ends above this Location without passing through the target.
+      // The chain ends above this Location without passing through a target.
       return false;
     }
     current = parent;
