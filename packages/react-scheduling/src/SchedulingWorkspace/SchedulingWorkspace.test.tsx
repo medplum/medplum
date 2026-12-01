@@ -8,37 +8,16 @@ import type { SinonFakeTimers } from 'sinon';
 import { useFakeTimers } from 'sinon';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { BOOKABLE_ACTOR_TYPES } from '../actors';
-import { CalendarWeekFixtures, SatelliteClinic, SchedulingFixtures, TelehealthService } from '../stories/scheduling';
-import { pillRemoveButton } from '../test-utils/asyncAutocomplete';
+import {
+  CalendarWeekFixtures,
+  MainClinic,
+  SatelliteClinic,
+  SchedulingFixtures,
+  TelehealthService,
+} from '../stories/scheduling';
 import { act, renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
+import { changeFilterSite, chooseFilter, clearFilter } from '../test-utils/workspaceFilters';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
-
-/**
- * Picks an option from one of the two filter typeaheads, as a user does: click the field,
- * wait for the options the empty search brings back, click one.
- *
- * Real timers throughout — the workspace's own fetches settle on them, and the field's
- * debounce is short enough for `findBy` to outwait.
- *
- * @param placeholder - The field's placeholder, which is what it reads as when unfiltered.
- * @param option - The option's label.
- */
-async function chooseFilter(placeholder: string, option: string | RegExp): Promise<void> {
-  await userEvent.click(screen.getByPlaceholderText(placeholder));
-  // Scoped to the dropdown, since the calendar's events are titled with the visit type too.
-  await userEvent.click(await within(await screen.findByRole('listbox')).findByText(option));
-}
-
-/**
- * Takes a filter back to matching everything, the one way there is: the pill's own
- * remove button, which Mantine leaves aria-hidden and out of the tab order. Tracked
- * as an accessibility gap in https://github.com/medplum/medplum/issues/10609.
- *
- * @param name - The value the filter is currently on.
- */
-async function clearFilter(name: string): Promise<void> {
-  await userEvent.click(pillRemoveButton(name));
-}
 
 async function setupClient(resources: readonly Resource[] = SchedulingFixtures): Promise<MockClient> {
   const medplum = new MockClient();
@@ -104,7 +83,7 @@ async function serviceTypeColor(label: string): Promise<string | undefined> {
 describe('SchedulingWorkspace', () => {
   test('deselecting a provider marks its row inactive', async () => {
     const medplum = await setupClient();
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
     const providerRow = screen.getByText('Dr. Maya Rivera').closest('button') as HTMLElement;
@@ -117,7 +96,7 @@ describe('SchedulingWorkspace', () => {
 
   test('paints the workspace in the backgroundColor it is given', async () => {
     const medplum = await setupClient();
-    renderWithMedplum(<SchedulingWorkspace backgroundColor="gray.0" />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} backgroundColor="gray.0" />, medplum);
 
     await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
     const root = document.querySelector<HTMLElement>('[style*="--scheduling-workspace-background"]');
@@ -127,7 +106,7 @@ describe('SchedulingWorkspace', () => {
 
   test('deselecting a device marks its row inactive', async () => {
     const medplum = await setupClient();
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await waitFor(() => expect(screen.getByText('Ultrasound 1 (Main Campus)')).toBeInTheDocument());
     const deviceRow = screen.getByText('Ultrasound 1 (Main Campus)').closest('button') as HTMLElement;
@@ -140,7 +119,7 @@ describe('SchedulingWorkspace', () => {
 
   test('deselecting a room marks its row inactive', async () => {
     const medplum = await setupClient();
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await waitFor(() => expect(screen.getByText('Exam Room A')).toBeInTheDocument());
     const roomRow = screen.getByText('Exam Room A').closest('button') as HTMLElement;
@@ -153,7 +132,7 @@ describe('SchedulingWorkspace', () => {
 
   test('collapsing the sidebar hides it, and expanding it keeps what was deselected', async () => {
     const medplum = await setupClient();
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
     const providerRow = calendarRow('Dr. Maya Rivera');
@@ -172,7 +151,7 @@ describe('SchedulingWorkspace', () => {
 
   test('marks the filter toggle with how many filters are applied', async () => {
     const medplum = await setupClient();
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
     await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
 
     const toggle = screen.getByRole('button', { name: 'Hide Calendar Filters' });
@@ -192,12 +171,14 @@ describe('SchedulingWorkspace', () => {
     expect(toggle).not.toHaveAccessibleDescription();
 
     // An unchecked calendar a site takes off the list stops counting until it is listed again.
+    // The site itself never counts: every view has one.
     await userEvent.click(calendarRow('Exam Room A'));
-    await chooseFilter('All service facilities', 'Uro Associates - Satellite');
-    await waitFor(() => expect(screen.queryByText('Exam Room A')).not.toBeInTheDocument());
     expect(toggle).toHaveAccessibleDescription('1 Applied');
+    await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
+    await waitFor(() => expect(screen.queryByText('Exam Room A')).not.toBeInTheDocument());
+    expect(toggle).not.toHaveAccessibleDescription();
 
-    await clearFilter('Uro Associates - Satellite');
+    await changeFilterSite('Uro Associates - Satellite', 'Uro Associates - Main Clinic');
     await waitFor(() => expect(calendarRow('Exam Room A')).toHaveAttribute('aria-pressed', 'false'));
     expect(toggle).toHaveAccessibleDescription('1 Applied');
   });
@@ -207,37 +188,50 @@ describe('SchedulingWorkspace', () => {
     // and its Schedule, but no devices or rooms, so those two sections stay empty
     // without needing any scheduling fixtures.
     const medplum = await setupClient([]);
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await waitFor(() => expect(screen.getByText('No devices found')).toBeInTheDocument());
     expect(screen.getByText('No rooms found')).toBeInTheDocument();
   });
 
   describe('Service facility filter', () => {
-    test('choosing a site narrows the calendars to the ones held there', async () => {
+    test('lists and searches for no calendars until a site is chosen', async () => {
       const medplum = await setupClient();
+      const search = vi.spyOn(medplum, 'search');
       renderWithMedplum(<SchedulingWorkspace />, medplum);
+
+      expect(await screen.findByText('Choose a service facility to see its calendars.')).toBeInTheDocument();
+      expect(screen.queryByText('Dr. Maya Rivera')).not.toBeInTheDocument();
+      expect(search.mock.calls.filter(([resourceType]) => resourceType === 'Schedule')).toHaveLength(0);
+
+      await chooseFilter('Choose a service facility', 'Uro Associates - Main Clinic');
+
+      await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
+      expect(screen.queryByText('Choose a service facility to see its calendars.')).not.toBeInTheDocument();
+    });
+
+    test('changing site narrows the calendars to the ones held there', async () => {
+      const medplum = await setupClient();
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       await waitFor(() => expect(screen.getByText('Exam Room A')).toBeInTheDocument());
 
-      await chooseFilter('All service facilities', 'Uro Associates - Satellite');
+      await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
 
       // Exam Room A sits under the main clinic, two `partOf` hops from the satellite.
       await waitFor(() => expect(screen.queryByText('Exam Room A')).not.toBeInTheDocument());
       expect(screen.getByText('Satellite Exam Room')).toBeInTheDocument();
     });
 
-    test('going back to All service facilities restores the calendars a site hid', async () => {
+    test('taking the site off drops the calendars it listed', async () => {
       const medplum = await setupClient();
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
-
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
       await waitFor(() => expect(screen.getByText('Exam Room A')).toBeInTheDocument());
-      await chooseFilter('All service facilities', 'Uro Associates - Satellite');
-      await waitFor(() => expect(screen.queryByText('Exam Room A')).not.toBeInTheDocument());
 
-      await clearFilter('Uro Associates - Satellite');
+      await clearFilter('Uro Associates - Main Clinic');
 
-      await waitFor(() => expect(screen.getByText('Exam Room A')).toBeInTheDocument());
+      expect(await screen.findByText('Choose a service facility to see its calendars.')).toBeInTheDocument();
+      expect(screen.queryByText('Exam Room A')).not.toBeInTheDocument();
     });
 
     // Guards a performance regression. The candidate search is keyed on the chosen
@@ -248,7 +242,7 @@ describe('SchedulingWorkspace', () => {
     test('changing site searches the calendars only once', async () => {
       const medplum = await setupClient();
       const search = vi.spyOn(medplum, 'search');
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       // Start by selecting a HealthcareService the satellite also holds, so the site
       // change below leaves it standing and the search has a reason to re-fire.
@@ -257,8 +251,8 @@ describe('SchedulingWorkspace', () => {
       await waitFor(() => expect(screen.getByText('No providers or staff found')).toBeInTheDocument());
 
       search.mockClear();
-      await chooseFilter('All service facilities', 'Uro Associates - Satellite');
-      await waitFor(() => expect(screen.queryByPlaceholderText('All service facilities')).not.toBeInTheDocument());
+      await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
+      await waitFor(() => expect(screen.queryByPlaceholderText('Choose a service facility')).not.toBeInTheDocument());
       await waitFor(() => expect(screen.queryByLabelText(/^Loading /)).not.toBeInTheDocument());
 
       // The visit type still stands, so this is one site change and nothing else.
@@ -273,7 +267,7 @@ describe('SchedulingWorkspace', () => {
   describe('Visit Type filter', () => {
     test('starts on All, with every calendar listed', async () => {
       const medplum = await setupClient();
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
       // An empty field is what "all of them" reads as, so its placeholder standing —
@@ -285,7 +279,7 @@ describe('SchedulingWorkspace', () => {
 
     test('choosing a visit type narrows the calendars to the ones serving it', async () => {
       const medplum = await setupClient();
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
 
@@ -299,7 +293,7 @@ describe('SchedulingWorkspace', () => {
 
     test('choosing the visit type the calendars serve keeps them', async () => {
       const medplum = await setupClient();
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
 
@@ -311,7 +305,7 @@ describe('SchedulingWorkspace', () => {
 
     test('going back to All restores the calendars a visit type hid', async () => {
       const medplum = await setupClient();
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
       await chooseFilter('All visit types', 'Telehealth Consult');
@@ -325,7 +319,7 @@ describe('SchedulingWorkspace', () => {
 
     test('a calendar hidden by hand can still be un-hidden after a round trip that dropped it', async () => {
       const medplum = await setupClient();
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
       await userEvent.click(screen.getByText('Dr. Maya Rivera').closest('button') as HTMLElement);
@@ -348,7 +342,7 @@ describe('SchedulingWorkspace', () => {
 
     test('a calendar hidden by hand stays hidden across a visit type change', async () => {
       const medplum = await setupClient();
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
       await userEvent.click(screen.getByText('Dr. Maya Rivera').closest('button') as HTMLElement);
@@ -365,11 +359,23 @@ describe('SchedulingWorkspace', () => {
     const medplum = await setupClient();
     vi.spyOn(medplum, 'search').mockRejectedValue(new Error('Schedule search failed'));
 
-    renderWithMedplum(<SchedulingWorkspace />, medplum);
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
     await waitFor(() => {
       expect(within(screen.getByRole('alert')).getByText('Schedule search failed')).toBeInTheDocument();
     });
+  });
+
+  test('drops a failed search with the site it was for', async () => {
+    const medplum = await setupClient();
+    vi.spyOn(medplum, 'search').mockRejectedValue(new Error('Schedule search failed'));
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    await screen.findByText('Schedule search failed');
+
+    await clearFilter('Uro Associates - Main Clinic');
+
+    expect(await screen.findByText('Choose a service facility to see its calendars.')).toBeInTheDocument();
+    expect(screen.queryByText('Schedule search failed')).not.toBeInTheDocument();
   });
 
   describe('with CalendarWeekFixtures', () => {
@@ -384,7 +390,7 @@ describe('SchedulingWorkspace', () => {
       clock = useFakeTimers({ now: new Date(2020, 4, 4, 12, 5), shouldAdvanceTime: false, toFake: ['Date'] });
 
       const medplum = await setupClient([...SchedulingFixtures, ...CalendarWeekFixtures]);
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
       await waitFor(() => expect(appointmentEvents('Liam Jones')).toHaveLength(1));
       expect(appointmentEvents('Miles Cooper')).toHaveLength(1);
       expect(appointmentEvents('Jordan Reyes')).toHaveLength(2);
@@ -409,16 +415,14 @@ describe('SchedulingWorkspace', () => {
       const appointmentDetails = screen.getByRole('region', { name: 'Appointment details' });
       expect(within(appointmentDetails).queryByText(FILTERED_NOTICE)).not.toBeInTheDocument();
 
-      // Dr. Brown names no site and Exam Room A is at the main clinic, so both stay listed. Liam
-      // Jones's visit records no site, so goes. Exam Room A's maintenance is held by no visit, so
-      // stays on its calendar, beside the buffer of Dr. Chen's infusion at the main clinic.
-      await chooseFilter('All service facilities', 'Uro Associates - Main Clinic');
+      // Dr. Brown names no site, so stays listed, but Liam Jones's visit with Dr. Brown records the main
+      // clinic, so goes. Exam Room A is held at the main clinic, so goes too.
+      await changeFilterSite('Uro Associates - Main Clinic', 'Uro Associates - Satellite');
       await waitFor(() => expect(appointmentEvents('Liam Jones')).toHaveLength(0));
       expect(within(appointmentDetails).getByText(FILTERED_NOTICE)).toBeInTheDocument();
-      expect(appointmentEvents('Miles Cooper')).toHaveLength(1);
-      expect(screen.getAllByText('Blocked')).toHaveLength(2);
+      expect(appointmentEvents('Priya Shah')).toHaveLength(1);
       expect(calendarRow('Dr. Olivia Brown')).toHaveAttribute('aria-pressed', 'true');
-      expect(calendarRow('Exam Room A')).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByText('Exam Room A')).not.toBeInTheDocument();
     });
 
     test.each([
@@ -444,7 +448,7 @@ describe('SchedulingWorkspace', () => {
         );
         await act(() => Promise.allSettled(readReference.mock.results.map((result) => result.value)));
         expect(screen.getByText('Uro Associates - Satellite')).toBeInTheDocument();
-        expect(screen.queryByPlaceholderText('All service facilities')).not.toBeInTheDocument();
+        expect(screen.queryByPlaceholderText('Choose a service facility')).not.toBeInTheDocument();
         expect(calendarRow('Satellite Exam Room')).toHaveAttribute('aria-pressed', 'true');
         expect(screen.queryByText('Exam Room A')).not.toBeInTheDocument();
         // Dr. Rivera names no site, so stays listed, but Miles Cooper's visit with her records the main
@@ -457,7 +461,7 @@ describe('SchedulingWorkspace', () => {
         );
 
         // It is only where the filter starts.
-        await clearFilter('Uro Associates - Satellite');
+        await changeFilterSite('Uro Associates - Satellite', 'Uro Associates - Main Clinic');
         await waitFor(() => expect(appointmentEvents('Miles Cooper')).toHaveLength(1));
         expect(calendarRow('Exam Room A')).toHaveAttribute('aria-pressed', 'true');
         expect(screen.getAllByText('Blocked')).toHaveLength(2);
@@ -470,7 +474,7 @@ describe('SchedulingWorkspace', () => {
       clock = useFakeTimers({ now: new Date(2020, 4, 4, 12, 5), shouldAdvanceTime: false, toFake: ['Date'] });
 
       const medplum = await setupClient([...SchedulingFixtures, ...CalendarWeekFixtures]);
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
 
@@ -495,7 +499,10 @@ describe('SchedulingWorkspace', () => {
         extension: [...(TelehealthService.extension ?? []), { url: SchedulingColorURI, valueString: 'grape' }],
       };
       const fixtures = SchedulingFixtures.map((resource) => (resource === TelehealthService ? telehealth : resource));
-      renderWithMedplum(<SchedulingWorkspace />, await setupClient([...fixtures, ...CalendarWeekFixtures]));
+      renderWithMedplum(
+        <SchedulingWorkspace defaultServiceFacility={MainClinic} />,
+        await setupClient([...fixtures, ...CalendarWeekFixtures])
+      );
 
       // Liam Jones's telehealth visit is drawn in grape from the first, never in the color
       // Telehealth would otherwise be given.
@@ -568,13 +575,14 @@ describe('SchedulingWorkspace', () => {
         }
         return readResource(resourceType, id, options);
       }) as typeof medplum.readResource);
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       // Imaging is drawn without waiting on Telehealth.
       await waitFor(() => expect(appointmentEvents('Miles Cooper')).toHaveLength(1));
       expect(appointmentEvents('Liam Jones')).toHaveLength(0);
-      // Dr. Brown's five telehealth Slots show as blocked beside the two blocks always on show.
-      await waitFor(() => expect(screen.getAllByText('Blocked')).toHaveLength(7));
+      // Dr. Brown's four telehealth Slots at the main clinic show as blocked beside the two blocks
+      // always on show.
+      await waitFor(() => expect(screen.getAllByText('Blocked')).toHaveLength(6));
 
       releaseTelehealth();
       await waitFor(() => expect(appointmentEvents('Liam Jones')).toHaveLength(1));
@@ -587,7 +595,7 @@ describe('SchedulingWorkspace', () => {
       // The fixtures' providers are scheduled in Eastern and Central time and the runner is not,
       // which is the situation the notice exists for: the grid above it is drawn on the runner's clock.
       const medplum = await setupClient();
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       const notice = await screen.findByTestId('calendar-timezone-notice');
       expect(notice).toHaveTextContent('Calendar shown in your local time');
@@ -595,7 +603,7 @@ describe('SchedulingWorkspace', () => {
 
     test('stops warning once every calendar kept elsewhere is deselected', async () => {
       const medplum = await setupClient();
-      renderWithMedplum(<SchedulingWorkspace />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
       await screen.findByTestId('calendar-timezone-notice');
       await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
