@@ -25,10 +25,9 @@ export interface AvailabilityShadingScheduleCandidate extends ScheduleCandidate 
 }
 
 /**
- * A calendar as a search on behalf of an appointment being moved reads it: without the Slots the
- * appointment holds, since the time it is leaving is time it can be moved into.
+ * Drops the Slots the given appointment holds on the given availability shading calendar.
  * @param calendar - The calendar with everything held on it.
- * @param appointment - The appointment being moved.
+ * @param appointment - The appointment whose Slots to drop.
  * @returns The calendar less the appointment's Slots.
  */
 export function withoutAppointment(
