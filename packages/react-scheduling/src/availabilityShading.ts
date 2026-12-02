@@ -15,30 +15,30 @@ const DAY_MS = DAY_MINUTES * MINUTE_MS;
 const DAY_CODES: readonly DayOfWeek[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const BLOCKING: readonly Slot['status'][] = ['busy', 'busy-unavailable', 'busy-tentative'];
 
-// How the server reads a visit type that sets no hours, on a calendar setting none for it.
+// How the server reads a visit type that sets no hours, on a schedule setting none for it.
 const ALWAYS_OPEN: readonly HealthcareServiceAvailableTime[] = [{ daysOfWeek: [...DAYS_OF_WEEK], allDay: true }];
 
-/** A calendar a visit could be held on. */
+/** A schedule a visit could be held on. */
 export interface AvailabilityShadingScheduleCandidate extends ScheduleCandidate {
-  /** The calendar's Slots in range. The busy ones are time it cannot be booked in, the free ones time it can. */
+  /** The schedule's Slots in range. The busy ones are time it cannot be booked in, the free ones time it can. */
   readonly slots: readonly WithId<Slot>[];
 }
 
 /**
- * Drops the Slots the given appointment holds on the given availability shading calendar.
- * @param calendar - The calendar with everything held on it.
+ * Drops the Slots the given appointment holds on the given schedule candidate.
+ * @param candidate - The schedule with everything held on it.
  * @param appointment - The appointment whose Slots to drop.
- * @returns The calendar less the appointment's Slots.
+ * @returns The schedule less the appointment's Slots.
  */
 export function withoutAppointment(
-  calendar: AvailabilityShadingScheduleCandidate,
+  candidate: AvailabilityShadingScheduleCandidate,
   appointment: Appointment
 ): AvailabilityShadingScheduleCandidate {
   const held = new Set((appointment.slot ?? []).map((slot) => resolveId(slot)));
-  return { ...calendar, slots: calendar.slots.filter((slot) => !held.has(slot.id)) };
+  return { ...candidate, slots: candidate.slots.filter((slot) => !held.has(slot.id)) };
 }
 
-export interface CalendarOpenTimeInput {
+export interface ScheduleOpenTimeInput {
   readonly service: WithId<HealthcareService>;
   /** The days on show. */
   readonly range: DateTimeRange;
@@ -186,20 +186,20 @@ function horizonTime(value: string | undefined, fallback: number): number {
 }
 
 /**
- * Works out when a calendar could hold a whole visit of a visit type, as `Appointment/$find` does before
- * it narrows start times to the alignment grid: the calendar's hours for the visit type, read in its
+ * Works out when a schedule could hold a whole visit of a visit type, as `Appointment/$find` does before
+ * it narrows start times to the alignment grid: the schedule's hours for the visit type, read in its
  * scheduling timezone and kept inside its Schedule's planning horizon, with its free Slots, less its busy
  * ones, less the visit's buffers at each end of what is left, less anything then too short for the visit.
- * @param calendar - The calendar.
+ * @param candidate - The schedule, its actor and its Slots.
  * @param input - The visit type and the days on show.
  * @returns The stretches in order, each running from the start of the first visit it could hold to the end
- * of the last. Empty for a calendar not offering the visit type, or a visit type with no length.
+ * of the last. Empty for a schedule not offering the visit type, or a visit type with no length.
  */
-export function getCalendarOpenTime(
-  calendar: AvailabilityShadingScheduleCandidate,
-  input: CalendarOpenTimeInput
+export function getScheduleOpenTime(
+  candidate: AvailabilityShadingScheduleCandidate,
+  input: ScheduleOpenTimeInput
 ): DateTimeRange[] {
-  const { schedule, slots } = calendar;
+  const { schedule, slots } = candidate;
   const { service, range } = input;
   const { duration, bufferBefore, bufferAfter } = resolveBookingGeometry(service, schedule);
   if (!duration || !serviceTypeOffersService(schedule.serviceType, service)) {
@@ -213,8 +213,8 @@ export function getCalendarOpenTime(
     ),
     end: Math.min(range.end.getTime(), horizonTime(schedule.planningHorizon?.end, Infinity)),
   };
-  // The server refuses a calendar that resolves no timezone. Its hours are read on the viewer's clock.
-  const timezone = supportedTimezone(getSchedulingTimezone(service, schedule, calendar.actorResource));
+  // The server refuses a schedule that resolves no timezone. Its hours are read on the viewer's clock.
+  const timezone = supportedTimezone(getSchedulingTimezone(service, schedule, candidate.actorResource));
   const hours = openHours(getEffectiveAvailability(service, schedule) ?? ALWAYS_OPEN, bounds, timezone);
   const free = slotIntervals(slots, ['free'], service)
     .map((interval) => clip(interval, bounds))
