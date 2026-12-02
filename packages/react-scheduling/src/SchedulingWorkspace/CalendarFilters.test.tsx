@@ -1,8 +1,16 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { WithId } from '@medplum/core';
+import type { Location } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { describe, expect, test, vi } from 'vitest';
-import { MainClinic, SatelliteClinic, SchedulingFixtures } from '../stories/scheduling';
+import {
+  MainClinic,
+  SatelliteClinic,
+  SchedulingFixtures,
+  TelehealthService,
+  UltrasoundImagingService,
+} from '../stories/scheduling';
 import {
   clickAutocompleteOption,
   installAutocompleteTimers,
@@ -11,7 +19,7 @@ import {
   settleAutocomplete,
   typeInAutocomplete,
 } from '../test-utils/asyncAutocomplete';
-import { changeSite, chooseSite } from '../test-utils/bookingForm';
+import { changeSite, chooseSite, hasPill } from '../test-utils/bookingForm';
 import { renderWithMedplum, screen } from '../test-utils/render';
 import type { CalendarFilterValues } from './CalendarFilters';
 import { CalendarFilters } from './CalendarFilters';
@@ -44,6 +52,14 @@ function setup(defaultValue?: CalendarFilterValues): {
     medplum
   );
   return { latest: () => reported, reports: () => count };
+}
+
+function siteIds(values: CalendarFilterValues): (string | undefined)[] | undefined {
+  return values.serviceFacilities?.map((site) => site.id);
+}
+
+function serviceIds(values: CalendarFilterValues): string[] | undefined {
+  return values.services?.map((service) => service.id);
 }
 
 function serviceFacilityField(): HTMLElement {
@@ -106,24 +122,37 @@ describe('CalendarFilters', () => {
       await openAutocomplete(serviceFacilityField());
       await clickAutocompleteOption('Uro Associates - Satellite');
 
-      expect(latest().serviceFacility?.id).toBe('satellite-clinic');
+      expect(siteIds(latest())).toStrictEqual(['satellite-clinic']);
     });
 
     test('taking the pill off leaves no site chosen', async () => {
       const { latest } = setup();
       await chooseSite('Satellite', 'Uro Associates - Satellite');
-      expect(latest().serviceFacility?.id).toBe('satellite-clinic');
+      expect(siteIds(latest())).toStrictEqual(['satellite-clinic']);
 
-      // The pill's own remove button: it is aria-hidden with tabindex=-1, and capping the
-      // field at one value hides the input backspace would work in, so there is no
-      // keyboard or screen reader route yet. Tracked in https://github.com/medplum/medplum/issues/10609.
+      // The pill's own remove button, which is aria-hidden with tabindex=-1, so a screen reader
+      // has no route to it yet. Tracked in https://github.com/medplum/medplum/issues/10609.
       await removePill('Uro Associates - Satellite');
 
-      expect(latest().serviceFacility).toBeUndefined();
-      // Shown as well as reported, so the sidebar does not claim a site that no longer stands.
+      expect(latest().serviceFacilities).toStrictEqual([]);
+      // Shown as well as reported, so the sidebar does not claim a site that no longer stands. Read
+      // off the placeholder: the site's name stays on screen in the open options.
       expect(serviceFacilityField()).toBeInTheDocument();
-      expect(screen.queryByText('Uro Associates - Satellite')).not.toBeInTheDocument();
     });
+  });
+
+  test('each field holds several values, reported in the order chosen', async () => {
+    const { latest } = setup({ serviceFacilities: [MainClinic] });
+    await settleAutocomplete();
+
+    await chooseSite('Satellite', 'Uro Associates - Satellite');
+    await typeInAutocomplete(screen.getByPlaceholderText('All visit types'), 'Telehealth');
+    await clickAutocompleteOption('Telehealth Consult');
+    await typeInAutocomplete(screen.getByPlaceholderText('Add a visit type'), 'Ultrasound');
+    await clickAutocompleteOption('Ultrasound Imaging');
+
+    expect(siteIds(latest())).toStrictEqual(['main-clinic', 'satellite-clinic']);
+    expect(serviceIds(latest())).toStrictEqual(['telehealth-consult', 'ultrasound-imaging']);
   });
 
   describe('Visit Type', () => {
@@ -139,7 +168,7 @@ describe('CalendarFilters', () => {
     });
 
     test('offers only the visit types configured for scheduling', async () => {
-      setup({ serviceFacility: MainClinic });
+      setup({ serviceFacilities: [MainClinic] });
 
       await openAutocomplete(serviceField());
 
@@ -150,7 +179,7 @@ describe('CalendarFilters', () => {
     });
 
     test('searching narrows the visit types to what was typed', async () => {
-      setup({ serviceFacility: MainClinic });
+      setup({ serviceFacilities: [MainClinic] });
 
       await typeInAutocomplete(serviceField(), 'Telehealth');
 
@@ -159,24 +188,24 @@ describe('CalendarFilters', () => {
     });
 
     test('taking the pill off goes back to every visit type', async () => {
-      const { latest } = setup({ serviceFacility: MainClinic });
+      const { latest } = setup({ serviceFacilities: [MainClinic] });
       await openAutocomplete(serviceField());
       await clickAutocompleteOption('Telehealth Consult');
-      expect(latest().service?.id).toBe('telehealth-consult');
+      expect(serviceIds(latest())).toStrictEqual(['telehealth-consult']);
 
       await removePill('Telehealth Consult');
 
-      expect(latest().service).toBeUndefined();
+      expect(latest().services).toStrictEqual([]);
       expect(serviceField()).toBeInTheDocument();
     });
 
     test('reports the chosen visit type', async () => {
-      const { latest } = setup({ serviceFacility: MainClinic });
+      const { latest } = setup({ serviceFacilities: [MainClinic] });
 
       await openAutocomplete(serviceField());
       await clickAutocompleteOption('Telehealth Consult');
 
-      expect(latest().service?.id).toBe('telehealth-consult');
+      expect(serviceIds(latest())).toStrictEqual(['telehealth-consult']);
     });
 
     test('a chosen site narrows the visit types to the ones held there', async () => {
@@ -192,9 +221,20 @@ describe('CalendarFilters', () => {
     });
   });
 
+  test('several sites offer the visit types held at any of them', async () => {
+    setup({ serviceFacilities: [SatelliteClinic, MainClinic] });
+    await settleAutocomplete();
+
+    await openAutocomplete(serviceField());
+
+    // Ultrasound Imaging names the main clinic alone, and each visit type is listed once.
+    expect(screen.getByText('Ultrasound Imaging')).toBeInTheDocument();
+    expect(screen.getAllByText('Telehealth Consult')).toHaveLength(1);
+  });
+
   describe('starting on a site', () => {
     test('shows the site without reporting it', async () => {
-      const { reports } = setup({ serviceFacility: SatelliteClinic });
+      const { reports } = setup({ serviceFacilities: [SatelliteClinic] });
       await settleAutocomplete();
 
       expect(screen.getByText('Uro Associates - Satellite')).toBeInTheDocument();
@@ -203,7 +243,7 @@ describe('CalendarFilters', () => {
     });
 
     test('narrows the visit types to the ones held there from the start', async () => {
-      setup({ serviceFacility: SatelliteClinic });
+      setup({ serviceFacilities: [SatelliteClinic] });
 
       await openAutocomplete(serviceField());
 
@@ -212,26 +252,26 @@ describe('CalendarFilters', () => {
     });
 
     test('taking the pill off leaves no site chosen', async () => {
-      const { latest } = setup({ serviceFacility: SatelliteClinic });
+      const { latest } = setup({ serviceFacilities: [SatelliteClinic] });
       await settleAutocomplete();
 
       await removePill('Uro Associates - Satellite');
 
-      expect(latest().serviceFacility).toBeUndefined();
+      expect(latest().serviceFacilities).toStrictEqual([]);
       expect(serviceFacilityField()).toBeInTheDocument();
     });
   });
 
   describe('the rule between them', () => {
     test('changing site drops a chosen visit type the new site does not hold', async () => {
-      const { latest } = setup({ serviceFacility: MainClinic });
+      const { latest } = setup({ serviceFacilities: [MainClinic] });
       await openAutocomplete(serviceField());
       await clickAutocompleteOption('Ultrasound Imaging');
-      expect(latest().service?.id).toBe('ultrasound-imaging');
+      expect(serviceIds(latest())).toStrictEqual(['ultrasound-imaging']);
 
       await changeSite('Uro Associates - Main Clinic', 'Satellite', 'Uro Associates - Satellite');
 
-      expect(latest().service).toBeUndefined();
+      expect(latest().services).toStrictEqual([]);
       // Reported *and* shown: the field ignores `defaultValue` after mount, so a stale
       // pill would leave the sidebar claiming a filter that no longer stands.
       expect(serviceField()).toBeInTheDocument();
@@ -239,17 +279,35 @@ describe('CalendarFilters', () => {
     });
 
     test('changing site keeps a chosen visit type the new site does hold', async () => {
-      const { latest } = setup({ serviceFacility: MainClinic });
+      const { latest } = setup({ serviceFacilities: [MainClinic] });
       await openAutocomplete(serviceField());
       await clickAutocompleteOption('Telehealth Consult');
 
       await changeSite('Uro Associates - Main Clinic', 'Satellite', 'Uro Associates - Satellite');
 
-      expect(latest().service?.id).toBe('telehealth-consult');
+      expect(serviceIds(latest())).toStrictEqual(['telehealth-consult']);
+    });
+
+    test('taking one of several sites off drops only the visit types none of the rest hold', async () => {
+      const west: WithId<Location> = { resourceType: 'Location', id: 'west-clinic', name: 'Uro Associates - West' };
+      const { latest } = setup({
+        serviceFacilities: [SatelliteClinic, MainClinic, west],
+        services: [UltrasoundImagingService, TelehealthService],
+      });
+      await settleAutocomplete();
+
+      // Ultrasound Imaging names the main clinic alone, which is still chosen.
+      await removePill('Uro Associates - West');
+      expect(serviceIds(latest())).toStrictEqual(['ultrasound-imaging', 'telehealth-consult']);
+
+      await removePill('Uro Associates - Main Clinic');
+      expect(serviceIds(latest())).toStrictEqual(['telehealth-consult']);
+      expect(hasPill('Telehealth Consult')).toBe(true);
+      expect(hasPill('Ultrasound Imaging')).toBe(false);
     });
 
     test('clearing the site keeps a visit type only that site held', async () => {
-      const { latest } = setup({ serviceFacility: MainClinic });
+      const { latest } = setup({ serviceFacilities: [MainClinic] });
       await openAutocomplete(serviceField());
       await clickAutocompleteOption('Ultrasound Imaging');
 
@@ -258,7 +316,7 @@ describe('CalendarFilters', () => {
       await removePill('Uro Associates - Main Clinic');
       await settleAutocomplete();
 
-      expect(latest().service?.id).toBe('ultrasound-imaging');
+      expect(serviceIds(latest())).toStrictEqual(['ultrasound-imaging']);
       // Still shown, too — the visit type field must not have been remounted, which
       // would have emptied it.
       expect(screen.getByText('Ultrasound Imaging')).toBeInTheDocument();
@@ -266,7 +324,7 @@ describe('CalendarFilters', () => {
     });
 
     test('a chosen visit type never changes the sites on offer', async () => {
-      setup({ serviceFacility: MainClinic });
+      setup({ serviceFacilities: [MainClinic] });
       await openAutocomplete(serviceField());
       await clickAutocompleteOption('Telehealth Consult');
 

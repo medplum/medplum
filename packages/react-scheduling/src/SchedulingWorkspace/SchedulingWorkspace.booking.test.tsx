@@ -41,6 +41,7 @@ import {
   choosePatient,
   chooseRepeat,
   chooseSecondOfferedTime,
+  chooseSite,
   chosenTimeField,
   clickBook,
   codePill,
@@ -57,6 +58,7 @@ import {
   MONDAY_MORNING,
   openTimeFinder,
   patientDetail,
+  searchField,
   setupBookingClient,
   typedTimeField,
 } from '../test-utils/bookingForm';
@@ -374,6 +376,31 @@ describe('SchedulingWorkspace booking', () => {
 
     const pane = screen.getByRole('region', { name: 'Book appointment' });
     expect(within(pane).getByText('Uro Associates - Satellite')).toBeInTheDocument();
+  });
+
+  test('Starts on the filtered site and visit type only while the filters hold exactly one of each', async () => {
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    await settleAutocomplete();
+    // With no booking form open, these are the sidebar's filters.
+    await chooseImagingService();
+
+    await clickCalendar();
+    let pane = screen.getByRole('region', { name: 'Book appointment' });
+    expect(within(pane).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+    expect(within(pane).getByText('Ultrasound Imaging')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close booking form' }));
+    await chooseSite('Satellite', 'Uro Associates - Satellite');
+    const listbox = await searchField(/visit type/i, 'Telehealth');
+    fireEvent.click(within(listbox).getByText('Telehealth Consult'));
+    await settleAutocomplete();
+
+    await clickCalendar();
+    pane = screen.getByRole('region', { name: 'Book appointment' });
+    expect(within(pane).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+    expect(within(pane).queryByText('Uro Associates - Satellite')).not.toBeInTheDocument();
+    expect(within(pane).queryByText('Ultrasound Imaging')).not.toBeInTheDocument();
+    expect(within(pane).queryByText('Telehealth Consult')).not.toBeInTheDocument();
   });
 
   test('Opens the time search on the day clicked rather than today', async () => {

@@ -15,6 +15,7 @@ import {
   SchedulingFixtures,
   TelehealthService,
 } from '../stories/scheduling';
+import { hasPill } from '../test-utils/bookingForm';
 import { act, renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
 import { changeFilterSite, chooseFilter, clearFilter } from '../test-utils/workspaceFilters';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
@@ -183,6 +184,23 @@ describe('SchedulingWorkspace', () => {
     expect(toggle).toHaveAccessibleDescription('1 Applied');
   });
 
+  test('counts the Visit Type filter once however many it holds, and the sites never', async () => {
+    const medplum = await setupClient();
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
+    const toggle = screen.getByRole('button', { name: 'Hide Calendar Filters' });
+
+    await chooseFilter('Add a service facility', 'Uro Associates - Satellite');
+    await waitFor(() => expect(screen.getByText('Satellite Exam Room')).toBeInTheDocument());
+    expect(toggle).not.toHaveAccessibleDescription();
+
+    await chooseFilter('All visit types', 'Telehealth Consult');
+    expect(toggle).toHaveAccessibleDescription('1 Applied');
+    await chooseFilter('Add a visit type', 'Ultrasound Imaging');
+    await waitFor(() => expect(screen.getByText('Dr. Maya Rivera')).toBeInTheDocument());
+    expect(toggle).toHaveAccessibleDescription('1 Applied');
+  });
+
   test('shows the empty state for sections with no schedules', async () => {
     // A fresh MockClient always seeds its own default provider (Dr. Alice Smith)
     // and its Schedule, but no devices or rooms, so those two sections stay empty
@@ -256,7 +274,7 @@ describe('SchedulingWorkspace', () => {
       await waitFor(() => expect(screen.queryByLabelText(/^Loading /)).not.toBeInTheDocument());
 
       // The visit type still stands, so this is one site change and nothing else.
-      expect(screen.getByText('Telehealth Consult')).toBeInTheDocument();
+      expect(hasPill('Telehealth Consult')).toBe(true);
       // Check we have emitted only a single query per resource type
       expect(search.mock.calls.filter(([resourceType]) => resourceType === 'Schedule')).toHaveLength(
         BOOKABLE_ACTOR_TYPES.length
@@ -423,6 +441,35 @@ describe('SchedulingWorkspace', () => {
       expect(appointmentEvents('Priya Shah')).toHaveLength(1);
       expect(calendarRow('Dr. Olivia Brown')).toHaveAttribute('aria-pressed', 'true');
       expect(screen.queryByText('Exam Room A')).not.toBeInTheDocument();
+    });
+
+    test('several sites and several visit types each keep what any one of them would', async () => {
+      clock = useFakeTimers({ now: new Date(2020, 4, 4, 12, 5), shouldAdvanceTime: false, toFake: ['Date'] });
+
+      const medplum = await setupClient([...SchedulingFixtures, ...CalendarWeekFixtures]);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={SatelliteClinic} />, medplum);
+      // Miles Cooper's visit records the main clinic, where Exam Room A is held.
+      await waitFor(() => expect(appointmentEvents('Priya Shah')).toHaveLength(1));
+      expect(appointmentEvents('Miles Cooper')).toHaveLength(0);
+      expect(screen.queryByText('Exam Room A')).not.toBeInTheDocument();
+
+      await chooseFilter('Add a service facility', 'Uro Associates - Main Clinic');
+      await waitFor(() => expect(appointmentEvents('Miles Cooper')).toHaveLength(1));
+      expect(appointmentEvents('Priya Shah')).toHaveLength(1);
+      expect(calendarRow('Exam Room A')).toHaveAttribute('aria-pressed', 'true');
+      expect(calendarRow('Satellite Exam Room')).toHaveAttribute('aria-pressed', 'true');
+
+      // Infusion alone leaves Dr. Chen's calendar and one of Jordan Reyes's two visits on it.
+      await chooseFilter('All visit types', 'Infusion Therapy');
+      await waitFor(() => expect(screen.queryByText('Dr. Maya Rivera')).not.toBeInTheDocument());
+      await waitFor(() => expect(appointmentEvents('Miles Cooper')).toHaveLength(0));
+
+      // Jordan Reyes's other visit names no service type, so no visit type brings it back.
+      await chooseFilter('Add a visit type', 'Ultrasound Imaging');
+      await waitFor(() => expect(appointmentEvents('Miles Cooper')).toHaveLength(1));
+      expect(appointmentEvents('Jordan Reyes')).toHaveLength(1);
+      expect(calendarRow('Dr. Maya Rivera')).toHaveAttribute('aria-pressed', 'true');
+      expect(calendarRow('Dr. Wei Chen')).toHaveAttribute('aria-pressed', 'true');
     });
 
     test.each([
