@@ -22,6 +22,7 @@ import { Loading, ResourceName, useMedplum } from '@medplum/react';
 import {
   IconAlertTriangle,
   IconArrowRight,
+  IconArrowsSplit2,
   IconBan,
   IconCheck,
   IconClock,
@@ -29,6 +30,7 @@ import {
   IconExternalLink,
   IconFileDiff,
   IconRefresh,
+  IconSend,
   IconTrash,
   IconX,
 } from '@tabler/icons-react';
@@ -67,6 +69,9 @@ import {
 import { DetailSection, MetaItem } from './DetailSection';
 import { canDiscardClaim } from './discardClaim';
 import { DiscardClaimModal } from './DiscardClaimModal';
+import { exportClaimAsCms1500, ExportClaimSubmenu, MENU_ICON_COLOR, UnavailableReason } from './ExportClaimSubmenu';
+import { SplitClaimModal } from './SplitClaimModal';
+import { getSplitBlocker } from './claimSync';
 import pillTabs from './PillTabs.module.css';
 import type { ClaimIssue } from './preSubmitChecks';
 import { RelatedClaims } from './RelatedClaims';
@@ -104,6 +109,7 @@ export function ClaimDetailPane(props: ClaimDetailPaneProps): JSX.Element {
   const [followUp, setFollowUp] = useState<ClaimFollowUp | undefined>(() => getClaimFollowUp(claimId));
   const [followUpOpen, setFollowUpOpen] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [splitting, setSplitting] = useState(false);
   const [busy, setBusy] = useState(false);
   const autosave = useClaimAutosave(onChanged);
 
@@ -175,17 +181,19 @@ export function ClaimDetailPane(props: ClaimDetailPaneProps): JSX.Element {
     autosave.queue(edited);
   };
 
+  const nextActionSubmit = (): Promise<void> =>
+    run(async () => {
+      await autosave.flush();
+      await submitClaim(medplum, claim);
+    }, 'Claim submitted to Candid');
+
   const nextAction = getNextAction({
     response,
     status,
     issues: getClaimIssues(claim, responses),
     followUp,
     busy,
-    onSubmit: () =>
-      run(async () => {
-        await autosave.flush();
-        await submitClaim(medplum, claim);
-      }, 'Claim submitted to Candid'),
+    onSubmit: nextActionSubmit,
     onRefresh: () => run(() => refreshClaim(medplum, claim), 'Status refreshed from Candid'),
     onFollowUp: () => setFollowUpOpen(true),
     onCollected: () => {
@@ -227,9 +235,18 @@ export function ClaimDetailPane(props: ClaimDetailPaneProps): JSX.Element {
               claim={claim}
               response={responses.find(isCandidClaimResponse) ?? null}
               encounterUrl={onVisit ? undefined : encounterUrl}
-              showPatientLink={!onVisit}
+              billingUrl={onVisit ? `/Billing/Claims/all/${claim.id}` : undefined}
               onFollowUp={() => setFollowUpOpen(true)}
               onDiscard={canDiscardClaim(claim, responses) ? () => setDiscarding(true) : undefined}
+              onSubmit={editable ? nextActionSubmit : undefined}
+              onSplit={() => setSplitting(true)}
+              splitBlocker={getSplitBlocker(claim, editable)}
+              onExport={() =>
+                autosave
+                  .flush()
+                  .then(() => exportClaimAsCms1500(medplum, claim))
+                  .catch(showErrorNotification)
+              }
             />
             <ActionIcon
               variant="transparent"
@@ -306,6 +323,16 @@ export function ClaimDetailPane(props: ClaimDetailPaneProps): JSX.Element {
           <ClaimNoteInput autoFocus onAdd={(note) => setNotes(addClaimNote(claimId, note))} />
         </div>
       )}
+      <SplitClaimModal
+        claim={splitting ? claim : undefined}
+        onClose={() => setSplitting(false)}
+        onSplit={(created) => {
+          setSplitting(false);
+          setVersion((v) => v + 1);
+          onChanged();
+          onOpenClaim?.(created.id);
+        }}
+      />
       <DiscardClaimModal
         claim={discarding ? claim : undefined}
         onClose={() => setDiscarding(false)}
@@ -332,15 +359,23 @@ function ClaimMoreMenu(props: {
   readonly claim: WithId<Claim>;
   readonly response: WithId<ClaimResponse> | null;
   readonly encounterUrl?: string;
-  /** Whether to link to the patient's chart; off when the claim is already open over it. */
-  readonly showPatientLink?: boolean;
+  /** Links to the claim in Billing, when it's open over its visit. */
+  readonly billingUrl?: string;
   readonly onFollowUp: () => void;
   /** Discards the claim; offered only for a claim that can be discarded. */
   readonly onDiscard?: () => void;
+  /** Submits the claim; disabled once it's been submitted. */
+  readonly onSubmit?: () => void;
+  /** Moves some of its charge items onto a new claim. */
+  readonly onSplit: () => void;
+  /** Why the claim can't be split, if it can't. */
+  readonly splitBlocker?: string;
+  /** Exports it as a CMS 1500 form. */
+  readonly onExport: () => void;
 }): JSX.Element {
-  const { claim, response, encounterUrl, showPatientLink = true, onFollowUp, onDiscard } = props;
+  const { response, encounterUrl, billingUrl, onFollowUp, onDiscard, onSubmit, onSplit, splitBlocker, onExport } =
+    props;
   const medplum = useMedplum();
-  const patientRef = showPatientLink ? claim.patient?.reference : undefined;
   const candidLink = !!response && isCandidClaimResponse(response);
 
   const openInCandid = async (): Promise<void> => {
@@ -373,21 +408,57 @@ function ClaimMoreMenu(props: {
         </ActionIcon>
       </Menu.Target>
       <Menu.Dropdown>
+        <UnavailableReason reason={onSubmit ? undefined : 'This claim has already been submitted'}>
+          <Menu.Item
+            leftSection={<IconSend size={16} color={MENU_ICON_COLOR} />}
+            disabled={!onSubmit}
+            onClick={onSubmit}
+          >
+            <Text size="sm">Submit Claim</Text>
+          </Menu.Item>
+        </UnavailableReason>
+        {encounterUrl && (
+          <Menu.Item
+            leftSection={<IconExternalLink size={16} color="var(--mantine-color-dimmed)" />}
+            component="a"
+            href={encounterUrl}
+          >
+            <Text size="sm">Open Visit</Text>
+          </Menu.Item>
+        )}
+        {billingUrl && (
+          <Menu.Item
+            component={Link}
+            to={billingUrl}
+            leftSection={<IconExternalLink size={16} color="var(--mantine-color-dimmed)" />}
+          >
+            <Text size="sm">Open in Billing</Text>
+          </Menu.Item>
+        )}
+        <UnavailableReason reason={splitBlocker}>
+          <Menu.Item
+            leftSection={<IconArrowsSplit2 size={16} color={MENU_ICON_COLOR} />}
+            disabled={!!splitBlocker}
+            onClick={onSplit}
+          >
+            <Text size="sm">Split Claim</Text>
+          </Menu.Item>
+        </UnavailableReason>
+        <ExportClaimSubmenu onCms1500={onExport} />
+        <Menu.Divider />
         <Menu.Item leftSection={<IconClock size={16} color="var(--mantine-color-dimmed)" />} onClick={onFollowUp}>
           <Text size="sm">Set Follow-Up</Text>
         </Menu.Item>
-        <Menu.Item disabled leftSection={<IconFileDiff size={16} color="var(--mantine-color-dimmed)" />}>
-          <Text size="sm">Corrected Claim</Text>
-        </Menu.Item>
-        <Menu.Item disabled leftSection={<IconBan size={16} color="var(--mantine-color-dimmed)" />}>
-          <Text size="sm">Void Claim</Text>
-        </Menu.Item>
-        {onDiscard && (
-          <Menu.Item color="red" leftSection={<IconTrash size={16} />} onClick={onDiscard}>
-            <Text size="sm">Discard Claim</Text>
+        <UnavailableReason reason="Coming soon">
+          <Menu.Item disabled leftSection={<IconFileDiff size={16} color="var(--mantine-color-dimmed)" />}>
+            <Text size="sm">Corrected Claim</Text>
           </Menu.Item>
-        )}
-        {(candidLink || encounterUrl || patientRef) && <Menu.Divider />}
+        </UnavailableReason>
+        <UnavailableReason reason="Coming soon">
+          <Menu.Item disabled leftSection={<IconBan size={16} color="var(--mantine-color-dimmed)" />}>
+            <Text size="sm">Void Claim</Text>
+          </Menu.Item>
+        </UnavailableReason>
         {candidLink && (
           <Menu.Item
             leftSection={<IconExternalLink size={16} color="var(--mantine-color-dimmed)" />}
@@ -396,22 +467,10 @@ function ClaimMoreMenu(props: {
             <Text size="sm">View on Candid</Text>
           </Menu.Item>
         )}
-        {encounterUrl && (
-          <Menu.Item
-            leftSection={<IconExternalLink size={16} color="var(--mantine-color-dimmed)" />}
-            component="a"
-            href={encounterUrl}
-          >
-            <Text size="sm">Open Encounter</Text>
-          </Menu.Item>
-        )}
-        {patientRef && (
-          <Menu.Item
-            leftSection={<IconExternalLink size={16} color="var(--mantine-color-dimmed)" />}
-            component="a"
-            href={`/${patientRef}`}
-          >
-            <Text size="sm">Open Patient Chart</Text>
+        {onDiscard && <Menu.Divider />}
+        {onDiscard && (
+          <Menu.Item color="red" leftSection={<IconTrash size={16} />} onClick={onDiscard}>
+            <Text size="sm">Discard Claim</Text>
           </Menu.Item>
         )}
       </Menu.Dropdown>
@@ -473,10 +532,15 @@ function getNextAction(props: NextActionProps): NextAction {
         message: (
           <Stack gap={4}>
             {issues.map((issue) => (
-              <Text size="sm" key={issue.code}>
-                <IconAlertTriangle size={14} color="var(--mantine-color-orange-6)" style={{ verticalAlign: -2 }} />{' '}
-                {issue.detail}
-              </Text>
+              // Icon and text spaced like a menu item's.
+              <Group key={issue.code} gap="xs" wrap="nowrap" align="flex-start">
+                <IconAlertTriangle
+                  size={14}
+                  color="var(--mantine-color-orange-6)"
+                  style={{ flex: 'none', marginTop: 3 }}
+                />
+                <Text size="sm">{issue.detail}</Text>
+              </Group>
             ))}
           </Stack>
         ),

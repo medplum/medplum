@@ -119,7 +119,9 @@ describe('BillingPage', () => {
   test('hides the aging cards outside All Open and the aging queues', async () => {
     setup('/Billing/Claims/ready');
 
-    expect(await screen.findByRole('heading', { name: 'Ready to Submit' })).toBeInTheDocument();
+    // Ready to Submit has no header: Submit All is the table's primary action.
+    expect(await screen.findByRole('button', { name: 'Submit All' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Ready to Submit' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /0–30 Days/ })).not.toBeInTheDocument();
   });
 
@@ -142,10 +144,10 @@ describe('BillingPage', () => {
     const user = userEvent.setup();
     setup('/Billing/Claims/ready');
 
-    await user.click(await screen.findByRole('button', { name: 'Submit all' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Submit all ready claims' });
+    await user.click(await screen.findByRole('button', { name: 'Submit All' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Submit All Ready Claims' });
     expect(await within(dialog).findByText('No coverage on the claim')).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'Submit 1 claim' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Submit 1 Claim' }));
 
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(String(post.mock.calls[0][0])).toContain(`Claim/${draft.id}/$candid-submit-claim`);
@@ -219,21 +221,21 @@ describe('BillingPage', () => {
     expect(screen.getByRole('button', { name: 'Appeal' })).toBeDisabled();
   });
 
-  test('runs a bulk action on the checked claims', async () => {
+  test('runs each action on the checked claims from its own menu item and dialog', async () => {
     const user = userEvent.setup();
     setup('/Billing/Claims/all');
 
     await user.click(await screen.findByLabelText(`Checkbox for ${claim.id}`));
     await user.click(screen.getByRole('button', { name: 'Actions' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Bulk Apply' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Claim actions · 1 selected' });
-    expect(within(dialog).getByRole('radio', { name: /Write Off/ })).toBeDisabled();
-    await user.click(within(dialog).getByRole('radio', { name: 'Refresh Status' }));
-    expect(await within(dialog).findByText('Not submitted to Candid')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Refresh Status 0 claims' })).toBeDisabled();
+    expect(screen.queryByRole('menuitem', { name: 'Bulk Apply' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Refresh Status' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: 'Write Off' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Write Off 1 Claim' });
+    expect(within(dialog).getByRole('button', { name: 'Write Off 1 Claim' })).toBeDisabled();
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
 
-    await user.click(within(dialog).getByRole('radio', { name: 'Set Follow-Up' }));
-    await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: 'Actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Set Follow-Up' }));
     expect(await screen.findByRole('dialog', { name: 'Set Follow-Up' })).toBeInTheDocument();
   });
 
@@ -246,7 +248,7 @@ describe('BillingPage', () => {
       setTimeout(resolve, 300);
     });
     const tableLoads = search.mock.calls.filter(
-      ([type, query]) => type === 'Claim' && typeof query === 'string' && query.includes('_sort=created')
+      ([type, query]) => type === 'Claim' && typeof query === 'string' && query.includes('_sort=-created')
     );
     expect(tableLoads).toHaveLength(1);
   });
@@ -452,5 +454,22 @@ describe('BillingPage', () => {
       await router.navigate('/Billing/Settings/ChargeItems');
     });
     expect(router.state.location.pathname).toBe('/settings/billing');
+  });
+
+  test("doesn't offer Submit on claims already sent to the payer", async () => {
+    const user = userEvent.setup();
+    setup('/Billing/Claims/awaiting-payer');
+
+    await user.click(await screen.findByRole('button', { name: 'Actions' }));
+    expect(await screen.findByRole('menuitem', { name: 'Set Follow-Up' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Submit' })).not.toBeInTheDocument();
+  });
+
+  test('offers Submit on rejected claims, to resubmit them', async () => {
+    const user = userEvent.setup();
+    setup('/Billing/Claims/rejected');
+
+    await user.click(await screen.findByRole('button', { name: 'Actions' }));
+    expect(await screen.findByRole('menuitem', { name: 'Submit' })).toBeInTheDocument();
   });
 });

@@ -98,14 +98,17 @@ describe('ClaimDetailPane', () => {
   const subtitle = (text: RegExp): HTMLElement =>
     screen.getByText((_, el) => el?.tagName === 'P' && text.test(el.textContent ?? ''));
 
-  const setup = (claimId: string): { onClose: ReturnType<typeof vi.fn>; onChanged: ReturnType<typeof vi.fn> } => {
+  const setup = (
+    claimId: string,
+    onVisit?: boolean
+  ): { onClose: ReturnType<typeof vi.fn>; onChanged: ReturnType<typeof vi.fn> } => {
     const onClose = vi.fn();
     const onChanged = vi.fn();
     render(
       <MedplumProvider medplum={medplum}>
         <Notifications />
         <MemoryRouter>
-          <ClaimDetailPane claimId={claimId} onClose={onClose} onChanged={onChanged} />
+          <ClaimDetailPane claimId={claimId} onVisit={onVisit} onClose={onClose} onChanged={onChanged} />
         </MemoryRouter>
       </MedplumProvider>
     );
@@ -123,7 +126,7 @@ describe('ClaimDetailPane', () => {
     expect(subtitle(/^DOS /)).toBeInTheDocument();
     expect(screen.getByText('Ready', { selector: '.mantine-Button-label' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'More actions' }));
-    expect((await screen.findByText('Open Encounter')).closest('a')).toHaveAttribute(
+    expect((await screen.findByText('Open Visit')).closest('a')).toHaveAttribute(
       'href',
       `/Patient/${HomerSimpson.id}/Encounter/e1`
     );
@@ -133,6 +136,42 @@ describe('ClaimDetailPane', () => {
     await waitFor(() => expect(post).toHaveBeenCalled());
     expect(String(post.mock.calls[0][0])).toContain(`Claim/${claim.id}/$candid-submit-claim`);
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+
+  test("offers the visit claim menu's actions: submit, split, export", async () => {
+    const claim = await createClaim({ status: 'draft' });
+    const post = vi.spyOn(medplum, 'post').mockResolvedValue({});
+    const user = userEvent.setup();
+    setup(claim.id);
+
+    await screen.findByRole('region', { name: 'Ready to submit' });
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(await screen.findByRole('menuitem', { name: 'Submit Claim' })).toBeEnabled();
+    // Split needs two or more service lines on the claim, and says so.
+    const split = screen.getByRole('menuitem', { name: 'Split Claim' });
+    expect(split).toBeDisabled();
+    await user.hover(split.parentElement as HTMLElement);
+    expect(await screen.findByText('Needs two or more service lines to split')).toBeInTheDocument();
+    await user.hover(screen.getByText('Export Claim'));
+    expect(await screen.findByText('CMS 1500 Form')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('menuitem', { name: 'Submit Claim' }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(String(post.mock.calls[0][0])).toContain(`Claim/${claim.id}/$candid-submit-claim`);
+  });
+
+  test('links to the claim in Billing, not the visit, when open over its visit', async () => {
+    const claim = await createClaim({ status: 'draft' });
+    const user = userEvent.setup();
+    setup(claim.id, true);
+
+    await screen.findByRole('region', { name: 'Ready to submit' });
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    expect((await screen.findByText('Open in Billing')).closest('a')).toHaveAttribute(
+      'href',
+      `/Billing/Claims/all/${claim.id}`
+    );
+    expect(screen.queryByText('Open Visit')).not.toBeInTheDocument();
   });
 
   test('shows an open claim as editable cards that save as you edit', async () => {

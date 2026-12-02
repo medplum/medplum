@@ -93,12 +93,21 @@ export interface SearchControlAdditionalColumn {
   readonly renderCell: (resource: Resource) => ReactNode;
 }
 
+/** An action on a SearchControl's checked rows, shown in its toolbar's actions menu. */
+export interface SearchControlBulkAction {
+  readonly label: string;
+  readonly icon?: ReactNode;
+  readonly onClick: (ids: string[]) => void;
+}
+
 export interface SearchControlProps {
   readonly search: SearchRequest;
   readonly checkboxesEnabled?: boolean;
   /** Additional computed columns rendered after the search-result columns. */
   readonly additionalColumns?: readonly SearchControlAdditionalColumn[];
   readonly hideToolbar?: boolean;
+  /** Renders the toolbar's result count in place of "1-20 of 200", e.g. to say the results are capped. */
+  readonly renderCount?: (count: { readonly start: number; readonly end: number; readonly total?: number }) => ReactNode;
   /** Hides the per-column filter description row under the column headers. */
   readonly hideFilters?: boolean;
   /** ID of the resource whose row is highlighted, e.g. the one open beside or over the table. */
@@ -108,6 +117,8 @@ export interface SearchControlProps {
   readonly onClick?: (e: SearchClickEvent) => void;
   readonly onAuxClick?: (e: SearchClickEvent) => void;
   readonly onNew?: () => void;
+  /** A primary action in the toolbar, shown like the New button as a filled icon button with a tooltip. */
+  readonly primaryAction?: { readonly label: string; readonly icon: ReactNode; readonly onClick: () => void };
   readonly onExport?: () => void;
   readonly onExportCsv?: () => void;
   readonly onExportTransactionBundle?: () => void;
@@ -117,6 +128,8 @@ export interface SearchControlProps {
    */
   readonly onDelete?: (ids: string[]) => void | Promise<void>;
   readonly onBulk?: (ids: string[]) => void;
+  /** Actions on the checked rows, each its own item in the toolbar's actions menu. */
+  readonly bulkActions?: readonly SearchControlBulkAction[];
 }
 
 interface SearchControlState {
@@ -328,6 +341,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
   const showExport = !!(props.onExport ?? props.onExportCsv ?? props.onExportTransactionBundle);
   const showDelete = !!props.onDelete;
   const showBulk = !!props.onBulk;
+  const bulkActions = props.bulkActions ?? [];
 
   const focusableRowId =
     activeRowId && resources?.some((r) => r?.id === activeRowId) ? activeRowId : resources?.find(Boolean)?.id;
@@ -351,10 +365,20 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
             <SearchSortEditor search={memoizedSearch} onChange={emitSearchChange} />
             {lastResult && (
               <Text size="xs" fw={500} c="dimmed" ml={4} data-testid="count-display">
-                {getStart(memoizedSearch, lastResult).toLocaleString()}-
-                {getEnd(memoizedSearch, lastResult).toLocaleString()}
-                {lastResult.total !== undefined &&
-                  ` of ${memoizedSearch.total === 'estimate' ? '~' : ''}${lastResult.total?.toLocaleString()}`}
+                {props.renderCount ? (
+                  props.renderCount({
+                    start: getStart(memoizedSearch, lastResult),
+                    end: getEnd(memoizedSearch, lastResult),
+                    total: lastResult.total,
+                  })
+                ) : (
+                  <>
+                    {getStart(memoizedSearch, lastResult).toLocaleString()}-
+                    {getEnd(memoizedSearch, lastResult).toLocaleString()}
+                    {lastResult.total !== undefined &&
+                      ` of ${memoizedSearch.total === 'estimate' ? '~' : ''}${lastResult.total?.toLocaleString()}`}
+                  </>
+                )}
               </Text>
             )}
           </Group>
@@ -373,7 +397,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                 <IconReload size={16} />
               </ActionIcon>
             </Tooltip>
-            {(showExport || showBulk || showDelete) && (
+            {(showExport || showBulk || showDelete || bulkActions.length > 0) && (
               <Menu shadow="md" width={200} radius="md" position="bottom-end">
                 <Menu.Target>
                   <ActionIcon
@@ -404,6 +428,16 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                       Bulk Apply
                     </Menu.Item>
                   )}
+                  {bulkActions.map((action) => (
+                    <Menu.Item
+                      key={action.label}
+                      leftSection={action.icon}
+                      disabled={selectedIds.length === 0}
+                      onClick={() => action.onClick(selectedIds)}
+                    >
+                      {action.label}
+                    </Menu.Item>
+                  ))}
                   {showDelete && (
                     <Menu.Item
                       leftSection={<IconTrash size={16} />}
@@ -415,6 +449,20 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                   )}
                 </Menu.Dropdown>
               </Menu>
+            )}
+            {props.primaryAction && (
+              <Tooltip label={props.primaryAction.label} position="bottom" openDelay={500}>
+                <ActionIcon
+                  variant="filled"
+                  color="blue"
+                  size={32}
+                  radius="xl"
+                  aria-label={props.primaryAction.label}
+                  onClick={props.primaryAction.onClick}
+                >
+                  {props.primaryAction.icon}
+                </ActionIcon>
+              </Tooltip>
             )}
             {props.onNew && (
               <Tooltip label={`New ${resourceType}`} position="bottom" openDelay={500}>

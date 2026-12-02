@@ -14,7 +14,6 @@ import type {
   EncounterLocation,
   EncounterParticipant,
   Extension,
-  Media,
   Organization,
   Patient,
   PaymentReconciliation,
@@ -53,6 +52,8 @@ import {
   syncVisitClaims,
 } from '../billing/claimSync';
 import { DiscardClaimModal } from '../billing/DiscardClaimModal';
+import { exportClaimAsCms1500 } from '../billing/ExportClaimSubmenu';
+import { SplitClaimModal } from '../billing/SplitClaimModal';
 import {
   createVisitClaim,
   findBillingOrganization,
@@ -62,7 +63,7 @@ import {
 import type { VisitClaim, VisitDetailsChange } from '../billing/visitDetails';
 import { findClaimRemittances, findVisitClaims, syncVisitDetails } from '../billing/visitDetails';
 import { WorklistDrawer } from '../billing/WorklistDrawer';
-import { getPointedConditions, NewVisitClaimModal } from './NewVisitClaimModal';
+import { NewVisitClaimModal } from './NewVisitClaimModal';
 import { SubmitClaimModal } from './SubmitClaimModal';
 import { VisitClaimsSection } from './VisitClaimsSection';
 import { VisitDetailsPanel } from './VisitDetailsPanel';
@@ -99,6 +100,8 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
   const [claimsVersion, setClaimsVersion] = useState(0);
   const [openClaimId, setOpenClaimId] = useState<string>();
   const [discardTarget, setDiscardTarget] = useState<WithId<Claim>>();
+  // The open claim whose charge items are being split onto a new claim.
+  const [splitTarget, setSplitTarget] = useState<WithId<Claim>>();
   const { width: viewportWidth } = useViewportSize();
   const contentWidth = useContext(PatientContentWidth);
   // Charge items picked when the New Claim dialog opens; undefined while it's closed.
@@ -362,14 +365,14 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
   }
 
   const createClaimFromPicked = useCallback(
-    async (picked: WithId<ChargeItem>[], billTo: WithId<Coverage> | undefined): Promise<void> => {
+    async (picked: WithId<ChargeItem>[], billTo: WithId<Coverage> | undefined, diagnoses: Condition[]): Promise<void> => {
       saveLines.flush();
       await savingRef.current;
       const created = await createVisitClaim(medplum, {
         patient,
         encounter,
         chargeItems: picked,
-        conditions: getPointedConditions(picked, conditions),
+        conditions: diagnoses,
         insurance: billTo ? [createReference(billTo)] : [],
         practitioner,
         billingOrganization: billingOrganization ?? null,
@@ -384,7 +387,7 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
         message: `${picked.length} ${picked.length === 1 ? 'line' : 'lines'} · ${formatMoney(created.total ?? { value: 0 })}`,
       });
     },
-    [patient, encounter, practitioner, conditions, billingOrganization, medplum, saveLines, visitClaims]
+    [patient, encounter, practitioner, billingOrganization, medplum, saveLines, visitClaims]
   );
 
   const addUnbilledToClaim = useCallback(
@@ -461,17 +464,7 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
   const exportClaimAsCMS1500 = useCallback(
     async (target?: WithId<Claim>): Promise<void> => {
       try {
-        const saved = target ?? (await createFirstClaim());
-        const response = await medplum.post<Media>(medplum.fhirUrl('Claim', '$export'), {
-          resourceType: 'Parameters',
-          parameter: [{ name: 'resource', resource: saved }],
-        });
-
-        if (response.resourceType === 'Media' && response.content?.url) {
-          window.open(response.content.url, '_blank');
-        } else {
-          showErrorNotification('Failed to download PDF');
-        }
+        await exportClaimAsCms1500(medplum, target ?? (await createFirstClaim()));
       } catch (err) {
         showErrorNotification(err);
       }
@@ -597,6 +590,10 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
             handleSubmitClaimClick(target).catch(showErrorNotification);
           }}
           onDiscard={setDiscardTarget}
+          onSplit={(target) => {
+            saveLines.flush();
+            setSplitTarget(target);
+          }}
         />
       )}
       <WorklistDrawer
@@ -633,6 +630,16 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
         defaultCoverage={coverage}
         unavailable={unavailableLines}
         onCreate={createClaimFromPicked}
+      />
+      <SplitClaimModal
+        claim={splitTarget}
+        coverages={coverages}
+        onClose={() => setSplitTarget(undefined)}
+        onSplit={(created) => {
+          setSplitTarget(undefined);
+          setClaimsVersion((v) => v + 1);
+          setOpenClaimId(created.id);
+        }}
       />
       <SubmitClaimModal
         opened={confirmModalOpen}

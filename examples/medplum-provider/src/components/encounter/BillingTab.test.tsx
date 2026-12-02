@@ -20,7 +20,7 @@ import type {
 } from '@medplum/fhirtypes';
 import { HomerSimpson, MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { JSX } from 'react';
 import { MemoryRouter } from 'react-router';
@@ -213,8 +213,10 @@ describe('BillingTab', () => {
   };
 
   // Opens a claim's menu in the Claims section: the first row's unless another is given.
+  // Opens a claim's menu, with its Export Claim submenu showing.
   const openClaimMenu = async (user: ReturnType<typeof userEvent.setup>, index = 0): Promise<void> => {
     await user.click((await screen.findAllByRole('button', { name: 'Claim actions' }))[index]);
+    await user.hover(await screen.findByText('Export Claim'));
   };
 
   const clickSubmitClaim = async (user: ReturnType<typeof userEvent.setup>, index = 0): Promise<void> => {
@@ -302,6 +304,47 @@ describe('BillingTab', () => {
 
     expect(screen.queryByText('Claims')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Claim actions' })).not.toBeInTheDocument();
+  });
+
+  test('splits charge items off an open claim onto a new one, keeping at least one behind', async () => {
+    const user = userEvent.setup();
+    mockSearchResources({ Coverage: [mockCoverage] });
+    mockSearchOne({
+      Claim: { ...mockClaim, item: [lineFor('charge-123', '99214'), lineFor('charge-456', '36415', 2)] },
+    });
+    const labLine: WithId<ChargeItem> = {
+      ...mockChargeItem,
+      id: 'charge-456',
+      code: { coding: [{ system: CPT, code: '36415', display: 'Venipuncture' }] },
+    };
+    mockChargeItems([mockChargeItem, labLine]);
+    const createSpy = vi.spyOn(medplum, 'createResource');
+    const updateSpy = vi.spyOn(medplum, 'updateResource');
+
+    await setup();
+    await openClaimMenu(user);
+    await user.click(await screen.findByRole('menuitem', { name: 'Split Claim' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Split Claim' });
+
+    // Taking every charge item would empty the claim.
+    await user.click(within(dialog).getByRole('checkbox', { name: /99214/ }));
+    await user.click(within(dialog).getByRole('checkbox', { name: /36415/ }));
+    expect(within(dialog).getByRole('button', { name: /^Create New Claim/ })).toBeDisabled();
+
+    await user.click(within(dialog).getByRole('checkbox', { name: /99214/ }));
+    await user.click(within(dialog).getByRole('button', { name: /^Create New Claim/ }));
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resourceType: 'Claim',
+          item: [expect.objectContaining({ productOrService: expect.objectContaining({ coding: [expect.objectContaining({ code: '36415' })] }) })],
+        })
+      )
+    );
+    await waitFor(() => {
+      const from = updateSpy.mock.calls.map(([r]) => r as Claim).find((r) => r.id === 'claim-123');
+      expect(from?.item?.map((i) => i.productOrService.coding?.[0]?.code)).toEqual(['99214']);
+    });
   });
 
   test('makes a new claim from picked charge items, moving them off the open claim they were on', async () => {
@@ -435,8 +478,11 @@ describe('BillingTab', () => {
     const user = userEvent.setup();
     await openClaimMenu(user);
 
-    expect(await screen.findByRole('menuitem', { name: 'Submit Claim' })).toBeDisabled();
-    expect(screen.getByText('Claim submission is not enabled for this project')).toBeInTheDocument();
+    const submit = await screen.findByRole('menuitem', { name: 'Submit Claim' });
+    expect(submit).toBeDisabled();
+    // Why it's unavailable shows in a tooltip, not under the item.
+    await user.hover(submit.parentElement as HTMLElement);
+    expect(await screen.findByText('Claim submission is not enabled for this project')).toBeInTheDocument();
   });
 
   test('only offers the deployed claim submission operations', async () => {
@@ -1257,7 +1303,7 @@ describe('BillingTab', () => {
         '/Billing/Remits/all/remit-1'
       );
 
-      // Claims open in a drawer over the visit, from the row or its menu, rather than in Billing.
+      // Claims open in a drawer over the visit from their row, rather than in Billing.
       const user = userEvent.setup();
       await user.click(relatedLink);
       expect(await screen.findByRole('dialog', { name: 'Claim' })).toBeInTheDocument();
@@ -1270,8 +1316,9 @@ describe('BillingTab', () => {
         'href',
         '/Billing/Claims/all/related-123'
       );
-      await user.click(items.find((i) => i.textContent === 'Open Claim') as HTMLElement);
-      expect(await screen.findByRole('dialog', { name: 'Claim' })).toBeInTheDocument();
+      // Submit comes first; the claim itself opens from its row.
+      expect(items[0]).toHaveTextContent('Submit Claim');
+      expect(items.some((i) => i.textContent === 'Open Claim')).toBe(false);
     });
 
     test('discards a claim that was never submitted, after confirming', async () => {
@@ -1368,10 +1415,13 @@ describe('BillingTab', () => {
       mockClaimSearch(() => [{ ...mockClaim, status: 'active' }]);
 
       await setup();
-      await openClaimMenu(userEvent.setup());
+      const user = userEvent.setup();
+      await openClaimMenu(user);
 
-      expect(await screen.findByRole('menuitem', { name: 'Submit Claim' })).toBeDisabled();
-      expect(screen.getByText('This claim has already been submitted')).toBeInTheDocument();
+      const submit = await screen.findByRole('menuitem', { name: 'Submit Claim' });
+      expect(submit).toBeDisabled();
+      await user.hover(submit.parentElement as HTMLElement);
+      expect(await screen.findByText('This claim has already been submitted')).toBeInTheDocument();
     });
   });
 

@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Badge, Button, Center, Divider, Group, Stack, Text, ThemeIcon, Title, Tooltip } from '@mantine/core';
+import { Badge, Center, Divider, Group, Stack, Text, ThemeIcon, Tooltip } from '@mantine/core';
 import type { SearchRequest } from '@medplum/core';
 import { DEFAULT_SEARCH_COUNT, formatSearchQuery, parseSearchRequest } from '@medplum/core';
 import type { Claim, ClaimResponse, Resource } from '@medplum/fhirtypes';
 import type { SearchLoadEvent } from '@medplum/react';
 import { Loading, SearchControl, useMedplum } from '@medplum/react';
-import { IconHourglassEmpty, IconSend } from '@tabler/icons-react';
+import { IconClock, IconHourglassEmpty, IconReceiptOff, IconRefreshAlert, IconSend } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { showErrorNotification } from '../../utils/notifications';
@@ -54,7 +54,8 @@ export function ClaimsWorklist(props: ClaimsWorklistProps): JSX.Element {
   const queue = getClaimQueue(queueId);
   const [version, setVersion] = useState(0);
   const [responses, setResponses] = useState<Record<string, ClaimResponse[]>>({});
-  const [actionIds, setActionIds] = useState<string[]>();
+  // The checked claims and the action picked for them from the table's actions menu.
+  const [bulk, setBulk] = useState<{ action: 'submit' | 'rerun-edits' | 'write-off'; ids: string[] }>();
   const [submitAll, setSubmitAll] = useState(false);
   const [followUpIds, setFollowUpIds] = useState<string[]>();
   const responsesRequest = useRef(0);
@@ -72,10 +73,23 @@ export function ClaimsWorklist(props: ClaimsWorklistProps): JSX.Element {
       ...parsed,
       filters: [...queueFilters, ...(parsed.filters ?? [])],
       fields: parsed.fields ?? CLAIM_FIELDS,
-      sortRules: parsed.sortRules ?? [{ code: 'created' }],
+      sortRules: parsed.sortRules ?? [{ code: 'created', descending: true }],
       count: parsed.count ?? DEFAULT_SEARCH_COUNT,
     };
   }, [query, queueFilters]);
+
+  // All Issues lists at most MAX_ISSUE_CLAIMS claims; past that, the count says so, with how many there are.
+  const capped = !!queue.scanned && !!issues && issues.ids.length > MAX_ISSUE_CLAIMS;
+  const renderCappedCount = ({ start, end }: { start: number; end: number }): JSX.Element => (
+    <Tooltip
+      label={`Showing the oldest ${MAX_ISSUE_CLAIMS} of ${issues?.ids.length.toLocaleString()} claims with issues`}
+      openDelay={300}
+    >
+      <span style={{ cursor: 'default' }}>
+        {start.toLocaleString()}-{end.toLocaleString()} of {MAX_ISSUE_CLAIMS}+
+      </span>
+    </Tooltip>
+  );
 
   const path = (nextQueueId: string, nextClaimId?: string, nextQuery = query): string =>
     `${nextQueueId}${nextClaimId ? `/${nextClaimId}` : ''}${nextQuery}`;
@@ -171,19 +185,6 @@ export function ClaimsWorklist(props: ClaimsWorklistProps): JSX.Element {
             <Divider my="md" className={classes.agingDivider} />
           </>
         )}
-        {queue.id === 'ready' && (
-          <Group justify="space-between" mb="sm">
-            <Title order={4}>{queue.label}</Title>
-            <Button leftSection={<IconSend size={16} />} onClick={() => setSubmitAll(true)}>
-              Submit all
-            </Button>
-          </Group>
-        )}
-        {queue.scanned && issues && issues.ids.length > MAX_ISSUE_CLAIMS && (
-          <Text size="sm" c="dimmed" mb="sm">
-            Showing the oldest {MAX_ISSUE_CLAIMS} of {issues.ids.length} claims with issues.
-          </Text>
-        )}
         <div className={classes.listArea}>
           {queue.scanned && !issues && <Loading />}
           {(queue.filters || (queue.scanned && issues)) && (
@@ -196,8 +197,37 @@ export function ClaimsWorklist(props: ClaimsWorklistProps): JSX.Element {
               onChange={(e) => changeSearch(e.definition)}
               onClick={(e) => onNavigate(path(queue.id, e.resource.id))}
               onAuxClick={(e) => window.open(`/Billing/Claims/${path(queue.id, e.resource.id)}`, '_blank')}
-              onBulk={(ids) => setActionIds(ids)}
+              bulkActions={[
+                // Claims in the Submitted to Payer and After Payment queues have already gone out; rejected ones get
+                // fixed and resubmitted.
+                ...((queue.group === 'Submitted to Payer' && queue.id !== 'rejected') || queue.group === 'After Payment'
+                  ? []
+                  : [
+                      {
+                        label: 'Submit',
+                        icon: <IconSend size={16} />,
+                        onClick: (ids: string[]) => setBulk({ action: 'submit', ids }),
+                      },
+                    ]),
+                { label: 'Set Follow-Up', icon: <IconClock size={16} />, onClick: (ids) => setFollowUpIds(ids) },
+                {
+                  label: 'Re-Run Edits',
+                  icon: <IconRefreshAlert size={16} />,
+                  onClick: (ids) => setBulk({ action: 'rerun-edits', ids }),
+                },
+                {
+                  label: 'Write Off',
+                  icon: <IconReceiptOff size={16} />,
+                  onClick: (ids) => setBulk({ action: 'write-off', ids }),
+                },
+              ]}
               additionalColumns={statusColumns}
+              renderCount={capped ? renderCappedCount : undefined}
+              primaryAction={
+                queue.id === 'ready'
+                  ? { label: 'Submit All', icon: <IconSend size={16} />, onClick: () => setSubmitAll(true) }
+                  : undefined
+              }
             />
           )}
           {!queue.filters && !queue.scanned && <ComingSoonQueue queue={queue} />}
@@ -206,16 +236,13 @@ export function ClaimsWorklist(props: ClaimsWorklistProps): JSX.Element {
           {claimId && <ClaimDetailPane key={claimId} claimId={claimId} onClose={closeClaim} onChanged={changed} />}
         </WorklistDrawer>
       </div>
-      {actionIds && (
+      {bulk && (
         <ClaimActionsModal
           opened
-          claimIds={actionIds}
-          onClose={() => setActionIds(undefined)}
+          action={bulk.action}
+          claimIds={bulk.ids}
+          onClose={() => setBulk(undefined)}
           onDone={changed}
-          onFollowUp={(ids) => {
-            setActionIds(undefined);
-            setFollowUpIds(ids);
-          }}
         />
       )}
       {submitAll && <SubmitAllModal onClose={() => setSubmitAll(false)} onDone={changed} />}
@@ -261,11 +288,10 @@ function SubmitAllModal(props: { readonly onClose: () => void; readonly onDone: 
     <ClaimActionsModal
       opened
       claimIds={ids}
-      initialAction="submit"
-      title="Submit all ready claims"
+      action="submit"
+      title="Submit All Ready Claims"
       onClose={props.onClose}
       onDone={props.onDone}
-      onFollowUp={() => undefined}
     />
   );
 }

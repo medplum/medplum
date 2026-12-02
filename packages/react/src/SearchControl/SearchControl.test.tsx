@@ -1178,6 +1178,36 @@ describe('SearchControl', () => {
       expect(element.textContent).toBe('1-5 of 5');
     });
 
+    test('Custom count', async () => {
+      const props: SearchControlProps = {
+        search,
+        onLoad,
+        renderCount: ({ start, end, total }) => `${start}-${end} of ${total}+`,
+      };
+      await setup(props, {
+        resourceType: 'Bundle',
+        type: 'searchset',
+        total: 5,
+        entry: [{ resource: HomerSimpson }, ...Array(4).fill({ resourceType: 'Patient' })],
+      });
+      expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
+      expect(screen.getByTestId('count-display').textContent).toBe('1-5 of 5+');
+    });
+
+    test('Primary action', async () => {
+      const onClick = vi.fn();
+      await setup({ search, onLoad, primaryAction: { label: 'Submit All', icon: null, onClick } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Submit All' }));
+      expect(onClick).toHaveBeenCalled();
+    });
+
+    test('Bulk actions', async () => {
+      const onClick = vi.fn();
+      await setup({ search, onLoad, bulkActions: [{ label: 'Write Off', onClick }] });
+      fireEvent.click(await screen.findByRole('button', { name: 'Actions' }));
+      expect(await screen.findByRole('menuitem', { name: 'Write Off' })).toBeDisabled();
+    });
+
     test('Multiple Pages', async () => {
       const props: SearchControlProps = {
         search,

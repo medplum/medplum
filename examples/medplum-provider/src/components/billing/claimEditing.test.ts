@@ -14,6 +14,7 @@ import {
   removeDiagnosis,
   removeLine,
   replaceDiagnosis,
+  splitClaim,
   updateLine,
 } from './claimEditing';
 
@@ -147,5 +148,20 @@ describe('claimEditing', () => {
     expect(next.item?.map((item) => item.productOrService.coding?.[0]?.code)).toEqual(['80053', '99214']);
     expect(next.item?.map((item) => item.sequence)).toEqual([1, 2]);
     expect(moveLine(claim, 9, 1)).toBe(claim);
+  });
+  test('splits lines off onto a new draft claim as they are, with only the picked diagnoses', () => {
+    const { kept, split } = splitClaim({ ...claim, id: 'c1', identifier: [{ value: 'x' }] }, [1], [3], {
+      reference: 'Coverage/2',
+    });
+    expect(kept.id).toBe('c1');
+    expect(kept.item?.map((i) => i.productOrService.coding?.[0]?.code)).toEqual(['80053']);
+    expect(kept.total?.value).toBe(50);
+    expect(split.id).toBeUndefined();
+    expect(split.identifier).toBeUndefined();
+    expect(split.status).toBe('draft');
+    expect(split.insurance).toEqual([{ sequence: 1, focal: true, coverage: { reference: 'Coverage/2' } }]);
+    expect(codes(split)).toEqual(['E78.5']);
+    expect(split.item?.[0]).toMatchObject({ sequence: 1, diagnosisSequence: [1], net: { value: 250 } });
+    expect(split.total?.value).toBe(250);
   });
 });

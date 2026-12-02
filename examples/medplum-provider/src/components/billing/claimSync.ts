@@ -31,6 +31,20 @@ export function isBillingClaim(claim: Claim): boolean {
 }
 
 /**
+ * Why a claim can't be split, if it can't: its service lines move onto a new claim, so it must still be open and have
+ * two or more.
+ * @param claim - The claim.
+ * @param editable - Whether the claim can still change.
+ * @returns The reason, or undefined when it can be split.
+ */
+export function getSplitBlocker(claim: Claim, editable: boolean): string | undefined {
+  if (!editable) {
+    return "Submitted claims can't be split";
+  }
+  return (claim.item?.length ?? 0) > 1 ? undefined : 'Needs two or more service lines to split';
+}
+
+/**
  * The ids of the visit's charge items that are on a claim, open or submitted.
  * @param claims - The visit's claims.
  * @returns The charge item ids.

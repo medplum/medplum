@@ -1,17 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { ActionIcon, Button, Group, Menu, Skeleton, Stack, Text } from '@mantine/core';
-import { showNotification } from '@mantine/notifications';
 import type { WithId } from '@medplum/core';
 import { formatDate } from '@medplum/core';
 import type { Claim, PaymentReconciliation } from '@medplum/fhirtypes';
 import {
   IconAlertTriangle,
-  IconArrowRight,
+  IconArrowsSplit2,
   IconCirclePlus,
   IconDots,
   IconExternalLink,
-  IconFileText,
   IconSend,
   IconTrash,
 } from '@tabler/icons-react';
@@ -20,7 +18,9 @@ import { Link } from 'react-router';
 import { isClaimEditable } from '../billing/claimStatus';
 import { DetailSection } from '../billing/DetailSection';
 import sectionClasses from '../billing/DetailSection.module.css';
+import { getSplitBlocker } from '../billing/claimSync';
 import { canDiscardClaim } from '../billing/discardClaim';
+import { ExportClaimSubmenu, MENU_ICON_COLOR, UnavailableReason } from '../billing/ExportClaimSubmenu';
 import { ClaimRows } from '../billing/RelatedClaims';
 import relatedClasses from '../billing/RelatedClaims.module.css';
 import type { VisitClaim } from '../billing/visitDetails';
@@ -49,6 +49,8 @@ export interface VisitClaimsSectionProps {
   readonly onSubmit: (claim?: WithId<Claim>) => void;
   /** Asks to discard a claim that was never submitted. */
   readonly onDiscard: (claim: WithId<Claim>) => void;
+  /** Opens the dialog to move some of an open claim's charge items onto a new claim. */
+  readonly onSplit?: (claim: WithId<Claim>) => void;
 }
 
 /**
@@ -140,7 +142,7 @@ function findResponses(claims: VisitClaim[], claim: WithId<Claim>): VisitClaim['
 }
 
 /**
- * A claim's menu: open it, export it, or submit it.
+ * A claim's menu: submit it, open it in Billing, export it, or discard it.
  * @param props - The section props, with the claim the menu is for.
  * @param props.claim - The claim; none for the visit's claim before it is made.
  * @param props.responses - The claim's responses, for whether it can still be submitted.
@@ -149,68 +151,59 @@ function findResponses(claims: VisitClaim[], claim: WithId<Claim>): VisitClaim['
 function ClaimActions(
   props: VisitClaimsSectionProps & { readonly claim?: WithId<Claim>; readonly responses?: VisitClaim['responses'] }
 ): JSX.Element {
-  const { claim, responses, canSubmit, submitting, onOpenClaim, onExport, onSubmit, onDiscard } = props;
+  const { claim, responses, canSubmit, submitting, onExport, onSubmit, onDiscard, onSplit } = props;
   const editable = !claim || isClaimEditable(claim, responses ?? []);
+  const splitBlocker = claim ? getSplitBlocker(claim, editable) : undefined;
   let submitNote: string | undefined;
   if (!canSubmit) {
     submitNote = 'Claim submission is not enabled for this project';
   } else if (!editable) {
     submitNote = 'This claim has already been submitted';
   }
-  const comingSoon = (title: string, message: string) => () =>
-    showNotification({ title, message: `Please contact sales to enable ${message} export`, color: 'blue' });
-
   return (
-    <Menu position="bottom-end" shadow="md" width={220} withinPortal>
+    // Styled like the task list's Filter Tasks menu.
+    <Menu position="bottom-end" shadow="md" width={200} radius="md" withinPortal>
       <Menu.Target>
         <ActionIcon variant="subtle" color="gray" radius="xl" aria-label="Claim actions" loading={submitting}>
           <IconDots size={16} />
         </ActionIcon>
       </Menu.Target>
       <Menu.Dropdown>
+        <UnavailableReason reason={submitNote}>
+          <Menu.Item
+            leftSection={<IconSend size={16} color={MENU_ICON_COLOR} />}
+            disabled={!!submitNote || submitting}
+            onClick={() => onSubmit(claim)}
+          >
+            <Text size="sm">Submit Claim</Text>
+          </Menu.Item>
+        </UnavailableReason>
         {claim && (
-          <>
-            <Menu.Item leftSection={<IconArrowRight size={14} />} onClick={() => onOpenClaim(claim.id)}>
-              Open Claim
-            </Menu.Item>
+          <Menu.Item
+            component={Link}
+            to={`/Billing/Claims/all/${claim.id}`}
+            leftSection={<IconExternalLink size={16} color={MENU_ICON_COLOR} />}
+          >
+            <Text size="sm">Open in Billing</Text>
+          </Menu.Item>
+        )}
+        {claim && onSplit && (
+          <UnavailableReason reason={splitBlocker}>
             <Menu.Item
-              component={Link}
-              to={`/Billing/Claims/all/${claim.id}`}
-              leftSection={<IconExternalLink size={14} />}
+              leftSection={<IconArrowsSplit2 size={16} color={MENU_ICON_COLOR} />}
+              disabled={!!splitBlocker}
+              onClick={() => onSplit(claim)}
             >
-              Open in Billing
+              <Text size="sm">Split Claim</Text>
             </Menu.Item>
-            <Menu.Divider />
-          </>
+          </UnavailableReason>
         )}
-        <Menu.Label>Export</Menu.Label>
-        <Menu.Item leftSection={<IconFileText size={14} />} onClick={() => onExport(claim)}>
-          CMS 1500 Form
-        </Menu.Item>
-        <Menu.Item leftSection={<IconFileText size={14} />} onClick={comingSoon('EDI X12', 'EDI X12')}>
-          EDI X12
-        </Menu.Item>
-        <Menu.Item leftSection={<IconFileText size={14} />} onClick={comingSoon('NUCC Crosswalk', 'NUCC Crosswalk')}>
-          NUCC Crosswalk CSV
-        </Menu.Item>
-        <Menu.Divider />
-        <Menu.Item
-          leftSection={<IconSend size={14} />}
-          disabled={!!submitNote || submitting}
-          onClick={() => onSubmit(claim)}
-        >
-          Submit Claim
-        </Menu.Item>
-        {submitNote && (
-          <Text size="xs" c="dimmed" px="sm" pb={6}>
-            {submitNote}
-          </Text>
-        )}
+        <ExportClaimSubmenu onCms1500={() => onExport(claim)} />
         {claim && canDiscardClaim(claim, responses ?? []) && (
           <>
             <Menu.Divider />
-            <Menu.Item color="red" leftSection={<IconTrash size={14} />} onClick={() => onDiscard(claim)}>
-              Discard Claim
+            <Menu.Item color="red" leftSection={<IconTrash size={16} />} onClick={() => onDiscard(claim)}>
+              <Text size="sm">Discard Claim</Text>
             </Menu.Item>
           </>
         )}

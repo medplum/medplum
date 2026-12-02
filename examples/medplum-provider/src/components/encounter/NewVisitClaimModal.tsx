@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Badge, Button, Checkbox, Group, Select, Stack, Text } from '@mantine/core';
+import { Button, Checkbox, Group, Select, Stack, Text } from '@mantine/core';
 import type { WithId } from '@medplum/core';
 import { CPT, formatMoney } from '@medplum/core';
 import type { ChargeItem, Condition, Coverage } from '@medplum/fhirtypes';
 import { Modal } from '@medplum/react';
+import { IconAlertTriangle } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { useEffect, useState } from 'react';
+import { getCoveragePickerLabel } from '../../utils/coverage';
 import { showErrorNotification } from '../../utils/notifications';
 import { getConditionCode } from '../billing/claimConditions';
 import classes from './NewVisitClaimModal.module.css';
@@ -27,26 +29,43 @@ export interface NewVisitClaimModalProps {
   readonly moving?: ReadonlyMap<string, string>;
   /** The charge items picked when the dialog opens. */
   readonly preselected?: readonly string[];
-  /** Creates the claim from the picked charge items, billed to the coverage. */
-  readonly onCreate: (chargeItems: WithId<ChargeItem>[], coverage: WithId<Coverage> | undefined) => Promise<void>;
+  /** The dialog's title; "New Claim" by default. */
+  readonly title?: string;
+  /** The note under the form; by default, what the claim takes from the visit. */
+  readonly footnote?: string;
+  /** Splitting a claim: at least one charge item has to stay behind. */
+  readonly keepOne?: boolean;
+  /** The create button's label, before the total; "Create Claim" by default. */
+  readonly createLabel?: string;
+  /** Creates the claim from the picked charge items and diagnoses, billed to the coverage. */
+  readonly onCreate: (
+    chargeItems: WithId<ChargeItem>[],
+    coverage: WithId<Coverage> | undefined,
+    conditions: Condition[]
+  ) => Promise<void>;
 }
 
 /**
- * Creates a claim for some of the visit's service lines. Pick the lines and the insurance to bill; the claim takes the
- * diagnoses those lines point to, and the visit's providers, facility and place of service.
+ * Creates a claim for some of the visit's charge items. Pick the charge items, the diagnoses and the insurance to bill;
+ * the diagnoses the picked charge items point to are checked as they're picked. The claim takes the visit's providers,
+ * facility and place of service.
  * @param props - The NewVisitClaimModal React props.
  * @returns The modal.
  */
 export function NewVisitClaimModal(props: NewVisitClaimModalProps): JSX.Element {
   const { opened, onClose, conditions, coverages, defaultCoverage, unavailable, moving, preselected, onCreate } = props;
+  const { title = 'New Claim', footnote, keepOne, createLabel = 'Create Claim' } = props;
   const lines = props.chargeItems.filter((c) => c.code?.coding?.some((coding) => coding.system === CPT));
   const [selected, setSelected] = useState<string[]>([]);
+  const [diagnosisCodes, setDiagnosisCodes] = useState<string[]>([]);
   const [coverageId, setCoverageId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (opened) {
-      setSelected([...(preselected ?? [])]);
+      const picks = [...(preselected ?? [])];
+      setSelected(picks);
+      setDiagnosisCodes(getPointedCodes(lines.filter((c) => picks.includes(c.id)), conditions));
       setCoverageId(defaultCoverage?.id ?? null);
     }
     // Reset each time it opens, with the picks it opens with.
@@ -54,7 +73,16 @@ export function NewVisitClaimModal(props: NewVisitClaimModalProps): JSX.Element 
   }, [opened, defaultCoverage]);
 
   const picked = lines.filter((c) => selected.includes(c.id));
-  const diagnoses = getPointedConditions(picked, conditions);
+  const diagnoses = conditions.filter((c) => diagnosisCodes.includes(getConditionCode(c) ?? ''));
+  const unpointed = picked.filter((c) => !c.reason?.length);
+  const takesAll = !!keepOne && picked.length > 0 && picked.length === lines.length;
+
+  // Picking a charge item checks the diagnoses it points to; unpicking leaves them, as they may still be wanted.
+  const changeSelected = (next: string[]): void => {
+    const added = lines.filter((c) => next.includes(c.id) && !selected.includes(c.id));
+    setSelected(next);
+    setDiagnosisCodes((prev) => [...new Set([...prev, ...getPointedCodes(added, conditions)])]);
+  };
   const total = picked.reduce((sum, c) => sum + (c.priceOverride?.value ?? 0), 0);
 
   const create = async (): Promise<void> => {
@@ -62,7 +90,8 @@ export function NewVisitClaimModal(props: NewVisitClaimModalProps): JSX.Element 
     try {
       await onCreate(
         picked,
-        coverages.find((c) => c.id === coverageId)
+        coverages.find((c) => c.id === coverageId),
+        diagnoses
       );
       onClose();
     } catch (err) {
@@ -76,10 +105,10 @@ export function NewVisitClaimModal(props: NewVisitClaimModalProps): JSX.Element 
     <Modal
       opened={opened}
       onClose={onClose}
-      title="New Claim"
+      title={title}
       actions={
-        <Button disabled={!picked.length} loading={saving} onClick={create}>
-          {picked.length ? `Create Claim · ${formatMoney({ value: total, currency: 'USD' })}` : 'Create Claim'}
+        <Button disabled={!picked.length || takesAll} loading={saving} onClick={create}>
+          {picked.length ? `${createLabel} · ${formatMoney({ value: total, currency: 'USD' })}` : createLabel}
         </Button>
       }
     >
@@ -89,7 +118,7 @@ export function NewVisitClaimModal(props: NewVisitClaimModalProps): JSX.Element 
           description="The visit's charge items to bill on this claim"
           withAsterisk
           value={selected}
-          onChange={setSelected}
+          onChange={changeSelected}
         >
           <Stack gap="xs" mt="xs">
             {lines.length === 0 && (
@@ -110,33 +139,61 @@ export function NewVisitClaimModal(props: NewVisitClaimModalProps): JSX.Element 
           </Stack>
         </Checkbox.Group>
 
-        <Stack gap={4}>
-          <Text size="sm" fw={500}>
-            Diagnoses
+        {takesAll && (
+          <Text size="sm" c="var(--mantine-color-orange-7)" mt={-8}>
+            Leave at least one charge item on the claim you&apos;re splitting.
           </Text>
-          <Text size="xs" c="dimmed">
-            The diagnoses the selected lines point to, in the visit&apos;s order
-          </Text>
-          {diagnoses.length ? (
-            <Group gap={6} mt={4}>
-              {diagnoses.map((condition, index) => (
-                <Badge key={getConditionCode(condition) ?? index} variant="light" color="gray" radius="sm" tt="none">
-                  {String.fromCodePoint(65 + index)} · {getConditionCode(condition)}
-                </Badge>
-              ))}
-            </Group>
-          ) : (
-            <Text size="sm" c="dimmed" mt={4}>
-              {picked.length ? 'None. Add diagnoses to the visit first.' : 'Select service lines first.'}
+        )}
+
+        {unpointed.length > 0 && (
+          <Group gap="xs" wrap="nowrap" align="flex-start" mt={-8}>
+            <IconAlertTriangle size={16} color="var(--mantine-color-orange-7)" style={{ flex: 'none', marginTop: 2 }} />
+            <Text size="sm" c="var(--mantine-color-orange-7)">
+              {unpointed.map((c) => c.code?.coding?.find((cd) => cd.system === CPT)?.code).join(', ')}{' '}
+              {unpointed.length === 1 ? 'has' : 'have'} no diagnosis pointers. Add them on the charge item, or check
+              the diagnoses to bill below.
             </Text>
-          )}
-        </Stack>
+          </Group>
+        )}
+
+        <Checkbox.Group
+          label="Diagnoses"
+          description="The diagnoses to bill. Those the picked charge items point to are checked."
+          value={diagnosisCodes}
+          onChange={setDiagnosisCodes}
+        >
+          <Stack gap={6} mt="xs">
+            {conditions.length === 0 && (
+              <Text size="sm" c="dimmed">
+                This visit has no diagnoses.
+              </Text>
+            )}
+            {conditions.map((condition) => {
+              const code = getConditionCode(condition) ?? '';
+              const display = condition.code?.coding?.[0]?.display ?? condition.code?.text;
+              return (
+                <Checkbox
+                  key={code}
+                  value={code}
+                  label={
+                    <Text size="sm" span>
+                      <Text span fw={600} size="sm">
+                        {code}
+                      </Text>
+                      {display ? ` ${display}` : ''}
+                    </Text>
+                  }
+                />
+              );
+            })}
+          </Stack>
+        </Checkbox.Group>
 
         <Select
           label="Insurance"
           description="The coverage to bill"
           placeholder="Select coverage"
-          data={coverages.map((c) => ({ value: c.id, label: getCoverageLabel(c) }))}
+          data={coverages.map((c) => ({ value: c.id, label: getCoveragePickerLabel(c) }))}
           value={coverageId}
           onChange={setCoverageId}
           allowDeselect={false}
@@ -144,8 +201,8 @@ export function NewVisitClaimModal(props: NewVisitClaimModalProps): JSX.Element 
         />
 
         <Text size="xs" c="dimmed">
-          The claim uses the visit&apos;s practitioner, billing organization, facility and place of service. Charge
-          items on another open claim move to this one, so they aren&apos;t billed twice.
+          {footnote ??
+            'The claim uses the visit’s practitioner, billing organization, facility and place of service. Charge items on another open claim move to this one, so they aren’t billed twice.'}
         </Text>
       </Stack>
     </Modal>
@@ -201,6 +258,12 @@ function LineOption(props: {
   );
 }
 
+function getPointedCodes(chargeItems: ChargeItem[], conditions: Condition[]): string[] {
+  return getPointedConditions(chargeItems, conditions)
+    .map((c) => getConditionCode(c))
+    .filter((c): c is string => !!c);
+}
+
 /**
  * The diagnoses some charge items point to, in the visit's order.
  * @param chargeItems - The charge items.
@@ -210,12 +273,4 @@ function LineOption(props: {
 export function getPointedConditions(chargeItems: ChargeItem[], conditions: Condition[]): Condition[] {
   const codes = new Set(chargeItems.flatMap((c) => (c.reason ?? []).map((r) => r.coding?.[0]?.code)));
   return conditions.filter((c) => codes.has(getConditionCode(c)));
-}
-
-function getCoverageLabel(coverage: Coverage): string {
-  const payor = coverage.payor?.[0]?.display;
-  const plan = coverage.class?.find((c) => c.type?.coding?.[0]?.code === 'plan')?.name;
-  return [payor ?? coverage.type?.text ?? coverage.type?.coding?.[0]?.display ?? 'Coverage', plan]
-    .filter(Boolean)
-    .join(' · ');
 }

@@ -2,35 +2,32 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient, WithId } from '@medplum/core';
 import { normalizeErrorString } from '@medplum/core';
-import type { Annotation, Claim } from '@medplum/fhirtypes';
-import { getCandidEncounterId, refreshCandidClaimResponse } from '../../utils/candid';
+import type { Annotation, Claim, ClaimResponse } from '@medplum/fhirtypes';
+import { refreshCandidClaimResponse } from '../../utils/candid';
+import { getClaimStatus } from './claimStatus';
 
-export type ClaimActionId = 'submit' | 'refresh' | 'follow-up' | 'rerun-edits' | 'write-off';
+export type ClaimActionId = 'submit' | 'follow-up' | 'rerun-edits' | 'write-off';
 
 export interface ClaimAction {
   readonly id: ClaimActionId;
   readonly label: string;
   /** Set when there is no backend for the action yet; it shows disabled. */
   readonly comingSoon?: boolean;
-  /** Whether the action applies to a claim, and if not, why. */
-  readonly check: (claim: Claim) => string | undefined;
+  /** Whether the action applies to a claim, given its responses, and if not, why. */
+  readonly check: (claim: Claim, responses: ClaimResponse[]) => string | undefined;
 }
 
 export const CLAIM_ACTIONS: ClaimAction[] = [
   {
     id: 'submit',
     label: 'Submit',
-    check: (claim) => {
-      if (claim.status !== 'draft') {
+    check: (claim, responses) => {
+      // A rejected claim never reached the payer, so it goes out again once fixed.
+      if (claim.status !== 'draft' && getClaimStatus(claim, responses).stage !== 'rejected') {
         return 'Already submitted';
       }
       return claim.insurance?.length ? undefined : 'No coverage on the claim';
     },
-  },
-  {
-    id: 'refresh',
-    label: 'Refresh Status',
-    check: (claim) => (getCandidEncounterId(claim) ? undefined : 'Not submitted to Candid'),
   },
   { id: 'follow-up', label: 'Set Follow-Up', check: () => undefined },
   { id: 'rerun-edits', label: 'Re-Run Edits', comingSoon: true, check: () => undefined },

@@ -179,3 +179,37 @@ export function finishClaimEdit(claim: Claim): Claim {
     total: { ...claim.total, value: items.reduce((sum, item) => sum + getLineCharge(item), 0) },
   };
 }
+
+/**
+ * Splits service lines off a claim onto a new draft claim, as the claim has them, edits and all. The new claim keeps
+ * the claim's providers, facility and visit, bills the given insurance and holds only the picked diagnoses, with the
+ * lines' pointers moved to match.
+ * @param claim - The open claim.
+ * @param lines - The sequences of the lines to move.
+ * @param diagnoses - The sequences of the diagnoses the new claim bills.
+ * @param coverage - The insurance the new claim bills.
+ * @returns The claim with the lines taken off, and the new claim to create.
+ */
+export function splitClaim(
+  claim: Claim,
+  lines: readonly number[],
+  diagnoses: readonly number[],
+  coverage: Reference | undefined
+): { kept: Claim; split: Claim } {
+  const items = claim.item ?? [];
+  const { id: _id, meta: _meta, identifier: _identifier, ...rest } = claim;
+  const split = withDiagnoses(
+    {
+      ...rest,
+      status: 'draft',
+      created: new Date().toISOString(),
+      insurance: coverage ? [{ sequence: 1, focal: true, coverage }] : [],
+      item: items.filter((item) => lines.includes(item.sequence)),
+    },
+    (claim.diagnosis ?? []).filter((d) => diagnoses.includes(d.sequence))
+  );
+  return {
+    kept: finishClaimEdit({ ...claim, item: items.filter((item) => !lines.includes(item.sequence)) }),
+    split: finishClaimEdit(split),
+  };
+}
