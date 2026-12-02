@@ -5,6 +5,7 @@ import {
   ActionIcon,
   Alert,
   Anchor,
+  Box,
   Button,
   Divider,
   Group,
@@ -954,7 +955,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         <FinderPanel>
           <Stack ref={resultsRef} className={classes.resultsList} gap="xl">
             {!hostedSearch && (
-              <div className={classes.monthPicker}>
+              <Box className={classes.monthPicker}>
                 <CalendarDateInput
                   availableDates={NO_MARKED_DATES}
                   allowUnavailableDates
@@ -983,7 +984,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
                   </Alert>
                 )}
                 <Divider mt="sm" />
-              </div>
+              </Box>
             )}
             {hostedSearch && daySearch.windowError && <Alert color="yellow">{daySearch.windowError}</Alert>}
             {daySearch.loadingFirstDays && <Loader size="sm" />}
@@ -1160,13 +1161,13 @@ interface FinderPanelProps {
  */
 function FinderPanel(props: FinderPanelProps): JSX.Element {
   return (
-    <div className={classes.results}>
+    <Stack className={classes.results} gap={0}>
       <Title order={5} size="h4">
         Select a time
       </Title>
       <Divider mt="sm" />
       {props.children}
-    </div>
+    </Stack>
   );
 }
 
