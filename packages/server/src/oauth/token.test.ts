@@ -2785,7 +2785,7 @@ describe('OAuth2 Token', () => {
     expect(res.body['hub.url']).not.toBeDefined();
   });
 
-  test('FHIRcast topic failure still returns tokens', async () => {
+  test('FHIRcast topic failure returns no tokens', async () => {
     const multiSpy = vi.spyOn(getCacheRedis(), 'multi').mockImplementationOnce(() => {
       throw new Error('Redis unavailable');
     });
@@ -2800,10 +2800,9 @@ describe('OAuth2 Token', () => {
     } finally {
       multiSpy.mockRestore();
     }
-    expect(res).toHaveStatus(200);
-    expect(res.body.access_token).toBeDefined();
-    expect(res.body['hub.topic']).toBeUndefined();
-    expect(res.body['hub.url']).toBeUndefined();
+    expect(res).toHaveStatus(400);
+    expect(res.body.error).toBe('Redis unavailable');
+    expect(res.body.access_token).toBeUndefined();
   });
 
   test('Refresh token for a login without a membership', async () => {

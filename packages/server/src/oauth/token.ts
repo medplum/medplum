@@ -1162,11 +1162,13 @@ async function sendTokenResponse(
         'hub.topic': await getTopicForUser(projectId, user.id),
       };
     } catch (err: unknown) {
-      // The tokens do not depend on the topic, so they are still issued, without FHIRcast parameters
+      // A FHIRcast scope grant must come with the hub URL and topic, so no tokens are issued without them
       getLogger().error('Failed to get FHIRcast topic for token response', {
         loginId: login.id,
         err: normalizeErrorString(err),
       });
+      sendTokenError(res, normalizeErrorString(err));
+      return;
     }
   }
 
