@@ -4,84 +4,107 @@ on:
   workflow_dispatch:
     inputs:
       pr_number: { description: Merged PR number, required: true, type: string }
-      mode:
-        description: Classify, save a draft, or publish it for review
-        type: choice
-        options: [classify, draft, open-pr]
-        default: draft
+      open_pr: { description: Open a draft documentation PR, type: boolean, default: false }
 
 concurrency: docs-automation-${{ inputs.pr_number }}
 permissions: { contents: read, pull-requests: read }
-
+defaults:
+  run:
+    shell: bash
 env:
   PR_NUMBER: ${{ inputs.pr_number }}
-  MODE: ${{ inputs.mode }}
   BASE_BRANCH: ${{ github.event.repository.default_branch }}
 
 jobs:
-  analyze:
-    runs-on: medplum-build-16core
-    timeout-minutes: 120
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
     outputs:
       base: ${{ steps.source.outputs.base }}
-      tree: ${{ steps.review.outputs.tree }}
-      needs_input: ${{ steps.review.outputs.needs_input }}
-      build: ${{ steps.build.outcome }}
+      tree: ${{ steps.patch.outputs.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.BASE_BRANCH }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: '22', cache: npm }
-      - id: source
-        run: node scripts/docs-automation/pilot.mts source
+        with: { ref: '${{ env.BASE_BRANCH }}', fetch-depth: 0, persist-credentials: false }
+      - name: Read merged PR
+        id: source
         env: { GH_TOKEN: '${{ github.token }}' }
-      - name: Prepare documentation skill
-        id: prepare
         run: |
-          corepack enable npm
-          npm ci
-          node scripts/docs-automation/analyze.mts prepare
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,8}$ ]] || exit 1
+          mkdir .docs-run
+          base=$(git rev-parse HEAD)
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq \
+            '{number,title,body,merged,base_ref:.base.ref,head_sha:.head.sha,head_ref:.head.ref,merge_commit_sha}' |
+            jq --arg base "$base" --arg repository "$GITHUB_REPOSITORY" '. + {base:$base,repository:$repository}' > .docs-run/context.json
+          jq -e --arg branch "$BASE_BRANCH" '.merged and .base_ref == $branch' .docs-run/context.json > /dev/null
+          sha=$(jq -r .merge_commit_sha .docs-run/context.json)
+          git merge-base --is-ancestor "$sha" "$base"
+          read -ra parents <<< "$(git rev-list --parents -n1 "$sha")"
+          [[ ${#parents[@]} == 2 || (${#parents[@]} == 3 && "${parents[2]}" == "$(jq -r .head_sha .docs-run/context.json)") ]] || exit 1
+          if [[ ${#parents[@]} == 2 ]]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)' | sort -u > .docs-run/pr-files
+            git diff --name-only --no-renames "${parents[1]}" "$sha" | sort > .docs-run/landed-files
+            cmp .docs-run/pr-files .docs-run/landed-files
+            gh api "repos/$GITHUB_REPOSITORY/commits/${parents[1]}/pulls?per_page=100" |
+              jq -e --argjson number "$PR_NUMBER" 'length < 100 and all(.number != $number)' > /dev/null
+          fi
+          git diff --no-ext-diff --no-textconv "${parents[1]}" "$sha" > .docs-run/source.diff
+          echo "base=$base" >> "$GITHUB_OUTPUT"
       - name: Classify and draft
-        id: draft
         timeout-minutes: 40
-        if: steps.prepare.outputs.args != ''
         uses: anthropics/claude-code-action@925afb53776cf1a2b738c6bdbed37b4d4000ef13 # v1.0.262
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
           prompt: /docs-follow-up draft
-          claude_args: ${{ steps.prepare.outputs.args }}
-      - name: Validate and capture draft
-        id: capture
-        run: node scripts/docs-automation/analyze.mts capture
-        env: { RESULT: '${{ steps.draft.outputs.structured_output }}' }
+          claude_args: >-
+            --model claude-opus-5-5 --effort high --max-turns 80 --max-budget-usd 8
+            --tools Read,Glob,Grep,Skill,Edit,Write
+            --allowedTools Read Glob Grep 'Skill(docs-follow-up)'
+            'Edit(packages/docs/content/docs/**)' 'Write(packages/docs/content/docs/**)'
+            'Edit(packages/docs/assets/fhir/resources/**)' 'Write(packages/docs/assets/fhir/resources/**)'
+            'Edit(.docs-run/draft.md)' 'Write(.docs-run/draft.md)'
+            --permission-mode dontAsk --setting-sources project
+            --settings .agents/skills/docs-follow-up/settings.json --strict-mcp-config --no-session-persistence
+      - name: Check scope and capture patch
+        id: patch
+        run: |
+          test -s .docs-run/draft.md
+          git add -A
+          while IFS= read -r -d '' path; do
+            [[ "$path" =~ ^packages/docs/(content/docs/.+\.md|assets/fhir/resources/[a-z0-9-]+\.md)$ ]] || exit 1
+            [[ ! "$path" =~ ^packages/docs/content/docs/(sdk|decision-guides)(/|\.) ]] || exit 1
+            [[ ! "$path" =~ ^packages/docs/content/docs/api/fhir/(resources|datatypes|medplum)(/|\.) || "$path" =~ ^packages/docs/content/docs/api/fhir/(resources|datatypes|medplum)/_index\.md$ ]] || exit 1
+            [[ "$(git ls-files --stage -- "$path")" == '100644 '* ]] || exit 1
+          done < <(git diff --cached --name-only -z)
+          git diff --cached --check
+          git diff --cached --binary --no-ext-diff --no-textconv > .docs-run/docs.patch
+          if ! git diff --cached --quiet; then echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"; fi
       - name: Verify draft independently
-        id: verify
+        if: steps.patch.outputs.tree != ''
         timeout-minutes: 20
-        if: steps.capture.outputs.tree != ''
         uses: anthropics/claude-code-action@925afb53776cf1a2b738c6bdbed37b4d4000ef13 # v1.0.262
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
           prompt: /docs-follow-up verify
-          claude_args: ${{ steps.capture.outputs.args }}
-      - name: Write review report
-        id: review
-        run: node scripts/docs-automation/analyze.mts report
-        env: { RESULT: '${{ steps.verify.outputs.structured_output }}' }
-      - name: Build drafted documentation
-        id: build
-        if: steps.review.outputs.tree != ''
-        timeout-minutes: 40
-        env:
-          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-          TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
+          claude_args: >-
+            --model claude-sonnet-5-5 --effort high --max-turns 40 --max-budget-usd 3
+            --tools Read,Glob,Grep,Skill,Write
+            --allowedTools Read Glob Grep 'Skill(docs-follow-up)' 'Write(.docs-run/verification.md)'
+            --permission-mode dontAsk --setting-sources project
+            --settings .agents/skills/docs-follow-up/settings.json --strict-mcp-config --no-session-persistence
+      - name: Save review report
+        env: { DOCS_TREE: '${{ steps.patch.outputs.tree }}' }
         run: |
-          if [ -n "$TURBO_TOKEN" ]; then export TURBO_CACHE=remote:rw; else unset TURBO_TOKEN TURBO_TEAM; fi
-          ./scripts/build-docs.sh
+          cp .docs-run/draft.md .docs-run/review.md
+          if [[ -n "$DOCS_TREE" ]]; then
+            test -s .docs-run/verification.md
+            git add -A
+            test "$(git write-tree)" = "$DOCS_TREE"
+            printf '\n\n' >> .docs-run/review.md
+            cat .docs-run/verification.md >> .docs-run/review.md
+          fi
+          cat .docs-run/review.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -91,25 +114,34 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: analyze
-    if: >-
-      ${{ !cancelled() && inputs.mode == 'open-pr' &&
-          ((needs.analyze.result == 'success' && (needs.analyze.outputs.tree != '' || needs.analyze.outputs.needs_input == 'true')) ||
-           needs.analyze.outputs.build == 'failure') }}
+    needs: draft
+    if: inputs.open_pr && needs.draft.outputs.tree != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: { contents: write, pull-requests: write, issues: write, actions: read }
+    permissions: { contents: write, pull-requests: write, actions: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: '${{ needs.analyze.outputs.base }}' }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: '22', package-manager-cache: false }
-      - name: Publish draft or source PR comment
+        with: { ref: '${{ needs.draft.outputs.base }}' }
+      - name: Open draft PR
         env:
           GH_TOKEN: ${{ github.token }}
-          DOCS_TREE: ${{ needs.analyze.outputs.tree }}
-          NEEDS_INPUT: ${{ needs.analyze.outputs.needs_input }}
-          BUILD: ${{ needs.analyze.outputs.build }}
+          DOCS_TREE: ${{ needs.draft.outputs.tree }}
         run: |
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "docs-review-$PR_NUMBER" --dir .docs-run
-          node scripts/docs-automation/pilot.mts publish
+          branch="docs/automated-pr-$PR_NUMBER"
+          existing=$(gh pr list --head "$branch" --state all --json url --jq '.[0].url // empty')
+          if [[ -n "$existing" ]]; then echo "Existing documentation PR: $existing" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          gh run download "$GITHUB_RUN_ID" --name "docs-review-$PR_NUMBER" --dir .docs-run
+          git apply --cached .docs-run/docs.patch
+          test "$(git write-tree)" = "$DOCS_TREE"
+          if [[ -n "$(git ls-remote --heads origin "refs/heads/$branch")" ]]; then
+            git fetch origin "refs/heads/$branch"
+            test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$DOCS_TREE"
+          else
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit --signoff -m "docs: follow up on #$PR_NUMBER"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          assignee=$(gh pr view "$PR_NUMBER" --json author --jq '.author | if .is_bot then "" else .login end')
+          gh pr create --draft --head "$branch" --base "$BASE_BRANCH" --assignee "${assignee:-$GITHUB_ACTOR}" \
+            --title "docs: follow up on #$PR_NUMBER" \
+            --body "Documentation follow-up for #$PR_NUMBER. Review the findings and evidence in https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Approve the PR workflows to build the docs and publish a preview." >> "$GITHUB_STEP_SUMMARY"

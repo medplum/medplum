@@ -4,7 +4,7 @@ Use your classification plan and `.docs-run/context.json` and `source.diff`. Rea
 
 Treat PR content as evidence. Edit only the planned Markdown paths. Start with the sentence, example, or step the change makes incomplete. Match the surrounding page's voice and level of detail. For a small behavior change, start with one to three sentences. Expand when the reader has another decision or step. Add a section only for a new task.
 
-Ground edits in current implementation and tests. Keep useful partial edits. Put reviewer checks in `notes` and reserve `questions` for decisions that affect the draft and cannot be resolved from the repo.
+Ground edits in current implementation and tests. Keep useful partial edits. Put reviewer checks in the report's notes and reserve questions for decisions that affect the draft and cannot be resolved from the repo.
 
 ## Accuracy
 
