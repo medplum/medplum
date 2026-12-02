@@ -171,10 +171,10 @@ function horizonTime(value: string | undefined, fallback: number): number {
 }
 
 /**
- * Works out when a schedule could hold a whole visit of a visit type, as `Appointment/$find` does before
- * it narrows start times to the alignment grid: the schedule's hours for the visit type, read in its
- * scheduling timezone and kept inside its Schedule's planning horizon, with its free Slots, less its busy
- * ones, less the visit's buffers at each end of what is left, less anything then too short for the visit.
+ * Works out when a schedule could hold a whole visit of a given visit type, similarly to what `$find` does
+ * before it narrows start times to the alignment grid. Reads the schedule's hours in its scheduling timezone,
+ * within its planning horizon, and adds its free Slots. Subtracts busy Slots, the visit's buffers, and any
+ * time shorter than the visit itself.
  * @param candidate - The schedule, its actor and its Slots.
  * @param input - The visit type and the days on show.
  * @returns The stretches in order, each running from the start of the first visit it could hold to the end
@@ -205,9 +205,9 @@ export function getScheduleOpenTime(
     .map((interval) => clip(interval, bounds))
     .filter(isDefined);
   const busy = busyIntervals(slots, service);
+  const [before, after, length] = [bufferBefore, bufferAfter, duration].map((minutes) => minutes * MINUTE_MS);
   return merge([...hours, ...free])
     .flatMap((open) => subtract(open, busy))
-    .map((gap) => ({ start: gap.start + bufferBefore * MINUTE_MS, end: gap.end - bufferAfter * MINUTE_MS }))
-    .filter((gap) => gap.end - gap.start >= duration * MINUTE_MS)
-    .map((gap) => ({ start: new Date(gap.start), end: new Date(gap.end) }));
+    .map(({ start, end }) => ({ start: new Date(start + before), end: new Date(end - after) }))
+    .filter(({ start, end }) => end.getTime() - start.getTime() >= length);
 }
