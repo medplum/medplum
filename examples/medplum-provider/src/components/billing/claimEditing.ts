@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { HTTP_HL7_ORG } from '@medplum/core';
-import type { Claim, ClaimDiagnosis, ClaimItem, Coding, Reference } from '@medplum/fhirtypes';
+import type { Claim, ClaimDiagnosis, ClaimItem, Coding, Coverage, Reference } from '@medplum/fhirtypes';
 import { withLineAuthor } from '../../utils/claims';
 import { getClaimEncounter, pinClaimEncounter } from './claimConditions';
 
@@ -194,7 +194,7 @@ export function splitClaim(
   claim: Claim,
   lines: readonly number[],
   diagnoses: readonly number[],
-  coverage: Reference | undefined
+  coverage: Reference<Coverage> | undefined
 ): { kept: Claim; split: Claim } {
   const items = claim.item ?? [];
   const { id: _id, meta: _meta, identifier: _identifier, ...rest } = claim;
