@@ -36,7 +36,6 @@ import { installAutocompleteTimers, removePill, settleAutocomplete } from '../te
 import {
   addRow,
   chooseActor,
-  chooseFirstOfferedTime,
   chooseImagingService,
   choosePatient,
   chooseRepeat,
@@ -55,7 +54,6 @@ import {
   lastFindParams,
   lastFindStart,
   MONDAY_MORNING,
-  openTimeFinder,
   patientDetail,
   setupBookingClient,
   typedTimeField,
@@ -383,7 +381,6 @@ describe('SchedulingWorkspace booking', () => {
 
     await chooseImagingService();
     await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-    await openTimeFinder();
 
     // Read off the request rather than the day headings on screen: the pane writes the
     // day it was opened on in the same words the search writes its own, so an assertion
@@ -400,7 +397,6 @@ describe('SchedulingWorkspace booking', () => {
 
     await chooseImagingService();
     await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-    await openTimeFinder();
     expect(lastFindParams(get)?.has('occurrence-count')).toBe(false);
 
     await chooseRepeat('Once a week for 3 weeks');
@@ -414,7 +410,6 @@ describe('SchedulingWorkspace booking', () => {
 
     await chooseImagingService();
     await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-    await openTimeFinder();
     await dragDays('18', '27');
     await chooseRepeat('Once a week for 3 weeks');
 
@@ -472,18 +467,15 @@ describe('SchedulingWorkspace booking', () => {
     expect(markedTime()).toBe('none');
   });
 
-  test('Stays wide while the time search slides back, until the slide ends', async () => {
+  test('Stays wide while it slides back for blocking time, until the slide ends', async () => {
     setup();
     await clickCalendar();
-    await chooseImagingService();
-    await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-    await openTimeFinder();
     const pane = screen.getByRole('region', { name: 'Book appointment' });
     expect(pane.className).toMatch(/paneWide/);
 
-    // jsdom runs no animations, so each one's end is fired by hand. Closing while the pane is
+    // jsdom runs no animations, so each one's end is fired by hand. Narrowing while the pane is
     // still sliding open cuts that slide short, which doesn't end the slide back.
-    await chooseFirstOfferedTime();
+    fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
     expect(pane.className).toMatch(/paneWide.*paneClosing/);
     fireEvent(pane, new AnimationEvent('animationcancel', { animationName: 'paneSlideIn' }));
     expect(pane.className).toMatch(/paneWide.*paneClosing/);
@@ -492,7 +484,8 @@ describe('SchedulingWorkspace booking', () => {
     fireEvent(pane, new AnimationEvent('animationcancel', { animationName: 'paneSlideOut' }));
     expect(pane.className).not.toMatch(/paneWide|paneClosing/);
 
-    await openTimeFinder();
+    fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
+    expect(pane.className).toMatch(/paneWide/);
     fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
     expect(pane.className).toMatch(/paneWide.*paneClosing/);
 
@@ -506,7 +499,6 @@ describe('SchedulingWorkspace booking', () => {
     await clickCalendar('tuesday morning');
     await chooseImagingService();
     await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-    await openTimeFinder();
 
     await clickCalendar('thursday');
 
@@ -519,7 +511,6 @@ describe('SchedulingWorkspace booking', () => {
     await clickCalendar('tuesday morning');
     await chooseImagingService();
     await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-    await openTimeFinder();
     await chooseSecondOfferedTime();
 
     await clickCalendar('tuesday afternoon');
@@ -534,7 +525,6 @@ describe('SchedulingWorkspace booking', () => {
       await clickCalendar(target);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
     }
 
     test('Starts on the time clicked, and keeps it when another time is clicked', async () => {
@@ -571,7 +561,6 @@ describe('SchedulingWorkspace booking', () => {
 
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       // The second time on offer, because the first is the very time that was clicked.
       await chooseSecondOfferedTime();
       const proposed = proposedTime();
@@ -590,7 +579,6 @@ describe('SchedulingWorkspace booking', () => {
       await clickCalendar('tuesday morning');
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseSecondOfferedTime();
       expect(proposedTime()).not.toBe('none');
 
@@ -606,7 +594,6 @@ describe('SchedulingWorkspace booking', () => {
       await clickCalendar('tuesday morning');
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseSecondOfferedTime();
       const proposed = proposedTime();
       expect(screen.getByTestId('proposed-time')).toHaveAttribute('data-label', 'Draft New Appointment');
@@ -624,7 +611,6 @@ describe('SchedulingWorkspace booking', () => {
       await clickCalendar('tuesday morning');
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseSecondOfferedTime();
       const proposed = proposedTime();
 

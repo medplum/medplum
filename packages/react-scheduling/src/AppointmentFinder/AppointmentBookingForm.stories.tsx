@@ -65,7 +65,7 @@ export default {
  * With no site handed in, the form asks for a service facility before anything else. Choose
  * "Uro Associates - Main Clinic", then "Ultrasound Imaging", and the three role fields search against it: it is
  * held on practitioners, rooms and devices, and any one of them is enough. So
- * "Find a time" stays unusable until a provider, room or device is named, and says so.
+ * the times beside the form ask for a provider, room or device until one is named.
  *
  * Change a resource with a time already picked and the time goes — it was found for
  * resources that no longer stand — while the search stays open and re-runs, so the
@@ -85,16 +85,13 @@ Basic.decorators = [withFindStub()];
 
 /**
  * The form as a host with a calendar of its own mounts it, through `hostedSearch`: the time
- * search always open beside the form, over the week the host has on show.
+ * search over the week the host has on show, with no date picker.
  *
- * There is no "Find a time". Until a visit type and a provider, room or device are chosen, the
- * column says what is still needed, and picking a time leaves it open.
- *
- * There is no date picker either. The story hands the form this week, Sunday to Saturday, and
- * the days of it already gone are not searched. Paging is the host's, through `onNextRange`.
+ * The story hands the form this week, Sunday to Saturday, and the days of it already gone are
+ * not searched. Paging is the host's, through `onNextRange`.
  * @returns The story.
  */
-export const AlwaysOpenFinder = (): JSX.Element => {
+export const HostedSearch = (): JSX.Element => {
   const [week, setWeek] = useState<DateTimeRange>(() => {
     const today = startOfDay(new Date());
     const sunday = addDays(today, -today.getDay());
@@ -115,7 +112,7 @@ export const AlwaysOpenFinder = (): JSX.Element => {
     </Document>
   );
 };
-AlwaysOpenFinder.decorators = [withFindStub()];
+HostedSearch.decorators = [withFindStub()];
 
 /**
  * A project whose identifiers carry no `type`, so nothing on an identifier says
