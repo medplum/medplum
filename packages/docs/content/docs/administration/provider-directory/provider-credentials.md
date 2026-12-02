@@ -43,6 +43,34 @@ To augment the `issuer`, the Davinci PDEX implementation guide [defines an exten
 {{< code-example file="packages/examples/src/fhir-datastore/provider-credentials.ts" language="ts" blocks="practitioner-head,qualifications-head,license,qualifications-tail,practitioner-tail" >}}
 </details>
 
+## DEA Registrations
+
+Prescribers of controlled substances must hold a Drug Enforcement Administration (DEA) registration in each state where they prescribe. A practitioner licensed in several states will often have several DEA numbers, each with its own state and expiration date.
+
+Neither the base FHIR specification nor [US Core](https://hl7.org/fhir/us/core/StructureDefinition-us-core-practitioner.html) defines a DEA-specific element. Following the Da Vinci PDEX Plan-Net pattern used for medical licenses above, model each DEA registration as its own `Practitioner.qualification` entry:
+
+| Element                                     | Value                                                                                                                                                                            |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `qualification[i].identifier`               | The DEA number, with `system` set to the [HL7 DEA NamingSystem](https://terminology.hl7.org/NamingSystem-USDEANumber.html) `http://terminology.hl7.org/NamingSystem/USDEANumber` |
+| `qualification[i].code`                     | `DEA` from the HL7 identifier type code system (`http://terminology.hl7.org/CodeSystem/v2-0203`)                                                                                 |
+| `qualification[i].period`                   | The registration's validity period. Set `period.end` to the expiration date                                                                                                      |
+| `qualification[i].issuer`                   | The Drug Enforcement Administration (not the state)                                                                                                                              |
+| `practitioner-qualification` → `whereValid` | The state the registration covers, as a USPS postal code                                                                                                                         |
+
+Keeping each registration in its own `qualification` entry ties the DEA number, state, and expiration date together, which a flat list in `Practitioner.identifier` cannot do.
+
+<details>
+<summary>Example</summary>
+
+{{< code-example file="packages/examples/src/fhir-datastore/provider-credentials.ts" language="ts" blocks="practitioner-head,qualifications-head,dea,qualifications-tail,practitioner-tail" >}}
+</details>
+
+{{< note >}}
+
+The standard `identifier` search parameter only searches `Practitioner.identifier`, not `Practitioner.qualification.identifier`. If you need to look up practitioners by DEA number, also copy each DEA number into `Practitioner.identifier` with the same `system`. Some integrations, such as [DoseSpot](/docs/integration/dosespot/enroll-user#dea-number-identifier), read DEA numbers from `Practitioner.identifier`.
+
+{{< /note >}}
+
 ## Medical Specialty
 
 A provider's specialty certifications can also be represented Unlike licensure, medical specialties are determined by professional boards of physicians, not governments. Here are the key points to consider:
