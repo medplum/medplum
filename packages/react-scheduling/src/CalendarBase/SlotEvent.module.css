@@ -46,14 +46,18 @@
   }
 }
 
-/* Sits on the title's first line, sized to its text. */
+/* Sized to the title's text. */
 .icon {
   flex-shrink: 0;
   margin-inline-end: 0.25em;
-  vertical-align: -0.125em;
 }
 
-/* Keeps the icon on the line of the title it marks, where a narrow column would wrap them apart. */
+/*
+ * Keeps the icon on the line of the title it marks, where a narrow column would wrap them apart.
+ * A flex row, so a host stylesheet that makes SVGs block-level can't push the icon onto its own line.
+ */
 .blocked {
+  display: inline-flex;
+  align-items: center;
   white-space: nowrap;
 }

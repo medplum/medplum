@@ -13,6 +13,7 @@ import {
   DrOkaforSchedule,
   DrRiveraSchedule,
   ElderJordanPatient,
+  MainClinic,
   UltrasoundImagingService,
 } from '../stories/scheduling';
 import { installAutocompleteTimers, settleAutocomplete } from '../test-utils/asyncAutocomplete';
@@ -49,7 +50,9 @@ installAutocompleteTimers();
 const onBooked = vi.fn();
 
 function setup(medplum: MockClient, props?: Partial<AppointmentBookingFormProps>): void {
-  const element: JSX.Element = <AppointmentBookingForm onBooked={onBooked} {...props} />;
+  const element: JSX.Element = (
+    <AppointmentBookingForm onBooked={onBooked} defaultServiceFacility={MainClinic} {...props} />
+  );
   renderWithMedplum(element, medplum);
 }
 
@@ -190,6 +193,7 @@ describe('AppointmentBookingForm', () => {
     });
 
     test('Reports a booking the host callback threw over as written', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       onBooked.mockRejectedValueOnce(new Error('Calendar refresh failed'));
       const post = vi.spyOn(medplum, 'post');
       setup(medplum);
@@ -202,6 +206,8 @@ describe('AppointmentBookingForm', () => {
       expect(bookCount(post)).toBe(1);
       expect(screen.queryByText('Calendar refresh failed')).not.toBeInTheDocument();
       expect(bookButton()).toBeDisabled();
+      expect(logged).toHaveBeenCalled();
+      logged.mockRestore();
     });
 
     test('Writes a booking once, however many times the button is clicked', async () => {

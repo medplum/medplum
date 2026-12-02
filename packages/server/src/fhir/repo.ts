@@ -25,6 +25,7 @@ import {
   isResource,
   isResourceType,
   isResourceWithId,
+  isString,
   isUUID,
   normalizeErrorString,
   normalizeOperationOutcome,
@@ -1071,6 +1072,9 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   private checkResourcePermissions<T extends Resource>(resource: T, interaction: AccessPolicyInteraction): WithId<T> {
+    if (!isString(resource.resourceType)) {
+      throw new OperationOutcomeError(badRequest('Invalid resource type'));
+    }
     if (!isResourceWithId(resource)) {
       throw new OperationOutcomeError(badRequest('Missing id'));
     }
@@ -1152,6 +1156,9 @@ export class Repository extends FhirRepository implements Disposable {
 
     const projectId = this.getProjectId(existing, updated);
     if (projectId) {
+      if (!isUUID(projectId)) {
+        throw new OperationOutcomeError(badRequest('Invalid meta.project'));
+      }
       resultMeta.project = projectId;
     }
     const accounts = await this.getAccounts(existing, updated);
@@ -1162,7 +1169,7 @@ export class Repository extends FhirRepository implements Disposable {
     resultMeta.compartment = this.getCompartments(result);
 
     // Validate resource after all modifications and touchups above are done
-    await validateRepositoryResource(this, result);
+    await validateRepositoryResource(this, result, existing);
     // If this is a Subscription resource we are creating, we want to make sure the user is not over their per-user limit
     if (create && result.resourceType === 'Subscription' && result.channel?.type === 'websocket') {
       const projectId = result.meta?.project;
@@ -1793,6 +1800,14 @@ export class Repository extends FhirRepository implements Disposable {
             return txRepo.removeHiddenFields(resource); // No patch present, return unmodified
           }
 
+          // The patch itself may have changed resourceType or id
+          if (resource.resourceType !== resourceType) {
+            throw new OperationOutcomeError(badRequest('Patch cannot change resource type'));
+          }
+          if (resource.id !== id) {
+            throw new OperationOutcomeError(badRequest('Patch cannot change resource ID'));
+          }
+
           const result = await txRepo.updateResourceImpl(resource, false, options);
           const durationMs = Date.now() - startTime;
 
@@ -2355,8 +2370,10 @@ export class Repository extends FhirRepository implements Disposable {
     }
 
     if (updated.resourceType === 'Login') {
-      // A Login joins its project once a membership is selected
-      return updated.membership ? resolveId(updated.project) : undefined;
+      // A Login joins its project once a membership is selected.
+      // Logins from before May 2026 can still hold the "Project/new" placeholder after selecting one.
+      const projectId = resolveId(updated.project);
+      return updated.membership && projectId && isUUID(projectId) ? projectId : undefined;
     }
 
     if (this.isSuperAdmin() && SuperAdminProjectIdEditableResourceTypes.includes(updated.resourceType)) {

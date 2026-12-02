@@ -260,6 +260,7 @@ const objectKeys = new Set([
   'workers',
   'workers.enabled',
   'workers.bullmq',
+  'bullmq.limiter',
 ]);
 
 export function isObjectConfig(key: string): boolean {

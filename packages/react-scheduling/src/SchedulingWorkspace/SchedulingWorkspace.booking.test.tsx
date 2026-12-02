@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { getExtensionValue, SchedulingMedicalNecessityURI, toServiceTypeCodeableConcepts } from '@medplum/core';
+import {
+  getExtensionValue,
+  SchedulingMedicalNecessityURI,
+  toAppointmentSiteReference,
+  toServiceTypeCodeableConcepts,
+} from '@medplum/core';
 import type { Appointment, Slot } from '@medplum/fhirtypes';
 import type { MockClient } from '@medplum/mock';
 import type { JSX, ReactNode, Ref } from 'react';
@@ -19,6 +24,7 @@ import {
   DiagnosisCodes,
   ElderJordanPatient,
   InfusionService,
+  MainClinic,
   MilesCooperPatient,
   PROCEDURE_VALUE_SET,
   ProcedureCodes,
@@ -35,6 +41,7 @@ import {
   choosePatient,
   chooseRepeat,
   chooseSecondOfferedTime,
+  chooseSite,
   chosenTimeField,
   clickBook,
   codePill,
@@ -51,6 +58,7 @@ import {
   MONDAY_MORNING,
   openTimeFinder,
   patientDetail,
+  searchField,
   setupBookingClient,
   typedTimeField,
 } from '../test-utils/bookingForm';
@@ -84,6 +92,7 @@ const BOOKED_VISIT: WithId<Appointment> = {
     { status: 'accepted', actor: { reference: 'Patient/pt-cooper', display: 'Miles Cooper' } },
     { status: 'accepted', actor: { reference: 'Practitioner/dr-rivera', display: 'Dr. Maya Rivera' } },
   ],
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
 };
 
 /** Time blocked off on Dr. Rivera's calendar that week, for the grid to offer a click on. */
@@ -290,6 +299,7 @@ describe('SchedulingWorkspace booking', () => {
   ): void {
     renderWithMedplum(
       <SchedulingWorkspace
+        defaultServiceFacility={MainClinic}
         procedureBinding={PROCEDURE_VALUE_SET}
         diagnosisBinding={DIAGNOSIS_VALUE_SET}
         onBooked={onBooked}
@@ -310,7 +320,10 @@ describe('SchedulingWorkspace booking', () => {
         start: BOOKED_VISIT.start,
         end: BOOKED_VISIT.end,
       });
-      renderWithMedplum(<SchedulingWorkspace canBypassSchedulingRules={canBypassSchedulingRules} />, medplum);
+      renderWithMedplum(
+        <SchedulingWorkspace defaultServiceFacility={MainClinic} canBypassSchedulingRules={canBypassSchedulingRules} />,
+        medplum
+      );
       await settleAutocomplete();
       // The visit is on several calendars, so the stand-in grid draws it once per calendar.
       fireEvent.click(screen.getAllByRole('button', { name: `click appointment ${appointment.id}` })[0]);
@@ -363,6 +376,31 @@ describe('SchedulingWorkspace booking', () => {
 
     const pane = screen.getByRole('region', { name: 'Book appointment' });
     expect(within(pane).getByText('Uro Associates - Satellite')).toBeInTheDocument();
+  });
+
+  test('Starts on the filtered site and visit type only while the filters hold exactly one of each', async () => {
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    await settleAutocomplete();
+    // With no booking form open, these are the sidebar's filters.
+    await chooseImagingService();
+
+    await clickCalendar();
+    let pane = screen.getByRole('region', { name: 'Book appointment' });
+    expect(within(pane).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+    expect(within(pane).getByText('Ultrasound Imaging')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close booking form' }));
+    await chooseSite('Satellite', 'Uro Associates - Satellite');
+    const listbox = await searchField(/visit type/i, 'Telehealth');
+    fireEvent.click(within(listbox).getByText('Telehealth Consult'));
+    await settleAutocomplete();
+
+    await clickCalendar();
+    pane = screen.getByRole('region', { name: 'Book appointment' });
+    expect(within(pane).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+    expect(within(pane).queryByText('Uro Associates - Satellite')).not.toBeInTheDocument();
+    expect(within(pane).queryByText('Ultrasound Imaging')).not.toBeInTheDocument();
+    expect(within(pane).queryByText('Telehealth Consult')).not.toBeInTheDocument();
   });
 
   test('Opens the time search on the day clicked rather than today', async () => {
@@ -519,7 +557,7 @@ describe('SchedulingWorkspace booking', () => {
 
   describe('Starting a typed time from the click', () => {
     async function openTypedTime(target: ClickTarget): Promise<void> {
-      renderWithMedplum(<SchedulingWorkspace canBypassSchedulingRules />, medplum);
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} canBypassSchedulingRules />, medplum);
       await clickCalendar(target);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
@@ -703,7 +741,10 @@ describe('SchedulingWorkspace booking', () => {
     });
 
     test('Caps the notes both when booking and when editing', async () => {
-      renderWithMedplum(<SchedulingWorkspace appointmentCommentMaxLength={50} />, medplum);
+      renderWithMedplum(
+        <SchedulingWorkspace defaultServiceFacility={MainClinic} appointmentCommentMaxLength={50} />,
+        medplum
+      );
       await settleAutocomplete();
       await clickCalendar();
       expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveAttribute('maxlength', '50');
