@@ -1,0 +1,80 @@
+name: Build NAS image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [deploy/nas-image]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/speech10116/medplum-server
+
+jobs:
+  build-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+
+      - name: Log in to dhi.io (base images)
+        uses: docker/login-action@v3
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pack server tarballs
+        run: |
+          tar --no-xattrs -czf medplum-server-metadata.tar.gz \
+            package.json \
+            package-lock.json \
+            packages/bot-layer/package.json \
+            packages/ccda/package.json \
+            packages/core/package.json \
+            packages/definitions/package.json \
+            packages/fhir-router/package.json \
+            packages/server/package.json
+          tar --no-xattrs --exclude='*.ts' --exclude='*.tsbuildinfo' \
+            -czf medplum-server-runtime.tar.gz \
+            LICENSE.txt \
+            NOTICE \
+            packages/ccda/dist \
+            packages/core/dist \
+            packages/definitions/dist \
+            packages/fhir-router/dist \
+            packages/server/dist
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
