@@ -93,7 +93,7 @@ export function groupAppointmentsByService(
  * matches only when no site is chosen.
  *
  * @param appointment - The appointment to check.
- * @param filters - The chosen sites and service types, either empty or absent for all of them.
+ * @param filters - The chosen sites and service types; empty or absent values match all appointments.
  * @returns Whether the appointment is at one of the chosen sites and for one of the chosen service types.
  */
 export function matchesCalendarFilters(appointment: Appointment, filters: CalendarFilterValues): boolean {
