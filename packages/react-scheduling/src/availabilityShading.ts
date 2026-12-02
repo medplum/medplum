@@ -19,7 +19,7 @@ const BLOCKING: readonly Slot['status'][] = ['busy', 'busy-unavailable', 'busy-t
 const ALWAYS_OPEN: readonly HealthcareServiceAvailableTime[] = [{ daysOfWeek: [...DAYS_OF_WEEK], allDay: true }];
 
 /** A calendar a visit could be held on. */
-export interface AvailabilityShadingCalendar extends ScheduleCandidate {
+export interface AvailabilityShadingScheduleCandidate extends ScheduleCandidate {
   /** The calendar's Slots in range. The busy ones are time it cannot be booked in, the free ones time it can. */
   readonly slots: readonly WithId<Slot>[];
 }
@@ -32,9 +32,9 @@ export interface AvailabilityShadingCalendar extends ScheduleCandidate {
  * @returns The calendar less the appointment's Slots.
  */
 export function withoutAppointment(
-  calendar: AvailabilityShadingCalendar,
+  calendar: AvailabilityShadingScheduleCandidate,
   appointment: Appointment
-): AvailabilityShadingCalendar {
+): AvailabilityShadingScheduleCandidate {
   const held = new Set((appointment.slot ?? []).map((slot) => resolveId(slot)));
   return { ...calendar, slots: calendar.slots.filter((slot) => !held.has(slot.id)) };
 }
@@ -197,7 +197,7 @@ function horizonTime(value: string | undefined, fallback: number): number {
  * of the last. Empty for a calendar not offering the visit type, or a visit type with no length.
  */
 export function getCalendarOpenTime(
-  calendar: AvailabilityShadingCalendar,
+  calendar: AvailabilityShadingScheduleCandidate,
   input: CalendarOpenTimeInput
 ): DateTimeRange[] {
   const { schedule, slots } = calendar;

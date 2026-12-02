@@ -8,7 +8,7 @@ import {
   TimezoneExtensionURI,
 } from '@medplum/core';
 import type { Appointment, Extension, HealthcareService, Practitioner, Schedule, Slot } from '@medplum/fhirtypes';
-import type { AvailabilityShadingCalendar, CalendarOpenTimeInput } from './availabilityShading';
+import type { AvailabilityShadingScheduleCandidate, CalendarOpenTimeInput } from './availabilityShading';
 import { getCalendarOpenTime, withoutAppointment } from './availabilityShading';
 
 // Monday 4 May 2020, read in the runner's zone unless a test names another.
@@ -77,7 +77,7 @@ function calendar(
   s: WithId<Schedule>,
   slots: WithId<Slot>[] = [],
   actorResource?: WithId<Practitioner>
-): AvailabilityShadingCalendar {
+): AvailabilityShadingScheduleCandidate {
   return { schedule: s, actorResource, slots };
 }
 
@@ -91,7 +91,7 @@ function actorIn(timezone: string): WithId<Practitioner> {
 
 function open(
   service: WithId<HealthcareService>,
-  cal: AvailabilityShadingCalendar,
+  cal: AvailabilityShadingScheduleCandidate,
   options?: Partial<CalendarOpenTimeInput>
 ): { start: Date; end: Date }[] {
   return getCalendarOpenTime(cal, { service, range, ...options });
