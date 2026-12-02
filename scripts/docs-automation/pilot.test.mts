@@ -11,6 +11,7 @@ const added = page.replace('example', 'new');
 const citation = (path: string, line = 2) => ({ path, line, note: 'Checked.' });
 const evidence = [citation(page)];
 const plan = { outcome: 'update-docs', pages: [page, added], evidence, questions: [], summary: 'Update.' };
+const proposal = (classification: unknown = plan) => ({ classification, draft: { notes: '', questions: [] } });
 const report = () => read(run + '/review.md');
 const cwd = process.cwd();
 const env = process.env;
@@ -57,7 +58,7 @@ function publication(existing = false): string {
 for (const edited of [page, added]) {
   test(`review and publish a partial draft of ${edited}, including retries`, () => {
     process.env.MODE = 'classify';
-    capture({ classification: plan, draft: { notes: '', questions: [] } });
+    capture(proposal());
     review();
     assert.match(report(), /Documentation update recommended\.[\s\S]+Planned pages/);
     process.env.MODE = 'draft';
@@ -92,16 +93,10 @@ test('invalid citations, unsafe paths, and unplanned edits', () => {
   assert.throws(() => capturePatch([page], true), /plan/);
   const evidence = ['packages/docs', added, '.docs-run/context.json'].map((path) => citation(path, 1));
   evidence.push(citation(page, 4));
-  assert.throws(
-    () => capture({ classification: { ...plan, evidence }, draft: { notes: '', questions: [] } }),
-    /needs evidence/
-  );
-  assert.throws(() => capture({ classification: { ...plan, pages: 'unexpected' } }));
+  assert.throws(() => capture(proposal({ ...plan, evidence })), /needs evidence/);
+  assert.throws(() => capture(proposal({ ...plan, pages: 'unexpected' })));
   fs.writeFileSync(docPath(page), read(docPath(page)) + '\nDraft-only line.\n');
-  assert.throws(
-    () => capture({ classification: { ...plan, evidence: [citation(page, 5)] }, draft: { notes: '', questions: [] } }),
-    /needs evidence/
-  );
+  assert.throws(() => capture(proposal({ ...plan, evidence: [citation(page, 5)] })), /needs evidence/);
 });
 
 test('an eight-finding verifier response keeps its last finding and missing-evidence warning', () => {

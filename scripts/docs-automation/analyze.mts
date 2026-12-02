@@ -26,10 +26,8 @@ const proposal = z.strictObject({ classification: schemas.classify, draft: schem
 type Draft = z.infer<typeof schemas.draft> & { tree: string; pages: string[] };
 export function actionArgs(stage: 'draft' | 'verify'): string {
   const budget = stage === 'draft' && process.env.MODE === 'classify' ? 'classify' : stage;
-  const tools = ['Read', 'Glob', 'Grep', 'Skill'];
   const allowed = ['Read', 'Glob', 'Grep', 'Skill(docs-follow-up)'];
   if (stage === 'draft' && process.env.MODE !== 'classify') {
-    tools.push('Edit', 'Write');
     for (const path of ['content/docs', 'assets/fhir/resources']) {
       for (const tool of ['Edit', 'Write']) allowed.push(`${tool}(packages/docs/${path}/**)`);
     }
@@ -41,7 +39,7 @@ export function actionArgs(stage: 'draft' | 'verify'): string {
     '--effort': config.effort,
     '--max-turns': String(config.maxTurns[budget]),
     '--max-budget-usd': String(config.budgetUsd[budget]),
-    '--tools': tools.join(','),
+    '--tools': [...new Set(allowed.map((tool) => tool.split('(')[0]))].join(','),
     '--allowedTools': allowed.join(','),
     '--permission-mode': 'dontAsk',
     '--setting-sources': 'project',
@@ -80,24 +78,21 @@ function hasLine({ path, line }: z.infer<typeof citation>, revision?: string): b
   return line <= lines.length;
 }
 
-function classify(value: unknown): z.infer<typeof schemas.classify> {
-  const plan = schemas.classify.parse(value);
-  const { base } = load<{ base: string }>('context.json');
-  plan.evidence = plan.evidence.filter((entry) => hasLine(entry, base));
-  assert((plan.outcome === 'needs-human') === !!plan.questions.length, 'An unresolved decision needs questions');
-  assert(plan.outcome === 'needs-human' || plan.evidence.length, 'A conclusive decision needs evidence');
-  const citesDocs = plan.evidence.some(({ path }) => path.startsWith('packages/docs/'));
-  assert(plan.outcome !== 'already-covered' || citesDocs, 'Cite the existing docs');
-  assert((plan.outcome === 'update-docs') === !!plan.pages.length, 'Invalid page plan');
-  assert(new Set(plan.pages).size === plan.pages.length, 'Duplicate planned page');
-  plan.pages.forEach(docPath);
-  save('classification.json', plan);
-  return plan;
-}
-
 export function capture(value?: unknown): void {
   const result = value === undefined ? undefined : proposal.parse(value);
-  const plan = result ? classify(result.classification) : schemas.classify.parse(load('classification.json'));
+  const plan = schemas.classify.parse(result?.classification ?? load('classification.json'));
+  if (result) {
+    const { base } = load<{ base: string }>('context.json');
+    plan.evidence = plan.evidence.filter((entry) => hasLine(entry, base));
+    assert((plan.outcome === 'needs-human') === !!plan.questions.length, 'An unresolved decision needs questions');
+    assert(plan.outcome === 'needs-human' || plan.evidence.length, 'A conclusive decision needs evidence');
+    const citesDocs = plan.evidence.some(({ path }) => path.startsWith('packages/docs/'));
+    assert(plan.outcome !== 'already-covered' || citesDocs, 'Cite the existing docs');
+    assert((plan.outcome === 'update-docs') === !!plan.pages.length, 'Invalid page plan');
+    assert(new Set(plan.pages).size === plan.pages.length, 'Duplicate planned page');
+    plan.pages.forEach(docPath);
+    save('classification.json', plan);
+  }
   const drafting = process.env.MODE !== 'classify' && plan.outcome === 'update-docs';
   assert(!drafting || result, 'Missing draft response');
   const patch = capturePatch(drafting ? plan.pages : [], !drafting || !!result?.draft.questions.length);
@@ -165,14 +160,11 @@ export function review(verification?: unknown): void {
 }
 
 if (import.meta.main) {
-  const commands = {
-    prepare: () => {
-      if (!existsSync(run + '/classification.json')) append('GITHUB_OUTPUT', `args=${actionArgs('draft')}`);
-    },
-    capture,
-    report: review,
-  };
-  const command = process.argv[2] as keyof typeof commands;
-  assert(Object.hasOwn(commands, command), 'Unknown analysis command');
-  commands[command](process.env.RESULT ? JSON.parse(process.env.RESULT) : undefined);
+  const command = process.argv[2];
+  assert(command === 'prepare' || command === 'capture' || command === 'report', 'Unknown analysis command');
+  const result = process.env.RESULT ? JSON.parse(process.env.RESULT) : undefined;
+  if (command === 'prepare') {
+    if (!existsSync(run + '/classification.json')) append('GITHUB_OUTPUT', `args=${actionArgs('draft')}`);
+  } else if (command === 'capture') capture(result);
+  else review(result);
 }
