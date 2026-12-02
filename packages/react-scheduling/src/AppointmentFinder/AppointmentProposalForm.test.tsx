@@ -50,6 +50,7 @@ import {
 import {
   addRow,
   bookButton,
+  changeSite,
   chooseActor,
   chooseAuthorizedService,
   chooseDay,
@@ -103,7 +104,9 @@ installAutocompleteTimers();
 const onSubmit = vi.fn();
 
 function setup(medplum: MockClient, props?: Partial<AppointmentProposalFormProps>): void {
-  const element: JSX.Element = <AppointmentProposalForm onSubmit={onSubmit} {...props} />;
+  const element: JSX.Element = (
+    <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} {...props} />
+  );
   renderWithMedplum(element, medplum);
 }
 
@@ -421,21 +424,25 @@ describe('AppointmentProposalForm', () => {
       // The devices record no location at all.
       expect(await screen.findByText('Ultrasound 1 (Main Campus)')).toBeInTheDocument();
     });
-
-    test('Narrows nothing by location when no site is chosen', async () => {
-      setup(medplum, { defaultService: UltrasoundImagingService });
-      await settleAutocomplete();
-
-      await openRoleField(/room/i);
-
-      expect(await screen.findByText('Exam Room A')).toBeInTheDocument();
-      expect(screen.getByText('Satellite Exam Room')).toBeInTheDocument();
-    });
   });
 
   describe('Choosing where the visit is held', () => {
+    test('Asks for the site before anything else', async () => {
+      setup(medplum, { defaultServiceFacility: undefined });
+      await settleAutocomplete();
+
+      expect(screen.queryByRole('searchbox', { name: /visit type/i })).not.toBeInTheDocument();
+      expect(screen.getByText('Choose a service facility first.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /find a time/i })).toBeDisabled();
+
+      await chooseSite('Main', 'Uro Associates - Main Clinic');
+
+      expect(field(/visit type/i)).toBeInTheDocument();
+      expect(screen.getByText('Choose a visit type first.')).toBeInTheDocument();
+    });
+
     test('Leaves a room and a bed out of the site field', async () => {
-      setup(medplum);
+      setup(medplum, { defaultServiceFacility: undefined });
 
       // Unscoped: a search that came back with nothing leaves no dropdown to scope to.
       await typeInAutocomplete(field(/service facility/i), 'Exam Room A');
@@ -446,7 +453,7 @@ describe('AppointmentProposalForm', () => {
     });
 
     test('Offers a Location that records no physical type', async () => {
-      setup(medplum);
+      setup(medplum, { defaultServiceFacility: undefined });
 
       const listbox = await searchField(/service facility/i, 'Uro Associates');
 
@@ -458,7 +465,7 @@ describe('AppointmentProposalForm', () => {
 
     test('Leaves out a site that is inactive because it is not live yet', async () => {
       await medplum.createResource({ resourceType: 'Location', name: 'Uro Associates - North', status: 'inactive' });
-      setup(medplum);
+      setup(medplum, { defaultServiceFacility: undefined });
 
       const listbox = await searchField(/service facility/i, 'Uro Associates');
 
@@ -469,7 +476,7 @@ describe('AppointmentProposalForm', () => {
     });
 
     test('Narrows the visit types to the chosen site', async () => {
-      setup(medplum);
+      setup(medplum, { defaultServiceFacility: undefined });
       await chooseSite('Satellite', 'Uro Associates - Satellite');
 
       await typeInAutocomplete(field(/visit type/i), 'Ultrasound');
@@ -1103,7 +1110,8 @@ describe('AppointmentProposalForm', () => {
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       expect(hasPill('Dr. Maya Rivera')).toBe(true);
 
-      await chooseSite('Main Clinic', 'Uro Associates - Main Clinic');
+      // Taking the pill off is the first half of any change of site.
+      await removePill('Uro Associates - Main Clinic');
 
       expect(hasPill('Dr. Maya Rivera')).toBe(false);
       // The imaging service is held there, so that answer stands.
@@ -1116,27 +1124,27 @@ describe('AppointmentProposalForm', () => {
       expect(hasPill('Bariatric Surgery')).toBe(true);
 
       // Surgery is held at the main clinic only.
-      await chooseSite('Satellite', 'Uro Associates - Satellite');
+      await changeSite('Uro Associates - Main Clinic', 'Satellite', 'Uro Associates - Satellite');
 
       expect(hasPill('Bariatric Surgery')).toBe(false);
     });
 
     test('Keeps a visit type the new site does hold', async () => {
-      setup(medplum, { defaultService: UltrasoundImagingService });
+      setup(medplum, { defaultServiceFacility: SatelliteClinic, defaultService: UltrasoundImagingService });
       await settleAutocomplete();
 
-      await chooseSite('Main Clinic', 'Uro Associates - Main Clinic');
+      await changeSite('Uro Associates - Satellite', 'Main Clinic', 'Uro Associates - Main Clinic');
 
       // The imaging service names the main clinic, so the answer still stands.
       expect(hasPill('Ultrasound Imaging')).toBe(true);
     });
 
     test('Keeps a visit type that names no location when the site changes, and offers it there', async () => {
-      setup(medplum, { defaultService: TelehealthService });
+      setup(medplum, { defaultServiceFacility: SatelliteClinic, defaultService: TelehealthService });
       await settleAutocomplete();
       expect(hasPill('Telehealth Consult')).toBe(true);
 
-      await chooseSite('Main Clinic', 'Uro Associates - Main Clinic');
+      await changeSite('Uro Associates - Satellite', 'Main Clinic', 'Uro Associates - Main Clinic');
 
       // Never tied to a site, so no site invalidates it.
       expect(hasPill('Telehealth Consult')).toBe(true);
@@ -1208,7 +1216,11 @@ describe('AppointmentProposalForm', () => {
     test('Reports the proposal as it is chosen, and its drop when the form goes away', async () => {
       const onChangeProposal = vi.fn();
       const { unmount } = renderWithMedplum(
-        <AppointmentProposalForm onSubmit={onSubmit} onChangeProposal={onChangeProposal} />,
+        <AppointmentProposalForm
+          onSubmit={onSubmit}
+          defaultServiceFacility={MainClinic}
+          onChangeProposal={onChangeProposal}
+        />,
         medplum
       );
       await chooseImagingService();
@@ -1245,7 +1257,11 @@ describe('AppointmentProposalForm', () => {
     test('Reports the proposal, and keeps it when the host moves the day', async () => {
       const onChangeProposal = vi.fn();
       const { rerender } = renderWithMedplum(
-        <AppointmentProposalForm onSubmit={onSubmit} onChangeProposal={onChangeProposal} />,
+        <AppointmentProposalForm
+          onSubmit={onSubmit}
+          defaultServiceFacility={MainClinic}
+          onChangeProposal={onChangeProposal}
+        />,
         medplum
       );
       await chooseImagingService();
@@ -1263,6 +1279,7 @@ describe('AppointmentProposalForm', () => {
       rerender(
         <AppointmentProposalForm
           onSubmit={onSubmit}
+          defaultServiceFacility={MainClinic}
           onChangeProposal={onChangeProposal}
           defaultStart={new Date(2026, 8, 2)}
         />
@@ -1494,7 +1511,7 @@ describe('AppointmentProposalForm', () => {
     });
 
     test('Records the site chosen in the field, not just one handed in', async () => {
-      setup(medplum);
+      setup(medplum, { defaultServiceFacility: undefined });
       await chooseSite('Main', 'Uro Associates - Main Clinic');
       await fillBooking();
       await clickBook();
@@ -1510,15 +1527,6 @@ describe('AppointmentProposalForm', () => {
 
       const actors = proposedAppointment().participant.map((participant) => participant.actor?.reference);
       expect(actors).not.toContain(`Location/${MainClinic.id}`);
-    });
-
-    test('Books without a site when none was chosen', async () => {
-      // Absent, not `[]`: an empty array reads as a site recorded and then emptied.
-      setup(medplum);
-      await fillBooking();
-      await clickBook();
-
-      expect(proposedAppointment().supportingInformation).toBeUndefined();
     });
 
     test('Hands the proposal it built over, writing and announcing nothing', async () => {
@@ -1999,14 +2007,17 @@ describe('AppointmentProposalForm', () => {
 
     test('Stops searching for a series once the field is taken away', async () => {
       const get = vi.spyOn(medplum, 'get');
-      const { rerender } = renderWithMedplum(<AppointmentProposalForm onSubmit={onSubmit} allowRecurring />, medplum);
+      const { rerender } = renderWithMedplum(
+        <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        medplum
+      );
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 3 weeks');
       await openTimeFinder();
       expect(lastFindParams(get)?.get('occurrence-count')).toBe('3');
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} />);
+      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await settleAutocomplete();
 
       // A count nobody can see, or change, is not one to keep searching by.
@@ -2047,7 +2058,10 @@ describe('AppointmentProposalForm', () => {
     });
 
     test('Drops a series chosen before the field was taken away', async () => {
-      const { rerender } = renderWithMedplum(<AppointmentProposalForm onSubmit={onSubmit} allowRecurring />, medplum);
+      const { rerender } = renderWithMedplum(
+        <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        medplum
+      );
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 2 weeks');
@@ -2055,7 +2069,7 @@ describe('AppointmentProposalForm', () => {
       await chooseFirstOfferedTime();
       expect(chosenTimeField()).toBeInTheDocument();
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} />);
+      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await settleAutocomplete();
 
       // Booked as it stood, it would write a series with no repeat on screen.
@@ -2064,15 +2078,18 @@ describe('AppointmentProposalForm', () => {
     });
 
     test('Drops a single time chosen before the field came back', async () => {
-      const { rerender } = renderWithMedplum(<AppointmentProposalForm onSubmit={onSubmit} allowRecurring />, medplum);
+      const { rerender } = renderWithMedplum(
+        <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        medplum
+      );
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 3 weeks');
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} />);
+      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await openTimeFinder();
       await chooseFirstOfferedTime();
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} allowRecurring />);
+      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />);
       await settleAutocomplete();
 
       // The field says three times again, and a single visit is not what it says.
@@ -2131,9 +2148,25 @@ describe('AppointmentProposalForm', () => {
       // which a booking does for a site that cannot hold it — would put the field back.
       setup(medplum, { mode: 'reschedule', defaultService: UltrasoundImagingService });
       await settleAutocomplete();
-      await chooseSite('Satellite', 'Uro Associates - Satellite');
+      await changeSite('Uro Associates - Main Clinic', 'Satellite', 'Uro Associates - Satellite');
 
       expect(screen.getByRole('textbox', { name: /visit type/i })).toHaveValue('Ultrasound Imaging');
+    });
+
+    test('Asks for a site when the appointment records none', async () => {
+      setup(medplum, {
+        mode: 'reschedule',
+        defaultServiceFacility: undefined,
+        defaultService: UltrasoundImagingService,
+      });
+      await settleAutocomplete();
+
+      expect(screen.getByText('Choose a service facility first.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /find a time/i })).toBeDisabled();
+
+      await chooseSite('Main', 'Uro Associates - Main Clinic');
+
+      expect(screen.queryByText('Choose a service facility first.')).not.toBeInTheDocument();
     });
 
     test('Asks for no patient, and writes the time as it was offered', async () => {

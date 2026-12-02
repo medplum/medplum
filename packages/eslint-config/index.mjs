@@ -143,7 +143,7 @@ export const coreConfig = {
  * @type {import("@eslint/config-helpers").ConfigWithExtends}
  */
 export const tsConfig = {
-  files: ['**/*.ts', '**/*.tsx'],
+  files: ['**/*.ts', '**/*.tsx', '**/*.mts'],
   extends: [
     tseslint.configs.recommended,
     {
@@ -344,10 +344,10 @@ export const medplumEslintConfig = [
    * vite.config.ts and vitest.config.ts are often outside package tsconfig include (e.g. rootDir src);
    * skip type-aware parsing.
    *
-   * we don't need type checking for vite.config.ts or vitest.config.ts files
+   * we don't need type checking for vite.config.{ts,mts} or vitest.config.{ts,mts} files
    */
   {
-    files: ['**/vite.config.ts', '**/vite.*.config.ts', '**/vitest.config.ts'],
+    files: ['**/vite.config.{ts,mts}', '**/vite.*.config.ts', '**/vitest.config.{ts,mts}'],
     extends: [tseslint.configs.disableTypeChecked],
   },
 ];
