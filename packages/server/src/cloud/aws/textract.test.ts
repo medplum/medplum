@@ -14,7 +14,7 @@ import { mockClient } from 'aws-sdk-client-mock';
 import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
-import { loadTestConfig } from '../../config/loader';
+import { getConfig, loadTestConfig } from '../../config/loader';
 import { Repository } from '../../fhir/repo';
 import { initTestAuth } from '../../test.setup';
 
@@ -560,19 +560,28 @@ describe('AWS Textract', () => {
       });
     expect(docRes).toHaveStatus(201);
 
+    // Pin the retry limit so the expected call count follows the config, not the server default
+    const config = getConfig();
+    const originalAttempts = config.transactionAttempts;
+    config.transactionAttempts = 2;
+
     // A Postgres serialization failure, which withTransaction retries
     const patchSpy = vi
       .spyOn(Repository.prototype, 'patchResource')
       .mockRejectedValue(Object.assign(new Error('could not serialize access'), { code: '40001' }));
 
-    const res = await request(app)
-      .post(`/fhir/R4/DocumentReference/${docRes.body.id}/$aws-textract`)
-      .set('Authorization', 'Bearer ' + accessToken)
-      .send({ linkResults: true });
-    expect(res).toHaveStatus(200);
-    expect(res.body.Blocks).toBeDefined();
-    expect(patchSpy).toHaveBeenCalledTimes(3);
-    patchSpy.mockRestore();
+    try {
+      const res = await request(app)
+        .post(`/fhir/R4/DocumentReference/${docRes.body.id}/$aws-textract`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .send({ linkResults: true });
+      expect(res).toHaveStatus(200);
+      expect(res.body.Blocks).toBeDefined();
+      expect(patchSpy).toHaveBeenCalledTimes(config.transactionAttempts);
+    } finally {
+      patchSpy.mockRestore();
+      config.transactionAttempts = originalAttempts;
+    }
 
     const doc = await getDocumentReference(accessToken, docRes.body.id);
     expect(doc.context?.related).toBeUndefined();
