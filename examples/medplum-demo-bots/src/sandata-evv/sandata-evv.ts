@@ -16,11 +16,14 @@ import type {
 /*
  * Mapping from the Medplum home care visit model to Sandata's alternate EVV ("Open EVV") interface.
  *
- * Field names, formats, and processing rules follow Sandata's published alternate EVV specifications for
- * Indiana (Specification User Guide v1.2), Connecticut (DSS Specification User Guide v1.1 and DDS Vendor
- * Specification v1.1), and Rhode Island (RI-EOHHS Alt EVV Specification v4.1). Where the states differ,
- * the difference is a field in SandataConfig. See submit-visit-to-sandata.ts for the assumptions this makes.
+ * Field names, formats, and rules follow Sandata's generic alternate EVV specification (OpenEVV-altEVV v7.7) and the
+ * Rhode Island (v4.1), Indiana (v4.2), and Wisconsin (v2.6) specifications built on it, plus Missouri's published
+ * samples. Where states differ, the difference is a setting in SandataConfig (see sandata-config.ts). Your state's
+ * specification is the source of truth.
  */
+
+/** The visit's data can't be sent as it is: someone needs to fix it. Other errors are bugs or temporary failures. */
+export class SandataValidationError extends Error {}
 
 /** Configuration for one Sandata implementation (state + payer program). Values differ by state. */
 export interface SandataConfig {
@@ -28,19 +31,37 @@ export interface SandataConfig {
   readonly provider: { readonly qualifier: string; readonly identifierSystem: string };
   /**
    * ClientQualifier on the client record (for example "ClientMedicaidID"), ClientIDQualifier on the visit record
-   * (Rhode Island uses "ClientOtherID" there), and the Patient.identifier system.
+   * (Rhode Island uses "ClientOtherID" there), and the Patient.identifier system. idLength pads the ID with leading
+   * zeros (Missouri's 8-digit DCN).
    */
-  readonly client: { readonly qualifier: string; readonly visitQualifier: string; readonly identifierSystem: string };
+  readonly client: {
+    readonly qualifier: string;
+    readonly visitQualifier: string;
+    readonly identifierSystem: string;
+    readonly idLength?: number;
+  };
   /**
    * EmployeeQualifier (for example "EmployeeSSN" or "EmployeeCustomID") and the Practitioner.identifier system.
-   * maskSsn sends only the last 5 digits of an SSN with 4 leading zeros (Rhode Island and Connecticut).
+   * maskSsn sends only the last 5 digits of an SSN with 4 leading zeros (Rhode Island). idLength pads the ID with
+   * leading zeros (Missouri's 8-digit FCSR number).
    */
-  readonly employee: { readonly qualifier: string; readonly identifierSystem: string; readonly maskSsn?: boolean };
+  readonly employee: {
+    readonly qualifier: string;
+    readonly identifierSystem: string;
+    readonly maskSsn?: boolean;
+    readonly idLength?: number;
+  };
   /** Sandata timezone name for clients and visits, for example "US/Eastern". */
   readonly timeZone: string;
   /** Billing codes for each visit type, keyed by the code of an Encounter.type coding in serviceCodeSystem. */
   readonly serviceCodeSystem: string;
   readonly services: Readonly<Record<string, SandataService>>;
+  /** Send procedure codes and modifiers in upper case (Missouri rejects lower case). */
+  readonly uppercaseCodes?: boolean;
+  /** Client fields only some states use. birthDate is then required: Missouri matches clients on ID and birth date. */
+  readonly clientExtras?: { readonly birthDate?: boolean; readonly phone?: boolean; readonly county?: boolean };
+  /** Fixed client field values some states require, for example Missouri's MissingMedicaidID. */
+  readonly fixedClientFields?: Readonly<Record<string, string | number | boolean | null>>;
   /** Sandata TaskID for each care task, keyed by the code of a Task.code coding in taskCodeSystem. */
   readonly taskCodeSystem: string;
   readonly taskIds: Readonly<Record<string, string>>;
@@ -54,6 +75,7 @@ export interface SandataService {
   readonly payerId: string;
   readonly payerProgram: string;
   readonly procedureCode: string;
+  /** In the order the state lists them: Sandata treats a different order as a different service. */
   readonly modifiers?: readonly string[];
 }
 
@@ -66,12 +88,9 @@ export interface VisitContext {
   /** The Locations referenced from Encounter.location, in the same order. */
   readonly locations: readonly Location[];
   readonly tasks: readonly Task[];
-  /** Provenance resources recording corrections to the Encounter. */
+  /** Provenance resources recording corrections to the Encounter, oldest first. */
   readonly corrections: readonly Provenance[];
 }
-
-// The Sandata record types. Only fields common to the three specifications are included, because Sandata rejects a
-// transmission that contains a field name it doesn't recognize for that implementation.
 
 interface ProviderIdentification {
   ProviderQualifier: string;
@@ -83,6 +102,7 @@ export interface SandataEmployee {
   EmployeeQualifier: string;
   EmployeeIdentifier: string;
   EmployeeOtherID: string;
+  EmployeeSSN?: string;
   SequenceID: number;
   EmployeeLastName: string;
   EmployeeFirstName: string;
@@ -100,15 +120,19 @@ export interface SandataClient {
   ClientMiddleInitial: string | null;
   ClientLastName: string;
   ClientTimeZone: string;
+  ClientBirthDate?: string;
   ClientAddress: {
     ClientAddressType: 'Home';
     ClientAddressIsPrimary: boolean;
     ClientAddressLine1: string;
     ClientAddressLine2: string | null;
     ClientCity: string;
+    ClientCounty?: string;
     ClientState: string;
     ClientZip: string;
   }[];
+  ClientPhone?: { ClientPhoneType: string; ClientPhone: string }[];
+  [field: string]: unknown;
 }
 
 export interface SandataVisit {
@@ -160,13 +184,17 @@ export interface SandataRecords {
 }
 
 export interface BuildOptions {
-  /** The SequenceID for the employee and client records. */
-  readonly sequenceId: number;
-  /** The SequenceID for the visit record, which must be higher than any previously sent for this visit. */
-  readonly visitSequenceId: number;
-  /** Whether Sandata already accepted an earlier transmission of this visit. */
-  readonly isUpdate: boolean;
+  /** The SequenceIDs for this transmission, by record type. */
+  readonly sequenceIds: { readonly employees: number; readonly clients: number; readonly visits: number };
+  /**
+   * When the version of the visit Sandata last accepted was sent, if Sandata has accepted one. Any change since then
+   * is an update, which must be explained by a Provenance recorded after this time.
+   */
+  readonly acceptedAt?: string;
 }
+
+/** Sandata's maximum length for name, address line, and city fields. */
+const MAX_TEXT = 30;
 
 /**
  * Builds a SequenceID from a time, as YYYYMMDDHHMMSS in UTC.
@@ -186,29 +214,61 @@ export function toSequenceId(date: Date, previous?: number): number {
  * Builds the employee, client, and visit records for one visit.
  * @param config - The Sandata configuration.
  * @param context - The visit.
- * @param options - SequenceIDs, and whether this is an update to an accepted visit.
+ * @param options - SequenceIDs, and when Sandata last accepted the visit.
  * @returns The records, keyed by Sandata record type.
+ * @throws SandataValidationError listing every problem with the data, so they can all be fixed at once.
  */
 export function buildRecords(config: SandataConfig, context: VisitContext, options: BuildOptions): SandataRecords {
   const { encounter, agency, patient, caregiver } = context;
+  const problems: string[] = [];
+  const identifier = (resource: Resource, system: string, length?: number): string => {
+    const value = getIdentifier(resource, system)?.trim();
+    if (!value) {
+      problems.push(`${resource.resourceType}/${resource.id} has no identifier with system ${system}`);
+      return '';
+    }
+    return length ? value.padStart(length, '0') : value;
+  };
+
   const provider: ProviderIdentification = {
     ProviderQualifier: config.provider.qualifier,
-    ProviderID: requireIdentifier(agency, config.provider.identifierSystem),
+    ProviderID: identifier(agency, config.provider.identifierSystem),
   };
-  const clientId = requireIdentifier(patient, config.client.identifierSystem);
-  const caregiverId = requireIdentifier(caregiver, config.employee.identifierSystem);
+  const clientId = identifier(patient, config.client.identifierSystem, config.client.idLength);
+  const caregiverId = identifier(caregiver, config.employee.identifierSystem, config.employee.idLength);
   const employeeId = config.employee.maskSsn ? `0000${caregiverId.replace(/\D/g, '').slice(-5)}` : caregiverId;
 
+  const name = { patient: patient.name?.[0], caregiver: caregiver.name?.[0] };
+  if (!name.patient?.family || !name.patient.given?.[0]) {
+    problems.push(`Patient/${patient.id} needs a first and last name`);
+  }
+  if (!name.caregiver?.family || !name.caregiver.given?.[0]) {
+    problems.push(`Practitioner/${caregiver.id} needs a first and last name`);
+  }
   const address = patient.address?.find((a) => a.use === 'home') ?? patient.address?.[0];
   if (!address?.line?.[0] || !address.city || !address.state || !address.postalCode) {
-    throw new Error(`Patient/${patient.id} needs a complete address (line, city, state, and ZIP)`);
+    problems.push(`Patient/${patient.id} needs a complete address (line, city, state, and ZIP)`);
+  }
+  if (config.clientExtras?.birthDate && !patient.birthDate) {
+    problems.push(`Patient/${patient.id} needs a birth date: this state matches clients on ID and birth date`);
   }
 
   const serviceCode = findCode(encounter.type, config.serviceCodeSystem);
-  const service = serviceCode ? config.services[serviceCode] : undefined;
-  if (!service) {
-    throw new Error(`Encounter/${encounter.id} has no Encounter.type mapped to a Sandata service`);
+  const configured = serviceCode ? config.services[serviceCode] : undefined;
+  if (!configured) {
+    problems.push(`Encounter/${encounter.id} has no Encounter.type mapped to a Sandata service`);
   }
+  if (problems.length > 0 || !configured || !address) {
+    throw new SandataValidationError(problems.join('\n'));
+  }
+
+  // Missouri rejects lower case codes; modifiers keep the order the configuration lists them in
+  const code = (value: string): string => (config.uppercaseCodes ? value.toUpperCase() : value);
+  const service: SandataService = {
+    ...configured,
+    procedureCode: code(configured.procedureCode),
+    modifiers: configured.modifiers?.map(code),
+  };
 
   const calls = buildCalls(config, context, service);
 
@@ -216,63 +276,91 @@ export function buildRecords(config: SandataConfig, context: VisitContext, optio
   // sent as adjusted times, which supersede the calls.
   const adjIn = adjustedTime(encounter.period?.start, calls, 'Time In');
   const adjOut = adjustedTime(encounter.period?.end, calls, 'Time Out');
+  const callOut = adjOut ?? calls.find((c) => c.CallAssignment === 'Time Out')?.CallDateTime;
+  const callIn = adjIn ?? calls.find((c) => c.CallAssignment === 'Time In')?.CallDateTime;
+  if (callIn && callOut && callOut <= callIn) {
+    throw new SandataValidationError(`Encounter/${encounter.id} ends at or before it starts`);
+  }
+
+  // A visit voided in Medplum is sent as not billable. One with no calls and no adjusted times is cancelled instead.
+  const voided = encounter.status === 'cancelled' || encounter.status === 'entered-in-error';
+  const cancelled = voided && calls.length === 0 && !adjIn && !adjOut;
 
   // Manual calls, adjusted times, and every update to an accepted visit must say who changed it and why
-  const needsChanges = options.isUpdate || !!adjIn || !!adjOut || calls.some((c) => c.CallType === 'Manual');
+  const isUpdate = options.acceptedAt !== undefined;
+  const needsChanges = isUpdate || !!adjIn || !!adjOut || calls.some((c) => c.CallType === 'Manual');
 
-  const tasks = context.tasks.flatMap((t) => {
-    const code = t.status === 'completed' ? findCode([t.code], config.taskCodeSystem) : undefined;
-    const taskId = code && config.taskIds[code];
-    return taskId ? [{ TaskID: taskId, TaskRefused: false }] : [];
-  });
+  const tasks = context.tasks
+    .flatMap((t) => {
+      const taskCode = t.status === 'completed' ? findCode([t.code], config.taskCodeSystem) : undefined;
+      const taskId = taskCode && config.taskIds[taskCode];
+      return taskId ? [{ TaskID: taskId, TaskRefused: false }] : [];
+    })
+    .sort((a, b) => a.TaskID.localeCompare(b.TaskID));
 
-  const name = { patient: patient.name?.[0], caregiver: caregiver.name?.[0] };
+  const phones = (patient.telecom ?? [])
+    .filter((t) => t.system === 'phone' && t.value)
+    .map((t) => ({
+      ClientPhoneType: PHONE_TYPES[t.use ?? ''] ?? 'Home',
+      // 10 digits, without a country code
+      ClientPhone: (t.value as string).replace(/\D/g, '').slice(-10),
+    }));
+
+  const client: SandataClient = {
+    ProviderIdentification: provider,
+    ClientQualifier: config.client.qualifier,
+    ClientIdentifier: clientId,
+    ClientMedicaidID: clientId,
+    // The vendor's own key. Medplum ids are longer than Sandata allows, so the state ID is used.
+    ClientOtherID: clientId,
+    SequenceID: options.sequenceIds.clients,
+    ClientFirstName: text(name.patient?.given?.[0]),
+    ClientMiddleInitial: name.patient?.given?.[1]?.charAt(0) ?? null,
+    ClientLastName: text(name.patient?.family),
+    ClientTimeZone: config.timeZone,
+    ClientAddress: [
+      {
+        ClientAddressType: 'Home',
+        ClientAddressIsPrimary: true,
+        ClientAddressLine1: text(address.line?.[0]),
+        ClientAddressLine2: address.line?.[1] ? text(address.line[1]) : null,
+        ClientCity: text(address.city),
+        ...(config.clientExtras?.county && address.district ? { ClientCounty: text(address.district) } : {}),
+        ClientState: address.state as string,
+        // A 9-digit ZIP, padded with zeros when the +4 is unknown
+        ClientZip: (address.postalCode as string).replace(/\D/g, '').padEnd(9, '0').slice(0, 9),
+      },
+    ],
+    ...(config.clientExtras?.birthDate ? { ClientBirthDate: patient.birthDate } : {}),
+    ...(config.clientExtras?.phone && phones.length > 0 ? { ClientPhone: phones } : {}),
+    ...config.fixedClientFields,
+  };
+
   return {
     employees: {
       ProviderIdentification: provider,
       EmployeeQualifier: config.employee.qualifier,
       EmployeeIdentifier: employeeId,
-      EmployeeOtherID: employeeId,
-      SequenceID: options.sequenceId,
-      EmployeeLastName: name.caregiver?.family ?? '',
-      EmployeeFirstName: name.caregiver?.given?.[0] ?? '',
+      // The vendor's own key for the caregiver
+      EmployeeOtherID: toSandataId(caregiver.id as string, 64),
+      ...(config.employee.qualifier === 'EmployeeSSN' ? { EmployeeSSN: employeeId } : {}),
+      SequenceID: options.sequenceIds.employees,
+      EmployeeLastName: text(name.caregiver?.family),
+      EmployeeFirstName: text(name.caregiver?.given?.[0]),
       EmployeeEmail: caregiver.telecom?.find((t) => t.system === 'email')?.value ?? null,
     },
-    clients: {
-      ProviderIdentification: provider,
-      ClientQualifier: config.client.qualifier,
-      ClientIdentifier: clientId,
-      ClientMedicaidID: clientId,
-      ClientOtherID: clientId,
-      SequenceID: options.sequenceId,
-      ClientFirstName: name.patient?.given?.[0] ?? '',
-      ClientMiddleInitial: name.patient?.given?.[1]?.charAt(0) ?? null,
-      ClientLastName: name.patient?.family ?? '',
-      ClientTimeZone: config.timeZone,
-      ClientAddress: [
-        {
-          ClientAddressType: 'Home',
-          ClientAddressIsPrimary: true,
-          ClientAddressLine1: address.line[0],
-          ClientAddressLine2: address.line[1] ?? null,
-          ClientCity: address.city,
-          ClientState: address.state,
-          // A 9-digit ZIP, padded with zeros when the +4 is unknown
-          ClientZip: address.postalCode.replace(/\D/g, '').padEnd(9, '0').slice(0, 9),
-        },
-      ],
-    },
+    clients: client,
     visits: {
       ProviderIdentification: provider,
       VisitOtherID: toSandataId(encounter.id as string, 50),
-      SequenceID: options.visitSequenceId,
+      SequenceID: options.sequenceIds.visits,
       EmployeeQualifier: config.employee.qualifier,
-      EmployeeOtherID: employeeId,
+      EmployeeOtherID: toSandataId(caregiver.id as string, 64),
       EmployeeIdentifier: employeeId,
       ClientIDQualifier: config.client.visitQualifier,
       ClientID: clientId,
       ClientOtherID: clientId,
-      VisitCancelledIndicator: false,
+      VisitCancelledIndicator: cancelled,
       PayerID: service.payerId,
       PayerProgram: service.payerProgram,
       ProcedureCode: service.procedureCode,
@@ -283,14 +371,15 @@ export function buildRecords(config: SandataConfig, context: VisitContext, optio
       VisitTimeZone: config.timeZone,
       AdjInDateTime: adjIn,
       AdjOutDateTime: adjOut,
-      // A visit with calls can't be deleted in Sandata; a visit voided in Medplum is sent as not billable instead
-      BillVisit: encounter.status !== 'cancelled' && encounter.status !== 'entered-in-error',
+      BillVisit: !voided,
       Calls: calls,
-      VisitChanges: needsChanges ? buildVisitChanges(config, context, options.visitSequenceId) : undefined,
+      VisitChanges: needsChanges ? buildVisitChanges(config, context, options) : undefined,
       Tasks: tasks.length > 0 ? tasks : undefined,
     },
   };
 }
+
+const PHONE_TYPES: Record<string, string> = { mobile: 'Mobile', work: 'Business', home: 'Home' };
 
 /**
  * Builds a call for each clock-in and clock-out entry in Encounter.location. A call with GPS coordinates is "Mobile";
@@ -325,37 +414,46 @@ function buildCalls(config: SandataConfig, context: VisitContext, service: Sanda
 }
 
 /**
- * Builds VisitChanges from the Provenance resources that record corrections to the Encounter.
+ * Builds VisitChanges from the Provenance resources that explain the visit's manual calls or corrections. For an
+ * update to a visit Sandata already accepted, only corrections recorded since then count.
  * @param config - The Sandata configuration.
  * @param context - The visit.
- * @param sequenceId - The SequenceID of the visit transmission that carries the changes.
+ * @param options - SequenceIDs, and when Sandata last accepted the visit.
  * @returns One change per Provenance with a reason code.
  */
 function buildVisitChanges(
   config: SandataConfig,
   context: VisitContext,
-  sequenceId: number
+  options: BuildOptions
 ): NonNullable<SandataVisit['VisitChanges']> {
-  const changes = context.corrections.flatMap((provenance) => {
-    const reason = provenance.reason?.find((r) => getCodeBySystem(r, config.reasonCodeSystem));
-    if (!reason) {
-      return [];
-    }
-    return [
-      {
-        SequenceID: sequenceId,
-        // A person, not "system": at most 64 characters, without special characters
-        ChangeMadeBy: (provenance.agent[0]?.who?.display ?? '').replace(/[^A-Za-z0-9 ]/g, '').slice(0, 64),
-        ChangeDateTime: toSandataDateTime(provenance.recorded),
-        ReasonCode: getCodeBySystem(reason, config.reasonCodeSystem) as string,
-        ChangeReasonMemo: reason.text?.slice(0, 256) ?? null,
-      },
-    ];
-  });
+  const since = options.acceptedAt;
+  const changes = context.corrections
+    .filter((provenance) => !since || Date.parse(provenance.recorded) > Date.parse(since))
+    .flatMap((provenance) => {
+      const reason = provenance.reason?.find((r) => getCodeBySystem(r, config.reasonCodeSystem));
+      // Who made the change: the person's name, or failing that their reference
+      const who = provenance.agent[0]?.who;
+      const changeMadeBy = (who?.display ?? who?.reference ?? '').trim().slice(0, 64);
+      if (!reason || !changeMadeBy) {
+        return [];
+      }
+      return [
+        {
+          SequenceID: options.sequenceIds.visits,
+          ChangeMadeBy: changeMadeBy,
+          ChangeDateTime: toSandataDateTime(provenance.recorded),
+          ReasonCode: getCodeBySystem(reason, config.reasonCodeSystem) as string,
+          ChangeReasonMemo: reason.text?.slice(0, 256) ?? null,
+        },
+      ];
+    });
   if (changes.length === 0) {
-    throw new Error(
-      `Encounter/${context.encounter.id} has manual or corrected times, or is an update to a submitted visit, ` +
-        'but no Provenance with a reason code explains the change'
+    throw new SandataValidationError(
+      since
+        ? `Encounter/${context.encounter.id} changed after Sandata accepted it, but no Provenance recorded since then ` +
+            'explains the change (with a reason code and the person who made it)'
+        : `Encounter/${context.encounter.id} has manual or corrected times, but no Provenance with a reason code and ` +
+            'the person who made the change explains them'
     );
   }
   return changes;
@@ -381,12 +479,13 @@ function findCode(concepts: (CodeableConcept | undefined)[] | undefined, system:
   return concepts?.map((c) => c && getCodeBySystem(c, system)).find(Boolean);
 }
 
-function requireIdentifier(resource: Resource, system: string): string {
-  const value = getIdentifier(resource, system);
-  if (!value) {
-    throw new Error(`${resource.resourceType}/${resource.id} has no identifier with system ${system}`);
-  }
-  return value;
+/**
+ * Trims text to Sandata's 30-character limit for names, address lines, and cities.
+ * @param value - The text.
+ * @returns The trimmed text.
+ */
+function text(value: string | undefined): string {
+  return (value ?? '').trim().slice(0, MAX_TEXT);
 }
 
 /**
