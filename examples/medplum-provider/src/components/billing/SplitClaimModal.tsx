@@ -110,9 +110,7 @@ export function SplitClaimModal(props: SplitClaimModalProps): JSX.Element | null
       title="Split Claim"
       actions={
         <Button disabled={!picked.length || takesAll} loading={saving} onClick={split}>
-          {picked.length
-            ? `Create New Claim · ${formatMoney({ value: total, currency: 'USD' })}`
-            : 'Create New Claim'}
+          {picked.length ? `Create New Claim · ${formatMoney({ value: total, currency: 'USD' })}` : 'Create New Claim'}
         </Button>
       }
     >

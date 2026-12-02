@@ -66,15 +66,15 @@ import {
   isRemitResponse,
   sumAdjudicationAmount,
 } from './claimStatus';
+import { getSplitBlocker } from './claimSync';
 import { DetailSection, MetaItem } from './DetailSection';
 import { canDiscardClaim } from './discardClaim';
 import { DiscardClaimModal } from './DiscardClaimModal';
 import { exportClaimAsCms1500, ExportClaimSubmenu, MENU_ICON_COLOR, UnavailableReason } from './ExportClaimSubmenu';
-import { SplitClaimModal } from './SplitClaimModal';
-import { getSplitBlocker } from './claimSync';
 import pillTabs from './PillTabs.module.css';
 import type { ClaimIssue } from './preSubmitChecks';
 import { RelatedClaims } from './RelatedClaims';
+import { SplitClaimModal } from './SplitClaimModal';
 import { useClaimAutosave } from './useClaimAutosave';
 import { findClaimRemittances } from './visitDetails';
 

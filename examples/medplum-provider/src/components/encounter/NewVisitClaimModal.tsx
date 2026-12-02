@@ -65,7 +65,12 @@ export function NewVisitClaimModal(props: NewVisitClaimModalProps): JSX.Element 
     if (opened) {
       const picks = [...(preselected ?? [])];
       setSelected(picks);
-      setDiagnosisCodes(getPointedCodes(lines.filter((c) => picks.includes(c.id)), conditions));
+      setDiagnosisCodes(
+        getPointedCodes(
+          lines.filter((c) => picks.includes(c.id)),
+          conditions
+        )
+      );
       setCoverageId(defaultCoverage?.id ?? null);
     }
     // Reset each time it opens, with the picks it opens with.
@@ -150,8 +155,8 @@ export function NewVisitClaimModal(props: NewVisitClaimModalProps): JSX.Element 
             <IconAlertTriangle size={16} color="var(--mantine-color-orange-7)" style={{ flex: 'none', marginTop: 2 }} />
             <Text size="sm" c="var(--mantine-color-orange-7)">
               {unpointed.map((c) => c.code?.coding?.find((cd) => cd.system === CPT)?.code).join(', ')}{' '}
-              {unpointed.length === 1 ? 'has' : 'have'} no diagnosis pointers. Add them on the charge item, or check
-              the diagnoses to bill below.
+              {unpointed.length === 1 ? 'has' : 'have'} no diagnosis pointers. Add them on the charge item, or check the
+              diagnoses to bill below.
             </Text>
           </Group>
         )}

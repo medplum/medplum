@@ -365,7 +365,11 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
   }
 
   const createClaimFromPicked = useCallback(
-    async (picked: WithId<ChargeItem>[], billTo: WithId<Coverage> | undefined, diagnoses: Condition[]): Promise<void> => {
+    async (
+      picked: WithId<ChargeItem>[],
+      billTo: WithId<Coverage> | undefined,
+      diagnoses: Condition[]
+    ): Promise<void> => {
       saveLines.flush();
       await savingRef.current;
       const created = await createVisitClaim(medplum, {

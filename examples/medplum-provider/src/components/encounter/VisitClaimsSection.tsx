@@ -16,9 +16,9 @@ import {
 import type { JSX } from 'react';
 import { Link } from 'react-router';
 import { isClaimEditable } from '../billing/claimStatus';
+import { getSplitBlocker } from '../billing/claimSync';
 import { DetailSection } from '../billing/DetailSection';
 import sectionClasses from '../billing/DetailSection.module.css';
-import { getSplitBlocker } from '../billing/claimSync';
 import { canDiscardClaim } from '../billing/discardClaim';
 import { ExportClaimSubmenu, MENU_ICON_COLOR, UnavailableReason } from '../billing/ExportClaimSubmenu';
 import { ClaimRows } from '../billing/RelatedClaims';

@@ -73,8 +73,12 @@ describe('NewVisitClaimModal', () => {
     await user.click(screen.getByRole('button', { name: 'Create Claim · $120.00' }));
     // In the visit's order: I10, then E11.9.
     expect(onCreate).toHaveBeenCalledWith([items[0]], coverage, [
-      expect.objectContaining({ code: expect.objectContaining({ coding: [expect.objectContaining({ code: 'I10' })] }) }),
-      expect.objectContaining({ code: expect.objectContaining({ coding: [expect.objectContaining({ code: 'E11.9' })] }) }),
+      expect.objectContaining({
+        code: expect.objectContaining({ coding: [expect.objectContaining({ code: 'I10' })] }),
+      }),
+      expect.objectContaining({
+        code: expect.objectContaining({ coding: [expect.objectContaining({ code: 'E11.9' })] }),
+      }),
     ]);
     expect(onClose).toHaveBeenCalled();
   });

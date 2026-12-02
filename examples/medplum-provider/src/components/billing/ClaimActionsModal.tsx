@@ -41,7 +41,11 @@ export function ClaimActionsModal(props: ClaimActionsModalProps): JSX.Element {
   useEffect(() => {
     let active = true;
     Promise.all([
-      medplum.searchResources('Claim', { _id: claimIds.join(','), _count: String(claimIds.length) }, { cache: 'no-cache' }),
+      medplum.searchResources(
+        'Claim',
+        { _id: claimIds.join(','), _count: String(claimIds.length) },
+        { cache: 'no-cache' }
+      ),
       medplum.searchResources(
         'ClaimResponse',
         { request: claimIds.map((id) => `Claim/${id}`).join(','), _sort: '_lastUpdated', _count: '1000' },
@@ -128,11 +132,7 @@ export function ClaimActionsModal(props: ClaimActionsModalProps): JSX.Element {
           )}
           <SimpleGrid cols={3} spacing="xs">
             <Count label="Selected" value={claims.length} />
-            <Count
-              label={`Will ${action.label.toLowerCase()}`}
-              value={eligible.length}
-              color="green"
-            />
+            <Count label={`Will ${action.label.toLowerCase()}`} value={eligible.length} color="green" />
             <Count label="Skipped" value={skipped.length} color={skipped.length ? 'orange' : undefined} />
           </SimpleGrid>
           {skipped.length > 0 && (

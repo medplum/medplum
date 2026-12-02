@@ -107,7 +107,11 @@ export interface SearchControlProps {
   readonly additionalColumns?: readonly SearchControlAdditionalColumn[];
   readonly hideToolbar?: boolean;
   /** Renders the toolbar's result count in place of "1-20 of 200", e.g. to say the results are capped. */
-  readonly renderCount?: (count: { readonly start: number; readonly end: number; readonly total?: number }) => ReactNode;
+  readonly renderCount?: (count: {
+    readonly start: number;
+    readonly end: number;
+    readonly total?: number;
+  }) => ReactNode;
   /** Hides the per-column filter description row under the column headers. */
   readonly hideFilters?: boolean;
   /** ID of the resource whose row is highlighted, e.g. the one open beside or over the table. */

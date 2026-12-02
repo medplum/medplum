@@ -337,7 +337,11 @@ describe('BillingTab', () => {
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           resourceType: 'Claim',
-          item: [expect.objectContaining({ productOrService: expect.objectContaining({ coding: [expect.objectContaining({ code: '36415' })] }) })],
+          item: [
+            expect.objectContaining({
+              productOrService: expect.objectContaining({ coding: [expect.objectContaining({ code: '36415' })] }),
+            }),
+          ],
         })
       )
     );
