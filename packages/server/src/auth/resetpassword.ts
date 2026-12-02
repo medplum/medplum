@@ -81,7 +81,8 @@ export async function resetPasswordHandler(req: Request, res: Response): Promise
     url = await resetPassword(systemRepo, user, 'reset', req.body.redirectUri);
   } catch (err) {
     if (err instanceof OperationOutcomeError && isConflict(err.outcome)) {
-      // Answered as for an unknown address
+      // The User's owner changed after the lookup above, so the address no longer matches the request.
+      // Answer as for an unknown address (see above), without a link or an email.
       sendOutcome(res, allOk);
       return;
     }
