@@ -467,9 +467,7 @@ describe('AWS Textract', () => {
       });
     expect(docRes).toHaveStatus(201);
 
-    const updateSpy = vi
-      .spyOn(Repository.prototype, 'updateResource')
-      .mockRejectedValueOnce(new Error('Update rejected'));
+    const patchSpy = vi.spyOn(Repository.prototype, 'patchResource').mockRejectedValueOnce(new Error('Patch rejected'));
 
     const res = await request(app)
       .post(`/fhir/R4/DocumentReference/${docRes.body.id}/$aws-textract`)
@@ -477,8 +475,8 @@ describe('AWS Textract', () => {
       .send({ linkResults: true });
     expect(res).toHaveStatus(200);
     expect(res.body.Blocks).toBeDefined();
-    expect(updateSpy).toHaveBeenCalledTimes(1);
-    updateSpy.mockRestore();
+    expect(patchSpy).toHaveBeenCalledTimes(1);
+    patchSpy.mockRestore();
 
     // The output is saved and points at its source; only the document link is missing
     const outputs = await getOutputMedia(accessToken, 'DocumentReference/' + docRes.body.id);
@@ -509,14 +507,14 @@ describe('AWS Textract', () => {
     expect(docRes).toHaveStatus(201);
 
     // A separate request adds context.period after the link transaction reads the document but before it
-    // updates. The transaction must fail and retry; otherwise the update, built from the stale read, would
+    // patches. The transaction must fail and retry; otherwise `add /context` would replace context and
     // drop the period.
     const docId = docRes.body.id;
     const period = { start: '2026-01-01T00:00:00Z' };
-    const originalUpdate = Repository.prototype.updateResource;
-    const updateSpy = vi.spyOn(Repository.prototype, 'updateResource').mockImplementationOnce(async function (
+    const originalPatch = Repository.prototype.patchResource;
+    const patchSpy = vi.spyOn(Repository.prototype, 'patchResource').mockImplementationOnce(async function (
       this: Repository,
-      ...args: Parameters<Repository['updateResource']>
+      ...args: Parameters<Repository['patchResource']>
     ) {
       const concurrentRes = await request(app)
         .put(`/fhir/R4/DocumentReference/${docId}`)
@@ -524,7 +522,7 @@ describe('AWS Textract', () => {
         .set('Content-Type', ContentType.FHIR_JSON)
         .send({ ...docRes.body, context: { period } });
       expect(concurrentRes).toHaveStatus(200);
-      return originalUpdate.apply(this, args);
+      return originalPatch.apply(this, args);
     });
 
     const res = await request(app)
@@ -532,10 +530,8 @@ describe('AWS Textract', () => {
       .set('Authorization', 'Bearer ' + accessToken)
       .send({ linkResults: true });
     expect(res).toHaveStatus(200);
-    // Two link attempts; the concurrent PUT is also an updateResource call but does not set related
-    const linkAttempts = updateSpy.mock.calls.filter(([resource]) => (resource as DocumentReference).context?.related);
-    expect(linkAttempts).toHaveLength(2);
-    updateSpy.mockRestore();
+    expect(patchSpy).toHaveBeenCalledTimes(2);
+    patchSpy.mockRestore();
 
     const [media] = await getOutputMedia(accessToken, 'DocumentReference/' + docId);
     const doc = await getDocumentReference(accessToken, docId);
@@ -565,8 +561,8 @@ describe('AWS Textract', () => {
     expect(docRes).toHaveStatus(201);
 
     // A Postgres serialization failure, which withTransaction retries
-    const updateSpy = vi
-      .spyOn(Repository.prototype, 'updateResource')
+    const patchSpy = vi
+      .spyOn(Repository.prototype, 'patchResource')
       .mockRejectedValue(Object.assign(new Error('could not serialize access'), { code: '40001' }));
 
     const res = await request(app)
@@ -575,8 +571,8 @@ describe('AWS Textract', () => {
       .send({ linkResults: true });
     expect(res).toHaveStatus(200);
     expect(res.body.Blocks).toBeDefined();
-    expect(updateSpy).toHaveBeenCalledTimes(3);
-    updateSpy.mockRestore();
+    expect(patchSpy).toHaveBeenCalledTimes(3);
+    patchSpy.mockRestore();
 
     const doc = await getDocumentReference(accessToken, docRes.body.id);
     expect(doc.context?.related).toBeUndefined();
@@ -607,13 +603,13 @@ describe('AWS Textract', () => {
       });
     expect(docRes).toHaveStatus(201);
 
-    const updateSpy = vi.spyOn(Repository.prototype, 'updateResource');
+    const patchSpy = vi.spyOn(Repository.prototype, 'patchResource');
     const res = await request(app)
       .post(`/fhir/R4/DocumentReference/${docRes.body.id}/$aws-textract`)
       .set('Authorization', 'Bearer ' + accessToken)
       .send({ linkResults: true });
     expect(res).toHaveStatus(200);
-    expect(updateSpy).not.toHaveBeenCalled();
+    expect(patchSpy).not.toHaveBeenCalled();
 
     const doc = await getDocumentReference(accessToken, docRes.body.id);
     expect(doc.context).toBeUndefined();

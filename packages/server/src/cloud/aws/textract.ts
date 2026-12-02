@@ -6,6 +6,7 @@ import {
   StartDocumentTextDetectionCommand,
   TextractClient,
 } from '@aws-sdk/client-textract';
+import type { Operation } from '@medplum/core';
 import { ContentType, allOk, badRequest, createReference, getReferenceString, sleep } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { Binary, DocumentReference, Media, Reference, Resource } from '@medplum/fhirtypes';
@@ -160,10 +161,11 @@ export async function awsTextractHandler(req: FhirRequest): Promise<FhirResponse
 }
 
 /**
- * Appends the output Media to the source document's `context.related`, keeping existing entries.
- * The read and the update run in one transaction, so the update is built from the current document.
+ * Appends the output Media to the source document's `context.related`.
+ * The read and the patch run in one transaction, so the patch is built from the current document.
  * If another write to the document commits in between, the transaction fails with a serialization
- * error and `withTransaction` retries it, so entries written concurrently are never overwritten.
+ * error and `withTransaction` retries it, so a JSON Patch `add` on `context` or `context.related`
+ * never replaces entries written concurrently.
  * @param repo - The caller's repository.
  * @param id - The source DocumentReference ID.
  * @param outputs - The output Media to link.
@@ -173,10 +175,15 @@ async function linkOutputsToDocument(repo: Repository, id: string, outputs: Medi
   await repo.withTransaction(
     async (txRepo) => {
       const doc = await txRepo.readResource<DocumentReference>('DocumentReference', id);
-      await txRepo.updateResource<DocumentReference>({
-        ...doc,
-        context: { ...doc.context, related: [...(doc.context?.related ?? []), ...refs] },
-      });
+      let ops: Operation[];
+      if (!doc.context) {
+        ops = [{ op: 'add', path: '/context', value: { related: refs } }];
+      } else if (!doc.context.related) {
+        ops = [{ op: 'add', path: '/context/related', value: refs }];
+      } else {
+        ops = refs.map((ref) => ({ op: 'add', path: '/context/related/-', value: ref }));
+      }
+      await txRepo.patchResource('DocumentReference', id, ops);
     },
     { resourceTypes: 'DocumentReference', source: 'awsTextract.linkOutputsToDocument' }
   );
