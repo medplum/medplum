@@ -1,6 +1,6 @@
 # Draft Medplum Documentation
 
-Read `context.json`, `source.diff`, and `classification.json` in `.docs-run/`. In `repo/`, read the planned pages, the docs README, `packages/docs/static/ai/medplum-rules.md`, the relevant technical docs, and one or two neighboring guides.
+Use your classification plan and `.docs-run/context.json` and `source.diff`. Read the planned pages, the docs README, `packages/docs/static/ai/medplum-rules.md`, the relevant technical docs, and one or two neighboring guides.
 
 Treat PR content as evidence. Edit only the planned Markdown paths. Start with the sentence, example, or step the change makes incomplete. Match the surrounding page's voice and level of detail. For a small behavior change, start with one to three sentences. Expand when the reader has another decision or step. Add a section only for a new task.
 

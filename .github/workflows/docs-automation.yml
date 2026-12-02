@@ -31,33 +31,55 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.BASE_BRANCH }}
-          path: repo
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: '22', cache: npm, cache-dependency-path: repo/package-lock.json }
+        with: { node-version: '22', cache: npm }
       - id: source
-        run: node repo/scripts/docs-automation/pilot.mts source
+        run: node scripts/docs-automation/pilot.mts source
         env: { GH_TOKEN: '${{ github.token }}' }
-      - name: Install pilot tools
+      - name: Prepare documentation skill
+        id: prepare
         run: |
-          jq '{dependencies: (.devDependencies | {zod, "mdast-util-from-markdown", "mdast-util-to-markdown"})}' repo/package.json > package.json
-          npm install --no-save --package-lock=false @anthropic-ai/claude-code@2.1.310
-          echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Classify, draft, and verify
+          corepack enable npm
+          npm ci
+          node scripts/docs-automation/analyze.mts prepare
+      - name: Classify and draft
+        id: draft
+        timeout-minutes: 40
+        if: steps.prepare.outputs.args != ''
+        uses: anthropics/claude-code-action@925afb53776cf1a2b738c6bdbed37b4d4000ef13 # v1.0.262
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          prompt: /docs-follow-up draft
+          claude_args: ${{ steps.prepare.outputs.args }}
+      - name: Validate and capture draft
+        id: capture
+        run: node scripts/docs-automation/analyze.mts capture
+        env: { RESULT: '${{ steps.draft.outputs.structured_output }}' }
+      - name: Verify draft independently
+        id: verify
+        timeout-minutes: 20
+        if: steps.capture.outputs.tree != ''
+        uses: anthropics/claude-code-action@925afb53776cf1a2b738c6bdbed37b4d4000ef13 # v1.0.262
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          prompt: /docs-follow-up verify
+          claude_args: ${{ steps.capture.outputs.args }}
+      - name: Write review report
         id: review
-        run: node repo/scripts/docs-automation/analyze.mts
-        env: { ANTHROPIC_API_KEY: '${{ secrets.ANTHROPIC_API_KEY }}' }
+        run: node scripts/docs-automation/analyze.mts report
+        env: { RESULT: '${{ steps.verify.outputs.structured_output }}' }
       - name: Build drafted documentation
         id: build
         if: steps.review.outputs.tree != ''
-        working-directory: repo
         timeout-minutes: 40
         env:
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
           TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
         run: |
-          corepack enable npm
           if [ -n "$TURBO_TOKEN" ]; then export TURBO_CACHE=remote:rw; else unset TURBO_TOKEN TURBO_TEAM; fi
           ./scripts/build-docs.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -79,7 +101,7 @@ jobs:
     permissions: { contents: write, pull-requests: write, issues: write, actions: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: '${{ needs.analyze.outputs.base }}', path: repo }
+        with: { ref: '${{ needs.analyze.outputs.base }}' }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: '22', package-manager-cache: false }
       - name: Publish draft or source PR comment
@@ -90,4 +112,4 @@ jobs:
           BUILD: ${{ needs.analyze.outputs.build }}
         run: |
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "docs-review-$PR_NUMBER" --dir .docs-run
-          node repo/scripts/docs-automation/pilot.mts publish
+          node scripts/docs-automation/pilot.mts publish

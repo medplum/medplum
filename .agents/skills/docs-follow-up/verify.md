@@ -1,6 +1,6 @@
 # Verify the Draft
 
-Read `context.json`, `source.diff`, `classification.json`, `draft.json`, and `docs.patch` in `.docs-run/`. Use the landed diff to identify what changed. Independently check the plan and patch against current code, tests, and docs in `repo/`. Use `repo/scripts/docs-automation/prompts/draft.md` as the checklist for writing, examples, and visuals.
+Read `context.json`, `source.diff`, `classification.json`, `draft.json`, and `docs.patch` in `.docs-run/`. Use the landed diff to identify what changed. Independently check the plan and patch against current code, tests, and docs. Use [draft.md](draft.md) as the checklist for writing, examples, and visuals.
 
 Check each changed claim against the full code path, including guards, early returns, and exceptions that limit broad claims. Check permissions, defaults, release assumptions, companion guides, links, code block markers, and visual assets where relevant. Clinical, reimbursement, and compliance claims need approved evidence. Look for missing work, unrelated edits, and existing guidance the change makes inaccurate.
 

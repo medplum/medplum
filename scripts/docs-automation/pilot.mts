@@ -11,11 +11,10 @@ export const save = (name: string, value: unknown): void =>
   writeFileSync(`${run}/${name}`, JSON.stringify(value, null, 2) + '\n');
 export const append = (key: 'GITHUB_OUTPUT' | 'GITHUB_STEP_SUMMARY', text: string): void =>
   appendFileSync(process.env[key]!, text + '\n');
-export const git = (...args: string[]): string =>
-  execFileSync('git', args, { cwd: 'repo', encoding: 'utf8', maxBuffer: Infinity });
+export const git = (...args: string[]): string => execFileSync('git', args, { encoding: 'utf8', maxBuffer: Infinity });
 
 export function checkedPath(name: string): string {
-  let path = resolve('repo');
+  let path = resolve('.');
   for (const part of name.split('/')) {
     assert(/^[\w.-]+$/.test(part) && part !== '.' && part !== '..', `Invalid path: ${name}`);
     path = resolve(path, part);
@@ -71,8 +70,7 @@ type SourcePR = {
   changed_files: number;
   merge_commit_sha: string;
 };
-const gh = (args: string[]): string =>
-  execFileSync('gh', args, { cwd: 'repo', encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+const gh = (args: string[]): string => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
 function api<T>(endpoint: string, query = '.'): T {
   return JSON.parse(gh(['api', endpoint, '--jq', query]));
 }
@@ -84,7 +82,8 @@ function source(number: number, repository: string): void {
   const base = git('rev-parse', 'HEAD').trim();
   const assignee = pr.user.type === 'User' ? pr.user.login : config.fallbackAssignee;
   mkdirSync(run);
-  save('context.json', { number, repository, base, assignee, title: pr.title, body: pr.body?.slice(0, 12000) ?? '' });
+  const body = pr.body?.slice(0, 12000) ?? '';
+  save('context.json', { number, repository, base, assignee, body, title: pr.title, mode: process.env.MODE });
   append('GITHUB_OUTPUT', `base=${base}`);
   append('GITHUB_STEP_SUMMARY', `### Source #${number} at \`${base}\`\n`);
 
