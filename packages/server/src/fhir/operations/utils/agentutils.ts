@@ -97,7 +97,7 @@ function ownProjectAgentFilters(repo: Repository): Filter[] {
  *
  * @param req - The HTTP request.
  * @param repo - The repository.
- * @returns The agent, or undefined if not found.
+ * @returns The agent, or undefined if the request names neither an ID nor an identifier.
  */
 export async function getAgentForRequest(
   req: Request | FhirRequest,
@@ -112,10 +112,14 @@ export async function getAgentForRequest(
   // Otherwise, search by identifier
   const { identifier } = req.query;
   if (identifier && typeof identifier === 'string') {
-    return searchUnique<Agent>(repo, {
+    const agent = await searchUnique<Agent>(repo, {
       resourceType: 'Agent',
       filters: [{ code: 'identifier', operator: Operator.EXACT, value: identifier }, ...ownProjectAgentFilters(repo)],
     });
+    if (!agent) {
+      throw new OperationOutcomeError(badRequest('Identifier search found no agent with that identifier'));
+    }
+    return agent;
   }
 
   // If no agent ID or identifier, return undefined

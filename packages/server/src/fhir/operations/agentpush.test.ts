@@ -183,7 +183,9 @@ describe('Agent Push', () => {
 
       expect(await push(`Agent/${sharedAgent.id}/$push`)).toHaveStatus(403);
       const identifier = sharedAgent.identifier?.[0];
-      expect(await push(`Agent/$push?identifier=${identifier?.system}|${identifier?.value}`)).toHaveStatus(400);
+      const res3 = await push(`Agent/$push?identifier=${identifier?.system}|${identifier?.value}`);
+      expect(res3).toHaveStatus(400);
+      expect(res3.body.issue[0].details.text).toStrictEqual('Identifier search found no agent with that identifier');
       expect(publishSpy).not.toHaveBeenCalled();
     } finally {
       publishSpy.mockRestore();
