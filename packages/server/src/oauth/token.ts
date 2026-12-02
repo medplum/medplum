@@ -1121,9 +1121,13 @@ async function sendTokenResponse(
 ): Promise<void> {
   const config = getConfig();
 
+  if (!login.membership) {
+    sendTokenError(res, 'invalid_request', 'Invalid profile');
+    return;
+  }
+
   const systemRepo = getGlobalSystemRepo();
   const user = await systemRepo.readReference(login.user);
-  assert(login.membership, 'Login has no membership');
   const membership = await systemRepo.readReference(login.membership);
 
   const tokens = await getAuthTokens(user, login, membership.profile, {
@@ -1150,19 +1154,20 @@ async function sendTokenResponse(
 
   let fhircastProps: FhircastProps | undefined;
   if (login.scope?.includes('fhircast/')) {
-    const projectId = resolveId(membership.project);
-    assert(projectId, 'Membership has no project');
-    let topic: string;
     try {
-      topic = await getTopicForUser(projectId, user.id);
+      const projectId = resolveId(membership.project);
+      assert(projectId, 'Membership has no project');
+      fhircastProps = {
+        'hub.url': `${config.baseUrl}fhircast/STU3`, // TODO: Figure out how to handle the split between STU2 and STU3...
+        'hub.topic': await getTopicForUser(projectId, user.id),
+      };
     } catch (err: unknown) {
-      sendTokenError(res, normalizeErrorString(err));
-      return;
+      // The tokens do not depend on the topic, so they are still issued, without FHIRcast parameters
+      getLogger().error('Failed to get FHIRcast topic for token response', {
+        loginId: login.id,
+        err: normalizeErrorString(err),
+      });
     }
-    fhircastProps = {
-      'hub.url': `${config.baseUrl}fhircast/STU3`, // TODO: Figure out how to handle the split between STU2 and STU3...
-      'hub.topic': topic,
-    };
   }
 
   const { exp, iat } = parseJWTPayload(tokens.accessToken);

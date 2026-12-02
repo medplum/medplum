@@ -99,6 +99,35 @@ describe('FHIRcast Utils', () => {
       redis.multi = originalMulti;
     });
 
+    test('Redis returns no topic', async () => {
+      class MockCommander {
+        set(..._args: any[]): this {
+          return this;
+        }
+        get(_key: string): this {
+          return this;
+        }
+        expire(_key: string, _seconds: number): this {
+          return this;
+        }
+        async exec(): Promise<[Error | null, string | null][]> {
+          return [
+            [null, null],
+            [null, null],
+          ];
+        }
+      }
+      const redis = getCacheRedis();
+      const originalMulti = redis.multi;
+      // @ts-expect-error Replacing multi with partial mock implementation
+      redis.multi = vi.fn(() => new MockCommander());
+      try {
+        await expect(getTopicForUser(generateId(), generateId())).rejects.toThrow('Failed to get value for');
+      } finally {
+        redis.multi = originalMulti;
+      }
+    });
+
     test('Error during Redis transaction', async () => {
       class MockCommander {
         set(..._args: any[]): this {
