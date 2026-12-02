@@ -7,9 +7,8 @@ import { MedplumProvider } from '@medplum/react-hooks';
 import type { JSX, ReactNode } from 'react';
 import { UltrasoundImagingService, buildFindBundle, buildProposedAppointment } from '../stories/scheduling';
 import { act, fireEvent, render, screen, waitFor } from '../test-utils/render';
-import type { DateTimeRange } from '../types';
 import type { ActorCombination } from './AppointmentFinder.schedules';
-import { addDays, getActorsKey, startOfDay } from './AppointmentFinder.times';
+import { getActorsKey } from './AppointmentFinder.times';
 import { useDaySearch } from './useDaySearch';
 
 const medplum = new MockClient();
@@ -39,16 +38,13 @@ const medplumWrapper = ({ children }: { children: ReactNode }): JSX.Element => (
 function Harness(props: {
   readonly combinations: readonly ActorCombination[];
   readonly occurrenceCount?: number;
-  readonly searchRange?: DateTimeRange;
-  readonly timezone?: string;
 }): JSX.Element {
   const search = useDaySearch({
     service: UltrasoundImagingService,
     combinations: props.combinations,
-    timezone: props.timezone ?? 'UTC',
+    timezone: 'UTC',
     defaultStart: DAY,
     occurrenceCount: props.occurrenceCount,
-    searchRange: props.searchRange,
   });
   return (
     <div>
@@ -234,65 +230,5 @@ describe('useDaySearch combination rounds', () => {
 
     expect(get).toHaveBeenCalledTimes(6);
     expect(screen.getByTestId('searched')).toHaveTextContent('6');
-  });
-});
-
-describe('useDaySearch over days the caller decides', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.useRealTimers();
-  });
-
-  // Two months from today, more than any one search answers.
-  function twoMonths(): DateTimeRange {
-    const today = startOfDay(new Date());
-    return { start: today, end: addDays(today, 61) };
-  }
-
-  /**
-   * A day as `daysAsked` writes it.
-   * @param date - Local midnight of the day.
-   * @returns Its date, as `YYYY-MM-DD`.
-   */
-  function isoDay(date: Date): string {
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  }
-
-  test('Asks about the first month of a longer range, which is as many days as one search answers', async () => {
-    const get = respond();
-    const range = twoMonths();
-
-    render(<Harness combinations={[combinationOf(1)]} searchRange={range} />, medplumWrapper);
-    await settle();
-
-    expect(daysAsked(get)).toStrictEqual([`${isoDay(range.start)}/${isoDay(addDays(range.start, 31))}`]);
-    expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
-  });
-
-  test('Asks about the first week of a longer range for a series', async () => {
-    const get = respond();
-    const range = twoMonths();
-
-    render(<Harness combinations={[combinationOf(1)]} searchRange={range} occurrenceCount={3} />, medplumWrapper);
-    await settle();
-
-    expect(daysAsked(get)).toStrictEqual([`${isoDay(range.start)}/${isoDay(addDays(range.start, 7))}`]);
-    expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
-  });
-
-  test('Asks about a day fewer where the site’s clocks go back, rather than an hour too many', async () => {
-    vi.setSystemTime(new Date('2026-10-01T12:00:00Z'));
-    const get = respond();
-    // New York's clocks go back on November 1st, so its 31 days from here run 31 days and an hour.
-    const range = { start: new Date(2026, 9, 25), end: new Date(2026, 11, 6) };
-
-    render(
-      <Harness combinations={[combinationOf(1)]} searchRange={range} timezone="America/New_York" />,
-      medplumWrapper
-    );
-    await settle();
-
-    expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
-    expect(daysAsked(get)).toStrictEqual(['2026-10-25/2026-11-24']);
   });
 });

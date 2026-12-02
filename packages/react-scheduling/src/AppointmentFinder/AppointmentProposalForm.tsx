@@ -50,7 +50,6 @@ import { useChanged } from '../hooks/useChanged';
 import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import { ServiceFacilityInput } from '../ServiceFacilityInput';
 import { formatTimezoneLabel, isViewerTimezone } from '../timezones';
-import type { DateTimeRange } from '../types';
 import { AppointmentActorSelections } from './AppointmentActorSelections';
 import { AppointmentDayTimes } from './AppointmentDayTimes';
 import classes from './AppointmentFinder.module.css';
@@ -100,11 +99,6 @@ const NO_SERVICE_BLOCKER: SelectionBlocker = { message: 'Choose a visit type fir
 
 // No month-wide scan exists, so every day is offered and the search answers.
 const NO_MARKED_DATES: Date[] = [];
-
-const SEARCH_RANGE_PAST_BLOCKER: SelectionBlocker = {
-  message: 'These days have passed. Move to later days to see available times.',
-  severity: 'incomplete',
-};
 
 // Long enough that typing a time does not search on every keystroke, short enough
 // that the warning is there before the user reaches the book button.
@@ -175,11 +169,6 @@ export interface AppointmentProposalFormProps {
    */
   readonly defaultStart?: Date;
   /**
-   * Hands the days the time search covers to the host, such as one with a calendar beside the
-   * form. Takes the place of `defaultStart`, the date picker and "Show more days".
-   */
-  readonly hostedSearch?: HostedSearch;
-  /**
    * Where a typed time starts out, such as the time clicked on a calendar, for those who
    * may bypass scheduling rules. Read when the form opens, and ignored if it has passed by
    * then or when rescheduling, which starts from the visit's own time.
@@ -241,25 +230,6 @@ export interface AppointmentProposalFormProps {
   readonly children?: ReactNode;
 }
 
-/** The days a host decides the time search covers. */
-export interface HostedSearch {
-  /**
-   * The days to search, `end` exclusive. A new range is searched as it arrives.
-   *
-   * Days already gone are not searched, and a range that has gone entirely says so in place of
-   * times. Of the rest, no more are searched than `Appointment/$find` answers at once: the first
-   * {@link MAX_FIND_WINDOW_DAYS}, or {@link MAX_RECURRING_FIND_WINDOW_DAYS} for a series.
-   */
-  readonly range: DateTimeRange;
-  /**
-   * Moves `range` on to the days after it. Offered as a button under the times, and under the
-   * note that the days have gone.
-   */
-  readonly onNextRange?: () => void;
-  /** What the `onNextRange` button reads, such as "Next week". Defaults to "Next days". */
-  readonly nextRangeLabel?: string;
-}
-
 /** What `onBook` is told about the proposal it was handed. */
 export interface BookOptions {
   /** True when the time was typed (& unvalidated) rather than chosen from the search. */
@@ -290,7 +260,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     ignoreAppointment,
     ignoreAppointmentSchedules,
     defaultStart,
-    hostedSearch,
     defaultDateTime,
     mrnSystem,
     onChangeService,
@@ -372,10 +341,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     return unsatisfiable && { [unsatisfiable.actorType]: unsatisfiable.message };
   }, [selections]);
 
-  // Days already gone hold nothing to find, and `$find` would answer for today instead.
-  const finderBlocker =
-    blockedBy ?? (hostedSearch && hasPassed(hostedSearch.range) ? SEARCH_RANGE_PAST_BLOCKER : undefined);
-  const searching = !finderBlocker;
+  const searching = !blockedBy;
 
   const combinations = useMemo(() => (searching ? getActorCombinations(selections) : []), [searching, selections]);
 
@@ -419,7 +385,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     combinations,
     timezone,
     defaultStart,
-    searchRange: hostedSearch?.range,
     actorResources,
     ignoreAppointment,
     occurrenceCount: effectiveOccurrenceCount,
@@ -727,12 +692,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     };
   }
 
-  const nextRangeButton = hostedSearch?.onNextRange && (
-    <Button variant="outline" onClick={hostedSearch.onNextRange}>
-      {hostedSearch.nextRangeLabel ?? 'Next days'}
-    </Button>
-  );
-
   async function handleSubmit(): Promise<void> {
     if (!chosen || !serviceFacility || detailsOutstanding) {
       return;
@@ -902,48 +861,44 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         </Stack>
       </Stack>
 
-      {finderBlocker && (
+      {blockedBy && (
         <FinderPanel>
-          <FinderZeroState blocker={finderBlocker} />
-          {finderBlocker === SEARCH_RANGE_PAST_BLOCKER && nextRangeButton}
+          <FinderZeroState blocker={blockedBy} />
         </FinderPanel>
       )}
       {searching && (
         <FinderPanel>
           <Stack ref={resultsRef} className={classes.resultsList} gap="xl">
-            {!hostedSearch && (
-              <Box className={classes.monthPicker}>
-                <CalendarDateInput
-                  availableDates={NO_MARKED_DATES}
-                  allowUnavailableDates
-                  earliestDate={new Date()}
-                  month={month}
-                  range={daySearch.selectedDayRange}
-                  onChangeMonth={setMonth}
-                  onClick={daySearch.chooseDayRange}
-                  onSelectRange={daySearch.chooseDayRange}
-                  monthLabel={
-                    <MonthPickerButton
-                      label={
-                        <Text component="span" fz="md" fw={800}>
-                          {formatMonth(month ?? new Date())}
-                        </Text>
-                      }
-                      date={month ?? new Date()}
-                      minDate={new Date()}
-                      onChange={setMonth}
-                    />
-                  }
-                />
-                {daySearch.windowError && (
-                  <Alert color="yellow" mt={4}>
-                    {daySearch.windowError}
-                  </Alert>
-                )}
-                <Divider mt="sm" />
-              </Box>
-            )}
-            {hostedSearch && daySearch.windowError && <Alert color="yellow">{daySearch.windowError}</Alert>}
+            <Box className={classes.monthPicker}>
+              <CalendarDateInput
+                availableDates={NO_MARKED_DATES}
+                allowUnavailableDates
+                earliestDate={new Date()}
+                month={month}
+                range={daySearch.selectedDayRange}
+                onChangeMonth={setMonth}
+                onClick={daySearch.chooseDayRange}
+                onSelectRange={daySearch.chooseDayRange}
+                monthLabel={
+                  <MonthPickerButton
+                    label={
+                      <Text component="span" fz="md" fw={800}>
+                        {formatMonth(month ?? new Date())}
+                      </Text>
+                    }
+                    date={month ?? new Date()}
+                    minDate={new Date()}
+                    onChange={setMonth}
+                  />
+                }
+              />
+              {daySearch.windowError && (
+                <Alert color="yellow" mt={4}>
+                  {daySearch.windowError}
+                </Alert>
+              )}
+              <Divider mt="sm" />
+            </Box>
             {daySearch.loadingFirstDays && <Loader size="sm" />}
             {daySearch.findRequestError && (
               <Alert color="red">{normalizeErrorString(daySearch.findRequestError)}</Alert>
@@ -980,13 +935,10 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
                     </Button>
                   </Stack>
                 )}
-                {nextRangeButton}
                 {/* No signal for how far ahead there's anything to find, so this has no end state. */}
-                {!hostedSearch && (
-                  <Button variant="outline" loading={daySearch.loadingMoreDays} onClick={daySearch.showMoreDays}>
-                    Show more days
-                  </Button>
-                )}
+                <Button variant="outline" loading={daySearch.loadingMoreDays} onClick={daySearch.showMoreDays}>
+                  Show more days
+                </Button>
               </>
             )}
           </Stack>
@@ -1404,14 +1356,6 @@ function getSearchedOptionsHint(searched: number, total: number): string {
 
 function formatMonth(month: Date): string {
   return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(month);
-}
-
-/**
- * @param range - Some days, `end` exclusive.
- * @returns Whether every one of them has gone.
- */
-function hasPassed(range: DateTimeRange): boolean {
-  return range.end <= new Date();
 }
 
 /**

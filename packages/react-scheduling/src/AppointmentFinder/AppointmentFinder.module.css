@@ -4,8 +4,8 @@
   row-gap: var(--mantine-spacing-xs);
 }
 
-/* The form, and beside it the times. Wraps rather than
-   scrolling sideways, so a narrow host stacks the two instead of clipping one. */
+/* The form, and beside it the times. Wraps rather than scrolling sideways, so a narrow host
+   stacks the two instead of clipping one. */
 .layout {
   display: flex;
   flex-wrap: wrap;

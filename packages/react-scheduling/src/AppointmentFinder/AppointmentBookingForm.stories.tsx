@@ -4,7 +4,6 @@ import { Alert, List, Stack, Text } from '@mantine/core';
 import { Document } from '@medplum/react';
 import type { Meta } from '@storybook/react';
 import type { JSX } from 'react';
-import { useState } from 'react';
 import { withBookStub, withFindStub, withFixtures, withMockedDate, withValueSets } from '../stories/decorators';
 import {
   AuthorizationFixtures,
@@ -23,10 +22,8 @@ import {
   SurgicalFixtures,
   UltrasoundImagingService,
 } from '../stories/scheduling';
-import type { DateTimeRange } from '../types';
 import type { AppointmentBooking } from './AppointmentBookingForm';
 import { AppointmentBookingForm } from './AppointmentBookingForm';
-import { addDays, startOfDay } from './AppointmentFinder.times';
 
 const STORY_FIXTURES = [
   ...SchedulingFixtures,
@@ -82,37 +79,6 @@ export const Basic = (): JSX.Element => (
   </Document>
 );
 Basic.decorators = [withFindStub()];
-
-/**
- * The form as a host with a calendar of its own mounts it, through `hostedSearch`: the time
- * search over the week the host has on show, with no date picker.
- *
- * The story hands the form this week, Sunday to Saturday, and the days of it already gone are
- * not searched. Paging is the host's, through `onNextRange`.
- * @returns The story.
- */
-export const HostedSearch = (): JSX.Element => {
-  const [week, setWeek] = useState<DateTimeRange>(() => {
-    const today = startOfDay(new Date());
-    const sunday = addDays(today, -today.getDay());
-    return { start: sunday, end: addDays(sunday, 7) };
-  });
-
-  return (
-    <Document width={900}>
-      <AppointmentBookingForm
-        defaultServiceFacility={MainClinic}
-        hostedSearch={{
-          range: week,
-          nextRangeLabel: 'Next week',
-          onNextRange: () => setWeek({ start: week.end, end: addDays(week.end, 7) }),
-        }}
-        onBooked={reportBooking}
-      />
-    </Document>
-  );
-};
-HostedSearch.decorators = [withFindStub()];
 
 /**
  * A project whose identifiers carry no `type`, so nothing on an identifier says

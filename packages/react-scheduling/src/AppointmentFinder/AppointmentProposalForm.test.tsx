@@ -18,7 +18,6 @@ import {
 import type { Appointment, Device, Patient, Schedule } from '@medplum/fhirtypes';
 import type { MockClient } from '@medplum/mock';
 import type { JSX } from 'react';
-import { useState } from 'react';
 import { installFindStub } from '../stories/mockFind';
 import { installValueSetStub } from '../stories/mockValueSet';
 import {
@@ -91,7 +90,7 @@ import {
 } from '../test-utils/bookingForm';
 import { act, fireEvent, renderWithMedplum, screen, waitFor, within } from '../test-utils/render';
 import { createActorRequirement } from './AppointmentFinder.schedules';
-import type { AppointmentProposalFormProps, HostedSearch } from './AppointmentProposalForm';
+import type { AppointmentProposalFormProps } from './AppointmentProposalForm';
 import { AppointmentProposalForm } from './AppointmentProposalForm';
 
 /** The timezone the fixtures' visit type is held in, which is not the runner's. */
@@ -1223,75 +1222,6 @@ describe('AppointmentProposalForm', () => {
 
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Jul' }).disabled).toBe(true);
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Aug' }).disabled).toBe(false);
-    });
-  });
-
-  describe('Searching over days a host decides', () => {
-    // The clock is on the Monday of the first of these weeks, a day after it began.
-    const THIS_WEEK = { start: new Date(2026, 7, 16), end: new Date(2026, 7, 23) };
-    const NEXT_WEEK = { start: new Date(2026, 7, 23), end: new Date(2026, 7, 30) };
-    const LAST_WEEK = { start: new Date(2026, 7, 9), end: new Date(2026, 7, 16) };
-
-    // Gets a hosted form as far as a search, which naming an actor is enough to start.
-    async function setupSearching(hostedSearch: HostedSearch = { range: THIS_WEEK }): Promise<void> {
-      setup(medplum, { hostedSearch, defaultService: UltrasoundImagingService });
-      await settleAutocomplete();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-    }
-
-    test('Offers no other days while the search waits on answers', async () => {
-      setup(medplum, { hostedSearch: { range: THIS_WEEK, onNextRange: vi.fn() } });
-      await settleAutocomplete();
-
-      expect(screen.getByText('Choose a visit type first.')).toBeInTheDocument();
-      // Other days would need the same answers first.
-      expect(screen.queryByRole('button', { name: 'Next days' })).not.toBeInTheDocument();
-    });
-
-    test('Searches the days it is handed, less the ones already gone', async () => {
-      const get = vi.spyOn(medplum, 'get');
-      await setupSearching();
-
-      expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
-      expect(screen.getByText(/Saturday, August 22/)).toBeInTheDocument();
-      expect(screen.queryByText(/Sunday, August 16/)).not.toBeInTheDocument();
-      expect(screen.queryByText(/Sunday, August 23/)).not.toBeInTheDocument();
-      expect(findRequests(get)).toHaveLength(1);
-      // The days are the host's to pick and to page.
-      expect(screen.queryByRole('button', { name: 'August 2026' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /show more days/i })).not.toBeInTheDocument();
-    });
-
-    test('Searches the next days when the host pages to them', async () => {
-      function PagingHost(): JSX.Element {
-        const [range, setRange] = useState(THIS_WEEK);
-        return (
-          <AppointmentProposalForm
-            onSubmit={onSubmit}
-            defaultServiceFacility={MainClinic}
-            defaultService={UltrasoundImagingService}
-            hostedSearch={{ range, nextRangeLabel: 'Next week', onNextRange: () => setRange(NEXT_WEEK) }}
-          />
-        );
-      }
-      renderWithMedplum(<PagingHost />, medplum);
-      await settleAutocomplete();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await screen.findByText(/Monday, August 17/);
-
-      fireEvent.click(screen.getByRole('button', { name: 'Next week' }));
-
-      expect(await screen.findByText(/Monday, August 24/)).toBeInTheDocument();
-      expect(screen.queryByText(/Monday, August 17/)).not.toBeInTheDocument();
-    });
-
-    test('Says so, searching nothing but offering the next days, when every day it is handed has gone', async () => {
-      const get = vi.spyOn(medplum, 'get');
-      await setupSearching({ range: LAST_WEEK, onNextRange: vi.fn() });
-
-      expect(screen.getByText(/^These days have passed\./)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Next days' })).toBeInTheDocument();
-      expect(findRequests(get)).toHaveLength(0);
     });
   });
 
