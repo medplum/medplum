@@ -1,82 +1,23 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { DayOfWeek, WithId } from '@medplum/core';
-import { DAYS_OF_WEEK, getSchedulingTimezone, isDefined, resolveId, serviceTypeOffersService } from '@medplum/core';
-import type { Appointment, Coding, HealthcareService, HealthcareServiceAvailableTime, Slot } from '@medplum/fhirtypes';
-import type { ScheduleCandidate } from './AppointmentFinder/AppointmentFinder.schedules';
-import { getEffectiveAvailability } from './availability';
-import { resolveBookingGeometry } from './bookingGeometry';
+import { getSchedulingTimezone } from '@medplum/core';
+import type { HealthcareService, HealthcareServiceAvailableTime } from '@medplum/fhirtypes';
 import { getTimezoneOffsetMs, getZonedInstant, getZonedParts, isSupportedTimezone } from './timezones';
 import type { DateTimeRange } from './types';
 
-const MINUTE_MS = 60_000;
-const DAY_MINUTES = 24 * 60;
-const DAY_MS = DAY_MINUTES * MINUTE_MS;
+const DAY_MS = 24 * 60 * 60_000;
 const DAY_CODES: readonly DayOfWeek[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-const BLOCKING: readonly Slot['status'][] = ['busy', 'busy-unavailable', 'busy-tentative'];
-
-// How the server reads a visit type that sets no hours, on a schedule setting none for it.
-const ALWAYS_OPEN: readonly HealthcareServiceAvailableTime[] = [{ daysOfWeek: [...DAYS_OF_WEEK], allDay: true }];
-
-/** A schedule a visit could be held on. */
-export interface AvailabilityShadingScheduleCandidate extends ScheduleCandidate {
-  /** The schedule's Slots in range. The busy ones are time it cannot be booked in, the free ones time it can. */
-  readonly slots: readonly WithId<Slot>[];
-}
-
-/**
- * Drops the Slots the given appointment holds on the given schedule candidate.
- * @param candidate - The schedule with everything held on it.
- * @param appointment - The appointment whose Slots to drop.
- * @returns The schedule less the appointment's Slots.
- */
-export function withoutAppointment(
-  candidate: AvailabilityShadingScheduleCandidate,
-  appointment: Appointment
-): AvailabilityShadingScheduleCandidate {
-  const held = new Set((appointment.slot ?? []).map((slot) => resolveId(slot)));
-  return { ...candidate, slots: candidate.slots.filter((slot) => !held.has(slot.id)) };
-}
-
-export interface ScheduleOpenTimeInput {
-  readonly service: WithId<HealthcareService>;
-  /** The days on show. */
-  readonly range: DateTimeRange;
-  /** Time before this is left out. */
-  readonly from?: Date;
-}
 
 interface Interval {
   readonly start: number;
   readonly end: number;
 }
 
-function clip<T extends Interval>(interval: T, bounds: Interval): T | undefined {
+function clip(interval: Interval, bounds: Interval): Interval | undefined {
   const start = Math.max(interval.start, bounds.start);
   const end = Math.min(interval.end, bounds.end);
-  return start < end ? { ...interval, start, end } : undefined;
-}
-
-// `busy` must be in order of start.
-function subtract(interval: Interval, busy: readonly Interval[]): Interval[] {
-  const free: Interval[] = [];
-  let cursor = interval.start;
-  for (const taken of busy) {
-    if (taken.end <= cursor) {
-      continue;
-    }
-    if (taken.start >= interval.end) {
-      break;
-    }
-    if (taken.start > cursor) {
-      free.push({ start: cursor, end: taken.start });
-    }
-    cursor = Math.max(cursor, taken.end);
-  }
-  if (cursor < interval.end) {
-    free.push({ start: cursor, end: interval.end });
-  }
-  return free;
+  return start < end ? { start, end } : undefined;
 }
 
 // Joins the intervals that overlap or touch.
@@ -93,17 +34,11 @@ function merge(intervals: readonly Interval[]): Interval[] {
   return merged;
 }
 
-function supportedTimezone(timezone: string | undefined): string | undefined {
-  return timezone && isSupportedTimezone(timezone) ? timezone : undefined;
-}
-
 function localDateTimeAt(midnight: number, time: string): number {
   const [hours, minutes, seconds = 0] = time.split(':').map(Number);
   return midnight + ((hours * 60 + minutes) * 60 + seconds) * 1000;
 }
 
-// Days are counted from the one `bounds` opens in, so hours running past midnight from the day before
-// are left out, as the server leaves them out.
 function openHours(
   availability: readonly HealthcareServiceAvailableTime[],
   bounds: Interval,
@@ -111,7 +46,8 @@ function openHours(
 ): Interval[] {
   const hours: Interval[] = [];
   const first = getZonedParts(new Date(bounds.start), timezone);
-  let midnight = Date.UTC(first.year, first.month - 1, first.day);
+  // Starts a day early, for hours running past midnight into the first day.
+  let midnight = Date.UTC(first.year, first.month - 1, first.day) - DAY_MS;
   for (; getZonedInstant(midnight, timezone) < bounds.end; midnight += DAY_MS) {
     const dayOfWeek = DAY_CODES[new Date(midnight).getUTCDay()];
     for (const availableTime of availability) {
@@ -137,77 +73,17 @@ function openHours(
   return hours;
 }
 
-function codingKey(coding: Coding): string {
-  return `${coding.system ?? ''}|${coding.code ?? ''}`;
-}
-
-// A Slot naming service types holds only for a visit type sharing a coding with them; one naming none
-// holds for every visit type.
-function slotIntervals(
-  slots: readonly Slot[],
-  statuses: readonly Slot['status'][],
-  service: HealthcareService
-): Interval[] {
-  const codes = new Set((service.type ?? []).flatMap((concept) => (concept.coding ?? []).map(codingKey)));
-  return slots
-    .filter(
-      (slot) =>
-        statuses.includes(slot.status) &&
-        (!slot.serviceType?.length ||
-          slot.serviceType.some((concept) => concept.coding?.some((coding) => codes.has(codingKey(coding)))))
-    )
-    .map((slot) => ({ start: new Date(slot.start).getTime(), end: new Date(slot.end).getTime() }))
-    .filter((interval) => interval.start <= interval.end);
-}
-
-// One Slot fills a time, the server's rule at a `slotCapacity` of one.
-function busyIntervals(slots: readonly Slot[], service: HealthcareService): Interval[] {
-  return merge(slotIntervals(slots, BLOCKING, service));
-}
-
-function horizonTime(value: string | undefined, fallback: number): number {
-  const time = value ? new Date(value).getTime() : Number.NaN;
-  return Number.isNaN(time) ? fallback : time;
-}
-
 /**
- * Works out when a schedule could hold a whole visit of a given visit type, similarly to what `$find` does
- * before it narrows start times to the alignment grid. Reads the schedule's hours in its scheduling timezone,
- * within its planning horizon, and adds its free Slots. Subtracts busy Slots, the visit's buffers, and any
- * time shorter than the visit itself.
- * @param candidate - The schedule, its actor and its Slots.
- * @param input - The visit type and the days on show.
- * @returns The stretches in order, each running from the start of the first visit it could hold to the end
- * of the last. Empty for a schedule not offering the visit type, or a visit type with no length.
+ * Works out when a visit type is offered over a range of time, from the hours it sets, read in its
+ * scheduling timezone. Does not ask whether anyone could take the visit then.
+ * @param service - The visit type.
+ * @param range - The time to look over.
+ * @returns The stretches in order. Empty for a visit type that sets no hours.
  */
-export function getScheduleOpenTime(
-  candidate: AvailabilityShadingScheduleCandidate,
-  input: ScheduleOpenTimeInput
-): DateTimeRange[] {
-  const { schedule, slots } = candidate;
-  const { service, range } = input;
-  const { duration, bufferBefore, bufferAfter } = resolveBookingGeometry(service, schedule);
-  if (!duration || !serviceTypeOffersService(schedule.serviceType, service)) {
-    return [];
-  }
-  const bounds = {
-    start: Math.max(
-      range.start.getTime(),
-      input.from?.getTime() ?? -Infinity,
-      horizonTime(schedule.planningHorizon?.start, -Infinity)
-    ),
-    end: Math.min(range.end.getTime(), horizonTime(schedule.planningHorizon?.end, Infinity)),
-  };
-  // The server refuses a schedule that resolves no timezone. Its hours are read on the viewer's clock.
-  const timezone = supportedTimezone(getSchedulingTimezone(service, schedule, candidate.actorResource));
-  const hours = openHours(getEffectiveAvailability(service, schedule) ?? ALWAYS_OPEN, bounds, timezone);
-  const free = slotIntervals(slots, ['free'], service)
-    .map((interval) => clip(interval, bounds))
-    .filter(isDefined);
-  const busy = busyIntervals(slots, service);
-  const [before, after, length] = [bufferBefore, bufferAfter, duration].map((minutes) => minutes * MINUTE_MS);
-  return merge([...hours, ...free])
-    .flatMap((open) => subtract(open, busy))
-    .map(({ start, end }) => ({ start: new Date(start + before), end: new Date(end - after) }))
-    .filter(({ start, end }) => end.getTime() - start.getTime() >= length);
+export function getServiceOpenTime(service: WithId<HealthcareService>, range: DateTimeRange): DateTimeRange[] {
+  const timezone = getSchedulingTimezone(service);
+  const bounds = { start: range.start.getTime(), end: range.end.getTime() };
+  return merge(
+    openHours(service.availableTime ?? [], bounds, timezone && isSupportedTimezone(timezone) ? timezone : undefined)
+  ).map(({ start, end }) => ({ start: new Date(start), end: new Date(end) }));
 }
