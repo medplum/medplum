@@ -54,32 +54,19 @@ export interface AppointmentServiceSelectProps {
  * @returns The service field.
  */
 export function AppointmentServiceSelect(props: AppointmentServiceSelectProps): JSX.Element {
-  const {
-    serviceFacility,
-    defaultValue,
-    onChange,
-    label = 'Visit type',
-    placeholder = 'Search visit types',
-    required,
-    error,
-    disabled,
-  } = props;
-  const loadOptions = useServiceOptions(serviceFacility && getReferenceString(serviceFacility));
+  const { serviceFacility, defaultValue, onChange, label = 'Visit type', placeholder = 'Search visit types' } = props;
   const handleChange = useCallback((services: WithId<HealthcareService>[]) => onChange(services[0]), [onChange]);
 
   return (
-    <AsyncAutocomplete<WithId<HealthcareService>>
-      name="service"
+    <AppointmentServiceMultiSelect
       label={label}
       placeholder={placeholder}
-      required={required}
+      required={props.required}
+      error={props.error}
+      disabled={props.disabled}
       maxValues={1}
-      error={error}
-      disabled={disabled}
-      defaultValue={defaultValue}
-      toOption={toOption}
-      loadOptions={loadOptions}
-      itemComponent={ServiceItem}
+      defaultValue={defaultValue && [defaultValue]}
+      serviceFacilities={serviceFacility && [serviceFacility]}
       onChange={handleChange}
     />
   );
@@ -93,44 +80,24 @@ export interface AppointmentServiceMultiSelectProps {
   readonly serviceFacilities?: readonly (WithId<Location> | Reference<Location>)[];
   readonly label?: string;
   readonly placeholder?: string;
+  readonly required?: boolean;
+  readonly error?: string;
   readonly disabled?: boolean;
+  readonly maxValues?: number;
 }
 
 /**
- * Chooses any number of visit types, for a field that filters rather than books. Offers what
- * {@link AppointmentServiceSelect} offers.
+ * Chooses any number of visit types. Offers what {@link AppointmentServiceSelect} offers.
  *
  * @param props - The React props.
  * @returns The field.
  */
 export function AppointmentServiceMultiSelect(props: AppointmentServiceMultiSelectProps): JSX.Element {
-  const { serviceFacilities, defaultValue, onChange, label = 'Visit types', placeholder, disabled } = props;
-  // Comma-separated, which a `location` search reads as any of them.
-  const loadOptions = useServiceOptions(serviceFacilities?.map(getReferenceString).join(',') || undefined);
-  return (
-    <AsyncAutocomplete<WithId<HealthcareService>>
-      name="services"
-      label={label}
-      placeholder={placeholder}
-      disabled={disabled}
-      defaultValue={defaultValue && [...defaultValue]}
-      toOption={toOption}
-      loadOptions={loadOptions}
-      itemComponent={ServiceItem}
-      onChange={onChange}
-    />
-  );
-}
-
-type LoadServiceOptions = (input: string, signal: AbortSignal) => Promise<WithId<HealthcareService>[]>;
-
-/**
- * Loads the visit types a service field offers.
- * @param serviceFacilityReference - The site, or sites separated by commas, the visit types are narrowed to.
- * @returns The field's `loadOptions`.
- */
-function useServiceOptions(serviceFacilityReference: string | undefined): LoadServiceOptions {
+  const { serviceFacilities, defaultValue, onChange, label = 'Visit types' } = props;
   const medplum = useMedplum();
+  // Comma-separated, which a `location` search reads as any of them. A string, so a new array of
+  // the same sites keeps the catalog already read.
+  const serviceFacilityReference = serviceFacilities?.map(getReferenceString).join(',') || undefined;
 
   // Resolves to undefined when the read failed, leaving search to the server.
   const readCatalogRef = useRef<() => Promise<ServiceSearchResult | undefined>>(undefined);
@@ -149,7 +116,7 @@ function useServiceOptions(serviceFacilityReference: string | undefined): LoadSe
     return () => controller.abort();
   }, [medplum, serviceFacilityReference]);
 
-  return useCallback(
+  const loadOptions = useCallback(
     async (input: string, signal: AbortSignal): Promise<WithId<HealthcareService>[]> => {
       // A site change while this waits replaces the reader, and makes this answer the old site's.
       const readCatalog = readCatalogRef.current;
@@ -173,6 +140,23 @@ function useServiceOptions(serviceFacilityReference: string | undefined): LoadSe
       return readCatalogRef.current === readCatalog ? services.slice(0, SERVICE_PAGE_SIZE) : [];
     },
     [medplum, serviceFacilityReference]
+  );
+
+  return (
+    <AsyncAutocomplete<WithId<HealthcareService>>
+      name="services"
+      label={label}
+      placeholder={props.placeholder}
+      required={props.required}
+      error={props.error}
+      disabled={props.disabled}
+      maxValues={props.maxValues}
+      defaultValue={defaultValue && [...defaultValue]}
+      toOption={toOption}
+      loadOptions={loadOptions}
+      itemComponent={ServiceItem}
+      onChange={onChange}
+    />
   );
 }
 
