@@ -1,7 +1,18 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Filter, WithId } from '@medplum/core';
-import { allOk, badRequest, concatUrls, createReference, escapeSearchValue, Operator, resolveId } from '@medplum/core';
+import {
+  allOk,
+  badRequest,
+  concatUrls,
+  conflict,
+  createReference,
+  escapeSearchValue,
+  isConflict,
+  OperationOutcomeError,
+  Operator,
+  resolveId,
+} from '@medplum/core';
 import type { Project, User, UserSecurityRequest } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { getConfig } from '../config/loader';
@@ -65,7 +76,17 @@ export async function resetPasswordHandler(req: Request, res: Response): Promise
     return;
   }
 
-  const url = await resetPassword(systemRepo, user, 'reset', req.body.redirectUri);
+  let url: string;
+  try {
+    url = await resetPassword(systemRepo, user, 'reset', req.body.redirectUri);
+  } catch (err) {
+    if (err instanceof OperationOutcomeError && isConflict(err.outcome)) {
+      // Answered as for an unknown address
+      sendOutcome(res, allOk);
+      return;
+    }
+    throw err;
+  }
 
   if (req.body.sendEmail !== false) {
     const project = user.project ? await systemRepo.readReference<Project>(user.project) : undefined;
@@ -98,6 +119,10 @@ export async function resetPasswordHandler(req: Request, res: Response): Promise
 /**
  * Creates a "password change request" for the user.
  * Returns the URL to the password change request.
+ *
+ * The request is filed under the Project that owns the User. It is created from the User as stored, in a
+ * serializable transaction like the one that changes the owner, and is refused with a conflict if the
+ * owner differs from the caller's copy.
  * @param systemRepo - The system repository to use.
  * @param user - The user to create the password change request for.
  * @param type - The type of password change request.
@@ -114,15 +139,24 @@ export async function resetPassword(
   await supersedePriorSecurityRequests(systemRepo, user, type);
 
   // Create the password change request
-  const { id, secret } = await systemRepo.createResource<UserSecurityRequest>({
-    resourceType: 'UserSecurityRequest',
-    meta: { project: resolveId(user.project) },
-    type,
-    user: createReference(user),
-    secret: generateSecret(16),
-    expiresAt: getSecurityRequestExpiration(type),
-    redirectUri,
-  });
+  const { id, secret } = await systemRepo.withTransaction(
+    async (txRepo) => {
+      const storedUser = await txRepo.readResource<User>('User', user.id);
+      if (storedUser.project?.reference !== user.project?.reference) {
+        throw new OperationOutcomeError(conflict('User scope changed'));
+      }
+      return txRepo.createResource<UserSecurityRequest>({
+        resourceType: 'UserSecurityRequest',
+        meta: { project: resolveId(storedUser.project) },
+        type,
+        user: createReference(storedUser),
+        secret: generateSecret(16),
+        expiresAt: getSecurityRequestExpiration(type),
+        redirectUri,
+      });
+    },
+    { resourceTypes: ['User', 'UserSecurityRequest'], source: 'resetPassword', serializable: true }
+  );
 
   // Build the reset URL
   return concatUrls(getConfig().appBaseUrl, `setpassword/${id}/${secret}`);
