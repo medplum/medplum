@@ -79,19 +79,19 @@ export function getTimezoneOffsetMs(instant: Date, timezone: string | undefined)
 const DAY_MS = 24 * 60 * 60_000;
 
 /**
- * Returns the instant a clock in a given timezone reads a given time. A reading a clock change repeats
- * is taken the first time round, and one it skips is carried past the change, as the server takes them.
- * @param wallClock - The clock reading, in milliseconds, written as though the zone were UTC.
+ * Returns the instant a local date and time occurs in a given timezone. One a clock change repeats is
+ * taken the first time round, and one it skips is carried past the change, as the server takes them.
+ * @param localDateTime - The local date and time, in milliseconds, written as though the zone were UTC.
  * @param timezone - IANA timezone identifier. Defaults to the browser's.
  * @returns The instant, in milliseconds.
  */
-export function getZonedInstant(wallClock: number, timezone: string | undefined): number {
+export function getZonedInstant(localDateTime: number, timezone: string | undefined): number {
   const offsetAt = (time: number): number => getTimezoneOffsetMs(new Date(time), timezone);
-  const [early, late] = [-DAY_MS, DAY_MS].map((shift) => wallClock - offsetAt(wallClock + shift));
+  const [early, late] = [-DAY_MS, DAY_MS].map((shift) => localDateTime - offsetAt(localDateTime + shift));
   if (early === late) {
     return early;
   }
-  const reads = (instant: number): boolean => instant + offsetAt(instant) === wallClock;
+  const reads = (instant: number): boolean => instant + offsetAt(instant) === localDateTime;
   return !reads(early) && reads(late) ? late : early;
 }
 

@@ -97,7 +97,7 @@ function supportedTimezone(timezone: string | undefined): string | undefined {
   return timezone && isSupportedTimezone(timezone) ? timezone : undefined;
 }
 
-function wallClockAt(midnight: number, time: string): number {
+function localDateTimeAt(midnight: number, time: string): number {
   const [hours, minutes, seconds = 0] = time.split(':').map(Number);
   return midnight + ((hours * 60 + minutes) * 60 + seconds) * 1000;
 }
@@ -121,10 +121,10 @@ function openHours(
       if (!startTime || !endTime || !availableTime.daysOfWeek?.includes(dayOfWeek)) {
         continue;
       }
-      const start = getZonedInstant(wallClockAt(midnight, startTime), timezone);
-      let end = getZonedInstant(wallClockAt(midnight, endTime), timezone);
-      // An end at or before the start is on the day after. It moves a day on the clock reading it resolved
-      // to, as the server moves it, so an end a clock change carried forward stays carried.
+      const start = getZonedInstant(localDateTimeAt(midnight, startTime), timezone);
+      let end = getZonedInstant(localDateTimeAt(midnight, endTime), timezone);
+      // An end at or before the start is on the day after. It moves a day on from the local date and time
+      // it resolved to, as the server moves it, so an end a clock change carried forward stays carried.
       if (end <= start) {
         end = getZonedInstant(end + getTimezoneOffsetMs(new Date(end), timezone) + DAY_MS, timezone);
       }
