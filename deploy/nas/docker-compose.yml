@@ -1,5 +1,5 @@
 # Container Station: Applications > Create > paste this file.
-# Edit NAS_IP and the CHANGE_ME_* values before creating the application.
+# Edit NAS_IP (used in 5 places) and the CHANGE_ME_* values before creating the application.
 services:
   postgres:
     image: postgres:16
@@ -79,6 +79,10 @@ services:
   medplum-app:
     image: medplum/medplum-app:latest
     restart: unless-stopped
+    # Without these, the app calls http://localhost:8103/ from your browser.
+    environment:
+      MEDPLUM_BASE_URL: 'http://NAS_IP:8103/'
+      __MEDPLUM_BASE_URL__: 'http://NAS_IP:8103/'
     depends_on:
       medplum-server:
         condition: service_healthy
