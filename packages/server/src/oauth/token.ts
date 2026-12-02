@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { JWTPayload, Operation, ProfileResource, WithId } from '@medplum/core';
+import type { JWTPayload, Operation, WithId } from '@medplum/core';
 import {
   ContentType,
   OAuthClientAssertionType,
@@ -9,6 +9,7 @@ import {
   OAuthTokenType,
   OperationOutcomeError,
   Operator,
+  assert,
   badRequest,
   createReference,
   getStatus,
@@ -19,14 +20,7 @@ import {
   parseJWTPayload,
   resolveId,
 } from '@medplum/core';
-import type {
-  ClientApplication,
-  IdentityProvider,
-  Login,
-  ProjectMembership,
-  Reference,
-  User,
-} from '@medplum/fhirtypes';
+import type { ClientApplication, IdentityProvider, Login, ProjectMembership, User } from '@medplum/fhirtypes';
 import type { Request, RequestHandler, Response } from 'express';
 import type { JWTVerifyOptions } from 'jose';
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
@@ -1128,12 +1122,11 @@ async function sendTokenResponse(
   const config = getConfig();
 
   const systemRepo = getGlobalSystemRepo();
-  const user = await systemRepo.readReference<User>(login.user as Reference<User>);
-  const membership = await systemRepo.readReference<ProjectMembership>(
-    login.membership as Reference<ProjectMembership>
-  );
+  const user = await systemRepo.readReference(login.user);
+  assert(login.membership, 'Login has no membership');
+  const membership = await systemRepo.readReference(login.membership);
 
-  const tokens = await getAuthTokens(user, login, membership.profile as Reference<ProfileResource>, {
+  const tokens = await getAuthTokens(user, login, membership.profile, {
     accessLifetime: client?.accessTokenLifetime,
     refreshLifetime: client?.refreshTokenLifetime,
     issuer: getProjectScopedUrl(req.originalUrl, config.issuer),
@@ -1155,18 +1148,21 @@ async function sendTokenResponse(
     patient = membership.profile.reference.replace('Patient/', '');
   }
 
-  const fhircastProps = {} as FhircastProps;
+  let fhircastProps: FhircastProps | undefined;
   if (login.scope?.includes('fhircast/')) {
-    const userId = resolveId(login.user) as string;
+    const projectId = resolveId(membership.project);
+    assert(projectId, 'Membership has no project');
     let topic: string;
     try {
-      topic = await getTopicForUser(resolveId(membership.project) as string, userId);
+      topic = await getTopicForUser(projectId, user.id);
     } catch (err: unknown) {
       sendTokenError(res, normalizeErrorString(err));
       return;
     }
-    fhircastProps['hub.url'] = `${config.baseUrl}fhircast/STU3`; // TODO: Figure out how to handle the split between STU2 and STU3...
-    fhircastProps['hub.topic'] = topic;
+    fhircastProps = {
+      'hub.url': `${config.baseUrl}fhircast/STU3`, // TODO: Figure out how to handle the split between STU2 and STU3...
+      'hub.topic': topic,
+    };
   }
 
   const { exp, iat } = parseJWTPayload(tokens.accessToken);

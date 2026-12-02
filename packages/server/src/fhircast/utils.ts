@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { CurrentContext, FhircastAnchorResourceType } from '@medplum/core';
-import { OperationOutcomeError, badRequest, generateId, serverError } from '@medplum/core';
+import { OperationOutcomeError, assert, badRequest, generateId, serverError } from '@medplum/core';
 import type { Resource } from '@medplum/fhirtypes';
 import { createHash } from 'node:crypto';
 import { globalLogger } from '../logger';
@@ -303,9 +303,10 @@ export async function getTopicForUser(projectId: string, userId: string): Promis
   if (!results) {
     throw new OperationOutcomeError(serverError(new Error(`Failed to get value for ${topicKey} from Redis`)));
   }
-  const [error, result] = results?.[1] as [error: Error, result: string];
+  const [error, result] = results[1] ?? [];
   if (error) {
     throw new OperationOutcomeError(serverError(error));
   }
+  assert(typeof result === 'string', `Failed to get value for ${topicKey} from Redis`);
   return result;
 }
