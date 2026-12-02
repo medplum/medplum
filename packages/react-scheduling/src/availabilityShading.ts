@@ -6,7 +6,7 @@ import type { Appointment, Coding, HealthcareService, HealthcareServiceAvailable
 import type { ScheduleCandidate } from './AppointmentFinder/AppointmentFinder.schedules';
 import { getEffectiveAvailability } from './availability';
 import { resolveBookingGeometry } from './bookingGeometry';
-import { getTimezoneOffsetMs, getZonedParts, isSupportedTimezone } from './timezones';
+import { getTimezoneOffsetMs, getZonedInstant, getZonedParts, isSupportedTimezone } from './timezones';
 import type { DateTimeRange } from './types';
 
 const MINUTE_MS = 60_000;
@@ -97,21 +97,6 @@ function supportedTimezone(timezone: string | undefined): string | undefined {
   return timezone && isSupportedTimezone(timezone) ? timezone : undefined;
 }
 
-function zoneOffset(time: number, timezone: string | undefined): number {
-  return getTimezoneOffsetMs(new Date(time), timezone);
-}
-
-// `wallClock` is the clock reading written as though the zone were UTC. A reading a clock change repeats
-// is taken the first time round, and one it skips is carried past the change, as the server takes them.
-function zonedInstant(wallClock: number, timezone: string | undefined): number {
-  const [early, late] = [-DAY_MS, DAY_MS].map((shift) => wallClock - zoneOffset(wallClock + shift, timezone));
-  if (early === late) {
-    return early;
-  }
-  const reads = (instant: number): boolean => instant + zoneOffset(instant, timezone) === wallClock;
-  return !reads(early) && reads(late) ? late : early;
-}
-
 function wallClockAt(midnight: number, time: string): number {
   const [hours, minutes, seconds = 0] = time.split(':').map(Number);
   return midnight + ((hours * 60 + minutes) * 60 + seconds) * 1000;
@@ -127,7 +112,7 @@ function openHours(
   const hours: Interval[] = [];
   const first = getZonedParts(new Date(bounds.start), timezone);
   let midnight = Date.UTC(first.year, first.month - 1, first.day);
-  for (; zonedInstant(midnight, timezone) < bounds.end; midnight += DAY_MS) {
+  for (; getZonedInstant(midnight, timezone) < bounds.end; midnight += DAY_MS) {
     const dayOfWeek = DAY_CODES[new Date(midnight).getUTCDay()];
     for (const availableTime of availability) {
       const [startTime, endTime] = availableTime.allDay
@@ -136,12 +121,12 @@ function openHours(
       if (!startTime || !endTime || !availableTime.daysOfWeek?.includes(dayOfWeek)) {
         continue;
       }
-      const start = zonedInstant(wallClockAt(midnight, startTime), timezone);
-      let end = zonedInstant(wallClockAt(midnight, endTime), timezone);
+      const start = getZonedInstant(wallClockAt(midnight, startTime), timezone);
+      let end = getZonedInstant(wallClockAt(midnight, endTime), timezone);
       // An end at or before the start is on the day after. It moves a day on the clock reading it resolved
       // to, as the server moves it, so an end a clock change carried forward stays carried.
       if (end <= start) {
-        end = zonedInstant(end + zoneOffset(end, timezone) + DAY_MS, timezone);
+        end = getZonedInstant(end + getTimezoneOffsetMs(new Date(end), timezone) + DAY_MS, timezone);
       }
       const open = clip({ start, end }, bounds);
       if (open) {

@@ -76,6 +76,25 @@ export function getTimezoneOffsetMs(instant: Date, timezone: string | undefined)
   return Date.UTC(year, month - 1, day, hour, minute) - Math.floor(instant.getTime() / 60000) * 60000;
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
+/**
+ * Returns the instant a clock in a given timezone reads a given time. A reading a clock change repeats
+ * is taken the first time round, and one it skips is carried past the change, as the server takes them.
+ * @param wallClock - The clock reading, in milliseconds, written as though the zone were UTC.
+ * @param timezone - IANA timezone identifier. Defaults to the browser's.
+ * @returns The instant, in milliseconds.
+ */
+export function getZonedInstant(wallClock: number, timezone: string | undefined): number {
+  const offsetAt = (time: number): number => getTimezoneOffsetMs(new Date(time), timezone);
+  const [early, late] = [-DAY_MS, DAY_MS].map((shift) => wallClock - offsetAt(wallClock + shift));
+  if (early === late) {
+    return early;
+  }
+  const reads = (instant: number): boolean => instant + offsetAt(instant) === wallClock;
+  return !reads(early) && reads(late) ? late : early;
+}
+
 /** Timezone format to display beside a time. */
 const TIMEZONE_NAME_STYLE = 'shortGeneric' as const;
 
