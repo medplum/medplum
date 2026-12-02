@@ -5,13 +5,10 @@ import {
   allOk,
   badRequest,
   concatUrls,
-  conflict,
-  createReference,
   escapeSearchValue,
   isConflict,
   OperationOutcomeError,
   Operator,
-  resolveId,
 } from '@medplum/core';
 import type { Project, User, UserSecurityRequest } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
@@ -20,10 +17,9 @@ import { sendEmail } from '../email/email';
 import { sendOutcome } from '../fhir/outcomes';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo } from '../fhir/repo';
-import { generateSecret } from '../oauth/keys';
 import { emailField, makeValidationMiddleware, optionalStringFields } from '../util/validator';
 import { isExternalAuth } from './method';
-import { getSecurityRequestExpiration, supersedePriorSecurityRequests } from './securityrequest';
+import { createSecurityRequest } from './securityrequest';
 
 export const resetPasswordValidator = makeValidationMiddleware([
   emailField('Valid email address between 3 and 72 characters is required').isLength({ min: 3, max: 72 }),
@@ -81,7 +77,7 @@ export async function resetPasswordHandler(req: Request, res: Response): Promise
     url = await resetPassword(systemRepo, user, 'reset', req.body.redirectUri);
   } catch (err) {
     if (err instanceof OperationOutcomeError && isConflict(err.outcome)) {
-      // The User's owner changed after the lookup above, so the address no longer matches the request.
+      // The User's owner or address changed after the lookup above, so it no longer matches the request.
       // Answer as for an unknown address (see above), without a link or an email.
       sendOutcome(res, allOk);
       return;
@@ -121,9 +117,8 @@ export async function resetPasswordHandler(req: Request, res: Response): Promise
  * Creates a "password change request" for the user.
  * Returns the URL to the password change request.
  *
- * The request is filed under the Project that owns the User. It is created from the User as stored, in a
- * serializable transaction like the one that changes the owner, and is refused with a conflict if the
- * owner differs from the caller's copy.
+ * The request is refused with a conflict if the User's owner or address changed since the caller read
+ * it. See createSecurityRequest.
  * @param systemRepo - The system repository to use.
  * @param user - The user to create the password change request for.
  * @param type - The type of password change request.
@@ -136,29 +131,6 @@ export async function resetPassword(
   type: UserSecurityRequest['type'],
   redirectUri?: string
 ): Promise<string> {
-  // Invalidate any prior requests of this type, so that only the newest link works
-  await supersedePriorSecurityRequests(systemRepo, user, type);
-
-  // Create the password change request
-  const { id, secret } = await systemRepo.withTransaction(
-    async (txRepo) => {
-      const storedUser = await txRepo.readResource<User>('User', user.id);
-      if (storedUser.project?.reference !== user.project?.reference) {
-        throw new OperationOutcomeError(conflict('User scope changed'));
-      }
-      return txRepo.createResource<UserSecurityRequest>({
-        resourceType: 'UserSecurityRequest',
-        meta: { project: resolveId(storedUser.project) },
-        type,
-        user: createReference(storedUser),
-        secret: generateSecret(16),
-        expiresAt: getSecurityRequestExpiration(type),
-        redirectUri,
-      });
-    },
-    { resourceTypes: ['User', 'UserSecurityRequest'], source: 'resetPassword', serializable: true }
-  );
-
-  // Build the reset URL
+  const { id, secret } = await createSecurityRequest(systemRepo, user, type, redirectUri);
   return concatUrls(getConfig().appBaseUrl, `setpassword/${id}/${secret}`);
 }

@@ -184,7 +184,7 @@ describe('User/$rescope', () => {
       await rescopeToServer(user);
 
       // This copy still names the Project as the owner
-      await expect(resetPassword(getGlobalSystemRepo(), user, 'reset')).rejects.toThrow('User scope changed');
+      await expect(resetPassword(getGlobalSystemRepo(), user, 'reset')).rejects.toThrow('User changed');
       await expectNoOpenLinks(user);
     });
 

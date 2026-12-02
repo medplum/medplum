@@ -151,6 +151,9 @@ async function updateUser(userId: string, params: InputParams, project: WithId<P
     {
       resourceTypes: ['Login', 'ProjectMembership', 'User', 'UserSecurityRequest', ...profileTypesWithTelecom],
       source: 'updateUserEmail.updateUser',
+      // Like the transaction that creates a security request, so that a request created for the previous
+      // address while this one runs is either retired here or refused there
+      serializable: true,
     }
   );
 

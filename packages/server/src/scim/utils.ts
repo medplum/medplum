@@ -252,7 +252,13 @@ async function saveScimUser(
       const updatedMembership = await txRepo.updateResource(membership);
       return convertToScimUser(updatedUser, updatedMembership);
     },
-    { resourceTypes: ['Login', 'ProjectMembership', 'User', 'UserSecurityRequest'], source: 'scim.saveScimUser' }
+    {
+      resourceTypes: ['Login', 'ProjectMembership', 'User', 'UserSecurityRequest'],
+      source: 'scim.saveScimUser',
+      // As in $update-email, so that a security request created for the previous address while this
+      // one runs is either retired here or refused there
+      serializable: userWritable && emailChanged,
+    }
   );
 }
 
