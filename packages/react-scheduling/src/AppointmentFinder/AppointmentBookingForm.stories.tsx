@@ -84,15 +84,14 @@ export const Basic = (): JSX.Element => (
 Basic.decorators = [withFindStub()];
 
 /**
- * The form as a host with a calendar of its own mounts it: the time search always open beside
- * the form, over the week the host has on show.
+ * The form as a host with a calendar of its own mounts it, through `hostedSearch`: the time
+ * search always open beside the form, over the week the host has on show.
  *
- * `finderAlwaysOpen` takes the place of "Find a time". Until a visit type and a provider, room
- * or device are chosen, the column says what is still needed, and picking a time leaves it open.
+ * There is no "Find a time". Until a visit type and a provider, room or device are chosen, the
+ * column says what is still needed, and picking a time leaves it open.
  *
- * `searchRange` takes the place of the date picker. The story hands it this week, Sunday to
- * Saturday, and the days of it already gone are not searched. Paging is the host's, through
- * `onNextRange`.
+ * There is no date picker either. The story hands the form this week, Sunday to Saturday, and
+ * the days of it already gone are not searched. Paging is the host's, through `onNextRange`.
  * @returns The story.
  */
 export const AlwaysOpenFinder = (): JSX.Element => {
@@ -106,10 +105,11 @@ export const AlwaysOpenFinder = (): JSX.Element => {
     <Document width={900}>
       <AppointmentBookingForm
         defaultServiceFacility={MainClinic}
-        finderAlwaysOpen
-        searchRange={week}
-        nextRangeLabel="Next week"
-        onNextRange={() => setWeek({ start: week.end, end: addDays(week.end, 7) })}
+        hostedSearch={{
+          range: week,
+          nextRangeLabel: 'Next week',
+          onNextRange: () => setWeek({ start: week.end, end: addDays(week.end, 7) }),
+        }}
         onBooked={reportBooking}
       />
     </Document>

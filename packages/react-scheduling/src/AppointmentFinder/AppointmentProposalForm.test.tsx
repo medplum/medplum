@@ -93,7 +93,7 @@ import {
 } from '../test-utils/bookingForm';
 import { act, fireEvent, renderWithMedplum, screen, waitFor, within } from '../test-utils/render';
 import { createActorRequirement } from './AppointmentFinder.schedules';
-import type { AppointmentProposalFormProps } from './AppointmentProposalForm';
+import type { AppointmentProposalFormProps, HostedSearch } from './AppointmentProposalForm';
 import { AppointmentProposalForm } from './AppointmentProposalForm';
 
 /** The timezone the fixtures' visit type is held in, which is not the runner's. */
@@ -1343,16 +1343,16 @@ describe('AppointmentProposalForm', () => {
     const NEXT_WEEK = { start: new Date(2026, 7, 23), end: new Date(2026, 7, 30) };
     const LAST_WEEK = { start: new Date(2026, 7, 9), end: new Date(2026, 7, 16) };
 
-    // Gets an always-open form as far as a search, which naming an actor is enough to start.
-    async function setupSearching(props?: Partial<AppointmentProposalFormProps>): Promise<void> {
-      setup(medplum, { finderAlwaysOpen: true, defaultService: UltrasoundImagingService, ...props });
+    // Gets a hosted form as far as a search, which naming an actor is enough to start.
+    async function setupSearching(hostedSearch: HostedSearch = { range: THIS_WEEK }): Promise<void> {
+      setup(medplum, { hostedSearch, defaultService: UltrasoundImagingService });
       await settleAutocomplete();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
     }
 
     test('Says what is still needed where the times will be, with no button to open them', async () => {
       const onToggleTimeFinder = vi.fn();
-      setup(medplum, { finderAlwaysOpen: true, onToggleTimeFinder, searchRange: THIS_WEEK, onNextRange: vi.fn() });
+      setup(medplum, { onToggleTimeFinder, hostedSearch: { range: THIS_WEEK, onNextRange: vi.fn() } });
       await settleAutocomplete();
 
       expect(screen.getByRole('heading', { name: 'Select a time' })).toBeInTheDocument();
@@ -1380,7 +1380,7 @@ describe('AppointmentProposalForm', () => {
 
     test('Searches the days it is handed, less the ones already gone', async () => {
       const get = vi.spyOn(medplum, 'get');
-      await setupSearching({ searchRange: THIS_WEEK });
+      await setupSearching();
 
       expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
       expect(screen.getByText(/Saturday, August 22/)).toBeInTheDocument();
@@ -1400,10 +1400,7 @@ describe('AppointmentProposalForm', () => {
             onSubmit={onSubmit}
             defaultServiceFacility={MainClinic}
             defaultService={UltrasoundImagingService}
-            finderAlwaysOpen
-            searchRange={range}
-            nextRangeLabel="Next week"
-            onNextRange={() => setRange(NEXT_WEEK)}
+            hostedSearch={{ range, nextRangeLabel: 'Next week', onNextRange: () => setRange(NEXT_WEEK) }}
           />
         );
       }
@@ -1420,7 +1417,7 @@ describe('AppointmentProposalForm', () => {
 
     test('Says so, searching nothing but offering the next days, when every day it is handed has gone', async () => {
       const get = vi.spyOn(medplum, 'get');
-      await setupSearching({ searchRange: LAST_WEEK, onNextRange: vi.fn() });
+      await setupSearching({ range: LAST_WEEK, onNextRange: vi.fn() });
 
       expect(screen.getByText(/^These days have passed\./)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Next days' })).toBeInTheDocument();

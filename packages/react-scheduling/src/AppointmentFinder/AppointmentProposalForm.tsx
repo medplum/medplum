@@ -176,28 +176,12 @@ export interface AppointmentProposalFormProps {
    */
   readonly defaultStart?: Date;
   /**
-   * Keeps the time search open beside the form, in place of the button that opens and closes
-   * it. Until there is enough to search for, the column says what is still needed. Picking a
-   * time leaves it open.
+   * Hands the days the time search covers to the host, such as one with a calendar beside the
+   * form. The search then stays open in place of the button that opens and closes it, and says
+   * what is still needed until there is enough to search for. Picking a time leaves it open.
+   * Takes the place of `defaultStart`, the date picker and "Show more days".
    */
-  readonly finderAlwaysOpen?: boolean;
-  /**
-   * The days to search, `end` exclusive, for a host that decides them itself, such as the days
-   * its calendar has on show. Takes the place of `defaultStart`, the date picker and "Show
-   * more days", and a new range is searched as it arrives.
-   *
-   * Days already gone are not searched, and a range that has gone entirely says so in place of
-   * times. Of the rest, no more are searched than `Appointment/$find` answers at once: the first
-   * {@link MAX_FIND_WINDOW_DAYS}, or {@link MAX_RECURRING_FIND_WINDOW_DAYS} for a series.
-   */
-  readonly searchRange?: DateTimeRange;
-  /**
-   * Moves the host's `searchRange` on to the days after it. Offered as a button under the times,
-   * and under the note that the days have gone. Only offered with `searchRange`.
-   */
-  readonly onNextRange?: () => void;
-  /** What the `onNextRange` button reads, such as "Next week". Defaults to "Next days". */
-  readonly nextRangeLabel?: string;
+  readonly hostedSearch?: HostedSearch;
   /**
    * Where a typed time starts out, such as the time clicked on a calendar, for those who
    * may bypass scheduling rules. Read when the form opens, and ignored if it has passed by
@@ -214,7 +198,7 @@ export interface AppointmentProposalFormProps {
   readonly mrnSystem?: string;
   /**
    * Called when the time search opens or closes, including when picking an offered
-   * time closes it. With `finderAlwaysOpen`, called once on mount, with `true`.
+   * time closes it. With `hostedSearch`, called once on mount, with `true`.
    *
    * The times render beside the form, not under it, so a host in a side panel has
    * to widen it to fit them.
@@ -268,6 +252,25 @@ export interface AppointmentProposalFormProps {
   readonly children?: ReactNode;
 }
 
+/** The days a host decides the time search covers. */
+export interface HostedSearch {
+  /**
+   * The days to search, `end` exclusive. A new range is searched as it arrives.
+   *
+   * Days already gone are not searched, and a range that has gone entirely says so in place of
+   * times. Of the rest, no more are searched than `Appointment/$find` answers at once: the first
+   * {@link MAX_FIND_WINDOW_DAYS}, or {@link MAX_RECURRING_FIND_WINDOW_DAYS} for a series.
+   */
+  readonly range: DateTimeRange;
+  /**
+   * Moves `range` on to the days after it. Offered as a button under the times, and under the
+   * note that the days have gone.
+   */
+  readonly onNextRange?: () => void;
+  /** What the `onNextRange` button reads, such as "Next week". Defaults to "Next days". */
+  readonly nextRangeLabel?: string;
+}
+
 /** What `onBook` is told about the proposal it was handed. */
 export interface BookOptions {
   /** True when the time was typed (& unvalidated) rather than chosen from the search. */
@@ -298,10 +301,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     ignoreAppointment,
     ignoreAppointmentSchedules,
     defaultStart,
-    finderAlwaysOpen = false,
-    searchRange,
-    onNextRange,
-    nextRangeLabel = 'Next days',
+    hostedSearch,
     defaultDateTime,
     mrnSystem,
     onToggleTimeFinder,
@@ -387,10 +387,11 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
 
   // Derived, not a flag: closing is never its own rule, so losing the last resource
   // closes the search however it was lost.
-  const finderOpen = finderAlwaysOpen || (finding && !selectionError);
+  const finderOpen = hostedSearch !== undefined || (finding && !selectionError);
   // The button cannot open a blocked search, but one that is always open can be. Days already gone
   // hold nothing to find, and `$find` would answer for today instead.
-  const finderBlocker = blockedBy ?? (searchRange && hasPassed(searchRange) ? SEARCH_RANGE_PAST_BLOCKER : undefined);
+  const finderBlocker =
+    blockedBy ?? (hostedSearch && hasPassed(hostedSearch.range) ? SEARCH_RANGE_PAST_BLOCKER : undefined);
   const searching = finderOpen && !finderBlocker;
 
   // Nothing is searched until the time search is open, so the answers above cost no
@@ -437,7 +438,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     combinations,
     timezone,
     defaultStart,
-    searchRange,
+    searchRange: hostedSearch?.range,
     actorResources,
     ignoreAppointment,
     occurrenceCount: effectiveOccurrenceCount,
@@ -764,9 +765,9 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     };
   }
 
-  const nextRangeButton = searchRange && onNextRange && (
-    <Button variant="outline" onClick={onNextRange}>
-      {nextRangeLabel}
+  const nextRangeButton = hostedSearch?.onNextRange && (
+    <Button variant="outline" onClick={hostedSearch.onNextRange}>
+      {hostedSearch.nextRangeLabel ?? 'Next days'}
     </Button>
   );
 
@@ -879,7 +880,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
           timezone={timezone}
           finderOpen={finderOpen}
           blockedBy={blockedBy}
-          hideFinderButton={finderAlwaysOpen}
+          hideFinderButton={hostedSearch !== undefined}
           onToggleFinder={toggleFinder}
           finderButtonRef={finderButtonRef}
           // Only a pick flashes, as the search closes on it. Typing keeps the key, so the field
@@ -952,7 +953,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       {searching && (
         <FinderPanel>
           <Stack ref={resultsRef} className={classes.resultsList} gap="xl">
-            {!searchRange && (
+            {!hostedSearch && (
               <div className={classes.monthPicker}>
                 <CalendarDateInput
                   availableDates={NO_MARKED_DATES}
@@ -984,7 +985,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
                 <Divider mt="sm" />
               </div>
             )}
-            {searchRange && daySearch.windowError && <Alert color="yellow">{daySearch.windowError}</Alert>}
+            {hostedSearch && daySearch.windowError && <Alert color="yellow">{daySearch.windowError}</Alert>}
             {daySearch.loadingFirstDays && <Loader size="sm" />}
             {daySearch.findRequestError && (
               <Alert color="red">{normalizeErrorString(daySearch.findRequestError)}</Alert>
@@ -1023,7 +1024,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
                 )}
                 {nextRangeButton}
                 {/* No signal for how far ahead there's anything to find, so this has no end state. */}
-                {!searchRange && (
+                {!hostedSearch && (
                   <Button variant="outline" loading={daySearch.loadingMoreDays} onClick={daySearch.showMoreDays}>
                     Show more days
                   </Button>
