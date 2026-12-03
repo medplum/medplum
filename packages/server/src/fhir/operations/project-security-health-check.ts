@@ -21,6 +21,7 @@ import type {
   Binary,
   Bot,
   Bundle,
+  BundleEntry,
   ClientApplication,
   DocumentReference,
   OperationDefinitionParameter,
@@ -529,31 +530,46 @@ async function findSecretRotation(
 ): Promise<SecretRotation | undefined> {
   let setAt = client.meta?.lastUpdated;
   for (let offset = 0; ; offset += HISTORY_PAGE_SIZE) {
-    let entries;
-    try {
-      const history = await systemRepo.readHistory<ClientApplication>('ClientApplication', client.id, {
-        limit: HISTORY_PAGE_SIZE,
-        offset,
-      });
-      entries = history.entry ?? [];
-    } catch (err) {
-      if (offset === 0) {
-        throw err;
-      }
-      return setAt ? { setAt: new Date(setAt), atLeast: true } : undefined;
+    const entries = await readHistoryPage(systemRepo, client, offset);
+    if (!entries) {
+      return toSecretRotation(setAt, true);
     }
-    for (const entry of entries) {
-      const version = entry.resource;
-      if (!version) {
-        continue;
-      }
-      if (version.secret !== client.secret) {
-        return setAt ? { setAt: new Date(setAt), atLeast: false } : undefined;
-      }
-      setAt = version.meta?.lastUpdated ?? setAt;
-    }
-    if (entries.length < HISTORY_PAGE_SIZE) {
-      return setAt ? { setAt: new Date(setAt), atLeast: false } : undefined;
+    const versions = entries.map((e) => e.resource).filter((v): v is ClientApplication => !!v);
+    const changed = versions.findIndex((v) => v.secret !== client.secret);
+    const holding = changed === -1 ? versions : versions.slice(0, changed);
+    setAt = holding.at(-1)?.meta?.lastUpdated ?? setAt;
+    if (changed !== -1 || entries.length < HISTORY_PAGE_SIZE) {
+      return toSecretRotation(setAt, false);
     }
   }
+}
+
+/**
+ * Reads one page of a client's history, newest first.
+ * @param systemRepo - The system repository.
+ * @param client - The client application.
+ * @param offset - The number of versions to skip.
+ * @returns The page's entries, or undefined when the server refuses a page after the first.
+ */
+async function readHistoryPage(
+  systemRepo: SystemRepository,
+  client: WithId<ClientApplication>,
+  offset: number
+): Promise<BundleEntry<ClientApplication>[] | undefined> {
+  try {
+    const history = await systemRepo.readHistory<ClientApplication>('ClientApplication', client.id, {
+      limit: HISTORY_PAGE_SIZE,
+      offset,
+    });
+    return history.entry ?? [];
+  } catch (err) {
+    if (offset === 0) {
+      throw err;
+    }
+    return undefined;
+  }
+}
+
+function toSecretRotation(setAt: string | undefined, atLeast: boolean): SecretRotation | undefined {
+  return setAt ? { setAt: new Date(setAt), atLeast } : undefined;
 }

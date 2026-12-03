@@ -295,78 +295,98 @@ function checkMembership(
 ): SecurityFinding[] {
   const profileType = getProfileType(membership.profile);
   const name = getMembershipName(membership, input.names);
-  const base = { membership: createReference(membership), target: membership.profile };
   const resolved = resolvePolicies(membership, policiesByRef);
-  const findings: SecurityFinding[] = [];
-
   if (profileType === 'ClientApplication') {
-    if (membership.admin) {
-      findings.push(getClientAdminFinding(membership, name, resolved));
-      if (resolved && !resolved.complete) {
-        findings.push(getUnresolvedPolicyFinding(membership, name));
-      }
-    } else if (!resolved) {
-      findings.push({
+    return [...checkClientPolicies(membership, name, resolved), ...checkClientSecret(membership, name, input)];
+  }
+  if (resolved) {
+    return [];
+  }
+  return [
+    {
+      membership: createReference(membership),
+      target: membership.profile,
+      code: 'no-policy',
+      severity: 'high',
+      title: `${profileType ?? 'Member'} "${name}" has no access policy`,
+      description:
+        'Members without an access policy can read and write every resource in the project. Assign an access policy that grants only what this member needs.',
+    },
+  ];
+}
+
+function checkClientPolicies(
+  membership: ProjectMembership,
+  name: string,
+  resolved: ResolvedPolicies | undefined
+): SecurityFinding[] {
+  const base = { membership: createReference(membership), target: membership.profile };
+  if (membership.admin) {
+    const adminFinding = getClientAdminFinding(membership, name, resolved);
+    return resolved && !resolved.complete
+      ? [adminFinding, getUnresolvedPolicyFinding(membership, name)]
+      : [adminFinding];
+  }
+  if (!resolved) {
+    return [
+      {
         ...base,
         code: 'client-no-policy',
         severity: 'critical',
         title: `Client "${name}" has no access policy or IP restriction`,
         description:
           'This client can read and write every resource in the project from any IP address. If its credentials leak, all project data is exposed. Assign an access policy with IP restrictions.',
-      });
-    } else if (!resolved.complete) {
-      findings.push(getUnresolvedPolicyFinding(membership, name));
-    } else {
-      const ipRestricted = hasIpRestriction(resolved.policies);
-      const canWriteBots = canWrite(resolved.policies, 'Bot');
-      if (canWriteBots) {
-        findings.push({
-          ...base,
-          code: 'client-writes-bots',
-          severity: ipRestricted ? 'medium' : 'high',
-          title: ipRestricted
-            ? `Client "${name}" can create or modify Bots`
-            : `Client "${name}" can create or modify Bots from any IP address`,
-          description:
-            'Bots run code inside your project. A client that can write Bots can run arbitrary code with access to your data. Remove Bot write access from the client access policy unless it deploys Bots.',
-        });
-      }
-      if (!ipRestricted && !canWriteBots) {
-        findings.push({
-          ...base,
-          code: 'client-no-ip',
-          severity: 'medium',
-          title: `Client "${name}" has no IP restriction`,
-          description:
-            'This client can authenticate from any IP address. If it runs on known infrastructure, add IP access rules to its access policy.',
-        });
-      }
-    }
-
-    const secretAge = getSecretAge(membership.profile, input);
-    if (secretAge && secretAge.days > SECRET_MAX_AGE_DAYS) {
-      findings.push({
+      },
+    ];
+  }
+  if (!resolved.complete) {
+    return [getUnresolvedPolicyFinding(membership, name)];
+  }
+  const ipRestricted = hasIpRestriction(resolved.policies);
+  if (canWrite(resolved.policies, 'Bot')) {
+    return [
+      {
         ...base,
-        code: 'client-secret-age',
-        severity: 'medium',
-        title: `Client "${name}" secret has not been rotated in ${secretAge.atLeast ? 'at least ' : ''}${secretAge.days} days`,
-        description: `Rotate client secrets at least every ${SECRET_MAX_AGE_DAYS} days to limit the impact of a leaked credential.`,
-      });
-    }
-    return findings;
+        code: 'client-writes-bots',
+        severity: ipRestricted ? 'medium' : 'high',
+        title: ipRestricted
+          ? `Client "${name}" can create or modify Bots`
+          : `Client "${name}" can create or modify Bots from any IP address`,
+        description:
+          'Bots run code inside your project. A client that can write Bots can run arbitrary code with access to your data. Remove Bot write access from the client access policy unless it deploys Bots.',
+      },
+    ];
   }
-
-  if (!resolved) {
-    findings.push({
+  if (ipRestricted) {
+    return [];
+  }
+  return [
+    {
       ...base,
-      code: 'no-policy',
-      severity: 'high',
-      title: `${profileType ?? 'Member'} "${name}" has no access policy`,
+      code: 'client-no-ip',
+      severity: 'medium',
+      title: `Client "${name}" has no IP restriction`,
       description:
-        'Members without an access policy can read and write every resource in the project. Assign an access policy that grants only what this member needs.',
-    });
+        'This client can authenticate from any IP address. If it runs on known infrastructure, add IP access rules to its access policy.',
+    },
+  ];
+}
+
+function checkClientSecret(membership: ProjectMembership, name: string, input: SecurityCheckInput): SecurityFinding[] {
+  const secretAge = getSecretAge(membership.profile, input);
+  if (!secretAge || secretAge.days <= SECRET_MAX_AGE_DAYS) {
+    return [];
   }
-  return findings;
+  return [
+    {
+      membership: createReference(membership),
+      target: membership.profile,
+      code: 'client-secret-age',
+      severity: 'medium',
+      title: `Client "${name}" secret has not been rotated in ${secretAge.atLeast ? 'at least ' : ''}${secretAge.days} days`,
+      description: `Rotate client secrets at least every ${SECRET_MAX_AGE_DAYS} days to limit the impact of a leaked credential.`,
+    },
+  ];
 }
 
 /**
