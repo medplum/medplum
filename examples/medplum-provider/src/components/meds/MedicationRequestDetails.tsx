@@ -6,7 +6,6 @@ import {
   formatCodeableConcept,
   formatDate,
   formatHumanName,
-  getMedicationOrderIframeUrl,
   getPendingMedicationOrderId,
   getPendingMedicationOrderStatus,
 } from '@medplum/core';
@@ -118,7 +117,6 @@ export function MedicationRequestDetails(props: MedicationRequestDetailsProps): 
 
   const pendingId = getPendingMedicationOrderId(medicationRequest, medicationOrderExtensions);
   const pendingStatus = getPendingMedicationOrderStatus(medicationRequest, medicationOrderExtensions);
-  const storedIframeUrl = getMedicationOrderIframeUrl(medicationRequest, medicationOrderExtensions);
 
   const medText =
     medicationRequest.medicationCodeableConcept?.text ||
@@ -167,7 +165,7 @@ export function MedicationRequestDetails(props: MedicationRequestDetailsProps): 
               >
                 View full record
               </Button>
-              {(pendingId || storedIframeUrl) && (
+              {pendingId && (
                 <Button leftSection={<IconExternalLink size={16} />} onClick={onOpenInScriptSure}>
                   Open in ScriptSure
                 </Button>

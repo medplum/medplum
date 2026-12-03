@@ -227,6 +227,10 @@ export interface MedicationSearchParams {
 export interface MedicationOrderExtensions {
   readonly pendingOrderIdSystem: string;
   readonly pendingOrderStatusUrl: string;
+  /**
+   * @deprecated Vendor bots no longer store the launch URL on the `MedicationRequest`: it
+   * carries the prescriber's session token. Use the `launchUrl` returned by the order operation.
+   */
   readonly iframeUrlExtension: string;
   /**
    * Identifier system for the vendor's per-prescription message id (SureScripts
@@ -321,6 +325,8 @@ export function getPendingMedicationOrderStatus(
  * @param medicationRequest - MR to read.
  * @param ext - Vendor extension URL configuration.
  * @returns The launch URL, if present.
+ * @deprecated Only finds URLs stored by older vendor bots, whose session token may still be
+ * live. Use the `launchUrl` returned by the order operation instead.
  */
 export function getMedicationOrderIframeUrl(
   medicationRequest: MedicationRequest,
