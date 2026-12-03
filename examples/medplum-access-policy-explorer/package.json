@@ -22,6 +22,7 @@
     "@mantine/notifications": "8.3.18",
     "@mantine/spotlight": "8.3.18",
     "@medplum/core": "5.2.18",
+    "@medplum/definitions": "5.2.18",
     "@medplum/eslint-config": "5.2.18",
     "@medplum/fhirtypes": "5.2.18",
     "@medplum/mock": "5.2.18",

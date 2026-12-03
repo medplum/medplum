@@ -199,11 +199,21 @@ interface ElementPropertyKey {
 interface ElementPropertyKeys {
   /** Set for elements that are not choice-of-type */
   readonly single?: ElementPropertyKey;
-  /** Set for choice-of-type elements; both "valueString" and "_valueString" map to the same key */
-  readonly choices?: Map<string, ElementPropertyKey>;
+  /** Set for choice-of-type elements with few types, in declared type order */
+  readonly candidates?: readonly ElementPropertyKey[];
+  /** Set for choice-of-type elements with many types; both "valueString" and "_valueString" map to the same key */
+  readonly byName?: Map<string, ElementPropertyKey>;
 }
 
-// Building property name strings on every lookup is expensive, so compute them once per element
+/**
+ * Choice-of-type elements with at most this many types probe each candidate name in declared order.
+ * Larger ones scan the object's keys instead. In R4, choice elements allow at most 12 types, except for
+ * ~50-type elements such as Extension.value[x], whose holding objects are small.
+ */
+const MAX_PROBED_CANDIDATES = 16;
+
+// Building property name strings on every lookup is expensive, so compute them once per element.
+// Schema elements are not mutated after parsing, so entries never go stale.
 const elementPropertyKeysCache = new WeakMap<InternalSchemaElement, ElementPropertyKeys>();
 
 function getElementPropertyKeys(element: InternalSchemaElement): ElementPropertyKeys {
@@ -222,30 +232,47 @@ function buildElementPropertyKeys(element: InternalSchemaElement): ElementProper
     return { single: { type: firstType, name: lastPathSegment, extName: '_' + lastPathSegment } };
   }
   const baseName = lastPathSegment.slice(0, -3);
-  const choices = new Map<string, ElementPropertyKey>();
+  const candidates: ElementPropertyKey[] = [];
+  const byName = new Map<string, ElementPropertyKey>();
   for (const { code } of element.type) {
     const name = baseName + capitalize(code);
-    // Earlier types take precedence, matching the order in which types are declared
-    if (!choices.has(name)) {
+    if (!byName.has(name)) {
       const type = code === 'Element' || code === 'BackboneElement' ? firstType : code;
       const key = { type, name, extName: '_' + name };
-      choices.set(name, key);
-      choices.set(key.extName, key);
+      candidates.push(key);
+      byName.set(name, key);
+      byName.set(key.extName, key);
     }
   }
-  return { choices };
+  return candidates.length > MAX_PROBED_CANDIDATES ? { byName } : { candidates };
 }
 
+/**
+ * Finds the property key present in the value.
+ * Valid FHIR has at most one choice-of-type property per element. If several are present, the first declared type wins,
+ * except for elements with more than MAX_PROBED_CANDIDATES types, where the first matching object key wins.
+ * @param value - The object holding the property.
+ * @param keys - The candidate property keys of the element.
+ * @returns The matching property key, if any.
+ */
 function findPropertyKey(value: Record<string, unknown>, keys: ElementPropertyKeys): ElementPropertyKey | undefined {
   const single = keys.single;
   if (single) {
     return value[single.name] !== undefined || value[single.extName] !== undefined ? single : undefined;
   }
-  // Scan the object's own keys rather than trying every allowed type, since an element may allow ~50 types
-  const choices = keys.choices as Map<string, ElementPropertyKey>;
+  const candidates = keys.candidates;
+  if (candidates) {
+    for (const key of candidates) {
+      if (value[key.name] !== undefined || value[key.extName] !== undefined) {
+        return key;
+      }
+    }
+    return undefined;
+  }
+  const byName = keys.byName as Map<string, ElementPropertyKey>;
   for (const key in value) {
-    if (choices.has(key) && value[key] !== undefined) {
-      return choices.get(key);
+    if (byName.has(key) && value[key] !== undefined) {
+      return byName.get(key);
     }
   }
   return undefined;
