@@ -4,7 +4,9 @@ import { Button, Group, Paper, Stack, Text } from '@mantine/core';
 import { getReferenceString } from '@medplum/core';
 import type { Appointment } from '@medplum/fhirtypes';
 import { ResourceName } from '@medplum/react';
-import type { JSX } from 'react';
+import { useStabilizedCallback } from '@medplum/react-hooks';
+import type { JSX, ReactNode } from 'react';
+import { useEffect, useRef } from 'react';
 import type { SchedulingActorValue } from '../actors';
 import { getActorType, getActorTypeLabel } from '../actors';
 import { formatZonedTime, isViewerTimezone } from '../timezones';
@@ -21,6 +23,10 @@ export interface AppointmentSlotGroupCardProps {
   readonly viewerTimezone?: string;
   readonly selected?: Appointment;
   readonly disabled?: boolean;
+  /** Called with the time the pointer or keyboard focus last moved onto, and with `undefined` on any leave or blur. */
+  readonly onHoverAppointment?: (appointment: Appointment | undefined) => void;
+  /** A time to mark, such as the one under the pointer on a calendar showing the same times. */
+  readonly highlighted?: Appointment;
 }
 
 function ActorLabel(props: { readonly actor: SchedulingActorValue }): JSX.Element {
@@ -37,18 +43,72 @@ function ActorLabel(props: { readonly actor: SchedulingActorValue }): JSX.Elemen
   );
 }
 
+interface TimeButtonProps {
+  readonly appointment: Appointment;
+  readonly selected: boolean;
+  readonly highlighted: boolean;
+  readonly disabled: boolean | undefined;
+  readonly onSelect: (appointment: Appointment) => void;
+  readonly onHover: ((appointment: Appointment | undefined) => void) | undefined;
+  readonly children: ReactNode;
+}
+
+function TimeButton(props: TimeButtonProps): JSX.Element {
+  const { appointment, selected, highlighted, disabled, onSelect, children } = props;
+  const onHover = useStabilizedCallback(props.onHover);
+  const hovered = useRef(false);
+  // A button removed from under the pointer, as a new search replaces the times, gets no leave.
+  useEffect(
+    () => () => {
+      if (hovered.current) {
+        onHover(undefined);
+      }
+    },
+    [onHover]
+  );
+  const hover = (on: boolean): void => {
+    hovered.current = on;
+    onHover(on ? appointment : undefined);
+  };
+
+  let variant = 'outline';
+  if (selected) {
+    variant = 'filled';
+  } else if (highlighted) {
+    variant = 'light';
+  }
+  return (
+    <Button
+      variant={variant}
+      size="sm"
+      px="sm"
+      disabled={disabled}
+      aria-pressed={selected}
+      onClick={() => onSelect(appointment)}
+      onMouseEnter={() => hover(true)}
+      onMouseLeave={() => hover(false)}
+      onFocus={() => hover(true)}
+      onBlur={() => hover(false)}
+    >
+      {children}
+    </Button>
+  );
+}
+
 /**
  * One card of available times, headed by the actors offering them.
  * @param props - The React props.
  * @returns The card.
  */
 export function AppointmentSlotGroupCard(props: AppointmentSlotGroupCardProps): JSX.Element {
-  const { group, onSelectAppointment, timezone, viewerTimezone, selected, disabled } = props;
+  const { group, onSelectAppointment, timezone, viewerTimezone, selected, disabled, onHoverAppointment, highlighted } =
+    props;
 
   // Times are written with their zone only when that is not the zone the viewer is reading them in.
   const withTimezone = !isViewerTimezone(timezone, viewerTimezone);
   // Matched by value, since a refetch offers the same time as a new object.
   const selectedKey = selected && getAppointmentKey(selected);
+  const highlightedKey = highlighted && getAppointmentKey(highlighted);
 
   return (
     <Paper withBorder p="md" data-testid={`slot-group-${group.key}`}>
@@ -66,18 +126,19 @@ export function AppointmentSlotGroupCard(props: AppointmentSlotGroupCardProps): 
       </Group>
       <Group gap="xs" className={classes.timeGrid}>
         {group.appointments.map((appointment) => {
-          const isSelected = getAppointmentKey(appointment) === selectedKey;
+          const key = getAppointmentKey(appointment);
           return (
-            <Button
-              key={appointment.start}
-              variant={isSelected ? 'filled' : 'outline'}
-              size="sm"
-              px="sm"
+            <TimeButton
+              key={key}
+              appointment={appointment}
+              selected={key === selectedKey}
+              highlighted={key === highlightedKey}
               disabled={disabled}
-              onClick={() => onSelectAppointment(appointment)}
+              onSelect={onSelectAppointment}
+              onHover={onHoverAppointment}
             >
               {appointment.start ? formatZonedTime(new Date(appointment.start), timezone, { withTimezone }) : ''}
-            </Button>
+            </TimeButton>
           );
         })}
       </Group>

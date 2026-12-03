@@ -7,6 +7,7 @@ import {
   extractServiceTypeReferences,
   getAppointmentSite,
   getExtensionValue,
+  getReferenceString,
   MRN_IDENTIFIER_TYPE,
   OperationOutcomeError,
   REQUIRES_DIAGNOSIS_CODE,
@@ -25,8 +26,10 @@ import { installFindStub } from '../stories/mockFind';
 import { installValueSetStub } from '../stories/mockValueSet';
 import {
   AuthorizationValueSets,
+  buildProposedAppointment,
   DIAGNOSIS_VALUE_SET,
   DiagnosisCodes,
+  DrRiveraPractitioner,
   DrRiveraSchedule,
   ElderJordanPatient,
   ExamRoomASchedule,
@@ -1225,6 +1228,72 @@ describe('AppointmentProposalForm', () => {
 
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Jul' }).disabled).toBe(true);
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Aug' }).disabled).toBe(false);
+    });
+  });
+
+  describe('Showing the offered times to a host', () => {
+    function offerTimes(): Appointment[] {
+      const times = ['2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z'].map((start) =>
+        buildProposedAppointment({
+          start,
+          durationMinutes: 60,
+          scheduleReferences: [getReferenceString(DrRiveraSchedule)],
+          actorReferences: [getReferenceString(DrRiveraPractitioner)],
+          serviceId: UltrasoundImagingService.id,
+        })
+      );
+      restoreFind();
+      restoreFind = installFindStub(medplum, { appointments: times });
+      return times;
+    }
+
+    async function searchForRivera(props?: Partial<AppointmentProposalFormProps>): Promise<HTMLElement[]> {
+      setup(medplum, { defaultService: UltrasoundImagingService, ...props });
+      await settleAutocomplete();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      const [group] = await screen.findAllByTestId(/^slot-group-/);
+      return within(group).getAllByRole('button');
+    }
+
+    test('Reports the time under the pointer or focus, and undefined once it leaves or the times go', async () => {
+      const [early, late] = offerTimes();
+      const onHoverTime = vi.fn();
+      const [first, second] = await searchForRivera({ onHoverTime });
+
+      fireEvent.mouseEnter(first);
+      expect(onHoverTime).toHaveBeenLastCalledWith(early);
+      fireEvent.mouseLeave(first);
+      expect(onHoverTime).toHaveBeenLastCalledWith(undefined);
+      fireEvent.focus(second);
+      expect(onHoverTime).toHaveBeenLastCalledWith(late);
+      fireEvent.blur(second);
+      expect(onHoverTime).toHaveBeenLastCalledWith(undefined);
+
+      // Removed while under the pointer, so it gets no leave.
+      fireEvent.mouseEnter(first);
+      onHoverTime.mockClear();
+      await removePill('Dr. Maya Rivera');
+      expect(onHoverTime.mock.calls).toEqual([[undefined]]);
+    });
+
+    test('Marks the highlighted time, matched by value', async () => {
+      const [, late] = offerTimes();
+      const [first, second] = await searchForRivera({ highlightedTime: { ...late } });
+
+      expect(second).toHaveAttribute('data-variant', 'light');
+      expect(first).toHaveAttribute('data-variant', 'outline');
+    });
+
+    test('Marks the picked time as pressed', async () => {
+      offerTimes();
+      await searchForRivera();
+
+      await chooseSecondOfferedTime();
+
+      const [group] = screen.getAllByTestId(/^slot-group-/);
+      const [first, second] = within(group).getAllByRole('button');
+      expect(second).toHaveAttribute('aria-pressed', 'true');
+      expect(first).toHaveAttribute('aria-pressed', 'false');
     });
   });
 
