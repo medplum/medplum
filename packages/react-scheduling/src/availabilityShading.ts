@@ -75,7 +75,8 @@ function openHours(
 
 /**
  * Works out when a visit type is offered over a range of time, from the hours it sets, read in its
- * scheduling timezone. Does not ask whether anyone could take the visit then.
+ * scheduling timezone, or the viewer's when it names none the runtime can read. Does not ask whether anyone
+ * could take the visit then.
  * @param service - The visit type.
  * @param range - The time to look over.
  * @returns The stretches in order. Empty for a visit type that sets no hours.
