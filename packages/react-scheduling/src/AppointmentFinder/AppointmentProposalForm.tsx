@@ -195,6 +195,16 @@ export interface AppointmentProposalFormProps {
   readonly mrnSystem?: string;
   /** Called with the visit type as it changes. */
   readonly onChangeService?: (service: WithId<HealthcareService> | undefined) => void;
+  /**
+   * Called with the offered appointment the pointer or keyboard focus last moved onto, and with
+   * `undefined` on any leave or blur, or once that appointment goes.
+   */
+  readonly onHoverAppointment?: (appointment: Appointment | undefined) => void;
+  /**
+   * An offered appointment to mark among the times, such as the one under the pointer on a host's
+   * calendar. Matched by value. The picked appointment shows as picked instead.
+   */
+  readonly highlightedAppointment?: Appointment;
   /** Called whenever the form starts or stops holding answers beyond the ones it opened with. */
   readonly onDirtyChange?: (dirty: boolean) => void;
   /**
@@ -274,6 +284,8 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     defaultDateTime,
     mrnSystem,
     onChangeService,
+    onHoverAppointment,
+    highlightedAppointment,
     onDirtyChange,
     onChangeProposal,
     procedureBinding = DEFAULT_PROCEDURE_VALUE_SET,
@@ -950,6 +962,8 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
                   // A typed time is written as typed, even when the search offers the same one.
                   selected={picked}
                   onSelectAppointment={chooseTime}
+                  onHoverAppointment={onHoverAppointment}
+                  highlighted={highlightedAppointment}
                 />
               ))}
             {settled && (
