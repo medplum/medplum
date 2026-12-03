@@ -71,6 +71,37 @@ describe('getServiceOpenTime', () => {
     ]);
   });
 
+  // New York sprang forward on Sunday 8 March 2026 and fell back on Sunday 1 November.
+  test.each([
+    {
+      name: 'reads hours on the day the clocks spring forward',
+      day: '2026-03-08',
+      from: '09:00',
+      to: '17:00',
+      utc: ['13:00', '21:00'],
+    },
+    {
+      name: 'reads hours on the day the clocks fall back',
+      day: '2026-11-01',
+      from: '09:00',
+      to: '17:00',
+      utc: ['14:00', '22:00'],
+    },
+    {
+      name: 'takes a start in the hour the clocks repeat the first time round',
+      day: '2026-11-01',
+      from: '01:30',
+      to: '03:00',
+      utc: ['05:30', '08:00'],
+    },
+  ])('$name', ({ day, from, to, utc: [startUtc, endUtc] }) => {
+    const service = visit([hours(`${from}:00`, `${to}:00`, 'sun')], 'America/New_York');
+
+    expect(open(service, `${day}T00:00:00Z`, `${day}T23:59:00Z`)).toEqual([
+      `${day}T${startUtc}:00.000Z/${day}T${endUtc}:00.000Z`,
+    ]);
+  });
+
   test('is closed for hours a clock change skips entirely', () => {
     // New York skipped 02:00 to 03:00 on Sunday 8 March 2026.
     const service = visit([hours('02:00:00', '03:00:00', 'sun')], 'America/New_York');
