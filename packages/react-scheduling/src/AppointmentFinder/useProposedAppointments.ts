@@ -73,8 +73,11 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
   const medplum = useMedplum();
   const [answered, setAnswered] = useState<SearchState>(NOTHING_ASKED);
   const [refreshCount, setRefreshCount] = useState(0);
-  const reloadedRefresh = useRef(refreshCount);
-  const refresh = useCallback((): void => setRefreshCount((n) => n + 1), []);
+  const refreshRequested = useRef(false);
+  const refresh = useCallback((): void => {
+    refreshRequested.current = true;
+    setRefreshCount((n) => n + 1);
+  }, []);
 
   const { start, end } = range;
   const windowError = getFindWindowError(range, occurrenceCount);
@@ -97,8 +100,8 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
 
     const controller = new AbortController();
     const requests = urlsKey.split(URL_SEPARATOR);
-    const cache = reloadedRefresh.current === refreshCount ? undefined : 'reload';
-    reloadedRefresh.current = refreshCount;
+    const cache = refreshRequested.current ? 'reload' : undefined;
+    refreshRequested.current = false;
 
     Promise.allSettled(
       requests.map(async (url) => medplum.get<Bundle<Appointment>>(url, { signal: controller.signal, cache }))
