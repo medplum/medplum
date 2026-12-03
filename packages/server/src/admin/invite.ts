@@ -585,7 +585,7 @@ async function sendInviteEmail(
   const options: Mail.Options = { to: user.email };
   if (existing || !resetPasswordUrl) {
     // Existing user, or a user who signs in through an external identity provider
-    options.subject = `Medplum: Welcome to ${request.project.name}`;
+    options.subject = `Sayvo: Welcome to ${request.project.name}`;
     options.text = [
       `You were invited to ${request.project.name}`,
       '',
@@ -594,12 +594,12 @@ async function sendInviteEmail(
       `You can sign in here: ${getConfig().appBaseUrl}signin`,
       '',
       'Thank you,',
-      'Medplum',
+      'Sayvo',
       '',
     ].join('\n');
   } else {
     // New user
-    options.subject = 'Welcome to Medplum';
+    options.subject = 'Welcome to Sayvo';
     options.text = [
       `You were invited to ${request.project.name}`,
       '',
@@ -608,7 +608,7 @@ async function sendInviteEmail(
       resetPasswordUrl,
       '',
       'Thank you,',
-      'Medplum',
+      'Sayvo',
       '',
     ].join('\n');
   }
