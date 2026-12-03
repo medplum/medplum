@@ -249,7 +249,7 @@ BypassSchedulingRules.decorators = [withFixtures(LOCAL_FIXTURES)];
  * satellite too, which is the site the booked appointment records.
  *
  * It is only where the filter starts. Take the pill off and choose the main clinic to see its
- * calendars instead.
+ * calendars instead, or add the main clinic beside it to see both sites' calendars.
  *
  * @returns The story.
  */

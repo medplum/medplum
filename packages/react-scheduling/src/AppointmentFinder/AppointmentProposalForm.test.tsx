@@ -8,11 +8,14 @@ import {
   getAppointmentSite,
   getExtensionValue,
   MRN_IDENTIFIER_TYPE,
+  OperationOutcomeError,
   REQUIRES_DIAGNOSIS_CODE,
   REQUIRES_MEDICAL_NECESSITY_CODE,
   REQUIRES_PROCEDURE_CODE,
   SCHEDULING_ELIGIBILITY_SYSTEM,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingMedicalNecessityURI,
+  TIME_UNAVAILABLE_CODE,
   toAppointmentSiteReference,
 } from '@medplum/core';
 import type { Appointment, Device, Patient, Schedule } from '@medplum/fhirtypes';
@@ -1509,6 +1512,57 @@ describe('AppointmentProposalForm', () => {
       // is one field away.
       expect(chosenTimeField()?.value).toBe(time);
       expect(screen.getByText('Jordan Reyes')).toBeInTheDocument();
+      expect(bookButton()).toBeEnabled();
+    });
+
+    function timeRefusal(): OperationOutcomeError {
+      return new OperationOutcomeError({
+        resourceType: 'OperationOutcome',
+        issue: [
+          {
+            severity: 'error',
+            code: 'invalid',
+            details: {
+              coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
+              text: 'Server says no',
+            },
+            diagnostics: '{"blockingSlots":[]}',
+          },
+        ],
+      });
+    }
+
+    test('Asks for another time when the time was refused', async () => {
+      onSubmit.mockRejectedValue(timeRefusal());
+      setup(medplum);
+      await fillBooking();
+      await clickBook();
+
+      expect(await screen.findByText('Server says no')).toBeInTheDocument();
+      expect(screen.getByText('Refresh to see the latest availability, then pick another time.')).toBeInTheDocument();
+      expect(bookButton()).toBeDisabled();
+    });
+
+    test('Refreshing times drops the refused time and searches again, keeping every other answer', async () => {
+      onSubmit.mockRejectedValue(timeRefusal());
+      const get = vi.spyOn(medplum, 'get');
+      setup(medplum);
+      await fillBooking();
+      await clickBook();
+      const searched = findRequests(get).length;
+
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'Refresh times' }));
+      });
+
+      expect(screen.queryByText('Server says no')).not.toBeInTheDocument();
+      expect(chosenTimeField()).toBeNull();
+      expect(screen.getByText('Jordan Reyes')).toBeInTheDocument();
+      expect(findRequests(get).length).toBeGreaterThan(searched);
+      expect(get).toHaveBeenCalledWith(findRequests(get).at(-1), expect.objectContaining({ cache: 'reload' }));
+      expect(bookButton()).toBeDisabled();
+
+      await chooseSecondOfferedTime();
       expect(bookButton()).toBeEnabled();
     });
   });

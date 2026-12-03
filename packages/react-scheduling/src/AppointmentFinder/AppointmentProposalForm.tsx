@@ -30,13 +30,24 @@ import {
   isDefined,
   isResource,
   normalizeErrorString,
+  normalizeOperationOutcome,
   REQUIRES_DIAGNOSIS_CODE,
   REQUIRES_MEDICAL_NECESSITY_CODE,
   REQUIRES_PROCEDURE_CODE,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingMedicalNecessityURI,
+  TIME_UNAVAILABLE_CODE,
   toAppointmentSiteReference,
 } from '@medplum/core';
-import type { Appointment, Extension, HealthcareService, Location, Patient, Reference } from '@medplum/fhirtypes';
+import type {
+  Appointment,
+  Extension,
+  HealthcareService,
+  Location,
+  OperationOutcomeIssue,
+  Patient,
+  Reference,
+} from '@medplum/fhirtypes';
 import { CalendarDateInput, ResourceName } from '@medplum/react';
 import { useMedplum } from '@medplum/react-hooks';
 import { IconArrowBackUp, IconCalendarSearch } from '@tabler/icons-react';
@@ -292,6 +303,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   const [writing, setWriting] = useState(false);
   const [written, setWritten] = useState(false);
   const [writeError, setWriteError] = useState<unknown>(undefined);
+  const [refusedChoice, setRefusedChoice] = useState<Appointment | undefined>(undefined);
   const [manualChoice, setManualChoice] = useState<Appointment | undefined>(undefined);
   // The time and length as typed, held together, so a length emptied out stays empty rather
   // than bringing a default back.
@@ -308,6 +320,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   const manual = chosen !== undefined && chosen === manualChoice;
   // A time picked from the search fills the fields, so adjusting it starts from there.
   const picked = manual ? undefined : chosen;
+  const timeRefused = refusedChoice !== undefined && chosen === refusedChoice;
 
   // Settles once the time and length fields stop moving; only the conflict lookup waits.
   const [debouncedChoice] = useDebouncedValue(manualChoice, CONFLICT_DEBOUNCE_MS);
@@ -692,6 +705,13 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     };
   }
 
+  function refreshTimes(): void {
+    setWriteError(undefined);
+    setRefusedChoice(undefined);
+    setChosen(undefined);
+    daySearch.refresh();
+  }
+
   async function handleSubmit(): Promise<void> {
     if (!chosen || !serviceFacility || detailsOutstanding) {
       return;
@@ -727,6 +747,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       // Left on screen with every answer still filled in: a refusal is usually
       // somebody else taking the time, and the next attempt is one field away.
       setWriteError(error);
+      setRefusedChoice(getTimeRefusal(error) ? chosen : undefined);
     } finally {
       setWriting(false);
     }
@@ -843,11 +864,26 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
 
         <Stack gap="sm" className={classes.controls}>
           <Divider />
-          {writeError !== undefined && <Alert color="red">{normalizeErrorString(writeError)}</Alert>}
+          {/* A refused time's alert goes once another time is picked: it was about that one. */}
+          {writeError !== undefined && (refusedChoice === undefined || timeRefused) && (
+            <Alert color="red">
+              {timeRefused ? (
+                <Stack gap="xs" align="flex-start">
+                  <Text size="sm">{getTimeRefusal(writeError)?.details?.text ?? normalizeErrorString(writeError)}</Text>
+                  <Text size="sm">Refresh to see the latest availability, then pick another time.</Text>
+                  <Button size="xs" variant="white" color="red" onClick={refreshTimes}>
+                    Refresh times
+                  </Button>
+                </Stack>
+              ) : (
+                normalizeErrorString(writeError)
+              )}
+            </Alert>
+          )}
           <Stack gap={4}>
             <Button
               fullWidth
-              disabled={!chosen || written || detailsOutstanding}
+              disabled={!chosen || written || detailsOutstanding || timeRefused}
               loading={writing}
               onClick={handleSubmit}
               aria-describedby={chosenActors.length > 0 ? chosenActorsId : undefined}
@@ -1398,4 +1434,19 @@ function getBlocker(
     return NO_SERVICE_BLOCKER;
   }
   return selectionError;
+}
+
+/**
+ * Finds the issue saying the time a write asked for is unavailable, so that another time is
+ * what's needed rather than another try.
+ *
+ * @param error - What the write threw.
+ * @returns The issue for a time taken, blocked off, or off the schedule.
+ */
+function getTimeRefusal(error: unknown): OperationOutcomeIssue | undefined {
+  return normalizeOperationOutcome(error).issue.find((issue) =>
+    issue.details?.coding?.some(
+      (coding) => coding.system === SCHEDULING_UNAVAILABLE_REASON_SYSTEM && coding.code === TIME_UNAVAILABLE_CODE
+    )
+  );
 }

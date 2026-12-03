@@ -74,7 +74,8 @@ import { useBookingPaneGuard } from './useBookingPaneGuard';
 type CandidatesByActorType = Readonly<Record<BookableActorType, ScheduleCandidate[]>>;
 
 interface FacilityCandidates {
-  readonly serviceFacility: string;
+  /** The references of the service facilities searched for, as `getFacilitiesKey` joins them. */
+  readonly serviceFacilities: string;
   readonly candidates: CandidatesByActorType;
 }
 
@@ -194,9 +195,10 @@ export interface SchedulingWorkspaceProps {
  *   calendar is never moved to reach either; one off the days on screen is drawn again
  *   on paging back to it.
  * - Filters calendars and what is booked on them: a Service facility is required, and nothing
- *   is listed or searched for until one is chosen. It and the optional Visit Type filter
- *   narrow the calendars listed to the ones held at that site and offering that service type,
- *   and the appointments drawn to the ones recording that site and naming that service type.
+ *   is listed or searched for until one is chosen. It and the optional Visit Type filter each
+ *   take several values, and narrow the calendars listed to the ones held at any chosen site and
+ *   offering any chosen service type, and the appointments drawn to the ones recording any chosen
+ *   site and naming any chosen service type.
  *   Under either filter, the Slots of an appointment it hides, such as its buffers, are hidden
  *   with it. Blocked time stays on every calendar left listed: Slots record no site, and a
  *   block takes its actor's time whatever the visit type.
@@ -204,7 +206,8 @@ export interface SchedulingWorkspaceProps {
  *   filtering, or hiding its calendars takes it off the calendar, with a notice saying when the
  *   filters or hidden calendars are why.
  * - Can open on a site the host chooses: `defaultServiceFacility` is where the Service facility filter,
- *   and so the booking form, starts.
+ *   and so the booking form, starts. The form starts on the filtered site and the filtered visit type,
+ *   each only when the filter holds exactly one.
  *
  * @param props - Component props
  * @returns A React Node with the coordinated Calendars panel + calendar UI in it
@@ -236,10 +239,11 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   // because they narrow the calendars listed and the appointments drawn, and start the
   // booking form.
   const initialFilters: CalendarFilterValues = defaultServiceFacility
-    ? { serviceFacility: defaultServiceFacility }
+    ? { serviceFacilities: [defaultServiceFacility] }
     : NO_FILTERS;
   const [filters, setFilters] = useState<CalendarFilterValues>(initialFilters);
-  const { service: selectedService, serviceFacility: selectedServiceFacility } = filters;
+  const { services: selectedServices, serviceFacilities: selectedServiceFacilities } = filters;
+  const serviceFacilitiesKey = getFacilitiesKey(selectedServiceFacilities);
 
   const [range, setRange] = useState<DateTimeRange>();
 
@@ -267,7 +271,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   // Without a facility there is no search, so the last one's loading flag and error go with it.
   const changeFilters = useCallback((next: CalendarFilterValues): void => {
     setFilters(next);
-    if (!next.serviceFacility) {
+    if (!next.serviceFacilities?.length) {
       setCandidatesLoading(false);
       setSchedulesLoadingError(undefined);
     }
@@ -275,7 +279,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 
   // Finds all bookable Schedules, with one search per bookable actor type.
   useEffect(() => {
-    if (!selectedServiceFacility) {
+    if (!selectedServiceFacilities?.length) {
       return undefined;
     }
     const controller = new AbortController();
@@ -286,10 +290,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
         // We search for a large number of schedule candidates here because we
         // do client-side filtering based on locations in the list. Follow up:
         // https://github.com/medplum/medplum/issues/10618
-        const candidates = await searchScheduleCandidates(medplum, selectedService, {
+        const candidates = await searchScheduleCandidates(medplum, selectedServices ?? [], {
           actorType,
           query: '',
-          location: selectedServiceFacility,
+          locations: selectedServiceFacilities,
           signal: controller.signal,
           count: 250,
         });
@@ -300,7 +304,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
         if (!controller.signal.aborted) {
           setSchedulesLoadingError(undefined);
           setFacilityCandidates({
-            serviceFacility: getReferenceString(selectedServiceFacility),
+            serviceFacilities: getFacilitiesKey(selectedServiceFacilities),
             candidates: Object.fromEntries(results) as CandidatesByActorType,
           });
         }
@@ -316,15 +320,12 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
         }
       });
     return () => controller.abort();
-  }, [medplum, selectedService, selectedServiceFacility]);
+  }, [medplum, selectedServices, selectedServiceFacilities]);
 
-  // Only what was found for the facility chosen now, so none of the last one's calendars are
-  // listed, or searched for Slots, while its replacement's search runs or once it is removed.
-  const serviceFacilityReference = selectedServiceFacility && getReferenceString(selectedServiceFacility);
+  // Only what was found for the facilities chosen now, so none of the last ones' calendars are
+  // listed, or searched for Slots, while their replacements' search runs or once they are removed.
   const candidatesByActorType =
-    facilityCandidates && facilityCandidates.serviceFacility === serviceFacilityReference
-      ? facilityCandidates.candidates
-      : NO_CANDIDATES;
+    facilityCandidates?.serviceFacilities === serviceFacilitiesKey ? facilityCandidates.candidates : NO_CANDIDATES;
 
   const activeCandidates = useMemo(() => {
     return BOOKABLE_ACTOR_TYPES.flatMap((actorType) =>
@@ -641,7 +642,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const calendarsLabel = calendarsOpen ? 'Hide Calendar Filters' : 'Show Calendar Filters';
   // Not counted: every view has a facility.
   const filterCount =
-    (filters.service ? 1 : 0) +
+    (selectedServices?.length ? 1 : 0) +
     Object.values(panelItems)
       .flat()
       .filter((item) => !item.selected).length;
@@ -669,7 +670,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
           candidatesLoading={candidatesLoading}
           onToggle={toggleCandidate}
           filters={<CalendarFilters defaultValue={initialFilters} onChange={changeFilters} />}
-          emptyMessage={selectedServiceFacility ? undefined : 'Choose a service facility to see its calendars.'}
+          emptyMessage={serviceFacilitiesKey ? undefined : 'Choose a service facility to see its calendars.'}
         />
       </Box>
       <div className={classes.calendar}>
@@ -811,8 +812,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
                 onChangeProposal={setProposal}
                 onDirtyChange={discard.onBookingDirtyChange}
                 onBooked={finishBooking}
-                defaultServiceFacility={selectedServiceFacility}
-                defaultService={selectedService}
+                defaultServiceFacility={
+                  selectedServiceFacilities?.length === 1 ? selectedServiceFacilities[0] : undefined
+                }
+                defaultService={selectedServices?.length === 1 ? selectedServices[0] : undefined}
               />
             </Tabs.Panel>
             <Tabs.Panel value="block">
@@ -936,6 +939,10 @@ function useAppointmentServices(
   }, [medplum, referencesKey]);
 
   return services;
+}
+
+function getFacilitiesKey(serviceFacilities: CalendarFilterValues['serviceFacilities']): string {
+  return (serviceFacilities ?? []).map(getReferenceString).join(',');
 }
 
 // Whether `resource` was last updated before `than`. Either without a time is taken as current.
