@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Filter } from '@medplum/core';
-import { Operator } from '@medplum/core';
+import { escapeSearchValue, Operator } from '@medplum/core';
 
 export function getMemberFilters(projectId: string | undefined, profileType: string, query: string): Filter[] {
   const filters: Filter[] = [
@@ -10,8 +10,8 @@ export function getMemberFilters(projectId: string | undefined, profileType: str
   ];
   const trimmed = query.trim();
   if (trimmed) {
-    // JSON.stringify produces the quoted, backslash-escaped string the _filter parser expects
-    const literal = JSON.stringify(trimmed);
+    // escapeSearchValue stops the server splitting the value on commas; JSON.stringify quotes it for the _filter parser
+    const literal = JSON.stringify(escapeSearchValue(trimmed));
     const terms = profileType.split(',').map((type) => `profile:${type}.name co ${literal}`);
     terms.push(`user:User.email co ${literal}`);
     filters.push({ code: '_filter', operator: Operator.EQUALS, value: terms.join(' or ') });

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Operator, parseFilterParameter } from '@medplum/core';
+import type { FhirFilterComparison, FhirFilterConnective } from '@medplum/core';
+import { Operator, parseFilterParameter, splitSearchOnComma } from '@medplum/core';
 import { getMemberFilters } from './memberSearch';
 
 describe('getMemberFilters', () => {
@@ -11,13 +12,16 @@ describe('getMemberFilters', () => {
     ]);
   });
 
-  test('Escaped query round-trips through the _filter parser', () => {
-    const query = String.raw`o"brien \ co or x`;
-    const filters = getMemberFilters('123', 'Practitioner', query);
-    expect(parseFilterParameter(filters[2].value)).toMatchObject({
+  test('Query survives the _filter parser and the server comma split unchanged', () => {
+    const query = String.raw`o"brien, \ co or x`;
+    const filter = parseFilterParameter(
+      getMemberFilters('123', 'Practitioner', query)[2].value
+    ) as FhirFilterConnective;
+    expect(filter).toMatchObject({
       keyword: 'or',
-      left: { path: 'profile:Practitioner.name', operator: Operator.CONTAINS, value: query },
-      right: { path: 'user:User.email', operator: Operator.CONTAINS, value: query },
+      left: { path: 'profile:Practitioner.name', operator: Operator.CONTAINS },
+      right: { path: 'user:User.email', operator: Operator.CONTAINS },
     });
+    expect(splitSearchOnComma((filter.left as FhirFilterComparison).value)).toStrictEqual([query]);
   });
 });
