@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { Filter, WithId } from '@medplum/core';
+import type { Filter, SearchRequest, WithId } from '@medplum/core';
 import {
   allOk,
   ContentType,
@@ -12,12 +12,14 @@ import {
   isReference,
   notFound,
   Operator,
+  parseSearchRequest,
   resolveId,
 } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type {
   AccessPolicy,
   Binary,
+  Bundle,
   Bot,
   ClientApplication,
   DocumentReference,
@@ -40,14 +42,12 @@ import { getBinaryStorage } from '../../storage/loader';
 import { readStreamToString } from '../../util/streams';
 import type { SystemRepository } from '../repo';
 import { getProjectSystemRepo } from '../repo';
-import { getSelectQueryForSearch } from '../search';
-import type { Expression, SqlBuilder } from '../sql';
-import { Column } from '../sql';
 import { makeOperationDefinition } from './definitions';
 import { buildOutputParameters } from './utils/parameters';
 import type { PatientSearchResult, SecretRotation, SecurityCheckInput } from './utils/security-health-check';
 import {
   analyzeProjectSecurity,
+  getPolicyReferences,
   getWildcardPolicyIds,
   listAdmins,
   listClients,
@@ -303,7 +303,7 @@ async function loadSecurityCheckInput(
   ]);
 
   const wildcardPolicies = getWildcardPolicyIds(accessPolicies).map((id) => `AccessPolicy/${id}`);
-  const loadedPolicies = accessPolicies.map((p) => getReferenceString(p));
+  const loadedPolicies = new Set(accessPolicies.map((p) => getReferenceString(p)));
   const [users, secretRotations, patientsWithoutPolicy, patientsWithWildcardPolicy, patientsWithUnresolvedPolicy] =
     await Promise.all([
       readStaffUsers(systemRepo, memberships),
@@ -320,7 +320,7 @@ async function loadSecurityCheckInput(
         systemRepo,
         projectFilter,
         [{ code: 'access-policy', operator: Operator.MISSING, value: 'false' }],
-        new HasValueOutside(new Column('ProjectMembership', 'accessPolicy'), loadedPolicies)
+        (m) => getPolicyReferences(m).some((r) => !loadedPolicies.has(r.reference as string))
       ),
     ]);
 
@@ -370,44 +370,23 @@ async function searchAll<T extends Resource>(
 }
 
 /**
- * True when an array column holds at least one value outside the given set.
- * FHIR search cannot express this: `:not` with several values excludes rows that hold any of them.
- */
-class HasValueOutside implements Expression {
-  readonly column: Column;
-  readonly values: string[];
-
-  constructor(column: Column, values: string[]) {
-    this.column = column;
-    this.values = values;
-  }
-
-  buildSql(sql: SqlBuilder): void {
-    sql.append('NOT (');
-    sql.appendColumn(this.column);
-    sql.append(' <@ ARRAY[');
-    sql.appendParameters(this.values, false);
-    sql.append(']::TEXT[])');
-  }
-}
-
-/**
  * Finds active Patient memberships matching the filters, returning the first page and whether there are more.
  * It asks for one extra row to learn whether more exist, so no count query runs.
  * `active:not=false` also matches memberships where `active` is unset, which count as active.
  * @param systemRepo - The system repository.
  * @param projectFilter - The filter for the project's memberships.
  * @param filters - The access policy filters.
- * @param condition - An extra SQL condition that search filters cannot express.
+ * @param keep - Keeps only the memberships it accepts, paging on until enough are found.
  * @returns Up to `MAX_FINDINGS_PER_CHECK` memberships, and whether the search found more.
  */
 async function searchActivePatientMemberships(
   systemRepo: SystemRepository,
   projectFilter: Filter,
   filters: Filter[],
-  condition?: Expression
+  keep: (membership: ProjectMembership) => boolean = () => true
 ): Promise<PatientSearchResult> {
-  const query = getSelectQueryForSearch<ProjectMembership>(systemRepo, {
+  const memberships: ProjectMembership[] = [];
+  let searchRequest: SearchRequest<ProjectMembership> | undefined = {
     resourceType: 'ProjectMembership',
     filters: [
       projectFilter,
@@ -416,13 +395,14 @@ async function searchActivePatientMemberships(
       ...filters,
     ],
     sortRules: [{ code: '_lastUpdated' }],
-    count: MAX_FINDINGS_PER_CHECK,
-  });
-  if (condition) {
-    query.whereExpr(condition);
+    count: MAX_FINDINGS_PER_CHECK + 1,
+  };
+  while (searchRequest && memberships.length <= MAX_FINDINGS_PER_CHECK) {
+    const bundle: Bundle<ProjectMembership> = await systemRepo.search(searchRequest);
+    memberships.push(...(bundle.entry?.map((e) => e.resource as ProjectMembership).filter(keep) ?? []));
+    const next = bundle.link?.find((l) => l.relation === 'next')?.url;
+    searchRequest = next ? parseSearchRequest<ProjectMembership>(next) : undefined;
   }
-  const rows = await systemRepo.sqlRead<{ content: string }>(query, 'ProjectMembership');
-  const memberships = rows.map((row) => JSON.parse(row.content) as ProjectMembership);
   return {
     memberships: memberships.slice(0, MAX_FINDINGS_PER_CHECK),
     hasMore: memberships.length > MAX_FINDINGS_PER_CHECK,

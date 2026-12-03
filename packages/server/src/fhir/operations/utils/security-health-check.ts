@@ -488,7 +488,7 @@ function getPoliciesByRef(accessPolicies: AccessPolicy[]): Map<string, AccessPol
  * @param membership - The project membership.
  * @returns The `accessPolicy` reference followed by each `access` policy reference.
  */
-function getPolicyReferences(membership: ProjectMembership): Reference<AccessPolicy>[] {
+export function getPolicyReferences(membership: ProjectMembership): Reference<AccessPolicy>[] {
   return [membership.accessPolicy, ...(membership.access?.map((a) => a.policy) ?? [])].filter(
     (r): r is Reference<AccessPolicy> => !!r?.reference
   );
