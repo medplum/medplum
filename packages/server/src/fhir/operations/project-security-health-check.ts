@@ -19,8 +19,8 @@ import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type {
   AccessPolicy,
   Binary,
-  Bundle,
   Bot,
+  Bundle,
   ClientApplication,
   DocumentReference,
   OperationDefinitionParameter,
