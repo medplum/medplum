@@ -23,9 +23,9 @@ export interface AppointmentSlotGroupCardProps {
   readonly viewerTimezone?: string;
   readonly selected?: Appointment;
   readonly disabled?: boolean;
-  /** Called with the time the pointer or keyboard focus last moved onto, and with `undefined` on any leave or blur. */
+  /** Called with the appointment the pointer or keyboard focus last moved onto, and with `undefined` on any leave or blur. */
   readonly onHoverAppointment?: (appointment: Appointment | undefined) => void;
-  /** A time to mark, such as the one under the pointer on a calendar showing the same times. */
+  /** An appointment to mark, such as the one under the pointer on a calendar showing the same times. */
   readonly highlighted?: Appointment;
 }
 
