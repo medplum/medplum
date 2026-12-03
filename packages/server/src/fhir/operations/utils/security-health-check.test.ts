@@ -1,11 +1,18 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { AccessPolicy, AccessPolicyIpAccessRule, Project, ProjectMembership, User } from '@medplum/fhirtypes';
-import type { SecretRotation, SecurityCheckInput } from './checks';
-import { analyzeProjectSecurity, isAdminFinding, listAdmins, listClients, MAX_FINDINGS_PER_CHECK } from './checks';
+import type { SecretRotation, SecurityCheckInput } from './security-health-check';
+import {
+  analyzeProjectSecurity,
+  getWildcardPolicyIds,
+  listAdmins,
+  listClients,
+  MAX_FINDINGS_PER_CHECK,
+} from './security-health-check';
 
 const NOW = new Date('2026-11-23T00:00:00Z');
 const DAY = 86_400_000;
+const NO_PATIENTS = { memberships: [], hasMore: false };
 
 function policy(id: string, rest: Partial<AccessPolicy> = {}): AccessPolicy {
   return { resourceType: 'AccessPolicy', id, resource: [{ resourceType: 'Patient' }], ...rest };
@@ -51,6 +58,10 @@ function projectInput(
     users,
     secretRotations: new Map(),
     names: new Map(),
+    patientAdmins: [],
+    patientsWithoutPolicy: NO_PATIENTS,
+    patientsWithWildcardPolicy: NO_PATIENTS,
+    patientsWithUnresolvedPolicy: NO_PATIENTS,
     now: NOW,
   };
 }
@@ -61,21 +72,26 @@ function makeInput(
   secretRotations = new Map<string, SecretRotation>()
 ): SecurityCheckInput {
   return {
-    project: { resourceType: 'Project', id: 'p1' },
-    memberships: [membership],
+    ...projectInput([membership]),
     accessPolicies,
-    users: [],
     secretRotations,
     names: new Map([['ClientApplication/c1', 'Client One']]),
-    now: NOW,
   };
 }
 
-function findingIds(input: SecurityCheckInput): string[] {
-  return analyzeProjectSecurity(input).map((f) => f.id.split('/')[0]);
+function findingCodes(input: SecurityCheckInput): string[] {
+  return analyzeProjectSecurity(input)
+    .map((f) => f.code)
+    .sort((a, b) => a.localeCompare(b));
 }
 
-describe('security checks', () => {
+function findFinding(input: SecurityCheckInput, code: string): ReturnType<typeof analyzeProjectSecurity>[number] {
+  return analyzeProjectSecurity(input).find((f) => f.code === code) as ReturnType<
+    typeof analyzeProjectSecurity
+  >[number];
+}
+
+describe('security health check', () => {
   test.each<[string, AccessPolicyIpAccessRule[], boolean]>([
     ['single allow rule', [{ value: '10.0.0.1', action: 'allow' }], false],
     ['single block rule', [{ value: '1.2.3.4', action: 'block' }], false],
@@ -100,7 +116,7 @@ describe('security checks', () => {
       policy('a1', { ipAccessRule }),
     ]);
     expect(listClients(input)[0].ipRestricted).toBe(restricted);
-    expect(findingIds(input).includes('client-no-ip')).toBe(!restricted);
+    expect(findingCodes(input).includes('client-no-ip')).toBe(!restricted);
   });
 
   test('IP rules are evaluated across policies in membership order', () => {
@@ -126,12 +142,16 @@ describe('security checks', () => {
       policy('a1', { resource }),
     ]);
     expect(listClients(input)[0].canWriteBots).toBe(canWriteBots);
-    expect(findingIds(input).includes('client-writes-bots')).toBe(canWriteBots);
+    expect(findingCodes(input).includes('client-writes-bots')).toBe(canWriteBots);
   });
 
   test('client with no access policy is critical', () => {
     const input = makeInput(clientMembership(), []);
-    expect(analyzeProjectSecurity(input)[0]).toMatchObject({ id: 'client-no-policy/m1', severity: 'critical' });
+    expect(analyzeProjectSecurity(input)[0]).toMatchObject({
+      code: 'client-no-policy',
+      severity: 'critical',
+      membership: { reference: 'ProjectMembership/m1' },
+    });
     expect(listClients(input)[0]).toMatchObject({
       hasPolicy: false,
       policiesResolved: true,
@@ -140,30 +160,31 @@ describe('security checks', () => {
     });
   });
 
-  test('names come from the profile resource, not the membership display', () => {
+  test('names use the current profile name, then the reference, never the membership display', () => {
     const input = makeInput(clientMembership(), []);
     expect(listClients(input)[0].name).toBe('Client One');
     expect(listClients({ ...input, names: new Map() })[0].name).toBe('ClientApplication/c1');
+    expect(listClients(makeInput(member('m2', 'ClientApplication/c2'), []))[0].name).toBe('ClientApplication/c2');
   });
 
   test('client admin', () => {
     const input = makeInput(clientMembership({ admin: true, accessPolicy: { reference: 'AccessPolicy/a1' } }), [
       policy('a1', { ipAccessRule: [{ value: '*', action: 'block' }] }),
     ]);
-    expect(analyzeProjectSecurity(input)).toMatchObject([{ id: 'client-admin/m1', severity: 'low' }]);
+    expect(analyzeProjectSecurity(input)).toMatchObject([{ code: 'client-admin', severity: 'low' }]);
   });
 
   test('policy that cannot be loaded', () => {
-    const input = makeInput(clientMembership({ accessPolicy: { reference: 'AccessPolicy/linked' } }), []);
+    const input = makeInput(clientMembership({ accessPolicy: { reference: 'AccessPolicy/other' } }), []);
     expect(listClients(input)[0]).toMatchObject({ hasPolicy: true, policiesResolved: false, canWriteBots: false });
-    expect(findingIds(input)).toEqual(['policy-unresolved']);
+    expect(findingCodes(input)).toEqual(['policy-unresolved']);
   });
 
   test('Bot write with one policy that cannot be loaded', () => {
     const input = makeInput(
       clientMembership({
         accessPolicy: { reference: 'AccessPolicy/a1' },
-        access: [{ policy: { reference: 'AccessPolicy/linked' } }],
+        access: [{ policy: { reference: 'AccessPolicy/other' } }],
       }),
       [policy('a1', { resource: [{ resourceType: 'Bot' }] })]
     );
@@ -176,9 +197,22 @@ describe('security checks', () => {
     ]);
     const input = makeInput(clientMembership(), [], rotations);
     expect(listClients(input)[0]).toMatchObject({ secretAgeDays: 200, secretAgeIsLowerBound: true });
-    expect(analyzeProjectSecurity(input).find((f) => f.id === 'client-secret-age/m1')?.title).toContain(
-      'at least 200 days'
+    expect(findFinding(input, 'client-secret-age').title).toContain('at least 200 days');
+  });
+
+  test.each<[number, string | undefined]>([
+    [180, undefined],
+    [181, 'Client "Client One" secret has not been rotated in 181 days'],
+  ])('secret age of %i days', (days, title) => {
+    const rotations = new Map([
+      ['ClientApplication/c1', { setAt: new Date(NOW.getTime() - days * DAY), atLeast: false }],
+    ]);
+    const input = makeInput(
+      clientMembership({ accessPolicy: { reference: 'AccessPolicy/a1' } }),
+      [policy('a1', { ipAccessRule: [{ value: '*', action: 'block' }] })],
+      rotations
     );
+    expect(findFinding(input, 'client-secret-age')?.title).toBe(title);
   });
 
   test.each<[string, AccessPolicyIpAccessRule[], boolean, string]>([
@@ -191,9 +225,7 @@ describe('security checks', () => {
       policy('a1', { resource: [{ resourceType: 'Bot' }], ipAccessRule }),
     ]);
     expect(
-      analyzeProjectSecurity(input).find(
-        (f) => f.id.startsWith('client-writes-bots/') || f.id.startsWith('client-admin/')
-      )?.severity
+      analyzeProjectSecurity(input).find((f) => f.code === 'client-writes-bots' || f.code === 'client-admin')?.severity
     ).toBe(severity);
   });
 
@@ -202,36 +234,69 @@ describe('security checks', () => {
     ['no IP restriction', { reference: 'AccessPolicy/a1' }, [policy('a1')], ['client-admin'], 'medium'],
     [
       'a policy that cannot be loaded',
-      { reference: 'AccessPolicy/linked' },
+      { reference: 'AccessPolicy/other' },
       [],
       ['client-admin', 'policy-unresolved'],
       'low',
     ],
   ])('admin client with %s', (_name, accessPolicy, policies, expected, severity) => {
     const input = makeInput(clientMembership({ admin: true, accessPolicy }), policies);
-    expect(findingIds(input).sort((a, b) => a.localeCompare(b))).toEqual(expected);
-    expect(analyzeProjectSecurity(input).find((f) => f.id === 'client-admin/m1')?.severity).toBe(severity);
+    expect(findingCodes(input)).toEqual(expected);
+    expect(findFinding(input, 'client-admin').severity).toBe(severity);
   });
 
-  test.each<[string, string]>([
-    ['Practitioner/pr1', 'no-policy'],
-    ['Bot/b1', 'no-policy'],
-    ['Patient/pt1', 'patient-broad-access'],
-  ])('member without access policy: %s', (profile, id) => {
+  test.each(['Practitioner/pr1', 'Bot/b1'])('member without access policy: %s', (profile) => {
     expect(analyzeProjectSecurity(projectInput([member('x1', profile)]))).toMatchObject([
-      { id: `${id}/x1`, severity: 'high' },
+      { code: 'no-policy', severity: 'high', membership: { reference: 'ProjectMembership/x1' } },
     ]);
   });
 
-  test.each<[string, string, string[]]>([
-    ['compartment policy', 'pc', []],
-    ['policy that cannot be loaded', 'linked', ['policy-unresolved']],
-  ])('patient with %s', (_name, policyId, expected) => {
-    const input = projectInput([
-      member('pt1', 'Patient/pt1', { accessPolicy: { reference: `AccessPolicy/${policyId}` } }),
-    ]);
-    input.accessPolicies.push(policy('pc', { resource: [{ resourceType: '*', criteria: '*?_compartment=%patient' }] }));
-    expect(findingIds(input)).toEqual(expected);
+  test('patients found by the targeted searches', () => {
+    const input: SecurityCheckInput = {
+      ...projectInput([]),
+      patientsWithoutPolicy: { memberships: [member('pt1', 'Patient/pt1')], hasMore: false },
+      patientsWithWildcardPolicy: {
+        memberships: [member('pt2', 'Patient/pt2', { profile: { reference: 'Patient/pt2', display: 'Pat Two' } })],
+        hasMore: false,
+      },
+      patientsWithUnresolvedPolicy: {
+        memberships: [member('pt3', 'Patient/pt3', { accessPolicy: { reference: 'AccessPolicy/linked' } })],
+        hasMore: false,
+      },
+    };
+    expect(findFinding(input, 'patient-no-policy')).toMatchObject({
+      severity: 'high',
+      title: 'Patient "Patient/pt1" has no access policy',
+    });
+    expect(findFinding(input, 'patient-wildcard-policy')).toMatchObject({
+      severity: 'high',
+      title: 'Patient "Patient/pt2" has a wildcard access policy',
+    });
+    expect(findFinding(input, 'policy-unresolved')).toMatchObject({
+      severity: 'medium',
+      title: 'Access policy for "Patient/pt3" could not be fully evaluated',
+      membership: { reference: 'ProjectMembership/pt3' },
+    });
+  });
+
+  test('patient summary when the search found more', () => {
+    const memberships = Array.from({ length: MAX_FINDINGS_PER_CHECK }, (_, i) => member(`pt${i}`, `Patient/pt${i}`));
+    const findings = analyzeProjectSecurity({
+      ...projectInput([]),
+      patientsWithoutPolicy: { memberships, hasMore: true },
+    });
+    expect(findings).toHaveLength(MAX_FINDINGS_PER_CHECK + 1);
+    expect(findings.find((f) => !f.membership)?.title).toMatch(
+      /^…and more findings like "Patient ".+" has no access policy"$/
+    );
+  });
+
+  test.each<[string, AccessPolicy['resource'], boolean]>([
+    ['wildcard', [{ resourceType: '*' }], true],
+    ['compartment criteria', [{ resourceType: '*', criteria: '*?_compartment=%patient' }], false],
+    ['legacy compartment', [{ resourceType: '*', compartment: { reference: '%patient' } }], false],
+  ])('wildcard policy detection: %s', (_name, resource, wildcard) => {
+    expect(getWildcardPolicyIds([policy('a1', { resource })])).toEqual(wildcard ? ['a1'] : []);
   });
 
   test('caps findings per check', () => {
@@ -240,7 +305,7 @@ describe('security checks', () => {
     );
     const findings = analyzeProjectSecurity(projectInput(clients));
     expect(findings).toHaveLength(MAX_FINDINGS_PER_CHECK + 1);
-    expect(findings.find((f) => f.id === 'client-no-ip/more')).toMatchObject({
+    expect(findings.find((f) => f.code === 'client-no-ip' && !f.membership)).toMatchObject({
       severity: 'medium',
       title: expect.stringMatching(/^…and 50 more findings like "Client ".+" has no IP restriction"$/),
     });
@@ -248,7 +313,7 @@ describe('security checks', () => {
 
   test('inactive members', () => {
     const input = makeInput(clientMembership({ active: false, admin: true }), []);
-    expect(findingIds(input)).toEqual([]);
+    expect(findingCodes(input)).toEqual([]);
     expect(listClients(input)[0].active).toBe(false);
   });
 
@@ -258,9 +323,7 @@ describe('security checks', () => {
     [8, 2, false],
     [8, 3, true],
   ])('%i staff with %i admins', (count, adminCount, flagged) => {
-    const findings = analyzeProjectSecurity(projectInput(staffMembers(count, adminCount)));
-    expect(findings.map((f) => f.id)).toEqual(flagged ? ['staff-admins'] : []);
-    expect(findings.every(isAdminFinding)).toBe(true);
+    expect(findingCodes(projectInput(staffMembers(count, adminCount)))).toEqual(flagged ? ['staff-admins'] : []);
   });
 
   test('admin list', () => {
@@ -270,12 +333,15 @@ describe('security checks', () => {
       member('s2', 'Practitioner/pr2', { admin: true }),
       member('s3', 'Practitioner/pr3'),
     ];
-    expect(
-      listAdmins(memberships, { reference: 'User/s2' }, new Map()).map((a) => [a.membershipId, a.isOwner])
-    ).toEqual([
-      ['s2', true],
-      ['b1', false],
-      ['s1', false],
+    const input = {
+      ...projectInput(memberships, [], { resourceType: 'Project', id: 'p1', owner: { reference: 'User/s2' } }),
+      patientAdmins: [member('pt1', 'Patient/pt1', { admin: true })],
+    };
+    expect(listAdmins(input).map((a) => [a.membership.reference, a.owner])).toEqual([
+      ['ProjectMembership/s2', true],
+      ['ProjectMembership/b1', false],
+      ['ProjectMembership/pt1', false],
+      ['ProjectMembership/s1', false],
     ]);
   });
 
@@ -304,7 +370,7 @@ describe('security checks', () => {
       email,
     }));
     const input = projectInput(staffMembers(emails.length, 0), users, { resourceType: 'Project', id: 'p1', setting });
-    expect(findingIds(input).sort((a, b) => a.localeCompare(b))).toEqual(expected);
+    expect(findingCodes(input)).toEqual(expected);
   });
 
   test('public email finding lists the addresses', () => {
@@ -315,66 +381,8 @@ describe('security checks', () => {
       lastName: 'B',
       email,
     }));
-    expect(analyzeProjectSecurity(projectInput(staffMembers(2, 0), users))).toMatchObject([
-      { id: 'staff-public-email', title: '2 staff users have a public email address' },
-    ]);
-    expect(analyzeProjectSecurity(projectInput(staffMembers(2, 0), users))[0].description).toContain(
-      'a@yahoo.com, b@gmail.com'
-    );
-  });
-
-  test.each<[number, string | undefined]>([
-    [180, undefined],
-    [181, 'Client "Client One" secret has not been rotated in 181 days'],
-  ])('secret age of %i days', (days, title) => {
-    const rotations = new Map([
-      ['ClientApplication/c1', { setAt: new Date(NOW.getTime() - days * DAY), atLeast: false }],
-    ]);
-    const input = makeInput(
-      clientMembership({ accessPolicy: { reference: 'AccessPolicy/a1' } }),
-      [policy('a1', { ipAccessRule: [{ value: '*', action: 'block' }] })],
-      rotations
-    );
-    expect(analyzeProjectSecurity(input).find((f) => f.id === 'client-secret-age/m1')?.title).toBe(title);
-  });
-
-  test('staff admins, email domains and patient access', () => {
-    const staff: ProjectMembership[] = [1, 2, 3, 4].map((n) => ({
-      resourceType: 'ProjectMembership',
-      id: `s${n}`,
-      project: { reference: 'Project/p1' },
-      user: { reference: `User/u${n}` },
-      profile: { reference: `Practitioner/pr${n}` },
-      accessPolicy: { reference: 'AccessPolicy/a1' },
-      admin: true,
-    }));
-    const patient: ProjectMembership = {
-      resourceType: 'ProjectMembership',
-      id: 'pt1',
-      project: { reference: 'Project/p1' },
-      user: { reference: 'User/u9' },
-      profile: { reference: 'Patient/pt1' },
-      accessPolicy: { reference: 'AccessPolicy/wide' },
-    };
-    const input: SecurityCheckInput = {
-      project: { resourceType: 'Project', id: 'p1' },
-      memberships: [...staff, patient],
-      accessPolicies: [policy('a1'), policy('wide', { resource: [{ resourceType: '*' }] })],
-      users: [1, 2, 3, 4].map((n) => ({
-        resourceType: 'User',
-        id: `u${n}`,
-        firstName: 'Staff',
-        lastName: `${n}`,
-        email: `user${n}@example.org`,
-      })),
-      secretRotations: new Map(),
-      names: new Map(),
-      now: NOW,
-    };
-    expect(findingIds(input).sort((a, b) => a.localeCompare(b))).toEqual([
-      'email-domain-lock',
-      'patient-broad-access',
-      'staff-admins',
-    ]);
+    const [finding] = analyzeProjectSecurity(projectInput(staffMembers(2, 0), users));
+    expect(finding).toMatchObject({ code: 'staff-public-email', title: '2 staff users have a public email address' });
+    expect(finding.description).toContain('a@yahoo.com, b@gmail.com');
   });
 });

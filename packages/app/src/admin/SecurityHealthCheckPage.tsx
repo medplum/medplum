@@ -21,7 +21,14 @@ import type { JSX } from 'react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import type { AdminEntry, ClientEntry, SecurityFinding, SecuritySeverity } from './security/checks';
-import { isAdminFinding, SECRET_MAX_AGE_DAYS, SEVERITY_ORDER } from './security/checks';
+import {
+  getFindingKey,
+  getFindingLink,
+  getMembershipLink,
+  isAdminFinding,
+  SECRET_MAX_AGE_DAYS,
+  SEVERITY_ORDER,
+} from './security/checks';
 import { useSecurityCheckData } from './security/useSecurityCheckData';
 
 const SEVERITY_COLORS: Record<SecuritySeverity, string> = {
@@ -159,28 +166,31 @@ function FindingsPanel({ findings }: FindingsPanelProps): JSX.Element {
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {visible.map((finding) => (
-            <Table.Tr key={finding.id}>
-              <Table.Td valign="top">
-                <Badge color={SEVERITY_COLORS[finding.severity]} miw="max-content">
-                  {SEVERITY_LABELS[finding.severity]}
-                </Badge>
-              </Table.Td>
-              <Table.Td>
-                <Text fw={500}>{finding.title}</Text>
-                <Text size="sm" c="dimmed">
-                  {finding.description}
-                </Text>
-              </Table.Td>
-              <Table.Td valign="top">
-                {finding.link && (
-                  <Anchor component={Link} to={finding.link} size="sm">
-                    View
-                  </Anchor>
-                )}
-              </Table.Td>
-            </Table.Tr>
-          ))}
+          {visible.map((finding) => {
+            const link = getFindingLink(finding);
+            return (
+              <Table.Tr key={getFindingKey(finding)}>
+                <Table.Td valign="top">
+                  <Badge color={SEVERITY_COLORS[finding.severity]} miw="max-content">
+                    {SEVERITY_LABELS[finding.severity]}
+                  </Badge>
+                </Table.Td>
+                <Table.Td>
+                  <Text fw={500}>{finding.title}</Text>
+                  <Text size="sm" c="dimmed">
+                    {finding.description}
+                  </Text>
+                </Table.Td>
+                <Table.Td valign="top">
+                  {link && (
+                    <Anchor component={Link} to={link} size="sm">
+                      View
+                    </Anchor>
+                  )}
+                </Table.Td>
+              </Table.Tr>
+            );
+          })}
         </Table.Tbody>
       </Table>
     </Stack>
@@ -206,7 +216,7 @@ function AdminsPanel({ admins, findings }: AdminsPanelProps): JSX.Element {
   return (
     <Stack>
       {warnings.map((warning) => (
-        <Alert key={warning.id} color={SEVERITY_COLORS[warning.severity]} title={warning.title}>
+        <Alert key={getFindingKey(warning)} color={SEVERITY_COLORS[warning.severity]} title={warning.title}>
           {warning.description}
         </Alert>
       ))}
@@ -224,13 +234,13 @@ function AdminsPanel({ admins, findings }: AdminsPanelProps): JSX.Element {
         </Table.Thead>
         <Table.Tbody>
           {admins.map((admin) => (
-            <Table.Tr key={admin.membershipId}>
+            <Table.Tr key={admin.membership.reference}>
               <Table.Td>
                 <Group gap="xs">
-                  <Anchor component={Link} to={admin.link}>
+                  <Anchor component={Link} to={getMembershipLink(admin.membership, admin.profile)}>
                     {admin.name}
                   </Anchor>
-                  {admin.isOwner && <Badge variant="light">Owner</Badge>}
+                  {admin.owner && <Badge variant="light">Owner</Badge>}
                   {!admin.active && (
                     <Badge variant="light" color="gray">
                       Inactive
@@ -238,13 +248,13 @@ function AdminsPanel({ admins, findings }: AdminsPanelProps): JSX.Element {
                   )}
                 </Group>
               </Table.Td>
-              <Table.Td>{admin.profileType}</Table.Td>
+              <Table.Td>{admin.profile.reference?.split('/')[0] ?? 'Unknown'}</Table.Td>
               <Table.Td>
-                {admin.accessPolicies.length === 0 ? (
+                {admin.accessPolicy.length === 0 ? (
                   <Text c="dimmed">None</Text>
                 ) : (
                   <Stack gap={0}>
-                    {admin.accessPolicies.map((policy) => (
+                    {admin.accessPolicy.map((policy) => (
                       <ReferenceDisplay key={policy.reference} value={policy} link />
                     ))}
                   </Stack>
@@ -286,10 +296,10 @@ function ClientsPanel({ clients }: ClientsPanelProps): JSX.Element {
         </Table.Thead>
         <Table.Tbody>
           {clients.map((client) => (
-            <Table.Tr key={client.membershipId}>
+            <Table.Tr key={client.membership.reference}>
               <Table.Td>
                 <Group gap="xs">
-                  <Anchor component={Link} to={client.link}>
+                  <Anchor component={Link} to={getMembershipLink(client.membership, client.profile)}>
                     {client.name}
                   </Anchor>
                   {!client.active && (
@@ -302,7 +312,7 @@ function ClientsPanel({ clients }: ClientsPanelProps): JSX.Element {
               <Table.Td>
                 {client.hasPolicy ? (
                   <Stack gap={0}>
-                    {client.accessPolicies.map((policy) => (
+                    {client.accessPolicy.map((policy) => (
                       <ReferenceDisplay key={policy.reference} value={policy} link />
                     ))}
                   </Stack>
