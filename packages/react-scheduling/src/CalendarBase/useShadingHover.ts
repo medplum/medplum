@@ -4,7 +4,7 @@ import type { MouseEvent } from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 import type { DateTimeRange } from '../types';
 
-// The attributes `ShadingBlock` says when its block starts and ends in, in milliseconds.
+// Set by `ShadingBlock`: its block's start and end, in epoch milliseconds.
 const SHADING_START_ATTRIBUTE = 'data-shading-start';
 const SHADING_END_ATTRIBUTE = 'data-shading-end';
 
@@ -13,21 +13,20 @@ const FOREGROUND_EVENT_SELECTOR = '.appointment, .slot';
 
 const MINUTE_MS = 60 * 1000;
 
-// FullCalendar lays its rows out by wall-clock time, which runs an hour more or less than real time across
-// a clock change.
+interface Point {
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
+// The local time, read as if it were UTC. FullCalendar lays its rows out by wall clock, which skips or
+// repeats an hour at a clock change.
 function wallClock(ms: number): number {
   return ms - new Date(ms).getTimezoneOffset() * MINUTE_MS;
 }
 
-// The minute a block shows at a height on screen: the block runs evenly from its start at its top edge to
-// its end at its bottom edge, whatever the grid's rows are.
-function minuteAt(block: Element, clientY: number): number {
-  const start = wallClock(Number(block.getAttribute(SHADING_START_ATTRIBUTE)));
-  const end = wallClock(Number(block.getAttribute(SHADING_END_ATTRIBUTE)));
-  const rect = block.getBoundingClientRect();
-  const share = Math.min(Math.max((clientY - rect.top) / rect.height, 0), 1);
-  // The end is the first instant after the block, so its bottom edge reads as its last minute.
-  const wall = new Date(Math.min(start + share * (end - start), end - 1));
+// The local instant at the start of the minute a wall-clock time falls in.
+function fromWallClockMinute(wallMs: number): number {
+  const wall = new Date(wallMs);
   return new Date(
     wall.getUTCFullYear(),
     wall.getUTCMonth(),
@@ -37,11 +36,19 @@ function minuteAt(block: Element, clientY: number): number {
   ).getTime();
 }
 
-// FullCalendar lays the events' container over the whole of a day's column, in front of the background
-// events, so a block never hears the pointer itself. Ask the document what is under the pointer instead,
-// stopping at an event drawn in front of the block. `elementsFromPoint` skips elements with
-// `pointer-events: none`, so an event the pointer passes through does not hide the block behind it.
-function minuteUnder(clientX: number, clientY: number): number | undefined {
+// The minute at `clientY`, read linearly from the block's top (its start) to its bottom (its end).
+function minuteAt(block: Element, clientY: number): number {
+  const start = wallClock(Number(block.getAttribute(SHADING_START_ATTRIBUTE)));
+  const end = wallClock(Number(block.getAttribute(SHADING_END_ATTRIBUTE)));
+  const rect = block.getBoundingClientRect();
+  const share = Math.min(Math.max((clientY - rect.top) / rect.height, 0), 1);
+  // The end is exclusive, so the bottom edge reads as the last minute.
+  return fromWallClockMinute(Math.min(start + share * (end - start), end - 1));
+}
+
+// FullCalendar's events layer covers each day's column in front of the background events, so a block
+// never gets the pointer. `elementsFromPoint` sees through it, and through any event with `pointer-events: none`.
+function minuteUnder({ clientX, clientY }: Point): number | undefined {
   for (const element of document.elementsFromPoint(clientX, clientY)) {
     if (element.closest(FOREGROUND_EVENT_SELECTOR)) {
       return undefined;
@@ -61,50 +68,49 @@ export interface ShadingHoverProps {
 
 /**
  * Reports the minute under the pointer while it is over a shaded block with no event in front of it.
- * @param blocks - The blocks on show, if any.
- * @param onHoverShading - Called with the minute under the pointer each time it changes, and with
- * `undefined` once the pointer is off the blocks, over an event, or out of the calendar.
- * @returns The handlers to spread onto the element wrapping the calendar; none while there are no blocks.
+ * @param shading - The shading on show, if any. Only watched for changes; the times are read from the drawn blocks.
+ * @param onHoverShading - See `CalendarBaseProps.onHoverShading`.
+ * @returns The handlers to spread onto the calendar's wrapper; none while there is no shading.
  */
 export function useShadingHover(
-  blocks: readonly DateTimeRange[] | undefined,
+  shading: readonly DateTimeRange[] | undefined,
   onHoverShading: ((instant: Date | undefined) => void) | undefined
 ): ShadingHoverProps {
-  const enabled = Boolean(blocks && onHoverShading);
+  const enabled = Boolean(shading && onHoverShading);
   const latestOnHoverShading = useRef(onHoverShading);
   useEffect(() => {
     latestOnHoverShading.current = onHoverShading;
   }, [onHoverShading]);
 
-  const pointer = useRef<{ clientX: number; clientY: number } | undefined>(undefined);
-  const reported = useRef<number | undefined>(undefined);
-  const update = useCallback((): void => {
-    const minute = pointer.current && minuteUnder(pointer.current.clientX, pointer.current.clientY);
-    if (minute !== reported.current) {
-      reported.current = minute;
+  const pointer = useRef<Point | undefined>(undefined);
+  const reportedMinute = useRef<number | undefined>(undefined);
+  const recheck = useCallback((): void => {
+    const minute = pointer.current && minuteUnder(pointer.current);
+    if (minute !== reportedMinute.current) {
+      reportedMinute.current = minute;
       latestOnHoverShading.current?.(minute === undefined ? undefined : new Date(minute));
     }
   }, []);
 
-  // Blocks that change under a pointer that stays put can leave another minute, or none, under it.
+  // New shading can put another minute, or none, under a still pointer.
   useEffect(() => {
     if (!enabled) {
       pointer.current = undefined;
     }
-    update();
-  }, [enabled, blocks, update]);
+    recheck();
+  }, [enabled, shading, recheck]);
 
   const onMouseMove = useCallback(
     (event: MouseEvent): void => {
       pointer.current = { clientX: event.clientX, clientY: event.clientY };
-      update();
+      recheck();
     },
-    [update]
+    [recheck]
   );
   const onMouseLeave = useCallback((): void => {
     pointer.current = undefined;
-    update();
-  }, [update]);
-  // Scrolling the grid moves the blocks under a pointer that stays put.
-  return enabled ? { onMouseMove, onMouseLeave, onScrollCapture: update } : {};
+    recheck();
+  }, [recheck]);
+  // Scrolling the grid moves the blocks under a still pointer.
+  return enabled ? { onMouseMove, onMouseLeave, onScrollCapture: recheck } : {};
 }

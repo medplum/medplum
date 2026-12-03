@@ -70,15 +70,15 @@ export function filterBookedSlots(slots: Slot[], appointments: Appointment[]): S
 }
 
 /**
- * Cuts ranges at each local midnight they cross, into the pieces a time grid draws one per day's column,
- * so that each piece's top and bottom edges stand for its own start and end.
+ * Cuts ranges at each local midnight they cross, into one piece per day.
  * @param ranges - The ranges to cut.
- * @returns The pieces, in the order of the ranges they come from.
+ * @returns The pieces, in order.
  */
 export function splitAtMidnight(ranges: readonly DateTimeRange[]): DateTimeRange[] {
   return ranges.flatMap(({ start, end }) => {
     const pieces: DateTimeRange[] = [];
-    for (let pieceStart = start; pieceStart < end;) {
+    let pieceStart = start;
+    while (pieceStart < end) {
       const midnight = new Date(pieceStart.getFullYear(), pieceStart.getMonth(), pieceStart.getDate() + 1);
       const pieceEnd = midnight < end ? midnight : end;
       pieces.push({ start: pieceStart, end: pieceEnd });

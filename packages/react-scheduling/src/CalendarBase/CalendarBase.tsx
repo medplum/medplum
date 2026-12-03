@@ -222,14 +222,11 @@ export interface CalendarBaseProps extends Omit<
    * the caller merges any that overlap. Not drawn in month view.
    */
   shading?: readonly DateTimeRange[];
-  /** The color `shading` is drawn in: a Mantine theme color such as `teal` or `teal.3`, or any CSS color. Gray when not given. */
+  /** A Mantine theme color such as `teal` or `teal.3`, or any CSS color. Defaults to gray. */
   shadingColor?: MantineColor;
   /**
-   * Called with the instant under the pointer, to the minute, each time that minute changes while the
-   * pointer is over `shading` with no appointment or slot in front of it. The minute is read from the
-   * pointer's height within the block, not snapped to the grid's rows. Called with `undefined` once the
-   * pointer moves off the shading, onto an event in front of it, or out of the calendar, or the shading
-   * goes from under it.
+   * Called with the minute under the pointer, not snapped to the grid's rows, each time it changes while the
+   * pointer is over `shading` with no appointment or slot in front of it, and with `undefined` once it is not.
    */
   onHoverShading?: (instant: Date | undefined) => void;
   loading?: boolean;
@@ -338,10 +335,10 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
       return fhirEventSources;
     }
     const shadingSource: EventSourceInput = {
-      // Transparent, so the theme's own fill stays out of the way of the block's color.
+      // Clears the theme's own fill so only the block's color shows.
       color: 'transparent',
       display: 'background',
-      // Cut per day here rather than by FullCalendar, so each piece knows the times its edges stand for.
+      // Cut here rather than by FullCalendar so each piece carries its own start and end.
       events: splitAtMidnight(shadingOnShow).map((range) => ({
         start: range.start,
         end: range.end,
@@ -443,7 +440,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
   const renderBackgroundEventContent = useCallback(
     (info: EventDisplayInfo): JSX.Element | true => {
       const ext = info.event.extendedProps as ExtendedEvent;
-      // `true` keeps FullCalendar's own content for any other background event.
+      // `true` keeps FullCalendar's default for other background events.
       return ext.type === 'shading' ? <ShadingBlock range={ext.range} color={shadingCssColor} /> : true;
     },
     [shadingCssColor]

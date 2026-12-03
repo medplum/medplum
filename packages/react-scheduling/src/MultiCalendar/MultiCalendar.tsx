@@ -49,14 +49,11 @@ export interface MultiCalendarProps {
    * the caller merges any that overlap. Not drawn in month view.
    */
   shading?: readonly DateTimeRange[];
-  /** The color `shading` is drawn in: a Mantine theme color such as `teal` or `teal.3`, or any CSS color. Gray when not given. */
+  /** A Mantine theme color such as `teal` or `teal.3`, or any CSS color. Defaults to gray. */
   shadingColor?: MantineColor;
   /**
-   * Called with the instant under the pointer, to the minute, each time that minute changes while the
-   * pointer is over `shading` with no appointment or slot in front of it. The minute is read from the
-   * pointer's height within the block, not snapped to the grid's rows. Called with `undefined` once the
-   * pointer moves off the shading, onto an event in front of it, or out of the calendar, or the shading
-   * goes from under it.
+   * Called with the minute under the pointer, not snapped to the grid's rows, each time it changes while the
+   * pointer is over `shading` with no appointment or slot in front of it, and with `undefined` once it is not.
    */
   onHoverShading?: (instant: Date | undefined) => void;
   loading?: boolean;

@@ -728,7 +728,7 @@ describe('CalendarBase', () => {
       Reflect.deleteProperty(document, 'elementsFromPoint');
     });
 
-    test('draws the shading in its color in the time-grid views, beside the hours outside availableTime', async () => {
+    test('draws the shading in its color, alongside the non-business hours, in the time-grid views only', async () => {
       const { container } = setup({
         eventSources: [],
         initialDate,
@@ -764,7 +764,7 @@ describe('CalendarBase', () => {
       underPointer(block);
       fireEvent.mouseMove(calendar, { clientY: 150 }); // A quarter of the way through two hours.
       fireEvent.mouseMove(calendar, { clientY: 151 }); // The same minute.
-      fireEvent.mouseMove(calendar, { clientY: 300 }); // The bottom edge, where the block has ended.
+      fireEvent.mouseMove(calendar, { clientY: 300 }); // The bottom edge reads as the block's last minute.
       underPointer(screen.getByText('Homer Simpson'), block);
       fireEvent.mouseMove(calendar, { clientY: 110 });
       underPointer(block);
@@ -783,7 +783,7 @@ describe('CalendarBase', () => {
       ]);
     });
 
-    test('rechecks a still pointer when the shading changes under it, and listens no more once it is gone', () => {
+    test('rechecks a still pointer when the shading changes, and stops listening once the shading is removed', () => {
       const onHoverShading = vi.fn();
       const { rerender } = setup({ eventSources: [], initialDate, shading: [morning], onHoverShading });
       const calendar = screen.getByTestId('calendar');
@@ -810,8 +810,7 @@ describe('CalendarBase', () => {
       expect(onHoverShading).toHaveBeenCalledTimes(2);
     });
 
-    // A clock change in the US. The runner's zone is fixed for the run (UTC by default), so this runs with
-    // one that observes it: `TZ=America/New_York npm test`.
+    // The US spring-forward. Skipped in the runner's default UTC; run with `TZ=America/New_York npm test`.
     const springForward = new Date(2030, 2, 10);
     test.runIf(springForward.getTimezoneOffset() !== new Date(2030, 2, 11).getTimezoneOffset())(
       'reads the rows by wall-clock time on a day the clocks change',

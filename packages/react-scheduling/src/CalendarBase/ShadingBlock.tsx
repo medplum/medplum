@@ -14,8 +14,7 @@ export interface ShadingBlockProps {
 }
 
 /**
- * A shaded block, drawn behind a day's events across the whole of its column. Carries its times for
- * `useShadingHover` to read the time under the pointer from.
+ * A shaded block behind a day's events. Carries its times in data attributes for `useShadingHover` to read.
  * @param props - The React props.
  * @returns The block.
  */
