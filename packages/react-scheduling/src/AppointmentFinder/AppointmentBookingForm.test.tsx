@@ -13,6 +13,7 @@ import {
   DrOkaforSchedule,
   DrRiveraSchedule,
   ElderJordanPatient,
+  MainClinic,
   UltrasoundImagingService,
 } from '../stories/scheduling';
 import { installAutocompleteTimers, settleAutocomplete } from '../test-utils/asyncAutocomplete';
@@ -49,7 +50,9 @@ installAutocompleteTimers();
 const onBooked = vi.fn();
 
 function setup(medplum: MockClient, props?: Partial<AppointmentBookingFormProps>): void {
-  const element: JSX.Element = <AppointmentBookingForm onBooked={onBooked} {...props} />;
+  const element: JSX.Element = (
+    <AppointmentBookingForm onBooked={onBooked} defaultServiceFacility={MainClinic} {...props} />
+  );
   renderWithMedplum(element, medplum);
 }
 

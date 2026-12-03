@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { useMantineTheme } from '@mantine/core';
-import { createReference, RecurrenceIdExtensionURI, ServiceTypeReferenceURI } from '@medplum/core';
+import {
+  createReference,
+  RecurrenceIdExtensionURI,
+  ServiceTypeReferenceURI,
+  toAppointmentSiteReference,
+} from '@medplum/core';
 import type {
   Appointment,
   Device,
@@ -15,6 +20,7 @@ import { DrAliceSmith, DrAliceSmithSchedule, HomerSimpson, MargeSimpson } from '
 import type { Meta } from '@storybook/react';
 import type { JSX } from 'react';
 import { withFixtures, withMockedDate } from '../stories/decorators';
+import { MainClinic } from '../stories/scheduling';
 import type { MultiCalendarSource } from './MultiCalendar';
 import { MultiCalendar } from './MultiCalendar';
 
@@ -93,6 +99,7 @@ export const Basic = (): JSX.Element => {
           start: '2020-05-05T17:00:00Z',
           end: '2020-05-05T18:00:00Z',
           slot: [{ reference: 'Slot/slot-1' }, { reference: 'Slot/slot-2' }],
+          supportingInformation: [toAppointmentSiteReference(MainClinic)],
           participant: [
             {
               status: 'accepted',
@@ -156,6 +163,7 @@ export const Basic = (): JSX.Element => {
           start: '2020-05-05T17:00:00Z',
           end: '2020-05-05T18:00:00Z',
           slot: [{ reference: 'Slot/slot-r1-1' }],
+          supportingInformation: [toAppointmentSiteReference(MainClinic)],
           participant: [
             {
               status: 'accepted',
@@ -178,6 +186,7 @@ export const Basic = (): JSX.Element => {
           start: '2020-05-05T16:00:00Z',
           end: '2020-05-05T17:00:00Z',
           slot: [],
+          supportingInformation: [toAppointmentSiteReference(MainClinic)],
           participant: [
             {
               status: 'accepted',
@@ -196,6 +205,7 @@ export const Basic = (): JSX.Element => {
           start: '2020-05-04T16:15:00Z',
           end: '2020-05-04T17:00:00Z',
           slot: [],
+          supportingInformation: [toAppointmentSiteReference(MainClinic)],
           participant: [
             {
               status: 'accepted',
@@ -220,6 +230,7 @@ export const Basic = (): JSX.Element => {
           start: '2020-05-04T17:30:00Z',
           end: '2020-05-04T18:15:00Z',
           slot: [],
+          supportingInformation: [toAppointmentSiteReference(MainClinic)],
           participant: [
             {
               status: 'accepted',
@@ -267,6 +278,7 @@ const sampleSources: MultiCalendarSource[] = [
         status: 'booked',
         start: '2020-05-06T17:30:00Z',
         end: '2020-05-06T18:30:00Z',
+        supportingInformation: [toAppointmentSiteReference(MainClinic)],
         participant: [
           {
             status: 'accepted',
@@ -316,6 +328,7 @@ const sampleSources: MultiCalendarSource[] = [
         start: '2020-05-05T18:00:00Z',
         end: '2020-05-05T19:00:00Z',
         slot: [],
+        supportingInformation: [toAppointmentSiteReference(MainClinic)],
         participant: [
           {
             status: 'accepted',
@@ -398,6 +411,7 @@ function colorAppointment(color: string, row: number, status: 'booked' | 'pendin
         extension: [{ url: ServiceTypeReferenceURI, valueReference: createReference(service) }],
       },
     ],
+    supportingInformation: [toAppointmentSiteReference(MainClinic)],
     participant: [
       // No such patient is stored, so the event is labeled with the reference's display.
       { status: 'accepted', actor: { reference: `Patient/${color}`, display: color } },
@@ -487,6 +501,7 @@ function followUpAppointment(
         extension: [{ url: ServiceTypeReferenceURI, valueReference: createReference(followUpVisit) }],
       },
     ],
+    supportingInformation: [toAppointmentSiteReference(MainClinic)],
     participant: [{ status: 'accepted', actor: createReference(HomerSimpson) }],
   };
 }
