@@ -19,8 +19,8 @@ import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type {
   AccessPolicy,
   Binary,
-  Bundle,
   Bot,
+  Bundle,
   ClientApplication,
   DocumentReference,
   OperationDefinitionParameter,
@@ -187,8 +187,8 @@ function canCheckProject(projectId: string): boolean {
  * Saves a report as a DocumentReference with a JSON attachment, both written by the server.
  * The attachment Binary uses the Project as its security context, so only members who can read the Project can read it.
  * The DocumentReference holds no findings, because its readers are not limited the same way.
- * `readLatestReport` trusts a report only when the DocumentReference's `meta.author` is `system`, which no other
- * writer can set, and the attachment still matches its `hash`, so a later change to the Binary is detected.
+ * `readLatestReport` trusts a report only when the DocumentReference and the Binary were both written by the server,
+ * the Binary uses the Project as its security context, and the attachment still matches its `hash`.
  * @param systemRepo - The system repository.
  * @param project - The checked project.
  * @param report - The operation output.
@@ -237,8 +237,7 @@ async function saveReport(
 
 /**
  * Loads the newest report the server saved for the project.
- * Reports whose DocumentReference was not written by the server, or whose attachment no longer matches its hash,
- * are skipped.
+ * Reports not saved by `saveReport`, or whose attachment no longer matches its hash, are skipped.
  * @param systemRepo - The system repository.
  * @param project - The project.
  * @returns The saved operation output, or undefined when none is found.
@@ -263,7 +262,10 @@ async function readLatestReport(
       continue;
     }
     const binary = await systemRepo.readReference<Binary>({ reference: attachment.url }).catch(() => undefined);
-    if (!binary) {
+    if (
+      binary?.meta?.author?.reference !== 'system' ||
+      binary.securityContext?.reference !== getReferenceString(project)
+    ) {
       continue;
     }
     const content = await readStreamToString(await getBinaryStorage().readBinary(binary));

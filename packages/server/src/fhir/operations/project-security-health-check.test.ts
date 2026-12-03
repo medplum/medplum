@@ -16,9 +16,11 @@ import type {
 } from '@medplum/fhirtypes';
 import { createHash, randomUUID } from 'crypto';
 import express from 'express';
+import { Readable } from 'node:stream';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
+import { getBinaryStorage } from '../../storage/loader';
 import { addTestUser, createTestProject, withTestContext } from '../../test.setup';
 import { getProjectSystemRepo } from '../repo';
 import { SECURITY_REPORT_IDENTIFIER_SYSTEM } from './project-security-health-check';
@@ -237,6 +239,45 @@ describe('Project $security-health-check', () => {
       .send(JSON.stringify(EMPTY_REPORT));
     expect(changed.status).toBe(200);
     expect((await getReport()).status).toBe(404);
+  });
+
+  test('Report requires a Binary saved for the project', async () => {
+    const other = await withTestContext(() =>
+      createTestProject({ withAccessToken: true, membership: { admin: true } })
+    );
+    const systemRepo = await getProjectSystemRepo(other.project);
+    const content = JSON.stringify(EMPTY_REPORT);
+    const doc = await systemRepo.createResource<DocumentReference>({
+      resourceType: 'DocumentReference',
+      meta: { project: other.project.id },
+      status: 'current',
+      identifier: [{ system: SECURITY_REPORT_IDENTIFIER_SYSTEM, value: randomUUID() }],
+      content: [
+        {
+          attachment: {
+            contentType: ContentType.JSON,
+            url: 'https://example.com/report.json',
+            hash: createHash('sha1').update(content).digest('base64'),
+          },
+        },
+      ],
+    });
+    const binary = await systemRepo.createResource<Binary>({
+      resourceType: 'Binary',
+      meta: { project: other.project.id },
+      contentType: ContentType.JSON,
+      securityContext: createReference(doc),
+    });
+    await getBinaryStorage().writeBinary(binary, 'report.json', ContentType.JSON, Readable.from(content));
+    await systemRepo.patchResource('DocumentReference', doc.id, [
+      { op: 'replace', path: '/content/0/attachment/url', value: `Binary/${binary.id}` },
+      { op: 'replace', path: '/meta/author', value: { reference: 'system' } },
+    ]);
+
+    const res = await request(app)
+      .get(`/fhir/R4/Project/${other.project.id}/$security-health-check-report`)
+      .set('Authorization', `Bearer ${other.accessToken}`);
+    expect(res.status).toBe(404);
   });
 
   test('Forbidden for non-admins', async () => {
