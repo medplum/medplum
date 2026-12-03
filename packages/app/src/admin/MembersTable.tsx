@@ -12,7 +12,7 @@ import type { JSX, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { getProjectId } from '../utils';
-import { getMemberFilters } from './memberSearch';
+import { getMemberFilters, SEARCH_DEBOUNCE_MS } from './memberSearch';
 import type { MfaMethod } from './mfa';
 import { getAllowedMfaMethods, getEnrolledMfaMethods } from './mfa';
 
@@ -36,8 +36,6 @@ export interface MemberTableProps {
   /** Shows a search box that matches members by profile name or User email. */
   readonly showSearch?: boolean;
 }
-
-const SEARCH_DEBOUNCE_MS = 300;
 
 const MFA_ENROLLMENT_COLUMN_NAMES: Record<MfaMethod, string> = {
   totp: 'MFA: Authenticator',

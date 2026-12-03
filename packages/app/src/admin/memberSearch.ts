@@ -3,6 +3,8 @@
 import type { Filter } from '@medplum/core';
 import { escapeSearchValue, Operator } from '@medplum/core';
 
+export const SEARCH_DEBOUNCE_MS = 300;
+
 export function getMemberFilters(projectId: string | undefined, profileType: string, query: string): Filter[] {
   const filters: Filter[] = [
     { code: 'project', operator: Operator.EQUALS, value: 'Project/' + projectId },

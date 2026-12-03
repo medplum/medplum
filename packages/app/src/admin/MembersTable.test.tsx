@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { sleep } from '@medplum/core';
 import { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
 import { MemoryRouter } from 'react-router';
 import type { MockInstance } from 'vitest';
 import { act, fireEvent, render, renderAppRoutes, screen, waitFor } from '../test-utils/render';
+import { SEARCH_DEBOUNCE_MS } from './memberSearch';
 import { MemberTable } from './MembersTable';
 
 const medplum = new MockClient();
@@ -18,7 +18,18 @@ function getLastSearchParams(searchSpy: MockInstance<MockClient['search']>): URL
   return new URLSearchParams(searchSpy.mock.calls.at(-1)?.[1] as string);
 }
 
+async function typeSearch(input: HTMLElement, value: string): Promise<void> {
+  await act(async () => {
+    fireEvent.change(input, { target: { value } });
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+  });
+}
+
 describe('MemberTable (Users page)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeAll(() => {
     medplum.setActiveLoginOverride({
       accessToken: '123',
@@ -121,6 +132,7 @@ describe('MemberTable (Users page)', () => {
   });
 
   test('Search box searches by name or email, follows the profile type, and clears', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const searchSpy = vi.spyOn(medplum, 'search');
     await setup('/admin/users');
     const input = await screen.findByPlaceholderText('Search');
@@ -128,15 +140,10 @@ describe('MemberTable (Users page)', () => {
     expect(getLastSearchParams(searchSpy).get('_filter')).toBeNull();
 
     const callCount = searchSpy.mock.calls.length;
-    await act(async () => {
-      fireEvent.change(input, { target: { value: '  ' } });
-      await sleep(400);
-    });
+    await typeSearch(input, '  ');
     expect(searchSpy).toHaveBeenCalledTimes(callCount);
 
-    await act(async () => {
-      fireEvent.change(input, { target: { value: 'alice' } });
-    });
+    await typeSearch(input, 'alice');
     await waitFor(() =>
       expect(getLastSearchParams(searchSpy).get('_filter')).toBe(
         'profile:Patient.name co "alice" or profile:Practitioner.name co "alice" or ' +
@@ -154,9 +161,7 @@ describe('MemberTable (Users page)', () => {
     );
     expect(getLastSearchParams(searchSpy).get('profile-type')).toBe('Practitioner');
 
-    await act(async () => {
-      fireEvent.change(input, { target: { value: '' } });
-    });
+    await typeSearch(input, '');
     await waitFor(() => expect(getLastSearchParams(searchSpy).get('_filter')).toBeNull());
     expect(getLastSearchParams(searchSpy).get('profile-type')).toBe('Practitioner');
 
