@@ -196,15 +196,15 @@ export interface AppointmentProposalFormProps {
   /** Called with the visit type as it changes. */
   readonly onChangeService?: (service: WithId<HealthcareService> | undefined) => void;
   /**
-   * Called with the offered time the pointer or keyboard focus last moved onto, and with
-   * `undefined` on any leave or blur, or once that time goes.
+   * Called with the offered appointment the pointer or keyboard focus last moved onto, and with
+   * `undefined` on any leave or blur, or once that appointment goes.
    */
-  readonly onHoverTime?: (time: Appointment | undefined) => void;
+  readonly onHoverAppointment?: (appointment: Appointment | undefined) => void;
   /**
-   * An offered time to mark among the times, such as the one under the pointer on a host's
-   * calendar. Matched by value. The picked time shows as picked instead.
+   * An offered appointment to mark among the times, such as the one under the pointer on a host's
+   * calendar. Matched by value. The picked appointment shows as picked instead.
    */
-  readonly highlightedTime?: Appointment;
+  readonly highlightedAppointment?: Appointment;
   /** Called whenever the form starts or stops holding answers beyond the ones it opened with. */
   readonly onDirtyChange?: (dirty: boolean) => void;
   /**
@@ -284,8 +284,8 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     defaultDateTime,
     mrnSystem,
     onChangeService,
-    onHoverTime,
-    highlightedTime,
+    onHoverAppointment,
+    highlightedAppointment,
     onDirtyChange,
     onChangeProposal,
     procedureBinding = DEFAULT_PROCEDURE_VALUE_SET,
@@ -962,8 +962,8 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
                   // A typed time is written as typed, even when the search offers the same one.
                   selected={picked}
                   onSelectAppointment={chooseTime}
-                  onHoverAppointment={onHoverTime}
-                  highlighted={highlightedTime}
+                  onHoverAppointment={onHoverAppointment}
+                  highlighted={highlightedAppointment}
                 />
               ))}
             {settled && (

@@ -1257,28 +1257,28 @@ describe('AppointmentProposalForm', () => {
 
     test('Reports the time under the pointer or focus, and undefined once it leaves or the times go', async () => {
       const [early, late] = offerTimes();
-      const onHoverTime = vi.fn();
-      const [first, second] = await searchForRivera({ onHoverTime });
+      const onHoverAppointment = vi.fn();
+      const [first, second] = await searchForRivera({ onHoverAppointment });
 
       fireEvent.mouseEnter(first);
-      expect(onHoverTime).toHaveBeenLastCalledWith(early);
+      expect(onHoverAppointment).toHaveBeenLastCalledWith(early);
       fireEvent.mouseLeave(first);
-      expect(onHoverTime).toHaveBeenLastCalledWith(undefined);
+      expect(onHoverAppointment).toHaveBeenLastCalledWith(undefined);
       fireEvent.focus(second);
-      expect(onHoverTime).toHaveBeenLastCalledWith(late);
+      expect(onHoverAppointment).toHaveBeenLastCalledWith(late);
       fireEvent.blur(second);
-      expect(onHoverTime).toHaveBeenLastCalledWith(undefined);
+      expect(onHoverAppointment).toHaveBeenLastCalledWith(undefined);
 
       // Removed while under the pointer, so it gets no leave.
       fireEvent.mouseEnter(first);
-      onHoverTime.mockClear();
+      onHoverAppointment.mockClear();
       await removePill('Dr. Maya Rivera');
-      expect(onHoverTime.mock.calls).toEqual([[undefined]]);
+      expect(onHoverAppointment.mock.calls).toEqual([[undefined]]);
     });
 
     test('Marks the highlighted time, matched by value', async () => {
       const [, late] = offerTimes();
-      const [first, second] = await searchForRivera({ highlightedTime: { ...late } });
+      const [first, second] = await searchForRivera({ highlightedAppointment: { ...late } });
 
       expect(second).toHaveAttribute('data-variant', 'light');
       expect(first).toHaveAttribute('data-variant', 'outline');
