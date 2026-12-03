@@ -17,7 +17,18 @@ import themePlugin from '@fullcalendar/react/themes/classic';
 import '@fullcalendar/react/themes/classic/palette.css';
 import '@fullcalendar/react/themes/classic/theme.css';
 import timeGridPlugin from '@fullcalendar/react/timegrid';
-import { ActionIcon, Button, Group, Loader, NativeSelect, Text, useComputedColorScheme } from '@mantine/core';
+import type { MantineColor } from '@mantine/core';
+import {
+  ActionIcon,
+  Button,
+  getThemeColor,
+  Group,
+  Loader,
+  NativeSelect,
+  Text,
+  useComputedColorScheme,
+  useMantineTheme,
+} from '@mantine/core';
 import { useDebouncedCallback } from '@mantine/hooks';
 import type { WithId } from '@medplum/core';
 import { assertNever } from '@medplum/core';
@@ -31,7 +42,9 @@ import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import type { CalendarSelection, DateTimeRange } from '../types';
 import { AppointmentPatientName } from './AppointmentPatientName';
 import classes from './CalendarBase.module.css';
-import { availableTimeToBusinessHoursEntry, filterBookedSlots } from './CalendarBase.utils';
+import { availableTimeToBusinessHoursEntry, filterBookedSlots, splitAtMidnight } from './CalendarBase.utils';
+import { ShadingBlock } from './ShadingBlock';
+import { useShadingHover } from './useShadingHover';
 
 export interface FhirEventSource {
   schedule?: WithId<Schedule>;
@@ -56,6 +69,11 @@ export type ExtendedEvent = (
       type: 'slot';
       slot: Slot;
       schedule?: WithId<Schedule>;
+    }
+  | {
+      type: 'shading';
+      /** The part of a shaded block one day's column shows. */
+      range: DateTimeRange;
     }
 ) & {
   interactive?: boolean;
@@ -199,6 +217,21 @@ export interface CalendarBaseProps extends Omit<
   onRangeChange?: (range: DateTimeRange) => void;
   className?: string;
   availableTime?: HealthcareServiceAvailableTime[];
+  /**
+   * Stretches of time shaded behind the events, such as when a visit could be booked. Drawn as given, so
+   * the caller merges any that overlap. Not drawn in month view.
+   */
+  shading?: readonly DateTimeRange[];
+  /** The color `shading` is drawn in: a Mantine theme color such as `teal` or `teal.3`, or any CSS color. Gray when not given. */
+  shadingColor?: MantineColor;
+  /**
+   * Called with the instant under the pointer, to the minute, each time that minute changes while the
+   * pointer is over `shading` with no appointment or slot in front of it. The minute is read from the
+   * pointer's height within the block, not snapped to the grid's rows. Called with `undefined` once the
+   * pointer moves off the shading, onto an event in front of it, or out of the calendar, or the shading
+   * goes from under it.
+   */
+  onHoverShading?: (instant: Date | undefined) => void;
   loading?: boolean;
   /** Placed at the start of the toolbar, before the navigation buttons. */
   toolbarStart?: ReactNode;
@@ -248,6 +281,9 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     onRangeChange,
     className,
     availableTime,
+    shading,
+    shadingColor = 'gray',
+    onHoverShading,
     onSelectAppointment,
     onSelectSlot,
     onDoubleClickAppointment,
@@ -262,7 +298,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     ...fullCalendarProps
   } = props;
 
-  const eventSources = useMemo(
+  const fhirEventSources = useMemo(
     () =>
       props.eventSources.map((fhirSource): EventSourceInput => {
         const { schedule, slots, appointments, interactive, label, ...source } = fhirSource;
@@ -295,6 +331,26 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     ]
   );
 
+  // Month view has no time grid to shade.
+  const shadingOnShow = viewType === 'dayGridMonth' || !shading?.length ? undefined : shading;
+  const eventSources = useMemo((): EventSourceInput[] => {
+    if (!shadingOnShow) {
+      return fhirEventSources;
+    }
+    const shadingSource: EventSourceInput = {
+      // Transparent, so the theme's own fill stays out of the way of the block's color.
+      color: 'transparent',
+      display: 'background',
+      // Cut per day here rather than by FullCalendar, so each piece knows the times its edges stand for.
+      events: splitAtMidnight(shadingOnShow).map((range) => ({
+        start: range.start,
+        end: range.end,
+        extendedProps: { type: 'shading', range } satisfies ExtendedEvent,
+      })),
+    };
+    return [...fhirEventSources, shadingSource];
+  }, [fhirEventSources, shadingOnShow]);
+
   const rawEventClick = useCallback(
     (eventClickInfo: EventClickInfo) => {
       const ext = eventClickInfo.event.extendedProps as ExtendedEvent;
@@ -306,7 +362,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         onSelectAppointment?.(ext.appointment, ext.schedule);
       } else if (ext.type === 'slot') {
         onSelectSlot?.(ext.slot, ext.schedule);
-      } else {
+      } else if (ext.type !== 'shading') {
         assertNever(ext);
       }
     },
@@ -321,7 +377,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         return true;
       } else if (ext.type === 'slot') {
         onDoubleClickSlot?.(ext.slot, ext.schedule);
-      } else {
+      } else if (ext.type !== 'shading') {
         assertNever(ext);
       }
       return false;
@@ -382,8 +438,21 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     }
   }, [startMs, endMs]);
 
+  const theme = useMantineTheme();
+  const shadingCssColor = getThemeColor(shadingColor, theme);
+  const renderBackgroundEventContent = useCallback(
+    (info: EventDisplayInfo): JSX.Element | true => {
+      const ext = info.event.extendedProps as ExtendedEvent;
+      // `true` keeps FullCalendar's own content for any other background event.
+      return ext.type === 'shading' ? <ShadingBlock range={ext.range} color={shadingCssColor} /> : true;
+    },
+    [shadingCssColor]
+  );
+
+  const shadingHoverProps = useShadingHover(shadingOnShow, onHoverShading);
+
   return (
-    <div data-testid="calendar" className={cx(classes.wrapper, className)}>
+    <div data-testid="calendar" className={cx(classes.wrapper, className)} {...shadingHoverProps}>
       <Group justify="space-between" pb="sm">
         <Group gap="md">
           {toolbarStart}
@@ -468,6 +537,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
           onSelectInterval?.({ start: eventInfo.start, end: eventInfo.end, allDay: eventInfo.allDay });
         }}
         eventContent={renderEventContent}
+        backgroundEventContent={renderBackgroundEventContent}
         dayHeaderContent={renderDayHeaderContent}
         dayCellTopInnerClass={classes.dayCellTopInner}
         slotHeaderInnerClass={classes.slotHeaderInner}

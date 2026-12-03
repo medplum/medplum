@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { useMantineTheme } from '@mantine/core';
+import { Text, useMantineTheme } from '@mantine/core';
 import {
   createReference,
   RecurrenceIdExtensionURI,
@@ -19,8 +19,10 @@ import type {
 import { DrAliceSmith, DrAliceSmithSchedule, HomerSimpson, MargeSimpson } from '@medplum/mock';
 import type { Meta } from '@storybook/react';
 import type { JSX } from 'react';
+import { useState } from 'react';
 import { withFixtures, withMockedDate } from '../stories/decorators';
 import { MainClinic } from '../stories/scheduling';
+import type { DateTimeRange } from '../types';
 import type { MultiCalendarSource } from './MultiCalendar';
 import { MultiCalendar } from './MultiCalendar';
 
@@ -371,6 +373,43 @@ export const WithHoursOfAvailability = (): JSX.Element => {
           alert(`Double-clicked Appointment/${appointment.id} from Schedule/${schedule?.id}`)
         }
         availableTime={availableTime}
+      />
+    </div>
+  );
+};
+
+// In the week of the mocked Monday, May 4. Thursday's evening block runs past midnight into Friday.
+const shading: DateTimeRange[] = [
+  { start: new Date(2020, 4, 4, 8), end: new Date(2020, 4, 4, 12) },
+  { start: new Date(2020, 4, 5, 13), end: new Date(2020, 4, 5, 17, 30) },
+  { start: new Date(2020, 4, 6, 8), end: new Date(2020, 4, 6, 18) },
+  { start: new Date(2020, 4, 7, 9), end: new Date(2020, 4, 7, 11) },
+  { start: new Date(2020, 4, 7, 20), end: new Date(2020, 4, 8, 2) },
+];
+
+export const WithShading = (): JSX.Element => {
+  const [hovered, setHovered] = useState<Date>();
+  return (
+    <div style={{ height: 600, padding: '1em' }}>
+      <MultiCalendar
+        sources={sampleSources}
+        shading={shading}
+        shadingColor="teal"
+        onHoverShading={setHovered}
+        availableTime={[
+          {
+            daysOfWeek: ['mon', 'tue', 'wed', 'thu', 'fri'],
+            availableStartTime: '08:00:00',
+            availableEndTime: '18:00:00',
+          },
+        ]}
+        toolbarEnd={
+          <Text size="sm" w={140}>
+            {hovered
+              ? hovered.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+              : 'Off the shading'}
+          </Text>
+        }
       />
     </div>
   );

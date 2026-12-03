@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { MantineThemeColors } from '@mantine/core';
+import type { MantineColor, MantineThemeColors } from '@mantine/core';
 import { useMantineTheme } from '@mantine/core';
 import type { WithId } from '@medplum/core';
 import type { Appointment, HealthcareServiceAvailableTime, Schedule, Slot } from '@medplum/fhirtypes';
@@ -44,6 +44,21 @@ export interface MultiCalendarProps {
   selectedId?: string;
   className?: string;
   availableTime?: HealthcareServiceAvailableTime[];
+  /**
+   * Stretches of time shaded behind the events, such as when a visit could be booked. Drawn as given, so
+   * the caller merges any that overlap. Not drawn in month view.
+   */
+  shading?: readonly DateTimeRange[];
+  /** The color `shading` is drawn in: a Mantine theme color such as `teal` or `teal.3`, or any CSS color. Gray when not given. */
+  shadingColor?: MantineColor;
+  /**
+   * Called with the instant under the pointer, to the minute, each time that minute changes while the
+   * pointer is over `shading` with no appointment or slot in front of it. The minute is read from the
+   * pointer's height within the block, not snapped to the grid's rows. Called with `undefined` once the
+   * pointer moves off the shading, onto an event in front of it, or out of the calendar, or the shading
+   * goes from under it.
+   */
+  onHoverShading?: (instant: Date | undefined) => void;
   loading?: boolean;
   /** Placed at the start of the toolbar, before the navigation buttons. */
   toolbarStart?: ReactNode;
