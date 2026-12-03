@@ -56,7 +56,7 @@ import {
 
 const HISTORY_PAGE_SIZE = 100;
 const MAX_CONCURRENT_READS = 5;
-const PERSON_PROFILE_TYPES = ['Patient', 'Practitioner', 'RelatedPerson'];
+const PERSON_PROFILE_TYPES = new Set(['Patient', 'Practitioner', 'RelatedPerson']);
 const MAX_REPORTS_SCANNED = 100;
 
 export const SECURITY_REPORT_IDENTIFIER_SYSTEM = 'https://medplum.com/fhir/security-health-check-report';
@@ -440,7 +440,7 @@ async function readPersonProfiles(
     ...new Set(
       memberships
         .map((m) => m.profile.reference)
-        .filter((ref): ref is string => !!ref && PERSON_PROFILE_TYPES.includes(ref.split('/')[0]))
+        .filter((ref): ref is string => !!ref && PERSON_PROFILE_TYPES.has(ref.split('/')[0]))
     ),
   ].map((reference) => ({ reference }));
   if (references.length === 0) {

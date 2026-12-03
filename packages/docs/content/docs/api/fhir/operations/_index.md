@@ -306,8 +306,6 @@ Project management and system operations.
 - [Project/$clone](/docs/api/fhir/operations/project-clone) - Clone a Medplum project
 - [Project/$init](/docs/api/fhir/operations/project-init) - Initialize a new project
 - [Project/$rate-limits](/docs/api/fhir/operations/project-rate-limits) - View FHIR interaction quota usage
-- [Project/$security-health-check](/docs/api/fhir/operations/project-security-health-check) - Review project security configuration
-- [Project/$security-health-check-report](/docs/api/fhir/operations/project-security-health-check#get-the-last-saved-report) - Get the last saved security health check report
 - [$expunge](/docs/api/fhir/operations/expunge) - Permanently delete resources
 - [$resend](/docs/api/fhir/operations/resend) - Resend a subscription notification
 - [$set-accounts](/docs/api/fhir/operations/set-accounts) - Set resource account references
