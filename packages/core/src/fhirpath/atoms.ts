@@ -7,6 +7,7 @@ import type { TypedValue } from '../types';
 import { isResource, PropertyType } from '../types';
 import type { TypedValueWithPath } from '../typeschema/crawler';
 import { getTypedPropertyValueWithPath } from '../typeschema/crawler';
+import { isResourceType } from '../typeschema/types';
 import { functions, getTypeName } from './functions';
 import {
   booleanToTypedValue,
@@ -74,9 +75,13 @@ export class LiteralAtom implements Atom {
 
 export class SymbolAtom implements Atom {
   readonly name: string;
+  /** Capitalized names may be resource types, e.g. "Patient" in "Patient.name" */
+  private readonly capitalized: boolean;
 
   constructor(name: string) {
     this.name = name;
+    const firstChar = name.charCodeAt(0);
+    this.capitalized = firstChar >= 65 && firstChar <= 90; // 'A' to 'Z'
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
@@ -117,6 +122,10 @@ export class SymbolAtom implements Atom {
         (typedValue as TypedValueWithPath).path = input.resourceType;
       }
       return typedValue;
+    }
+    if (this.capitalized && isResourceType(this.name)) {
+      // A resource type other than the input's, e.g. "Practitioner" in "Patient.name | Practitioner.name"
+      return undefined;
     }
     return getTypedPropertyValueWithPath(typedValue, this.name);
   }
