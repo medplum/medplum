@@ -43,6 +43,7 @@ export type FhirRequest = {
 };
 
 export type FhirRequestConfig = {
+  auditEventSearchOnReader?: boolean;
   chainedSearchOnReader?: boolean;
   graphqlBatchedSearchSize?: number;
   graphqlMaxDepth?: number;
@@ -151,6 +152,7 @@ function setSearchRepositoryMode(
   }
   if (
     req.config?.searchOnReader ||
+    (req.config?.auditEventSearchOnReader && searchRequest.resourceType === 'AuditEvent') ||
     (req.config?.chainedSearchOnReader && searchRequest.filters?.some(isChainedSearchFilter))
   ) {
     repo.setMode(RepositoryMode.READER);

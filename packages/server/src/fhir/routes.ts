@@ -522,6 +522,8 @@ protectedRoutes.use('{*splat}', async function routeFhirRequest(req: Request, re
     body: req.body ?? {},
     headers: req.headers,
     config: {
+      auditEventSearchOnReader: ctx.project.systemSetting?.find((s) => s.name === 'auditEventSearchOnReader')
+        ?.valueBoolean,
       chainedSearchOnReader: ctx.project.systemSetting?.find((s) => s.name === 'chainedSearchOnReader')?.valueBoolean,
       graphqlBatchedSearchSize: ctx.project.systemSetting?.find((s) => s.name === 'graphqlBatchedSearchSize')
         ?.valueInteger,
