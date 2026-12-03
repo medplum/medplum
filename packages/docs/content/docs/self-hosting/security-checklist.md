@@ -16,25 +16,25 @@ The commands below use the [Medplum CLI](/docs/self-hosting/super-admin-cli), si
 
 ## Summary
 
-| Area                | Setting                                                | Recommended                                   | Default             |
-| ------------------- | ------------------------------------------------------ | --------------------------------------------- | ------------------- |
-| Registration        | `registerEnabled`                                      | `false`, unless you need self-service sign-up | `true`              |
-| Registration        | `newProjectRegistrationEnabled`                        | `false`                                       | `true`              |
-| Registration        | `Project.setting` `openPatientRegistration`            | Unset, unless patients self-register          | Unset (off)         |
-| Default credentials | `defaultSuperAdminEmail` / `defaultSuperAdminPassword` | Changed before first start, then removed      | `admin@example.com` |
-| Super Admin         | `Project.superAdmin`                                   | One project, a small named list of members    | Seed project only   |
-| Access policies     | `ProjectMembership.accessPolicy` / `access`            | Set on every non-admin membership             | Profile default     |
-| Storage             | Bucket public access                                   | Blocked                                       | Blocked (AWS CDK)   |
-| Storage             | `signingKey`, `signingKeyId`                           | Set                                           | None                |
-| Storage             | `Binary.securityContext`                               | Set on every PHI-bearing `Binary`             | Unset               |
-| CORS                | `allowedOrigins`                                       | Explicit list of your app origins; never `*`  | `appBaseUrl` only   |
-| Authentication      | `Project.setting` `mfaRequired`                        | `true` for staff projects                     | `false`             |
-| Authentication      | `ClientApplication.accessTokenLifetime`                | `1h` or shorter                               | `1h`                |
-| Authentication      | `ClientApplication.refreshTokenLifetime`               | As short as your workflows allow              | `2w`                |
-| Bots                | `Project.features` `bots`                              | Only on projects that run Bots                | Off                 |
-| Bots                | `vmContextBotsEnabled`                                 | `false`                                       | `false`             |
-| Outbound requests   | `allowUnsafeOutbound`                                  | `false`                                       | `false`             |
-| Audit logging       | `saveAuditEvents` and/or `logAuditEvents`              | At least one `true`                           | `false`             |
+| Area                | Setting                                                | Recommended                                   | Default                 |
+| ------------------- | ------------------------------------------------------ | --------------------------------------------- | ----------------------- |
+| Registration        | `registerEnabled`                                      | `false`, unless you need self-service sign-up | `true`                  |
+| Registration        | `newProjectRegistrationEnabled`                        | `false`                                       | `true`                  |
+| Registration        | `Project.setting` `openPatientRegistration`            | Unset, unless patients self-register          | Unset (off)             |
+| Default credentials | `defaultSuperAdminEmail` / `defaultSuperAdminPassword` | Changed before first start, then removed      | `admin@example.com`     |
+| Super Admin         | `Project.superAdmin`                                   | One project, a small named list of members    | Seed project only       |
+| Access policies     | `ProjectMembership.accessPolicy` / `access`            | Set on every non-admin membership             | Profile default         |
+| Storage             | Bucket public access                                   | Blocked                                       | Blocked (AWS CDK)       |
+| Storage             | `signingKey`, `signingKeyId`                           | Set                                           | See [Storage](#storage) |
+| Storage             | `Binary.securityContext`                               | Set on every PHI-bearing `Binary`             | Unset                   |
+| CORS                | `allowedOrigins`                                       | Explicit list of your app origins; never `*`  | `appBaseUrl` only       |
+| Authentication      | `Project.setting` `mfaRequired`                        | `true` for staff projects                     | `false`                 |
+| Authentication      | `ClientApplication.accessTokenLifetime`                | `1h` or shorter                               | `1h`                    |
+| Authentication      | `ClientApplication.refreshTokenLifetime`               | As short as your workflows allow              | `2w`                    |
+| Bots                | `Project.features` `bots`                              | Only on projects that run Bots                | Off                     |
+| Bots                | `vmContextBotsEnabled`                                 | `false`                                       | `false`                 |
+| Outbound requests   | `allowUnsafeOutbound`                                  | `false`                                       | `false`                 |
+| Audit logging       | `saveAuditEvents` and/or `logAuditEvents`              | At least one `true`                           | `false`                 |
 
 ## Registration
 
@@ -54,6 +54,8 @@ Related settings:
 - [`requireVerifiedEmailForProjectCreation`](/docs/self-hosting/server-config#requireverifiedemailforprojectcreation): if you allow project creation, require a verified email first.
 - `Project.setting` `allowedPractitionerEmailDomain`: limit Practitioner invites in a project to your organization's email domains.
 - [`blockedEmailDomains`](/docs/self-hosting/server-config#blockedemaildomains): reject Practitioner invites to listed email domains in every project, such as disposable email providers.
+
+The two email domain settings only apply to invites. They do not apply to self-registration; use `registerEnabled` and `newProjectRegistrationEnabled` for that.
 
 **Verify:** Try to register with an email address that is not in any project. With `registerEnabled` set to `false`, the server responds with `Registration is disabled`.
 
@@ -79,13 +81,14 @@ On first start, the server creates a Super Admin user from [`defaultSuperAdminEm
 
 - [ ] Sign in as the seeded Super Admin and change the password immediately, or set both values before the first start.
 - [ ] Remove `defaultSuperAdminPassword` and `defaultSuperAdminClientSecret` from your config after the first start. They are only read the first time the server seeds an empty database.
+- [ ] If `defaultSuperAdminClientId` and `defaultSuperAdminClientSecret` were both set at first start, the server created a Super Admin `ClientApplication` that stays active. Rotate its secret with [`$rotate-secret`](/docs/api/fhir/operations/rotate-client-secret), or delete the client if you do not use it.
 - [ ] Enable MFA on the Super Admin account (see [Authentication](#authentication)).
 
 **Verify:** Signing in as `admin@example.com` with `medplum_admin` fails.
 
 ## Super Admin
 
-Members of any project with `Project.superAdmin` set to `true` can read and change every resource on the server, including other projects, users, and server configuration. See the [Super Admin Guide](/docs/self-hosting/super-admin-guide).
+Members of any project with `Project.superAdmin` set to `true` can read and change every resource on the server, including other projects and users, and can run server-wide admin operations. See the [Super Admin Guide](/docs/self-hosting/super-admin-guide).
 
 - [ ] Only one project has `superAdmin` set to `true`, normally the seeded "Super Admin" project.
 - [ ] Its members are a short, named list of operators. Review it on a regular schedule.
@@ -109,7 +112,7 @@ If you have more than 1,000 projects, follow the `next` links in the response.
 A [`ProjectMembership`](/docs/api/fhir/medplum/projectmembership) with no access policy has read and write access to every resource in its project. Restrict users, Bots, and `ClientApplication`s with [access policies](/docs/access/access-policies).
 
 - [ ] Each project has `defaultAccessPolicies` for every profile type it uses. New projects get these automatically; projects created before this feature may not. See [Default Access Policies](/docs/access/access-policies#default-access-policies).
-- [ ] Every non-admin membership has an `accessPolicy` or `access` entry.
+- [ ] Every non-admin membership has an `accessPolicy` or `access` entry, and admin memberships use the project's `Admin` default where one exists.
 - [ ] Policies for patients, caregivers, and tenants use parameterized criteria (`%patient`, or a tenant parameter such as `%organization`) rather than one policy per user. See [Parameterized Policies](/docs/access/access-policies#parameterized-policies) and [Multi-Tenant Access Control](/docs/access/multi-tenant-access-policy).
 - [ ] Access rules are enforced by access policies on the server, not by filtering in application code.
 - [ ] If users must only connect from known networks, policies include [IP access rules](/docs/access/ip-access-rules) that end with a `*` block rule. The server trusts one proxy hop for the client IP, so check the IP the server records (`AuditEvent.agent.network.address`) if you add proxies in front of the load balancer.
@@ -130,7 +133,7 @@ Each membership this returns has unrestricted access to the project.
 Binary content (files, PDFs, images) is stored outside the database, in S3, Azure Blob Storage, Google Cloud Storage, or a local directory. Clients download it through short-lived presigned URLs.
 
 - [ ] **The bucket is not public.** The AWS CDK stack creates the storage bucket with all public access blocked, S3-managed encryption, TLS required, and versioning. If you created the bucket yourself or use another cloud, confirm the equivalent settings.
-- [ ] **Presigned URLs are signed.** Set [`signingKey`](/docs/self-hosting/server-config#signingkey-required), [`signingKeyId`](/docs/self-hosting/server-config#signingkeyid-required), and [`signingKeyPassphrase`](/docs/self-hosting/server-config#signingkeypassphrase-required). See [Presigned URLs](/docs/self-hosting/presigned-urls). Presigned URLs expire after one hour; this is not configurable.
+- [ ] **A persistent signing key is configured.** Set [`signingKey`](/docs/self-hosting/server-config#signingkey-required), [`signingKeyId`](/docs/self-hosting/server-config#signingkeyid-required), and [`signingKeyPassphrase`](/docs/self-hosting/server-config#signingkeypassphrase-required). See [Presigned URLs](/docs/self-hosting/presigned-urls). Download URLs are signed either way, but without these settings: on AWS, the server returns S3 presigned URLs that go straight to the bucket instead of through CloudFront; with built-in storage, the server generates a temporary key for each process, so URLs fail across a cluster and after a restart. Presigned URLs expire after one hour; this is not configurable.
 - [ ] **`Binary` resources that hold PHI have a `securityContext`.** Without one, any user who can read `Binary` can download the file if they know its ID. See [Binary Security Context](/docs/access/binary-security-context).
 - [ ] **PHI is not stored inline in `Attachment.data`.** Upload files as `Binary` resources and reference them with `Attachment.url`.
 - [ ] **Malware scanning is on**, if users upload files. On AWS, set the CDK `guardDutyMalwareProtectionEnabled` setting and follow [Update Bucket Policies](/docs/self-hosting/install-on-aws#update-bucket-policies). See also [`Binary/$scan`](/docs/api/fhir/operations/binary-scan).
@@ -145,12 +148,13 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://storage.example.com/binary/<bi
 
 The first command should report all four settings as `true`. The second should return `403` (or `401`).
 
-Find `Binary` resources with no `securityContext`:
+The server does not allow searching `Binary`, so `securityContext` cannot be audited with a single query. Review the code paths in your application that upload files: every `createAttachment` or `createBinary` call should pass `securityContext`. To spot-check an existing file, read the `Binary` as FHIR JSON:
 
 ```bash
-medplum get 'Binary?_count=100&_elements=contentType,securityContext' \
-  | jq '.entry[]?.resource | select(.securityContext == null) | {id, contentType}'
+medplum get 'Binary/<binaryId>' | jq '{id, contentType, securityContext}'
 ```
+
+A `null` `securityContext` means the file is only protected by the reader's access to `Binary`.
 
 ## CORS
 
@@ -167,7 +171,7 @@ curl -s -o /dev/null -D - "https://api.example.com/fhir/R4/metadata" -H "Origin:
   | grep -i access-control-allow-origin
 ```
 
-No output means the origin was rejected. Repeat with your app's origin to confirm it is allowed. See [Setting Up CORS](/docs/self-hosting/setting-up-cors).
+No output means the origin was rejected. Repeat with your app's origin to confirm it is allowed. Use a `/fhir/` path as above: paths outside the API never get CORS headers, so an empty result there proves nothing. See [Setting Up CORS](/docs/self-hosting/setting-up-cors).
 
 ## Authentication
 
@@ -177,7 +181,7 @@ No output means the origin was rejected. Repeat with your app's origin to confir
 - [ ] **Each `ClientApplication` has its own access policy.** A [client credentials](/docs/auth/client-credentials) client should only reach the resources its integration needs. Do not reuse one client across integrations.
 - [ ] **Client secrets are rotated** on a schedule and after any suspected exposure, with [`$rotate-secret`](/docs/api/fhir/operations/rotate-client-secret).
 - [ ] **Client secrets and access tokens are never sent to a browser.** Browser apps should use the authorization code flow with PKCE, not client credentials.
-- [ ] **Rate limits are on.** Leave [`defaultAuthRateLimit`](/docs/self-hosting/server-config#defaultauthratelimit) and [`defaultMfaRateLimit`](/docs/self-hosting/server-config#defaultmfaratelimit) at their defaults or lower. See [Rate Limits](/docs/rate-limits).
+- [ ] **Rate limits are on.** [`rateLimitsEnabled`](/docs/self-hosting/server-config#ratelimitsenabled) is not `false`; when it is `false`, no rate limit or FHIR quota is enforced. Leave [`defaultRateLimit`](/docs/self-hosting/server-config#defaultratelimit), [`defaultAuthRateLimit`](/docs/self-hosting/server-config#defaultauthratelimit), and [`defaultMfaRateLimit`](/docs/self-hosting/server-config#defaultmfaratelimit) at their defaults or lower. See [Rate Limits](/docs/rate-limits).
 
 **Verify:**
 
