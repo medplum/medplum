@@ -3,10 +3,10 @@
 import type { DayOfWeek, WithId } from '@medplum/core';
 import { getSchedulingTimezone } from '@medplum/core';
 import type { HealthcareService, HealthcareServiceAvailableTime } from '@medplum/fhirtypes';
-import { getTimezoneOffsetMs, getZonedInstant, getZonedParts, isSupportedTimezone } from './timezones';
+import { Temporal } from 'temporal-polyfill';
+import { isSupportedTimezone } from './timezones';
 import type { DateTimeRange } from './types';
 
-const DAY_MS = 24 * 60 * 60_000;
 const DAY_CODES: readonly DayOfWeek[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 interface Interval {
@@ -34,22 +34,19 @@ function merge(intervals: readonly Interval[]): Interval[] {
   return merged;
 }
 
-function localDateTimeAt(midnight: number, time: string): number {
-  const [hours, minutes, seconds = 0] = time.split(':').map(Number);
-  return midnight + ((hours * 60 + minutes) * 60 + seconds) * 1000;
-}
-
 function openHours(
   availability: readonly HealthcareServiceAvailableTime[],
   bounds: Interval,
-  timezone: string | undefined
+  timeZone: string
 ): Interval[] {
   const hours: Interval[] = [];
-  const first = getZonedParts(new Date(bounds.start), timezone);
   // Starts a day early, for hours running past midnight into the first day.
-  let midnight = Date.UTC(first.year, first.month - 1, first.day) - DAY_MS;
-  for (; getZonedInstant(midnight, timezone) < bounds.end; midnight += DAY_MS) {
-    const dayOfWeek = DAY_CODES[new Date(midnight).getUTCDay()];
+  let day = Temporal.Instant.fromEpochMilliseconds(bounds.start)
+    .toZonedDateTimeISO(timeZone)
+    .toPlainDate()
+    .subtract({ days: 1 });
+  for (; day.toZonedDateTime(timeZone).epochMilliseconds < bounds.end; day = day.add({ days: 1 })) {
+    const dayOfWeek = DAY_CODES[day.dayOfWeek % 7];
     for (const availableTime of availability) {
       const [startTime, endTime] = availableTime.allDay
         ? ['00:00', '00:00']
@@ -57,18 +54,17 @@ function openHours(
       if (!startTime || !endTime || !availableTime.daysOfWeek?.includes(dayOfWeek)) {
         continue;
       }
-      const localStart = localDateTimeAt(midnight, startTime);
-      const localEnd = localDateTimeAt(midnight, endTime);
-      const start = getZonedInstant(localStart, timezone);
-      let end = getZonedInstant(localEnd, timezone);
+      const localStart = Temporal.PlainTime.from(startTime);
+      const localEnd = Temporal.PlainTime.from(endTime);
+      const start = day.toZonedDateTime({ timeZone, plainTime: localStart });
+      let end = day.toZonedDateTime({ timeZone, plainTime: localEnd });
       // An end at or before the start in the local time zone is on the day after. Compared before resolving,
-      // since a clock change can carry the start onto or past the end. The end moves a day on from the local
-      // date and time it resolved to, as the server moves it, so an end a clock change carried forward stays
-      // carried.
-      if (localEnd <= localStart) {
-        end = getZonedInstant(end + getTimezoneOffsetMs(new Date(end), timezone) + DAY_MS, timezone);
+      // since a clock change can carry the start onto or past the end. The day is added to the resolved end,
+      // as the server adds it, so an end a clock change carried forward stays carried.
+      if (Temporal.PlainTime.compare(localEnd, localStart) <= 0) {
+        end = end.add({ days: 1 });
       }
-      const open = clip({ start, end }, bounds);
+      const open = clip({ start: start.epochMilliseconds, end: end.epochMilliseconds }, bounds);
       if (open) {
         hours.push(open);
       }
@@ -88,6 +84,10 @@ export function getServiceOpenTime(service: WithId<HealthcareService>, range: Da
   const timezone = getSchedulingTimezone(service);
   const bounds = { start: range.start.getTime(), end: range.end.getTime() };
   return merge(
-    openHours(service.availableTime ?? [], bounds, timezone && isSupportedTimezone(timezone) ? timezone : undefined)
+    openHours(
+      service.availableTime ?? [],
+      bounds,
+      timezone && isSupportedTimezone(timezone) ? timezone : Temporal.Now.timeZoneId()
+    )
   ).map(({ start, end }) => ({ start: new Date(start), end: new Date(end) }));
 }
