@@ -47,8 +47,7 @@ export function AppointmentSlotGroupCard(props: AppointmentSlotGroupCardProps): 
 
   // Times are written with their zone only when that is not the zone the viewer is reading them in.
   const withTimezone = !isViewerTimezone(timezone, viewerTimezone);
-  // Matched by value, since a refetch, as reopening the search makes, offers the same time
-  // as a new object.
+  // Matched by value, since a refetch offers the same time as a new object.
   const selectedKey = selected && getAppointmentKey(selected);
 
   return (

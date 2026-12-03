@@ -263,11 +263,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const [proposal, setProposal] = useState<Appointment>();
   // What the calendar highlights while blocking: the block form's time, which a click resets.
   const [blockHighlight, setBlockHighlight] = useState<DateTimeRange>();
-  const [timeFinderOpen, setTimeFinderOpen] = useState(false);
   const [calendarsOpen, setCalendarsOpen] = useState(true);
   const sidebarId = useId();
   const appliedFiltersId = useId();
-  const [rescheduleFinderOpen, setRescheduleFinderOpen] = useState(false);
+  const [rescheduling, setRescheduling] = useState(false);
 
   // Without a facility there is no search, so the last one's loading flag and error go with it.
   const changeFilters = useCallback((next: CalendarFilterValues): void => {
@@ -456,7 +455,6 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     setBookingSelection(undefined);
     setProposal(undefined);
     setBlockHighlight(undefined);
-    setTimeFinderOpen(false);
     resetDirty();
   }, [resetDirty]);
 
@@ -488,7 +486,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const showAppointment = useCallback(
     (appointment: WithId<Appointment>): void => {
       if (appointment.id !== selectedAppointment?.id) {
-        setRescheduleFinderOpen(false);
+        setRescheduling(false);
       }
       closeBooking();
       setSelectedSlot(undefined);
@@ -523,7 +521,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 
   const closeAppointment = useCallback((): void => {
     setSelectedAppointment(undefined);
-    setRescheduleFinderOpen(false);
+    setRescheduling(false);
   }, []);
 
   const selectSlot = useCallback(
@@ -733,7 +731,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
         </div>
       </div>
       {openAppointment && (
-        <SidePane key={openAppointment.id} label="Appointment details" wide={rescheduleFinderOpen}>
+        <SidePane key={openAppointment.id} label="Appointment details" wide={rescheduling}>
           <PaneHeader title="Appointment Details" closeLabel="Close appointment details" onClose={closeAppointment} />
           {hiddenNotice && (
             <Alert color="blue" mb="sm">
@@ -747,7 +745,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
             onCancelled={props.onCancelled}
             onConfirmed={props.onConfirmed}
             onRescheduled={props.onRescheduled}
-            onToggleTimeFinder={setRescheduleFinderOpen}
+            onToggleRescheduling={setRescheduling}
             onUpdated={props.onUpdated}
             procedureBinding={procedureBinding}
             diagnosisBinding={diagnosisBinding}
@@ -781,7 +779,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
         </SidePane>
       )}
       {showBooking && (
-        <SidePane label="Book appointment" wide={timeFinderOpen && !blocking}>
+        <SidePane label="Book appointment" wide={!blocking}>
           {/* Both panels stay mounted, so switching tabs loses nothing typed into either. */}
           <Tabs
             value={paneTab}
@@ -811,7 +809,6 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
                 canBypassSchedulingRules={canBypassSchedulingRules}
                 appointmentExtensions={appointmentExtensions}
                 allowRecurring
-                onToggleTimeFinder={setTimeFinderOpen}
                 onChangeProposal={setProposal}
                 onDirtyChange={discard.onBookingDirtyChange}
                 onBooked={finishBooking}

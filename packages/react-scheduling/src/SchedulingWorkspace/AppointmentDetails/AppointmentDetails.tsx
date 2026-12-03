@@ -68,17 +68,13 @@ export interface AppointmentDetailsProps {
    */
   readonly onRescheduled?: (reschedule: AppointmentReschedule) => void | Promise<void>;
   /**
-   * Called when the reschedule form's time search opens or closes, including when
-   * picking an offered time closes it.
+   * Called when the reschedule form opens or closes.
    *
-   * The times render beside that form rather than under it, so a host showing this in a
-   * drawer or a panel has to widen it to fit them — under the width they need they wrap,
+   * Its times render beside the form rather than under it, so a host showing this in a
+   * drawer or a panel has to widen it to fit them. Under the width they need they wrap,
    * and the times land below the form instead.
-   *
-   * Leaving the reschedule view reports the search closed whether or not it was open:
-   * the form goes with the view, and so does the room it asked for.
    */
-  readonly onToggleTimeFinder?: (open: boolean) => void;
+  readonly onToggleRescheduling?: (rescheduling: boolean) => void;
   /** Overrides the value set the cancellation reason is coded against. */
   readonly cancellationReasonValueSet?: string;
   /** The ValueSet the procedure code field binds to. Defaults to the full CPT value set. */
@@ -193,8 +189,8 @@ export function AppointmentCancelForm(props: AppointmentCancelFormProps): JSX.El
  * @param props.diagnosisBinding - The value set the diagnosis code field binds to
  * @param props.mrnSystem - The system a project issues medical record numbers under
  * @param props.commentMaxLength - The most characters the notes may be edited to hold
- * @param props.onToggleTimeFinder - A callback told when the reschedule form's time search
- * opens or closes, for a host that has to widen to fit it
+ * @param props.onToggleRescheduling - A callback told when the reschedule form opens or
+ * closes, for a host that has to widen to fit it
  * @returns The details component
  */
 export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element {
@@ -202,7 +198,7 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
     appointment,
     onCancelled,
     onConfirmed,
-    onToggleTimeFinder,
+    onToggleRescheduling,
     onRescheduled,
     onUpdated,
     procedureBinding,
@@ -262,10 +258,14 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
     }
   }, [appointment.id, medplum, onConfirmed]);
 
+  function startRescheduling(): void {
+    setRescheduling(true);
+    onToggleRescheduling?.(true);
+  }
+
   function stopRescheduling(): void {
     setRescheduling(false);
-    // The form is going, and with it any times it had open beside itself.
-    onToggleTimeFinder?.(false);
+    onToggleRescheduling?.(false);
   }
 
   function finishRescheduling(reschedule: AppointmentReschedule): void | Promise<void> {
@@ -346,7 +346,6 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
         <Title order={5}>Reschedule appointment</Title>
         <AppointmentRescheduleForm
           appointment={appointment}
-          onToggleTimeFinder={onToggleTimeFinder}
           onRescheduled={finishRescheduling}
           canBypassSchedulingRules={props.canBypassSchedulingRules}
         >
@@ -421,7 +420,7 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
                 <Button
                   variant="outline"
                   leftSection={<IconCalendarEvent size={16} stroke={1.8} />}
-                  onClick={() => setRescheduling(true)}
+                  onClick={startRescheduling}
                 >
                   Reschedule
                 </Button>

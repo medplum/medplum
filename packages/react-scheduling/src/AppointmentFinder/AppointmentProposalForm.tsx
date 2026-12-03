@@ -5,10 +5,9 @@ import {
   ActionIcon,
   Alert,
   Anchor,
+  Box,
   Button,
   Divider,
-  Group,
-  Input,
   Loader,
   NumberInput,
   Select,
@@ -51,8 +50,8 @@ import type {
 } from '@medplum/fhirtypes';
 import { CalendarDateInput, ResourceName } from '@medplum/react';
 import { useMedplum } from '@medplum/react-hooks';
-import { IconAlertCircle, IconArrowBackUp, IconCalendarSearch } from '@tabler/icons-react';
-import type { JSX, ReactNode, RefObject } from 'react';
+import { IconArrowBackUp, IconCalendarSearch } from '@tabler/icons-react';
+import type { JSX, ReactNode } from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SchedulingActorValue } from '../actors';
 import { getActorType, getActorTypeLabel } from '../actors';
@@ -194,14 +193,6 @@ export interface AppointmentProposalFormProps {
    * an untyped one to recognise it by.
    */
   readonly mrnSystem?: string;
-  /**
-   * Called when the time search opens or closes, including when picking an offered
-   * time closes it.
-   *
-   * The times render beside the form, not under it, so a host in a side panel has
-   * to widen it to fit them.
-   */
-  readonly onToggleTimeFinder?: (open: boolean) => void;
   /** Called with the visit type as it changes. */
   readonly onChangeService?: (service: WithId<HealthcareService> | undefined) => void;
   /** Called whenever the form starts or stops holding answers beyond the ones it opened with. */
@@ -282,7 +273,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     defaultStart,
     defaultDateTime,
     mrnSystem,
-    onToggleTimeFinder,
     onChangeService,
     onDirtyChange,
     onChangeProposal,
@@ -302,7 +292,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   const [service, setService] = useState<WithId<HealthcareService> | undefined>(defaultService);
   const [selections, setSelections] = useState<ActorSelections>(defaultSelections ?? {});
   const [month, setMonth] = useState<Date | undefined>(defaultStart);
-  const [finding, setFinding] = useState(false);
   const [chosen, setChosen] = useState<Appointment | undefined>(undefined);
   // The fields ignore `defaultValue` after mount, so remounting is the only way to
   // clear their pills. Counters, so a field is never remounted out from under a pick.
@@ -337,6 +326,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   const [debouncedChoice] = useDebouncedValue(manualChoice, CONFLICT_DEBOUNCE_MS);
 
   const selectionError = useMemo(() => getSelectionError(selections), [selections]);
+  const blockedBy = getBlocker(serviceFacility, service, selectionError);
 
   // Only a booking writes the patient, the visit type's codes, and the notes, so only a booking
   // asks for them: `$reschedule` takes a time and the schedules to hold it on.
@@ -358,18 +348,14 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   const requirements = useMemo(() => getSchedulingRequirements(service), [service]);
   const detailsOutstanding = takesDetails && (!patient || !hasRequiredValues(requirementValues, requirements));
 
-  // The button above says the search is blocked; this says which rows blocked it.
+  // The time search says it is blocked; this says which rows blocked it.
   const actorErrors = useMemo(() => {
     const unsatisfiable = getUnsatisfiableRows(selections);
     return unsatisfiable && { [unsatisfiable.actorType]: unsatisfiable.message };
   }, [selections]);
 
-  // Derived, not a flag: closing is never its own rule, so losing the last resource
-  // closes the search however it was lost.
-  const searching = finding && !selectionError;
+  const searching = !blockedBy;
 
-  // Nothing is searched until the time search is open, so the answers above cost no
-  // request per keystroke.
   const combinations = useMemo(() => (searching ? getActorCombinations(selections) : []), [searching, selections]);
 
   const candidates = useMemo(() => getSelectedCandidates(selections), [selections]);
@@ -454,16 +440,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   const chosenActors = getAppointmentActors(chosen, actorResources);
   const chosenActorsId = useId();
 
-  // The ref holds what the host was last told, so mounting reports nothing and a
-  // search that closed on its own is reported like one closed by hand.
-  const reported = useRef(false);
-  useEffect(() => {
-    if (reported.current !== searching) {
-      reported.current = searching;
-      onToggleTimeFinder?.(searching);
-    }
-  }, [searching, onToggleTimeFinder]);
-
   useEffect(() => {
     onChangeProposal?.(chosen);
   }, [chosen, onChangeProposal]);
@@ -473,8 +449,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     latestOnChangeProposal.current = onChangeProposal;
   }, [onChangeProposal]);
   useEffect(() => () => latestOnChangeProposal.current?.(undefined), []);
-
-  const finderButtonRef = useRef<HTMLButtonElement>(null);
 
   const dirty =
     serviceFacility !== initial.serviceFacility ||
@@ -487,10 +461,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     typed !== undefined ||
     picked !== undefined;
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
-
-  function toggleFinder(): void {
-    setFinding(!finding);
-  }
 
   const chooseResources = useCallback(
     (next: ActorSelections): void => {
@@ -555,10 +525,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     // The fields show the picked time, so a typed one goes.
     clearManualTime();
     setWritten(false);
-    setFinding(false);
     setPickCount((count) => count + 1);
-    // The picked time's button goes with the search, so focus would fall to the page.
-    finderButtonRef.current?.focus();
   }
 
   const configuredDurationMinutes = useMemo(
@@ -585,7 +552,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   // Proposes the time and length on screen, typed or prefilled, against whichever schedules
   // are chosen, so a reassignment needs nothing retyped. A searched time is never replaced,
   // and nothing is proposed while the form is blocked and the field with it.
-  const blockedBy = getBlocker(serviceFacility, service, selectionError);
   const reproposeKey = offersManualTime && !blockedBy && (mode === 'book' || storedStart) ? scheduleKey : undefined;
   const [reproposedKey, setReproposedKey] = useState<string>();
   if (reproposeKey !== reproposedKey) {
@@ -743,7 +709,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     setWriteError(undefined);
     setRefusedChoice(undefined);
     setChosen(undefined);
-    setFinding(true);
     daySearch.refresh();
   }
 
@@ -855,12 +820,9 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         <ChosenTime
           appointment={chosen}
           timezone={timezone}
-          searching={searching}
           blockedBy={blockedBy}
-          onToggleFinder={toggleFinder}
-          finderButtonRef={finderButtonRef}
-          // Only a pick flashes, as the search closes on it. Typing keeps the key, so the field
-          // isn't remounted out from under the cursor.
+          // Only a pick flashes. Typing keeps the key, so the field isn't remounted out from
+          // under the cursor.
           flashKey={pickCount}
           manualTime={
             offersManualTime
@@ -935,14 +897,15 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         </Stack>
       </Stack>
 
+      {blockedBy && (
+        <FinderPanel>
+          <FinderZeroState blocker={blockedBy} />
+        </FinderPanel>
+      )}
       {searching && (
-        <div className={classes.results}>
-          <Title order={5} size="h4">
-            Select a time
-          </Title>
-          <Divider mt="sm" />
+        <FinderPanel>
           <Stack ref={resultsRef} className={classes.resultsList} gap="xl">
-            <div className={classes.monthPicker}>
+            <Box className={classes.monthPicker}>
               <CalendarDateInput
                 availableDates={NO_MARKED_DATES}
                 allowUnavailableDates
@@ -971,7 +934,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
                 </Alert>
               )}
               <Divider mt="sm" />
-            </div>
+            </Box>
             {daySearch.loadingFirstDays && <Loader size="sm" />}
             {daySearch.findRequestError && (
               <Alert color="red">{normalizeErrorString(daySearch.findRequestError)}</Alert>
@@ -1015,7 +978,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
               </>
             )}
           </Stack>
-        </div>
+        </FinderPanel>
       )}
     </div>
   );
@@ -1025,11 +988,8 @@ interface ChosenTimeProps {
   readonly appointment: Appointment | undefined;
   /** IANA timezone the visit is held in. */
   readonly timezone: string | undefined;
-  readonly searching: boolean;
   /** What is still owed before a time can be searched for, if anything. */
   readonly blockedBy: SelectionBlocker | undefined;
-  readonly onToggleFinder: () => void;
-  readonly finderButtonRef: RefObject<HTMLButtonElement | null>;
   /** Changing this flashes the chosen time; at 0, the time is shown without a flash. */
   readonly flashKey: number;
   /** The time and length as typed, when the user may type them; the time is read-only otherwise. */
@@ -1037,16 +997,16 @@ interface ChosenTimeProps {
 }
 
 /**
- * The chosen time, and under it the action that found it.
+ * The chosen time.
  *
  * Editable when the user may type a time of their own, and then always on show: a time
  * picked from the search fills it, and changing it makes a typed time.
  *
  * @param props - The React props.
- * @returns The chosen time, once there is one or it can be typed, and the action.
+ * @returns The chosen time, once there is one or it can be typed.
  */
 function ChosenTime(props: ChosenTimeProps): JSX.Element {
-  const { appointment, timezone, searching, blockedBy, onToggleFinder, finderButtonRef, flashKey, manualTime } = props;
+  const { appointment, timezone, blockedBy, flashKey, manualTime } = props;
   // Taken off once played, as the browser replays an animation each time its element is shown
   // again, as switching back to the field's tab does.
   const [flashedKey, setFlashedKey] = useState(0);
@@ -1060,8 +1020,6 @@ function ChosenTime(props: ChosenTimeProps): JSX.Element {
   };
 
   const durationMinutes = appointment ? getDurationMinutes(appointment) : 0;
-  const noTimeField = !manualTime && !appointment?.start;
-  const finderLabelId = useId();
 
   return (
     <>
@@ -1093,62 +1051,49 @@ function ChosenTime(props: ChosenTimeProps): JSX.Element {
           }
         />
       )}
-
-      <Stack gap={4}>
-        {/* With no time field to label, it describes the button instead. */}
-        {noTimeField && (
-          <Input.Label id={finderLabelId} labelElement="div" required>
-            Date & Time
-          </Input.Label>
-        )}
-        <Button
-          ref={finderButtonRef}
-          variant="outline"
-          fullWidth
-          leftSection={<IconCalendarSearch size={16} stroke={1.8} />}
-          disabled={!!blockedBy}
-          onClick={onToggleFinder}
-          aria-describedby={noTimeField ? finderLabelId : undefined}
-        >
-          {getFinderLabel(searching, !!appointment)}
-        </Button>
-        {blockedBy && <BlockerMessage blocker={blockedBy} />}
-      </Stack>
     </>
   );
 }
 
-interface BlockerMessageProps {
+interface FinderPanelProps {
+  readonly children: ReactNode;
+}
+
+/**
+ * The column the time search takes beside the form, under its heading.
+ * @param props - The React props.
+ * @returns The column.
+ */
+function FinderPanel(props: FinderPanelProps): JSX.Element {
+  return (
+    <Stack className={classes.results} gap={0}>
+      <Title order={5} size="h4">
+        Select a time
+      </Title>
+      <Divider mt="sm" />
+      {props.children}
+    </Stack>
+  );
+}
+
+interface FinderZeroStateProps {
   readonly blocker: SelectionBlocker;
 }
 
 /**
- * Why the finder cannot run, under the button that would have run it.
- *
- * Selections that cannot work are the user's to undo, so they are called out as
- * errors. A form that is merely unfinished is a prompt, and stays quiet.
- *
+ * What the time search shows in place of times while there is nothing it can search.
  * @param props - The React props.
- * @returns The blocker, styled by what it asks of the user.
+ * @returns What the search is waiting on.
  */
-function BlockerMessage(props: BlockerMessageProps): JSX.Element {
+function FinderZeroState(props: FinderZeroStateProps): JSX.Element {
   const { message, severity } = props.blocker;
-
-  if (severity === 'incomplete') {
-    return (
-      <Text size="xs" c="dimmed">
-        {message}
-      </Text>
-    );
-  }
-
   return (
-    <Group gap={6} wrap="nowrap">
-      <IconAlertCircle size={16} stroke={1.8} color="var(--mantine-color-error)" style={{ flexShrink: 0 }} />
-      <Text size="xs" c="var(--mantine-color-error)">
+    <Stack align="center" gap="xs" py="xl" px="md">
+      <IconCalendarSearch size={32} stroke={1.4} color="var(--mantine-color-dimmed)" />
+      <Text c={severity === 'invalid' ? 'var(--mantine-color-error)' : 'dimmed'} ta="center">
         {message}
       </Text>
-    </Group>
+    </Stack>
   );
 }
 
@@ -1354,19 +1299,6 @@ function getSubmitLabel(mode: AppointmentProposalMode, occurrenceCount: number):
     return 'Reschedule appointment';
   }
   return occurrenceCount > 1 ? `Book ${occurrenceCount} appointments` : 'Book appointment';
-}
-
-/**
- * Names what the action does next.
- * @param searching - Whether the time search is open.
- * @param chosen - Whether a time has been picked.
- * @returns The button's label.
- */
-function getFinderLabel(searching: boolean, chosen: boolean): string {
-  if (searching) {
-    return 'Close time finder';
-  }
-  return chosen ? 'Change time' : 'Find a time';
 }
 
 interface BuildBookingOptions {
