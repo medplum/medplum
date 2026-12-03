@@ -7,7 +7,16 @@ import {
   TextractClient,
 } from '@aws-sdk/client-textract';
 import type { Operation } from '@medplum/core';
-import { ContentType, allOk, badRequest, createReference, getReferenceString, sleep } from '@medplum/core';
+import {
+  AccessPolicyInteraction,
+  ContentType,
+  allOk,
+  badRequest,
+  createReference,
+  forbidden,
+  getReferenceString,
+  sleep,
+} from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { Binary, DocumentReference, Media, Reference, Resource } from '@medplum/fhirtypes';
 import { Readable } from 'node:stream';
@@ -60,6 +69,17 @@ export async function awsTextractHandler(req: FhirRequest): Promise<FhirResponse
     inputBinary = await repo.readReference<Binary>({ reference: attachment.url });
     subject = inputDocRef.subject;
     source = createReference(inputDocRef);
+  }
+
+  // Linking updates the document, so check update access before running Textract. A caller who can read but
+  // not update the document gets a 403 up front instead of a 200 with no link, and no Textract job or outputs.
+  const options = req.body as undefined | { comprehend?: boolean; linkResults?: boolean };
+  if (
+    options?.linkResults === true &&
+    resourceType === 'DocumentReference' &&
+    !(await repo.canPerformInteractionById(AccessPolicyInteraction.UPDATE, 'DocumentReference', id))
+  ) {
+    return [forbidden];
   }
 
   // Output files share the input file's securityContext, or else reference the source resource
@@ -131,7 +151,6 @@ export async function awsTextractHandler(req: FhirRequest): Promise<FhirResponse
 
   const outputs = [await saveOutput(textractResult, 'textract.json')];
 
-  const options = req.body as undefined | { comprehend?: boolean; linkResults?: boolean };
   if (options?.comprehend && textractResult?.Blocks) {
     const lines = textractResult.Blocks.filter((b) => b.BlockType === 'LINE').map((b) => b.Text ?? '');
     const text = lines.join('\n');

@@ -16,7 +16,7 @@ import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { getConfig, loadTestConfig } from '../../config/loader';
 import { Repository } from '../../fhir/repo';
-import { initTestAuth } from '../../test.setup';
+import { createTestProject, initTestAuth } from '../../test.setup';
 
 describe('AWS Textract', () => {
   const app = express();
@@ -483,6 +483,51 @@ describe('AWS Textract', () => {
     expect(outputs).toHaveLength(1);
     const doc = await getDocumentReference(accessToken, docRes.body.id);
     expect(doc.context?.related).toBeUndefined();
+  });
+
+  test('DocumentReference linkResults without update access returns 403 before Textract runs', async () => {
+    const { project, accessToken, repo } = await createTestProject({
+      project: { features: ['aws-textract'] },
+      accessPolicy: {
+        resource: [
+          { resourceType: 'Binary' },
+          { resourceType: 'Media' },
+          { resourceType: 'DocumentReference', readonly: true },
+        ],
+      },
+      withAccessToken: true,
+      withRepo: true,
+    });
+
+    // The caller can read but not update the document, so create the inputs as the system
+    const systemRepo = repo.getSystemRepo();
+    const binary = await systemRepo.createResource<Binary>({
+      resourceType: 'Binary',
+      contentType: 'application/pdf',
+      meta: { project: project.id },
+    });
+    const doc = await systemRepo.createResource<DocumentReference>({
+      resourceType: 'DocumentReference',
+      status: 'current',
+      meta: { project: project.id },
+      content: [{ attachment: { contentType: 'application/pdf', url: 'Binary/' + binary.id } }],
+    });
+
+    const res = await request(app)
+      .post(`/fhir/R4/DocumentReference/${doc.id}/$aws-textract`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ linkResults: true });
+    expect(res).toHaveStatus(403);
+    expect(mockTextractClient.commandCalls(StartDocumentTextDetectionCommand)).toHaveLength(0);
+    expect(await getOutputMedia(accessToken, 'DocumentReference/' + doc.id)).toHaveLength(0);
+
+    // Without linkResults, the same caller can still run Textract
+    const unlinkedRes = await request(app)
+      .post(`/fhir/R4/DocumentReference/${doc.id}/$aws-textract`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({});
+    expect(unlinkedRes).toHaveStatus(200);
+    expect(unlinkedRes.body.Blocks).toBeDefined();
   });
 
   test('DocumentReference link retries when the document changes first', async () => {
