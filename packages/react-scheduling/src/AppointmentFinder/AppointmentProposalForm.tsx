@@ -287,8 +287,8 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
 
   const timeRefused = refusedChoice !== undefined && draft.chosen === refusedChoice;
 
-  // The draft cannot reach the form's own answers, so it counts what makes a written form
-  // writable again and the form follows the counts.
+  // A new pick or proposal can be written again. The draft counts them because it cannot set
+  // the form's own state.
   const pickedAgain = useChanged(draft.pickCount);
   const proposedAgain = useChanged(draft.proposalCount);
   if (pickedAgain || proposedAgain) {

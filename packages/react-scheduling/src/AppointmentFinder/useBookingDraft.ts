@@ -6,9 +6,10 @@ import { deepEquals, getReferenceString, getSchedulingTimezone, isDefined } from
 import type { Appointment, HealthcareService, Location, Reference } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { BookableActorType, SchedulingActorValue } from '../actors';
+import type { SchedulingActorValue } from '../actors';
 import { resolveBookingGeometry } from '../bookingGeometry';
 import { useChanged } from '../hooks/useChanged';
+import type { AppointmentActorSelectionsProps } from './AppointmentActorSelections';
 import type { ActorSelections, SelectionBlocker } from './AppointmentFinder.schedules';
 import {
   getActorCombinations,
@@ -75,7 +76,7 @@ export interface BookingDraft {
   /** True when the visit type is shown rather than asked for. */
   readonly fixedService: boolean;
   readonly selections: ActorSelections;
-  readonly actorErrors: Partial<Record<BookableActorType, string>> | undefined;
+  readonly actorErrors: AppointmentActorSelectionsProps['errors'];
   /** Change to remount a field, which is the only way to clear what it shows. */
   readonly fieldKeys: { readonly service: number; readonly actors: number };
   readonly offersRecurring: boolean | undefined;
@@ -97,7 +98,7 @@ export interface BookingDraft {
   readonly chosenActors: readonly SchedulingActorValue[];
   /** Goes up with each time picked from the search. */
   readonly pickCount: number;
-  /** Goes up with each typed time proposed. */
+  /** Goes up each time the time on screen is proposed, typed or prefilled. */
   readonly proposalCount: number;
   readonly offersManualTime: boolean;
   /** The time and length on screen: typed, else the picked time's, else the ones opened on. */
@@ -121,7 +122,7 @@ export interface BookingDraft {
 }
 
 /**
- * Holds what a booking form is asked: where, what for, on whom, and when, with the time
+ * Holds what a booking form is asked: where, what for, with whom, and when, with the time
  * search that answers the last of them.
  *
  * @param options - What the draft opens with, and what it is for.
