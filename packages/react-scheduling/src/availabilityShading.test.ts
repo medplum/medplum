@@ -71,6 +71,13 @@ describe('getServiceOpenTime', () => {
     ]);
   });
 
+  test('is closed for hours a clock change skips entirely', () => {
+    // New York skipped 02:00 to 03:00 on Sunday 8 March 2026.
+    const service = visit([hours('02:00:00', '03:00:00', 'sun')], 'America/New_York');
+
+    expect(open(service, '2026-03-08T00:00:00Z', '2026-03-10T00:00:00Z')).toEqual([]);
+  });
+
   test('carries hours a clock change skips past it, and keeps them carried into the next day', () => {
     // Havana skipped midnight on Sunday 8 March 2020, so a Sunday open all day runs from 01:00 to 01:00.
     const service = visit([{ daysOfWeek: ['sun'], allDay: true }], 'America/Havana');

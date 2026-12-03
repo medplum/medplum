@@ -57,11 +57,15 @@ function openHours(
       if (!startTime || !endTime || !availableTime.daysOfWeek?.includes(dayOfWeek)) {
         continue;
       }
-      const start = getZonedInstant(localDateTimeAt(midnight, startTime), timezone);
-      let end = getZonedInstant(localDateTimeAt(midnight, endTime), timezone);
-      // An end at or before the start is on the day after. It moves a day on from the local date and time
-      // it resolved to, as the server moves it, so an end a clock change carried forward stays carried.
-      if (end <= start) {
+      const localStart = localDateTimeAt(midnight, startTime);
+      const localEnd = localDateTimeAt(midnight, endTime);
+      const start = getZonedInstant(localStart, timezone);
+      let end = getZonedInstant(localEnd, timezone);
+      // An end at or before the start in the local time zone is on the day after. Compared before resolving,
+      // since a clock change can carry the start onto or past the end. The end moves a day on from the local
+      // date and time it resolved to, as the server moves it, so an end a clock change carried forward stays
+      // carried.
+      if (localEnd <= localStart) {
         end = getZonedInstant(end + getTimezoneOffsetMs(new Date(end), timezone) + DAY_MS, timezone);
       }
       const open = clip({ start, end }, bounds);
