@@ -38,7 +38,7 @@ interface Workload {
   readonly searchExpressions: SearchExpression[];
   /** Original (multi-resource) search parameter expression strings, as passed to the parser. */
   readonly expressionStrings: string[];
-  /** Pre-tokenized `expressionStrings`; the parser consumes its token array, so each run gets a copy. */
+  /** Pre-tokenized `expressionStrings`. */
   readonly tokens: Token[][];
   /** `expressionStrings` parsed without narrowing to the resource type. */
   readonly unnarrowed: FhirPathAtom[];
@@ -97,7 +97,7 @@ for (const [resourceType, w] of Object.entries(workloads)) {
       'parse tokens to AST',
       () => {
         for (const tokens of w.tokens) {
-          parserBuilder.construct(tokens.slice()).consumeAndParse();
+          parserBuilder.construct(tokens).consumeAndParse();
         }
       },
       benchOptions
