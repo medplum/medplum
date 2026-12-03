@@ -390,7 +390,7 @@ const shading: DateTimeRange[] = [
 export const WithShading = (): JSX.Element => {
   const [hovered, setHovered] = useState<Date>();
   return (
-    <div style={{ height: 600, padding: '1em' }}>
+    <div style={{ height: 'calc(100vh - 72px)', padding: '1em', boxSizing: 'border-box' }}>
       <MultiCalendar
         sources={sampleSources}
         shading={shading}
