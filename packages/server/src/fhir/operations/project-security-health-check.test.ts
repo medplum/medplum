@@ -209,7 +209,7 @@ describe('Project $security-health-check', () => {
             attachment: {
               contentType: ContentType.JSON,
               url: `Binary/${(binary.body as Binary).id}`,
-              hash: createHash('sha1').update(JSON.stringify(EMPTY_REPORT)).digest('base64'),
+              hash: createHash('sha256').update(JSON.stringify(EMPTY_REPORT)).digest('base64'),
             },
           },
         ],
@@ -257,7 +257,7 @@ describe('Project $security-health-check', () => {
           attachment: {
             contentType: ContentType.JSON,
             url: 'https://example.com/report.json',
-            hash: createHash('sha1').update(content).digest('base64'),
+            hash: createHash('sha256').update(content).digest('base64'),
           },
         },
       ],

@@ -227,7 +227,7 @@ async function saveReport(
           contentType: ContentType.JSON,
           url: getReferenceString(binary),
           size: Buffer.byteLength(content),
-          hash: createHash('sha1').update(content).digest('base64'),
+          hash: createHash('sha256').update(content).digest('base64'),
           title: filename,
           creation: checkedAt,
         },
@@ -270,7 +270,7 @@ async function readLatestReport(
       continue;
     }
     const content = await readStreamToString(await getBinaryStorage().readBinary(binary));
-    if (createHash('sha1').update(content).digest('base64') === attachment.hash) {
+    if (createHash('sha256').update(content).digest('base64') === attachment.hash) {
       return JSON.parse(content) as Parameters;
     }
   }
