@@ -1389,9 +1389,10 @@ function buildReferenceSearchFilter(
   } else {
     condition = new Condition(column, 'IN', values);
   }
-  return filter.operator === Operator.NOT || filter.operator === Operator.NOT_EQUALS
-    ? new Negation(condition)
-    : condition;
+  if (filter.operator !== Operator.NOT && filter.operator !== Operator.NOT_EQUALS) {
+    return condition;
+  }
+  return impl.array ? new Negation(condition) : negateScalarCondition(condition, column);
 }
 
 function buildReferenceEqualsCondition(
@@ -1626,7 +1627,7 @@ function buildCondition(
   filter: Filter,
   values: string[],
   column?: Column | string
-): Condition | Negation {
+): Expression {
   column = column ?? impl.columnName;
   const columnType = getSearchParamColumnType(impl);
   const negated = filter.operator === Operator.NOT_EQUALS || filter.operator === Operator.NOT;
@@ -1635,10 +1636,22 @@ function buildCondition(
     return negated ? new Negation(condition) : condition;
   } else if (values.length > 1) {
     const condition = new Condition(column, 'IN', values, columnType);
-    return negated ? new Negation(condition) : condition;
+    return negated ? negateScalarCondition(condition, column) : condition;
   } else {
     return new Condition(column, negated ? 'IS_DISTINCT_FROM' : '=', values[0], columnType);
   }
+}
+
+/**
+ * Negates a condition on a scalar column so that rows where the column is NULL also match.
+ * `NOT (col IN (...))` is NULL, not true, for a NULL column, but FHIR `:not` includes resources that have
+ * no value for the parameter: https://hl7.org/fhir/R4/search.html#token
+ * @param condition - The condition to negate.
+ * @param column - The scalar column the condition tests.
+ * @returns The negated condition.
+ */
+function negateScalarCondition(condition: Condition, column: Column | string): Disjunction {
+  return new Disjunction([new Negation(condition), new Condition(column, '=', null)]);
 }
 
 function buildChainedSearch(
