@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MouseEvent } from 'react';
 import { useCallback, useEffect, useRef } from 'react';
+import { Temporal } from 'temporal-polyfill';
 import type { DateTimeRange } from '../types';
 
 // Set by `ShadingBlock`: its block's start and end, in epoch milliseconds.
@@ -11,39 +12,28 @@ const SHADING_END_ATTRIBUTE = 'data-shading-end';
 // The classes `CalendarBase` gives the events it draws in front of the blocks.
 const FOREGROUND_EVENT_SELECTOR = '.appointment, .slot';
 
-const MINUTE_MS = 60 * 1000;
-
 interface Point {
   readonly clientX: number;
   readonly clientY: number;
 }
 
-// The local time, read as if it were UTC. FullCalendar lays its rows out by wall clock, which skips or
-// repeats an hour at a clock change.
-function wallClock(ms: number): number {
-  return ms - new Date(ms).getTimezoneOffset() * MINUTE_MS;
-}
-
-// The local instant at the start of the minute a wall-clock time falls in.
-function fromWallClockMinute(wallMs: number): number {
-  const wall = new Date(wallMs);
-  return new Date(
-    wall.getUTCFullYear(),
-    wall.getUTCMonth(),
-    wall.getUTCDate(),
-    wall.getUTCHours(),
-    wall.getUTCMinutes()
-  ).getTime();
-}
-
-// The minute at `clientY`, read linearly from the block's top (its start) to its bottom (its end).
+// The minute at `clientY`, read linearly from the block's top (its start) to its bottom (its end) in wall-clock
+// time, as FullCalendar lays its rows out by wall clock, which skips or repeats an hour at a clock change.
 function minuteAt(block: Element, clientY: number): number {
-  const start = wallClock(Number(block.getAttribute(SHADING_START_ATTRIBUTE)));
-  const end = wallClock(Number(block.getAttribute(SHADING_END_ATTRIBUTE)));
+  const timeZone = Temporal.Now.timeZoneId();
+  const wallClock = (attribute: string): Temporal.PlainDateTime =>
+    Temporal.Instant.fromEpochMilliseconds(Number(block.getAttribute(attribute)))
+      .toZonedDateTimeISO(timeZone)
+      .toPlainDateTime();
+  const start = wallClock(SHADING_START_ATTRIBUTE);
+  const span = start.until(wallClock(SHADING_END_ATTRIBUTE), { largestUnit: 'millisecond' }).milliseconds;
   const rect = block.getBoundingClientRect();
   const share = Math.min(Math.max((clientY - rect.top) / rect.height, 0), 1);
   // The end is exclusive, so the bottom edge reads as the last minute.
-  return fromWallClockMinute(Math.min(start + share * (end - start), end - 1));
+  return start
+    .add({ milliseconds: Math.min(Math.floor(share * span), span - 1) })
+    .round({ smallestUnit: 'minute', roundingMode: 'floor' })
+    .toZonedDateTime(timeZone).epochMilliseconds;
 }
 
 // FullCalendar's events layer covers each day's column in front of the background events, so a block

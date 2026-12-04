@@ -46,7 +46,8 @@ export interface MultiCalendarProps {
   availableTime?: HealthcareServiceAvailableTime[];
   /**
    * Stretches of time shaded behind the events, such as when a visit could be booked. Drawn as given, so
-   * the caller merges any that overlap. Not drawn in month view.
+   * the caller merges any that overlap. Not drawn in month view. A new array redraws the shading, so keep
+   * the same one between renders.
    */
   shading?: readonly DateTimeRange[];
   /** A Mantine theme color such as `teal` or `teal.3`, or any CSS color. Defaults to gray. */
