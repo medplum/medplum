@@ -89,6 +89,11 @@ export interface MedplumServerConfig {
   heartbeatEnabled?: boolean;
   accurateCountThreshold: number;
   maxSearchOffset?: number;
+  /**
+   * Milliseconds subtracted from the time a bulk export starts reading to produce its `transactionTime`.
+   * Covers `lastUpdated` values assigned before their transaction committed, and read replica lag. Default is 60000.
+   */
+  bulkExportTransactionTimeMarginMs?: number;
   base64BinaryMaxBytes?: number;
   inlineAttachmentsMaxTotalBytes?: number;
   defaultSuperAdminEmail?: string;
