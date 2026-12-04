@@ -24,6 +24,9 @@ export * from './SchedulingConfigWorkspace/SchedulingConfigWorkspace';
 export * from './SchedulingWorkspace/SchedulingWorkspace';
 
 // Hooks that load what the components display
+export type { BookingConflict, ConflictKind } from './AppointmentFinder/findConflicts';
+export * from './AppointmentFinder/useBookingDraft';
+export type { UseDaySearchResult } from './AppointmentFinder/useDaySearch';
 export * from './AppointmentFinder/useProposedAppointments';
 export * from './AppointmentFinder/useRescheduleDefaults';
 export * from './hooks/useSchedulingResources';

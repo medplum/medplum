@@ -14,10 +14,7 @@ import { writeElevatedBooking } from './buildElevatedBooking';
 /** What a booking wrote, as `Appointment/$book` returned it. */
 export type AppointmentBooking = AppointmentWrite;
 
-export interface AppointmentBookingFormProps extends Omit<
-  AppointmentProposalFormProps,
-  'onSubmit' | 'mode' | 'ignoreAppointment'
-> {
+export interface AppointmentBookingFormProps extends Omit<AppointmentProposalFormProps, 'onSubmit'> {
   /**
    * Called with what the booking wrote.
    *
@@ -34,7 +31,8 @@ export interface AppointmentBookingFormProps extends Omit<
  *
  * Wraps {@link AppointmentProposalForm}: writes the booking, announces the
  * appointment and every time it reserved so views reading them refresh, then
- * reports what was written through `onBooked` — the only required prop.
+ * reports what was written through `onBooked`. Takes a `draft` opened in `book` mode,
+ * the default of {@link useBookingDraft}.
  *
  * A host doing something else with the proposal mounts the proposal form instead.
  *

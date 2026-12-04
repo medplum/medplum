@@ -26,7 +26,7 @@ import {
   parseZonedDateTimeInput,
   startOfDay,
 } from './AppointmentFinder.times';
-import type { AppointmentProposalFormProps } from './AppointmentProposalForm';
+import type { AppointmentProposalMode } from './AppointmentProposalForm';
 import { isServiceKeptAtLocation } from './AppointmentServiceSelect.utils';
 import { buildElevatedBooking } from './buildElevatedBooking';
 import type { BookingConflict } from './findConflicts';
@@ -47,45 +47,107 @@ const NO_SERVICE_BLOCKER: SelectionBlocker = { message: 'Choose a visit type fir
 // that the warning is there before the user reaches the book button.
 const CONFLICT_DEBOUNCE_MS = 400;
 
-/** The booking form's props that decide what its draft opens with and how it behaves. */
-export type BookingDraftOptions = Pick<
-  AppointmentProposalFormProps,
-  | 'mode'
-  | 'defaultServiceFacility'
-  | 'defaultService'
-  | 'defaultSelections'
-  | 'ignoreAppointment'
-  | 'ignoreAppointmentSchedules'
-  | 'defaultStart'
-  | 'defaultDateTime'
-  | 'onChangeService'
-  | 'canBypassSchedulingRules'
-  | 'allowRecurring'
->;
+/** What a draft opens with. */
+export interface BookingDraftDefaults {
+  /**
+   * Pre-fills where the visit is, for a host that already knows. Without one, the form
+   * asks for it before anything else: every visit is held at a service facility.
+   */
+  readonly defaultServiceFacility?: Reference<Location> | WithId<Location>;
+  /** Pre-fills the visit type, for a deep link or a reschedule. */
+  readonly defaultService?: WithId<HealthcareService>;
+  /**
+   * Pre-fills who and what the visit is held on, for a host that already knows — the
+   * actors an appointment being moved is currently held on, say.
+   *
+   * Read when the draft opens: the fields own what they are asked for afterwards.
+   */
+  readonly defaultSelections?: ActorSelections;
+  /**
+   * The day the time search opens on. Defaults to today.
+   *
+   * As an option, a later value on a day the search doesn't cover moves the search there,
+   * dropping a time found on the old day and keeping every other answer.
+   */
+  readonly defaultStart?: Date;
+  /**
+   * Where a typed time starts out, such as the time clicked on a calendar, for those who
+   * may bypass scheduling rules. Read when the draft opens, and ignored if it has passed by
+   * then or when rescheduling, which starts from the visit's own time.
+   */
+  readonly defaultDateTime?: Date;
+}
 
+/** What a draft opens with, and what it is for. */
+export interface BookingDraftOptions extends BookingDraftDefaults {
+  /** What the proposal is for. Defaults to booking a new visit. */
+  readonly mode?: AppointmentProposalMode;
+  /**
+   * An appointment whose own times are not to count as taken.
+   *
+   * For a draft on behalf of an appointment that already exists: without it, the time it
+   * holds blocks every search that keeps any of the actors holding it, and moving a visit to
+   * a different room at the same hour finds nothing.
+   */
+  readonly ignoreAppointment?: WithId<Appointment>;
+  /**
+   * References to the Schedules `ignoreAppointment` is held on now, ineligible ones included.
+   *
+   * A typed time that keeps all of these, the start, and the length would change nothing,
+   * so it is not proposed. Defaults to the schedules the draft opens on.
+   */
+  readonly ignoreAppointmentSchedules?: readonly string[];
+  /** Called with the visit type as it changes. */
+  readonly onChangeService?: (service: WithId<HealthcareService> | undefined) => void;
+  /**
+   * Allows manual entry of a time and length, bypassing `$find`. Rescheduling starts from
+   * the length of `ignoreAppointment`.
+   */
+  readonly canBypassSchedulingRules?: boolean;
+  /**
+   * Asks how many weeks in a row to book the visit, searching for a weekly series of up
+   * to six. Only offered when booking: `$reschedule` moves a single visit.
+   */
+  readonly allowRecurring?: boolean;
+}
+
+/** A time and length as typed. */
 export interface TypedTime {
   /** A `YYYY-MM-DDTHH:MM` wall-clock value, read in the visit's timezone. */
   readonly dateTime: string;
+  /** How long the visit runs, or undefined while the length is emptied out. */
   readonly durationMinutes: number | undefined;
 }
 
 /** A booking as far as it has been answered, and the ways to answer more of it. */
 export interface BookingDraft {
+  /** What the proposal is for. */
+  readonly mode: AppointmentProposalMode;
+  /** The appointment being moved, if any, whose own times do not count as taken. */
+  readonly ignoreAppointment: WithId<Appointment> | undefined;
+  /** Where the visit is held. */
   readonly serviceFacility: Reference<Location> | WithId<Location> | undefined;
+  /** The visit type. */
   readonly service: WithId<HealthcareService> | undefined;
   /** True when the visit type is shown rather than asked for. */
   readonly fixedService: boolean;
+  /** Who and what the visit is held on, as asked for. */
   readonly selections: ActorSelections;
+  /** Why a row of actors cannot be searched, by actor type. */
   readonly actorErrors: AppointmentActorSelectionsProps['errors'];
   /** Change to remount a field, which is the only way to clear what it shows. */
   readonly fieldKeys: { readonly service: number; readonly actors: number };
-  readonly offersRecurring: boolean | undefined;
+  /** Whether a weekly series can be asked for. */
+  readonly offersRecurring: boolean;
+  /** How many weeks in a row were asked for. */
   readonly occurrenceCount: number;
   /** The count searched for and booked: 1 while a series is not on offer. */
   readonly effectiveOccurrenceCount: number;
   /** What is still owed before a time can be searched for, if anything. */
   readonly blockedBy: SelectionBlocker | undefined;
+  /** The IANA timezone the times are written in, once there is a visit type. */
   readonly timezone: string | undefined;
+  /** The time search: the days on show, the times they offer, and the ways to move it. */
   readonly search: UseDaySearchResult;
   /** The month the day picker is turned to. */
   readonly month: Date | undefined;
@@ -95,29 +157,42 @@ export interface BookingDraft {
   readonly manual: boolean;
   /** The chosen time, when it was picked from the search. */
   readonly picked: Appointment | undefined;
+  /** Who the chosen time holds. */
   readonly chosenActors: readonly SchedulingActorValue[];
   /** Goes up with each time picked from the search. */
   readonly pickCount: number;
   /** Goes up each time the time on screen is proposed, typed or prefilled. */
   readonly proposalCount: number;
+  /** Whether a time may be typed rather than found. */
   readonly offersManualTime: boolean;
   /** The time and length on screen: typed, else the picked time's, else the ones opened on. */
   readonly effectiveDateTime: string;
   readonly effectiveDurationMinutes: number | undefined;
+  /** The length to go back to while the length is being changed. */
   readonly durationResetTo: number | undefined;
+  /** What a typed time runs into. */
   readonly conflicts: readonly BookingConflict[];
   /** Whether the draft holds answers beyond the ones it opened with. */
   readonly dirty: boolean;
+  /** Changes the site, dropping the actors, the chosen time, and a visit type it does not offer. */
   readonly setServiceFacility: (serviceFacility: WithId<Location> | undefined) => void;
+  /** Changes the visit type, dropping the actors and the chosen time. */
   readonly setService: (service: WithId<HealthcareService> | undefined) => void;
+  /** Changes the actors, dropping the chosen time. */
   readonly setSelections: (selections: ActorSelections) => void;
+  /** Changes how many weeks in a row to book. */
   readonly setOccurrenceCount: (occurrenceCount: number) => void;
+  /** Turns the day picker to a month. */
   readonly setMonth: (month: Date) => void;
+  /** Chooses an offered time. */
   readonly pick: (time: Appointment) => void;
   /** Drops the chosen time and asks again about every day on show. */
   readonly refresh: () => void;
+  /** Takes a typed time and length, and proposes them. */
   readonly enterManualTime: (dateTime: string, durationMinutes: number | undefined) => void;
+  /** Starts changing the length, holding the one on screen to go back to. */
   readonly customizeDuration: () => void;
+  /** Puts back the length the visit had before it was changed. */
   readonly resetDuration: () => void;
 }
 
@@ -181,7 +256,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
 
   // `$find` refuses a series search that ignores an appointment. Derived, so a count picked
   // before the field went away stops applying with it.
-  const offersRecurring = allowRecurring && mode === 'book' && !ignoreAppointment;
+  const offersRecurring = !!allowRecurring && mode === 'book' && !ignoreAppointment;
   const effectiveOccurrenceCount = offersRecurring ? occurrenceCount : 1;
 
   // A move is measured against the visit type but never writes it: changing it would leave
@@ -491,6 +566,8 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   }, [medplum, chosen, debouncedChoice, service, manualCandidates, ignoreAppointment]);
 
   return {
+    mode,
+    ignoreAppointment,
     serviceFacility,
     service,
     fixedService,

@@ -66,7 +66,7 @@ import {
   EMPTY_REQUIREMENT_VALUES,
   hasRequiredValues,
 } from './AppointmentFinder.requirements';
-import type { ActorSelections, SelectionBlocker } from './AppointmentFinder.schedules';
+import type { SelectionBlocker } from './AppointmentFinder.schedules';
 import { getDurationMinutes, getLaterOccurrenceStarts, getNativeInputType } from './AppointmentFinder.times';
 import { AppointmentNotesInput } from './AppointmentNotesInput';
 import { AppointmentPatientInput } from './AppointmentPatientInput';
@@ -74,8 +74,7 @@ import { AppointmentServiceSelect } from './AppointmentServiceSelect';
 import { BookingRequirementFields } from './BookingRequirementFields';
 import type { BookingConflict } from './findConflicts';
 import { describeConflict } from './findConflicts';
-import type { TypedTime } from './useBookingDraft';
-import { useBookingDraft } from './useBookingDraft';
+import type { BookingDraft, TypedTime } from './useBookingDraft';
 
 // No month-wide scan exists, so every day is offered and the search answers.
 const NO_MARKED_DATES: Date[] = [];
@@ -104,52 +103,13 @@ const OCCURRENCE_OPTIONS = [
 export type AppointmentProposalMode = 'book' | 'reschedule';
 
 export interface AppointmentProposalFormProps {
-  /** What the proposal is for. Defaults to booking a new visit. */
-  readonly mode?: AppointmentProposalMode;
   /**
-   * Pre-fills where the visit is, for a host that already knows. Without one, the form
-   * asks for it before anything else: every visit is held at a service facility.
+   * The booking the form shows and answers, from {@link useBookingDraft}. The host holds it, so
+   * it can read and answer the same booking elsewhere, such as on a calendar beside the form.
    */
-  readonly defaultServiceFacility?: Reference<Location> | WithId<Location>;
-  /** Pre-fills the visit type, for a deep link or a reschedule. */
-  readonly defaultService?: WithId<HealthcareService>;
+  readonly draft: BookingDraft;
   /** Pre-fills who the visit is for, for a host launching from a patient's chart. */
   readonly defaultPatient?: WithId<Patient>;
-  /**
-   * Pre-fills who and what the visit is held on, for a host that already knows — the
-   * actors an appointment being moved is currently held on, say.
-   *
-   * Read once, at mount: the fields own what they are asked for afterwards.
-   */
-  readonly defaultSelections?: ActorSelections;
-  /**
-   * An appointment whose own times are not to count as taken.
-   *
-   * For a form searching on behalf of an appointment that already exists: without it,
-   * the time it holds blocks every search that keeps any of the actors holding it, and
-   * moving a visit to a different room at the same hour finds nothing.
-   */
-  readonly ignoreAppointment?: WithId<Appointment>;
-  /**
-   * References to the Schedules `ignoreAppointment` is held on now, ineligible ones included.
-   *
-   * A typed time that keeps all of these, the start, and the length would change nothing,
-   * so it is not proposed. Defaults to the schedules the form opens on.
-   */
-  readonly ignoreAppointmentSchedules?: readonly string[];
-  /**
-   * The day the time search opens on. Defaults to today.
-   *
-   * A later value on a day the search doesn't cover moves the search there, dropping a time
-   * found on the old day and keeping every other answer.
-   */
-  readonly defaultStart?: Date;
-  /**
-   * Where a typed time starts out, such as the time clicked on a calendar, for those who
-   * may bypass scheduling rules. Read when the form opens, and ignored if it has passed by
-   * then or when rescheduling, which starts from the visit's own time.
-   */
-  readonly defaultDateTime?: Date;
   /**
    * The `Identifier.system` a project issues medical record numbers under.
    *
@@ -158,8 +118,6 @@ export interface AppointmentProposalFormProps {
    * an untyped one to recognise it by.
    */
   readonly mrnSystem?: string;
-  /** Called with the visit type as it changes. */
-  readonly onChangeService?: (service: WithId<HealthcareService> | undefined) => void;
   /**
    * Called with the offered appointment the pointer or keyboard focus last moved onto, and with
    * `undefined` on any leave or blur, or once that appointment goes.
@@ -200,16 +158,6 @@ export interface AppointmentProposalFormProps {
   /** Extensions to put on every appointment this form books. */
   readonly appointmentExtensions?: readonly Extension[];
   /**
-   * Allows manual entry of a time and length, bypassing `$find`. Rescheduling starts from
-   * the length of `ignoreAppointment`.
-   */
-  readonly canBypassSchedulingRules?: boolean;
-  /**
-   * Asks how many weeks in a row to book the visit, searching for a weekly series of up
-   * to six. Only offered when booking: `$reschedule` moves a single visit.
-   */
-  readonly allowRecurring?: boolean;
-  /**
    * Controls of the host's own, such as the way back to where the form was opened from.
    * Listed under the submit button.
    */
@@ -238,17 +186,9 @@ export interface BookOptions {
 export function AppointmentProposalForm(props: AppointmentProposalFormProps): JSX.Element {
   const medplum = useMedplum();
   const {
-    mode = 'book',
-    defaultServiceFacility,
-    defaultService,
+    draft,
     defaultPatient,
-    defaultSelections,
-    ignoreAppointment,
-    ignoreAppointmentSchedules,
-    defaultStart,
-    defaultDateTime,
     mrnSystem,
-    onChangeService,
     onHoverAppointment,
     highlightedAppointment,
     onDirtyChange,
@@ -257,25 +197,10 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     diagnosisBinding = DEFAULT_DIAGNOSIS_VALUE_SET,
     commentMaxLength,
     onSubmit,
-    canBypassSchedulingRules,
     appointmentExtensions,
-    allowRecurring,
     children,
   } = props;
 
-  const draft = useBookingDraft({
-    mode,
-    defaultServiceFacility,
-    defaultService,
-    defaultSelections,
-    ignoreAppointment,
-    ignoreAppointmentSchedules,
-    defaultStart,
-    defaultDateTime,
-    onChangeService,
-    canBypassSchedulingRules,
-    allowRecurring,
-  });
   const [patient, setPatient] = useState<WithId<Patient> | undefined>(defaultPatient);
   const [requirementValues, setRequirementValues] = useState<BookingRequirementValues>(EMPTY_REQUIREMENT_VALUES);
   const [comment, setComment] = useState('');
@@ -297,7 +222,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
 
   // Only a booking writes the patient, the visit type's codes, and the notes, so only a booking
   // asks for them: `$reschedule` takes a time and the schedules to hold it on.
-  const takesDetails = mode === 'book';
+  const takesDetails = draft.mode === 'book';
 
   // Each field is asked for on its own, by a visit type whose eligibility names it.
   const requirements = useMemo(() => getSchedulingRequirements(draft.service), [draft.service]);
@@ -363,7 +288,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     proposal: Appointment,
     chosenSite: Reference<Location> | WithId<Location>
   ): Promise<Appointment> {
-    const onFile = ignoreAppointment && getAppointmentSite(ignoreAppointment);
+    const onFile = draft.ignoreAppointment && getAppointmentSite(draft.ignoreAppointment);
     if (getReferenceString(chosenSite) === onFile?.reference) {
       return proposal;
     }
@@ -429,7 +354,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
           label="Service facility"
           placeholder="Choose a service facility"
           searchCriteria={BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA}
-          defaultValue={defaultServiceFacility}
+          defaultValue={draft.serviceFacility}
           onChange={draft.setServiceFacility}
           required
         />
@@ -448,8 +373,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
           <AppointmentServiceSelect
             key={draft.fieldKeys.service}
             serviceFacility={draft.serviceFacility}
-            // From state, not the prop: `defaultService` on a remount would put back
-            // the visit type the remount was clearing.
             defaultValue={draft.service}
             onChange={chooseService}
             required
@@ -557,7 +480,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
               onClick={handleSubmit}
               aria-describedby={draft.chosenActors.length > 0 ? chosenActorsId : undefined}
             >
-              {getSubmitLabel(mode, draft.effectiveOccurrenceCount)}
+              {getSubmitLabel(draft.mode, draft.effectiveOccurrenceCount)}
             </Button>
             {/* Read off the proposal, as the search may be what settled who holds it. */}
             {draft.chosenActors.length > 0 && <ChosenActors id={chosenActorsId} actors={draft.chosenActors} />}

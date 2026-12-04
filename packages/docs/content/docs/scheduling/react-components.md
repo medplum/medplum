@@ -13,8 +13,8 @@ Adopt booking and configuration independently. For example, use `SchedulingConfi
 | :--- | :--- | :--- |
 | `SchedulingWorkspace` | Fetches calendars and appointments; books visits, including weekly series; blocks time; shows details; confirms, cancels, and reschedules appointments. | Authentication, access policies, business rules, and integrations. Optional callbacks report completed writes. |
 | `SchedulingConfigWorkspace` | Fetches and edits visit types, providers, rooms, devices, their Schedules, service offerings, parameters, and weekly hours. | Access to the administration route and permissions to read and write the relevant resources. It has no required props. |
-| `AppointmentBookingForm` | Searches and captures details, then calls `$book` in its standard flow. | An `onBooked` callback to receive the completed booking. |
-| `AppointmentProposalForm` | Searches and captures an appointment proposal without writing the booking itself. | An `onSubmit` handler to perform the intended write, such as a controlled booking workflow or `$hold`. |
+| `AppointmentBookingForm` | Searches and captures details, then calls `$book` in its standard flow. | A `draft` from `useBookingDraft`, which takes the site, visit type, and other answers to open on, and an `onBooked` callback to receive the completed booking. |
+| `AppointmentProposalForm` | Searches and captures an appointment proposal without writing the booking itself. | A `draft` from `useBookingDraft`, and an `onSubmit` handler to perform the intended write, such as a controlled booking workflow or `$hold`. |
 | `AppointmentRescheduleForm` | Loads an existing appointment's booking configuration and moves it through `$reschedule` in its standard flow. | The appointment and an `onRescheduled` callback. See the separate facility write below. |
 | `Calendar` / `MultiCalendar` | Render calendar views. | The data and interactions required by the host's interface. |
 | `ScheduleAvailabilityEditor` | Edits a service's default weekly hours or a Schedule's override for that service. | The service, optionally the Schedule, and an `onSave` handler that persists the changed resource. |
