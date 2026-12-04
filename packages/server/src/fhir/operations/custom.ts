@@ -20,7 +20,7 @@ import {
   isBinaryWithoutData,
 } from '../../bots/utils';
 import { r4ProjectId } from '../../constants';
-import { requireNotSuperAdmin } from '../../context';
+import { getAuthenticatedContext } from '../../context';
 import type { Repository } from '../repo';
 import { searchUnique } from '../searchunique';
 import { buildOutputParameters } from './utils/parameters';
@@ -38,8 +38,11 @@ export async function tryCustomOperation(
     return undefined;
   }
 
-  // Operations are found by code, which a super admin would resolve in every project
-  const ctx = requireNotSuperAdmin();
+  // Operations are found by code, which a super admin would resolve in every project. Every "not found" on a
+  // FHIR route is retried here, so answer as for an unknown operation rather than with forbidden.
+  if (repo.isSuperAdmin()) {
+    return undefined;
+  }
 
   // Search for the OperationDefinition resource
   const operationCode = operationPart.substring(1); // Remove the '$' prefix
@@ -73,6 +76,8 @@ export async function tryCustomOperation(
     // Not a Bot reference
     return undefined;
   }
+
+  const ctx = getAuthenticatedContext();
 
   // First read the bot as the user to verify access
   const userBot = await repo.readReference<Bot>(botReference as Reference<Bot>);

@@ -173,7 +173,7 @@ describe('Custom operation', () => {
     });
   });
 
-  test('Super admins cannot call custom operations', async () => {
+  test('Custom operations are not found for super admins', async () => {
     const { accessToken: superAdminToken } = await createTestProject({
       superAdmin: true,
       withAccessToken: true,
@@ -189,7 +189,7 @@ describe('Custom operation', () => {
       .set('Authorization', 'Bearer ' + superAdminToken)
       .set('Content-Type', ContentType.FHIR_JSON)
       .send({});
-    expect(res1).toHaveStatus(403);
+    expect(res1).toHaveStatus(404);
 
     // A resource that does not exist is still not found
     const res2 = await request(app)
