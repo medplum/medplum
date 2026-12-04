@@ -273,6 +273,15 @@ const scopePermissionInteractions = {
 const allInteractions = Object.values(AccessPolicyInteraction);
 
 /**
+ * SMART v2 permission letter that each AccessPolicy operation grant requires. Other operations are not granted under
+ * SMART scopes.
+ */
+const operationScopePermissions: Record<string, string> = {
+  'get-value': 'r',
+  'set-value': 'u',
+};
+
+/**
  * Narrows an AccessPolicy resource entry by a single SMART scope.
  * @param entry - The original AccessPolicy resource entry.
  * @param resourceType - The resource type of the narrowed entry.
@@ -320,6 +329,12 @@ function narrowEntry(
     .flatMap(([, interactions]) => interactions);
   const permitted = entry.interaction ?? (entry.readonly ? readInteractions : allInteractions);
   result.interaction = permitted.filter((interaction) => granted.includes(interaction));
+  if (result.operation) {
+    result.operation = result.operation.filter((operation) => {
+      const letter = operationScopePermissions[operation];
+      return letter !== undefined && scope.scope.includes(letter);
+    });
+  }
   if (result.interaction.length === 0) {
     return undefined;
   }
