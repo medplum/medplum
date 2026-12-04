@@ -680,8 +680,7 @@ describe('BillingTab', () => {
     );
 
     // Removing the first line deletes its charge item; the existing one is renumbered, not recreated.
-    await user.click(screen.getByRole('button', { name: 'Move line 1' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Remove' }));
+    await user.click(screen.getByRole('button', { name: 'Remove line 1' }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('ChargeItem', 'charge-123'), {
       timeout: SAVE_TIMEOUT_MS + 2000,
     });

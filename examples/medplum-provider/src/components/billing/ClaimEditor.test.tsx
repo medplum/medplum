@@ -4,7 +4,7 @@ import { CPT, createReference, formatDate, formatDateTime } from '@medplum/core'
 import type { ChargeItem, Claim, ClaimItem, Condition, Encounter, Practitioner } from '@medplum/fhirtypes';
 import { DrAliceSmith, MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { JSX } from 'react';
 import { useState } from 'react';
@@ -69,19 +69,21 @@ function setup(initial: Claim = baseClaim, medplum = new MockClient()): ReturnTy
 const last = (onChange: ReturnType<typeof vi.fn>): Claim => onChange.mock.calls.at(-1)?.[0] as Claim;
 
 describe('ClaimEditor', () => {
-  test('reorders the diagnoses so another becomes principal', async () => {
+  test('reorders the diagnoses from the keyboard so another becomes principal', async () => {
     const user = userEvent.setup();
-    const onChange = setup();
+    const onChange = setup({
+      ...baseClaim,
+      item: [{ ...(baseClaim.item?.[0] as ClaimItem), diagnosisSequence: [2] }],
+    });
 
-    await user.click(screen.getByRole('button', { name: 'Actions for I10' }));
-    const [a, b] = await screen.findAllByRole('menuitem', { hidden: true });
-    expect(a).toHaveTextContent('A');
-    expect(b.querySelector('svg')).not.toBeNull();
-    await user.click(a);
-    expect(last(onChange).diagnosis?.map((d) => d.diagnosisCodeableConcept?.coding?.[0]?.code)).toEqual([
-      'I10',
-      'E11.9',
-    ]);
+    screen.getByRole('button', { name: 'Reorder I10' }).focus();
+    await user.keyboard('{ArrowUp}');
+    const moved = last(onChange);
+    expect(moved.diagnosis?.map((d) => d.diagnosisCodeableConcept?.coding?.[0]?.code)).toEqual(['I10', 'E11.9']);
+    expect(moved.diagnosis?.[0].type?.[0].coding?.[0].code).toBe('principal');
+    // The line's pointer follows its diagnosis to its new letter.
+    expect(moved.item?.[0].diagnosisSequence).toEqual([1]);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reorder I10' })).toHaveFocus());
   });
 
   test('adds a diagnosis from the ICD-10 search', async () => {
@@ -106,7 +108,7 @@ describe('ClaimEditor', () => {
     expect(screen.getByPlaceholderText('Search ICD-10 codes')).toHaveFocus();
     // A diagnosis with no code yet has no status, and an x to cancel it.
     expect(screen.queryByRole('button', { name: 'Status of new diagnosis' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Actions for new diagnosis' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel new diagnosis' }));
     expect(screen.queryByPlaceholderText('Search ICD-10 codes')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add a Diagnosis' })).toBeInTheDocument();
   });
@@ -146,8 +148,7 @@ describe('ClaimEditor', () => {
     await user.type(screen.getByPlaceholderText('Search CPT codes'), 'Test');
     await user.click(await screen.findByText('Test Display 2'));
     await waitFor(() => expect(last(onChange).item?.[1].productOrService?.coding?.[0].code).toBe('test-code-2'));
-    await user.click(screen.getByRole('button', { name: 'Move line 2' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Remove' }));
+    await user.click(screen.getByRole('button', { name: 'Remove line 2' }));
     expect(last(onChange).item).toHaveLength(1);
   });
 
@@ -248,28 +249,34 @@ describe('ClaimEditor', () => {
     expect(await screen.findByText('Added ICD-10: E11.9')).toBeInTheDocument();
   });
 
-  test('removes a diagnosis from the menu at the end of its row', async () => {
+  test('removes a diagnosis with the x at the end of its row', async () => {
     const user = userEvent.setup();
     const onChange = setup();
 
-    await user.click(screen.getByRole('button', { name: 'Actions for E11.9' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Remove' }));
+    await user.click(screen.getByRole('button', { name: 'Remove E11.9' }));
     expect(last(onChange).diagnosis?.map((d) => d.diagnosisCodeableConcept?.coding?.[0]?.code)).toEqual(['I10']);
     expect(screen.getByRole('region', { name: 'Diagnoses' })).toBeInTheDocument();
   });
-  test('moves a line from its reorder menu', async () => {
+  test('moves a line by dragging its handle above the line before it', async () => {
     const user = userEvent.setup();
     const onChange = setup();
 
     await user.click(screen.getByRole('button', { name: 'Add a Service Line' }));
-    await user.click(screen.getByRole('button', { name: 'Move line 2' }));
-    const [first, second, remove] = await screen.findAllByRole('menuitem', { hidden: true });
-    expect(remove).toHaveTextContent('Remove');
-    expect(first).toHaveTextContent('1');
-    expect(first.querySelector('svg')).toBeNull();
-    expect(second.querySelector('svg')).not.toBeNull();
-    await user.click(first);
-    expect(last(onChange).item?.[1].productOrService?.coding?.[0]?.code).toBe('99214');
+    const region = screen.getByRole('region', { name: 'Service Lines' });
+    region.querySelectorAll<HTMLElement>('[data-drag-item]').forEach((card, i) => {
+      card.getBoundingClientRect = () => new DOMRect(0, i * 100, 300, 90);
+    });
+    const handle = screen.getByRole('button', { name: 'Reorder line 2' });
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientY: 150 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 40 });
+    expect(handle.closest('[data-drag-item]')).toHaveAttribute('data-dragging');
+    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 40 });
+
+    const items = last(onChange).item;
+    expect(items?.map((item) => item.sequence)).toEqual([1, 2]);
+    expect(items?.[0].productOrService?.coding).toBeUndefined();
+    expect(items?.[1].productOrService?.coding?.[0]?.code).toBe('99214');
+    expect(region.querySelector('[data-dragging]')).toBeNull();
   });
   test('notes which other lines already bill a procedure code', async () => {
     const user = userEvent.setup();
@@ -309,7 +316,8 @@ describe('ClaimEditor', () => {
     );
 
     expect((await screen.findAllByText(/E11\.9/)).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: 'Actions for I10' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove I10' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reorder I10' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add a Diagnosis' })).not.toBeInTheDocument();
   });
 
@@ -381,15 +389,16 @@ describe('ClaimEditor', () => {
     ]);
   });
 
-  test('removes the only line or diagnosis with an x, as there is nothing to reorder', async () => {
+  test('has no drag handle on the only line or diagnosis, as there is nothing to reorder', async () => {
     const user = userEvent.setup();
     const onChange = setup({ ...baseClaim, diagnosis: baseClaim.diagnosis?.slice(0, 1) });
+    expect(screen.queryByRole('button', { name: 'Reorder line 1' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reorder E11.9' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Move line 1' }));
+    await user.click(screen.getByRole('button', { name: 'Remove line 1' }));
     expect(last(onChange).item).toEqual([]);
-    expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Actions for E11.9' }));
+    await user.click(screen.getByRole('button', { name: 'Remove E11.9' }));
     expect(last(onChange).diagnosis).toEqual([]);
   });
 });

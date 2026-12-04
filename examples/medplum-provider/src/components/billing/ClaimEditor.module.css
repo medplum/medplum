@@ -135,12 +135,12 @@
 }
 
 /*
- * Diagnoses lay out as one grid, so the status column is as wide as the longest status and every row's buttons line
- * up. Each row's cells sit in the grid directly.
+ * Diagnoses lay out as one grid, so every row's avatar and buttons line up. Each row's cells sit in the grid
+ * directly.
  */
 .diagnosisGrid {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: start;
   gap: var(--mantine-spacing-sm);
 }
@@ -158,17 +158,12 @@
   min-width: 0;
 }
 
-/* The status sits by the code it describes; who added it sits by the row's actions. */
-.colStatus {
+.colAuthor {
   grid-column: 3;
 }
 
-.colAuthor {
-  grid-column: 4;
-}
-
 .colActions {
-  grid-column: 5;
+  grid-column: 4;
   margin-left: calc(8px - var(--mantine-spacing-sm));
 }
 
@@ -250,5 +245,50 @@
   & a {
     color: inherit;
     text-decoration: underline;
+  }
+}
+
+/* A row's drag handle. Pointer moves on it drag the row, so the page doesn't scroll under a touch. */
+.dragHandle {
+  cursor: grab;
+  touch-action: none;
+}
+
+/*
+ * While a row is dragged it follows the pointer and the rows it passes slide out of its way, each moved by its
+ * --drag-y. A diagnosis row has no box of its own, so its cells move.
+ */
+.line[data-drag-active],
+.diagnosisRow[data-drag-active] > * {
+  transform: translateY(var(--drag-y, 0));
+  transition: transform 150ms ease;
+  user-select: none;
+}
+
+.line[data-dragging],
+.diagnosisRow[data-dragging] > * {
+  position: relative;
+  z-index: 1;
+  transition: none;
+}
+
+.line[data-dragging] {
+  box-shadow: var(--mantine-shadow-md);
+}
+
+/* The dragged diagnosis's cells get a background, so the rows it passes don't show through. */
+.diagnosisRow[data-dragging] > * {
+  background: var(--mantine-color-body);
+}
+
+.line[data-dragging] .dragHandle,
+.diagnosisRow[data-dragging] .dragHandle {
+  cursor: grabbing;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .line[data-drag-active],
+  .diagnosisRow[data-drag-active] > * {
+    transition: none;
   }
 }

@@ -47,11 +47,20 @@ import {
   useResource,
   valueSetElementToCoding,
 } from '@medplum/react';
-import { IconArrowsSort, IconCheck, IconChevronDown, IconCirclePlus, IconInfoCircle, IconX } from '@tabler/icons-react';
+import {
+  IconCheck,
+  IconChevronDown,
+  IconCirclePlus,
+  IconGripVertical,
+  IconInfoCircle,
+  IconX,
+} from '@tabler/icons-react';
 import type { JSX, MouseEvent, ReactNode, SyntheticEvent } from 'react';
 import { createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { CPT_COPYRIGHT_NOTICE, PROCEDURE_MODIFIERS_VALUE_SET } from '../../config/constants';
+import type { DragHandleProps } from '../../hooks/useDragReorder';
+import { useDragReorder } from '../../hooks/useDragReorder';
 import { showErrorNotification } from '../../utils/notifications';
 import type { ConditionsByCode } from './claimConditions';
 import {
@@ -91,10 +100,6 @@ export interface ClaimEditorProps {
 
 function toDiagnosisLetter(sequence: number): string {
   return String.fromCodePoint(64 + sequence);
-}
-
-function formatDiagnosisPosition(position: number): string {
-  return position === 1 ? `${toDiagnosisLetter(position)} (Principal)` : toDiagnosisLetter(position);
 }
 
 /**
@@ -273,6 +278,9 @@ export function ClaimDiagnosesEditor(
     diagnoses.map((d) => d.diagnosisCodeableConcept?.coding?.[0]?.code).filter((c): c is string => !!c)
   );
   const patientConditions = usePatientConditions(readOnly ? undefined : claim.patient);
+  const reorder = useDragReorder(diagnoses.length, (from, to) =>
+    changeDiagnoses(moveDiagnosis(claim, diagnoses[from].sequence, to + 1))
+  );
 
   return (
     <UsedCodesContext.Provider value={usedCodes}>
@@ -283,10 +291,14 @@ export function ClaimDiagnosesEditor(
       >
         {(diagnoses.length > 0 || adding) && (
           <div className={classes.diagnosisGrid}>
-            {diagnoses.map((d) => {
+            {diagnoses.map((d, index) => {
               const coding = d.diagnosisCodeableConcept?.coding?.[0];
               return (
-                <div key={`${d.sequence}-${coding?.code}`} className={classes.diagnosisRow}>
+                <div
+                  key={`${d.sequence}-${coding?.code}`}
+                  className={classes.diagnosisRow}
+                  {...reorder.getItemProps(index)}
+                >
                   <Text className={`${classes.letter} ${classes.colLetter}`}>{toDiagnosisLetter(d.sequence)}</Text>
                   <div className={classes.colInput}>
                     <DiagnosisInput
@@ -299,25 +311,25 @@ export function ClaimDiagnosesEditor(
                         !usedCodes.has(next.code) &&
                         changeDiagnoses(replaceDiagnosis(claim, d.sequence, next), condition)
                       }
+                      status={
+                        encounterKey && (
+                          <StatusMenu
+                            label={`Status of ${coding?.code ?? 'diagnosis'}`}
+                            status={
+                              conditions
+                                ? getClinicalStatus(coding?.code ? conditions.get(coding.code) : undefined)
+                                : undefined
+                            }
+                            loading={!conditions}
+                            disabled={readOnly}
+                            onChange={(status) =>
+                              coding?.code && changeStatus(coding.code, status).catch(showErrorNotification)
+                            }
+                          />
+                        )
+                      }
                     />
                   </div>
-                  {encounterKey && (
-                    <div className={classes.colStatus}>
-                      <StatusMenu
-                        label={`Status of ${coding?.code ?? 'diagnosis'}`}
-                        status={
-                          conditions
-                            ? getClinicalStatus(coding?.code ? conditions.get(coding.code) : undefined)
-                            : undefined
-                        }
-                        loading={!conditions}
-                        disabled={readOnly}
-                        onChange={(status) =>
-                          coding?.code && changeStatus(coding.code, status).catch(showErrorNotification)
-                        }
-                      />
-                    </div>
-                  )}
                   {encounterKey && (
                     <div className={classes.colAuthor}>
                       {coding?.code ? (
@@ -334,11 +346,9 @@ export function ClaimDiagnosesEditor(
                   <div className={classes.colActions}>
                     {!readOnly && (
                       <RowActions
-                        label={`Actions for ${coding?.code ?? 'diagnosis'}`}
-                        format={formatDiagnosisPosition}
-                        position={d.sequence}
-                        count={diagnoses.length}
-                        onMove={(position) => changeDiagnoses(moveDiagnosis(claim, d.sequence, position))}
+                        name={coding?.code ?? 'diagnosis'}
+                        handle={diagnoses.length > 1 ? reorder.getHandleProps(index) : undefined}
+                        dragging={reorder.dragging}
                         onRemove={() => changeDiagnoses(removeDiagnosis(claim, d.sequence))}
                       />
                     )}
@@ -365,14 +375,7 @@ export function ClaimDiagnosesEditor(
                   />
                 </div>
                 <div className={classes.colActions}>
-                  <RowActions
-                    label="Actions for new diagnosis"
-                    position={0}
-                    count={0}
-                    removeLabel="Cancel"
-                    onMove={() => undefined}
-                    onRemove={() => setAdding(false)}
-                  />
+                  <RowActions name="new diagnosis" removeLabel="Cancel" onRemove={() => setAdding(false)} />
                 </div>
               </div>
             )}
@@ -435,6 +438,7 @@ export function ClaimLinesEditor(
     );
   };
   const total = lines.reduce((sum, item) => sum + getLineCharge(item), 0);
+  const reorder = useDragReorder(lines.length, (from, to) => onChange(moveLine(claim, lines[from].sequence, to + 1)));
   const change = (item: ClaimItem, changes: Partial<ClaimItem>): void =>
     onChange(updateLine(claim, item.sequence, changes));
   const price = (units: number, unitPrice: number | undefined): Partial<ClaimItem> => ({
@@ -445,12 +449,18 @@ export function ClaimLinesEditor(
 
   return (
     <DetailSection gap="sm" title={`${lineName}s`}>
-      {lines.map((item) => {
+      {lines.map((item, index) => {
         const coding = item.productOrService?.coding?.[0];
         const units = item.quantity?.value ?? 1;
         const unitPrice = getLineUnitPrice(item);
         return (
-          <Card key={`${item.sequence}-${coding?.code ?? 'new'}`} withBorder p="md" className={classes.line}>
+          <Card
+            key={`${item.sequence}-${coding?.code ?? 'new'}`}
+            withBorder
+            p="md"
+            className={classes.line}
+            {...reorder.getItemProps(index)}
+          >
             <Stack gap="sm">
               {lineNotice?.(item)}
               <div ref={focusLineOnRender}>
@@ -568,13 +578,12 @@ export function ClaimLinesEditor(
                     placeholder="$0.00"
                     value={unitPrice === undefined ? '' : formatMoney({ value: getLineCharge(item), currency: 'USD' })}
                   />
-                  <Group gap={4} wrap="nowrap" className={classes.rowActions}>
+                  <Group gap={8} wrap="nowrap" className={classes.rowActions}>
                     <LineHistoryPopover item={item} claimId={claim.id} />
                     <RowActions
-                      label={`Move line ${item.sequence}`}
-                      position={item.sequence}
-                      count={lines.length}
-                      onMove={(position) => onChange(moveLine(claim, item.sequence, position))}
+                      name={`line ${item.sequence}`}
+                      handle={lines.length > 1 ? reorder.getHandleProps(index) : undefined}
+                      dragging={reorder.dragging}
                       onRemove={() => onChange(removeLine(claim, item.sequence))}
                     />
                   </Group>
@@ -901,6 +910,7 @@ type PatientCondition = { condition: WithId<Condition>; coding: Coding & { code:
  * @param props.disabled - Whether it can't be changed.
  * @param props.existing - The patient's conditions.
  * @param props.onChange - Called with the picked code, and its condition when it's an existing one.
+ * @param props.status - The diagnosis's status, shown at the end of the input once it has a code.
  * @returns The input.
  */
 function DiagnosisInput(props: {
@@ -909,11 +919,16 @@ function DiagnosisInput(props: {
   readonly disabled?: boolean;
   readonly existing: PatientCondition[];
   readonly onChange: (coding: Coding, condition?: WithId<Condition>) => void;
+  readonly status?: ReactNode;
 }): JSX.Element {
   const { name, disabled, existing, onChange } = props;
+  // The input's end makes room for the status, however wide its text.
+  const { ref: statusRef, width: statusWidth } = useElementSize();
   const medplum = useMedplum();
   const combobox = useCombobox({ onDropdownClose: () => combobox.resetSelectedOption() });
   const [value, setValue] = useState<Coding | undefined>(props.defaultValue);
+  // A diagnosis has a status only once it has a code.
+  const status = value && props.status;
   const [search, setSearch] = useState('');
   // Opens on the patient's conditions when they have any, once they've loaded.
   const [chosenTab, setTab] = useState<'existing' | 'new'>();
@@ -978,7 +993,13 @@ function DiagnosisInput(props: {
   return (
     <Combobox store={combobox} onOptionSubmit={select} withinPortal shadow="md" radius="md">
       <Combobox.DropdownTarget>
-        <PillsInput disabled={disabled} onClick={() => combobox.openDropdown()}>
+        <PillsInput
+          disabled={disabled}
+          onClick={() => combobox.openDropdown()}
+          rightSection={status ? <div ref={statusRef}>{status}</div> : undefined}
+          rightSectionWidth={status && statusWidth ? statusWidth + 12 : undefined}
+          rightSectionPointerEvents="all"
+        >
           <Pill.Group>
             {value && (
               <CodeNamePill
@@ -1140,82 +1161,54 @@ function AuthorAvatar(props: { readonly author?: Reference; readonly added?: str
 }
 
 /**
- * A row's reorder menu: move it to another position, or remove it.
- * @param props - The menu props.
- * @param props.label - The button's accessible name.
- * @param props.position - The row's current 1-based position.
- * @param props.count - How many rows there are.
- * @param props.format - Shows a position, e.g. as a diagnosis letter; numbers by default.
- * @param props.removeLabel - The remove item's text; "Remove" by default.
- * @param props.onMove - Moves the row to the chosen position.
+ * A row's buttons: an x that removes it, then, when there are other rows, a handle to drag it into a new place.
+ * @param props - The buttons' props.
+ * @param props.name - What the row is, for the buttons' accessible names.
+ * @param props.removeLabel - The x's tooltip; "Remove" by default.
+ * @param props.handle - The drag handle's props; no handle when the row can't be reordered.
+ * @param props.dragging - Whether a row is being dragged, which hides the handle's tooltip.
  * @param props.onRemove - Removes the row.
- * @returns The button and its menu.
+ * @returns The buttons.
  */
 function RowActions(props: {
-  readonly label: string;
-  readonly position: number;
-  readonly count: number;
-  /** Shows a position in the menu; numbers by default. */
-  readonly format?: (position: number) => string;
+  readonly name: string;
   readonly removeLabel?: string;
-  readonly onMove: (position: number) => void;
+  readonly handle?: DragHandleProps;
+  readonly dragging?: boolean;
   readonly onRemove: () => void;
 }): JSX.Element {
-  // With nothing to reorder against, it's just a remove button.
-  if (props.count <= 1) {
-    return (
-      <Tooltip label={props.removeLabel ?? 'Remove'} openDelay={500}>
+  const removeLabel = props.removeLabel ?? 'Remove';
+  return (
+    <Group gap={4} wrap="nowrap">
+      <Tooltip label={removeLabel} openDelay={500}>
         <ActionIcon
           variant="subtle"
           color="gray"
           radius="xl"
           my={4}
-          aria-label={props.label}
+          aria-label={`${removeLabel} ${props.name}`}
           className={classes.quietDisabled}
           onClick={props.onRemove}
         >
           <IconX size={16} stroke={2} className={classes.removeIcon} />
         </ActionIcon>
       </Tooltip>
-    );
-  }
-  return (
-    <Menu position="bottom-end" shadow="md" radius="md" width={180} withinPortal>
-      <Tooltip label="Reorder" openDelay={500}>
-        <Menu.Target>
+      {props.handle && (
+        <Tooltip label="Drag to reorder" openDelay={500} disabled={props.dragging}>
           <ActionIcon
             variant="subtle"
             color="gray"
             radius="xl"
             my={4}
-            aria-label={props.label}
-            className={classes.quietDisabled}
+            aria-label={`Reorder ${props.name}`}
+            className={`${classes.quietDisabled} ${classes.dragHandle}`}
+            {...props.handle}
           >
-            <IconArrowsSort size={16} stroke={2} className={classes.removeIcon} />
+            <IconGripVertical size={16} stroke={2} className={classes.removeIcon} />
           </ActionIcon>
-        </Menu.Target>
-      </Tooltip>
-      <Menu.Dropdown>
-        {props.count > 1 && (
-          <>
-            <Menu.Label>Line Order</Menu.Label>
-            {Array.from({ length: props.count }, (_, i) => i + 1).map((position) => (
-              <Menu.Item
-                key={position}
-                rightSection={position === props.position ? <SelectedCheck /> : undefined}
-                onClick={() => position !== props.position && props.onMove(position)}
-              >
-                <Text size="sm">{props.format ? props.format(position) : position}</Text>
-              </Menu.Item>
-            ))}
-            <Menu.Divider />
-          </>
-        )}
-        <Menu.Item color="red" leftSection={<IconX size={14} />} onClick={props.onRemove}>
-          {props.removeLabel ?? 'Remove'}
-        </Menu.Item>
-      </Menu.Dropdown>
-    </Menu>
+        </Tooltip>
+      )}
+    </Group>
   );
 }
 

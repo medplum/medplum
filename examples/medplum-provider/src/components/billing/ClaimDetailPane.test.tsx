@@ -191,8 +191,7 @@ describe('ClaimDetailPane', () => {
     expect(screen.queryByRole('button', { name: /Edit|Save changes/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Add a Service Line' }));
-    await user.click(screen.getByRole('button', { name: 'Move line 2' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Remove' }));
+    await user.click(screen.getByRole('button', { name: 'Remove line 2' }));
     const price = screen.getByRole('textbox', { name: 'Unit Price' });
     await user.clear(price);
     await user.type(price, '100');
@@ -219,6 +218,7 @@ describe('ClaimDetailPane', () => {
     expect(await screen.findByText('Hypertension')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add a Diagnosis' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add a Service Line' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Reorder / })).not.toBeInTheDocument();
   });
 
   test('shows the lines with what the payer allowed and paid', async () => {
