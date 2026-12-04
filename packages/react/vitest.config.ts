@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
-import { defineConfig } from 'vitest/config';
+import { coverageConfigDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
   plugins: [
@@ -49,6 +49,11 @@ export default defineConfig({
        * requiring manual vi.advanceTimersByTime in every test.
        */
       shouldAdvanceTime: true,
+    },
+    coverage: {
+      // Vitest 5 drops files outside the package root, but these tests also cover react-hooks
+      allowExternal: true,
+      exclude: [...coverageConfigDefaults.exclude, '../!(react-hooks)/**'],
     },
   },
 });
