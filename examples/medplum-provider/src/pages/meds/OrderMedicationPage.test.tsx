@@ -689,6 +689,38 @@ describe('OrderMedicationPage', () => {
     await waitFor(() => expect(screen.queryByLabelText(/Sig \(directions\)/i)).not.toBeInTheDocument());
   }, 40000);
 
+  test('a replacement filled on its written date shows an empty earliest fill and saves start only', async () => {
+    const medplum = new MockClient();
+    const replacement: WithId<MedicationRequest> = {
+      resourceType: 'MedicationRequest',
+      id: 'replacement-same-day',
+      status: 'draft',
+      intent: 'order',
+      subject: createReference(HomerSimpson),
+      authoredOn: '2026-10-01T00:00:00.000Z',
+      medicationCodeableConcept: { text: 'Lisinopril 10 mg tablet' },
+      dispenseRequest: {
+        performer: createReference(TestOrganization),
+        validityPeriod: { start: '2026-10-01' },
+        quantity: { value: 30, code: 'C48480' },
+      },
+    };
+    orderMedicationMock.mockResolvedValue({
+      launchUrl: 'https://ssu.example/same-day',
+      medicationRequestId: replacement.id,
+    });
+    const updateSpy = vi.spyOn(medplum, 'updateResource');
+    const user = userEvent.setup();
+    await renderPage(medplum, { replacementMedicationRequest: replacement });
+
+    const panel = within(await screen.findByRole('tabpanel'));
+    expect(panel.getByLabelText('Earliest fill (optional)')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Re-prescribe' }));
+    await waitFor(() => expect(orderMedicationMock).toHaveBeenCalled());
+    const updated = updateSpy.mock.calls.map(([r]) => r as MedicationRequest).find((r) => r.id === replacement.id);
+    expect(updated?.dispenseRequest?.validityPeriod).toEqual({ start: '2026-10-01' });
+  });
+
   test('replacement drafts resolve the route patient, linked context, and a different requester', async () => {
     const medplum = new MockClient();
     const subject = createReference(HomerSimpson);
