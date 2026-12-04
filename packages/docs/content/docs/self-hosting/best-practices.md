@@ -127,6 +127,8 @@ For production deployments, ensure:
 
 ## Security Hygiene
 
+This section covers infrastructure security. For the Medplum server and project settings to check after installation, see the [Security Hardening Checklist](/docs/self-hosting/security-checklist).
+
 ### Network Architecture
 
 - Database and Redis instances should **not** be publicly accessible
