@@ -4,6 +4,7 @@ import type { WithId } from '@medplum/core';
 import { ContentType, createReference, getReferenceString, toTypedValue } from '@medplum/core';
 import type {
   ActivityDefinition,
+  Bundle,
   CarePlan,
   Encounter,
   OperationOutcome,
@@ -2063,6 +2064,346 @@ describe('PlanDefinition apply', () => {
       await createQuestionnaire(url, '1', 'active');
 
       expect(await applyAndGetTaskFocus(url)).toMatch(/^ServiceRequest\//);
+    });
+  });
+
+  describe('action.condition applicability', () => {
+    async function createPatient(overrides: Partial<Patient> = {}): Promise<WithId<Patient>> {
+      const res = await request(app)
+        .post('/fhir/R4/Patient')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'Patient',
+          name: [{ given: ['Condition'], family: 'Test' }],
+          ...overrides,
+        });
+      expect(res).toHaveStatus(201);
+      return res.body as WithId<Patient>;
+    }
+
+    async function applyPlanDefinition(
+      planDefinition: WithId<PlanDefinition>,
+      patient: WithId<Patient>,
+      extraParams: { name: string; valueString: string }[] = []
+    ): Promise<WithId<RequestGroup>> {
+      const applyRes = await request(app)
+        .post(`/fhir/R4/PlanDefinition/${planDefinition.id}/$apply`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'Parameters',
+          parameter: [{ name: 'subject', valueString: getReferenceString(patient) }, ...extraParams],
+        });
+      expect(applyRes).toHaveStatus(200);
+      const carePlan = applyRes.body as WithId<CarePlan>;
+
+      const rgRes = await request(app)
+        .get(`/fhir/R4/${carePlan.activity?.[0]?.reference?.reference}`)
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(rgRes).toHaveStatus(200);
+      return rgRes.body as WithId<RequestGroup>;
+    }
+
+    async function getTasksForPatient(patient: WithId<Patient>): Promise<WithId<Task>[]> {
+      const taskBundleRes = await request(app)
+        .get(`/fhir/R4/Task?patient=${encodeURIComponent(getReferenceString(patient))}`)
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(taskBundleRes).toHaveStatus(200);
+      const bundle = taskBundleRes.body as Bundle<WithId<Task>>;
+      return (bundle.entry ?? []).map((e) => e.resource as WithId<Task>);
+    }
+
+    test('Filters actions by %patient, %subject, %encounter, %practitioner, %organization, and input expression', async () => {
+      const patient = await createPatient({ gender: 'female', birthDate: '1980-01-01' });
+
+      const encounterRes = await request(app)
+        .post('/fhir/R4/Encounter')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'Encounter',
+          status: 'in-progress',
+          class: { code: 'AMB' },
+          subject: createReference(patient),
+        });
+      expect(encounterRes).toHaveStatus(201);
+      const encounter = encounterRes.body as WithId<Encounter>;
+
+      const practitionerRes = await request(app)
+        .post('/fhir/R4/Practitioner')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({ resourceType: 'Practitioner', name: [{ given: ['Ada'], family: 'Lovelace' }] });
+      expect(practitionerRes).toHaveStatus(201);
+      const practitioner = practitionerRes.body as WithId<Practitioner>;
+
+      const organizationRes = await request(app)
+        .post('/fhir/R4/Organization')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({ resourceType: 'Organization', name: 'Condition Test Clinic' });
+      expect(organizationRes).toHaveStatus(201);
+      const organization = organizationRes.body as WithId<Organization>;
+
+      const planRes = await request(app)
+        .post('/fhir/R4/PlanDefinition')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'PlanDefinition',
+          title: 'Conditional Screening Plan',
+          status: 'active',
+          action: [
+            {
+              title: 'Adult Female Screening',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: {
+                    language: 'text/fhirpath',
+                    expression: "%patient.gender = 'female' and between(%patient.birthDate, today(), 'years') >= 18",
+                  },
+                },
+              ],
+            },
+            {
+              title: 'Male Screening (Excluded)',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: {
+                    language: 'text/fhirpath',
+                    expression: "%patient.gender = 'male'",
+                  },
+                },
+              ],
+            },
+            {
+              title: 'Ambulatory Encounter Task',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: {
+                    language: 'text/fhirpath',
+                    expression: "%encounter.class.code = 'AMB'",
+                  },
+                },
+              ],
+            },
+            {
+              title: 'Inpatient Encounter Task (Excluded)',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: {
+                    language: 'text/fhirpath',
+                    expression: "%encounter.class.code = 'IMP'",
+                  },
+                },
+              ],
+            },
+            {
+              title: 'Subject Direct Input Expression',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: {
+                    language: 'text/fhirpath',
+                    expression: "gender = 'female'",
+                  },
+                },
+              ],
+            },
+            {
+              title: 'Context Variables Present',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: {
+                    language: 'text/fhirpath',
+                    expression: '%subject.exists() and %practitioner.exists() and %organization.exists()',
+                  },
+                },
+              ],
+            },
+          ],
+        });
+      expect(planRes).toHaveStatus(201);
+
+      const requestGroup = await applyPlanDefinition(planRes.body as WithId<PlanDefinition>, patient, [
+        { name: 'encounter', valueString: getReferenceString(encounter) },
+        { name: 'practitioner', valueString: getReferenceString(practitioner) },
+        { name: 'organization', valueString: getReferenceString(organization) },
+      ]);
+
+      expect(requestGroup.action?.map((a) => a.title)).toStrictEqual([
+        'Adult Female Screening',
+        'Ambulatory Encounter Task',
+        'Subject Direct Input Expression',
+        'Context Variables Present',
+      ]);
+
+      const tasks = await getTasksForPatient(patient);
+      expect(tasks.map((t) => t.code?.text)).toStrictEqual(
+        expect.arrayContaining([
+          'Adult Female Screening',
+          'Ambulatory Encounter Task',
+          'Subject Direct Input Expression',
+          'Context Variables Present',
+        ])
+      );
+      expect(tasks).toHaveLength(4);
+    });
+
+    test('Uses AND semantics for multiple applicability conditions, ignores start/stop, and handles omitted %encounter', async () => {
+      const patient = await createPatient({ gender: 'female', birthDate: '1992-05-10' });
+
+      const planRes = await request(app)
+        .post('/fhir/R4/PlanDefinition')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'PlanDefinition',
+          title: 'Multi-Condition Plan',
+          status: 'active',
+          action: [
+            {
+              title: 'All True Applicability',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: { language: 'text/fhirpath', expression: "%patient.gender = 'female'" },
+                },
+                {
+                  kind: 'applicability',
+                  expression: { language: 'text/fhirpath', expression: '%patient.birthDate.exists()' },
+                },
+                {
+                  kind: 'stop',
+                  expression: { language: 'text/fhirpath', expression: 'false' },
+                },
+              ],
+            },
+            {
+              title: 'One False Applicability (Excluded)',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: { language: 'text/fhirpath', expression: "%patient.gender = 'female'" },
+                },
+                {
+                  kind: 'applicability',
+                  expression: { language: 'text/fhirpath', expression: 'false' },
+                },
+              ],
+            },
+            {
+              title: 'Start Condition Ignored At Apply',
+              condition: [
+                {
+                  kind: 'start',
+                  expression: { language: 'text/fhirpath', expression: 'false' },
+                },
+              ],
+            },
+            {
+              title: 'Requires Encounter When Omitted (Excluded)',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: { language: 'text/fhirpath', expression: '%encounter.exists()' },
+                },
+              ],
+            },
+          ],
+        });
+      expect(planRes).toHaveStatus(201);
+
+      const requestGroup = await applyPlanDefinition(planRes.body as WithId<PlanDefinition>, patient);
+      expect(requestGroup.action?.map((a) => a.title)).toStrictEqual([
+        'All True Applicability',
+        'Start Condition Ignored At Apply',
+      ]);
+      expect(await getTasksForPatient(patient)).toHaveLength(2);
+    });
+
+    test('Returns empty RequestGroup without creating Tasks when all actions are inapplicable', async () => {
+      const patient = await createPatient({ gender: 'male' });
+
+      const planRes = await request(app)
+        .post('/fhir/R4/PlanDefinition')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'PlanDefinition',
+          title: 'No Matching Actions Plan',
+          status: 'active',
+          action: [
+            {
+              title: 'Female Only Action',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: { language: 'text/fhirpath', expression: "%patient.gender = 'female'" },
+                },
+              ],
+            },
+            {
+              title: 'Empty Result (Excluded)',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: { language: 'text/fhirpath', expression: '%patient.birthDate' },
+                },
+              ],
+            },
+          ],
+        });
+      expect(planRes).toHaveStatus(201);
+
+      const requestGroup = await applyPlanDefinition(planRes.body as WithId<PlanDefinition>, patient);
+      expect(requestGroup.action).toBeUndefined();
+      expect(await getTasksForPatient(patient)).toHaveLength(0);
+    });
+
+    test.each([
+      ['text/cql', 'InInitialPopulation', 'unsupported language'],
+      ['text/fhirpath', '%patient.birthDate >', 'Invalid PlanDefinition.action.condition expression'],
+      ['text/fhirpath', "'false'", 'must return a single Boolean'],
+      ['text/fhirpath', 'true | false', 'must return a single Boolean'],
+    ])('Rolls back Tasks for invalid %s condition %s', async (language, expression, expectedError) => {
+      const patient = await createPatient({ gender: 'female' });
+
+      const planRes = await request(app)
+        .post('/fhir/R4/PlanDefinition')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'PlanDefinition',
+          title: 'Invalid Condition Plan',
+          status: 'active',
+          action: [
+            { title: 'Unconditional Before Failure' },
+            {
+              title: 'Invalid Applicability Condition',
+              condition: [{ kind: 'applicability', expression: { language, expression } }],
+            },
+          ],
+        });
+      expect(planRes).toHaveStatus(201);
+
+      const applyRes = await request(app)
+        .post(`/fhir/R4/PlanDefinition/${planRes.body.id}/$apply`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'Parameters',
+          parameter: [{ name: 'subject', valueString: getReferenceString(patient) }],
+        });
+      expect(applyRes).toHaveStatus(400);
+      expect((applyRes.body as OperationOutcome).issue?.[0]?.details?.text).toContain(expectedError);
+      expect(await getTasksForPatient(patient)).toHaveLength(0);
     });
   });
 });

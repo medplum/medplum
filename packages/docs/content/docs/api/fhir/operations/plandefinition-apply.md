@@ -78,6 +78,14 @@ curl -X POST 'https://api.medplum.com/fhir/R4/PlanDefinition/example-id/$apply' 
   }'
 ```
 
+## Action applicability
+
+Use `action.condition` with `kind: "applicability"` and `language: "text/fhirpath"` to control which top-level actions generate Tasks. Each applicability expression must return a single Boolean. An action is included when all its applicability expressions return `true`. A `false` or empty result skips that action. The operation does not evaluate `start` or `stop` conditions.
+
+Expressions evaluate against the subject Patient. Both `%subject` and `%patient` refer to that Patient. The optional `%encounter`, `%practitioner`, and `%organization` variables refer to the resources supplied in the operation parameters. Use `exists()` or `empty()` to check whether an optional resource was provided.
+
+An invalid expression or unsupported expression language, including CQL, returns HTTP 400 and rolls back writes made by the operation. When every action is skipped, the RequestGroup has no `action` element.
+
 ## Output
 
 The operation returns a CarePlan resource that references a RequestGroup containing the generated Tasks.
