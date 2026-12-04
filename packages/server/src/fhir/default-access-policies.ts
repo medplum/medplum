@@ -77,8 +77,14 @@ function receivedCommunication(criteria: string, writableFields: string[]): Acce
 
 function receivedCommunications(): AccessPolicyResource[] {
   return [
-    // Thread headers, whose sent time ThreadChat advances on each new message
-    receivedCommunication('Communication?recipient=%patient&part-of:missing=true', ['status', 'received', 'sent']),
+    // Thread headers, whose sent time ThreadChat advances on each new message. Extensions hold per-participant read
+    // state (see the messaging docs on read receipts).
+    receivedCommunication('Communication?recipient=%patient&part-of:missing=true', [
+      'status',
+      'received',
+      'sent',
+      'extension',
+    ]),
     receivedCommunication('Communication?recipient=%patient&part-of:missing=false', ['status', 'received']),
   ];
 }

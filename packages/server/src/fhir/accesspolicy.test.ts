@@ -2187,6 +2187,26 @@ describe('AccessPolicy', () => {
         await expect(repo.updateResource({ ...own, sender: practitioner })).rejects.toThrow('Forbidden');
       }));
 
+    test('Patient can record read state on a received thread header', () =>
+      withTestContext(async () => {
+        const repo = await login('Patient', patient);
+        const readState = (lastReadAt: string): Communication['extension'] => [
+          {
+            url: 'https://medplum.com/fhir/StructureDefinition/thread-read-state',
+            extension: [
+              { url: 'participant', valueReference: patient },
+              { url: 'lastReadAt', valueDateTime: lastReadAt },
+            ],
+          },
+        ];
+        const thread = await adminRepo.createResource(
+          message(practitioner, [patient, practitioner], { extension: readState('2026-01-01T00:00:00Z') })
+        );
+
+        const updated = await repo.updateResource({ ...thread, extension: readState('2026-01-02T00:00:00Z') });
+        expect(updated.extension).toStrictEqual(readState('2026-01-02T00:00:00Z'));
+      }));
+
     test('Patient with a Patient account can send messages', () =>
       withTestContext(async () => {
         const guarantor = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
