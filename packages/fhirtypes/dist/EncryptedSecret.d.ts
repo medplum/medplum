@@ -107,8 +107,8 @@ export interface EncryptedSecret {
 
   /**
    * The status of the secret. Only an active secret returns its value.
-   * Revoked is terminal: the server clears the value and the secret cannot
-   * be reactivated.
+   * Revoked is terminal: the value can no longer be read or set, and the
+   * secret cannot be reactivated.
    */
   status: 'active' | 'inactive' | 'revoked';
 
