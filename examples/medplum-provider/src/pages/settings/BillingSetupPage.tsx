@@ -5,21 +5,20 @@ import { Document } from '@medplum/react';
 import type { JSX } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { CandidBillingSettings } from '../../components/billing/CandidBillingSettings';
-
-const BASE_URL = '/Settings/Billing';
+import { BILLING_SETTINGS_BASE_URL, parseBillingSettingsPath } from '../../utils/billingSettings';
 
 export function BillingSetupPage(): JSX.Element {
   const { '*': path } = useParams();
   const navigate = useNavigate();
+  const { section } = parseBillingSettingsPath(path);
 
   return (
     <Document>
       <Stack gap="lg">
-        <Title order={1}>Billing Settings</Title>
+        <Title order={1}>{section.label}</Title>
         <CandidBillingSettings
-          baseUrl={BASE_URL}
           path={path}
-          onNavigate={(nextPath) => navigate(`${BASE_URL}/${nextPath}`)}
+          onNavigate={(nextPath) => navigate(`${BILLING_SETTINGS_BASE_URL}/${nextPath}`)}
         />
       </Stack>
     </Document>
