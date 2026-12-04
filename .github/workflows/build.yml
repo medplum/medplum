@@ -33,6 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node-version }}
@@ -97,6 +98,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Detect changed packages
         id: changes
         # Decide which previews to deploy based on what changed in this PR.
@@ -203,10 +205,10 @@ jobs:
         env:
           AWS_REGION: 'us-east-1'
           APP_BUCKET: preview.medplum.dev/previews/app-${{ env.PREVIEW_ID }}
-          GOOGLE_CLIENT_ID: ${{ secrets.STAGING_GOOGLE_CLIENT_ID }}
-          MEDPLUM_BASE_URL: ${{ secrets.STAGING_MEDPLUM_BASE_URL }}
-          MEDPLUM_REGISTER_ENABLED: ${{ vars.STAGING_MEDPLUM_REGISTER_ENABLED }}
-          RECAPTCHA_SITE_KEY: ${{ secrets.STAGING_RECAPTCHA_SITE_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          MEDPLUM_BASE_URL: ${{ secrets.MEDPLUM_BASE_URL }}
+          MEDPLUM_REGISTER_ENABLED: ${{ vars.MEDPLUM_REGISTER_ENABLED }}
+          RECAPTCHA_SITE_KEY: ${{ secrets.RECAPTCHA_SITE_KEY }}
       - name: Deploy docs preview
         if: steps.changes.outputs.deploy_docs == 'true'
         run: './scripts/deploy-docs.sh'
@@ -229,9 +231,9 @@ jobs:
         env:
           AWS_REGION: 'us-east-1'
           PROVIDER_APP_BUCKET: preview.medplum.dev/previews/provider-${{ env.PREVIEW_ID }}
-          GOOGLE_CLIENT_ID: ${{ secrets.STAGING_GOOGLE_CLIENT_ID }}
-          MEDPLUM_BASE_URL: ${{ secrets.STAGING_MEDPLUM_BASE_URL }}
-          RECAPTCHA_SITE_KEY: ${{ secrets.STAGING_RECAPTCHA_SITE_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          MEDPLUM_BASE_URL: ${{ secrets.MEDPLUM_BASE_URL }}
+          RECAPTCHA_SITE_KEY: ${{ secrets.RECAPTCHA_SITE_KEY }}
       - name: Deploy storybook preview
         if: steps.changes.outputs.deploy_storybook == 'true'
         run: './scripts/deploy-storybook.sh'
@@ -247,12 +249,21 @@ jobs:
           DEPLOY_FOOMEDICAL: ${{ steps.changes.outputs.deploy_foomedical }}
           DEPLOY_PROVIDER: ${{ steps.changes.outputs.deploy_provider }}
           DEPLOY_STORYBOOK: ${{ steps.changes.outputs.deploy_storybook }}
+          APP_PREVIEW_PROJECT_ID: ${{ vars.APP_PREVIEW_PROJECT_ID }}
+          PROVIDER_PREVIEW_PROJECT_ID: ${{ vars.PROVIDER_PREVIEW_PROJECT_ID }}
         with:
           github-token: ${{secrets.GITHUB_TOKEN}}
           script: |
+            // context.sha is GitHub's synthetic merge of the PR into its base, which never appears on the PR
+            const headSha = context.payload.pull_request.head.sha;
             const rows = Object.entries({ app: 'App', docs: 'Docs', foomedical: 'Foo Medical', provider: 'Provider', storybook: 'Storybook' })
               .filter(([name]) => process.env[`DEPLOY_${name.toUpperCase()}`] === 'true')
-              .map(([name, label]) => `| ${label} | https://${name}-${process.env.PREVIEW_ID}.preview.medplum.dev |`);
+              .map(([name, label]) => {
+                // The provider app's catch-all redirect to /signin drops the query, so link to /signin directly
+                const projectId = process.env[`${name.toUpperCase()}_PREVIEW_PROJECT_ID`];
+                const path = projectId ? `/signin?project=${projectId}` : '';
+                return `| ${label} | https://${name}-${process.env.PREVIEW_ID}.preview.medplum.dev${path} |`;
+              });
 
             const body = [
               '### Preview Links',
@@ -261,7 +272,7 @@ jobs:
               '| --------- | ---- |',
               ...rows,
               '',
-              `**Commit:** \`${context.sha.substring(0, 7)}\``,
+              `**Commit:** [\`${headSha.substring(0, 7)}\`](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/pull/${context.issue.number}/commits/${headSha})`,
               `**Build:** [See logs](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`,
             ].join('\n');
 
@@ -305,6 +316,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
@@ -435,6 +447,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node-version }}
@@ -520,6 +533,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node-version }}
@@ -610,6 +624,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node-version }}
@@ -748,6 +763,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}

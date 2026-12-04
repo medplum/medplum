@@ -62,7 +62,7 @@ export default {
  * With no site handed in, the form asks for a service facility before anything else. Choose
  * "Uro Associates - Main Clinic", then "Ultrasound Imaging", and the three role fields search against it: it is
  * held on practitioners, rooms and devices, and any one of them is enough. So
- * "Find a time" stays unusable until a provider, room or device is named, and says so.
+ * the times beside the form ask for a provider, room or device until one is named.
  *
  * Change a resource with a time already picked and the time goes — it was found for
  * resources that no longer stand — while the search stays open and re-runs, so the

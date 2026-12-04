@@ -680,19 +680,17 @@ describe('AppointmentDetails', () => {
     expect(rescheduleButton()).not.toBeInTheDocument();
   });
 
-  test('takes back the room the reschedule form was given when the view is left', async () => {
-    // A host widens itself to lay the times beside the form; leaving the view takes the
-    // form away, so the width goes back with it whether or not a search was open.
-    const onToggleTimeFinder = vi.fn();
+  test('tells a host when the reschedule form opens and closes, so it can make room for the times', async () => {
+    const onToggleRescheduling = vi.fn();
     renderWithMedplum(
-      <AppointmentDetails appointment={BOOKED_APPOINTMENT} onToggleTimeFinder={onToggleTimeFinder} />,
+      <AppointmentDetails appointment={BOOKED_APPOINTMENT} onToggleRescheduling={onToggleRescheduling} />,
       medplum
     );
 
     await userEvent.click(rescheduleButton() as HTMLElement);
     await userEvent.click(await screen.findByRole('button', { name: 'Back to Appointment Details' }));
 
-    expect(onToggleTimeFinder).toHaveBeenLastCalledWith(false);
+    expect(onToggleRescheduling.mock.calls).toEqual([[true], [false]]);
   });
 
   test('swaps the details for the form that moves the visit, and back again', async () => {

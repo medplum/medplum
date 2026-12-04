@@ -32,7 +32,6 @@ import {
   fillBooking,
   MONDAY_MORNING,
   openDurationEditor,
-  openTimeFinder,
   patientDetail,
   setupBookingClient,
   typedTimeField,
@@ -167,7 +166,6 @@ describe('AppointmentBookingForm', () => {
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 2 weeks');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
       await clickBook();
@@ -183,7 +181,6 @@ describe('AppointmentBookingForm', () => {
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 2 weeks');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
       await clickBook();
@@ -239,7 +236,7 @@ describe('AppointmentBookingForm', () => {
     });
   });
 
-  /** Answers everything but the time, leaving the finder closed. */
+  /** Answers everything but the time. */
   async function fillWithoutTime(): Promise<void> {
     await chooseImagingService();
     await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
@@ -255,7 +252,6 @@ describe('AppointmentBookingForm', () => {
     test('Offers nothing to type without the prop', async () => {
       setup(medplum);
       await fillWithoutTime();
-      await openTimeFinder();
 
       // The times on offer are there; the way past them is not.
       expect(durationEditorButton()).not.toBeInTheDocument();
@@ -270,7 +266,6 @@ describe('AppointmentBookingForm', () => {
       expect(screen.queryByText(/min visit/i)).not.toBeInTheDocument();
       await fillWithoutTime();
       expect(typedTimeField()).toHaveValue('');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       const picked = typedTimeField().value;
       expect(picked).not.toBe('');
@@ -408,7 +403,6 @@ describe('AppointmentBookingForm', () => {
         const post = vi.spyOn(medplum, 'post');
         setup(medplum, { canBypassSchedulingRules: true, defaultDateTime: OFFERED });
         await fillWithoutTime();
-        await openTimeFinder();
 
         expect(typedTimeField()).toHaveValue(formatZonedDateTimeInput(OFFERED, 'America/New_York'));
         const timeButtons = screen
