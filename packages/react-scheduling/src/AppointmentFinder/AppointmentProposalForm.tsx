@@ -596,6 +596,9 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
  * Keys an uncontrolled field, which reads its value only at mount, on the draft value it shows:
  * the key moves whenever that value changes other than through the field, such as a site dropping
  * the visit type or a host answering, so the field remounts to show it.
+ *
+ * Eventually we should make `ServiceFacilityInput`, `AppointmentServiceSelect` and
+ * `AppointmentActorSelections` controlled and remove this (tracked in #11678).
  * @param value - The draft's value.
  * @param onChange - The draft's action setting it.
  * @returns The key, and the change handler to give the field.
