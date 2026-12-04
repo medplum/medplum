@@ -17,7 +17,7 @@ export type AppointmentBooking = AppointmentWrite;
 
 export interface AppointmentBookingFormProps extends Omit<AppointmentProposalFormProps, 'onSubmit' | 'draft'> {
   /**
-   * The new visit the form books, from {@link useBookingDraft} opened without a `mode` or
+   * The new visit the form books, from `useBookingDraft` opened without a `mode` or
    * `ignoreAppointment`. Moving a visit is {@link AppointmentRescheduleForm}'s.
    */
   readonly draft: NewBookingDraft;

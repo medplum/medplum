@@ -104,7 +104,7 @@ export type AppointmentProposalMode = 'book' | 'reschedule';
 
 export interface AppointmentProposalFormProps {
   /**
-   * The booking the form shows and answers, from {@link useBookingDraft}. The host holds it, so
+   * The booking the form shows and answers, from `useBookingDraft`. The host holds it, so
    * it can read and answer the same booking elsewhere, such as on a calendar beside the form.
    */
   readonly draft: BookingDraft;
