@@ -4,6 +4,7 @@ import {
   AccessPolicyInteraction,
   getDataType,
   getResourceTypes,
+  isPrimitiveType,
   projectAdminResourceTypes,
   protectedResourceTypes,
   readInteractions,
@@ -50,7 +51,9 @@ function sentCommunication(criteria: string): AccessPolicyResource {
     resourceType: 'Communication',
     criteria,
     writeConstraint: [
-      fhirPath(`(sender | recipient | subject).where(reference.startsWith('Patient/')).all(reference = '%patient')`),
+      fhirPath(
+        `(sender | recipient | subject).where(reference.startsWith('Patient/') or type = 'Patient').all(reference = '%patient')`
+      ),
     ],
   };
 }
@@ -61,16 +64,23 @@ function receivedCommunication(criteria: string, writableFields: string[]): Acce
     resourceType: 'Communication',
     criteria,
     interaction: [...readInteractions, AccessPolicyInteraction.UPDATE],
-    readonlyFields: Object.keys(getDataType('Communication').elements).filter(
-      (field) => field !== 'id' && !writableFields.includes(field)
-    ),
+    readonlyFields: Object.entries(getDataType('Communication').elements).flatMap(([field, element]) => {
+      if (field === 'id') {
+        return [];
+      }
+      // A primitive's extensions are stored under `_field`, which is not restored with `field`
+      const primitiveExtensions = isPrimitiveType(element.type[0].code) ? [`_${field}`] : [];
+      return writableFields.includes(field) ? primitiveExtensions : [field, ...primitiveExtensions];
+    }),
     writeConstraint: [
+      // sender is also readonly, but a sender changed on the user's own message makes it fall through to these entries
       fhirPath('(%before.sender.empty() and %after.sender.empty()) or %before.sender = %after.sender'),
       fhirPath(
         `%before.status = %after.status or (%after.status = 'completed' and %before.status in ('in-progress' | 'on-hold' | 'unknown'))`
       ),
       fhirPath('%before.received.empty() or %before.received = %after.received'),
-      fhirPath('%before.sent.empty() or (%after.sent.exists() and %after.sent >= %before.sent)'),
+      // Clients set sent from the device clock, so it may move backwards, but not into the future
+      fhirPath('(%before.sent.empty() and %after.sent.empty()) or %after.sent = %before.sent or %after.sent <= now()'),
     ],
   };
 }

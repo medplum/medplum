@@ -2154,9 +2154,11 @@ describe('AccessPolicy', () => {
           ...received,
           meta: { ...received.meta, tag: [{ code: 'x' }] },
           payload: [{ contentString: 'b' }],
-        });
+          _status: { extension: [{ url: 'https://example.com/x', valueString: 'x' }] },
+        } as Communication);
         expect(edited.payload).toStrictEqual(received.payload);
         expect(edited.meta?.tag).toBeUndefined();
+        expect((edited as Communication & { _status?: unknown })._status).toBeUndefined();
 
         const retracted = await adminRepo.createResource(
           message(practitioner, [patient], { status: 'entered-in-error' })
@@ -2172,9 +2174,13 @@ describe('AccessPolicy', () => {
           { op: 'add', path: '/sent', value: '2026-01-03T00:00:00Z' },
         ]);
         expect(touched.sent).toBe('2026-01-03T00:00:00Z');
+        const backdated = await repo.patchResource<Communication>('Communication', thread.id, [
+          { op: 'replace', path: '/sent', value: '2026-01-02T00:00:00Z' },
+        ]);
+        expect(backdated.sent).toBe('2026-01-02T00:00:00Z');
         await expect(
           repo.patchResource('Communication', thread.id, [
-            { op: 'replace', path: '/sent', value: '2026-01-02T00:00:00Z' },
+            { op: 'replace', path: '/sent', value: '9999-01-01T00:00:00Z' },
           ])
         ).rejects.toThrow('Forbidden');
 
@@ -2182,6 +2188,9 @@ describe('AccessPolicy', () => {
           repo.createResource(message(patient, [practitioner], { subject: patient, partOf: [createReference(thread)] }))
         ).resolves.toBeDefined();
         await expect(repo.createResource(message(patient, [otherPatient]))).rejects.toThrow('Forbidden');
+        await expect(
+          repo.createResource(message(patient, [{ type: 'Patient', identifier: { value: 'other' } }]))
+        ).rejects.toThrow('Forbidden');
 
         const own = await repo.createResource(message(patient, [patient]));
         await expect(repo.updateResource({ ...own, sender: practitioner })).rejects.toThrow('Forbidden');
@@ -2228,6 +2237,9 @@ describe('AccessPolicy', () => {
         await expect(repo.createResource(message(patient, [practitioner]))).rejects.toThrow('Forbidden');
         await expect(repo.createResource(message(self, [practitioner]))).rejects.toThrow('Forbidden');
         await expect(repo.createResource(message(self, [patient, otherPatient]))).rejects.toThrow('Forbidden');
+
+        const fromPatient = await adminRepo.createResource(message(patient, [practitioner]));
+        await expect(repo.updateResource({ ...fromPatient, status: 'completed' })).rejects.toThrow('Forbidden');
       }));
   });
 
