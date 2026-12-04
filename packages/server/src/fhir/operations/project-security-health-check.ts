@@ -60,7 +60,7 @@ const MAX_CONCURRENT_READS = 5;
 const PERSON_PROFILE_TYPES = new Set(['Patient', 'Practitioner', 'RelatedPerson']);
 const MAX_REPORTS_SCANNED = 100;
 
-export const SECURITY_REPORT_IDENTIFIER_SYSTEM = 'https://medplum.com/fhir/security-health-check-report';
+export const SECURITY_REPORT_IDENTIFIER_SYSTEM = 'https://medplum.com/fhir/project-security-health-check-report';
 export const SECURITY_REPORT_TYPE_TEXT = 'Security health check report';
 
 type PersonProfile = Patient | Practitioner | RelatedPerson;
