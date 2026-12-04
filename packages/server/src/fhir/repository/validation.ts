@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { TypedValueWithPath, ValidatorOptions } from '@medplum/core';
 import {
+  AccessPolicyInteraction,
   badRequest,
   getReferenceString,
-  getStatus,
   isResource,
   isValidCronString,
-  normalizeOperationOutcome,
   OperationOutcomeError,
   Operator,
   validateResource,
@@ -139,19 +138,13 @@ async function validateDicomInstanceRaw(
     return;
   }
 
-  try {
-    if (isResource(await repo.readReference(reference), 'Binary')) {
-      return;
-    }
-  } catch (err) {
-    // Anything but the author being unable to read it: not found, deleted, or denied by their access policy
-    if (![403, 404, 410].includes(getStatus(normalizeOperationOutcome(err)))) {
-      throw err;
-    }
+  const binaryId = reference.reference.startsWith('Binary/') ? reference.reference.slice('Binary/'.length) : undefined;
+  if (binaryId && (await repo.canPerformInteractionById(AccessPolicyInteraction.READ, 'Binary', binaryId))) {
+    return;
   }
 
   // STOW-RS stores the file with a security context naming the instance before the instance exists, so the
-  // read above fails on create. A file of the same project bound to this instance is as readable as the
+  // check above fails on create. A file of the same project bound to this instance is as readable as the
   // instance itself once written.
   const [binary] = await repo.getSystemRepo().readReferences([reference]);
   if (
