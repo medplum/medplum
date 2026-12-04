@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import { useStabilizedCallback } from '@medplum/react-hooks';
 import type { MouseEvent } from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 import { Temporal } from 'temporal-polyfill';
@@ -67,10 +68,7 @@ export function useShadingHover(
   onHoverShading: ((instant: Date | undefined) => void) | undefined
 ): ShadingHoverProps {
   const enabled = Boolean(shading && onHoverShading);
-  const latestOnHoverShading = useRef(onHoverShading);
-  useEffect(() => {
-    latestOnHoverShading.current = onHoverShading;
-  }, [onHoverShading]);
+  const latestOnHoverShading = useStabilizedCallback(onHoverShading);
 
   const pointer = useRef<Point | undefined>(undefined);
   const reportedMinute = useRef<number | undefined>(undefined);
@@ -78,9 +76,9 @@ export function useShadingHover(
     const minute = pointer.current && minuteUnder(pointer.current);
     if (minute !== reportedMinute.current) {
       reportedMinute.current = minute;
-      latestOnHoverShading.current?.(minute === undefined ? undefined : new Date(minute));
+      latestOnHoverShading(minute === undefined ? undefined : new Date(minute));
     }
-  }, []);
+  }, [latestOnHoverShading]);
 
   // New shading can put another minute, or none, under a still pointer.
   useEffect(() => {

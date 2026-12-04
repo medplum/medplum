@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Text, useMantineTheme } from '@mantine/core';
+import type { MantineColor } from '@mantine/core';
+import { DEFAULT_THEME, Text, useMantineTheme } from '@mantine/core';
 import {
   createReference,
   RecurrenceIdExtensionURI,
@@ -387,14 +388,14 @@ const shading: DateTimeRange[] = [
   { start: new Date(2020, 4, 7, 20), end: new Date(2020, 4, 8, 2) },
 ];
 
-export const WithShading = (): JSX.Element => {
+export const WithShading = (args: { shadingColor: MantineColor }): JSX.Element => {
   const [hovered, setHovered] = useState<Date>();
   return (
     <div style={{ height: 'calc(100vh - 72px)', padding: '1em', boxSizing: 'border-box' }}>
       <MultiCalendar
         sources={sampleSources}
         shading={shading}
-        shadingColor="teal"
+        shadingColor={args.shadingColor}
         onHoverShading={setHovered}
         availableTime={[
           {
@@ -414,6 +415,11 @@ export const WithShading = (): JSX.Element => {
     </div>
   );
 };
+WithShading.args = { shadingColor: 'teal' };
+WithShading.argTypes = {
+  shadingColor: { control: 'select', options: Object.keys(DEFAULT_THEME.colors) },
+};
+WithShading.parameters = { controls: { include: ['shadingColor'] } };
 
 const bookedVisit = {
   resourceType: 'HealthcareService',
