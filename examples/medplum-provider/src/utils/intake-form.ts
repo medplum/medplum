@@ -1,7 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient } from '@medplum/core';
-import { addProfileToResource, append, createReference, EMPTY, getQuestionnaireAnswers } from '@medplum/core';
+import {
+  addProfileToResource,
+  append,
+  createReference,
+  EMPTY,
+  getQuestionnaireAnswers,
+  validateResource,
+} from '@medplum/core';
 import type { Organization, Patient, Questionnaire, QuestionnaireResponse, Reference } from '@medplum/fhirtypes';
 import {
   addAllergy,
@@ -107,6 +114,12 @@ export async function onboardPatient(
 
   addLanguage(patient, answers['languages-spoken']?.valueCoding);
   addLanguage(patient, answers['preferred-language']?.valueCoding, true);
+
+  // Validate before creating the patient so invalid input does not leave behind an orphaned patient
+  await medplum.requestSchema('Patient');
+  await medplum.requestSchema('QuestionnaireResponse');
+  validateResource(patient);
+  validateResource(response);
 
   // Create the patient resource
 

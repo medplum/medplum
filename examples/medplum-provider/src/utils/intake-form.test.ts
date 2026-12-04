@@ -64,21 +64,23 @@ const mockIntakeUtils = vi.hoisted(() => ({
     ethnicity: 'ethnicity-url',
     veteran: 'veteran-url',
   },
-  getGroupRepeatedAnswers: vi.fn((_, __, groupId) => {
-    if (groupId === 'coverage-information') {
-      return [
-        {
-          'insurance-provider': { valueReference: { reference: 'Organization/org-1' } },
-          'subscriber-id': { valueString: 'sub-1' },
-          'relationship-to-subscriber': { valueCoding: { code: 'self' } },
-        },
-      ];
+  getGroupRepeatedAnswers: vi.fn(
+    (_: unknown, __: unknown, groupId: string): Record<string, QuestionnaireResponseItemAnswer>[] => {
+      if (groupId === 'coverage-information') {
+        return [
+          {
+            'insurance-provider': { valueReference: { reference: 'Organization/org-1' } },
+            'subscriber-id': { valueString: 'sub-1' },
+            'relationship-to-subscriber': { valueCoding: { code: 'self' } },
+          },
+        ];
+      }
+      if (groupId === 'allergies') {
+        return [{ 'allergy-substance': { valueCoding: { code: 'peanut' } } }];
+      }
+      return [];
     }
-    if (groupId === 'allergies') {
-      return [{ 'allergy-substance': { valueCoding: { code: 'peanut' } } }];
-    }
-    return [];
-  }),
+  ),
   getHumanName: vi.fn(() => ({ given: ['Jamie'], family: 'Doe' })),
   getPatientAddress: vi.fn(() => ({ line: ['1 Main St'] })),
   observationCategoryMapping: {
@@ -139,6 +141,42 @@ describe('onboardPatient', () => {
     expect(mockIntakeUtils.addAllergy).toHaveBeenCalled();
     expect(mockIntakeUtils.addConsent).toHaveBeenCalled();
     expect(mockIntakeUtils.addPharmacy).toHaveBeenCalled();
+  });
+
+  test('does not create resources when generated Patient contains an invalid birth date', async () => {
+    const createSpy = vi.spyOn(medplum, 'createResource');
+    const questionnaire = { resourceType: 'Questionnaire' } as Questionnaire;
+    const response = buildResponseFromAnswers({ ...mockAnswers, dob: { valueDate: 'invalid-date' } });
+
+    await expect(onboardPatient(medplum, questionnaire, response)).rejects.toThrow('Patient.birthDate');
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  test('does not create patient when QuestionnaireResponse contains an empty non-primitive answer', async () => {
+    const createSpy = vi.spyOn(medplum, 'createResource');
+
+    const questionnaire = { resourceType: 'Questionnaire' } as Questionnaire;
+    const baseResponse = buildResponseFromAnswers(mockAnswers);
+    const invalidResponse: QuestionnaireResponse = {
+      ...baseResponse,
+      item: [
+        ...(baseResponse.item ?? []),
+        {
+          linkId: 'coverage-information',
+          item: [
+            {
+              linkId: 'relationship-to-subscriber',
+              answer: [{}],
+            },
+          ],
+        },
+      ],
+    };
+
+    await expect(onboardPatient(medplum, questionnaire, invalidResponse)).rejects.toThrow(
+      'Invalid empty non-primitive value'
+    );
+    expect(createSpy).not.toHaveBeenCalled();
   });
 });
 
