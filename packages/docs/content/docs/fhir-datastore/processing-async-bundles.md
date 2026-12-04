@@ -10,7 +10,7 @@ Asynchronous batch processing requires the `async-batch` feature flag on your Me
 
 {{< /note >}}
 
-Medplum can process a FHIR **batch** `Bundle` in the background when you ask for the [asynchronous request pattern](https://hl7.org/fhir/R5/async-bundle.html). When the batch request includes the `Prefer: respond-async` HTTP header, the server will respond immediately with a **`202 Accepted`** status code and a **status URL** in the `Content-Location` response header.  You should poll that URL until the job finishes, reading the status of the **`AsyncJob`** resource tracking the operation on each response. When the job succeeds, you can download the resulting **`batch-response`** Bundle payload from a linked **`Binary`** resource.
+Medplum can process a FHIR **batch** `Bundle` in the background when you ask for the [asynchronous request pattern](https://hl7.org/fhir/R5/async-bundle.html). When the batch request includes the `Prefer: respond-async` HTTP header, the server will respond immediately with a **`202 Accepted`** status code and a **status URL** in the `Content-Location` response header. You should poll that URL until the job finishes, reading the status of the **`AsyncJob`** resource tracking the operation on each response. When the job succeeds, you can download the resulting **`batch-response`** Bundle payload from a linked **`Binary`** resource.
 
 For how to **author** batch bundles (entries, internal references, error semantics), see [FHIR Batch Requests](/docs/fhir-datastore/fhir-batch-requests). This page covers only the **async workflow**: headers, status URLs, polling, results, quotas, and limitations.
 
@@ -24,7 +24,7 @@ Use `Prefer: respond-async` when:
 
 Avoid async when:
 
-- **Callers need the `batch-response` immediately** — Data is committed only as the job runs; until then, treat the system as “in progress.”
+- **Callers need the `batch-response` within seconds** — Data is committed only after the job is picked up from the queue and runs; until then, treat the system as “in progress.” For small, latency-sensitive payloads, use a synchronous batch instead (see [Limitations](#limitations)).
 - **You require an atomic commit across resources**: async batches permit partial success. Atomic transaction Bundles are currently unavailable on hosted Medplum (see [Limitations](#limitations)).
 
 ## Step-by-step: submit, poll, read results
@@ -90,11 +90,11 @@ GET [base]/fhir/R4/job/{job-id}/status
 
 Behavior:
 
-| HTTP status | `AsyncJob.status` (typical) | Meaning |
-| --- | --- | --- |
-| `202` | `accepted` (or still in progress) | Keep polling after a short backoff. |
-| `200` | `completed` | Job finished successfully; see below for `output`. |
-| `200` | `error` | Job failed; `output` usually contains an `outcome` or error details. |
+| HTTP status | `AsyncJob.status` (typical)       | Meaning                                                              |
+| ----------- | --------------------------------- | -------------------------------------------------------------------- |
+| `202`       | `accepted` (or still in progress) | Keep polling after a short backoff.                                  |
+| `200`       | `completed`                       | Job finished successfully; see below for `output`.                   |
+| `200`       | `error`                           | Job failed; `output` usually contains an `outcome` or error details. |
 
 When the job finishes successfully, the **`200`** response body is an **`AsyncJob`** with `status: "completed"`. Its **`output`** is a **`Parameters`** resource with a parameter named **`results`** whose value is a **`Reference`** to a **`Binary`** (for example `Binary/abc`). That `Binary` stores the full **`batch-response`** `Bundle` as FHIR JSON—the same shape you would have received from a synchronous batch.
 
@@ -125,9 +125,9 @@ Each status `GET` counts as a **Read** (1 FHIR interaction point) against your [
 
 `GET` the `results` reference from `output` (for example `Binary/abc`). Medplum follows the [Binary read rules](https://hl7.org/fhir/R4/binary.html#rest): the **`Accept`** header chooses the response shape.
 
-| `Accept` header | Response |
-| --- | --- |
-| **`application/fhir+json`** (or starts with that value) | The **`Binary` resource** as FHIR JSON, including base64-encoded `data`. Base64-decode `data` and parse the JSON as a `Bundle` with `type: "batch-response"`. |
+| `Accept` header                                                            | Response                                                                                                                                                                             |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`application/fhir+json`** (or starts with that value)                    | The **`Binary` resource** as FHIR JSON, including base64-encoded `data`. Base64-decode `data` and parse the JSON as a `Bundle` with `type: "batch-response"`.                        |
 | **Omitted**, or any value that does not start with `application/fhir+json` | The **stored file bytes** directly. For async batch results, the stored content is FHIR JSON, so the body is the **`batch-response`** `Bundle`—parse it as JSON with no base64 step. |
 
 Omitting `Accept` is fine and is often simpler for async batches: you receive the `batch-response` document directly. Use `Accept: application/fhir+json` only when you need the full `Binary` resource (for example to read `contentType` or other metadata).
@@ -169,6 +169,7 @@ If either is blocked, polling or downloading results will fail with an HTTP **40
 
 ## Limitations
 
+- **Queueing and completion time** — Async batches run on a shared background worker queue with concurrency and throughput limits, so jobs often wait in the queue before processing starts. Expect completion to take more than a few seconds: finishing within **10 minutes** is a reasonable expectation, depending on bundle size and overall queue depth. Because queueing applies per job, combine writes into fewer, larger async bundles rather than submitting many small async batches back to back, and use synchronous requests when callers need a response within seconds.
 - **Atomicity**: hosted Medplum does not currently offer atomic transaction Bundles. On deployments with `transaction-bundles` enabled, Medplum rejects `type: "transaction"` with `Prefer: respond-async`. Use an async `batch` only when partial success is acceptable; it cannot replace a required atomic commit.
 - **No automatic retry of failed batches** — If the worker hits an unrecoverable error, the `AsyncJob` moves to a terminal error state; you must fix the bundle or data issue and submit a new job.
 
