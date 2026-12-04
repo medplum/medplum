@@ -31,7 +31,6 @@ import {
   normalizeOperationOutcome,
   notFound,
   OperationOutcomeError,
-  Operator,
   parseReference,
   parseSearchRequest,
   preconditionFailed,
@@ -291,21 +290,6 @@ export function getPermittedProjectIds(
     }
   }
   return projectIds;
-}
-
-/**
- * Returns filters that limit a search to the caller's own project and the projects it links to.
- *
- * The repository already limits searches by project members to these projects, but a super admin's searches
- * match every project. Add these filters where a search by name selects something to run with the caller's access,
- * such as a Bot or an operation, so that every caller resolves the name the same way.
- * @param repo - The repository of the caller.
- * @param resourceType - The resource type being searched.
- * @returns The filters, empty for a system repository, which has no projects of its own.
- */
-export function getCallerProjectFilters(repo: Repository, resourceType: string): Filter[] {
-  const projectIds = getPermittedProjectIds(repo.getConfig().projects, resourceType);
-  return projectIds ? [{ code: '_project', operator: Operator.EQUALS, value: projectIds.join(',') }] : [];
 }
 
 /**

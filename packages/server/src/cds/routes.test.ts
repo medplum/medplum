@@ -134,7 +134,7 @@ describe('CDS Hooks', () => {
     });
   });
 
-  test('Discovery lists the CDS hooks of the caller project for a super admin', async () => {
+  test('Super admins cannot discover CDS hooks', async () => {
     const { accessToken: superAdminToken } = await createTestProject({
       superAdmin: true,
       withAccessToken: true,
@@ -143,8 +143,7 @@ describe('CDS Hooks', () => {
     const res = await request(app)
       .get('/cds-services')
       .set('Authorization', 'Bearer ' + superAdminToken);
-    expect(res).toHaveStatus(200);
-    expect(res.body).toEqual({ services: [] });
+    expect(res).toHaveStatus(403);
   });
 
   test('Call CDS hook bot', async () => {

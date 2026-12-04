@@ -32,17 +32,12 @@ describe('Custom operation', () => {
    * Creates an OperationDefinition named `code`. Defaults to a system-level operation with no parameters.
    * @param code - The operation code.
    * @param operation - Overrides for the OperationDefinition.
-   * @param token - An access token of the project to create it in.
    */
-  async function createOperation(
-    code: string,
-    operation?: Partial<OperationDefinition>,
-    token = accessToken
-  ): Promise<void> {
+  async function createOperation(code: string, operation?: Partial<OperationDefinition>): Promise<void> {
     const res = await request(app)
       .post('/fhir/R4/OperationDefinition')
       .set('Content-Type', ContentType.FHIR_JSON)
-      .set('Authorization', 'Bearer ' + token)
+      .set('Authorization', 'Bearer ' + accessToken)
       .send({
         resourceType: 'OperationDefinition',
         name: code,
@@ -63,36 +58,33 @@ describe('Custom operation', () => {
    * @param code - The operation code.
    * @param handler - The Bot's executable code.
    * @param operation - Overrides for the OperationDefinition.
-   * @param owner - The project to create them in, and an access token of its admin.
    * @returns The Bot.
    */
   async function createBotOperation(
     code: string,
     handler: string,
-    operation?: Partial<OperationDefinition>,
-    owner = { project, accessToken }
+    operation?: Partial<OperationDefinition>
   ): Promise<WithId<Bot>> {
     const res1 = await request(app)
       .post('/fhir/R4/Bot')
       .set('Content-Type', ContentType.FHIR_JSON)
-      .set('Authorization', 'Bearer ' + owner.accessToken)
+      .set('Authorization', 'Bearer ' + accessToken)
       .send({ resourceType: 'Bot', name: code, runtimeVersion: 'vmcontext' });
     expect(res1).toHaveStatus(201);
     const bot = res1.body as WithId<Bot>;
-    await createBotMembership(owner.project, bot);
+    await createBotMembership(project, bot);
 
     const res2 = await request(app)
       .post(`/fhir/R4/Bot/${bot.id}/$deploy`)
       .set('Content-Type', ContentType.FHIR_JSON)
-      .set('Authorization', 'Bearer ' + owner.accessToken)
+      .set('Authorization', 'Bearer ' + accessToken)
       .send({ code: handler });
     expect(res2).toHaveStatus(200);
 
-    await createOperation(
-      code,
-      { extension: [{ url: IMPLEMENTATION_URL, valueReference: createReference(bot) }], ...operation },
-      owner.accessToken
-    );
+    await createOperation(code, {
+      extension: [{ url: IMPLEMENTATION_URL, valueReference: createReference(bot) }],
+      ...operation,
+    });
     return bot;
   }
 
@@ -181,37 +173,37 @@ describe('Custom operation', () => {
     });
   });
 
-  test('Operation code resolves in the caller project for a super admin', async () => {
-    const superAdmin = await createTestProject({
+  test('Super admins cannot call custom operations', async () => {
+    const { accessToken: superAdminToken } = await createTestProject({
       superAdmin: true,
       withAccessToken: true,
       membership: { admin: true },
     });
-    const code = `shared-${randomUUID()}`;
-    const output: Partial<OperationDefinition> = {
+    const code = `operation-${randomUUID()}`;
+    await createBotOperation(code, `exports.handler = async () => ({ result: 'ok' });`, {
       parameter: [{ use: 'out', name: 'result', type: 'string', min: 1, max: '1' }],
-    };
-    await createBotOperation(code, `exports.handler = async () => ({ result: 'project' });`, output);
+    });
 
-    async function callAs(token: string): Promise<request.Response> {
-      return request(app)
-        .post(`/fhir/R4/$${code}`)
-        .set('Authorization', 'Bearer ' + token)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({});
-    }
+    const res1 = await request(app)
+      .post(`/fhir/R4/$${code}`)
+      .set('Authorization', 'Bearer ' + superAdminToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({});
+    expect(res1).toHaveStatus(403);
 
-    // Another project's definition of the code is not used
-    expect(await callAs(superAdmin.accessToken)).toHaveStatus(404);
+    // A resource that does not exist is still not found
+    const res2 = await request(app)
+      .get(`/fhir/R4/Patient/${randomUUID()}`)
+      .set('Authorization', 'Bearer ' + superAdminToken);
+    expect(res2).toHaveStatus(404);
 
-    // A definition of the same code in the super admin's own project is, and the other project keeps its own
-    await createBotOperation(code, `exports.handler = async () => ({ result: 'super admin' });`, output, superAdmin);
-    const res1 = await callAs(superAdmin.accessToken);
-    expect(res1).toHaveStatus(200);
-    expect(res1.body.parameter).toStrictEqual([{ name: 'result', valueString: 'super admin' }]);
-    const res2 = await callAs(accessToken);
-    expect(res2).toHaveStatus(200);
-    expect(res2.body.parameter).toStrictEqual([{ name: 'result', valueString: 'project' }]);
+    // The project's members still call it
+    const res3 = await request(app)
+      .post(`/fhir/R4/$${code}`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({});
+    expect(res3).toHaveStatus(200);
   });
 
   test('Bot run by a caller with SMART scopes is logged', async () => {

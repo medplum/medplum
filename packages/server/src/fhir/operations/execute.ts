@@ -22,8 +22,7 @@ import {
   getOutParametersFromResult,
   sendBotResponse,
 } from '../../bots/utils';
-import { getAuthenticatedContext } from '../../context';
-import { getCallerProjectFilters } from '../repo';
+import { getAuthenticatedContext, requireNotSuperAdmin } from '../../context';
 import { searchUnique } from '../searchunique';
 import { sendAsyncResponse } from './utils/asyncjobexecutor';
 
@@ -157,12 +156,11 @@ async function getBotForRequest(req: Request): Promise<WithId<Bot> | undefined> 
   // Otherwise, search by identifier
   const { identifier } = req.query;
   if (identifier && typeof identifier === 'string') {
+    // A super admin would resolve the identifier in every project
+    requireNotSuperAdmin();
     const bot = await searchUnique<Bot>(ctx.repo, {
       resourceType: 'Bot',
-      filters: [
-        { code: 'identifier', operator: Operator.EXACT, value: identifier },
-        ...getCallerProjectFilters(ctx.repo, 'Bot'),
-      ],
+      filters: [{ code: 'identifier', operator: Operator.EXACT, value: identifier }],
     });
 
     if (!bot) {

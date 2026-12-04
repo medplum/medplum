@@ -20,9 +20,8 @@ import {
   isBinaryWithoutData,
 } from '../../bots/utils';
 import { r4ProjectId } from '../../constants';
-import { getAuthenticatedContext } from '../../context';
+import { requireNotSuperAdmin } from '../../context';
 import type { Repository } from '../repo';
-import { getCallerProjectFilters } from '../repo';
 import { searchUnique } from '../searchunique';
 import { buildOutputParameters } from './utils/parameters';
 
@@ -39,6 +38,9 @@ export async function tryCustomOperation(
     return undefined;
   }
 
+  // Operations are found by code, which a super admin would resolve in every project
+  const ctx = requireNotSuperAdmin();
+
   // Search for the OperationDefinition resource
   const operationCode = operationPart.substring(1); // Remove the '$' prefix
   const operation = await searchUnique<OperationDefinition>(repo, {
@@ -48,7 +50,6 @@ export async function tryCustomOperation(
       // Base FHIR spec OperationDefinitions live in the R4 project, never have a Bot implementation,
       // and some share a code (e.g. CodeSystem and ValueSet $validate-code), which would match multiple
       { code: '_project', operator: Operator.NOT, value: r4ProjectId },
-      ...getCallerProjectFilters(repo, 'OperationDefinition'),
     ],
   });
   if (!operation) {
@@ -72,8 +73,6 @@ export async function tryCustomOperation(
     // Not a Bot reference
     return undefined;
   }
-
-  const ctx = getAuthenticatedContext();
 
   // First read the bot as the user to verify access
   const userBot = await repo.readReference<Bot>(botReference as Reference<Bot>);
