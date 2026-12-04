@@ -169,7 +169,7 @@ If either is blocked, polling or downloading results will fail with an HTTP **40
 
 ## Limitations
 
-- **Queueing and completion time** — Async batches run on a shared background worker queue with concurrency and throughput limits, so jobs often wait in the queue before processing starts. Expect completion to take more than a few seconds: finishing within **10 minutes** is a reasonable expectation, depending on bundle size and overall queue depth. Because queueing applies per job, combine writes into fewer, larger async bundles rather than submitting many small async batches back to back, and use synchronous requests when callers need a response within seconds.
+- **Queueing and completion time** — Async batches run on a shared background worker queue with concurrency and throughput limits, so jobs often wait in the queue before processing starts. Expect completion to take **several minutes**, depending on bundle size and overall queue depth. Because queueing applies per job, combine writes into fewer, larger async bundles rather than submitting many small async batches back to back, and use synchronous requests when callers need a response within seconds.
 - **Atomicity**: hosted Medplum does not currently offer atomic transaction Bundles. On deployments with `transaction-bundles` enabled, Medplum rejects `type: "transaction"` with `Prefer: respond-async`. Use an async `batch` only when partial success is acceptable; it cannot replace a required atomic commit.
 - **No automatic retry of failed batches** — If the worker hits an unrecoverable error, the `AsyncJob` moves to a terminal error state; you must fix the bundle or data issue and submit a new job.
 
