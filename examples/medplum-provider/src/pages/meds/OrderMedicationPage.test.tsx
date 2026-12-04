@@ -646,8 +646,10 @@ describe('OrderMedicationPage', () => {
         quantity: { value: 90, unit: 'C48542' },
         numberOfRepeatsAllowed: 2,
         expectedSupplyDuration: expect.objectContaining({ value: 40 }),
-        validityPeriod: { start: '2026-09-01', end: '2026-09-05' },
       },
+    });
+    expect((createSpy.mock.calls[0][0] as MedicationRequest).dispenseRequest?.validityPeriod).toEqual({
+      start: '2026-09-05',
     });
   }, 40000);
 
@@ -723,7 +725,7 @@ describe('OrderMedicationPage', () => {
       insurance: [createReference(coverage)],
       dispenseRequest: {
         performer: createReference(TestOrganization),
-        validityPeriod: { end: '2026-10-01' },
+        validityPeriod: { start: '2026-10-01' },
         quantity: { value: 30, code: 'C48480' },
       },
     };
@@ -750,6 +752,7 @@ describe('OrderMedicationPage', () => {
       requester: { reference: getReferenceString(otherRequester) },
       dispenseRequest: expect.objectContaining({ quantity: { value: 30, unit: 'C48480' } }),
     });
+    expect(updated?.dispenseRequest?.validityPeriod).toEqual({ start: '2026-10-01' });
 
     const coverageSelect = panel.getByRole('textbox', { name: 'Coverage' });
     await waitFor(() => expect(coverageSelect).toBeEnabled());
