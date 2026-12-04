@@ -100,6 +100,7 @@ export class ParserBuilder {
 
 export class Parser {
   private tokens: Token[];
+  private index = 0;
   private readonly prefixParselets: Record<string, PrefixParselet>;
   private readonly infixParselets: Record<string, InfixParselet>;
 
@@ -114,7 +115,7 @@ export class Parser {
   }
 
   hasMore(): boolean {
-    return this.tokens.length > 0;
+    return this.index < this.tokens.length;
   }
 
   match(expected: string): boolean {
@@ -160,7 +161,7 @@ export class Parser {
   }
 
   consume(expectedId?: string, expectedValue?: string): Token {
-    if (!this.tokens.length) {
+    if (this.index >= this.tokens.length) {
       throw new Error('Cant consume unknown more tokens.');
     }
     if (expectedId && this.peek()?.id !== expectedId) {
@@ -175,15 +176,17 @@ export class Parser {
         `Expected "${expectedValue}" but got "${actual.value}" at line ${actual.line} column ${actual.column}.`
       );
     }
-    return this.tokens.shift() as Token;
+    return this.tokens[this.index++];
   }
 
   peek(): Token | undefined {
-    return this.tokens.length > 0 ? this.tokens[0] : undefined;
+    return this.tokens[this.index];
   }
 
   removeComments(): void {
-    this.tokens = this.tokens.filter((t) => t.id !== 'Comment');
+    const start = this.index;
+    this.tokens = this.tokens.filter((t, i) => i >= start && t.id !== 'Comment');
+    this.index = 0;
   }
 
   getInfixParselet(token: Token): InfixParselet | undefined {
