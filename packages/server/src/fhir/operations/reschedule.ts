@@ -117,6 +117,12 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
     if (!isReference<Schedule>(ref, 'Schedule')) {
       throw new OperationOutcomeError(badRequest('Invalid schedule reference', `Parameters.schedule[${index}]`));
     }
+    // The latest Schedule is always read, so a version would only defeat the de-duplication below
+    if (ref.reference.includes('/_history/')) {
+      throw new OperationOutcomeError(
+        badRequest('Schedule references must not include a version', `Parameters.schedule[${index}]`)
+      );
+    }
     scheduleRefs.push(ref);
   }
   // A Schedule named more than once holds its time once, as $book does for repeated

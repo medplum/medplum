@@ -1021,6 +1021,24 @@ describe('Appointment/$find', () => {
     expect(response.body.issue[0].expression).toEqual(['Parameters.schedule[0]']);
   });
 
+  test('errors when a schedule reference names a version', async () => {
+    const response = await makeRequest({
+      start: new Date('2026-03-16T00:00:00-04:00').toISOString(),
+      end: new Date('2026-03-21T00:00:00-04:00').toISOString(),
+      'service-type-reference': `HealthcareService/${genericVisit.id}`,
+      schedule: ['Schedule/a', 'Schedule/b/_history/1'],
+    });
+    expect(response).toHaveStatus(400);
+    expect(response.body).toHaveProperty('issue', [
+      {
+        code: 'invalid',
+        severity: 'error',
+        details: { text: 'Schedule references must not include a version' },
+        expression: ['Parameters.schedule[1]'],
+      },
+    ]);
+  });
+
   test('errors when Schedule.serviceType does not include a reference to the requested HealthcareService', async () => {
     const schedule = await systemRepo.createResource<Schedule>({
       resourceType: 'Schedule',
