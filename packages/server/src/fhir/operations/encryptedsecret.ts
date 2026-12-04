@@ -9,15 +9,19 @@ import {
   forbidden,
   normalizeErrorString,
   notFound,
+  OperationOutcomeError,
+  preconditionFailed,
   serverError,
 } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import { parseIfMatchHeader } from '@medplum/fhir-router';
 import type { EncryptedSecret, Reference } from '@medplum/fhirtypes';
+import assert from 'node:assert';
 import { getAuthenticatedContext } from '../../context';
 import { AuditEventOutcome } from '../../util/auditevent';
 import type { EncryptionContext } from '../../util/secret-encryption';
 import { open, seal } from '../../util/secret-encryption';
+import type { Repository } from '../repo';
 import { makeOperationDefinition } from './definitions';
 import { buildOutputParameters, parseInputParameters } from './utils/parameters';
 
@@ -48,7 +52,8 @@ export const getValueOperation = makeOperationDefinition(
 
 /**
  * Handles EncryptedSecret $set-value: encrypts the value and saves it as a new version of the secret.
- * Requires update access to the secret. The plaintext is never returned.
+ * Requires an access policy entry that names the `set-value` operation; update access alone is not enough.
+ * The plaintext is never returned.
  * @param req - The FHIR request.
  * @returns The updated EncryptedSecret.
  */
@@ -59,28 +64,37 @@ export async function encryptedSecretSetValueHandler(req: FhirRequest): Promise<
     return [badRequest(`Value must be at most ${MAX_VALUE_BYTES} bytes`)];
   }
 
-  const secret = await readStoredSecret(req.params.id);
-  if (!secret || !repo.canPerformInteraction(AccessPolicyInteraction.READ, secret)) {
-    return [notFound];
-  }
+  using unrestrictedRepo = getUnrestrictedRepo(repo);
+  const secret = await readAuthorizedSecret(repo, unrestrictedRepo, 'set-value', req.params.id);
   if (secret.status === 'revoked') {
     return [businessRule('revoked', 'Cannot set the value of a revoked secret')];
   }
+  const versionId = secret.meta?.versionId;
+  assert(versionId);
+  const ifMatch = parseIfMatchHeader(req.headers?.['if-match']);
+  if (ifMatch && ifMatch !== versionId) {
+    return [preconditionFailed];
+  }
 
-  let updated: WithId<EncryptedSecret>;
   try {
-    updated = await repo.patchResource<EncryptedSecret>(
+    // encryptedValue is readonly in every access policy, so only a repository without one can write it.
+    // Pinning the version checked above keeps a concurrent revoke or edit from slipping in before the write.
+    await unrestrictedRepo.patchResource<EncryptedSecret>(
       'EncryptedSecret',
       secret.id,
       [{ op: 'add', path: '/encryptedValue', value: seal(getEncryptionContext(secret), value) }],
-      { ifMatch: parseIfMatchHeader(req.headers?.['if-match']) }
+      { ifMatch: versionId }
     );
   } catch (err) {
     logSecretEvent(AuditEventOutcome.MinorFailure, secret, 'set-value failed');
     throw err;
   }
   logSecretEvent(AuditEventOutcome.Success, secret, 'set-value');
-  return [allOk, buildOutputParameters(setValueOperation, updated)];
+  // Return the secret as the caller's own access policy presents it, or without its fields if the caller can't read it
+  const updated = repo.canPerformInteraction(AccessPolicyInteraction.READ, secret)
+    ? await repo.readResource<EncryptedSecret>('EncryptedSecret', secret.id)
+    : undefined;
+  return updated ? [allOk, buildOutputParameters(setValueOperation, updated)] : [allOk];
 }
 
 /**
@@ -91,14 +105,8 @@ export async function encryptedSecretSetValueHandler(req: FhirRequest): Promise<
  */
 export async function encryptedSecretGetValueHandler(req: FhirRequest): Promise<FhirResponse> {
   const { repo } = getAuthenticatedContext();
-  const secret = await readStoredSecret(req.params.id);
-  const reference: Reference = { reference: `EncryptedSecret/${req.params.id}` };
-
-  if (!secret || !repo.canPerformOperation('get-value', secret)) {
-    logSecretEvent(AuditEventOutcome.MinorFailure, secret ?? reference, 'get-value denied');
-    // Callers who cannot read the secret cannot learn that it exists
-    return [secret && repo.canPerformInteraction(AccessPolicyInteraction.READ, secret) ? forbidden : notFound];
-  }
+  using unrestrictedRepo = getUnrestrictedRepo(repo);
+  const secret = await readAuthorizedSecret(repo, unrestrictedRepo, 'get-value', req.params.id);
 
   const unavailable = getUnavailableReason(secret);
   if (unavailable) {
@@ -110,8 +118,7 @@ export async function encryptedSecretGetValueHandler(req: FhirRequest): Promise<
   try {
     value = open(getEncryptionContext(secret), secret.encryptedValue as string);
   } catch (err) {
-    // Ciphertext that does not match this secret, or whose key is gone, is a server-side integrity failure
-    // The reason goes to the audit event only; the caller learns nothing about the key or ciphertext
+    // A server-side integrity failure: the reason goes to the audit event, not to the caller
     logSecretEvent(AuditEventOutcome.SeriousFailure, secret, `get-value failed: ${normalizeErrorString(err)}`);
     return [serverError(new Error('Unable to decrypt secret value'))];
   }
@@ -120,17 +127,46 @@ export async function encryptedSecretGetValueHandler(req: FhirRequest): Promise<
 }
 
 /**
- * Reads the complete stored secret, bypassing access policy.
- * Callers must check access on the result before using or revealing anything about it.
- * @param id - The EncryptedSecret ID.
- * @returns The stored secret, or undefined if it does not exist or is deleted.
+ * Returns a repository with the caller's identity, project scope, connection, and transaction, but no access policy.
+ * Callers must check the caller's own access before using or revealing anything it returns.
+ * @param repo - The caller's repository.
+ * @returns The unrestricted repository, in extended mode so reads keep `meta.project`.
  */
-async function readStoredSecret(id: string): Promise<WithId<EncryptedSecret> | undefined> {
+function getUnrestrictedRepo(repo: Repository): Repository {
+  return repo.withOverrideConfig({ accessPolicy: undefined, extendedMode: true });
+}
+
+/**
+ * Reads the complete stored secret and checks that the caller is granted the operation on it, auditing a denial.
+ * @param repo - The caller's repository.
+ * @param unrestrictedRepo - A repository without an access policy.
+ * @param operation - The operation name.
+ * @param id - The EncryptedSecret ID.
+ * @returns The stored secret.
+ */
+async function readAuthorizedSecret(
+  repo: Repository,
+  unrestrictedRepo: Repository,
+  operation: string,
+  id: string
+): Promise<WithId<EncryptedSecret>> {
+  let secret: WithId<EncryptedSecret> | undefined;
   try {
-    return await getAuthenticatedContext().systemRepo.readResource<EncryptedSecret>('EncryptedSecret', id);
+    secret = await unrestrictedRepo.readResource<EncryptedSecret>('EncryptedSecret', id);
   } catch {
-    return undefined;
+    secret = undefined;
   }
+  if (secret && repo.canPerformOperation(operation, secret)) {
+    return secret;
+  }
+  logSecretEvent(
+    AuditEventOutcome.MinorFailure,
+    secret ?? { reference: `EncryptedSecret/${id}` },
+    `${operation} denied`
+  );
+  // Callers who cannot read the secret cannot learn that it exists
+  const canRead = secret && repo.canPerformInteraction(AccessPolicyInteraction.READ, secret);
+  throw new OperationOutcomeError(canRead ? forbidden : notFound);
 }
 
 function getUnavailableReason(secret: EncryptedSecret): string | undefined {

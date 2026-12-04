@@ -239,6 +239,7 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
         resourcePolicy.interaction = ['search', 'read', 'history', 'vread'];
       }
       normalizeOperations(resourcePolicy);
+      applyServerWriteRules(resourcePolicy);
       resourcePolicies.push(resourcePolicy);
     }
     if (replaced.ipAccessRule) {
@@ -264,14 +265,61 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
 }
 
 /**
+ * Write rules the server adds to every access policy entry for a resource type.
+ *
+ * The repository applies `readonlyFields` and `writeConstraint` from the first entry that matches a write, so the
+ * rules go on each entry. Repositories without an access policy are not bound by them, which is how server code
+ * writes the fields these rules protect.
+ */
+const serverWriteRules: Record<string, Pick<AccessPolicyResource, 'readonlyFields' | 'writeConstraint'>> = {
+  EncryptedSecret: {
+    // Written only by $set-value
+    readonlyFields: ['encryptedValue'],
+    writeConstraint: [
+      {
+        // owner is bound into the encryption context and matched by %profile criteria, so it must be literal
+        language: 'text/fhirpath',
+        expression: `owner.empty() or owner.reference.matches('^[A-Za-z]+/[A-Za-z0-9.-]{1,64}$')`,
+      },
+      {
+        // owner and code are bound into the encryption context and may appear in get-value grant criteria
+        language: 'text/fhirpath',
+        expression:
+          '%before.empty() or (code = %before.code and owner.reference.empty() = %before.owner.reference.empty() ' +
+          'and (owner.reference.empty() or owner.reference = %before.owner.reference))',
+      },
+      {
+        language: 'text/fhirpath',
+        expression: `%before.empty() or %before.status != 'revoked'`,
+      },
+    ],
+  },
+};
+
+/**
+ * Adds the server's write rules for the entry's resource type to an access policy entry, in place.
+ * @param resourcePolicy - The access policy entry.
+ */
+function applyServerWriteRules(resourcePolicy: AccessPolicyResource): void {
+  const rules = serverWriteRules[resourcePolicy.resourceType];
+  if (!rules) {
+    return;
+  }
+  resourcePolicy.readonlyFields = [...(resourcePolicy.readonlyFields ?? EMPTY), ...(rules.readonlyFields ?? EMPTY)];
+  resourcePolicy.writeConstraint = [...(resourcePolicy.writeConstraint ?? EMPTY), ...(rules.writeConstraint ?? EMPTY)];
+}
+
+/**
  * Search parameters that may appear in the criteria of an entry granting each operation.
  *
- * These operations release protected values, so their grants may only filter on elements that cannot change after
- * create. Otherwise anyone able to write the resource could edit it into a shape that matches someone else's grant.
+ * These operations release or replace protected values, so their grants may only filter on elements that cannot
+ * change after create. Otherwise anyone able to write the resource could edit it into a shape that matches someone
+ * else's grant.
  * Operations not listed here may use any criteria.
  */
 const operationCriteriaParams: Record<string, string[]> = {
   'get-value': ['_id', 'owner', 'code'],
+  'set-value': ['_id', 'owner', 'code'],
 };
 
 /**
@@ -429,7 +477,9 @@ function applyProjectAdminAccessPolicy(
   if (project.superAdmin) {
     for (const resourceType of wildcardExcludedResourceTypes) {
       if (!accessPolicy.resource.some((r) => r.resourceType === resourceType)) {
-        accessPolicy.resource.push({ resourceType });
+        const entry: AccessPolicyResource = { resourceType };
+        applyServerWriteRules(entry);
+        accessPolicy.resource.push(entry);
       }
     }
   } else if (membership.admin) {
