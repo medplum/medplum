@@ -44,7 +44,7 @@ import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.s
 import { getCandidateDisplay, searchScheduleCandidates } from '../AppointmentFinder/AppointmentFinder.schedules';
 import type { AppointmentWrite } from '../AppointmentFinder/AppointmentFinder.writes';
 import type { AppointmentReschedule } from '../AppointmentFinder/AppointmentRescheduleForm';
-import type { BookingDraftOptions } from '../AppointmentFinder/useBookingDraft';
+import type { NewBookingDraftOptions } from '../AppointmentFinder/useBookingDraft';
 import { useBookingDraft } from '../AppointmentFinder/useBookingDraft';
 import { filterBookedSlots } from '../CalendarBase/CalendarBase.utils';
 import { fallbackColorIndex, getSchedulingColor, resolveThemeColor } from '../colors';
@@ -839,7 +839,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 }
 
 interface NewBookingFormProps extends Omit<AppointmentBookingFormProps, 'draft'> {
-  readonly options: BookingDraftOptions;
+  readonly options: NewBookingDraftOptions;
 }
 
 /**

@@ -111,6 +111,21 @@ export interface BookingDraftOptions extends BookingDraftDefaults {
   readonly allowRecurring?: boolean;
 }
 
+/**
+ * Options for a draft booking a new visit, the only kind {@link AppointmentBookingForm} writes:
+ * `$book` takes neither a move nor an appointment whose times are not to count as taken.
+ */
+export type NewBookingDraftOptions = BookingDraftOptions & {
+  readonly mode?: 'book';
+  readonly ignoreAppointment?: undefined;
+};
+
+/** A draft booking a new visit, opened on {@link NewBookingDraftOptions}. */
+export type NewBookingDraft = BookingDraft & {
+  readonly mode: 'book';
+  readonly ignoreAppointment: undefined;
+};
+
 /** A time and length as typed. */
 export interface TypedTime {
   /** A `YYYY-MM-DDTHH:MM` wall-clock value, read in the visit's timezone. */
@@ -200,9 +215,14 @@ export interface BookingDraft {
  * Holds what a booking form is asked: where, what for, with whom, and when, with the time
  * search that answers the last of them.
  *
+ * A draft opened without a `mode` or `ignoreAppointment` books a new visit, and is typed as
+ * one, so it can be given to {@link AppointmentBookingForm}.
+ *
  * @param options - What the draft opens with, and what it is for.
  * @returns The draft.
  */
+export function useBookingDraft(options: NewBookingDraftOptions): NewBookingDraft;
+export function useBookingDraft(options: BookingDraftOptions): BookingDraft;
 export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   const medplum = useMedplum();
   const {

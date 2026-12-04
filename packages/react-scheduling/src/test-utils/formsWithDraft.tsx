@@ -5,14 +5,14 @@ import type { AppointmentBookingFormProps } from '../AppointmentFinder/Appointme
 import { AppointmentBookingForm } from '../AppointmentFinder/AppointmentBookingForm';
 import type { AppointmentProposalFormProps } from '../AppointmentFinder/AppointmentProposalForm';
 import { AppointmentProposalForm } from '../AppointmentFinder/AppointmentProposalForm';
-import type { BookingDraftOptions } from '../AppointmentFinder/useBookingDraft';
+import type { BookingDraftOptions, NewBookingDraftOptions } from '../AppointmentFinder/useBookingDraft';
 import { useBookingDraft } from '../AppointmentFinder/useBookingDraft';
 
 /** The proposal form's props, with the options of the draft a test opens it on. */
 export type ProposalFormTestProps = Omit<AppointmentProposalFormProps, 'draft'> & BookingDraftOptions;
 
 /** The booking form's props, with the options of the draft a test opens it on. */
-export type BookingFormTestProps = Omit<AppointmentBookingFormProps, 'draft'> & BookingDraftOptions;
+export type BookingFormTestProps = Omit<AppointmentBookingFormProps, 'draft'> & NewBookingDraftOptions;
 
 /**
  * The proposal form over a draft opened on the same props, as a host holding nothing else
