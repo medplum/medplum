@@ -527,6 +527,22 @@ describe('SearchControl', () => {
     expect(onBulk).toHaveBeenCalled();
   });
 
+  test('Highlights the active row', async () => {
+    await setup({
+      search: {
+        resourceType: 'Patient',
+        fields: ['name'],
+        filters: [{ code: 'name', operator: Operator.EQUALS, value: 'Simpson' }],
+      },
+      activeResourceId: HomerSimpson.id,
+    });
+
+    const rows = await screen.findAllByTestId('search-control-row');
+    const active = rows.filter((row) => row.hasAttribute('data-active'));
+    expect(active).toHaveLength(1);
+    expect(active[0]).toHaveTextContent('Homer Simpson');
+  });
+
   test('Click on row', async () => {
     const props: SearchControlProps = {
       search: {
@@ -1160,6 +1176,36 @@ describe('SearchControl', () => {
       expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
       const element = screen.getByTestId('count-display');
       expect(element.textContent).toBe('1-5 of 5');
+    });
+
+    test('Custom count', async () => {
+      const props: SearchControlProps = {
+        search,
+        onLoad,
+        renderCount: ({ start, end, total }) => `${start}-${end} of ${total}+`,
+      };
+      await setup(props, {
+        resourceType: 'Bundle',
+        type: 'searchset',
+        total: 5,
+        entry: [{ resource: HomerSimpson }, ...Array(4).fill({ resourceType: 'Patient' })],
+      });
+      expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
+      expect(screen.getByTestId('count-display').textContent).toBe('1-5 of 5+');
+    });
+
+    test('Primary action', async () => {
+      const onClick = vi.fn();
+      await setup({ search, onLoad, primaryAction: { label: 'Submit All', icon: null, onClick } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Submit All' }));
+      expect(onClick).toHaveBeenCalled();
+    });
+
+    test('Bulk actions', async () => {
+      const onClick = vi.fn();
+      await setup({ search, onLoad, bulkActions: [{ label: 'Write Off', onClick }] });
+      fireEvent.click(await screen.findByRole('button', { name: 'Actions' }));
+      expect(await screen.findByRole('menuitem', { name: 'Write Off' })).toBeDisabled();
     });
 
     test('Multiple Pages', async () => {
