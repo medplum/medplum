@@ -1049,6 +1049,40 @@ describe('Appointment/:id/$reschedule', () => {
     ]);
   });
 
+  test('rejects a schedule reference that names a version', async () => {
+    const practitionerSchedule = await makeSchedule(practitioner);
+    const start = '2026-04-16T16:00:00.000Z'; // Thu 11am EST
+    const end = '2026-04-16T17:00:00.000Z';
+
+    const booked = await book(makeProposal({ start, end, schedules: [practitionerSchedule] }));
+
+    const response = await request
+      .post(`/fhir/R4/Appointment/${booked.id}/$reschedule`)
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'start', valueDateTime: '2026-04-16T18:00:00.000Z' },
+          {
+            name: 'schedule',
+            valueReference: {
+              reference: `Schedule/${practitionerSchedule.id}/_history/${practitionerSchedule.meta?.versionId}`,
+            },
+          },
+        ],
+      });
+
+    expect(response).toHaveStatus(400);
+    expect(response.body).toHaveProperty('issue', [
+      {
+        code: 'invalid',
+        severity: 'error',
+        details: { text: 'Schedule references must not include a version' },
+        expression: ['Parameters.schedule[0]'],
+      },
+    ]);
+  });
+
   test('rejects when the service on file does not resolve', async () => {
     // A dangling service reference is stored data, not a bad request body, so the refusal
     // points at the appointment rather than at anything the caller sent.

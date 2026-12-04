@@ -646,6 +646,50 @@ describe('Appointment/$hold', () => {
     expect(response).toHaveStatus(400);
   });
 
+  test('rejects a slot whose schedule reference names a version', async () => {
+    // `$find` looks up a Schedule's Slots by its unversioned reference, so a Slot stored with a
+    // versioned one would never block a booking.
+    const schedule = await makeSchedule({ actor: practitioner1 });
+    const response = await request
+      .post('/fhir/R4/Appointment/$hold')
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [
+          {
+            name: 'appointment',
+            resource: {
+              resourceType: 'Appointment',
+              status: 'proposed',
+              start: '2026-01-15T14:00:00Z',
+              end: '2026-01-15T15:00:00Z',
+              serviceType: toServiceTypeCodeableConcepts(officeVisitService),
+              participant: [{ actor: createReference(practitioner1), status: 'tentative' }],
+              contained: [
+                {
+                  resourceType: 'Slot',
+                  status: 'busy',
+                  schedule: { reference: `Schedule/${schedule.id}/_history/${schedule.meta?.versionId}` },
+                  start: '2026-01-15T14:00:00Z',
+                  end: '2026-01-15T15:00:00Z',
+                } satisfies Slot,
+              ],
+            },
+          },
+        ],
+      });
+
+    expect(response).toHaveStatus(400);
+    expect(response.body).toHaveProperty('issue', [
+      {
+        code: 'invalid',
+        severity: 'error',
+        details: { text: 'Schedule references must not include a version' },
+        expression: ['Parameters.appointment.contained[0].schedule'],
+      },
+    ]);
+  });
+
   test('rejects when slot duration does not match scheduling parameters', async () => {
     const schedule = await makeSchedule({ actor: practitioner1 }); // 60-min slots
     const response = await request

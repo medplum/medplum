@@ -889,6 +889,10 @@ export async function validateProposedAppointment(
       if (!ref.reference) {
         throw new OperationOutcomeError(badRequest('Slot missing schedule reference', getPath(ref)));
       }
+      // The latest Schedule is always read, and later searches find its Slots by its unversioned reference
+      if (ref.reference.includes('/_history/')) {
+        throw new OperationOutcomeError(badRequest('Schedule references must not include a version', getPath(ref)));
+      }
       return ref.reference;
     }
   );
