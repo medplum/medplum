@@ -124,8 +124,7 @@ async function validateCronReferences(repo: Repository, cron: Cron): Promise<voi
  * Rejects a `DicomInstance` whose `raw` file the author cannot read.
  *
  * The DICOM worker reads `raw` with the access of the instance's project rather than the author's, and
- * stores the extracted frames for readers of the instance. The file is read just before commit, because
- * its `securityContext` may name this instance (as STOW-RS stores it), which exists only once it is written.
+ * stores the extracted frames for readers of the instance.
  * @param repo - The repository writing the DicomInstance, carrying the author's access.
  * @param instance - The DicomInstance being written.
  * @param existing - On update, the stored version of the DicomInstance.
@@ -140,20 +139,28 @@ async function validateDicomInstanceRaw(
     return;
   }
 
-  await repo.preCommit(async () => {
-    let binary: Resource | undefined;
-    try {
-      binary = await repo.readReference(reference);
-    } catch (err) {
-      // The author cannot read it: not found, deleted, or denied by their access policy
-      if (![403, 404, 410].includes(getStatus(normalizeOperationOutcome(err)))) {
-        throw err;
-      }
+  try {
+    if (isResource(await repo.readReference(reference), 'Binary')) {
+      return;
     }
-    if (!isResource(binary, 'Binary')) {
-      throw new OperationOutcomeError(badRequest(`Cannot resolve '${reference.reference}'`, 'DicomInstance.raw'));
+  } catch (err) {
+    // Anything but the author being unable to read it: not found, deleted, or denied by their access policy
+    if (![403, 404, 410].includes(getStatus(normalizeOperationOutcome(err)))) {
+      throw err;
     }
-  });
+  }
+
+  // STOW-RS stores the file with a security context naming the instance before the instance exists, so the
+  // read above fails on create. A file of the same project bound to this instance is as readable as the
+  // instance itself once written.
+  const [binary] = await repo.getSystemRepo().readReferences([reference]);
+  if (
+    !isResource(binary, 'Binary') ||
+    binary.meta?.project !== instance.meta?.project ||
+    binary.securityContext?.reference !== getReferenceString(instance)
+  ) {
+    throw new OperationOutcomeError(badRequest(`Cannot resolve '${reference.reference}'`, 'DicomInstance.raw'));
+  }
 }
 
 /**

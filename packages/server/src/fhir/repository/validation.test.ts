@@ -301,6 +301,29 @@ describe('Repository validation', () => {
         repo.updateResource<DicomInstance>({ ...created, raw: createReference(restricted) })
       ).rejects.toThrow(`Cannot resolve 'Binary/${restricted.id}'`);
 
+      // A file bound to the instance being created is accepted, as STOW-RS stores it, but only in the same project
+      const id = repo.generateId();
+      const bound = await repo.createResource<Binary>({
+        resourceType: 'Binary',
+        contentType: 'application/dicom',
+        securityContext: { reference: `DicomInstance/${id}` },
+      });
+      await expect(
+        repo.createResource<DicomInstance>({ ...instance, id, raw: createReference(bound) }, { assignedId: true })
+      ).resolves.toMatchObject({ id });
+      const otherId = repo.generateId();
+      const otherBound = await otherRepo.createResource<Binary>({
+        resourceType: 'Binary',
+        contentType: 'application/dicom',
+        securityContext: { reference: `DicomInstance/${otherId}` },
+      });
+      await expect(
+        repo.createResource<DicomInstance>(
+          { ...instance, id: otherId, sopInstanceUid: randomUUID(), raw: createReference(otherBound) },
+          { assignedId: true }
+        )
+      ).rejects.toThrow(`Cannot resolve 'Binary/${otherBound.id}'`);
+
       // The system repository is not restricted, and an unchanged raw is not checked again
       const moved = await systemRepo.updateResource<DicomInstance>({ ...created, raw: createReference(restricted) });
       const updated = await repo.updateResource<DicomInstance>({ ...moved, numberOfFrames: 1 });
