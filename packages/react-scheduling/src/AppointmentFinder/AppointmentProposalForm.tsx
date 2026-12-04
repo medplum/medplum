@@ -35,20 +35,12 @@ import {
   TIME_UNAVAILABLE_CODE,
   toAppointmentSiteReference,
 } from '@medplum/core';
-import type {
-  Appointment,
-  Extension,
-  HealthcareService,
-  Location,
-  OperationOutcomeIssue,
-  Patient,
-  Reference,
-} from '@medplum/fhirtypes';
+import type { Appointment, Extension, Location, OperationOutcomeIssue, Patient, Reference } from '@medplum/fhirtypes';
 import { CalendarDateInput, ResourceName } from '@medplum/react';
 import { useMedplum } from '@medplum/react-hooks';
 import { IconArrowBackUp, IconCalendarSearch } from '@tabler/icons-react';
 import type { JSX, ReactNode } from 'react';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SchedulingActorValue } from '../actors';
 import { getActorType, getActorTypeLabel } from '../actors';
 import { BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA } from '../constants';
@@ -184,6 +176,17 @@ export interface BookOptions {
  * @returns The form.
  */
 export function AppointmentProposalForm(props: AppointmentProposalFormProps): JSX.Element {
+  // Remounted on a reset, which is how the form's own answers clear with the draft's.
+  return <DraftForm key={props.draft.resetCount} {...props} />;
+}
+
+/**
+ * The form over a draft, asking what the draft does not hold: the patient, the visit type's
+ * requirements, and the notes.
+ * @param props - The React props.
+ * @returns The form.
+ */
+function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
   const medplum = useMedplum();
   const {
     draft,
@@ -219,6 +222,16 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   if (pickedAgain || proposedAgain) {
     setWritten(false);
   }
+
+  // Answers to the old visit type's requirements go with it, whoever changed it.
+  const serviceChanged = useChanged(draft.service);
+  if (serviceChanged) {
+    setRequirementValues(EMPTY_REQUIREMENT_VALUES);
+  }
+
+  const [facilityKey, chooseServiceFacility] = useFieldKey(draft.serviceFacility, draft.setServiceFacility);
+  const [serviceKey, chooseService] = useFieldKey(draft.service, draft.setService);
+  const [actorsKey, chooseResources] = useFieldKey(draft.selections, draft.setSelections);
 
   // Only a booking writes the patient, the visit type's codes, and the notes, so only a booking
   // asks for them: `$reschedule` takes a time and the schedules to hold it on.
@@ -258,11 +271,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   const dirty =
     draft.dirty || patient !== initial.patient || requirementValues !== EMPTY_REQUIREMENT_VALUES || comment !== '';
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
-
-  function chooseService(next: WithId<HealthcareService> | undefined): void {
-    draft.setService(next);
-    setRequirementValues(EMPTY_REQUIREMENT_VALUES);
-  }
 
   function choosePatient(next: WithId<Patient> | undefined): void {
     setPatient(next);
@@ -351,11 +359,12 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     <div className={classes.layout}>
       <Stack className={classes.form} gap="sm">
         <ServiceFacilityInput
+          key={facilityKey}
           label="Service facility"
           placeholder="Choose a service facility"
           searchCriteria={BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA}
           defaultValue={draft.serviceFacility}
-          onChange={draft.setServiceFacility}
+          onChange={chooseServiceFacility}
           required
         />
 
@@ -371,7 +380,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
           />
         ) : (
           <AppointmentServiceSelect
-            key={draft.fieldKeys.service}
+            key={serviceKey}
             serviceFacility={draft.serviceFacility}
             defaultValue={draft.service}
             onChange={chooseService}
@@ -390,13 +399,13 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         )}
 
         <AppointmentActorSelections
-          key={`actors-${draft.fieldKeys.actors}`}
+          key={`actors-${actorsKey}`}
           value={draft.selections}
           service={draft.service}
           serviceFacility={draft.serviceFacility}
           disabled={!draft.service || !draft.serviceFacility}
           errors={draft.actorErrors}
-          onChange={draft.setSelections}
+          onChange={chooseResources}
         />
 
         {draft.offersRecurring && (
@@ -531,21 +540,23 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
             {draft.search.findRequestError && (
               <Alert color="red">{normalizeErrorString(draft.search.findRequestError)}</Alert>
             )}
-            {!draft.search.loadingFirstDays &&
-              draft.search.hasTimes &&
-              draft.search.timeResultsByDay.map((day) => (
-                <AppointmentDayTimes
-                  key={day.key}
-                  date={day.date}
-                  groups={day.groups}
-                  timezone={draft.timezone}
-                  // A typed time is written as typed, even when the search offers the same one.
-                  selected={draft.picked}
-                  onSelectAppointment={draft.pick}
-                  onHoverAppointment={onHoverAppointment}
-                  highlighted={highlightedAppointment}
-                />
-              ))}
+            {!draft.search.loadingFirstDays && draft.search.hasTimes && (
+              <Stack gap="xl">
+                {draft.search.timeResultsByDay.map((day) => (
+                  <AppointmentDayTimes
+                    key={day.key}
+                    date={day.date}
+                    groups={day.groups}
+                    timezone={draft.timezone}
+                    // A typed time is written as typed, even when the search offers the same one.
+                    selected={draft.picked}
+                    onSelectAppointment={draft.pick}
+                    onHoverAppointment={onHoverAppointment}
+                    highlighted={highlightedAppointment}
+                  />
+                ))}
+              </Stack>
+            )}
             {settled && (
               <>
                 {!draft.search.hasTimes && (
@@ -579,6 +590,34 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       )}
     </div>
   );
+}
+
+/**
+ * Keys an uncontrolled field, which reads its value only at mount, on the draft value it shows:
+ * the key moves whenever that value changes other than through the field, such as a site dropping
+ * the visit type or a host answering, so the field remounts to show it.
+ *
+ * Eventually we should make `ServiceFacilityInput`, `AppointmentServiceSelect` and
+ * `AppointmentActorSelections` controlled and remove this (tracked in #11678).
+ * @param value - The draft's value.
+ * @param onChange - The draft's action setting it.
+ * @returns The key, and the change handler to give the field.
+ */
+function useFieldKey<T, R extends T>(value: T, onChange: (value: R) => void): [number, (value: R) => void] {
+  const [shown, setShown] = useState(value);
+  const [key, setKey] = useState(0);
+  if (!Object.is(shown, value)) {
+    setShown(value);
+    setKey((current) => current + 1);
+  }
+  const change = useCallback(
+    (next: R): void => {
+      setShown(next);
+      onChange(next);
+    },
+    [onChange]
+  );
+  return [key, change];
 }
 
 interface ChosenTimeProps {

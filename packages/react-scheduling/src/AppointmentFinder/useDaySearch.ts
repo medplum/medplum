@@ -201,24 +201,48 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
   // "Show more days" has moved the search past it.
   const loadingFirstDays = search.loading && daySearch.range.start.getTime() === daySearch.original.start.getTime();
 
-  return {
-    selectedDayRange,
-    timeResultsByDay,
-    hasTimes,
-    loadingFirstDays,
-    loadingMoreDays: search.loading && !loadingFirstDays,
-    findRequestError: search.error,
-    windowError: search.windowError,
-    searchedCombinationCount: searchedCombinations.length,
-    totalCombinationCount: combinations.length,
-    hasMoreCombinations: combinations.length > searchedCombinations.length,
-    searchMoreCombinations,
-    refresh,
-    chooseDayRange,
-    isDayOnShow,
-    showMoreDays,
-    reset,
-  };
+  const loadingMoreDays = search.loading && !loadingFirstDays;
+  const { error: findRequestError, windowError } = search;
+  const searchedCombinationCount = searchedCombinations.length;
+  const totalCombinationCount = combinations.length;
+
+  return useMemo(
+    () => ({
+      selectedDayRange,
+      timeResultsByDay,
+      hasTimes,
+      loadingFirstDays,
+      loadingMoreDays,
+      findRequestError,
+      windowError,
+      searchedCombinationCount,
+      totalCombinationCount,
+      hasMoreCombinations: totalCombinationCount > searchedCombinationCount,
+      searchMoreCombinations,
+      refresh,
+      chooseDayRange,
+      isDayOnShow,
+      showMoreDays,
+      reset,
+    }),
+    [
+      selectedDayRange,
+      timeResultsByDay,
+      hasTimes,
+      loadingFirstDays,
+      loadingMoreDays,
+      findRequestError,
+      windowError,
+      searchedCombinationCount,
+      totalCombinationCount,
+      searchMoreCombinations,
+      refresh,
+      chooseDayRange,
+      isDayOnShow,
+      showMoreDays,
+      reset,
+    ]
+  );
 }
 
 /**

@@ -12,7 +12,9 @@ import {
   buildProposedAppointment,
   DrOkaforSchedule,
   DrRiveraSchedule,
+  ExamRoomASchedule,
   MainClinic,
+  SatelliteClinic,
   TelehealthService,
   UltrasoundImagingService,
 } from '../stories/scheduling';
@@ -86,6 +88,150 @@ describe('useBookingDraft', () => {
     return rendered;
   }
 
+  describe('offeredTimeAt', () => {
+    test('Finds the time containing an instant, the latest-starting where several do', async () => {
+      offer(offered('2026-08-17T14:00:00.000Z', 60), offered('2026-08-17T14:30:00.000Z', 60));
+      const { result } = await renderDraft();
+      const offeredTimeAt = (instant: string): string | undefined =>
+        result.current.offeredTimeAt(new Date(instant))?.start;
+
+      expect(offeredTimeAt('2026-08-17T14:00:00.000Z')).toBe('2026-08-17T14:00:00.000Z');
+      expect(offeredTimeAt('2026-08-17T14:45:00.000Z')).toBe('2026-08-17T14:30:00.000Z');
+      // Each time ends where it ends, not where the next one starts.
+      expect(offeredTimeAt('2026-08-17T15:15:00.000Z')).toBe('2026-08-17T14:30:00.000Z');
+      expect(offeredTimeAt('2026-08-17T15:30:00.000Z')).toBeUndefined();
+      expect(offeredTimeAt('2026-08-17T13:59:00.000Z')).toBeUndefined();
+    });
+
+    test('Breaks a tie with the time listed first, which is not the order `$find` gave', async () => {
+      offer(
+        offered('2026-08-17T14:00:00.000Z', 30, 'Practitioner/dr-rivera'),
+        offered('2026-08-17T14:00:00.000Z', 30, 'Practitioner/dr-okafor')
+      );
+      const { result } = await renderDraft();
+      const found = result.current.offeredTimeAt(new Date('2026-08-17T14:10:00.000Z'));
+
+      expect(found?.participant?.[0]?.actor?.reference).toBe('Practitioner/dr-okafor');
+      expect(found).toBe(result.current.search.timeResultsByDay[0].groups[0].appointments[0]);
+    });
+  });
+
+  describe('pickAt', () => {
+    test('Picks the time containing an instant as a click would, and says when there is none', async () => {
+      offer(offered('2026-08-17T14:00:00.000Z', 60), offered('2026-08-17T14:30:00.000Z', 60));
+      const { result } = await renderDraft();
+
+      let picked: boolean | undefined;
+      act(() => {
+        picked = result.current.pickAt(new Date('2026-08-17T14:45:00.000Z'));
+      });
+      expect(picked).toBe(true);
+      expect(result.current.picked?.start).toBe('2026-08-17T14:30:00.000Z');
+      expect(result.current.pickCount).toBe(1);
+
+      act(() => {
+        picked = result.current.pickAt(new Date('2026-08-17T16:00:00.000Z'));
+      });
+      expect(picked).toBe(false);
+      expect(result.current.picked?.start).toBe('2026-08-17T14:30:00.000Z');
+    });
+  });
+
+  describe('reset', () => {
+    test('Goes back to the options it was given', async () => {
+      offer(offered('2026-08-17T14:00:00.000Z', 60));
+      const { result } = await renderDraft();
+      act(() => {
+        result.current.pickAt(new Date('2026-08-17T14:15:00.000Z'));
+      });
+      act(() => {
+        result.current.setServiceFacility(SatelliteClinic);
+      });
+      expect(result.current.dirty).toBe(true);
+
+      act(() => {
+        result.current.reset();
+      });
+      await settleAutocomplete();
+
+      expect(result.current.serviceFacility).toBe(MainClinic);
+      expect(result.current.service).toBe(UltrasoundImagingService);
+      expect(result.current.selections).toBe(RIVERA);
+      expect(result.current.chosen).toBeUndefined();
+      expect(result.current.dirty).toBe(false);
+      expect(result.current.resetCount).toBe(1);
+      expect(result.current.search.hasTimes).toBe(true);
+    });
+
+    test('Opens on the defaults it is given, measuring dirty against them and searching their day', async () => {
+      const { result } = await renderDraft();
+      const wednesday = new Date(2026, 7, 19, 8, 0, 0);
+
+      act(() => {
+        result.current.reset({ defaultServiceFacility: SatelliteClinic, defaultStart: wednesday });
+      });
+
+      expect(result.current.serviceFacility).toBe(SatelliteClinic);
+      expect(result.current.service).toBeUndefined();
+      expect(result.current.selections).toEqual({});
+      expect(result.current.dirty).toBe(false);
+      expect(result.current.month).toBe(wednesday);
+      expect(result.current.search.selectedDayRange.start).toEqual(wednesday);
+    });
+
+    test('Proposes the typed time it is given, however the last one was proposed', async () => {
+      const first = new Date('2026-08-17T15:00:00.000Z');
+      const second = new Date('2026-08-18T16:00:00.000Z');
+      const { result } = await renderDraft({
+        ...OPENS_ON_RIVERA,
+        canBypassSchedulingRules: true,
+        defaultDateTime: first,
+      });
+      expect(result.current.chosen?.start).toBe(first.toISOString());
+
+      act(() => {
+        result.current.reset({ ...OPENS_ON_RIVERA, defaultDateTime: second });
+      });
+
+      expect(result.current.manual).toBe(true);
+      expect(result.current.chosen?.start).toBe(second.toISOString());
+      expect(result.current.dirty).toBe(false);
+    });
+
+    test('Measures a move against the actors it reopens on', async () => {
+      const moving: Appointment & { id: string } = {
+        resourceType: 'Appointment',
+        id: 'moving',
+        status: 'booked',
+        start: '2026-08-18T14:00:00.000Z',
+        end: '2026-08-18T14:30:00.000Z',
+        participant: [],
+      };
+      const riveraInRoomA: ActorSelections = {
+        ...RIVERA,
+        Location: [createActorRequirement([{ schedule: ExamRoomASchedule, actorResource: undefined }])],
+      };
+      const { result } = await renderDraft({
+        ...OPENS_ON_RIVERA,
+        mode: 'reschedule',
+        canBypassSchedulingRules: true,
+        ignoreAppointment: moving,
+      });
+      // Where the visit already is: nothing to move.
+      expect(result.current.chosen).toBeUndefined();
+
+      act(() => {
+        result.current.setSelections(riveraInRoomA);
+      });
+      expect(result.current.chosen?.start).toBe(moving.start);
+
+      act(() => {
+        result.current.reset({ ...OPENS_ON_RIVERA, defaultSelections: riveraInRoomA });
+      });
+      expect(result.current.chosen).toBeUndefined();
+    });
+  });
+
   test('Is dirty while an answer is off what it opened with', async () => {
     offer(offered('2026-08-17T14:00:00.000Z', 60));
     const { result } = await renderDraft();
@@ -104,15 +250,16 @@ describe('useBookingDraft', () => {
 
     await settleAutocomplete();
     act(() => {
-      result.current.pick(result.current.search.timeResultsByDay[0].groups[0].appointments[0]);
+      result.current.pickAt(new Date('2026-08-17T14:15:00.000Z'));
     });
     expect(result.current.dirty).toBe(true);
   });
 
   test('Drops the times at once when the visit type or the actors change', async () => {
     offer(offered('2026-08-17T14:00:00.000Z', 60));
+    const instant = new Date('2026-08-17T14:15:00.000Z');
     const { result } = await renderDraft();
-    expect(result.current.search.hasTimes).toBe(true);
+    expect(result.current.offeredTimeAt(instant)).toBeDefined();
 
     act(() => {
       result.current.setSelections({
@@ -120,13 +267,15 @@ describe('useBookingDraft', () => {
       });
     });
     expect(result.current.search.hasTimes).toBe(false);
+    expect(result.current.offeredTimeAt(instant)).toBeUndefined();
 
     await settleAutocomplete();
-    expect(result.current.search.hasTimes).toBe(true);
+    expect(result.current.offeredTimeAt(instant)).toBeDefined();
     act(() => {
       result.current.setService(TelehealthService);
     });
     expect(result.current.search.hasTimes).toBe(false);
+    expect(result.current.offeredTimeAt(instant)).toBeUndefined();
   });
 
   test('Keeps the times one combination found when another fails', async () => {
@@ -151,7 +300,7 @@ describe('useBookingDraft', () => {
     });
 
     expect(result.current.search.findRequestError).toBeUndefined();
-    expect(result.current.search.hasTimes).toBe(true);
+    expect(result.current.offeredTimeAt(new Date('2026-08-17T14:15:00.000Z'))).toBeDefined();
   });
 
   test('Sends no request while nothing is answered', async () => {
@@ -160,5 +309,35 @@ describe('useBookingDraft', () => {
 
     expect(result.current.blockedBy?.message).toBe('Choose a service facility first.');
     expect(findRequests(get)).toHaveLength(0);
+  });
+
+  test('Keeps its identity until something in it changes, and its actions for good', async () => {
+    offer(offered('2026-08-17T14:00:00.000Z', 60));
+    const { result, rerender } = await renderDraft();
+    const before = result.current;
+
+    rerender(OPENS_ON_RIVERA);
+    expect(result.current).toBe(before);
+
+    act(() => {
+      before.pickAt(new Date('2026-08-17T14:15:00.000Z'));
+    });
+    expect(result.current).not.toBe(before);
+    for (const action of [
+      'setServiceFacility',
+      'setService',
+      'setSelections',
+      'setOccurrenceCount',
+      'setMonth',
+      'pick',
+      'pickAt',
+      'refresh',
+      'enterManualTime',
+      'customizeDuration',
+      'resetDuration',
+      'reset',
+    ] as const) {
+      expect(result.current[action]).toBe(before[action]);
+    }
   });
 });
