@@ -94,10 +94,10 @@ import {
   showMoreDays,
   showNextMonth,
 } from '../test-utils/bookingForm';
+import type { ProposalFormTestProps } from '../test-utils/formsWithDraft';
+import { ProposalFormWithDraft } from '../test-utils/formsWithDraft';
 import { act, fireEvent, renderWithMedplum, screen, waitFor, within } from '../test-utils/render';
 import { createActorRequirement } from './AppointmentFinder.schedules';
-import type { AppointmentProposalFormProps } from './AppointmentProposalForm';
-import { AppointmentProposalForm } from './AppointmentProposalForm';
 
 /** The timezone the fixtures' visit type is held in, which is not the runner's. */
 const SITE_TIMEZONE = 'America/New_York';
@@ -107,9 +107,9 @@ installAutocompleteTimers();
 /** Stands in for whoever writes the booking. */
 const onSubmit = vi.fn();
 
-function setup(medplum: MockClient, props?: Partial<AppointmentProposalFormProps>): void {
+function setup(medplum: MockClient, props?: Partial<ProposalFormTestProps>): void {
   const element: JSX.Element = (
-    <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} {...props} />
+    <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} {...props} />
   );
   renderWithMedplum(element, medplum);
 }
@@ -1118,7 +1118,7 @@ describe('AppointmentProposalForm', () => {
     test('Reports the proposal as it is chosen, and its drop when the form goes away', async () => {
       const onChangeProposal = vi.fn();
       const { unmount } = renderWithMedplum(
-        <AppointmentProposalForm
+        <ProposalFormWithDraft
           onSubmit={onSubmit}
           defaultServiceFacility={MainClinic}
           onChangeProposal={onChangeProposal}
@@ -1157,7 +1157,7 @@ describe('AppointmentProposalForm', () => {
     test('Reports the proposal, and keeps it when the host moves the day', async () => {
       const onChangeProposal = vi.fn();
       const { rerender } = renderWithMedplum(
-        <AppointmentProposalForm
+        <ProposalFormWithDraft
           onSubmit={onSubmit}
           defaultServiceFacility={MainClinic}
           onChangeProposal={onChangeProposal}
@@ -1176,7 +1176,7 @@ describe('AppointmentProposalForm', () => {
       // Searching another day leaves the time chosen, so a host drawing it keeps drawing
       // what Book would book.
       rerender(
-        <AppointmentProposalForm
+        <ProposalFormWithDraft
           onSubmit={onSubmit}
           defaultServiceFacility={MainClinic}
           onChangeProposal={onChangeProposal}
@@ -1247,7 +1247,7 @@ describe('AppointmentProposalForm', () => {
       return times;
     }
 
-    async function searchForRivera(props?: Partial<AppointmentProposalFormProps>): Promise<HTMLElement[]> {
+    async function searchForRivera(props?: Partial<ProposalFormTestProps>): Promise<HTMLElement[]> {
       setup(medplum, { defaultService: UltrasoundImagingService, ...props });
       await settleAutocomplete();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
@@ -1640,7 +1640,7 @@ describe('AppointmentProposalForm', () => {
    * A form wired the way a project that imported its code value sets wires one.
    * @param props - Anything to set beyond the two bindings.
    */
-  function setupWithCodeValueSets(props?: Partial<AppointmentProposalFormProps>): void {
+  function setupWithCodeValueSets(props?: Partial<ProposalFormTestProps>): void {
     setup(medplum, { procedureBinding: PROCEDURE_VALUE_SET, diagnosisBinding: DIAGNOSIS_VALUE_SET, ...props });
   }
 
@@ -2016,7 +2016,7 @@ describe('AppointmentProposalForm', () => {
     test('Stops searching for a series once the field is taken away', async () => {
       const get = vi.spyOn(medplum, 'get');
       const { rerender } = renderWithMedplum(
-        <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
         medplum
       );
       await chooseImagingService();
@@ -2024,7 +2024,7 @@ describe('AppointmentProposalForm', () => {
       await chooseRepeat('Once a week for 3 weeks');
       expect(lastFindParams(get)?.get('occurrence-count')).toBe('3');
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await settleAutocomplete();
 
       // A count nobody can see, or change, is not one to keep searching by.
@@ -2064,7 +2064,7 @@ describe('AppointmentProposalForm', () => {
 
     test('Drops a series chosen before the field was taken away', async () => {
       const { rerender } = renderWithMedplum(
-        <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
         medplum
       );
       await chooseImagingService();
@@ -2073,7 +2073,7 @@ describe('AppointmentProposalForm', () => {
       await chooseFirstOfferedTime();
       expect(chosenTimeField()).toBeInTheDocument();
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await settleAutocomplete();
 
       // Booked as it stood, it would write a series with no repeat on screen.
@@ -2083,16 +2083,16 @@ describe('AppointmentProposalForm', () => {
 
     test('Drops a single time chosen before the field came back', async () => {
       const { rerender } = renderWithMedplum(
-        <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
         medplum
       );
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 3 weeks');
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await chooseFirstOfferedTime();
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />);
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />);
       await settleAutocomplete();
 
       // The field says three times again, and a single visit is not what it says.

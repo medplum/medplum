@@ -38,12 +38,14 @@ import type { CSSProperties, JSX, ReactNode } from 'react';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { BookableActorType } from '../actors';
 import { BOOKABLE_ACTOR_TYPES } from '../actors';
-import type { AppointmentBooking } from '../AppointmentFinder/AppointmentBookingForm';
+import type { AppointmentBooking, AppointmentBookingFormProps } from '../AppointmentFinder/AppointmentBookingForm';
 import { AppointmentBookingForm } from '../AppointmentFinder/AppointmentBookingForm';
 import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
 import { getCandidateDisplay, searchScheduleCandidates } from '../AppointmentFinder/AppointmentFinder.schedules';
 import type { AppointmentWrite } from '../AppointmentFinder/AppointmentFinder.writes';
 import type { AppointmentReschedule } from '../AppointmentFinder/AppointmentRescheduleForm';
+import type { NewBookingDraftOptions } from '../AppointmentFinder/useBookingDraft';
+import { useBookingDraft } from '../AppointmentFinder/useBookingDraft';
 import { filterBookedSlots } from '../CalendarBase/CalendarBase.utils';
 import { fallbackColorIndex, getSchedulingColor, resolveThemeColor } from '../colors';
 import { DiscardChangesModal } from '../ConfirmModal/DiscardChangesModal';
@@ -799,23 +801,24 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
               onClose={closeBooking}
             />
             <Tabs.Panel value="appointment">
-              <AppointmentBookingForm
-                defaultStart={bookingSelection.start}
-                defaultDateTime={bookingSelection.allDay ? undefined : bookingSelection.start}
+              <NewBookingForm
+                options={{
+                  defaultStart: bookingSelection.start,
+                  defaultDateTime: bookingSelection.allDay ? undefined : bookingSelection.start,
+                  canBypassSchedulingRules,
+                  allowRecurring: true,
+                  defaultServiceFacility:
+                    selectedServiceFacilities?.length === 1 ? selectedServiceFacilities[0] : undefined,
+                  defaultService: selectedServices?.length === 1 ? selectedServices[0] : undefined,
+                }}
                 procedureBinding={procedureBinding}
                 diagnosisBinding={diagnosisBinding}
                 mrnSystem={mrnSystem}
                 commentMaxLength={appointmentCommentMaxLength}
-                canBypassSchedulingRules={canBypassSchedulingRules}
                 appointmentExtensions={appointmentExtensions}
-                allowRecurring
                 onChangeProposal={setProposal}
                 onDirtyChange={discard.onBookingDirtyChange}
                 onBooked={finishBooking}
-                defaultServiceFacility={
-                  selectedServiceFacilities?.length === 1 ? selectedServiceFacilities[0] : undefined
-                }
-                defaultService={selectedServices?.length === 1 ? selectedServices[0] : undefined}
               />
             </Tabs.Panel>
             <Tabs.Panel value="block">
@@ -833,6 +836,21 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       <DiscardChangesModal {...discard.modalProps}>Your changes haven't been saved.</DiscardChangesModal>
     </div>
   );
+}
+
+interface NewBookingFormProps extends Omit<AppointmentBookingFormProps, 'draft'> {
+  readonly options: NewBookingDraftOptions;
+}
+
+/**
+ * The booking form over a draft held for as long as the booking pane is open.
+ * @param props - The React props.
+ * @returns The form.
+ */
+function NewBookingForm(props: NewBookingFormProps): JSX.Element {
+  const { options, ...formProps } = props;
+  const bookingDraft = useBookingDraft(options);
+  return <AppointmentBookingForm {...formProps} draft={bookingDraft} />;
 }
 
 interface SidePaneProps {
