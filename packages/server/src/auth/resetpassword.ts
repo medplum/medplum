@@ -1,7 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Filter, WithId } from '@medplum/core';
-import { allOk, badRequest, concatUrls, createReference, escapeSearchValue, Operator, resolveId } from '@medplum/core';
+import {
+  allOk,
+  badRequest,
+  concatUrls,
+  escapeSearchValue,
+  isConflict,
+  OperationOutcomeError,
+  Operator,
+} from '@medplum/core';
 import type { Project, User, UserSecurityRequest } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { getConfig } from '../config/loader';
@@ -9,10 +17,9 @@ import { sendEmail } from '../email/email';
 import { sendOutcome } from '../fhir/outcomes';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo } from '../fhir/repo';
-import { generateSecret } from '../oauth/keys';
 import { emailField, makeValidationMiddleware, optionalStringFields } from '../util/validator';
 import { isExternalAuth } from './method';
-import { getSecurityRequestExpiration, supersedePriorSecurityRequests } from './securityrequest';
+import { createSecurityRequest } from './securityrequest';
 
 export const resetPasswordValidator = makeValidationMiddleware([
   emailField('Valid email address between 3 and 72 characters is required').isLength({ min: 3, max: 72 }),
@@ -65,7 +72,18 @@ export async function resetPasswordHandler(req: Request, res: Response): Promise
     return;
   }
 
-  const url = await resetPassword(systemRepo, user, 'reset', req.body.redirectUri);
+  let url: string;
+  try {
+    url = await resetPassword(systemRepo, user, 'reset', req.body.redirectUri);
+  } catch (err) {
+    if (err instanceof OperationOutcomeError && isConflict(err.outcome)) {
+      // The User's owner or address changed after the lookup above, so it no longer matches the request.
+      // Answer as for an unknown address (see above), without a link or an email.
+      sendOutcome(res, allOk);
+      return;
+    }
+    throw err;
+  }
 
   if (req.body.sendEmail !== false) {
     const project = user.project ? await systemRepo.readReference<Project>(user.project) : undefined;
@@ -98,6 +116,9 @@ export async function resetPasswordHandler(req: Request, res: Response): Promise
 /**
  * Creates a "password change request" for the user.
  * Returns the URL to the password change request.
+ *
+ * The request is refused with a conflict if the User's owner or address changed since the caller read
+ * it. See createSecurityRequest.
  * @param systemRepo - The system repository to use.
  * @param user - The user to create the password change request for.
  * @param type - The type of password change request.
@@ -110,20 +131,6 @@ export async function resetPassword(
   type: UserSecurityRequest['type'],
   redirectUri?: string
 ): Promise<string> {
-  // Invalidate any prior requests of this type, so that only the newest link works
-  await supersedePriorSecurityRequests(systemRepo, user, type);
-
-  // Create the password change request
-  const { id, secret } = await systemRepo.createResource<UserSecurityRequest>({
-    resourceType: 'UserSecurityRequest',
-    meta: { project: resolveId(user.project) },
-    type,
-    user: createReference(user),
-    secret: generateSecret(16),
-    expiresAt: getSecurityRequestExpiration(type),
-    redirectUri,
-  });
-
-  // Build the reset URL
+  const { id, secret } = await createSecurityRequest(systemRepo, user, type, redirectUri);
   return concatUrls(getConfig().appBaseUrl, `setpassword/${id}/${secret}`);
 }

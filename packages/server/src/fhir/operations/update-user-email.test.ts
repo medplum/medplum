@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { SendEmailCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import type { WithId } from '@medplum/core';
-import { ContentType, createReference, getReferenceString, Operator } from '@medplum/core';
+import { ContentType, createReference, getReferenceString, OperationOutcomeError, Operator } from '@medplum/core';
 import type {
   ContactPoint,
   Login,
@@ -19,10 +19,13 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { inviteUser } from '../../admin/invite';
 import { initApp, shutdownApp } from '../../app';
+import { resetPassword } from '../../auth/resetpassword';
+import { verifyEmail } from '../../auth/verifyemail';
 import { loadTestConfig } from '../../config/loader';
 import { getAuthTokens, tryLogin } from '../../oauth/utils';
 import { createTestProject, getSuperAdminTestProject } from '../../test.setup';
-import type { Repository } from '../repo';
+import { mockFetchJson } from '../../test.setup.fetch';
+import { getGlobalSystemRepo, Repository } from '../repo';
 
 describe('User/$update-email', () => {
   const app = express();
@@ -397,5 +400,78 @@ describe('User/$update-email', () => {
     expect(await findSecurityRequest(user, 'verify-email')).toBeUndefined();
     expect((await findSecurityRequest(user, 'invite'))?.used).toBe(true);
     expect(mockSESv2Client.commandCalls(SendEmailCommand)).toHaveLength(0);
+  });
+
+  describe('Security requests and an email change', () => {
+    async function updateEmail(user: WithId<User>): Promise<request.Response> {
+      return request(app)
+        .post(`/fhir/R4/User/${user.id}/$update-email`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'Parameters',
+          parameter: [
+            { name: 'email', valueString: `user+${randomUUID()}@example.com` },
+            { name: 'skipEmailVerification', valueBoolean: true },
+          ],
+        } satisfies Parameters);
+    }
+
+    async function expectNoOpenRequests(user: WithId<User>): Promise<void> {
+      const requests = await getGlobalSystemRepo().searchResources<UserSecurityRequest>({
+        resourceType: 'UserSecurityRequest',
+        filters: [{ code: 'user', operator: Operator.EQUALS, value: getReferenceString(user) }],
+      });
+      expect(requests.every((r) => r.used)).toBe(true);
+    }
+
+    test('No request from a copy of the User read before the change', async () => {
+      const user = await inviteTestUser();
+      expect(await updateEmail(user)).toHaveStatus(200);
+
+      // This copy still has the previous address
+      await expect(resetPassword(getGlobalSystemRepo(), user, 'reset')).rejects.toThrow('User changed');
+      await expect(verifyEmail(getGlobalSystemRepo(), user)).rejects.toThrow('User changed');
+      await expectNoOpenRequests(user);
+    });
+
+    test('Public reset route answers as for an unknown address', async () => {
+      const user = await inviteTestUser();
+      expect(await updateEmail(user)).toHaveStatus(200);
+
+      // The route's lookup returns the copy read before the change
+      const searchOneSpy = vi.spyOn(Repository.prototype, 'searchOne').mockResolvedValueOnce(user);
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => mockFetchJson({ success: true }));
+      try {
+        const res = await request(app)
+          .post('/auth/resetpassword')
+          .type('json')
+          .send({ email: user.email, projectId: project.id, recaptchaToken: 'xyz' });
+        expect(res).toHaveStatus(200);
+        expect(searchOneSpy).toHaveBeenCalled();
+      } finally {
+        searchOneSpy.mockRestore();
+        fetchSpy.mockRestore();
+      }
+      await expectNoOpenRequests(user);
+      expect(mockSESv2Client.commandCalls(SendEmailCommand)).toHaveLength(0);
+    });
+
+    test('Concurrent email change and password reset', async () => {
+      // The two run concurrently, so a single round does not always interleave them
+      for (let i = 0; i < 5; i++) {
+        const user = await inviteTestUser();
+        const [updateRes, resetResult] = await Promise.allSettled([
+          updateEmail(user),
+          resetPassword(getGlobalSystemRepo(), user, 'reset'),
+        ]);
+        expect(updateRes.status === 'fulfilled' && updateRes.value.status).toBe(200);
+        // Either the link was created first and retired by the change, or it was refused
+        if (resetResult.status === 'rejected') {
+          expect(resetResult.reason).toBeInstanceOf(OperationOutcomeError);
+        }
+        await expectNoOpenRequests(user);
+      }
+    });
   });
 });

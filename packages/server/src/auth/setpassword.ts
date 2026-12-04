@@ -9,6 +9,7 @@ import {
   OperationOutcomeError,
   Operator,
   preconditionFailed,
+  resolveId,
 } from '@medplum/core';
 import type { Login, User, UserSecurityRequest } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
@@ -56,6 +57,13 @@ export async function setPasswordHandler(req: Request, res: Response): Promise<v
   }
 
   const user = await systemRepo.readReference(securityRequest.user);
+  // A request is filed under the Project that owned the User when it was created, and is only valid while
+  // that Project still owns the User
+  if (securityRequest.meta?.project !== resolveId(user.project)) {
+    sendOutcome(res, badRequest('Invalid request'));
+    return;
+  }
+
   if (user.email && (await hasExternalAuth(user.email))) {
     sendOutcome(res, badRequest('Cannot set password for external auth. Contact your system administrator.'));
     return;
