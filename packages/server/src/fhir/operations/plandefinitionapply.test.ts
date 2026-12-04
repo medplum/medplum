@@ -2349,6 +2349,15 @@ describe('PlanDefinition apply', () => {
                 },
               ],
             },
+            {
+              title: 'Empty Result (Excluded)',
+              condition: [
+                {
+                  kind: 'applicability',
+                  expression: { language: 'text/fhirpath', expression: '%patient.birthDate' },
+                },
+              ],
+            },
           ],
         });
       expect(planRes).toHaveStatus(201);
@@ -2358,15 +2367,13 @@ describe('PlanDefinition apply', () => {
       expect(await getTasksForPatient(patient)).toHaveLength(0);
     });
 
-    test('Evaluates conditions recursively on nested actions and parent+child actions', async () => {
+    test.each([
+      ['text/cql', 'InInitialPopulation', 'unsupported language'],
+      ['text/fhirpath', '%patient.birthDate >', 'Invalid PlanDefinition.action.condition expression'],
+      ['text/fhirpath', "'false'", 'must return a single Boolean'],
+      ['text/fhirpath', 'true | false', 'must return a single Boolean'],
+    ])('Rolls back Tasks for invalid %s condition %s', async (language, expression, expectedError) => {
       const patient = await createPatient({ gender: 'female' });
-      const questionnaireUrl = 'http://example.com/Questionnaire/nested-' + randomUUID();
-      const questionnaireRes = await request(app)
-        .post('/fhir/R4/Questionnaire')
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({ resourceType: 'Questionnaire', url: questionnaireUrl, status: 'active', title: 'Nested Intake' });
-      expect(questionnaireRes).toHaveStatus(201);
 
       const planRes = await request(app)
         .post('/fhir/R4/PlanDefinition')
@@ -2374,266 +2381,28 @@ describe('PlanDefinition apply', () => {
         .set('Content-Type', ContentType.FHIR_JSON)
         .send({
           resourceType: 'PlanDefinition',
-          title: 'Nested Conditional Plan',
+          title: 'Invalid Condition Plan',
           status: 'active',
           action: [
+            { title: 'Unconditional Before Failure' },
             {
-              title: 'Excluded Parent Group',
-              groupingBehavior: 'logical-group',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: "%patient.gender = 'male'" },
-                },
-              ],
-              action: [
-                {
-                  title: 'True Child Under Excluded Parent',
-                  condition: [{ kind: 'applicability', expression: { language: 'text/fhirpath', expression: 'true' } }],
-                },
-              ],
-            },
-            {
-              title: 'Active Group',
-              groupingBehavior: 'logical-group',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: "%patient.gender = 'female'" },
-                },
-              ],
-              action: [
-                {
-                  title: 'Included Child',
-                  condition: [{ kind: 'applicability', expression: { language: 'text/fhirpath', expression: 'true' } }],
-                },
-                {
-                  title: 'Excluded Child',
-                  condition: [
-                    { kind: 'applicability', expression: { language: 'text/fhirpath', expression: 'false' } },
-                  ],
-                },
-              ],
-            },
-            {
-              title: 'Empty Filtered Group',
-              groupingBehavior: 'logical-group',
-              action: [
-                {
-                  title: 'Excluded Only Child',
-                  condition: [
-                    { kind: 'applicability', expression: { language: 'text/fhirpath', expression: 'false' } },
-                  ],
-                },
-              ],
-            },
-            {
-              title: 'Parent Task With Children',
-              definitionCanonical: questionnaireUrl,
-              action: [
-                {
-                  title: 'Included Subtask',
-                  condition: [{ kind: 'applicability', expression: { language: 'text/fhirpath', expression: 'true' } }],
-                },
-                {
-                  title: 'Excluded Subtask',
-                  condition: [
-                    { kind: 'applicability', expression: { language: 'text/fhirpath', expression: 'false' } },
-                  ],
-                },
-              ],
+              title: 'Invalid Applicability Condition',
+              condition: [{ kind: 'applicability', expression: { language, expression } }],
             },
           ],
         });
       expect(planRes).toHaveStatus(201);
 
-      const requestGroup = await applyPlanDefinition(planRes.body as WithId<PlanDefinition>, patient);
-      expect(requestGroup.action).toHaveLength(2);
-
-      const activeGroup = requestGroup.action?.[0];
-      expect(activeGroup?.title).toBe('Active Group');
-      expect(activeGroup?.resource).toBeUndefined();
-      expect(activeGroup?.groupingBehavior).toBe('logical-group');
-      expect(activeGroup?.action?.map((a) => a.title)).toStrictEqual(['Included Child']);
-      expect(activeGroup?.action?.[0]?.resource?.reference).toMatch(/^Task\//);
-
-      const parentGroupAction = requestGroup.action?.[1];
-      expect(parentGroupAction?.title).toBe('Parent Task With Children');
-      expect(parentGroupAction?.resource).toBeUndefined();
-      expect(parentGroupAction?.action?.map((a) => a.title)).toStrictEqual([
-        'Parent Task With Children',
-        'Included Subtask',
-      ]);
-      expect(parentGroupAction?.action?.[0]?.resource?.reference).toMatch(/^Task\//);
-      expect(parentGroupAction?.action?.[1]?.resource?.reference).toMatch(/^Task\//);
-
-      const tasks = await getTasksForPatient(patient);
-      expect(tasks.map((t) => t.code?.text)).toStrictEqual(
-        expect.arrayContaining(['Included Child', 'Parent Task With Children', 'Included Subtask'])
-      );
-      expect(tasks).toHaveLength(3);
-    });
-
-    test('Expands referenced sub-PlanDefinition actions with conditions and rejects circular references', async () => {
-      const patient = await createPatient({ gender: 'female' });
-      const subPlanUrl = 'http://example.com/PlanDefinition/sub-' + randomUUID();
-
-      const subPlanRes = await request(app)
-        .post('/fhir/R4/PlanDefinition')
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({
-          resourceType: 'PlanDefinition',
-          url: subPlanUrl,
-          title: 'Sub Plan',
-          status: 'active',
-          action: [
-            {
-              title: 'Sub Action Included',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: "%patient.gender = 'female'" },
-                },
-              ],
-            },
-            {
-              title: 'Sub Action Excluded',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: "%patient.gender = 'male'" },
-                },
-              ],
-            },
-          ],
-        });
-      expect(subPlanRes).toHaveStatus(201);
-
-      const parentPlanRes = await request(app)
-        .post('/fhir/R4/PlanDefinition')
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({
-          resourceType: 'PlanDefinition',
-          title: 'Parent Plan',
-          status: 'active',
-          action: [
-            {
-              title: 'Expanded Sub Plan Section',
-              definitionCanonical: subPlanUrl,
-            },
-          ],
-        });
-      expect(parentPlanRes).toHaveStatus(201);
-
-      const requestGroup = await applyPlanDefinition(parentPlanRes.body as WithId<PlanDefinition>, patient);
-      expect(requestGroup.action).toHaveLength(1);
-      expect(requestGroup.action?.[0]?.title).toBe('Expanded Sub Plan Section');
-      expect(requestGroup.action?.[0]?.action?.map((a) => a.title)).toStrictEqual(['Sub Action Included']);
-
-      const tasks = await getTasksForPatient(patient);
-      expect(tasks.map((t) => t.code?.text)).toStrictEqual(['Sub Action Included']);
-
-      // Circular PlanDefinition check
-      const selfRefUrl = 'http://example.com/PlanDefinition/self-' + randomUUID();
-      const circularPlanRes = await request(app)
-        .post('/fhir/R4/PlanDefinition')
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({
-          resourceType: 'PlanDefinition',
-          url: selfRefUrl,
-          title: 'Circular Plan',
-          status: 'active',
-          action: [{ title: 'Self Loop', definitionCanonical: selfRefUrl }],
-        });
-      expect(circularPlanRes).toHaveStatus(201);
-
-      const circularApplyRes = await request(app)
-        .post(`/fhir/R4/PlanDefinition/${circularPlanRes.body.id}/$apply`)
+      const applyRes = await request(app)
+        .post(`/fhir/R4/PlanDefinition/${planRes.body.id}/$apply`)
         .set('Authorization', 'Bearer ' + accessToken)
         .set('Content-Type', ContentType.FHIR_JSON)
         .send({
           resourceType: 'Parameters',
           parameter: [{ name: 'subject', valueString: getReferenceString(patient) }],
         });
-      expect(circularApplyRes).toHaveStatus(400);
-    });
-
-    test('Rejects unsupported condition language and invalid FHIRPath expressions without creating resources', async () => {
-      const patient = await createPatient({ gender: 'female' });
-
-      const unsupportedLangPlan = await request(app)
-        .post('/fhir/R4/PlanDefinition')
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({
-          resourceType: 'PlanDefinition',
-          title: 'Unsupported CQL Plan',
-          status: 'active',
-          action: [
-            { title: 'Unconditional Before Failure' },
-            {
-              title: 'CQL Action',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/cql', expression: 'InInitialPopulation' },
-                },
-              ],
-            },
-          ],
-        });
-      expect(unsupportedLangPlan).toHaveStatus(201);
-
-      const unsupportedRes = await request(app)
-        .post(`/fhir/R4/PlanDefinition/${unsupportedLangPlan.body.id}/$apply`)
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({
-          resourceType: 'Parameters',
-          parameter: [{ name: 'subject', valueString: getReferenceString(patient) }],
-        });
-      expect(unsupportedRes).toHaveStatus(400);
-      expect((unsupportedRes.body as OperationOutcome).issue?.[0]?.details?.text).toContain('unsupported language');
-      expect(await getTasksForPatient(patient)).toHaveLength(0);
-
-      const invalidExprPlan = await request(app)
-        .post('/fhir/R4/PlanDefinition')
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({
-          resourceType: 'PlanDefinition',
-          title: 'Invalid FHIRPath Plan',
-          status: 'active',
-          action: [
-            { title: 'Unconditional Before Syntax Error' },
-            {
-              title: 'Broken FHIRPath Action',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: '%patient.birthDate >' },
-                },
-              ],
-            },
-          ],
-        });
-      expect(invalidExprPlan).toHaveStatus(201);
-
-      const invalidExprRes = await request(app)
-        .post(`/fhir/R4/PlanDefinition/${invalidExprPlan.body.id}/$apply`)
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({
-          resourceType: 'Parameters',
-          parameter: [{ name: 'subject', valueString: getReferenceString(patient) }],
-        });
-      expect(invalidExprRes).toHaveStatus(400);
-      expect((invalidExprRes.body as OperationOutcome).issue?.[0]?.details?.text).toContain(
-        'Invalid PlanDefinition.action.condition expression'
-      );
+      expect(applyRes).toHaveStatus(400);
+      expect((applyRes.body as OperationOutcome).issue?.[0]?.details?.text).toContain(expectedError);
       expect(await getTasksForPatient(patient)).toHaveLength(0);
     });
   });

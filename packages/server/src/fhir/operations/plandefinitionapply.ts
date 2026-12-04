@@ -17,7 +17,6 @@ import {
   normalizeErrorString,
   OperationOutcomeError,
   Operator,
-  toJsBoolean,
   toTypedValue,
 } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
@@ -53,15 +52,7 @@ import { parseInputParameters } from './utils/parameters';
 const TASK_ELEMENTS_URL = 'https://medplum.com/fhir/StructureDefinition/task-elements';
 const operation = getOperationDefinition('PlanDefinition', 'apply');
 const APPLY_TRANSACTION_OPTIONS = {
-  resourceTypes: [
-    'Questionnaire',
-    'ActivityDefinition',
-    'PlanDefinition',
-    'Task',
-    'ServiceRequest',
-    'RequestGroup',
-    'CarePlan',
-  ],
+  resourceTypes: ['Questionnaire', 'ActivityDefinition', 'Task', 'ServiceRequest', 'RequestGroup', 'CarePlan'],
   source: 'planDefinitionApplyHandler',
 } as const;
 const TASK_OWNER_RESOURCE_TYPES = [
@@ -93,16 +84,6 @@ interface TaskElementsContext {
   readonly subject: Reference<Patient>;
   readonly practitioner?: Reference<Practitioner>;
   readonly organization?: Reference<Organization>;
-}
-
-interface PlanDefinitionApplyContext {
-  readonly subject: WithId<Patient>;
-  readonly subjectRef: Reference<Patient>;
-  readonly encounterRef?: Reference<Encounter>;
-  readonly practitionerRef?: Reference<Practitioner>;
-  readonly organizationRef?: Reference<Organization>;
-  readonly conditionVariables: Record<string, TypedValue>;
-  readonly visitedPlanDefinitions: Set<string>;
 }
 
 /**
@@ -137,24 +118,35 @@ export async function planDefinitionApplyHandler(req: FhirRequest): Promise<Fhir
     : undefined;
   const organizationRef = organization ? createReference(organization) : undefined;
 
-  const applyContext: PlanDefinitionApplyContext = {
-    subject,
-    subjectRef,
-    encounterRef,
-    practitionerRef,
-    organizationRef,
-    conditionVariables: {
-      '%subject': toTypedValue(subject),
-      '%patient': toTypedValue((subject as Resource).resourceType === 'Patient' ? subject : undefined),
-      '%encounter': toTypedValue(encounter),
-      '%practitioner': toTypedValue(practitioner),
-      '%organization': toTypedValue(organization),
-    },
-    visitedPlanDefinitions: new Set([getReferenceString(planDefinition)]),
+  const subjectValue = toTypedValue(subject);
+  const conditionVariables = {
+    '%subject': subjectValue,
+    '%patient': subjectValue,
+    // The evaluator supports exists()/empty() for omitted parameters but counts them as one item.
+    '%encounter': toTypedValue(encounter),
+    '%practitioner': toTypedValue(practitioner),
+    '%organization': toTypedValue(organization),
   };
 
   const carePlan = await ctx.repo.withTransaction(async (txRepo) => {
-    const actions = await createActions(txRepo, planDefinition, ctx.profile, planDefinition.action, applyContext);
+    const actions: RequestGroupAction[] = [];
+    for (const action of planDefinition.action ?? EMPTY) {
+      if (!isActionApplicable(action, subjectValue, conditionVariables)) {
+        continue;
+      }
+      actions.push(
+        await createAction(
+          txRepo,
+          planDefinition,
+          ctx.profile,
+          subjectRef,
+          action,
+          encounterRef,
+          practitionerRef,
+          organizationRef
+        )
+      );
+    }
 
     const requestGroup = await txRepo.createResource<RequestGroup>({
       resourceType: 'RequestGroup',
@@ -186,39 +178,18 @@ export async function planDefinitionApplyHandler(req: FhirRequest): Promise<Fhir
 }
 
 /**
- * Evaluates and creates RequestGroup actions (and associated Tasks) for a list of PlanDefinition actions.
- * @param repo - The repository configured for the current user.
- * @param planDefinition - The owning plan definition.
- * @param requester - The user who requested the plan definition.
- * @param actions - The PlanDefinition actions to evaluate.
- * @param context - The `$apply` evaluation context.
- * @returns The resulting applicable RequestGroup actions.
- */
-async function createActions(
-  repo: Repository,
-  planDefinition: PlanDefinition,
-  requester: Reference<ProfileResource | Bot | ClientApplication>,
-  actions: PlanDefinitionAction[] | undefined,
-  context: PlanDefinitionApplyContext
-): Promise<RequestGroupAction[]> {
-  const result: RequestGroupAction[] = [];
-  for (const action of actions ?? EMPTY) {
-    const created = await createAction(repo, planDefinition, requester, action, context);
-    if (created) {
-      result.push(created);
-    }
-  }
-  return result;
-}
-
-/**
- * Checks whether all `applicability` conditions on a PlanDefinition action evaluate to truthy.
+ * Checks whether all `applicability` conditions on a PlanDefinition action evaluate to true.
  * Non-applicability conditions (such as `start` or `stop`) are ignored at `$apply` time.
  * @param action - The PlanDefinition action.
- * @param context - The `$apply` evaluation context.
+ * @param subject - The typed subject resource.
+ * @param variables - The context resources exposed to FHIRPath.
  * @returns True if the action is applicable; false otherwise.
  */
-function isActionApplicable(action: PlanDefinitionAction, context: PlanDefinitionApplyContext): boolean {
+function isActionApplicable(
+  action: PlanDefinitionAction,
+  subject: TypedValue,
+  variables: Record<string, TypedValue>
+): boolean {
   for (const condition of action.condition ?? EMPTY) {
     if (condition.kind !== 'applicability') {
       continue;
@@ -235,13 +206,21 @@ function isActionApplicable(action: PlanDefinitionAction, context: PlanDefinitio
     }
     let result: TypedValue[];
     try {
-      result = evalFhirPathTyped(expression, [toTypedValue(context.subject)], context.conditionVariables);
+      result = evalFhirPathTyped(expression, [subject], variables);
     } catch (err) {
       throw new OperationOutcomeError(
         badRequest(`Invalid PlanDefinition.action.condition expression "${expression}": ${normalizeErrorString(err)}`)
       );
     }
-    if (!toJsBoolean(result)) {
+    if (result.length === 0) {
+      return false;
+    }
+    if (result.length !== 1 || typeof result[0].value !== 'boolean') {
+      throw new OperationOutcomeError(
+        badRequest(`PlanDefinition.action.condition expression "${expression}" must return a single Boolean`)
+      );
+    }
+    if (!result[0].value) {
       return false;
     }
   }
@@ -249,99 +228,44 @@ function isActionApplicable(action: PlanDefinitionAction, context: PlanDefinitio
 }
 
 /**
- * Builds a grouping RequestGroupAction without creating a backing Task.
- * @param action - The source PlanDefinition action.
- * @param childActions - Evaluated child RequestGroup actions.
- * @param fallbackTitle - Optional fallback title (for referenced sub-PlanDefinitions).
- * @returns The grouping RequestGroupAction.
- */
-function buildGroupRequestGroupAction(
-  action: PlanDefinitionAction,
-  childActions: RequestGroupAction[],
-  fallbackTitle?: string
-): RequestGroupAction {
-  const remainingConditions = action.condition?.filter((c) => c.kind !== 'applicability');
-  return {
-    title: action.title ?? fallbackTitle,
-    description: action.description,
-    condition: remainingConditions?.length ? remainingConditions : undefined,
-    groupingBehavior: action.groupingBehavior,
-    selectionBehavior: action.selectionBehavior,
-    requiredBehavior: action.requiredBehavior,
-    precheckBehavior: action.precheckBehavior,
-    cardinalityBehavior: action.cardinalityBehavior,
-    action: childActions,
-  };
-}
-
-/**
- * Creates a Task and RequestGroup action for the given PlanDefinition action, or skips it when inapplicable.
+ * Creates a Task and RequestGroup action for the given PlanDefinition action.
  * @param repo - The repository configured for the current user.
  * @param planDefinition - The plan definition.
  * @param requester - The user who requested the plan definition.
+ * @param subject - The subject of the plan definition.
  * @param action - The PlanDefinition action.
- * @param context - The `$apply` evaluation context.
- * @returns The RequestGroup action, or undefined if excluded by `condition`.
+ * @param encounter - Optional encounter reference.
+ * @param practitioner - Optional practitioner reference.
+ * @param organization - Optional organization reference.
+ * @returns The RequestGroup action.
  */
 async function createAction(
   repo: Repository,
   planDefinition: PlanDefinition,
   requester: Reference<ProfileResource | Bot | ClientApplication>,
+  subject: Reference<Patient>,
   action: PlanDefinitionAction,
-  context: PlanDefinitionApplyContext
-): Promise<RequestGroupAction | undefined> {
-  if (!isActionApplicable(action, context)) {
-    return undefined;
-  }
-
+  encounter?: Reference<Encounter>,
+  practitioner?: Reference<Practitioner>,
+  organization?: Reference<Organization>
+): Promise<RequestGroupAction> {
   let definition: WithId<Resource> | undefined;
   if (action.definitionCanonical) {
     definition = await readCanonical(repo, action.definitionCanonical);
   }
 
-  if (definition?.resourceType === 'PlanDefinition') {
-    const subPlanRef = getReferenceString(definition);
-    if (context.visitedPlanDefinitions.has(subPlanRef)) {
-      throw new OperationOutcomeError(badRequest(`Circular PlanDefinition reference detected: ${subPlanRef}`));
-    }
-    const subContext: PlanDefinitionApplyContext = {
-      ...context,
-      visitedPlanDefinitions: new Set([...context.visitedPlanDefinitions, subPlanRef]),
-    };
-    const subPlanActions = await createActions(repo, definition, requester, definition.action, subContext);
-    const inlineChildActions = await createActions(repo, planDefinition, requester, action.action, subContext);
-    const combinedActions = [...subPlanActions, ...inlineChildActions];
-    if (combinedActions.length === 0) {
-      return undefined;
-    }
-    return buildGroupRequestGroupAction(action, combinedActions, definition.title);
-  }
-
-  const childActions = await createActions(repo, planDefinition, requester, action.action, context);
-  if (!action.definitionCanonical && action.action?.length) {
-    if (childActions.length === 0) {
-      return undefined;
-    }
-    return buildGroupRequestGroupAction(action, childActions);
-  }
-
-  const taskContext: TaskElementsContext = {
-    subject: context.subjectRef,
-    practitioner: context.practitionerRef,
-    organization: context.organizationRef,
-  };
-  const actionElements = resolveTaskElements(action, taskContext);
-  let rgAction: RequestGroupAction;
+  const context: TaskElementsContext = { subject, practitioner, organization };
+  const actionElements = resolveTaskElements(action, context);
 
   switch (definition?.resourceType) {
     case 'Questionnaire':
-      rgAction = await createTask(
+      return createTask(
         repo,
         planDefinition,
         requester,
-        context.subjectRef,
+        subject,
         action,
-        context.encounterRef,
+        encounter,
         actionElements.owner,
         actionElements.performerType,
         [
@@ -354,39 +278,30 @@ async function createAction(
           },
         ]
       );
-      break;
     case 'ActivityDefinition':
-      rgAction = await createActivityDefinitionTask(
+      return createActivityDefinitionTask(
         repo,
         planDefinition,
         requester,
-        context.subjectRef,
+        subject,
         action,
         definition,
-        context.encounterRef,
-        taskContext,
+        encounter,
+        context,
         actionElements
       );
-      break;
     default:
-      rgAction = await createTask(
+      return createTask(
         repo,
         planDefinition,
         requester,
-        context.subjectRef,
+        subject,
         action,
-        context.encounterRef,
+        encounter,
         actionElements.owner,
         actionElements.performerType
       );
-      break;
   }
-
-  if (childActions.length > 0) {
-    // RequestGroup.action enforces FHIR invariant rqg-1: a single action cannot carry both `resource` and nested `action`.
-    return buildGroupRequestGroupAction(action, [rgAction, ...childActions]);
-  }
-  return rgAction;
 }
 
 /**
