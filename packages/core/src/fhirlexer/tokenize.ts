@@ -85,7 +85,7 @@ export class Tokenizer {
 
   private consumeToken(): Token | undefined {
     const str = this.str;
-    while (this.index < str.length && isWhitespace(str.charCodeAt(this.index))) {
+    while (this.index < str.length && isWhitespace(str.codePointAt(this.index))) {
       this.index++;
     }
 
@@ -118,7 +118,7 @@ export class Tokenizer {
       return this.consumeDateTime(start);
     }
 
-    const code = str.charCodeAt(start);
+    const code = str.codePointAt(start);
     if (isDigit(code)) {
       return this.consumeNumber(start);
     }
@@ -128,7 +128,7 @@ export class Tokenizer {
     }
 
     if (c === '$' || c === '%') {
-      if (isWordChar(next.charCodeAt(0))) {
+      if (isWordChar(next.codePointAt(0))) {
         return this.consumeSymbol(start);
       }
       if (next === "'" || next === '"' || next === '`') {
@@ -195,7 +195,7 @@ export class Tokenizer {
       this.index++;
       this.consumeWhile(isTimeChar);
 
-      if (this.curr() === '.' && isDigit(this.str.charCodeAt(this.index + 1))) {
+      if (this.curr() === '.' && isDigit(this.str.codePointAt(this.index + 1))) {
         this.index++;
         this.consumeWhile(isDigit);
       }
@@ -232,7 +232,7 @@ export class Tokenizer {
     let id = 'Number';
     this.consumeWhile(isDigit);
 
-    if (this.curr() === '.' && isDigit(this.str.charCodeAt(this.index + 1))) {
+    if (this.curr() === '.' && isDigit(this.str.codePointAt(this.index + 1))) {
       this.index++;
       this.consumeWhile(isDigit);
     }
@@ -254,7 +254,7 @@ export class Tokenizer {
         id = 'Quantity';
         this.consumeToken();
       }
-    } else if (isWordStartChar(this.str.charCodeAt(this.index))) {
+    } else if (isWordStartChar(this.str.codePointAt(this.index))) {
       // This cannot be a number, fall back to parsing as string
       return this.consumeUnquotedString(start);
     }
@@ -321,7 +321,7 @@ export class Tokenizer {
 
   private consumeWhile(condition: (code: number) => boolean): void {
     const str = this.str;
-    while (this.index < str.length && condition(str.charCodeAt(this.index))) {
+    while (this.index < str.length && condition(str.codePointAt(this.index))) {
       this.index++;
     }
   }
@@ -398,7 +398,7 @@ function isWhitespace(code: number): boolean {
   if (code < 128) {
     return code === 32 || (code >= 9 && code <= 13);
   }
-  return /\s/.test(String.fromCharCode(code));
+  return /\s/.test(String.fromCodePoint(code));
 }
 
 function isUnitToken(token: Token | undefined): boolean {

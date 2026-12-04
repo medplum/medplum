@@ -84,7 +84,7 @@ export class SymbolAtom implements Atom {
 
   constructor(name: string) {
     this.name = name;
-    const firstChar = name.charCodeAt(0);
+    const firstChar = name.codePointAt(0);
     this.capitalized = firstChar >= 65 && firstChar <= 90; // 'A' to 'Z'
   }
 
