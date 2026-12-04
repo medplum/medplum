@@ -139,7 +139,7 @@ export interface TypedTime {
  *
  * Changes identity only when something in it changes. Its actions keep theirs for as long as
  * the draft is mounted, and are for event handlers and effects, not for rendering:
- * {@link BookingDraft.timeAt} is the one to call while rendering.
+ * {@link BookingDraft.offeredTimeAt} is the one to call while rendering.
  */
 export interface BookingDraft {
   /** What the proposal is for. */
@@ -214,9 +214,9 @@ export interface BookingDraft {
    * @param instant - The instant to look up.
    * @returns The time {@link BookingDraft.pickAt} would pick, or undefined when none contains the instant.
    */
-  readonly timeAt: (instant: Date) => Appointment | undefined;
+  readonly offeredTimeAt: (instant: Date) => Appointment | undefined;
   /**
-   * Picks the time {@link BookingDraft.timeAt} finds, as clicking it among the times would, and
+   * Picks the time {@link BookingDraft.offeredTimeAt} finds, as clicking it among the times would, and
    * brings it into view there.
    * @param instant - The instant to pick at.
    * @returns False when no offered time contains the instant.
@@ -362,7 +362,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
 
   // Not stabilized: it is read while rendering, where a stabilized callback still answers from
   // the previous render's times.
-  const timeAt = useCallback(
+  const offeredTimeAt = useCallback(
     (instant: Date): Appointment | undefined => {
       const at = instant.getTime();
       let latest: Appointment | undefined;
@@ -471,7 +471,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   });
 
   const pickTimeAt = useStabilizedCallback((instant: Date): boolean => {
-    const time = timeAt(instant);
+    const time = offeredTimeAt(instant);
     if (!time) {
       return false;
     }
@@ -694,7 +694,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       setOccurrenceCount,
       setMonth,
       pick: chooseTime,
-      timeAt,
+      offeredTimeAt,
       pickAt,
       refresh,
       enterManualTime,
@@ -734,7 +734,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       chooseService,
       chooseResources,
       chooseTime,
-      timeAt,
+      offeredTimeAt,
       pickAt,
       refresh,
       enterManualTime,

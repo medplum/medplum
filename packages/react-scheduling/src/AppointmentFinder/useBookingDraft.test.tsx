@@ -88,18 +88,19 @@ describe('useBookingDraft', () => {
     return rendered;
   }
 
-  describe('timeAt', () => {
+  describe('offeredTimeAt', () => {
     test('Finds the time containing an instant, the latest-starting where several do', async () => {
       offer(offered('2026-08-17T14:00:00.000Z', 60), offered('2026-08-17T14:30:00.000Z', 60));
       const { result } = await renderDraft();
-      const timeAt = (instant: string): string | undefined => result.current.timeAt(new Date(instant))?.start;
+      const offeredTimeAt = (instant: string): string | undefined =>
+        result.current.offeredTimeAt(new Date(instant))?.start;
 
-      expect(timeAt('2026-08-17T14:00:00.000Z')).toBe('2026-08-17T14:00:00.000Z');
-      expect(timeAt('2026-08-17T14:45:00.000Z')).toBe('2026-08-17T14:30:00.000Z');
+      expect(offeredTimeAt('2026-08-17T14:00:00.000Z')).toBe('2026-08-17T14:00:00.000Z');
+      expect(offeredTimeAt('2026-08-17T14:45:00.000Z')).toBe('2026-08-17T14:30:00.000Z');
       // Each time ends where it ends, not where the next one starts.
-      expect(timeAt('2026-08-17T15:15:00.000Z')).toBe('2026-08-17T14:30:00.000Z');
-      expect(timeAt('2026-08-17T15:30:00.000Z')).toBeUndefined();
-      expect(timeAt('2026-08-17T13:59:00.000Z')).toBeUndefined();
+      expect(offeredTimeAt('2026-08-17T15:15:00.000Z')).toBe('2026-08-17T14:30:00.000Z');
+      expect(offeredTimeAt('2026-08-17T15:30:00.000Z')).toBeUndefined();
+      expect(offeredTimeAt('2026-08-17T13:59:00.000Z')).toBeUndefined();
     });
 
     test('Breaks a tie with the time listed first, which is not the order `$find` gave', async () => {
@@ -108,7 +109,7 @@ describe('useBookingDraft', () => {
         offered('2026-08-17T14:00:00.000Z', 30, 'Practitioner/dr-okafor')
       );
       const { result } = await renderDraft();
-      const found = result.current.timeAt(new Date('2026-08-17T14:10:00.000Z'));
+      const found = result.current.offeredTimeAt(new Date('2026-08-17T14:10:00.000Z'));
 
       expect(found?.participant?.[0]?.actor?.reference).toBe('Practitioner/dr-okafor');
       expect(found).toBe(result.current.search.timeResultsByDay[0].groups[0].appointments[0]);
@@ -258,7 +259,7 @@ describe('useBookingDraft', () => {
     offer(offered('2026-08-17T14:00:00.000Z', 60));
     const instant = new Date('2026-08-17T14:15:00.000Z');
     const { result } = await renderDraft();
-    expect(result.current.timeAt(instant)).toBeDefined();
+    expect(result.current.offeredTimeAt(instant)).toBeDefined();
 
     act(() => {
       result.current.setSelections({
@@ -266,15 +267,15 @@ describe('useBookingDraft', () => {
       });
     });
     expect(result.current.search.hasTimes).toBe(false);
-    expect(result.current.timeAt(instant)).toBeUndefined();
+    expect(result.current.offeredTimeAt(instant)).toBeUndefined();
 
     await settleAutocomplete();
-    expect(result.current.timeAt(instant)).toBeDefined();
+    expect(result.current.offeredTimeAt(instant)).toBeDefined();
     act(() => {
       result.current.setService(TelehealthService);
     });
     expect(result.current.search.hasTimes).toBe(false);
-    expect(result.current.timeAt(instant)).toBeUndefined();
+    expect(result.current.offeredTimeAt(instant)).toBeUndefined();
   });
 
   test('Keeps the times one combination found when another fails', async () => {
@@ -299,7 +300,7 @@ describe('useBookingDraft', () => {
     });
 
     expect(result.current.search.findRequestError).toBeUndefined();
-    expect(result.current.timeAt(new Date('2026-08-17T14:15:00.000Z'))).toBeDefined();
+    expect(result.current.offeredTimeAt(new Date('2026-08-17T14:15:00.000Z'))).toBeDefined();
   });
 
   test('Sends no request while nothing is answered', async () => {
