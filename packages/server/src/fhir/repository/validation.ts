@@ -4,8 +4,10 @@ import type { TypedValueWithPath, ValidatorOptions } from '@medplum/core';
 import {
   badRequest,
   getReferenceString,
+  getStatus,
   isResource,
   isValidCronString,
+  normalizeOperationOutcome,
   OperationOutcomeError,
   Operator,
   validateResource,
@@ -14,6 +16,7 @@ import type {
   CodeableConcept,
   Coding,
   Cron,
+  DicomInstance,
   OperationOutcomeIssue,
   ProjectMembership,
   Reference,
@@ -51,6 +54,10 @@ export async function validateRepositoryResource(
 
   if (resource.resourceType === 'ProjectMembership') {
     await validateProjectMembershipUser(repo, resource, existing as ProjectMembership | undefined);
+  }
+
+  if (resource.resourceType === 'DicomInstance') {
+    await validateDicomInstanceRaw(repo, resource, existing as DicomInstance | undefined);
   }
 
   if (repo.getConfig().strictMode) {
@@ -111,6 +118,42 @@ async function validateCronReferences(repo: Repository, cron: Cron): Promise<voi
       throw new OperationOutcomeError(badRequest(`Cannot resolve '${reference.reference}'`, path));
     }
   }
+}
+
+/**
+ * Rejects a `DicomInstance` whose `raw` file the author cannot read.
+ *
+ * The DICOM worker reads `raw` with the access of the instance's project rather than the author's, and
+ * stores the extracted frames for readers of the instance. The file is read just before commit, because
+ * its `securityContext` may name this instance (as STOW-RS stores it), which exists only once it is written.
+ * @param repo - The repository writing the DicomInstance, carrying the author's access.
+ * @param instance - The DicomInstance being written.
+ * @param existing - On update, the stored version of the DicomInstance.
+ */
+async function validateDicomInstanceRaw(
+  repo: Repository,
+  instance: DicomInstance,
+  existing: DicomInstance | undefined
+): Promise<void> {
+  const reference = instance.raw;
+  if (repo.isSuperAdmin() || !reference?.reference || reference.reference === existing?.raw?.reference) {
+    return;
+  }
+
+  await repo.preCommit(async () => {
+    let binary: Resource | undefined;
+    try {
+      binary = await repo.readReference(reference);
+    } catch (err) {
+      // The author cannot read it: not found, deleted, or denied by their access policy
+      if (![403, 404, 410].includes(getStatus(normalizeOperationOutcome(err)))) {
+        throw err;
+      }
+    }
+    if (!isResource(binary, 'Binary')) {
+      throw new OperationOutcomeError(badRequest(`Cannot resolve '${reference.reference}'`, 'DicomInstance.raw'));
+    }
+  });
 }
 
 /**
