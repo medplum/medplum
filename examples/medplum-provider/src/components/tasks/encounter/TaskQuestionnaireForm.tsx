@@ -48,6 +48,7 @@ export const TaskQuestionnaireForm = ({ task, onChangeResponse }: TaskQuestionna
       status: 'in-progress',
       authored: new Date().toISOString(),
       source: author && createReference(author),
+      subject: task.for ?? baseResponse.subject,
       encounter: task.encounter,
     };
 
