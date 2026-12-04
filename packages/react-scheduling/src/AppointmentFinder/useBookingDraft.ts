@@ -182,8 +182,6 @@ export interface BookingDraft {
   readonly pickCount: number;
   /** Goes up each time the time on screen is proposed, typed or prefilled. */
   readonly proposalCount: number;
-  /** Goes up with each pick by {@link BookingDraft.pickAt}, for the times to bring it into view. */
-  readonly revealCount: number;
   /** Goes up with each {@link BookingDraft.reset}, for a form to remount on and drop its own answers. */
   readonly resetCount: number;
   /** Whether a time may be typed rather than found. */
@@ -287,7 +285,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   const [occurrenceCount, setOccurrenceCount] = useState(1);
   const [pickCount, setPickCount] = useState(0);
   const [proposalCount, setProposalCount] = useState(0);
-  const [revealCount, setRevealCount] = useState(0);
   const [resetCount, setResetCount] = useState(0);
   const [initial, setInitial] = useState({ serviceFacility, service, selections });
 
@@ -479,7 +476,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       return false;
     }
     chooseTime(time);
-    setRevealCount((count) => count + 1);
     return true;
   });
   const pickAt = useCallback((instant: Date): boolean => pickTimeAt(instant) === true, [pickTimeAt]);
@@ -685,7 +681,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       chosenActors,
       pickCount,
       proposalCount,
-      revealCount,
       resetCount,
       offersManualTime,
       effectiveDateTime,
@@ -728,7 +723,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       chosenActors,
       pickCount,
       proposalCount,
-      revealCount,
       resetCount,
       offersManualTime,
       effectiveDateTime,

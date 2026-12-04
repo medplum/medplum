@@ -127,14 +127,12 @@ describe('useBookingDraft', () => {
       expect(picked).toBe(true);
       expect(result.current.picked?.start).toBe('2026-08-17T14:30:00.000Z');
       expect(result.current.pickCount).toBe(1);
-      expect(result.current.revealCount).toBe(1);
 
       act(() => {
         picked = result.current.pickAt(new Date('2026-08-17T16:00:00.000Z'));
       });
       expect(picked).toBe(false);
       expect(result.current.picked?.start).toBe('2026-08-17T14:30:00.000Z');
-      expect(result.current.revealCount).toBe(1);
     });
   });
 

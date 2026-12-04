@@ -256,15 +256,6 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
     }
   }, [draft.search.selectedDayRange.start]);
 
-  // A time picked from outside the times may be out of sight among them; one clicked is not.
-  const timesRef = useRef<HTMLDivElement>(null);
-  const [revealCountAtMount] = useState(draft.revealCount);
-  useEffect(() => {
-    if (draft.revealCount > revealCountAtMount) {
-      timesRef.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
-    }
-  }, [draft.revealCount, revealCountAtMount]);
-
   const chosenActorsId = useId();
 
   useEffect(() => {
@@ -550,7 +541,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
               <Alert color="red">{normalizeErrorString(draft.search.findRequestError)}</Alert>
             )}
             {!draft.search.loadingFirstDays && draft.search.hasTimes && (
-              <Stack ref={timesRef} gap="xl">
+              <Stack gap="xl">
                 {draft.search.timeResultsByDay.map((day) => (
                   <AppointmentDayTimes
                     key={day.key}

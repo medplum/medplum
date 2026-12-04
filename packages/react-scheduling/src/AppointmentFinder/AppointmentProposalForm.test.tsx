@@ -2266,7 +2266,7 @@ describe('AppointmentProposalForm', () => {
       expect(screen.queryByText('Jordan Reyes')).not.toBeInTheDocument();
     });
 
-    test('Shows a time the host picks as picked, scrolling it into view, and a time clicked as is', async () => {
+    test('Shows a time the host picks as picked, scrolling it into view', async () => {
       restoreFind();
       restoreFind = installFindStub(medplum, {
         appointments: ['2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z'].map((start) =>
@@ -2281,7 +2281,7 @@ describe('AppointmentProposalForm', () => {
       });
       renderWithMedplum(<Host />, medplum);
       const [group] = await screen.findAllByTestId(/^slot-group-/);
-      const [first, second] = within(group).getAllByRole('button');
+      const [, second] = within(group).getAllByRole('button');
       const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
       scrollIntoView.mockClear();
 
@@ -2289,12 +2289,6 @@ describe('AppointmentProposalForm', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Pick from the calendar' }));
       });
       expect(second).toHaveAttribute('aria-pressed', 'true');
-      expect(scrollIntoView.mock.contexts).toEqual([second]);
-
-      await act(async () => {
-        fireEvent.click(first);
-      });
-      expect(first).toHaveAttribute('aria-pressed', 'true');
       expect(scrollIntoView.mock.contexts).toEqual([second]);
     });
   });
