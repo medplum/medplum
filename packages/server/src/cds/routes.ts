@@ -7,6 +7,7 @@ import { Router } from 'express';
 import { executeBot } from '../bots/execute';
 import { getBotDefaultHeaders, getBotRequestHeaders, sendBotResponse } from '../bots/utils';
 import { getAuthenticatedContext } from '../context';
+import { getCallerProjectFilters } from '../fhir/repo';
 import { authenticateRequest } from '../oauth/middleware';
 
 // CDS Hooks
@@ -24,7 +25,11 @@ cdsRouter.get('/', async (req: Request, res: Response) => {
 
   const bots = await repo.searchResources<Bot>({
     resourceType: 'Bot',
-    filters: [{ code: 'cds-hook', operator: Operator.MISSING, value: 'false' }],
+    filters: [
+      { code: 'cds-hook', operator: Operator.MISSING, value: 'false' },
+      // A client calls the services it discovers, so list those of the caller's projects, also for a super admin
+      ...getCallerProjectFilters(repo, 'Bot'),
+    ],
     count: maxCount,
   });
 

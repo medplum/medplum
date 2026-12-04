@@ -22,6 +22,7 @@ import {
 import { r4ProjectId } from '../../constants';
 import { getAuthenticatedContext } from '../../context';
 import type { Repository } from '../repo';
+import { getCallerProjectFilters } from '../repo';
 import { searchUnique } from '../searchunique';
 import { buildOutputParameters } from './utils/parameters';
 
@@ -47,6 +48,7 @@ export async function tryCustomOperation(
       // Base FHIR spec OperationDefinitions live in the R4 project, never have a Bot implementation,
       // and some share a code (e.g. CodeSystem and ValueSet $validate-code), which would match multiple
       { code: '_project', operator: Operator.NOT, value: r4ProjectId },
+      ...getCallerProjectFilters(repo, 'OperationDefinition'),
     ],
   });
   if (!operation) {

@@ -697,6 +697,34 @@ describe('Execute', () => {
     expect(res6.body).toStrictEqual(42);
   });
 
+  test('Bot identifier resolves in the caller project for a super admin', async () => {
+    const { accessToken: superAdminToken } = await createTestProject({
+      superAdmin: true,
+      withAccessToken: true,
+      membership: { admin: true },
+    });
+    const identifier = bots.echoBot.identifier?.[0]?.value;
+    expect(identifier).toBeDefined();
+
+    // The identifier of another project's Bot does not resolve
+    const res1 = await request(app)
+      .post(`/fhir/R4/Bot/$execute?identifier=${identifier}`)
+      .set('Content-Type', ContentType.TEXT)
+      .set('Authorization', 'Bearer ' + superAdminToken)
+      .send('input');
+    expect(res1).toHaveStatus(404);
+    expect(res1.body).toMatchObject(notFound);
+
+    // The Bot's own project still resolves it
+    const res2 = await request(app)
+      .post(`/fhir/R4/Bot/$execute?identifier=${identifier}`)
+      .set('Content-Type', ContentType.TEXT)
+      .set('Authorization', 'Bearer ' + accessToken1)
+      .send('input');
+    expect(res2).toHaveStatus(200);
+    expect(res2.text).toStrictEqual('input');
+  });
+
   test.each(['$execute?identifier=invalid-identifier', 'invalid-id/$execute'])(
     '404 response with Bot/%s',
     async (urlEnding) => {

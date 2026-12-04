@@ -23,6 +23,7 @@ import {
   sendBotResponse,
 } from '../../bots/utils';
 import { getAuthenticatedContext } from '../../context';
+import { getCallerProjectFilters } from '../repo';
 import { searchUnique } from '../searchunique';
 import { sendAsyncResponse } from './utils/asyncjobexecutor';
 
@@ -158,7 +159,10 @@ async function getBotForRequest(req: Request): Promise<WithId<Bot> | undefined> 
   if (identifier && typeof identifier === 'string') {
     const bot = await searchUnique<Bot>(ctx.repo, {
       resourceType: 'Bot',
-      filters: [{ code: 'identifier', operator: Operator.EXACT, value: identifier }],
+      filters: [
+        { code: 'identifier', operator: Operator.EXACT, value: identifier },
+        ...getCallerProjectFilters(ctx.repo, 'Bot'),
+      ],
     });
 
     if (!bot) {
