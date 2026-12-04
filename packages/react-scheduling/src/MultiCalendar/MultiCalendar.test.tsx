@@ -368,6 +368,14 @@ describe('MultiCalendar', () => {
     expect(single.queryByRole('img', { name: 'Recurring' })).not.toBeInTheDocument();
   });
 
+  test('draws the shading it is given, in its color', () => {
+    const shading = [{ start: baseDate, end: new Date(baseDate.getTime() + 60 * 60 * 1000) }];
+    renderWithMedplum(<MultiCalendar sources={[]} shading={shading} shadingColor="grape" />, medplum);
+    expect(screen.getByTestId('shading').style.getPropertyValue('--shading-color')).toBe(
+      'var(--mantine-color-grape-filled)'
+    );
+  });
+
   describe('source color', () => {
     const createAppointment = (id: string, patientName: string): Appointment => ({
       resourceType: 'Appointment',
