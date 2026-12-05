@@ -59,10 +59,9 @@ export const TaskQuestionnaireForm = ({ task, onChangeResponse }: TaskQuestionna
       const questionnaireReference = task.input?.[0]?.valueReference as Reference<Questionnaire>;
       const questionnaireResponseReference = task.output?.[0]?.valueReference as Reference<QuestionnaireResponse>;
 
-      if (questionnaireResponseReference) {
-        const response = await medplum.readReference(questionnaireResponseReference);
-        setQuestionnaireResponse(response);
-      }
+      setQuestionnaireResponse(
+        questionnaireResponseReference ? await medplum.readReference(questionnaireResponseReference) : undefined
+      );
 
       if (questionnaireReference) {
         const questionnaireResponse = await medplum.readReference(questionnaireReference);
