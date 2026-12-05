@@ -675,11 +675,15 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   });
 
   // Brings a time picked from the host's calendar into view among the times. One picked from the times
-  // themselves is already in view.
+  // themselves is already in view. Times stacked under the form scroll with it, where revealing one would
+  // carry the chosen time and the submit button out of view, so only a list scrolling on its own is moved.
   useEffect(() => {
     if (revealPick.current) {
       revealPick.current = false;
-      resultsRef.current?.querySelector('[data-selected-time]')?.scrollIntoView({ block: 'nearest' });
+      const list = resultsRef.current;
+      if (list && list.scrollHeight > list.clientHeight) {
+        list.querySelector('[data-selected-time]')?.scrollIntoView({ block: 'nearest' });
+      }
     }
   }, [pickCount]);
 

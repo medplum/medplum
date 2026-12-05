@@ -59,6 +59,25 @@
   padding-bottom: var(--mantine-spacing-sm);
 }
 
+/* Stacked under the form, as a host too narrow for both columns has them (300 + the lg gap + 350),
+   the form and times scroll together with the host, so the times follow the form's last field
+   rather than starting a full column's height below it. */
+@container (width < 670px) {
+  .layout:has(> .results) > .form {
+    min-height: auto;
+    max-height: none;
+    overflow-y: visible;
+  }
+
+  .results {
+    max-height: none;
+  }
+
+  .resultsList {
+    overflow-y: visible;
+  }
+}
+
 /* The calendar sets its month on a bare `<p>`, whose browser margins would push it away
    from the header above and the weekdays below. */
 .monthPicker p {

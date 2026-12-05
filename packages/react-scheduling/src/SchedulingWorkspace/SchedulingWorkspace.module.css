@@ -140,6 +140,17 @@
   display: none;
 }
 
+/*
+ * Too narrow for the calendar's 480px minimum beside the pane at full width (480 + the md gap + the
+ * pane's 690), the pane keeps only the form's column and the times stack under it, so the calendar
+ * keeps its days on screen rather than scrolling them sideways.
+ */
+@container (width < 1186px) {
+  .paneDocked {
+    width: calc(var(--pane-width) + var(--mantine-spacing-lg));
+  }
+}
+
 /* Where the calendar was clicked, for a note about the click to point at. */
 .promptAnchor {
   position: absolute;
