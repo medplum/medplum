@@ -38,6 +38,9 @@ export function matchesSearchRequest(resource: Resource, searchRequest: SearchRe
 }
 
 function getSearchExpression(resourceType: string, searchParam: SearchParameter): FhirPathAtom | string {
+  if (searchParam.type === 'composite') {
+    return searchParam.expression as string;
+  }
   try {
     return getSearchParameterDetails(resourceType, searchParam).parsedExpression;
   } catch {
