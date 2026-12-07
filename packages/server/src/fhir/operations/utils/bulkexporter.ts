@@ -5,6 +5,7 @@ import { getReferenceString } from '@medplum/core';
 import type { AsyncJob, Binary, Bundle, Parameters, ParametersParameter, Project, Resource } from '@medplum/fhirtypes';
 import { once } from 'node:events';
 import { PassThrough } from 'node:stream';
+import { getConfig } from '../../../config/loader';
 import { getBinaryStorage } from '../../../storage/loader';
 import type { Repository } from '../../repo';
 import { getAsyncJobRequester } from './asyncjobexecutor';
@@ -46,9 +47,16 @@ export class BulkExporter {
   /** One `deleted` file spans all resource types, so it stays open until close(). */
   private deletedWriter: BulkFileWriter | undefined;
 
+  /**
+   * Export searches return only resources with `lastUpdated <= transactionTime`, so a follow-up
+   * `_since=transactionTime` export picks up everything after it. Construct the exporter immediately before the first read.
+   */
+  readonly transactionTime: string;
+
   constructor(repo: Repository, resource?: WithId<AsyncJob>) {
     this.repo = repo;
     this.resource = resource;
+    this.transactionTime = new Date(Date.now() - getConfig().bulkExportTransactionTimeMarginMs).toISOString();
   }
 
   async start(url: string): Promise<WithId<AsyncJob>> {
@@ -174,7 +182,7 @@ export class BulkExporter {
           accounts: this.resource.meta?.accounts,
         },
         status: 'completed',
-        transactionTime: new Date().toISOString(),
+        transactionTime: this.transactionTime,
         output: this.formatOutput(parameters),
       });
     }

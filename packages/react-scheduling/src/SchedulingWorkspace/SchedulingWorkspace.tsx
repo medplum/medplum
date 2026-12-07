@@ -38,12 +38,14 @@ import type { CSSProperties, JSX, ReactNode } from 'react';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { BookableActorType } from '../actors';
 import { BOOKABLE_ACTOR_TYPES } from '../actors';
-import type { AppointmentBooking } from '../AppointmentFinder/AppointmentBookingForm';
+import type { AppointmentBooking, AppointmentBookingFormProps } from '../AppointmentFinder/AppointmentBookingForm';
 import { AppointmentBookingForm } from '../AppointmentFinder/AppointmentBookingForm';
 import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
 import { getCandidateDisplay, searchScheduleCandidates } from '../AppointmentFinder/AppointmentFinder.schedules';
 import type { AppointmentWrite } from '../AppointmentFinder/AppointmentFinder.writes';
 import type { AppointmentReschedule } from '../AppointmentFinder/AppointmentRescheduleForm';
+import type { NewBookingDraftOptions } from '../AppointmentFinder/useBookingDraft';
+import { useBookingDraft } from '../AppointmentFinder/useBookingDraft';
 import { filterBookedSlots } from '../CalendarBase/CalendarBase.utils';
 import { fallbackColorIndex, getSchedulingColor, resolveThemeColor } from '../colors';
 import { DiscardChangesModal } from '../ConfirmModal/DiscardChangesModal';
@@ -263,11 +265,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const [proposal, setProposal] = useState<Appointment>();
   // What the calendar highlights while blocking: the block form's time, which a click resets.
   const [blockHighlight, setBlockHighlight] = useState<DateTimeRange>();
-  const [timeFinderOpen, setTimeFinderOpen] = useState(false);
   const [calendarsOpen, setCalendarsOpen] = useState(true);
   const sidebarId = useId();
   const appliedFiltersId = useId();
-  const [rescheduleFinderOpen, setRescheduleFinderOpen] = useState(false);
+  const [rescheduling, setRescheduling] = useState(false);
 
   // Without a facility there is no search, so the last one's loading flag and error go with it.
   const changeFilters = useCallback((next: CalendarFilterValues): void => {
@@ -456,7 +457,6 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     setBookingSelection(undefined);
     setProposal(undefined);
     setBlockHighlight(undefined);
-    setTimeFinderOpen(false);
     resetDirty();
   }, [resetDirty]);
 
@@ -488,7 +488,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const showAppointment = useCallback(
     (appointment: WithId<Appointment>): void => {
       if (appointment.id !== selectedAppointment?.id) {
-        setRescheduleFinderOpen(false);
+        setRescheduling(false);
       }
       closeBooking();
       setSelectedSlot(undefined);
@@ -523,7 +523,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 
   const closeAppointment = useCallback((): void => {
     setSelectedAppointment(undefined);
-    setRescheduleFinderOpen(false);
+    setRescheduling(false);
   }, []);
 
   const selectSlot = useCallback(
@@ -733,7 +733,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
         </div>
       </div>
       {openAppointment && (
-        <SidePane key={openAppointment.id} label="Appointment details" wide={rescheduleFinderOpen}>
+        <SidePane key={openAppointment.id} label="Appointment details" wide={rescheduling}>
           <PaneHeader title="Appointment Details" closeLabel="Close appointment details" onClose={closeAppointment} />
           {hiddenNotice && (
             <Alert color="blue" mb="sm">
@@ -747,7 +747,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
             onCancelled={props.onCancelled}
             onConfirmed={props.onConfirmed}
             onRescheduled={props.onRescheduled}
-            onToggleTimeFinder={setRescheduleFinderOpen}
+            onToggleRescheduling={setRescheduling}
             onUpdated={props.onUpdated}
             procedureBinding={procedureBinding}
             diagnosisBinding={diagnosisBinding}
@@ -781,7 +781,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
         </SidePane>
       )}
       {showBooking && (
-        <SidePane label="Book appointment" wide={timeFinderOpen && !blocking}>
+        <SidePane label="Book appointment" wide={!blocking}>
           {/* Both panels stay mounted, so switching tabs loses nothing typed into either. */}
           <Tabs
             value={paneTab}
@@ -801,24 +801,24 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
               onClose={closeBooking}
             />
             <Tabs.Panel value="appointment">
-              <AppointmentBookingForm
-                defaultStart={bookingSelection.start}
-                defaultDateTime={bookingSelection.allDay ? undefined : bookingSelection.start}
+              <NewBookingForm
+                options={{
+                  defaultStart: bookingSelection.start,
+                  defaultDateTime: bookingSelection.allDay ? undefined : bookingSelection.start,
+                  canBypassSchedulingRules,
+                  allowRecurring: true,
+                  defaultServiceFacility:
+                    selectedServiceFacilities?.length === 1 ? selectedServiceFacilities[0] : undefined,
+                  defaultService: selectedServices?.length === 1 ? selectedServices[0] : undefined,
+                }}
                 procedureBinding={procedureBinding}
                 diagnosisBinding={diagnosisBinding}
                 mrnSystem={mrnSystem}
                 commentMaxLength={appointmentCommentMaxLength}
-                canBypassSchedulingRules={canBypassSchedulingRules}
                 appointmentExtensions={appointmentExtensions}
-                allowRecurring
-                onToggleTimeFinder={setTimeFinderOpen}
                 onChangeProposal={setProposal}
                 onDirtyChange={discard.onBookingDirtyChange}
                 onBooked={finishBooking}
-                defaultServiceFacility={
-                  selectedServiceFacilities?.length === 1 ? selectedServiceFacilities[0] : undefined
-                }
-                defaultService={selectedServices?.length === 1 ? selectedServices[0] : undefined}
               />
             </Tabs.Panel>
             <Tabs.Panel value="block">
@@ -836,6 +836,21 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       <DiscardChangesModal {...discard.modalProps}>Your changes haven't been saved.</DiscardChangesModal>
     </div>
   );
+}
+
+interface NewBookingFormProps extends Omit<AppointmentBookingFormProps, 'draft'> {
+  readonly options: NewBookingDraftOptions;
+}
+
+/**
+ * The booking form over a draft held for as long as the booking pane is open.
+ * @param props - The React props.
+ * @returns The form.
+ */
+function NewBookingForm(props: NewBookingFormProps): JSX.Element {
+  const { options, ...formProps } = props;
+  const bookingDraft = useBookingDraft(options);
+  return <AppointmentBookingForm {...formProps} draft={bookingDraft} />;
 }
 
 interface SidePaneProps {

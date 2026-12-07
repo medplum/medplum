@@ -17,8 +17,10 @@ import {
   OperationOutcomeError,
   Operator,
   resolveId,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingBookedByOperationURI,
   SchedulingSlotCapacityURI,
+  TIME_UNAVAILABLE_CODE,
   TimezoneExtensionURI,
 } from '@medplum/core';
 import type {
@@ -832,6 +834,7 @@ async function validateAvailability(
           severity: 'error',
           code: 'invalid',
           details: {
+            coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
             text: 'Requested time slot is not available',
           },
           diagnostics,

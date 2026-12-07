@@ -81,6 +81,8 @@ export interface UseDaySearchResult {
   readonly hasMoreCombinations: boolean;
   /** Takes in another round of actor combinations. */
   readonly searchMoreCombinations: () => void;
+  /** Asks again about every day on show, for times that may have been taken since. */
+  readonly refresh: () => void;
   /** A window `$find` will not answer, caught before the request is made. */
   readonly windowError: string | undefined;
   /**
@@ -132,6 +134,7 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
     ignoreAppointment,
     occurrenceCount,
   });
+  const { refresh: refreshSearch } = search;
 
   const selectedDayRange = useMemo(
     () => ({ start: daySearch.original.start, end: daySearch.range.end }),
@@ -175,8 +178,7 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
   // The days paged in are kept and asked again rather than dropped, since asking for more
   // actors is not asking about fewer days — unless together they are more than `$find`
   // answers at once, as a series' week soon is, when the days first picked are asked alone.
-  const searchMoreCombinations = useCallback((): void => {
-    setCombinationLimit((limit) => limit + COMBINATION_WAVE);
+  const reaskDaysOnShow = useCallback((): void => {
     setDaySearch((previous) => {
       const everyDay = reaskEveryDayOnShow(previous);
       return getFindWindowError(toSiteWindow(everyDay.range, timezone), occurrenceCount)
@@ -184,6 +186,16 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
         : everyDay;
     });
   }, [timezone, occurrenceCount]);
+
+  const searchMoreCombinations = useCallback((): void => {
+    setCombinationLimit((limit) => limit + COMBINATION_WAVE);
+    reaskDaysOnShow();
+  }, [reaskDaysOnShow]);
+
+  const refresh = useCallback((): void => {
+    refreshSearch();
+    reaskDaysOnShow();
+  }, [refreshSearch, reaskDaysOnShow]);
 
   // A spinner rather than empty days: only while the first window is still out, before
   // "Show more days" has moved the search past it.
@@ -201,6 +213,7 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
     totalCombinationCount: combinations.length,
     hasMoreCombinations: combinations.length > searchedCombinations.length,
     searchMoreCombinations,
+    refresh,
     chooseDayRange,
     isDayOnShow,
     showMoreDays,
