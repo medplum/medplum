@@ -47,20 +47,3 @@ export function isServiceKeptAtLocation(
   }
   return held.some((site) => site.reference === reference);
 }
-
-/**
- * Filters the chosen services to the ones kept at any of several sites, by
- * {@link isServiceKeptAtLocation}. With no site at all, every one is kept.
- *
- * @param services - The services chosen.
- * @param locations - The sites moved to.
- * @returns The services still standing at any of them.
- */
-export function filterServicesKeptAtLocations(
-  services: readonly WithId<HealthcareService>[],
-  locations: readonly (Reference<Location> | WithId<Location>)[]
-): WithId<HealthcareService>[] {
-  return locations.length === 0
-    ? [...services]
-    : services.filter((service) => locations.some((location) => isServiceKeptAtLocation(service, location)));
-}

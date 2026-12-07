@@ -81,7 +81,7 @@ export async function clickAutocompleteOption(text: string | RegExp): Promise<vo
  * @returns The pill's remove button.
  */
 export function pillRemoveButton(name: string | RegExp): HTMLElement {
-  // Not one in a pane hidden while another is open, such as the filters' site beside the booking form's.
+  // Skips pills in a hidden pane, such as the filters' facility while the booking form shows the same one.
   const pill = screen.queryAllByText(name).find((node) => node.className.includes('Pill') && !isInaccessible(node));
   const remove = pill?.parentElement?.querySelector('button');
   if (!remove) {

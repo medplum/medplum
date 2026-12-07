@@ -820,44 +820,37 @@ describe('SchedulingWorkspace booking', () => {
       expect(screen.getByRole('button', { name: `click appointment ${BOOKED_VISIT.id}` })).toBeInTheDocument();
     });
 
-    test("Uses only the form's site when the filters hold several, and reopens the form on their first", async () => {
+    test('Opens the form blank when the filters hold several facilities', async () => {
       setup();
       await settleAutocomplete();
       toggle('Show Calendar Filters');
       await chooseSite('sat', 'Uro Associates - Satellite');
-      expect(calendars()).toContain('schedule-satellite-room');
 
       toggle('Show Booking');
       await settleAutocomplete();
-      expect(calendars()).not.toContain('schedule-satellite-room');
-      expect(calendars()).toContain('schedule-exam-room-a');
-
-      // The form's site is cleared, which leaves the filters' two alone.
-      await removePill('Uro Associates - Main Clinic');
-      toggle('Hide Booking');
-      await answer('Discard changes');
-      toggle('Show Booking');
-      await settleAutocomplete();
-
       const pane = screen.getByRole('region', { name: 'Book appointment' });
-      expect(within(pane).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+      expect(within(pane).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+      expect(calendars()).toStrictEqual([]);
+
+      await chooseSite('sat', 'Uro Associates - Satellite');
+      expect(calendars()).toContain('schedule-satellite-room');
+      expect(calendars()).not.toContain('schedule-exam-room-a');
     });
 
-    test("Makes the form's site the filters' first, and opens the form on the filters' first", async () => {
+    test("Leaves the filters alone when the form's facility changes", async () => {
       setup();
       await settleAutocomplete();
       await changeSite('Uro Associates - Main Clinic', 'sat', 'Uro Associates - Satellite');
+      expect(calendars()).toContain('schedule-satellite-room');
+
       toggle('Show Calendar Filters');
       await answer('Discard changes');
-
       const filters = screen.getByRole('group', { name: 'Filter calendars' });
-      expect(within(filters).getByText('Uro Associates - Satellite')).toBeInTheDocument();
-      expect(within(filters).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+      expect(within(filters).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+      expect(within(filters).queryByText('Uro Associates - Satellite')).not.toBeInTheDocument();
 
-      await changeSite('Uro Associates - Satellite', 'main', 'Uro Associates - Main Clinic');
       toggle('Show Booking');
       await settleAutocomplete();
-
       const pane = screen.getByRole('region', { name: 'Book appointment' });
       expect(within(pane).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
     });

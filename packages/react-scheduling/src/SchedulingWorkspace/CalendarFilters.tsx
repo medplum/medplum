@@ -6,11 +6,11 @@ import type { HealthcareService, Location, Reference } from '@medplum/fhirtypes'
 import type { JSX } from 'react';
 import { useCallback, useState } from 'react';
 import { AppointmentServiceMultiSelect } from '../AppointmentFinder/AppointmentServiceSelect';
-import { filterServicesKeptAtLocations } from '../AppointmentFinder/AppointmentServiceSelect.utils';
+import { isServiceKeptAtLocation } from '../AppointmentFinder/AppointmentServiceSelect.utils';
 import { BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA } from '../constants';
 import { ServiceFacilitiesInput } from '../ServiceFacilityInput';
 
-/** A site the filters hold: a reference only for the one they started on. */
+/** A service facility the filters hold. A reference only when it is the one the workspace started on. */
 export type CalendarFilterSite = WithId<Location> | (Reference<Location> & { reference: string });
 
 /**
@@ -68,7 +68,10 @@ export function CalendarFilters(props: CalendarFiltersProps): JSX.Element {
     (next: WithId<Location>[]): void => {
       setServiceFacilities(next);
       // With no facility left they are kept, unoffered, for the next one to be checked against.
-      const kept = filterServicesKeptAtLocations(services, next);
+      const kept =
+        next.length === 0
+          ? services
+          : services.filter((service) => next.some((site) => isServiceKeptAtLocation(service, site)));
       if (kept.length !== services.length) {
         setServices(kept);
         setServiceFieldKey((key) => key + 1);

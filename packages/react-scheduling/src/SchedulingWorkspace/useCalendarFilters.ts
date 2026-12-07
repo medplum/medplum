@@ -5,31 +5,27 @@ import { getReferenceString, isReference, isResourceWithId } from '@medplum/core
 import type { HealthcareService, Location, Reference } from '@medplum/fhirtypes';
 import { useEffect, useMemo, useState } from 'react';
 import type { BookingDraft } from '../AppointmentFinder/useBookingDraft';
-import { useChanged } from '../hooks/useChanged';
 import type { CalendarFilterSite, CalendarFilterValues } from './CalendarFilters';
-import { withFirstSite } from './SchedulingWorkspace.utils';
 
 export interface CalendarFiltersOptions {
-  /** The booking pane's draft, whose site is the filters' first. */
+  /** The booking pane's draft. */
   readonly draft: BookingDraft;
-  /** Whether the booking pane is open, showing the draft rather than following the filters. */
+  /** Whether the booking pane is open. */
   readonly bookingOpen: boolean;
   /** Whether the calendar follows the booking form rather than the filters. */
   readonly calendarFollowsForm: boolean;
-  /** The site the filters start on. */
+  /** The service facility the filters start on. */
   readonly defaultServiceFacility?: CalendarFilterSite;
 }
 
 export interface CalendarFiltersState {
   /** The filters pane's values. */
   readonly filters: CalendarFilterValues;
-  /** The key for `CalendarFilters`, changed when the form moves the filters so their fields start over. */
-  readonly filterFieldsKey: number;
   /** Takes the values the filter fields report. */
   readonly changeFilters: (values: CalendarFilterValues) => void;
   /**
-   * What narrows the calendars listed and the appointments drawn: the filters, or the form's site
-   * alone while the calendar follows the form, as a visit type chosen to book hides no appointments.
+   * What narrows the calendars listed and the appointments drawn. While the calendar follows the
+   * form, that's the form's service facility alone: a visit type chosen to book hides no appointments.
    */
   readonly activeFilters: CalendarFilterValues;
   /** The visit types the calendars are searched for: the form's while the calendar follows it. */
@@ -37,10 +33,10 @@ export interface CalendarFiltersState {
 }
 
 /**
- * Holds the filters pane's values, and shares their first site with the booking draft: a site chosen in
- * the form becomes the filters' first, and the filters' first is the site the form opens on.
+ * Holds the filters pane's values, and pre-fills the booking form's service facility from them:
+ * the filters' facility when they hold exactly one, and none otherwise.
  *
- * @param options - The draft, whether its pane is open and the calendar follows its form, and the site to start on.
+ * @param options - The draft, whether its pane is open and the calendar follows it, and the facility to start on.
  * @returns The filters, and what narrows the calendar now.
  */
 export function useCalendarFilters(options: CalendarFiltersOptions): CalendarFiltersState {
@@ -49,44 +45,31 @@ export function useCalendarFilters(options: CalendarFiltersOptions): CalendarFil
   const [filters, setFilters] = useState<CalendarFilterValues>(() =>
     defaultServiceFacility ? { serviceFacilities: [defaultServiceFacility] } : {}
   );
-  const [filterFieldsKey, setFilterFieldsKey] = useState(0);
+  const { serviceFacilities: filterSites, services: filterServices } = filters;
+  const onlyFilterSite = filterSites?.length === 1 ? filterSites[0] : undefined;
+  const onlyFilterSiteKey = onlyFilterSite && getReferenceString(onlyFilterSite);
 
   const formSite = isFilterSite(serviceFacility) ? serviceFacility : undefined;
   const formSiteKey = formSite && getReferenceString(formSite);
-  if (useChanged(formSiteKey)) {
-    const next = withFirstSite(filters, formSite);
-    if (next !== filters) {
-      setFilters(next);
-      setFilterFieldsKey((key) => key + 1);
-    }
-  }
 
-  // While the pane is closed, the draft holds nothing but the site, and that follows the
-  // filters' first: after the filters change, and after the form was closed with its site cleared from
-  // among several. An effect, as `reset` can't run during render; nothing shows the draft until the pane opens.
-  const { serviceFacilities: filterSites, services: filterServices } = filters;
-  const firstSite = filterSites?.[0];
-  const firstSiteKey = firstSite && getReferenceString(firstSite);
+  // In an effect because `reset` can't run during render. That's safe: the draft isn't on screen while
+  // the pane is closed.
   useEffect(() => {
-    if (!bookingOpen && firstSiteKey !== formSiteKey) {
-      reset({ defaultServiceFacility: firstSite });
+    if (!bookingOpen && onlyFilterSiteKey !== formSiteKey) {
+      reset({ defaultServiceFacility: onlyFilterSite });
     }
-  }, [bookingOpen, firstSite, firstSiteKey, formSiteKey, reset]);
+  }, [bookingOpen, onlyFilterSite, onlyFilterSiteKey, formSiteKey, reset]);
 
-  // The same lists while their values hold, so the calendar search keyed on them doesn't run again when
-  // the filters follow the form or the panes hand the calendar over.
+  // The calendar search runs again whenever this list changes. Reusing the filters' list when it holds
+  // just the form's facility keeps it from repeating when the panes hand the calendar over.
   const formSiteList = useMemo(() => formSite && [formSite], [formSite]);
-  const filtersHoldOnlyFormSite = filterSites?.length === 1 && getReferenceString(filterSites[0]) === formSiteKey;
-  const formFilters = useMemo(
-    () => ({ serviceFacilities: filtersHoldOnlyFormSite ? filterSites : formSiteList }),
-    [filtersHoldOnlyFormSite, filterSites, formSiteList]
-  );
+  const formSites = onlyFilterSiteKey && onlyFilterSiteKey === formSiteKey ? filterSites : formSiteList;
+  const formFilters = useMemo(() => ({ serviceFacilities: formSites }), [formSites]);
   const formServices = useMemo(() => service && [service], [service]);
   const nonEmptyFilterServices = filterServices?.length ? filterServices : undefined;
 
   return {
     filters,
-    filterFieldsKey,
     changeFilters: setFilters,
     activeFilters: calendarFollowsForm ? formFilters : filters,
     searchedServices: calendarFollowsForm ? formServices : nonEmptyFilterServices,

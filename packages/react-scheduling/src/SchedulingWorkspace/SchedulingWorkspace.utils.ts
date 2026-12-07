@@ -11,8 +11,10 @@ import {
   TimezoneExtensionURI,
 } from '@medplum/core';
 import type { Appointment, Extension, Slot } from '@medplum/fhirtypes';
-import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
-import { filterServicesKeptAtLocations } from '../AppointmentFinder/AppointmentServiceSelect.utils';
+import type { BookableActorType } from '../actors';
+import { BOOKABLE_ACTOR_TYPES } from '../actors';
+import type { ActorSelections, ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
+import { getSelectedCandidates } from '../AppointmentFinder/AppointmentFinder.schedules';
 import {
   formatDayHeading,
   formatZonedTime,
@@ -20,7 +22,7 @@ import {
   getOwnTimezone,
   isViewerTimezone,
 } from '../timezones';
-import type { CalendarFilterSite, CalendarFilterValues } from './CalendarFilters';
+import type { CalendarFilterValues } from './CalendarFilters';
 
 /** The zones the calendars on show are kept in, and whether any of them is unknown. */
 export interface CalendarTimezones {
@@ -88,6 +90,39 @@ export function groupAppointmentsByService(
 }
 
 /**
+ * Lists the calendars the Calendars checklist leaves ticked.
+ * @param candidatesByActorType - The calendars found, by actor type.
+ * @param deselectedIds - The ids of the Schedules unticked, by actor type.
+ * @returns The ticked calendars.
+ */
+export function getCheckedCandidates(
+  candidatesByActorType: Readonly<Record<BookableActorType, readonly ScheduleCandidate[]>>,
+  deselectedIds: Readonly<Record<BookableActorType, ReadonlySet<string>>>
+): ScheduleCandidate[] {
+  return BOOKABLE_ACTOR_TYPES.flatMap((actorType) =>
+    candidatesByActorType[actorType].filter((c) => !deselectedIds[actorType].has(c.schedule.id))
+  );
+}
+
+/**
+ * Lists the calendars the booking form decides on: the ones it names, or every calendar found
+ * while it names nobody. A calendar named in several rows is listed once.
+ * @param candidatesByActorType - The calendars found for the form's service facility and visit type.
+ * @param selections - Who the form names.
+ * @returns The calendars to show.
+ */
+export function getFormCandidates(
+  candidatesByActorType: Readonly<Record<BookableActorType, readonly ScheduleCandidate[]>>,
+  selections: ActorSelections
+): ScheduleCandidate[] {
+  const named = new Map(getSelectedCandidates(selections).map((c) => [c.schedule.id, c]));
+  if (named.size > 0) {
+    return [...named.values()];
+  }
+  return BOOKABLE_ACTOR_TYPES.flatMap((actorType) => candidatesByActorType[actorType]);
+}
+
+/**
  * Reports whether an appointment is what the calendar filters ask for.
  *
  * Sites match by exact reference, with no `partOf` walk. An appointment recording no site
@@ -106,36 +141,6 @@ export function matchesCalendarFilters(appointment: Appointment, filters: Calend
     }
   }
   return !services?.length || services.some((service) => serviceTypeIncludesService(appointment.serviceType, service));
-}
-
-/**
- * Makes the booking form's site the filters' first: moved up when the filters already hold it, and
- * otherwise in place of their first. The form's field has to be cleared before another site can be
- * chosen in it, so a cleared site leaves several sites alone and clears a lone one. Drops the visit
- * types none of the resulting sites hold, as the filters do when their own sites change.
- *
- * @param filters - The filters as they are.
- * @param site - The site the booking form is on.
- * @returns The filters with that site first, or `filters` itself when nothing changes.
- */
-export function withFirstSite(
-  filters: CalendarFilterValues,
-  site: CalendarFilterSite | undefined
-): CalendarFilterValues {
-  const sites = filters.serviceFacilities ?? [];
-  if (!site) {
-    return sites.length === 1 ? { ...filters, serviceFacilities: [] } : filters;
-  }
-  const reference = getReferenceString(site);
-  if (sites[0] && getReferenceString(sites[0]) === reference) {
-    return filters;
-  }
-  const others = sites.filter((other) => getReferenceString(other) !== reference);
-  const serviceFacilities = [site, ...(others.length < sites.length ? others : others.slice(1))];
-  return {
-    serviceFacilities,
-    services: filters.services && filterServicesKeptAtLocations(filters.services, serviceFacilities),
-  };
 }
 
 /**
