@@ -15,7 +15,15 @@ import {
   SchedulingExternalUrlURI,
   SchedulingMedicalNecessityURI,
 } from '@medplum/core';
-import type { Appointment, Bundle, CodeableConcept, Parameters, Reference, Slot } from '@medplum/fhirtypes';
+import type {
+  Appointment,
+  Bundle,
+  CodeableConcept,
+  Parameters,
+  ParametersParameter,
+  Reference,
+  Slot,
+} from '@medplum/fhirtypes';
 import { CodeableConceptInput, ResourceName } from '@medplum/react';
 import { useMedplum, useResource } from '@medplum/react-hooks';
 import { IconCalendarCancel, IconCalendarCheck, IconCalendarEvent, IconExternalLink } from '@tabler/icons-react';
@@ -24,6 +32,7 @@ import { Fragment, useCallback, useState } from 'react';
 import { getNonPatientActors, getPatientParticipant } from '../../actors';
 import type { AppointmentWrite } from '../../AppointmentFinder/AppointmentFinder.writes';
 import { readAppointmentWrite } from '../../AppointmentFinder/AppointmentFinder.writes';
+import { AppointmentNotesInput } from '../../AppointmentFinder/AppointmentNotesInput';
 import { AppointmentStatusBadge } from '../../AppointmentStatusBadge';
 import { AppointmentPatientName } from '../../CalendarBase/AppointmentPatientName';
 import { APPOINTMENT_CANCELLATION_REASON_VALUE_SET } from '../../constants';
@@ -46,6 +55,11 @@ export interface AppointmentCancelFormProps {
   readonly onCancelled?: (appointment: WithId<Appointment>) => void | Promise<void>;
   /** Overrides the value set the cancellation reason is coded against. */
   readonly cancellationReasonValueSet?: string;
+  /**
+   * See {@link AppointmentProposalFormProps.commentMaxLength}. Notes already longer than this
+   * hold up the cancellation only once they are edited.
+   */
+  readonly commentMaxLength?: number;
 }
 
 export interface AppointmentDetailsProps {
@@ -70,30 +84,34 @@ export interface AppointmentDetailsProps {
 }
 
 export function AppointmentCancelForm(props: AppointmentCancelFormProps): JSX.Element {
-  const { appointment, onCancelled, cancellationReasonValueSet } = props;
+  const { appointment, onCancelled, cancellationReasonValueSet, commentMaxLength } = props;
   const medplum = useMedplum();
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<unknown>();
   const [reason, setReason] = useState<CodeableConcept>();
+  const [comment, setComment] = useState(appointment.comment ?? '');
 
-  const cancel = useCallback(async (): Promise<void> => {
-    if (!reason) {
+  const trimmedComment = comment.trim();
+  const commentEdited = trimmedComment !== (appointment.comment ?? '');
+  const commentTooLong = commentEdited && commentMaxLength !== undefined && trimmedComment.length > commentMaxLength;
+
+  async function cancel(): Promise<void> {
+    if (!reason || commentTooLong) {
       return;
     }
     setCancelling(true);
     setCancelError(undefined);
     try {
+      const parameter: ParametersParameter[] = [{ name: 'cancelationReason', valueCodeableConcept: reason }];
+      if (commentEdited) {
+        // FHIR has no empty strings, so cleared notes are removed rather than sent blank.
+        parameter.push(
+          trimmedComment ? { name: 'comment', valueString: trimmedComment } : { name: 'remove', valueCode: 'comment' }
+        );
+      }
       const cancelled = await medplum.post<WithId<Appointment>>(
         medplum.fhirUrl('Appointment', appointment.id, '$cancel'),
-        {
-          resourceType: 'Parameters',
-          parameter: [
-            {
-              name: 'cancelationReason',
-              valueCodeableConcept: reason,
-            },
-          ],
-        } satisfies Parameters
+        { resourceType: 'Parameters', parameter } satisfies Parameters
       );
 
       // `$cancel` is a custom operation, so the MedplumClient cannot tell what it changed.
@@ -123,7 +141,7 @@ export function AppointmentCancelForm(props: AppointmentCancelFormProps): JSX.El
     } finally {
       setCancelling(false);
     }
-  }, [appointment, medplum, onCancelled, reason]);
+  }
 
   return (
     <>
@@ -139,12 +157,13 @@ export function AppointmentCancelForm(props: AppointmentCancelFormProps): JSX.El
         label="Cancellation reason"
         placeholder="Search reasons"
         maxValues={1}
-        creatable={true}
+        creatable={false}
         withHelpText={false}
         required
         onChange={setReason}
       />
-      <Button color="red" loading={cancelling} disabled={!reason} onClick={cancel}>
+      <AppointmentNotesInput value={comment} maxLength={commentMaxLength} onChange={setComment} />
+      <Button color="red" loading={cancelling} disabled={!reason || commentTooLong} onClick={cancel}>
         Confirm Cancellation
       </Button>
     </>
@@ -258,7 +277,7 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
       <Detail label="Devices" value={listActors(devices)} />
       <Detail label="With" value={listActors(others)} />
       <Detail label="Service facility" value={site && <ResourceName value={site} link={false} inherit />} />
-      {!editing && <Detail label="Notes" value={appointment.comment} />}
+      {!editing && !cancelling && <Detail label="Notes" value={appointment.comment} />}
       <Detail label="Cancellation reason" value={formatCodeableConcept(appointment.cancelationReason) || undefined} />
     </>
   );
@@ -290,6 +309,7 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
             appointment={appointment}
             onCancelled={innerOnCancelled}
             cancellationReasonValueSet={props.cancellationReasonValueSet}
+            commentMaxLength={commentMaxLength}
           />
           <Button variant="default" onClick={() => setCancelling(false)}>
             Back to Appointment Details

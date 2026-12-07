@@ -488,8 +488,8 @@ describe('AppointmentDetails', () => {
     // The visit being called off is described first, and the reason asked under it, at
     // the foot where Cancel Appointment was.
     const reason = screen.getByPlaceholderText('Search reasons');
-    const notes = screen.getByText('Bring prior films');
-    expect(notes.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const when = screen.getByText('When');
+    expect(when.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(cancelButton()).not.toBeInTheDocument();
     // The way back sits last, under the button that goes through with it.
     const back = screen.getByRole('button', { name: 'Back to Appointment Details' });
@@ -499,13 +499,18 @@ describe('AppointmentDetails', () => {
     ).toBeTruthy();
   });
 
-  test('offers no cancellation until a reason is chosen', async () => {
+  test('offers no cancellation until a reason is chosen from the value set', async () => {
     renderDetails(BOOKED_APPOINTMENT);
     await openCancellation();
 
     expect(confirmButton()).toBeDisabled();
 
-    await chooseReason();
+    await userEvent.type(screen.getByPlaceholderText('Search reasons'), 'Feeling');
+    const option = await screen.findByRole('option', { name: 'Patient: Feeling Better' });
+    expect(screen.queryByRole('option', { name: '+ Create Feeling' })).not.toBeInTheDocument();
+    expect(confirmButton()).toBeDisabled();
+
+    await userEvent.click(option);
 
     expect(confirmButton()).toBeEnabled();
   });
@@ -557,6 +562,47 @@ describe('AppointmentDetails', () => {
     // And it is on the appointment the operation wrote.
     const stored = await medplum.readResource('Appointment', BOOKED_APPOINTMENT.id);
     expect(stored.cancelationReason?.coding?.[0].code).toBe('prov-hosp');
+  });
+
+  test('sends edited notes with the cancellation, in place of showing them', async () => {
+    const post = vi.spyOn(medplum, 'post');
+    const onCancelled = vi.fn();
+    renderDetails(BOOKED_APPOINTMENT, onCancelled);
+    await openCancellation();
+
+    const notes = screen.getByRole('textbox', { name: 'Notes' });
+    expect(notes).toHaveValue('Bring prior films');
+    // Only in the field: the detail line it replaces is gone.
+    expect(screen.getByText('Bring prior films')).toBe(notes);
+
+    await chooseReason();
+    fireEvent.change(notes, { target: { value: '  Patient called in sick  ' } });
+    await userEvent.click(confirmButton() as HTMLElement);
+
+    await waitFor(() => expect(onCancelled).toHaveBeenCalled());
+    expect((post.mock.calls[0][1] as Parameters).parameter).toContainEqual({
+      name: 'comment',
+      valueString: 'Patient called in sick',
+    });
+    expect((await medplum.readResource('Appointment', BOOKED_APPOINTMENT.id)).comment).toBe('Patient called in sick');
+  });
+
+  test('cleared notes are removed, since FHIR has no empty string to send', async () => {
+    const post = vi.spyOn(medplum, 'post');
+    const onCancelled = vi.fn();
+    renderDetails(BOOKED_APPOINTMENT, onCancelled);
+    await openCancellation();
+
+    await chooseReason();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: ' ' } });
+    await userEvent.click(confirmButton() as HTMLElement);
+
+    await waitFor(() => expect(onCancelled).toHaveBeenCalled());
+    expect((post.mock.calls[0][1] as Parameters).parameter).toEqual([
+      expect.objectContaining({ name: 'cancelationReason' }),
+      { name: 'remove', valueCode: 'comment' },
+    ]);
+    expect((await medplum.readResource('Appointment', BOOKED_APPOINTMENT.id)).comment).toBeUndefined();
   });
 
   test('confirming a pending appointment books it through $confirm', async () => {
