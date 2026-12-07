@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { MedplumInfraConfig } from '@medplum/core';
+import type { MedplumFargateAutoScalingConfig, MedplumInfraConfig } from '@medplum/core';
 import { EMPTY } from '@medplum/core';
 import {
   Duration,
   RemovalPolicy,
+  TimeZone,
+  aws_applicationautoscaling as appscaling,
   aws_ec2 as ec2,
   aws_ecs as ecs,
   aws_elasticache as elasticache,
@@ -540,7 +542,8 @@ export class BackEnd extends Construct {
       vpcSubnets: {
         subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
       },
-      desiredCount: config.desiredServerCount,
+      // Leave desiredCount unset when auto-scaling owns the task count, so deploys do not reset it
+      desiredCount: config.fargateAutoScaling ? undefined : config.desiredServerCount,
       securityGroups: [this.fargateSecurityGroup],
       healthCheckGracePeriod: Duration.minutes(5),
       minHealthyPercent: 100, // 50% is the default
@@ -799,29 +802,40 @@ export class BackEnd extends Construct {
   }
 
   /**
-   * Adds CPU-based auto-scaling to a Fargate service.
+   * Adds auto-scaling to a Fargate service: an optional CPU target tracking policy and optional scheduled actions.
    * @param service - The Fargate service to add auto-scaling to.
    * @param autoScaling - The auto-scaling configuration, or undefined to skip.
    * @param idPrefix - Optional prefix for the scaling policy construct ID.
    */
   private addAutoScaling(
     service: ecs.FargateService,
-    autoScaling: MedplumInfraConfig['fargateAutoScaling'],
+    autoScaling: MedplumFargateAutoScalingConfig | undefined,
     idPrefix?: string
   ): void {
     if (!autoScaling) {
       return;
     }
+    validateAutoScaling(autoScaling, idPrefix);
     const prefix = idPrefix ?? '';
     const scaling = service.autoScaleTaskCount({
       minCapacity: autoScaling.minCapacity,
       maxCapacity: autoScaling.maxCapacity,
     });
-    scaling.scaleOnCpuUtilization(`${prefix}CpuScaling`, {
-      targetUtilizationPercent: autoScaling.targetUtilizationPercent,
-      scaleInCooldown: Duration.seconds(autoScaling.scaleInCooldown),
-      scaleOutCooldown: Duration.seconds(autoScaling.scaleOutCooldown),
-    });
+    if (autoScaling.targetUtilizationPercent !== undefined) {
+      scaling.scaleOnCpuUtilization(`${prefix}CpuScaling`, {
+        targetUtilizationPercent: autoScaling.targetUtilizationPercent,
+        scaleInCooldown: toDuration(autoScaling.scaleInCooldown),
+        scaleOutCooldown: toDuration(autoScaling.scaleOutCooldown),
+      });
+    }
+    for (const action of autoScaling.schedules ?? []) {
+      scaling.scaleOnSchedule(action.id, {
+        schedule: appscaling.Schedule.expression(action.schedule),
+        timeZone: action.timeZone ? TimeZone.of(action.timeZone) : undefined,
+        minCapacity: action.minCapacity,
+        maxCapacity: action.maxCapacity,
+      });
+    }
   }
 
   /**
@@ -910,7 +924,7 @@ export class BackEnd extends Construct {
       vpcSubnets: {
         subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
       },
-      desiredCount: service.desiredCount,
+      desiredCount: service.fargateAutoScaling ? undefined : service.desiredCount,
       securityGroups: [this.fargateSecurityGroup],
       healthCheckGracePeriod: Duration.minutes(5),
       minHealthyPercent: 100, // 50% is the default
@@ -1123,4 +1137,33 @@ function getPostgresEngine(
 
 function getDatabaseClusterId(majorVersion?: string): string {
   return majorVersion ? `DatabaseClusterPG${majorVersion}` : 'DatabaseCluster';
+}
+
+function toDuration(seconds: number | undefined): Duration | undefined {
+  return seconds === undefined ? undefined : Duration.seconds(seconds);
+}
+
+function validateAutoScaling(autoScaling: MedplumFargateAutoScalingConfig, idPrefix: string | undefined): void {
+  const label = idPrefix ? `${idPrefix} fargateAutoScaling` : 'fargateAutoScaling';
+  const { minCapacity, maxCapacity, targetUtilizationPercent, schedules } = autoScaling;
+  if (minCapacity > maxCapacity) {
+    throw new Error(`${label}: minCapacity (${minCapacity}) must not exceed maxCapacity (${maxCapacity})`);
+  }
+  if (targetUtilizationPercent === undefined && !schedules?.length) {
+    throw new Error(`${label}: must specify targetUtilizationPercent, schedules, or both`);
+  }
+  const ids = new Set<string>();
+  for (const action of schedules ?? []) {
+    if (ids.has(action.id)) {
+      throw new Error(`${label}: duplicate schedule id '${action.id}'`);
+    }
+    ids.add(action.id);
+    if (
+      action.minCapacity !== undefined &&
+      action.maxCapacity !== undefined &&
+      action.minCapacity > action.maxCapacity
+    ) {
+      throw new Error(`${label}: schedule '${action.id}' minCapacity must not exceed maxCapacity`);
+    }
+  }
 }
