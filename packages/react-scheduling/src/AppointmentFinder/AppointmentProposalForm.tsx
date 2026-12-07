@@ -532,7 +532,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
       {!searchBlocker && (
         <FinderPanel>
           <Stack ref={resultsRef} className={classes.resultsList} gap="xl">
-            {!draft.search.followsSearchRange && (
+            {!draft.search.searchRangeCoverage && (
               <Box className={classes.monthPicker}>
                 <CalendarDateInput
                   availableDates={NO_MARKED_DATES}
@@ -607,12 +607,12 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
                     </Button>
                   </Stack>
                 )}
-                {draft.search.searchRangeCut && (
+                {draft.search.searchRangeCoverage === 'start' && (
                   <Text size="xs" c="dimmed" ta="center">
                     Times are searched through {formatDay(draft.search.selectedDayRange.end)}.
                   </Text>
                 )}
-                {draft.search.followsSearchRange ? (
+                {draft.search.searchRangeCoverage ? (
                   nextRangeButton
                 ) : (
                   // No signal for how far ahead there's anything to find, so this has no end state.
@@ -1048,7 +1048,7 @@ function getSearchBlocker(draft: BookingDraft): SelectionBlocker | undefined {
   if (draft.blockedBy) {
     return draft.blockedBy;
   }
-  return draft.search.searchRangePassed ? SEARCH_RANGE_PASSED_BLOCKER : undefined;
+  return draft.search.searchRangeCoverage === 'passed' ? SEARCH_RANGE_PASSED_BLOCKER : undefined;
 }
 
 function formatDay(day: Date): string {

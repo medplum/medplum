@@ -69,15 +69,20 @@ export interface UseDaySearchOptions {
   readonly occurrenceCount?: number;
 }
 
+/**
+ * How much of a caller's `searchRange` is searched: `'all'` of it, only its `'start'` when it holds
+ * more days than `$find` answers at once, or none because every day of it has `'passed'`.
+ */
+export type SearchRangeCoverage = 'all' | 'start' | 'passed';
+
 export interface UseDaySearchResult {
   /** Every day on show, which is what the calendar marks. */
   readonly selectedDayRange: DateTimeRange;
-  /** Whether the days follow the caller's `searchRange`, so they cannot be chosen or added to here. */
-  readonly followsSearchRange: boolean;
-  /** Whether every day of `searchRange` has gone, so nothing is searched. */
-  readonly searchRangePassed: boolean;
-  /** Whether `searchRange` runs past the last day searched, as one longer than `$find` answers at once does. */
-  readonly searchRangeCut: boolean;
+  /**
+   * How much of the caller's `searchRange` is searched. Undefined without one, when the days are
+   * chosen and added to here instead.
+   */
+  readonly searchRangeCoverage: SearchRangeCoverage | undefined;
   /** The days on show, grouped by day and actor set, days that offered nothing included. */
   readonly timeResultsByDay: readonly AppointmentDay[];
   /** Whether any day on show offered a time at all. */
@@ -155,9 +160,8 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
     [firstDay, lastDay, timezone, occurrenceCount]
   );
   const daySearch = rangeDaySearch?.search ?? chosenDaySearch;
-  const searchRangePassed = rangeDaySearch?.passed ?? false;
-  const searchRangeCut =
-    lastDay !== undefined && !searchRangePassed && startOfDay(daySearch.range.end).getTime() < lastDay;
+  const searchRangeCoverage = rangeDaySearch?.coverage;
+  const searchRangePassed = searchRangeCoverage === 'passed';
 
   const searchedCombinations = useMemo(
     () => (searchRangePassed ? [] : combinations.slice(0, combinationLimit)),
@@ -248,14 +252,10 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
   const searchedCombinationCount = searchedCombinations.length;
   const totalCombinationCount = combinations.length;
 
-  const followsSearchRange = rangeDaySearch !== undefined;
-
   return useMemo(
     () => ({
       selectedDayRange,
-      followsSearchRange,
-      searchRangePassed,
-      searchRangeCut,
+      searchRangeCoverage,
       timeResultsByDay,
       hasTimes,
       loadingFirstDays,
@@ -274,9 +274,7 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
     }),
     [
       selectedDayRange,
-      followsSearchRange,
-      searchRangePassed,
-      searchRangeCut,
+      searchRangeCoverage,
       timeResultsByDay,
       hasTimes,
       loadingFirstDays,
@@ -369,14 +367,14 @@ function openDaySearch(start: Date, end: Date = start): DaySearch {
  * @param lastDay - Local midnight of the last day.
  * @param timezone - The site's IANA timezone, whose midnights bound the window `$find` is asked.
  * @param occurrenceCount - How many weekly occurrences the search is for. Above 1, fewer days fit.
- * @returns The window, with nothing found yet, and whether every day of it has gone.
+ * @returns The window, with nothing found yet, and how much of the days it covers.
  */
 function openSearchRange(
   firstDay: Date,
   lastDay: Date,
   timezone: string | undefined,
   occurrenceCount = 1
-): { search: DaySearch; passed: boolean } {
+): { search: DaySearch; coverage: SearchRangeCoverage } {
   const from = floorToNow(firstDay);
   const maxDays = occurrenceCount > 1 ? MAX_RECURRING_FIND_WINDOW_DAYS : MAX_FIND_WINDOW_DAYS;
   let last = addDays(startOfDay(from), maxDays - 1);
@@ -390,7 +388,10 @@ function openSearchRange(
     last = addDays(last, -1);
     search = openDaySearch(from, last);
   }
-  return { search, passed: lastDay < startOfDay(from) };
+  if (lastDay < startOfDay(from)) {
+    return { search, coverage: 'passed' };
+  }
+  return { search, coverage: last < lastDay ? 'start' : 'all' };
 }
 
 /**

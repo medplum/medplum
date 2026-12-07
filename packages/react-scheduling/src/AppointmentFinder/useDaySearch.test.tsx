@@ -57,10 +57,7 @@ function Harness(props: {
       <div data-testid="total">{search.totalCombinationCount}</div>
       <div data-testid="more">{search.hasMoreCombinations ? 'yes' : 'no'}</div>
       <div data-testid="window-error">{search.windowError}</div>
-      <div data-testid="range">
-        {search.searchRangePassed ? 'passed' : ''}
-        {search.searchRangeCut ? 'cut' : ''}
-      </div>
+      <div data-testid="range">{search.searchRangeCoverage ?? 'none'}</div>
       <button type="button" onClick={search.searchMoreCombinations}>
         Search more options
       </button>
@@ -268,7 +265,7 @@ describe('useDaySearch over days the caller decides', () => {
     expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
     // `$find` refuses a page larger than this.
     expect(new URL(String(get.mock.calls[0][0])).searchParams.get('_count')).toBe('1000');
-    expect(screen.getByTestId('range')).toHaveTextContent('cut');
+    expect(screen.getByTestId('range')).toHaveTextContent('start');
   });
 
   test('Asks about the first week of a longer range for a series', async () => {
