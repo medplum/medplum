@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { isInaccessible } from '@testing-library/react';
 import { act, fireEvent, screen } from './render';
 
 /** Debounce delay used by AsyncAutocomplete (100ms) plus buffer for promise resolution. */
@@ -81,8 +80,7 @@ export async function clickAutocompleteOption(text: string | RegExp): Promise<vo
  * @returns The pill's remove button.
  */
 export function pillRemoveButton(name: string | RegExp): HTMLElement {
-  // Skips pills in a hidden pane, such as the filters' facility while the booking form shows the same one.
-  const pill = screen.queryAllByText(name).find((node) => node.className.includes('Pill') && !isInaccessible(node));
+  const pill = screen.queryAllByText(name).find((node) => node.className.includes('Pill'));
   const remove = pill?.parentElement?.querySelector('button');
   if (!remove) {
     throw new Error(`No remove button on the ${String(name)} pill`);

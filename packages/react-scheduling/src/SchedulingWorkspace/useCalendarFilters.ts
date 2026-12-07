@@ -5,6 +5,7 @@ import { getReferenceString, isReference, isResourceWithId } from '@medplum/core
 import type { HealthcareService, Location, Reference } from '@medplum/fhirtypes';
 import { useEffect, useMemo, useState } from 'react';
 import type { BookingDraft } from '../AppointmentFinder/useBookingDraft';
+import { useChanged } from '../hooks/useChanged';
 import type { CalendarFilterSite, CalendarFilterValues } from './CalendarFilters';
 
 export interface CalendarFiltersOptions {
@@ -33,8 +34,9 @@ export interface CalendarFiltersState {
 }
 
 /**
- * Holds the filters pane's values, and pre-fills the booking form's service facility from them:
- * the filters' facility when they hold exactly one, and none otherwise.
+ * Holds the filters pane's values, and shares a service facility with the booking form. A facility
+ * picked in the form becomes the filters' only value. The form opens on the filters' facility when
+ * they hold exactly one, and blank otherwise.
  *
  * @param options - The draft, whether its pane is open and the calendar follows it, and the facility to start on.
  * @returns The filters, and what narrows the calendar now.
@@ -51,6 +53,10 @@ export function useCalendarFilters(options: CalendarFiltersOptions): CalendarFil
 
   const formSite = isFilterSite(serviceFacility) ? serviceFacility : undefined;
   const formSiteKey = formSite && getReferenceString(formSite);
+  const formSiteChanged = useChanged(formSiteKey);
+  if (formSiteChanged && formSite && formSiteKey !== onlyFilterSiteKey) {
+    setFilters({ serviceFacilities: [formSite] });
+  }
 
   // In an effect because `reset` can't run during render. That's safe: the draft isn't on screen while
   // the pane is closed.

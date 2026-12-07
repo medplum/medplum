@@ -210,7 +210,8 @@ export interface SchedulingWorkspaceProps {
  * - While the booking pane is open on Book Appointment, its form decides instead. The calendar shows
  *   every calendar at the form's service facility that offers its visit type, or once the form names
  *   anyone, just their calendars. It draws every appointment at that facility, whatever its visit
- *   type. The form opens on the filters' service facility when they hold exactly one.
+ *   type. A facility picked in the form becomes the filters' only value, and the form opens on the
+ *   filters' facility when they hold exactly one.
  * - Keeps an open appointment or blocked time open until it is closed, even once paging,
  *   filtering, or hiding its calendars takes it off the calendar, with a notice saying when the
  *   filters or hidden calendars are why.
@@ -694,11 +695,12 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     >
       {/* Hidden rather than unmounted, so the filter fields and open sections are as they were left. */}
       <Box id={sidebarId} className={classes.sidebar} display={calendarsOpen ? undefined : 'none'}>
+        {/* The filter fields mount only while shown, so they start from what the booking form last set. */}
         <CalendarsPanel
           items={panelItems}
           candidatesLoading={candidatesLoading}
           onToggle={toggleCandidate}
-          filters={<CalendarFilters defaultValue={filters} onChange={changeFilters} />}
+          filters={calendarsOpen && <CalendarFilters defaultValue={filters} onChange={changeFilters} />}
           emptyMessage={serviceFacilitiesKey ? undefined : 'Choose a service facility to see its calendars.'}
         />
       </Box>

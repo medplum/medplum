@@ -35,7 +35,6 @@ import {
 import { installAutocompleteTimers, removePill, settleAutocomplete } from '../test-utils/asyncAutocomplete';
 import {
   addRow,
-  changeSite,
   chooseActor,
   chooseImagingService,
   choosePatient,
@@ -820,39 +819,35 @@ describe('SchedulingWorkspace booking', () => {
       expect(screen.getByRole('button', { name: `click appointment ${BOOKED_VISIT.id}` })).toBeInTheDocument();
     });
 
-    test('Opens the form blank when the filters hold several facilities', async () => {
+    test("Opens the form blank on several facilities, and makes one picked there the filters' only value", async () => {
       setup();
       await settleAutocomplete();
       toggle('Show Calendar Filters');
+      await settleAutocomplete();
       await chooseSite('sat', 'Uro Associates - Satellite');
+      await chooseImagingService();
 
       toggle('Show Booking');
       await settleAutocomplete();
-      const pane = screen.getByRole('region', { name: 'Book appointment' });
+      let pane = screen.getByRole('region', { name: 'Book appointment' });
       expect(within(pane).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
       expect(calendars()).toStrictEqual([]);
 
       await chooseSite('sat', 'Uro Associates - Satellite');
       expect(calendars()).toContain('schedule-satellite-room');
       expect(calendars()).not.toContain('schedule-exam-room-a');
-    });
-
-    test("Leaves the filters alone when the form's facility changes", async () => {
-      setup();
-      await settleAutocomplete();
-      await changeSite('Uro Associates - Main Clinic', 'sat', 'Uro Associates - Satellite');
-      expect(calendars()).toContain('schedule-satellite-room');
 
       toggle('Show Calendar Filters');
       await answer('Discard changes');
       const filters = screen.getByRole('group', { name: 'Filter calendars' });
-      expect(within(filters).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
-      expect(within(filters).queryByText('Uro Associates - Satellite')).not.toBeInTheDocument();
+      expect(within(filters).getByText('Uro Associates - Satellite')).toBeInTheDocument();
+      expect(within(filters).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+      expect(within(filters).queryByText('Ultrasound Imaging')).not.toBeInTheDocument();
 
       toggle('Show Booking');
       await settleAutocomplete();
-      const pane = screen.getByRole('region', { name: 'Book appointment' });
-      expect(within(pane).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+      pane = screen.getByRole('region', { name: 'Book appointment' });
+      expect(within(pane).getByText('Uro Associates - Satellite')).toBeInTheDocument();
     });
   });
 
