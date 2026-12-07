@@ -9,7 +9,10 @@
   overflow-x: clip;
   /* Bounds the pane by the workspace, not the viewport. */
   container-type: inline-size;
+  /* The pane's own column: the details, or the booking form. */
   --pane-width: 320px;
+  /* The booking form's times column, beside the form when the pane is wide. */
+  --times-width: 350px;
   /* One surface under the pane and everything beside it, in the color the host passes as
      `backgroundColor`. */
   background-color: var(--scheduling-workspace-background, var(--mantine-color-body));
@@ -71,12 +74,13 @@
 
 /* Wide enough for a form with its time search beside it. */
 .paneWide {
-  flex-basis: calc(var(--pane-width) + var(--mantine-spacing-lg) + 350px);
+  flex-basis: calc(var(--pane-width) + var(--mantine-spacing-lg) + var(--times-width));
 }
 
 /*
- * Too narrow for the calendar's 480px minimum beside the wide pane (480 + the md gap + the pane's
- * 690), the pane keeps only the form's column and the times stack under it.
+ * Too narrow for the calendar's 480px minimum beside the wide pane, the pane keeps only the form's
+ * column and the times stack under it. A container query can't read custom properties, so the width
+ * is written out: 480 + the md gap (16) + --pane-width (320) + the lg gap (20) + --times-width (350).
  */
 @container (width < 1186px) {
   .paneWide {
