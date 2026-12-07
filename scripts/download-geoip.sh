@@ -15,8 +15,8 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DEST="${1:-$ROOT/packages/server/geoip}"
-mkdir -p "$DEST"
-DEST=$(cd "$DEST" && pwd)
+# Resolve to an absolute path without creating it, so a failed run leaves no empty directory behind
+[[ "$DEST" == /* ]] || DEST="$PWD/$DEST"
 
 # Run from the repository root so node can resolve the `maxmind` package
 cd "$ROOT"
@@ -67,7 +67,7 @@ COUNTRY_RELEASE=$(download country)
 # databases, metadata.json, and ATTRIBUTION.txt. Nothing is written unless both databases pass.
 node - "$TMP_DIR" "$DEST" "$ASN_RELEASE" "$COUNTRY_RELEASE" <<'EOF'
 const { createHash } = require('node:crypto');
-const { readFileSync, writeFileSync } = require('node:fs');
+const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { gunzipSync } = require('node:zlib');
 const { Reader } = require('maxmind');
@@ -124,6 +124,7 @@ and renamed. Their contents are otherwise unmodified. SHA-256 digests are in met
 This data is licensed separately from Medplum, which is licensed under the Apache License 2.0.
 `;
 
+mkdirSync(dest, { recursive: true });
 for (const [file, content] of Object.entries(outputs)) {
   writeFileSync(join(dest, file), content, { mode: 0o644 });
 }

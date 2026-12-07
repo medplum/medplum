@@ -136,6 +136,7 @@ jobs:
           fi
         env:
           SERVER_DOCKERHUB_REPOSITORY: ${{ secrets.DOCKERHUB_REPOSITORY }}
+          SKIP_GEOIP: ${{ vars.SKIP_GEOIP }}
 
       - name: Build and push app Docker image
         run: |

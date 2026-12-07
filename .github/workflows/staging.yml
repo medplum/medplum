@@ -108,6 +108,7 @@ jobs:
         run: ./scripts/build-docker-server.sh --latest
         env:
           SERVER_DOCKERHUB_REPOSITORY: ${{ secrets.STAGING_DOCKERHUB_REPOSITORY }}
+          SKIP_GEOIP: ${{ vars.SKIP_GEOIP }}
 
       - name: Deploy Server
         run: ./scripts/deploy-server.sh
