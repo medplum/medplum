@@ -14,7 +14,7 @@ import type {
   ServiceRequest,
   Task,
 } from '@medplum/fhirtypes';
-import { indexSearchParameterBundle } from '../types';
+import { indexSearchParameter, indexSearchParameterBundle } from '../types';
 import { indexStructureDefinitionBundle } from '../typeschema/types';
 import { matchesSearchRequest } from './match';
 import type { SearchRequest } from './search';
@@ -1138,5 +1138,30 @@ describe('Search matching', () => {
       filters: [{ code: 'near', operator: Operator.EQUALS, value: 'foo' }],
     };
     expect(matchesSearchRequest(resource, search1)).toBe(false);
+  });
+
+  test('Re-indexed search parameter uses new expression', () => {
+    const patient: Patient = { resourceType: 'Patient', gender: 'female', birthDate: '2000-01-01' };
+    const search: SearchRequest = {
+      resourceType: 'Patient',
+      filters: [{ code: 'x-reindexed', operator: Operator.EQUALS, value: 'female' }],
+    };
+    const searchParam: SearchParameter = {
+      resourceType: 'SearchParameter',
+      url: 'https://example.com/SearchParameter/x-reindexed',
+      name: 'x-reindexed',
+      status: 'active',
+      description: 'Re-indexed search parameter',
+      code: 'x-reindexed',
+      base: ['Patient'],
+      type: 'token',
+      expression: 'Patient.gender',
+    };
+
+    indexSearchParameter(searchParam);
+    expect(matchesSearchRequest(patient, search)).toBe(true);
+
+    indexSearchParameter({ ...searchParam, expression: 'Patient.birthDate' });
+    expect(matchesSearchRequest(patient, search)).toBe(false);
   });
 });
