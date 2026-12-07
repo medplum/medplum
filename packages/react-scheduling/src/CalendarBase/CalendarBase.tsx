@@ -208,8 +208,8 @@ export interface CalendarBaseProps extends Omit<
   onDoubleClickSlot?: (slot: Slot, schedule?: WithId<Schedule>) => void;
   onSelectInterval?: (interval: CalendarSelection) => void;
   /**
-   * The time to highlight. `null` highlights nothing, and like a range it owns the highlight: one a
-   * click draws goes again unless the host takes it up. Left undefined, a click's highlight stays.
+   * The time range to highlight on the calendar. Passing a range or `null` makes the highlight controlled.
+   * Leaving it `undefined` lets the calendar control the highlight itself, e.g. by user clicks.
    */
   selection?: DateTimeRange | null;
   /** The id of the event to mark `selected`, such as the appointment open in a details pane. */
