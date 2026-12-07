@@ -186,7 +186,7 @@ export function TaskInputNote(props: TaskInputNoteProps): React.JSX.Element {
                   </Text>
                   <Card withBorder shadow="sm" p="md">
                     <TaskQuestionnaireForm
-                      key={task.focus.reference}
+                      key={task.id}
                       task={task}
                       onChangeResponse={(response) => saveQuestionnaireResponse(task, response)}
                     />
