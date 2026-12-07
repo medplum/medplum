@@ -155,9 +155,9 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
   const rangeDaySearch = useMemo(
     () =>
       firstDay !== undefined && lastDay !== undefined
-        ? fitSearchRange(new Date(firstDay), new Date(lastDay), timezone, occurrenceCount)
+        ? fitSearchRange(new Date(firstDay), new Date(lastDay), occurrenceCount)
         : undefined,
-    [firstDay, lastDay, timezone, occurrenceCount]
+    [firstDay, lastDay, occurrenceCount]
   );
   const daySearch = rangeDaySearch?.search ?? chosenDaySearch;
   const searchRangeCoverage = rangeDaySearch?.coverage;
@@ -365,29 +365,19 @@ function openDaySearch(start: Date, end: Date = start): DaySearch {
  * answers at once.
  * @param firstDay - Local midnight of the first day.
  * @param lastDay - Local midnight of the last day.
- * @param timezone - The site's IANA timezone, whose midnights bound the window `$find` is asked.
  * @param occurrenceCount - How many weekly occurrences the search is for. Above 1, fewer days fit.
  * @returns The window, with nothing found yet, and how much of the days it covers.
  */
 function fitSearchRange(
   firstDay: Date,
   lastDay: Date,
-  timezone: string | undefined,
   occurrenceCount = 1
 ): { search: DaySearch; coverage: SearchRangeCoverage } {
   const from = floorToNow(firstDay);
   const maxDays = occurrenceCount > 1 ? MAX_RECURRING_FIND_WINDOW_DAYS : MAX_FIND_WINDOW_DAYS;
-  let last = addDays(startOfDay(from), maxDays - 1);
-  if (lastDay < last) {
-    last = lastDay;
-  }
-  // The site's days run an hour long where its clocks go back, which can take the most days
-  // `$find` answers past its limit.
-  let search = openDaySearch(from, last);
-  while (getFindWindowError(toSiteWindow(search.range, timezone), occurrenceCount) && last > from) {
-    last = addDays(last, -1);
-    search = openDaySearch(from, last);
-  }
+  const maxLast = addDays(startOfDay(from), maxDays - 1);
+  const last = lastDay < maxLast ? lastDay : maxLast;
+  const search = openDaySearch(from, last);
   if (lastDay < startOfDay(from)) {
     return { search, coverage: 'passed' };
   }

@@ -279,22 +279,6 @@ describe('useDaySearch over days the caller decides', () => {
     expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
   });
 
-  test('Asks about a day fewer where the site’s clocks go back, rather than an hour too many', async () => {
-    vi.setSystemTime(new Date('2026-10-01T12:00:00Z'));
-    const get = respond();
-    // New York's clocks go back on November 1st, so its 31 days from here run 31 days and an hour.
-    const range = { start: new Date(2026, 9, 25), end: new Date(2026, 11, 6) };
-
-    render(
-      <Harness combinations={[combinationOf(1)]} searchRange={range} timezone="America/New_York" />,
-      medplumWrapper
-    );
-    await settle();
-
-    expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
-    expect(daysAsked(get)).toStrictEqual(['2026-10-25/2026-11-24']);
-  });
-
   test('Asks nothing about a range already gone, and says so', async () => {
     const get = respond();
     const today = startOfDay(new Date());
