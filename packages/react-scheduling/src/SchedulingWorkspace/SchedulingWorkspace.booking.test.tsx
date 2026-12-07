@@ -13,7 +13,7 @@ import type { JSX, ReactNode, Ref } from 'react';
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import type { MockInstance } from 'vitest';
 import type { AppointmentBooking } from '../AppointmentFinder/AppointmentBookingForm';
-import { formatZonedDateTimeInput } from '../AppointmentFinder/AppointmentFinder.times';
+import { addDays, formatZonedDateTimeInput } from '../AppointmentFinder/AppointmentFinder.times';
 import type { CalendarHandle } from '../MultiCalendar/MultiCalendar';
 import { installBookStub } from '../stories/mockBook';
 import { installFindStub } from '../stories/mockFind';
@@ -40,23 +40,19 @@ import {
   choosePatient,
   chooseRepeat,
   chooseSecondOfferedTime,
-  chooseSite,
-  chosenTimeField,
   clickBook,
   codePill,
-  dragDays,
   durationEditorButton,
   enterAuthorizationDetails,
   enterCode,
-  field,
   fillAuthorizedBooking,
   fillBooking,
   hasPill,
+  lastFindEnd,
   lastFindParams,
   lastFindStart,
   MONDAY_MORNING,
   patientDetail,
-  searchField,
   setupBookingClient,
   typedTimeField,
 } from '../test-utils/bookingForm';
@@ -67,13 +63,10 @@ import { SchedulingWorkspace } from './SchedulingWorkspace';
 // sinon's fake timers: these tests drive autocompletes, which need vitest's.
 installAutocompleteTimers();
 
-// What the stubbed calendar reports being clicked on. All after MONDAY_MORNING, which
-// matters: `$find` treats the day as a floor and clamps a past one to now, so two past
-// days would be indistinguishable. Two instants on the Tuesday, because a second click
-// within the day already open has to be told from a click on a different day.
+// What the stubbed calendar reports being clicked on: inside the clinic's hours on Tuesday and
+// Thursday, after them on Tuesday, and Thursday as a whole day, as month view reports it.
 const TUESDAY_MORNING = new Date(2026, 7, 18, 9, 0, 0);
-const TUESDAY_AFTERNOON = new Date(2026, 7, 18, 14, 0, 0);
-const THURSDAY_MORNING = new Date(2026, 7, 20, 9, 0, 0);
+const TUESDAY_NIGHT = new Date(2026, 7, 18, 22, 0, 0);
 
 /** The week the stubbed grid stands for, which is the week every click below lands in. */
 const CALENDAR_WEEK = { start: new Date(2026, 7, 16), end: new Date(2026, 7, 22, 23, 59, 59) };
@@ -114,8 +107,7 @@ const AUTHORIZED_VISIT: WithId<Appointment> = {
 
 const CLICK_TARGETS = {
   'tuesday morning': TUESDAY_MORNING,
-  'tuesday afternoon': TUESDAY_AFTERNOON,
-  thursday: THURSDAY_MORNING,
+  'tuesday night': TUESDAY_NIGHT,
   'thursday all day': new Date(2026, 7, 20),
 };
 
@@ -141,22 +133,36 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
       onSelectInterval?: (interval: { start: Date; end: Date; allDay?: boolean }) => void;
       onSelectAppointment?: (appointment: Appointment) => void;
       onSelectSlot?: (slot: Slot) => void;
-      onRangeChange?: (range: { start: Date; end: Date }) => void;
-      selection?: { start: Date; end: Date };
+      onRangeChange?: (range: { start: Date; end: Date }, period: { start: Date; end: Date }) => void;
+      selection?: { start: Date; end: Date } | null;
       selectedId?: string;
+      toolbarStart?: ReactNode;
       toolbarEnd?: ReactNode;
     },
     ref: Ref<CalendarHandle>
   ): JSX.Element {
     // The real grid announces the week it opened on, and nothing is loaded onto the
-    // calendar until it does. Announced once, as a grid that is never paged announces it.
+    // calendar until it does, and announces each week it is paged to. Its grid reaches a day
+    // past the week either side, as a month view's grid reaches past its month.
     const { onRangeChange } = props;
-    useEffect(() => onRangeChange?.(CALENDAR_WEEK), [onRangeChange]);
+    const [week, setWeek] = useState(CALENDAR_WEEK);
+    useEffect(
+      () => onRangeChange?.({ start: addDays(week.start, -1), end: addDays(week.end, 1) }, week),
+      [onRangeChange, week]
+    );
     const [pagedTo, setPagedTo] = useState<Date>();
-    useImperativeHandle(ref, () => ({ gotoDate: setPagedTo }), []);
+    useImperativeHandle(
+      ref,
+      () => ({
+        gotoDate: setPagedTo,
+        next: () => setWeek((w) => ({ start: addDays(w.start, 7), end: addDays(w.end, 7) })),
+      }),
+      []
+    );
 
     return (
       <div>
+        {props.toolbarStart}
         {props.toolbarEnd}
         {Object.entries(CLICK_TARGETS).map(([name, target]) => (
           <button
@@ -256,6 +262,32 @@ function bookedProposal(post: MockInstance<MockClient['post']>): Appointment {
 }
 
 /**
+ * The days the last `$find` asked about, at the site.
+ * @param get - A spy on the client's `get`.
+ * @returns Its first and last day, as `YYYY-MM-DD`.
+ */
+function findDays(get: MockInstance<MockClient['get']>): string[] {
+  // `end` is the midnight closing the last day.
+  const start = new Date(lastFindStart(get) as string);
+  const end = new Date(Date.parse(lastFindEnd(get) as string) - 1);
+  return [start, end].map((instant) => formatZonedDateTimeInput(instant, 'America/New_York').slice(0, 10));
+}
+
+function toggle(name: 'Show Booking' | 'Hide Booking' | 'Show Calendar Filters' | 'Hide Calendar Filters'): void {
+  fireEvent.click(screen.getByRole('button', { name }));
+}
+
+function discardDialog(): HTMLElement | null {
+  return screen.queryByRole('dialog', { name: 'Discard unsaved changes?' });
+}
+
+async function answer(button: 'Keep editing' | 'Discard changes'): Promise<void> {
+  await act(async () => {
+    fireEvent.click(within(discardDialog() as HTMLElement).getByRole('button', { name: button }));
+  });
+}
+
+/**
  * What the calendar is marking.
  * @returns The marked instant, or 'none' while the calendar is marking nothing.
  */
@@ -331,96 +363,89 @@ describe('SchedulingWorkspace booking', () => {
     }
   );
 
-  test('Offers no booking form until the calendar is clicked', () => {
+  test('Opens on the booking pane, and keeps at most one of the two panes open', async () => {
     setup();
-
-    expect(bookingPaneHeading()).not.toBeInTheDocument();
-  });
-
-  test('Opens the booking form when the calendar is clicked', async () => {
-    setup();
-    await clickCalendar();
-
     expect(bookingPaneHeading()).toBeInTheDocument();
-    // Scoped to the pane, since the sidebar filter wears the same label.
-    expect(field(/visit type/i)).toBeInTheDocument();
-  });
+    expect(screen.getByRole('button', { name: 'Hide Booking' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Show Calendar Filters' })).toHaveAttribute('aria-expanded', 'false');
 
-  test('Opens the booking form from the toolbar, on the next half hour', async () => {
-    setup();
-    await clickCalendar();
+    toggle('Show Calendar Filters');
+    expect(bookingPaneHeading()).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hide Calendar Filters' })).toBeInTheDocument();
+
+    vi.setSystemTime(new Date(2026, 7, 17, 9, 10));
+    toggle('Show Booking');
+    expect(bookingPaneHeading()).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show Calendar Filters' })).toBeInTheDocument();
+    // The Block Time tab opens on the next half hour.
     await act(async () => {
       fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
     });
-
-    vi.setSystemTime(new Date(2026, 7, 17, 9, 10));
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'New appointment' }));
-    });
-    expect(screen.getByRole('tab', { name: 'Book Appointment' })).toHaveAttribute('aria-selected', 'true');
     expect(markedTime()).toBe(new Date(2026, 7, 17, 9, 30).toISOString());
-    expect(screen.getByTestId('paged-to')).toHaveTextContent(new Date(2026, 7, 17, 9, 30).toISOString());
 
-    vi.setSystemTime(new Date(2026, 7, 17, 9, 30));
+    toggle('Hide Booking');
+    expect(bookingPaneHeading()).not.toBeInTheDocument();
+  });
+
+  test('Opens the closed pane on the Book Appointment tab when the calendar is clicked', async () => {
+    setup();
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'New appointment' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
     });
-    expect(markedTime()).toBe(new Date(2026, 7, 17, 10, 0).toISOString());
+    toggle('Hide Booking');
+
+    await clickCalendar();
+
+    expect(screen.getByRole('tab', { name: 'Book Appointment' })).toHaveAttribute('aria-selected', 'true');
+    expect(markedTime()).toBe('none');
   });
 
   test('Starts on the site the workspace was opened on', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={SatelliteClinic} />, medplum);
-    await clickCalendar();
+    await settleAutocomplete();
 
     const pane = screen.getByRole('region', { name: 'Book appointment' });
     expect(within(pane).getByText('Uro Associates - Satellite')).toBeInTheDocument();
   });
 
-  test('Starts on the filtered site and visit type only while the filters hold exactly one of each', async () => {
-    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
-    await settleAutocomplete();
-    // With no booking form open, these are the sidebar's filters.
+  test('Asks before closing a form holding answers, then clears all but the site', async () => {
+    setup();
     await chooseImagingService();
 
-    await clickCalendar();
-    let pane = screen.getByRole('region', { name: 'Book appointment' });
-    expect(within(pane).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
-    expect(within(pane).getByText('Ultrasound Imaging')).toBeInTheDocument();
+    toggle('Hide Booking');
+    await answer('Keep editing');
+    expect(hasPill('Ultrasound Imaging')).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close booking form' }));
-    await chooseSite('Satellite', 'Uro Associates - Satellite');
-    const listbox = await searchField(/visit type/i, 'Telehealth');
-    fireEvent.click(within(listbox).getByText('Telehealth Consult'));
+    toggle('Hide Booking');
+    await answer('Discard changes');
+    expect(bookingPaneHeading()).not.toBeInTheDocument();
+
+    toggle('Show Booking');
     await settleAutocomplete();
-
-    await clickCalendar();
-    pane = screen.getByRole('region', { name: 'Book appointment' });
-    expect(within(pane).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
-    expect(within(pane).queryByText('Uro Associates - Satellite')).not.toBeInTheDocument();
-    expect(within(pane).queryByText('Ultrasound Imaging')).not.toBeInTheDocument();
-    expect(within(pane).queryByText('Telehealth Consult')).not.toBeInTheDocument();
+    const pane = screen.getByRole('region', { name: 'Book appointment' });
+    expect(within(pane).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+    expect(hasPill('Ultrasound Imaging')).toBe(false);
   });
 
-  test('Opens the time search on the day clicked rather than today', async () => {
+  test('Searches the days the calendar shows, and pages them with the button under the times', async () => {
     const get = vi.spyOn(medplum, 'get');
     setup();
-    await clickCalendar();
-
     await chooseImagingService();
     await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
 
-    // Read off the request rather than the day headings on screen: the pane writes the
-    // day it was opened on in the same words the search writes its own, so an assertion
-    // on the text would pass whether the search opened there or never opened at all.
-    const start = lastFindStart(get);
-    expect(start).toBeDefined();
-    expect(new Date(start as string).getDate()).toBe(TUESDAY_MORNING.getDate());
+    // From today, as `$find` treats the start as a floor, to the end of the week on show.
+    expect(findDays(get)).toStrictEqual(['2026-08-17', '2026-08-22']);
+
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Next week' }));
+    });
+
+    expect(findDays(get)).toStrictEqual(['2026-08-23', '2026-08-29']);
   });
 
   test('Searches for a weekly series of the length asked for', async () => {
     const get = vi.spyOn(medplum, 'get');
     setup();
-    await clickCalendar();
 
     await chooseImagingService();
     await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
@@ -430,25 +455,10 @@ describe('SchedulingWorkspace booking', () => {
     expect(lastFindParams(get)?.get('occurrence-count')).toBe('3');
   });
 
-  test('Searches at most a week of days for a weekly series', async () => {
-    const get = vi.spyOn(medplum, 'get');
-    setup();
-    await clickCalendar();
-
-    await chooseImagingService();
-    await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-    await dragDays('18', '27');
-    await chooseRepeat('Once a week for 3 weeks');
-
-    expect(screen.getByText('Choose at most 7 days at a time for a recurring appointment.')).toBeInTheDocument();
-    expect(lastFindParams(get)?.has('occurrence-count')).toBe(false);
-  });
-
   test('Books the appointment and opens it in place of the form', async () => {
     const post = vi.spyOn(medplum, 'post');
     const onBooked = vi.fn();
     setup(onBooked);
-    await clickCalendar();
 
     await fillBooking();
     await clickBook();
@@ -466,7 +476,6 @@ describe('SchedulingWorkspace booking', () => {
   test('Reports the booking it wrote to the host', async () => {
     const onBooked = vi.fn();
     setup(onBooked);
-    await clickCalendar();
 
     await fillBooking();
     await clickBook();
@@ -482,84 +491,33 @@ describe('SchedulingWorkspace booking', () => {
     );
   });
 
-  test('Closes the form when dismissed', async () => {
+  test('Picks the offered time holding the instant clicked, and nothing outside the times offered', async () => {
     setup();
-    await clickCalendar();
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /close booking form/i }));
-    });
-
-    expect(bookingPaneHeading()).not.toBeInTheDocument();
-    expect(markedTime()).toBe('none');
-  });
-
-  test('Stays wide while it slides back for blocking time, until the slide ends', async () => {
-    setup();
-    await clickCalendar();
-    const pane = screen.getByRole('region', { name: 'Book appointment' });
-    expect(pane.className).toMatch(/paneWide/);
-
-    // jsdom runs no animations, so each one's end is fired by hand. Narrowing while the pane is
-    // still sliding open cuts that slide short, which doesn't end the slide back.
-    fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
-    expect(pane.className).toMatch(/paneWide.*paneClosing/);
-    fireEvent(pane, new AnimationEvent('animationcancel', { animationName: 'paneSlideIn' }));
-    expect(pane.className).toMatch(/paneWide.*paneClosing/);
-
-    // A slide back that's cancelled, as when the pane is hidden mid-slide, does.
-    fireEvent(pane, new AnimationEvent('animationcancel', { animationName: 'paneSlideOut' }));
-    expect(pane.className).not.toMatch(/paneWide|paneClosing/);
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
-    expect(pane.className).toMatch(/paneWide/);
-    fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
-    expect(pane.className).toMatch(/paneWide.*paneClosing/);
-
-    fireEvent.animationEnd(pane, { animationName: 'paneSlideOut' });
-    expect(pane.className).not.toMatch(/paneWide|paneClosing/);
-  });
-
-  test('Keeps what was answered, and searches the new day, when a different day is clicked', async () => {
-    const get = vi.spyOn(medplum, 'get');
-    setup();
-    await clickCalendar('tuesday morning');
     await chooseImagingService();
     await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
 
-    await clickCalendar('thursday');
+    await clickCalendar('tuesday night');
+    expect(proposedTime()).toBe('none');
 
-    expect(hasPill('Ultrasound Imaging')).toBe(true);
-    expect(new Date(lastFindStart(get) as string).getDate()).toBe(THURSDAY_MORNING.getDate());
-  });
-
-  test('Keeps the time chosen when the day already searched is clicked again', async () => {
-    setup();
     await clickCalendar('tuesday morning');
-    await chooseImagingService();
-    await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-    await chooseSecondOfferedTime();
+    expect(proposedTime()).toBe(TUESDAY_MORNING.toISOString());
 
-    await clickCalendar('tuesday afternoon');
-
-    expect(hasPill('Ultrasound Imaging')).toBe(true);
-    expect(chosenTimeField()).toBeInTheDocument();
+    // Month view's whole day holds no instant to pick at.
+    await clickCalendar('thursday all day');
+    expect(proposedTime()).toBe(TUESDAY_MORNING.toISOString());
   });
 
   describe('Starting a typed time from the click', () => {
     async function openTypedTime(target: ClickTarget): Promise<void> {
       renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} canBypassSchedulingRules />, medplum);
+      toggle('Hide Booking');
       await clickCalendar(target);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
     }
 
-    test('Starts on the time clicked, and keeps it when another time is clicked', async () => {
+    test('Starts on the time clicked', async () => {
       await openTypedTime('tuesday morning');
-      expect(typedTimeField()).toHaveValue(formatZonedDateTimeInput(TUESDAY_MORNING, 'America/New_York'));
-
-      await clickCalendar('tuesday afternoon');
-
       expect(typedTimeField()).toHaveValue(formatZonedDateTimeInput(TUESDAY_MORNING, 'America/New_York'));
     });
 
@@ -570,28 +528,16 @@ describe('SchedulingWorkspace booking', () => {
     });
   });
 
-  describe('Marking the time being booked', () => {
-    test('Marks the time that was clicked', async () => {
-      setup();
-      expect(markedTime()).toBe('none');
-
-      await clickCalendar('tuesday morning');
-
-      expect(markedTime()).toBe(TUESDAY_MORNING.toISOString());
-    });
-
-    test('Draws the time chosen in the form as a proposal, leaving the mark on the click', async () => {
+  describe('Drawing the time being booked', () => {
+    test('Draws the time chosen in the form as a proposal', async () => {
       const post = vi.spyOn(medplum, 'post');
       setup();
-      await clickCalendar('tuesday morning');
       expect(proposedTime()).toBe('none');
 
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      // The second time on offer, because the first is the very time that was clicked.
       await chooseSecondOfferedTime();
       const proposed = proposedTime();
-      expect(markedTime()).toBe(TUESDAY_MORNING.toISOString());
 
       await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
       await clickBook();
@@ -632,32 +578,12 @@ describe('SchedulingWorkspace booking', () => {
       fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
       expect(proposedTime()).toBe(proposed);
     });
-
-    test('Moves the mark to each new click, and leaves the proposal where Book would book', async () => {
-      setup();
-      await clickCalendar('tuesday morning');
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await chooseSecondOfferedTime();
-      const proposed = proposedTime();
-
-      // The day is already searched, so the time chosen is kept, and stays drawn.
-      await clickCalendar('tuesday afternoon');
-      expect(markedTime()).toBe(TUESDAY_AFTERNOON.toISOString());
-      expect(proposedTime()).toBe(proposed);
-
-      // So does another day: searching it is not choosing a time on it.
-      await clickCalendar('thursday');
-      expect(markedTime()).toBe(THURSDAY_MORNING.toISOString());
-      expect(proposedTime()).toBe(proposed);
-    });
   });
 
   describe('Visit types that require information supporting prior authorization', () => {
     test('Will not book one until its codes are given', async () => {
       const post = vi.spyOn(medplum, 'post');
       setup();
-      await clickCalendar();
 
       await fillAuthorizedBooking();
       await clickBook();
@@ -670,7 +596,6 @@ describe('SchedulingWorkspace booking', () => {
     test('Sends the codes to the server on the appointment itself', async () => {
       const post = vi.spyOn(medplum, 'post');
       setup();
-      await clickCalendar();
 
       await fillAuthorizedBooking();
       await enterAuthorizationDetails();
@@ -687,7 +612,6 @@ describe('SchedulingWorkspace booking', () => {
     test('Reports what was booked with the codes on it', async () => {
       const onBooked = vi.fn();
       setup(onBooked);
-      await clickCalendar();
 
       await fillAuthorizedBooking();
       await enterAuthorizationDetails();
@@ -714,7 +638,6 @@ describe('SchedulingWorkspace booking', () => {
 
     test('Opening an appointment puts its details where the booking form was', async () => {
       await setupWithVisit();
-      await clickCalendar();
       expect(bookingPaneHeading()).toBeInTheDocument();
 
       await clickBookedVisit();
@@ -732,7 +655,6 @@ describe('SchedulingWorkspace booking', () => {
         medplum
       );
       await settleAutocomplete();
-      await clickCalendar();
       expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveAttribute('maxlength', '50');
 
       await clickBookedVisit();
@@ -743,19 +665,8 @@ describe('SchedulingWorkspace booking', () => {
       expect(within(details).getByRole('textbox', { name: 'Notes' })).toHaveAttribute('maxlength', '50');
     });
 
-    function discardDialog(): HTMLElement | null {
-      return screen.queryByRole('dialog', { name: 'Discard unsaved changes?' });
-    }
-
-    async function answer(button: 'Keep editing' | 'Discard changes'): Promise<void> {
-      await act(async () => {
-        fireEvent.click(within(discardDialog() as HTMLElement).getByRole('button', { name: button }));
-      });
-    }
-
     test('Asks before an appointment replaces a booking form holding answers', async () => {
       await setupWithVisit();
-      await clickCalendar();
       await chooseImagingService();
 
       await clickBookedVisit();
@@ -768,7 +679,6 @@ describe('SchedulingWorkspace booking', () => {
 
     test('Opens the appointment once the answers are discarded', async () => {
       await setupWithVisit();
-      await clickCalendar();
       await chooseImagingService();
 
       await clickBookedVisit();
@@ -780,7 +690,6 @@ describe('SchedulingWorkspace booking', () => {
 
     test('Asks for answers on the Block tab too', async () => {
       await setupWithVisit();
-      await clickCalendar();
       fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
       fireEvent.change(screen.getByLabelText(/^Comment/), { target: { value: 'Lunch' } });
 
@@ -792,7 +701,6 @@ describe('SchedulingWorkspace booking', () => {
     test('Asks before a blocked time replaces a booking form holding answers', async () => {
       await medplum.createResource(BLOCKED_TIME);
       await setupWithVisit();
-      await clickCalendar();
       await chooseImagingService();
 
       const slot = await screen.findByRole('button', { name: `click slot ${BLOCKED_TIME.id}` });
@@ -806,12 +714,9 @@ describe('SchedulingWorkspace booking', () => {
 
     test('Asks nothing once the form holding answers was closed', async () => {
       await setupWithVisit();
-      await clickCalendar();
       await chooseImagingService();
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /close booking form/i }));
-      });
-      expect(discardDialog()).not.toBeInTheDocument();
+      toggle('Hide Booking');
+      await answer('Discard changes');
 
       await clickBookedVisit();
 

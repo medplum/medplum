@@ -43,21 +43,31 @@
 }
 
 /* Put more important title info first */
-.eventTitle { order: 1; }
-.eventTime { order: 2 }
+.eventTitle {
+  order: 1;
+}
+.eventTime {
+  order: 2;
+}
 
 /* Tweak event layout: title can span multiple lines */
-.eventInner { overflow: hidden; }
+.eventInner {
+  overflow: hidden;
+}
 .eventTitle {
   white-space: normal;
   overflow: visible;
 }
 
 /* Formatting tweaks */
-.eventTitle { font-weight: 500; }
-.eventTime { font-size: 10px; }
+.eventTitle {
+  font-weight: 500;
+}
+.eventTime {
+  font-size: 10px;
+}
 
-.shortEvent  {
+.shortEvent {
   .eventInner {
     flex-direction: column;
     align-items: inherit;
@@ -67,7 +77,6 @@
 .backgroundEventInner > div {
   opacity: 1;
 }
-
 
 /* For short background events (typical for before/after buffer slots), reduce
  * the vertical padding and shrink the font size so that they overflow less
@@ -91,7 +100,7 @@
 :root {
   --fc-classic-today: transparent;
 
-  [data-color-scheme=dark] {
+  [data-color-scheme='dark'] {
     --fc-classic-today: transparent;
   }
 }
@@ -102,14 +111,14 @@
   font-weight: 450;
   color: light-dark(var(--mantine-color-gray-7), var(--mantine-color-dark-1));
 
-  [aria-current=date] &,
+  [aria-current='date'] &,
   &.todayWeekday {
     color: inherit;
   }
 }
 
-[aria-current=date] .dayNumber,
-[aria-current=date] .dayCellTopInner {
+[aria-current='date'] .dayNumber,
+[aria-current='date'] .dayCellTopInner {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -118,7 +127,7 @@
   color: var(--mantine-color-white);
 }
 
-[aria-current=date] .dayNumber {
+[aria-current='date'] .dayNumber {
   width: 2em;
   height: 2em;
 
@@ -131,7 +140,7 @@
   }
 }
 
-[aria-current=date] .dayCellTopInner {
+[aria-current='date'] .dayCellTopInner {
   width: 1.75em;
   height: 1.75em;
   margin-inline: 0;
@@ -164,7 +173,7 @@
 }
 
 .nonBusinessHours {
-  background-color: light-dark(#0000000A, #FFFFFF2A);
+  background-color: light-dark(#0000000a, #ffffff2a);
 }
 
 :global(.dayGridMonth) .event {

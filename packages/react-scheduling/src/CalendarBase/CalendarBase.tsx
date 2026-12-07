@@ -36,7 +36,7 @@ import type { Appointment, HealthcareServiceAvailableTime, Schedule, Slot } from
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import cx from 'clsx';
 import type { JSX, ReactNode } from 'react';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { getPatientParticipant } from '../actors';
 import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import type { CalendarSelection, DateTimeRange } from '../types';
@@ -207,14 +207,22 @@ export interface CalendarBaseProps extends Omit<
   onDoubleClickAppointment?: (appointment: Appointment, schedule?: WithId<Schedule>) => void;
   onDoubleClickSlot?: (slot: Slot, schedule?: WithId<Schedule>) => void;
   onSelectInterval?: (interval: CalendarSelection) => void;
-  selection?: DateTimeRange;
+  /**
+   * The time to highlight. `null` highlights nothing, and like a range it owns the highlight: one a
+   * click draws goes again unless the host takes it up. Left undefined, a click's highlight stays.
+   */
+  selection?: DateTimeRange | null;
   /** The id of the event to mark `selected`, such as the appointment open in a details pane. */
   selectedId?: string;
   eventSources: FhirEventSource[];
   /** The view the calendar opens on, which has to be one the view dropdown offers. */
   initialView?: (typeof VIEW_OPTIONS)[number]['value'];
 
-  onRangeChange?: (range: DateTimeRange) => void;
+  /**
+   * Reports the days on the grid, and the period the view is of: a month view's month, without the
+   * days of the months beside it that fill out its grid.
+   */
+  onRangeChange?: (range: DateTimeRange, period: DateTimeRange) => void;
   className?: string;
   availableTime?: HealthcareServiceAvailableTime[];
   /**
@@ -245,6 +253,8 @@ export interface CalendarHandle {
    * if the date is on a weekend.
    */
   readonly gotoDate: (date: Date) => void;
+  /** Pages the calendar on to the days after the ones on screen, as its "Next" button does. */
+  readonly next: () => void;
 }
 
 // Some common calendar features:
@@ -271,6 +281,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         }
         controller.gotoDate(date);
       },
+      next: () => controller.next(),
     }),
     [controller]
   );
@@ -424,6 +435,8 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
   const calendarRef = useRef<CalendarRef>(null);
   const startMs = selection?.start.getTime();
   const endMs = selection?.end.getTime();
+  const ownsSelection = selection !== undefined;
+  const [selectCount, setSelectCount] = useState(0);
   useEffect(() => {
     const api = calendarRef.current?.getApi();
     if (!api) {
@@ -434,7 +447,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     } else {
       api.unselect();
     }
-  }, [startMs, endMs]);
+  }, [startMs, endMs, selectCount]);
 
   const theme = useMantineTheme();
   const shadingCssColor = getThemeColor(shadingColor, theme);
@@ -533,6 +546,9 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
             return;
           }
           onSelectInterval?.({ start: eventInfo.start, end: eventInfo.end, allDay: eventInfo.allDay });
+          if (ownsSelection) {
+            setSelectCount((count) => count + 1);
+          }
         }}
         eventContent={renderEventContent}
         backgroundEventContent={renderBackgroundEventContent}
@@ -547,7 +563,12 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         eventSources={eventSources}
         controller={controller}
         headerToolbar={false}
-        datesSet={(info) => onRangeChange?.({ start: info.start, end: info.end })}
+        datesSet={(info) =>
+          onRangeChange?.(
+            { start: info.start, end: info.end },
+            { start: info.view.currentStart, end: info.view.currentEnd }
+          )
+        }
         className={cx(classes.calendar, controller.view?.type)}
         eventDidMount={(info) => {
           if (hasDoubleClickHandler && (info.event.extendedProps as ExtendedEvent).interactive !== false) {

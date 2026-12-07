@@ -39,8 +39,8 @@ export interface MultiCalendarProps {
   onSelectSlot?: (slot: Slot, schedule?: WithId<Schedule>) => void;
   onSelectAppointment?: (appointment: Appointment, schedule?: WithId<Schedule>) => void;
   onDoubleClickAppointment?: (appointment: Appointment, schedule?: WithId<Schedule>) => void;
-  onRangeChange?: (range: DateTimeRange) => void;
-  selection?: DateTimeRange;
+  onRangeChange?: (range: DateTimeRange, period: DateTimeRange) => void;
+  selection?: DateTimeRange | null;
   selectedId?: string;
   className?: string;
   availableTime?: HealthcareServiceAvailableTime[];

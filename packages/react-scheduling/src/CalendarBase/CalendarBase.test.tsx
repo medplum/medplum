@@ -506,6 +506,19 @@ describe('CalendarBase', () => {
   });
 
   describe('onRangeChange', () => {
+    test('reports a month view’s own month as its period, inside the weeks on its grid', async () => {
+      const onRangeChange = vi.fn();
+      setup({ eventSources: [], onRangeChange, initialView: 'dayGridMonth' });
+
+      const [range, period] = onRangeChange.mock.lastCall ?? [];
+      expect(period).toStrictEqual({
+        start: new Date(now.getFullYear(), now.getMonth(), 1),
+        end: new Date(now.getFullYear(), now.getMonth() + 1, 1),
+      });
+      expect(range.start.getTime()).toBeLessThanOrEqual(period.start.getTime());
+      expect(range.end.getTime()).toBeGreaterThanOrEqual(period.end.getTime());
+    });
+
     test('calls onRangeChange on initial render', async () => {
       const onRangeChange = vi.fn();
       setup({ eventSources: [], onRangeChange });

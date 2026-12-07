@@ -7,8 +7,9 @@ import { MedplumProvider } from '@medplum/react-hooks';
 import type { JSX, ReactNode } from 'react';
 import { UltrasoundImagingService, buildFindBundle, buildProposedAppointment } from '../stories/scheduling';
 import { act, fireEvent, render, screen, waitFor } from '../test-utils/render';
+import type { DateTimeRange } from '../types';
 import type { ActorCombination } from './AppointmentFinder.schedules';
-import { getActorsKey } from './AppointmentFinder.times';
+import { addDays, formatZonedDateTimeInput, getActorsKey, startOfDay } from './AppointmentFinder.times';
 import { useDaySearch } from './useDaySearch';
 
 const medplum = new MockClient();
@@ -38,13 +39,16 @@ const medplumWrapper = ({ children }: { children: ReactNode }): JSX.Element => (
 function Harness(props: {
   readonly combinations: readonly ActorCombination[];
   readonly occurrenceCount?: number;
+  readonly searchRange?: DateTimeRange;
+  readonly timezone?: string;
 }): JSX.Element {
   const search = useDaySearch({
     service: UltrasoundImagingService,
     combinations: props.combinations,
-    timezone: 'UTC',
+    timezone: props.timezone ?? 'UTC',
     defaultStart: DAY,
     occurrenceCount: props.occurrenceCount,
+    searchRange: props.searchRange,
   });
   return (
     <div>
@@ -53,6 +57,10 @@ function Harness(props: {
       <div data-testid="total">{search.totalCombinationCount}</div>
       <div data-testid="more">{search.hasMoreCombinations ? 'yes' : 'no'}</div>
       <div data-testid="window-error">{search.windowError}</div>
+      <div data-testid="range">
+        {search.searchRangePassed ? 'passed' : ''}
+        {search.searchRangeCut ? 'cut' : ''}
+      </div>
       <button type="button" onClick={search.searchMoreCombinations}>
         Search more options
       </button>
@@ -230,5 +238,77 @@ describe('useDaySearch combination rounds', () => {
 
     expect(get).toHaveBeenCalledTimes(6);
     expect(screen.getByTestId('searched')).toHaveTextContent('6');
+  });
+});
+
+describe('useDaySearch over days the caller decides', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  // Two months from today, more than any one search answers.
+  function twoMonths(): DateTimeRange {
+    const today = startOfDay(new Date());
+    return { start: today, end: addDays(today, 61) };
+  }
+
+  function isoDay(date: Date): string {
+    return formatZonedDateTimeInput(date).slice(0, 10);
+  }
+
+  test('Asks about the first month of a longer range, which is as many days as one search answers', async () => {
+    const get = respond();
+    const range = twoMonths();
+
+    render(<Harness combinations={[combinationOf(1)]} searchRange={range} />, medplumWrapper);
+    await settle();
+
+    expect(daysAsked(get)).toStrictEqual([`${isoDay(range.start)}/${isoDay(addDays(range.start, 31))}`]);
+    expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
+    // `$find` refuses a page larger than this.
+    expect(new URL(String(get.mock.calls[0][0])).searchParams.get('_count')).toBe('1000');
+    expect(screen.getByTestId('range')).toHaveTextContent('cut');
+  });
+
+  test('Asks about the first week of a longer range for a series', async () => {
+    const get = respond();
+    const range = twoMonths();
+
+    render(<Harness combinations={[combinationOf(1)]} searchRange={range} occurrenceCount={3} />, medplumWrapper);
+    await settle();
+
+    expect(daysAsked(get)).toStrictEqual([`${isoDay(range.start)}/${isoDay(addDays(range.start, 7))}`]);
+    expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
+  });
+
+  test('Asks about a day fewer where the site’s clocks go back, rather than an hour too many', async () => {
+    vi.setSystemTime(new Date('2026-10-01T12:00:00Z'));
+    const get = respond();
+    // New York's clocks go back on November 1st, so its 31 days from here run 31 days and an hour.
+    const range = { start: new Date(2026, 9, 25), end: new Date(2026, 11, 6) };
+
+    render(
+      <Harness combinations={[combinationOf(1)]} searchRange={range} timezone="America/New_York" />,
+      medplumWrapper
+    );
+    await settle();
+
+    expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
+    expect(daysAsked(get)).toStrictEqual(['2026-10-25/2026-11-24']);
+  });
+
+  test('Asks nothing about a range already gone, and says so', async () => {
+    const get = respond();
+    const today = startOfDay(new Date());
+
+    render(
+      <Harness combinations={[combinationOf(1)]} searchRange={{ start: addDays(today, -7), end: today }} />,
+      medplumWrapper
+    );
+    await settle();
+
+    expect(get).not.toHaveBeenCalled();
+    expect(screen.getByTestId('range')).toHaveTextContent('passed');
   });
 });

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { SchedulingActorValue } from '../actors';
 import { resolveBookingGeometry } from '../bookingGeometry';
 import { useChanged } from '../hooks/useChanged';
+import type { DateTimeRange } from '../types';
 import type { AppointmentActorSelectionsProps } from './AppointmentActorSelections';
 import type { ActorSelections, ScheduleCandidate, SelectionBlocker } from './AppointmentFinder.schedules';
 import {
@@ -109,6 +110,13 @@ export interface BookingDraftOptions extends BookingDraftDefaults {
    * to six. Only offered when booking: `$reschedule` moves a single visit.
    */
   readonly allowRecurring?: boolean;
+  /**
+   * The days the time search covers, `end` exclusive, for a host that decides them, such as the
+   * days a calendar beside the form shows. Followed as it changes, in place of `defaultStart` and
+   * the form's month picker and "Show more days". Days already gone are left out, and no more
+   * days are searched than `$find` answers at once.
+   */
+  readonly searchRange?: DateTimeRange;
 }
 
 /**
@@ -268,6 +276,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     onChangeService,
     canBypassSchedulingRules,
     allowRecurring,
+    searchRange,
   } = options;
   // The host's own callback, which may be a new arrow function each render.
   const latestOnChangeService = useStabilizedCallback(onChangeService);
@@ -360,6 +369,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     combinations,
     timezone,
     defaultStart,
+    searchRange,
     actorResources,
     ignoreAppointment,
     occurrenceCount: effectiveOccurrenceCount,

@@ -20,7 +20,9 @@
    * - Unusual or actionable statuses get color coding (pending, cancelled)
    */
   :global(.appointment.proposed) {
-    .eventTitle::after { content: ' (proposed)'; }
+    .eventTitle::after {
+      content: ' (proposed)';
+    }
   }
 
   :global(.appointment.pending) {
@@ -32,25 +34,35 @@
   }
 
   :global(.appointment.waitlist) {
-    .eventTitle::after { content: ' (waitlist)'; }
+    .eventTitle::after {
+      content: ' (waitlist)';
+    }
   }
 
   :global(.appointment.checked-in) {
-    .eventTitle::after { content: ' (checked in)'; }
+    .eventTitle::after {
+      content: ' (checked in)';
+    }
   }
 
   :global(.appointment.cancelled) {
-    .eventTitle::after { content: ' (cancelled)'; }
+    .eventTitle::after {
+      content: ' (cancelled)';
+    }
     --cal-color: light-dark(var(--mantine-color-black), var(--mantine-color-white));
     --cal-background-color: light-dark(var(--mantine-color-red-3), var(--mantine-color-red-8));
   }
 
   :global(.appointment.noshow) {
-    .eventTitle::after { content: ' (no show)'; }
+    .eventTitle::after {
+      content: ' (no show)';
+    }
   }
 
   :global(.appointment.entered-in-error) {
-    .eventTitle::after { content: ' (entered in error)'; }
+    .eventTitle::after {
+      content: ' (entered in error)';
+    }
   }
 
   /**
@@ -78,6 +90,6 @@
   }
 
   .eventTitle::after {
-    opacity: .7;
+    opacity: 0.7;
   }
 }

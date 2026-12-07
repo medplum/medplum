@@ -2292,4 +2292,43 @@ describe('AppointmentProposalForm', () => {
       expect(scrollIntoView.mock.contexts).toEqual([second]);
     });
   });
+
+  describe('Searching the days a host decides', () => {
+    function setupOnDays(searchRange: { start: Date; end: Date }, onClick = vi.fn()): void {
+      setup(medplum, {
+        defaultService: UltrasoundImagingService,
+        defaultSelections: {
+          Practitioner: [createActorRequirement([{ schedule: DrRiveraSchedule, actorResource: undefined }])],
+        },
+        searchRange,
+        nextRange: { label: 'Next week', onClick },
+      });
+    }
+
+    test('Offers the host’s page button in place of the month picker and "Show more days"', async () => {
+      const onNextRange = vi.fn();
+      setupOnDays({ start: new Date(2026, 7, 17), end: new Date(2026, 7, 24) }, onNextRange);
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Next week' }));
+
+      expect(onNextRange).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Show more days' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Times are searched through', { exact: false })).not.toBeInTheDocument();
+    });
+
+    test('Says where the search stops in a range longer than one search answers', async () => {
+      setupOnDays({ start: new Date(2026, 7, 17), end: new Date(2026, 9, 1) });
+
+      expect(await screen.findByText('Times are searched through Wed, Sep 16.')).toBeInTheDocument();
+    });
+
+    test('Says the days have passed, offering the page button', async () => {
+      setupOnDays({ start: new Date(2026, 7, 9), end: new Date(2026, 7, 16) });
+
+      expect(
+        screen.getByText('These days have passed. Move to later days to see available times.')
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Next week' })).toBeInTheDocument();
+    });
+  });
 });
