@@ -173,6 +173,107 @@ describe('Appointment/$cancel', () => {
     expect(response.body.cancelationReason).toBeUndefined();
   });
 
+  test('Replaces the comment when one is given, and keeps it otherwise', async () => {
+    const commented = await systemRepo.updateResource<Appointment>({
+      ...(await makeAppointment('booked')),
+      comment: 'Bring insurance card',
+    });
+
+    const response = await request
+      .post(`/fhir/R4/Appointment/${commented.id}/$cancel`)
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [{ name: 'comment', valueString: 'Patient called in sick' }],
+      } satisfies Parameters);
+
+    expect(response).toHaveStatus(200);
+    expect(response.body).toMatchObject({ status: 'cancelled', comment: 'Patient called in sick' });
+
+    const untouched = await systemRepo.updateResource<Appointment>({
+      ...(await makeAppointment('booked')),
+      comment: 'Bring insurance card',
+    });
+
+    const response2 = await request
+      .post(`/fhir/R4/Appointment/${untouched.id}/$cancel`)
+      .set('Authorization', `Bearer ${project.accessToken}`);
+
+    expect(response2).toHaveStatus(200);
+    expect(response2.body).toMatchObject({ status: 'cancelled', comment: 'Bring insurance card' });
+  });
+
+  test('Removes the comment when asked', async () => {
+    const appointment = await systemRepo.updateResource<Appointment>({
+      ...(await makeAppointment('booked')),
+      comment: 'Bring insurance card',
+    });
+
+    const response = await request
+      .post(`/fhir/R4/Appointment/${appointment.id}/$cancel`)
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [{ name: 'remove', valueCode: 'comment' }],
+      } satisfies Parameters);
+
+    expect(response).toHaveStatus(200);
+    expect(response.body).toMatchObject({ status: 'cancelled' });
+    expect(response.body.comment).toBeUndefined();
+  });
+
+  test('Rejects removing what it cannot, or a comment it is also given', async () => {
+    const appointment = await systemRepo.updateResource<Appointment>({
+      ...(await makeAppointment('booked')),
+      comment: 'Bring insurance card',
+    });
+
+    const unremovable = await request
+      .post(`/fhir/R4/Appointment/${appointment.id}/$cancel`)
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .send({ remove: ['comment', 'start'] });
+
+    expect(unremovable).toHaveStatus(400);
+    expect(unremovable.body).toMatchObject({
+      issue: [{ details: { text: "Cannot remove 'start'; remove must be one of comment" } }],
+    });
+
+    // Only valueCode is read, so this parses as `remove: [undefined]`.
+    const untyped = await request
+      .post(`/fhir/R4/Appointment/${appointment.id}/$cancel`)
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [{ name: 'remove', valueString: 'comment' }],
+      } satisfies Parameters);
+
+    expect(untyped).toHaveStatus(400);
+
+    const conflicting = await request
+      .post(`/fhir/R4/Appointment/${appointment.id}/$cancel`)
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'comment', valueString: 'Patient called in sick' },
+          { name: 'remove', valueCode: 'comment' },
+        ],
+      } satisfies Parameters);
+
+    expect(conflicting).toHaveStatus(400);
+    expect(conflicting.body).toMatchObject({
+      issue: [
+        {
+          details: { text: 'Cannot both set and remove comment' },
+          expression: ['Parameters.comment', 'Parameters.remove'],
+        },
+      ],
+    });
+
+    const unchanged = await systemRepo.readResource<Appointment>('Appointment', appointment.id);
+    expect(unchanged).toMatchObject({ status: 'booked', comment: 'Bring insurance card' });
+  });
+
   test('Deletes the referenced slot', async () => {
     const slot = await makeSlot();
     const appointment = await makeAppointment('booked', [slot]);
