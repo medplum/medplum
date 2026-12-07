@@ -12,6 +12,7 @@ import { getAuthenticatedContext, tryGetRequestContext } from '../context';
 import { authenticateRequest } from '../oauth/middleware';
 import { addBatchTelemetryListeners } from './batch-telemetry';
 import { bulkDataRouter } from './bulkdata';
+import { getBatchFhirQuotaCost } from './fhirquota';
 import { jobRouter } from './job';
 import { getCapabilityStatement } from './metadata';
 import { agentBulkStatusHandler } from './operations/agentbulkstatus';
@@ -537,7 +538,13 @@ protectedRoutes.use('{*splat}', async function routeFhirRequest(req: Request, re
     },
   };
 
-  let result = await getInternalFhirRouter().handleRequest(request, ctx.repo);
+  const router = getInternalFhirRouter();
+  const batchQuotaCost = getBatchFhirQuotaCost(router, request);
+  let result =
+    batchQuotaCost === undefined
+      ? await router.handleRequest(request, ctx.repo)
+      : // Charge the whole Bundle once up front instead of once per entry
+        await ctx.repo.withPrepaidFhirQuota(batchQuotaCost, () => router.handleRequest(request, ctx.repo));
 
   if (isNotFound(result[0])) {
     const customOperationResponse = await tryCustomOperation(request, ctx.repo, res.locals.rawBody);

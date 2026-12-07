@@ -55,6 +55,7 @@ const unguardedMembers = new Set<PropertyKey>([
  */
 const knownPrivateMembers = new Set<PropertyKey>([
   'resourceCap',
+  'fhirRateLimiter',
   'getProjectById',
   'readResourceImpl',
   'readResourceFromDatabase',
@@ -192,6 +193,11 @@ const guardedInvocations: MethodInvocation[] = [
       }),
   },
   { name: 'recordFhirQuota', kind: 'method', invoke: (repo) => repo.recordFhirQuota(1) },
+  {
+    name: 'withPrepaidFhirQuota',
+    kind: 'method',
+    invoke: (repo) => repo.withPrepaidFhirQuota(1, async () => undefined),
+  },
 
   // Reads
   {

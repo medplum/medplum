@@ -33,9 +33,11 @@ The quota is calculated as the sum of each user's interactions in a given minute
 | Search         | 20 points   | Searching resources                 |
 | History        | 10 points   | Retrieving resource version history |
 
-Points are counted per logical operation. A single API request can trigger multiple operations (for example, a batch request or a read that resolves many references). In that case, the cost is the sum of each operation's cost.
+Points are counted per logical operation. A single API request can trigger multiple operations (for example, a read that resolves many references). In that case, the cost is the sum of each operation's cost.
 
-**Example:** A single batch request that performs 5 resource reads and 1 search consumes 5 × 1 + 1 × 20 = **25 points** (5 for the reads, 20 for the search).
+A synchronous batch or transaction Bundle is charged once, before any entry is processed, for the sum of its entry costs. Conditional creates, updates, patches, and deletes add the cost of one search, and operation entries (including GraphQL) cost 100 points each. If the Bundle's total exceeds the remaining quota, the whole request is rejected with `429 Too Many Requests` and no entries are processed.
+
+**Example:** A single batch request with 5 resource reads and 1 search consumes 5 × 1 + 1 × 20 = **25 points** (5 for the reads, 20 for the search).
 
 FHIR uses [specific terminology](http://hl7.org/fhir/restful-interaction) to categorize different interactions with
 the data store, e.g. `search` and `update`. These interactions are weighted by complexity and impact to the data store,

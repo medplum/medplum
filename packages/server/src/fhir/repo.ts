@@ -112,6 +112,7 @@ import { patchObject } from '../util/patch';
 import { addBackgroundJobs } from '../workers';
 import { addSubscriptionJobs } from '../workers/subscription';
 import { checkWebSocketSubscriptionLimit } from '../ws/subscriptions';
+import type { FhirRateLimiter } from './fhirquota';
 import { FhirQuotaCost } from './fhirquota';
 import { logAsyncJobAccess } from './operations/utils/asyncjobexecutor';
 import { clamp, makeOperationDefinitionParameter, parseParametersFromDefinitions } from './operations/utils/parameters';
@@ -526,12 +527,27 @@ export class Repository extends FhirRepository implements Disposable {
 
   async recordFhirQuota(points: number): Promise<void> {
     this.assertUsable();
+    await this.fhirRateLimiter()?.consume(points);
+  }
+
+  /**
+   * Charges the FHIR quota once up front, then runs the callback without charging the
+   * FHIR interactions it performs, e.g. the entries of a batch Bundle.
+   * @param points - The quota points to charge.
+   * @param callback - The work covered by the charge.
+   * @returns The callback result.
+   */
+  async withPrepaidFhirQuota<T>(points: number, callback: () => Promise<T>): Promise<T> {
+    this.assertUsable();
+    const limiter = this.fhirRateLimiter();
+    return limiter ? limiter.withPrepaid(points, callback) : callback();
+  }
+
+  private fhirRateLimiter(): FhirRateLimiter | undefined {
     const ctx = tryGetRequestContext();
-    const limiter =
-      this.isSuperAdmin() || (ctx instanceof AuthenticatedRequestContext && ctx.isAsync)
-        ? undefined
-        : ctx?.fhirRateLimiter;
-    await limiter?.consume(points);
+    return this.isSuperAdmin() || (ctx instanceof AuthenticatedRequestContext && ctx.isAsync)
+      ? undefined
+      : ctx?.fhirRateLimiter;
   }
 
   /**

@@ -143,7 +143,7 @@ Error handling depends on whether atomic transaction processing is enabled, as w
 
 **Batch Requests (`type: batch`)**
 
-In a batch request, operations are independent. If one operation fails, it does **not** stop the processing of other operations (unless a system limit like a Rate Limit is reached).
+In a batch request, operations are independent. If one operation fails, it does **not** stop the processing of other operations. A batch whose total [FHIR quota](/docs/rate-limits#fhir-interaction-load-rate-limit) cost exceeds the remaining quota is rejected as a whole with `429 Too Many Requests` before any entry is processed.
 
 -   **Success**: The entry will have a `2xx` status code.
 -   **Failure**: The entry will have a `4xx` or `5xx` status code. The `response.outcome` will contain an `OperationOutcome` describing the error.

@@ -91,7 +91,8 @@ describe('FHIR Rate Limits', () => {
   });
 
   test('Allows batch under limit', async () => {
-    config.defaultFhirQuota = 1;
+    // The batch's single search costs exactly the quota
+    config.defaultFhirQuota = 20;
     await initApp(app, config);
     ({ accessToken } = await createTestProject({ withAccessToken: true }));
 
