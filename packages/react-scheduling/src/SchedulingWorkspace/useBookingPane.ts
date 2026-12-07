@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { useStabilizedCallback } from '@medplum/react-hooks';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { NewBookingDraft, NewBookingDraftOptions } from '../AppointmentFinder/useBookingDraft';
 import { useBookingDraft } from '../AppointmentFinder/useBookingDraft';
 import type { CalendarSelection, DateTimeRange } from '../types';
@@ -48,8 +47,9 @@ export interface BookingPane {
  * @returns The pane's state and actions.
  */
 export function useBookingPane(options: BookingPaneOptions): BookingPane {
-  const onOpen = useStabilizedCallback(options.onOpen);
+  const { onOpen } = options;
   const draft = useBookingDraft(options.draft);
+  const { reset: resetDraft, serviceFacility, pickAt } = draft;
   const [opened, setOpened] = useState(true);
   const [tab, setTab] = useState<BookingPaneTab>('appointment');
   const [blockRange, setBlockRange] = useState(getNextHalfHour);
@@ -57,43 +57,49 @@ export function useBookingPane(options: BookingPaneOptions): BookingPane {
   const discard = useBookingPaneGuard();
   const { guard, reset: resetDirty } = discard;
 
-  const open = useStabilizedCallback((at?: CalendarSelection): void => {
-    onOpen();
-    const range = at ?? getNextHalfHour();
-    setBlockRange(range);
-    setBlockHighlight(range);
-    if (at && !at.allDay) {
-      draft.reset({ defaultServiceFacility: draft.serviceFacility, defaultDateTime: at.start });
-    }
-    setTab('appointment');
-    setOpened(true);
-  });
+  const open = useCallback(
+    (at?: CalendarSelection): void => {
+      onOpen();
+      const range = at ?? getNextHalfHour();
+      setBlockRange(range);
+      setBlockHighlight(range);
+      if (at && !at.allDay) {
+        resetDraft({ defaultServiceFacility: serviceFacility, defaultDateTime: at.start });
+      }
+      setTab('appointment');
+      setOpened(true);
+    },
+    [onOpen, resetDraft, serviceFacility]
+  );
 
-  const close = useStabilizedCallback((): void => {
+  const close = useCallback((): void => {
     setOpened(false);
     setBlockHighlight(undefined);
-    draft.reset({ defaultServiceFacility: draft.serviceFacility });
+    resetDraft({ defaultServiceFacility: serviceFacility });
     resetDirty();
-  });
+  }, [resetDraft, serviceFacility, resetDirty]);
 
-  const toggle = useStabilizedCallback((): void => {
+  const toggle = useCallback((): void => {
     if (opened) {
       guard(close);
     } else {
       open();
     }
-  });
+  }, [opened, guard, close, open]);
 
-  const selectInterval = useStabilizedCallback((interval: CalendarSelection): void => {
-    if (!opened) {
-      open(interval);
-    } else if (tab === 'block') {
-      setBlockRange(interval);
-      setBlockHighlight(interval);
-    } else if (!interval.allDay) {
-      draft.pickAt(interval.start);
-    }
-  });
+  const selectInterval = useCallback(
+    (interval: CalendarSelection): void => {
+      if (!opened) {
+        open(interval);
+      } else if (tab === 'block') {
+        setBlockRange(interval);
+        setBlockHighlight(interval);
+      } else if (!interval.allDay) {
+        pickAt(interval.start);
+      }
+    },
+    [opened, tab, open, pickAt]
+  );
 
   return {
     opened,

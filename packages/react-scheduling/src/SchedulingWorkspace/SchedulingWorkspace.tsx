@@ -270,15 +270,16 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const bookingPaneId = useId();
   const [rescheduling, setRescheduling] = useState(false);
 
+  const closeForBookingPane = useCallback((): void => {
+    setCalendarsOpen(false);
+    setSelectedAppointment(undefined);
+    setRescheduling(false);
+    setSelectedSlot(undefined);
+    setNewBlockSlots(undefined);
+  }, []);
   const bookingPane = useBookingPane({
     draft: { defaultServiceFacility, canBypassSchedulingRules, allowRecurring: true, searchRange: period },
-    onOpen: () => {
-      setCalendarsOpen(false);
-      setSelectedAppointment(undefined);
-      setRescheduling(false);
-      setSelectedSlot(undefined);
-      setNewBlockSlots(undefined);
-    },
+    onOpen: closeForBookingPane,
   });
   const { tab: paneTab, discard, close: closeBooking } = bookingPane;
   const { guard } = discard;
