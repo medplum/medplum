@@ -52,7 +52,7 @@ export class GoogleOAuthError extends Error {
 }
 
 /**
- * The customer's Google OAuth client from project secrets.
+ * The project's Google OAuth client from project secrets.
  * @param secrets - The Bot's secrets.
  * @returns The client credentials.
  */
@@ -96,7 +96,7 @@ async function postForm(
 
 /**
  * Exchanges the authorization code the callback page received for tokens.
- * @param client - The customer's OAuth client.
+ * @param client - The project's OAuth client.
  * @param params - The code, the PKCE verifier, and the redirect URI used to get the code.
  * @param params.code - The authorization code.
  * @param params.codeVerifier - The PKCE verifier the frontend generated.
@@ -126,7 +126,7 @@ export async function exchangeCode(
 /**
  * Exchanges a refresh token for a short-lived access token. Throws a `GoogleOAuthError`
  * with `isInvalidGrant` when the practitioner has to reconnect.
- * @param client - The customer's OAuth client.
+ * @param client - The project's OAuth client.
  * @param refreshToken - The refresh token.
  * @param fetchImpl - Injectable for tests.
  * @returns The token response.

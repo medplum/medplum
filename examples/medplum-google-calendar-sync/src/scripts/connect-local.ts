@@ -10,7 +10,7 @@ import { assertDeploymentProject, cliAccessToken, loadPackageEnv } from './deplo
 
 /*
  * Connects the signed-in practitioner's Google Calendar from a developer machine, standing in
- * for the customer app's callback page. Runs the consent flow on a loopback port, then calls
+ * for your app's callback page. Runs the consent flow on a loopback port, then calls
  * `Practitioner/$google-calendar-connect` with the code, so the Bot does the exchange and
  * stores the connection. The project's Google client must be a Desktop-type OAuth client
  * (loopback redirects). Needs a practitioner session: `MEDPLUM_ACCESS_TOKEN`, or the selected

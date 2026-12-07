@@ -29,7 +29,7 @@ export const EVENT_DETAIL_LEVELS = ['busy-only', 'initials', 'full'] as const;
 export type EventDetailLevel = (typeof EVENT_DETAIL_LEVELS)[number];
 export const DEFAULT_EVENT_DETAIL_LEVEL: EventDetailLevel = 'busy-only';
 
-/** How the shared Bots are found from a customer project. */
+/** How the shared Bots are found from a linked project. */
 export const BOT_IDENTIFIER_SYSTEM = 'https://www.medplum.com/bots';
 export const BOT_IDENTIFIER_VALUE = {
   sync: 'google-calendar-sync-bot',

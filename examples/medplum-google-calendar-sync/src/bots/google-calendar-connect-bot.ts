@@ -15,7 +15,7 @@ import { ConnectionBusyError, withConnectionLease } from '../common/lease';
 import { getParam, mutationStatus, parseDetailLevel } from '../common/operations';
 
 /*
- * `Practitioner/$google-calendar-connect`. The callback page in the customer's app has
+ * `Practitioner/$google-calendar-connect`. The callback page in your app has
  * already checked `state`; it sends the authorization code and PKCE verifier here. Runs under
  * its restricted Bot membership; event.requester identifies the practitioner.
  */

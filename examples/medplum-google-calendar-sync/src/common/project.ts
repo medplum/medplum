@@ -8,7 +8,7 @@ export async function currentProjectId(medplum: MedplumClient): Promise<string> 
   await medplum.getProfileAsync();
   const id = medplum.getProject()?.id;
   if (!id) {
-    throw new Error('Missing authenticated customer project');
+    throw new Error('Missing authenticated project');
   }
   return id;
 }

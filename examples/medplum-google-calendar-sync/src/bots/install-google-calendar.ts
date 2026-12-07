@@ -15,14 +15,14 @@ import { requestSync } from '../common/state';
 import { ensureSyncSubscription, ensureWorkSubscription } from '../common/subscriptions';
 
 /*
- * `Project/$google-calendar-install`, run by a customer project admin. Reads the Google OAuth
+ * `Project/$google-calendar-install`, run by a project admin. Reads the Google OAuth
  * client and settings from project secrets, then creates restricted Bot memberships, policies,
  * scheduling and work-request Subscriptions, and hourly/minute Crons. Re-run it after changing a
  * secret or to repair configuration.
  */
 
 async function execute(medplum: MedplumClient): Promise<Parameters> {
-  // The install runs as the calling admin, so their profile names the customer project.
+  // The install runs as the calling admin, so their profile names the linked project.
   const projectId = await currentProjectId(medplum);
   const project = await medplum.readResource('Project', projectId);
   for (const feature of ['bots', 'cron'] as const) {
@@ -31,7 +31,7 @@ async function execute(medplum: MedplumClient): Promise<Parameters> {
     }
   }
 
-  // A customer admin enters the Google client in the Medplum app (Admin, Project, Secrets).
+  // A project admin enters the Google client in the Medplum app (Admin, Project, Secrets).
   // The Secrets tab can store the detail switch as a Boolean.
   const secret = (name: string): string | undefined => {
     const found = project.secret?.find((s) => s.name === name);

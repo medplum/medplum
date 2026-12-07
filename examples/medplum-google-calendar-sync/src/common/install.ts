@@ -10,14 +10,14 @@ import { projectQuery } from './project';
 import { ifMatch } from './versioning';
 
 /*
- * What `Project/$google-calendar-install` creates in a customer project, each piece
+ * What `Project/$google-calendar-install` creates in a linked project, each piece
  * idempotent and keyed by an identifier or tag so re-running install repairs rather than
  * duplicates.
  */
 
 /**
  * Finds a shared Bot by identifier; the shared project must be linked for this to succeed.
- * @param medplum - The client, in the customer project.
+ * @param medplum - The client, in the linked project.
  * @param value - The Bot identifier value.
  * @returns The Bot.
  */
@@ -41,7 +41,7 @@ export async function requireSharedBot(medplum: MedplumClient, value: string): P
 /**
  * Writes secrets with add-or-replace, so a rotated Google client secret takes effect.
  * @param medplum - The client.
- * @param project - The customer project.
+ * @param project - The linked project.
  * @param secrets - Name to value.
  */
 export async function writeProjectSecrets(
@@ -57,10 +57,10 @@ export async function writeProjectSecrets(
 }
 
 /**
- * A membership for a shared Bot in the customer project, which is what lets a Subscription
+ * A membership for a shared Bot in the linked project, which is what lets a Subscription
  * here deliver to it and what it runs as.
  * @param medplum - The client.
- * @param projectId - The customer project ID.
+ * @param projectId - The linked project ID.
  * @param bot - The shared Bot.
  * @param policy - The policy to run under.
  * @returns The membership.
@@ -100,8 +100,8 @@ export async function ensureBotMembership(
 }
 
 /**
- * Hourly, at a minute derived from the project ID so customers don't all fire together.
- * @param projectId - The customer project ID.
+ * Hourly, at a minute derived from the project ID so linked projects don't all fire together.
+ * @param projectId - The linked project ID.
  * @returns A cron string.
  */
 function hourlyCronString(projectId: string): string {
@@ -114,7 +114,7 @@ function hourlyCronString(projectId: string): string {
  * only schedules it when the project has the `cron` feature; the resource is created either
  * way so enabling the feature later needs no reinstall.
  * @param medplum - The client.
- * @param projectId - The customer project ID.
+ * @param projectId - The linked project ID.
  * @param reconcileBot - The shared sync Bot.
  * @param membership - The sync Bot's membership here.
  * @param retry - Whether this is the minute recovery sweep for unfinished work.

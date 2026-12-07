@@ -237,7 +237,7 @@ export function buildAppointmentEvent(
  * Builds the "Busy" event for a blocked-time Slot. The title never reveals the Slot's
  * comment, whatever the detail level.
  * @param slot - A mirrorable Slot.
- * @param projectId - The customer project ID.
+ * @param projectId - The linked project ID.
  * @returns The event body, or undefined when the Slot has no usable ID, start or end.
  */
 export function buildSlotEvent(slot: Slot, projectId: string): GoogleCalendarEvent | undefined {

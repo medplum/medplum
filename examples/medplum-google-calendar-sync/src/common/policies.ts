@@ -56,7 +56,7 @@ const PUBLIC_STATUS: PolicyEntry = { resourceType: 'Basic', criteria: `Basic?${P
 const CONFIG: PolicyEntry = { resourceType: 'Basic', criteria: `Basic?${CONFIG_SEARCH}`, readonly: true };
 const OPERATION: PolicyEntry[] = [{ resourceType: 'Practitioner', readonly: true }, CONNECTION, PUBLIC_STATUS, CONFIG];
 
-/** One policy per trust level; every Bot membership in a customer project runs under one of these. */
+/** One policy per trust level; every Bot membership in a linked project runs under one of these. */
 const POLICIES: Record<PolicyKind, { name: string; resource: PolicyEntry[] }> = {
   // The sync and import Bots: read scheduling data, write only what the integration owns.
   worker: {
@@ -94,7 +94,7 @@ const POLICIES: Record<PolicyKind, { name: string; resource: PolicyEntry[] }> = 
 };
 
 /**
- * Creates or repairs one of the integration's policies in the customer project.
+ * Creates or repairs one of the integration's policies in the linked project.
  * @param medplum - The client.
  * @param kind - Which policy.
  * @returns The policy.

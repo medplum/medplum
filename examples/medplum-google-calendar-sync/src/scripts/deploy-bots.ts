@@ -12,7 +12,7 @@ import { assertDeploymentProject, cliAccessToken, loadPackageEnv } from './deplo
 
 /*
  * Deploys the Google Calendar Bots and their OperationDefinitions into the shared Medplum
- * project that customers link to.
+ * project that other projects link to.
  */
 
 loadPackageEnv();
@@ -45,7 +45,7 @@ interface BotDefinition {
   identifier: string;
   name: string;
   description: string;
-  /** Runs as the caller (operations), or as its own membership in the customer project (Subscription). */
+  /** Runs as the caller (operations), or as its own membership in the linked project (Subscription). */
   runAsUser: boolean;
   timeout?: number;
   publicWebhook?: boolean;
@@ -107,7 +107,7 @@ const botDefinitions: BotDefinition[] = [
     identifier: BOT_IDENTIFIER_VALUE.install,
     name: 'Install Google Calendar Bot',
     timeout: LONG_TIMEOUT_SECONDS,
-    description: 'Configure a customer project with the Google Calendar sync',
+    description: 'Configure a project with the Google Calendar sync',
     runAsUser: true,
   },
 ];

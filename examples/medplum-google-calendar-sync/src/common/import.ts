@@ -85,7 +85,7 @@ export function busyInterval(event: RemoteCalendarEvent, projectId?: string): Bu
 
 /**
  * Complete reads are required before any import mutation. Role read failures propagate.
- * @param medplum - Customer-project client.
+ * @param medplum - Linked-project client.
  * @param practitionerRef - Practitioner whose Schedules are covered.
  * @returns Active Schedules referencing the practitioner directly or through a role.
  */

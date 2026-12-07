@@ -121,7 +121,7 @@ describe('install-google-calendar', () => {
     );
   });
 
-  test('installs from the Google client a customer admin entered as project secrets', async () => {
+  test('installs from the Google client a project admin entered as project secrets', async () => {
     const stored = await medplum.readResource('Project', project.id as string);
     await medplum.updateResource({
       ...stored,

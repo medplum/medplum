@@ -99,9 +99,9 @@ export function isResourceGone(err: unknown): boolean {
 }
 
 /**
- * The customer project a resource belongs to. Shared Bots run on behalf of many projects,
+ * The linked project a resource belongs to. Shared Bots run on behalf of many projects,
  * so the resource is the reliable source.
- * @param resource - Any resource read from the customer project.
+ * @param resource - Any resource read from the linked project.
  * @returns The project ID.
  */
 export function getProjectId(resource: Resource): string {
