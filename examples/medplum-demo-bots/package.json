@@ -38,7 +38,7 @@
     "form-data": "4.0.6",
     "pdfmake": "0.2.21",
     "rimraf": "6.1.4",
-    "ssh2-sftp-client": "12.1.1",
+    "ssh2-sftp-client": "13.0.1",
     "stripe": "23.2.0",
     "twilio": "^6.3.1",
     "typescript": "6.0.3",

@@ -32,7 +32,7 @@
     "node-fetch": "2.7.0",
     "pdfmake": "0.2.21",
     "ssh2": "1.17.0",
-    "ssh2-sftp-client": "12.1.1",
+    "ssh2-sftp-client": "13.0.1",
     "twilio": "6.3.1",
     "undici": "7.30.3"
   },
