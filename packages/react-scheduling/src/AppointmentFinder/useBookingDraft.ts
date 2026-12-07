@@ -138,7 +138,12 @@ export interface TypedTime {
  * A booking as far as it has been answered, and the ways to answer more of it.
  *
  * Changes identity only when something in it changes, and each of its actions only when what
- * that action reads does. A host passing new options or callbacks each render changes neither.
+ * that action reads does. A host passing new option objects or callbacks each render changes
+ * neither, though a new `ignoreAppointment` resource each render does.
+ *
+ * Actions read the draft as of the last render, so an action does not see what another one called
+ * in the same handler did. To act on the result of one, such as `reset`, wait for the next render,
+ * for instance in an effect keyed on `resetCount`.
  */
 export interface BookingDraft {
   /** What the proposal is for. */
