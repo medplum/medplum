@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createReference, OperationOutcomeError, preconditionFailed } from '@medplum/core';
-import type { DicomInstance, DicomSeries, DicomStudy } from '@medplum/fhirtypes';
+import type { Binary, DicomInstance, DicomSeries, DicomStudy } from '@medplum/fhirtypes';
 import type { DcmjsDicomDict } from 'dcmjs';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
@@ -284,6 +284,7 @@ describe('DICOM study aggregates', () => {
       seriesInstanceUid: randomUUID(),
       modality,
     });
+    const raw = await repo.createResource<Binary>({ resourceType: 'Binary', contentType: 'application/dicom' });
     for (let i = 0; i < instances; i++) {
       await repo.createResource<DicomInstance>({
         resourceType: 'DicomInstance',
@@ -291,7 +292,7 @@ describe('DICOM study aggregates', () => {
         series: createReference(series),
         sopInstanceUid: randomUUID(),
         sopClassUid: '1.2.3',
-        raw: { reference: 'Binary/123' },
+        raw: createReference(raw),
         metadata: '{}',
       });
     }
