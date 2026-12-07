@@ -137,9 +137,8 @@ export interface TypedTime {
 /**
  * A booking as far as it has been answered, and the ways to answer more of it.
  *
- * Changes identity only when something in it changes. Its actions keep theirs for as long as
- * the draft is mounted, and are for event handlers and effects, not for rendering:
- * {@link BookingDraft.offeredTimeAt} is the one to call while rendering.
+ * Changes identity only when something in it changes, and each of its actions only when what
+ * that action reads does. A host passing new options or callbacks each render changes neither.
  */
 export interface BookingDraft {
   /** What the proposal is for. */
@@ -265,6 +264,8 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     canBypassSchedulingRules,
     allowRecurring,
   } = options;
+  // The host's own callback, which may be a new arrow function each render.
+  const latestOnChangeService = useStabilizedCallback(onChangeService);
 
   const [serviceFacility, setServiceFacility] = useState<Reference<Location> | WithId<Location> | undefined>(
     defaultServiceFacility
@@ -358,10 +359,8 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     ignoreAppointment,
     occurrenceCount: effectiveOccurrenceCount,
   });
-  const { reset: resetDaySearch, timeResultsByDay } = daySearch;
+  const { reset: resetDaySearch, refresh: refreshDaySearch, chooseDayRange, timeResultsByDay } = daySearch;
 
-  // Not stabilized: it is read while rendering, where a stabilized callback still answers from
-  // the previous render's times.
   const offeredTimeAt = useCallback(
     (instant: Date): Appointment | undefined => {
       const at = instant.getTime();
@@ -417,73 +416,87 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
    * visit type change which actors are offered, and re-asking is easier to explain than
    * a partial clear.
    */
-  function clearResources(): void {
+  const clearResources = useCallback((): void => {
     setSelections({});
     setChosen(undefined);
     clearManualTime();
     resetDaySearch();
-  }
+  }, [clearManualTime, resetDaySearch]);
 
-  const chooseResources = useStabilizedCallback((next: ActorSelections): void => {
-    setSelections(next);
-    // A chosen time is a proposal carrying the Slots it was found for. Booked after
-    // a resource changes it would hold whoever is named inside the proposal, and
-    // `$book` cannot catch that: the proposal is internally consistent.
-    setChosen(undefined);
-    // A different calendar can configure a different length, and nobody asked for
-    // the one that happened to be on screen. The typed time goes with it: it was
-    // proposed against these schedules, and a field still holding it would read as
-    // a time that is going to be booked. A move keeps both, since changing who holds
-    // it is often all a move is; it is proposed again against the new schedules below.
-    if (mode === 'reschedule') {
-      setManualChoice(undefined);
-      setConflicts([]);
-    } else {
+  const chooseResources = useCallback(
+    (next: ActorSelections): void => {
+      setSelections(next);
+      // A chosen time is a proposal carrying the Slots it was found for. Booked after
+      // a resource changes it would hold whoever is named inside the proposal, and
+      // `$book` cannot catch that: the proposal is internally consistent.
+      setChosen(undefined);
+      // A different calendar can configure a different length, and nobody asked for
+      // the one that happened to be on screen. The typed time goes with it: it was
+      // proposed against these schedules, and a field still holding it would read as
+      // a time that is going to be booked. A move keeps both, since changing who holds
+      // it is often all a move is; it is proposed again against the new schedules below.
+      if (mode === 'reschedule') {
+        setManualChoice(undefined);
+        setConflicts([]);
+      } else {
+        clearManualTime();
+      }
+      resetDaySearch();
+    },
+    [mode, clearManualTime, resetDaySearch]
+  );
+
+  const chooseService = useCallback(
+    (next: WithId<HealthcareService> | undefined): void => {
+      setService(next);
+      latestOnChangeService(next);
+      clearResources();
+    },
+    [latestOnChangeService, clearResources]
+  );
+
+  const chooseServiceFacility = useCallback(
+    (next: WithId<Location> | undefined): void => {
+      setServiceFacility(next);
+      clearResources();
+      // A fixed visit type is not the site's to drop: the appointment is on file for it
+      // whatever site is being searched, and a site that cannot hold it simply offers no
+      // actors. Dropping it would put the field back, editable. With no site at all, any visit
+      // type is kept, unoffered, for the next site to be checked against.
+      if (!fixedService && service && !isServiceKeptAtLocation(service, next)) {
+        setService(undefined);
+        latestOnChangeService(undefined);
+      }
+    },
+    [fixedService, service, latestOnChangeService, clearResources]
+  );
+
+  const chooseTime = useCallback(
+    (next: Appointment): void => {
+      setChosen(next);
+      // The fields show the picked time, so a typed one goes.
       clearManualTime();
-    }
-    resetDaySearch();
-  });
+      setPickCount((count) => count + 1);
+    },
+    [clearManualTime]
+  );
 
-  const chooseService = useStabilizedCallback((next: WithId<HealthcareService> | undefined): void => {
-    setService(next);
-    onChangeService?.(next);
-    clearResources();
-  });
+  const pickAt = useCallback(
+    (instant: Date): boolean => {
+      const time = offeredTimeAt(instant);
+      if (!time) {
+        return false;
+      }
+      chooseTime(time);
+      return true;
+    },
+    [offeredTimeAt, chooseTime]
+  );
 
-  const chooseServiceFacility = useStabilizedCallback((next: WithId<Location> | undefined): void => {
-    setServiceFacility(next);
-    clearResources();
-    // A fixed visit type is not the site's to drop: the appointment is on file for it
-    // whatever site is being searched, and a site that cannot hold it simply offers no
-    // actors. Dropping it would put the field back, editable. With no site at all, any visit
-    // type is kept, unoffered, for the next site to be checked against.
-    if (!fixedService && service && !isServiceKeptAtLocation(service, next)) {
-      setService(undefined);
-      onChangeService?.(undefined);
-    }
-  });
-
-  const chooseTime = useStabilizedCallback((next: Appointment): void => {
-    setChosen(next);
-    // The fields show the picked time, so a typed one goes.
-    clearManualTime();
-    setPickCount((count) => count + 1);
-  });
-
-  const pickTimeAt = useStabilizedCallback((instant: Date): boolean => {
-    const time = offeredTimeAt(instant);
-    if (!time) {
-      return false;
-    }
-    chooseTime(time);
-    return true;
-  });
-  const pickAt = useCallback((instant: Date): boolean => pickTimeAt(instant) === true, [pickTimeAt]);
-
-  const refresh = useStabilizedCallback((): void => {
+  const refresh = useCallback((): void => {
     setChosen(undefined);
-    daySearch.refresh();
-  });
+    refreshDaySearch();
+  }, [refreshDaySearch]);
 
   const configuredDurationMinutes = useMemo(
     () => (service ? resolveBookingGeometry(service, manualCandidates[0]?.schedule).duration : undefined),
@@ -499,40 +512,14 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   // State holds the edit rather than the value, so a different visit type falls back to
   // its own default instead of keeping the last length typed.
   const effectiveDurationMinutes = typed ? typed.durationMinutes : shownDurationMinutes;
-  // A move starts from where the visit is now, so only what changes needs typing.
-  const storedStart = mode === 'reschedule' && ignoreAppointment?.start ? new Date(ignoreAppointment.start) : undefined;
+  // A move starts from where the visit is now, so only what changes needs typing. Kept as one
+  // Date while that time holds, so the actions comparing against it keep their identity.
+  const storedStartTime = mode === 'reschedule' ? ignoreAppointment?.start : undefined;
+  const storedStart = useMemo(() => (storedStartTime ? new Date(storedStartTime) : undefined), [storedStartTime]);
   const [bookingStart, setBookingStart] = useState(() => upcoming(defaultDateTime));
   const openingTime = mode === 'reschedule' ? storedStart : bookingStart;
   const shownStart = picked?.start ? new Date(picked.start) : openingTime;
   const effectiveDateTime = typed?.dateTime ?? (shownStart ? formatZonedDateTimeInput(shownStart, timezone) : '');
-
-  /**
-   * Records the typed time and length and proposes them.
-   *
-   * @param dateTime - A `YYYY-MM-DDTHH:MM` wall-clock value, read in the visit's timezone.
-   * @param durationMinutes - How long the visit runs.
-   */
-  const enterManualTime = useStabilizedCallback((dateTime: string, durationMinutes: number | undefined): void => {
-    setTyped({ dateTime, durationMinutes });
-    proposeManualTime(dateTime, durationMinutes);
-  });
-
-  const customizeDuration = useStabilizedCallback((): void => {
-    setDurationResetTo(effectiveDurationMinutes);
-  });
-
-  /**
-   * Puts back the length the visit had before it was changed, and hides the field it was changed in.
-   */
-  const resetDuration = useStabilizedCallback((): void => {
-    setDurationResetTo(undefined);
-    // Re-entered at the time on screen rather than cleared: editing the length already turned a
-    // picked time into a typed one, and with nothing typed the field would fall back to the time
-    // the form opened on.
-    if (durationResetTo !== undefined && effectiveDurationMinutes !== durationResetTo) {
-      enterManualTime(effectiveDateTime, durationResetTo);
-    }
-  });
 
   /**
    * Proposes a time and length, or takes the proposal back down while they are incomplete
@@ -541,33 +528,74 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
    * @param dateTime - A `YYYY-MM-DDTHH:MM` wall-clock value, read in the visit's timezone.
    * @param durationMinutes - How long the visit runs.
    */
-  function proposeManualTime(dateTime: string, durationMinutes: number | undefined): void {
-    // Stale the moment the fields move: what was looked up was about a different time.
-    setConflicts([]);
+  const proposeManualTime = useCallback(
+    (dateTime: string, durationMinutes: number | undefined): void => {
+      // Stale the moment the fields move: what was looked up was about a different time.
+      setConflicts([]);
 
-    const start = parseZonedDateTimeInput(dateTime, timezone);
-    // Moving a visit to exactly where it already is would rewrite its Slots for nothing.
-    const unchanged =
-      manualScheduleKey === openingScheduleKey &&
-      start?.getTime() === storedStart?.getTime() &&
-      durationMinutes === storedDurationMinutes;
-    if (!start || !durationMinutes || durationMinutes <= 0 || !service || manualCandidates.length === 0 || unchanged) {
-      setManualChoice(undefined);
-      // The fields show a searched time too, so emptying them drops it.
-      setChosen(undefined);
-      return;
+      const start = parseZonedDateTimeInput(dateTime, timezone);
+      // Moving a visit to exactly where it already is would rewrite its Slots for nothing.
+      const unchanged =
+        manualScheduleKey === openingScheduleKey &&
+        start?.getTime() === storedStart?.getTime() &&
+        durationMinutes === storedDurationMinutes;
+      if (
+        !start ||
+        !durationMinutes ||
+        durationMinutes <= 0 ||
+        !service ||
+        manualCandidates.length === 0 ||
+        unchanged
+      ) {
+        setManualChoice(undefined);
+        // The fields show a searched time too, so emptying them drops it.
+        setChosen(undefined);
+        return;
+      }
+
+      const proposal = buildElevatedBooking({
+        service,
+        schedules: manualCandidates.map((candidate) => candidate.schedule),
+        start,
+        durationMinutes,
+      });
+      setManualChoice(proposal);
+      setChosen(proposal);
+      setProposalCount((count) => count + 1);
+    },
+    [timezone, manualScheduleKey, openingScheduleKey, storedStart, storedDurationMinutes, service, manualCandidates]
+  );
+
+  /**
+   * Records the typed time and length and proposes them.
+   *
+   * @param dateTime - A `YYYY-MM-DDTHH:MM` wall-clock value, read in the visit's timezone.
+   * @param durationMinutes - How long the visit runs.
+   */
+  const enterManualTime = useCallback(
+    (dateTime: string, durationMinutes: number | undefined): void => {
+      setTyped({ dateTime, durationMinutes });
+      proposeManualTime(dateTime, durationMinutes);
+    },
+    [proposeManualTime]
+  );
+
+  const customizeDuration = useCallback((): void => {
+    setDurationResetTo(effectiveDurationMinutes);
+  }, [effectiveDurationMinutes]);
+
+  /**
+   * Puts back the length the visit had before it was changed, and hides the field it was changed in.
+   */
+  const resetDuration = useCallback((): void => {
+    setDurationResetTo(undefined);
+    // Re-entered at the time on screen rather than cleared: editing the length already turned a
+    // picked time into a typed one, and with nothing typed the field would fall back to the time
+    // the form opened on.
+    if (durationResetTo !== undefined && effectiveDurationMinutes !== durationResetTo) {
+      enterManualTime(effectiveDateTime, durationResetTo);
     }
-
-    const proposal = buildElevatedBooking({
-      service,
-      schedules: manualCandidates.map((candidate) => candidate.schedule),
-      start,
-      durationMinutes,
-    });
-    setManualChoice(proposal);
-    setChosen(proposal);
-    setProposalCount((count) => count + 1);
-  }
+  }, [durationResetTo, effectiveDurationMinutes, effectiveDateTime, enterManualTime]);
 
   // Proposes the time and length on screen, typed or prefilled, against whichever schedules
   // are chosen, so a reassignment needs nothing retyped. A searched time is never replaced,
@@ -632,7 +660,8 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   }, [medplum, chosen, debouncedChoice, service, manualCandidates, ignoreAppointment]);
 
   // Re-takes everything read once at mount, or a reset draft would stay dirty, propose against
-  // the old opening, or search the old days.
+  // the old opening, or search the old days. Stabilized because, besides what never changes, it
+  // reads only the host's options, which a host may build anew each render.
   const reset = useStabilizedCallback((defaults: BookingDraftDefaults = options): void => {
     const nextSelections = defaults.defaultSelections ?? {};
     setServiceFacility(defaults.defaultServiceFacility);
@@ -655,7 +684,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     setBookingStart(upcoming(defaults.defaultDateTime));
     setReproposedKey(undefined);
     resetDaySearch();
-    daySearch.chooseDayRange(defaults.defaultStart ?? new Date());
+    chooseDayRange(defaults.defaultStart ?? new Date());
     setResetCount((count) => count + 1);
   });
 

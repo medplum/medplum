@@ -311,33 +311,21 @@ describe('useBookingDraft', () => {
     expect(findRequests(get)).toHaveLength(0);
   });
 
-  test('Keeps its identity until something in it changes, and its actions for good', async () => {
+  test('Keeps its identity across a host passing new options and callbacks each render', async () => {
     offer(offered('2026-08-17T14:00:00.000Z', 60));
-    const { result, rerender } = await renderDraft();
+    const first = vi.fn();
+    const latest = vi.fn();
+    const { result, rerender } = await renderDraft({ ...OPENS_ON_RIVERA, onChangeService: first });
     const before = result.current;
 
-    rerender(OPENS_ON_RIVERA);
+    rerender({ ...OPENS_ON_RIVERA, onChangeService: latest });
     expect(result.current).toBe(before);
 
     act(() => {
-      before.pickAt(new Date('2026-08-17T14:15:00.000Z'));
+      before.setService(undefined);
     });
     expect(result.current).not.toBe(before);
-    for (const action of [
-      'setServiceFacility',
-      'setService',
-      'setSelections',
-      'setOccurrenceCount',
-      'setMonth',
-      'pick',
-      'pickAt',
-      'refresh',
-      'enterManualTime',
-      'customizeDuration',
-      'resetDuration',
-      'reset',
-    ] as const) {
-      expect(result.current[action]).toBe(before[action]);
-    }
+    expect(latest).toHaveBeenCalledWith(undefined);
+    expect(first).not.toHaveBeenCalled();
   });
 });
