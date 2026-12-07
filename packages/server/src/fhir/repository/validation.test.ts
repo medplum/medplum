@@ -302,7 +302,7 @@ describe('Repository validation', () => {
       ).rejects.toThrow(`Cannot resolve 'Binary/${restricted.id}'`);
 
       // A file bound to the instance being created is accepted, as STOW-RS stores it, but only in the same project
-      const id = repo.generateId();
+      const id = repo.generateId('DicomInstance');
       const bound = await repo.createResource<Binary>({
         resourceType: 'Binary',
         contentType: 'application/dicom',
@@ -311,7 +311,7 @@ describe('Repository validation', () => {
       await expect(
         repo.createResource<DicomInstance>({ ...instance, id, raw: createReference(bound) }, { assignedId: true })
       ).resolves.toMatchObject({ id });
-      const otherId = repo.generateId();
+      const otherId = repo.generateId('DicomInstance');
       const otherBound = await otherRepo.createResource<Binary>({
         resourceType: 'Binary',
         contentType: 'application/dicom',
