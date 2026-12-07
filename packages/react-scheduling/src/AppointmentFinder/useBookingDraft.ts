@@ -209,18 +209,18 @@ export interface BookingDraft {
   readonly setOccurrenceCount: (occurrenceCount: number) => void;
   /** Turns the day picker to a month. */
   readonly setMonth: (month: Date) => void;
-  /** Chooses an offered time. */
-  readonly pick: (time: Appointment) => void;
+  /** Chooses an offered appointment. */
+  readonly pick: (appointment: Appointment) => void;
   /**
-   * The offered time containing an instant, starting at or before it and ending after it. Where
-   * several do, the one starting latest, so each time answers for the stretch up to the next
+   * The offered appointment containing an instant, starting at or before it and ending after it.
+   * Where several do, the one starting latest, so each answers for the stretch up to the next
    * one's start; on a tie, the one listed first. Safe to call while rendering.
    * @param instant - The instant to look up.
-   * @returns The time {@link BookingDraft.pickAt} would pick, or undefined when none contains the instant.
+   * @returns The appointment {@link BookingDraft.pickAt} would pick, or undefined when none contains the instant.
    */
-  readonly offeredTimeAt: (instant: Date) => Appointment | undefined;
+  readonly offeredAppointmentAt: (instant: Date) => Appointment | undefined;
   /**
-   * Picks the time {@link BookingDraft.offeredTimeAt} finds, as clicking it among the times would, and
+   * Picks the appointment {@link BookingDraft.offeredAppointmentAt} finds, as clicking it among the times would, and
    * brings it into view there.
    * @param instant - The instant to pick at.
    * @returns False when no offered time contains the instant.
@@ -366,17 +366,17 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   });
   const { reset: resetDaySearch, refresh: refreshDaySearch, chooseDayRange, timeResultsByDay } = daySearch;
 
-  const offeredTimeAt = useCallback(
+  const offeredAppointmentAt = useCallback(
     (instant: Date): Appointment | undefined => {
       const at = instant.getTime();
       let latest: Appointment | undefined;
       let latestStart = -Infinity;
       for (const day of timeResultsByDay) {
         for (const group of day.groups) {
-          for (const time of group.appointments) {
-            const start = Date.parse(time.start ?? '');
-            if (start <= at && at < Date.parse(time.end ?? '') && start > latestStart) {
-              latest = time;
+          for (const appointment of group.appointments) {
+            const start = Date.parse(appointment.start ?? '');
+            if (start <= at && at < Date.parse(appointment.end ?? '') && start > latestStart) {
+              latest = appointment;
               latestStart = start;
             }
           }
@@ -476,7 +476,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     [fixedService, service, latestOnChangeService, clearResources]
   );
 
-  const chooseTime = useCallback(
+  const chooseAppointment = useCallback(
     (next: Appointment): void => {
       setChosen(next);
       // The fields show the picked time, so a typed one goes.
@@ -488,14 +488,14 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
 
   const pickAt = useCallback(
     (instant: Date): boolean => {
-      const time = offeredTimeAt(instant);
-      if (!time) {
+      const appointment = offeredAppointmentAt(instant);
+      if (!appointment) {
         return false;
       }
-      chooseTime(time);
+      chooseAppointment(appointment);
       return true;
     },
-    [offeredTimeAt, chooseTime]
+    [offeredAppointmentAt, chooseAppointment]
   );
 
   const refresh = useCallback((): void => {
@@ -727,8 +727,8 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       setSelections: chooseResources,
       setOccurrenceCount,
       setMonth,
-      pick: chooseTime,
-      offeredTimeAt,
+      pick: chooseAppointment,
+      offeredAppointmentAt,
       pickAt,
       refresh,
       enterManualTime,
@@ -767,8 +767,8 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       chooseServiceFacility,
       chooseService,
       chooseResources,
-      chooseTime,
-      offeredTimeAt,
+      chooseAppointment,
+      offeredAppointmentAt,
       pickAt,
       refresh,
       enterManualTime,
