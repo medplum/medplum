@@ -56,7 +56,7 @@ jobs:
         run: npx turbo run build '--filter=@medplum/storybook^...'
 
       - name: Publish @medplum/react Chromatic
-        uses: chromaui/action@5bcadb5104b09e360e210c54f95a7437c2d82bab # v18.13.3
+        uses: chromaui/action@0a7067e5ffc663a631b14db505d8a94b26e1bf2f # v18.15.3
         id: publish_chromatic
         continue-on-error: true
         with:
