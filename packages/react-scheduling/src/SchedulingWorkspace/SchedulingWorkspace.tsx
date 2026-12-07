@@ -52,7 +52,7 @@ import { DiscardChangesModal } from '../ConfirmModal/DiscardChangesModal';
 import { useSchedulingResources } from '../hooks/useSchedulingResources';
 import type { CalendarHandle, MultiCalendarSource } from '../MultiCalendar/MultiCalendar';
 import { MultiCalendar } from '../MultiCalendar/MultiCalendar';
-import type { DateTimeRange } from '../types';
+import type { CalendarRangeInfo, DateTimeRange } from '../types';
 import { AppointmentDetails } from './AppointmentDetails/AppointmentDetails';
 import { BlockTimeForm } from './BlockTimeForm/BlockTimeForm';
 import type { CalendarFilterValues } from './CalendarFilters';
@@ -249,7 +249,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 
   const [range, setRange] = useState<DateTimeRange>();
   const [period, setPeriod] = useState<DateTimeRange>();
-  const changeRange = useCallback((nextRange: DateTimeRange, nextPeriod: DateTimeRange): void => {
+  const changeRange = useCallback((nextRange: DateTimeRange, { period: nextPeriod }: CalendarRangeInfo): void => {
     setRange(nextRange);
     setPeriod(nextPeriod);
   }, []);

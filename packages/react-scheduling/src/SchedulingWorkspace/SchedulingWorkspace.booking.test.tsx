@@ -133,7 +133,7 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
       onSelectInterval?: (interval: { start: Date; end: Date; allDay?: boolean }) => void;
       onSelectAppointment?: (appointment: Appointment) => void;
       onSelectSlot?: (slot: Slot) => void;
-      onRangeChange?: (range: { start: Date; end: Date }, period: { start: Date; end: Date }) => void;
+      onRangeChange?: (range: { start: Date; end: Date }, info: { period: { start: Date; end: Date } }) => void;
       selection?: { start: Date; end: Date } | null;
       selectedId?: string;
       toolbarStart?: ReactNode;
@@ -148,7 +148,7 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
     const { onRangeChange } = props;
     const [week, setWeek] = useState(CALENDAR_WEEK);
     useEffect(
-      () => onRangeChange?.({ start: addDays(week.start, -1), end: addDays(week.end, -1) }, week),
+      () => onRangeChange?.({ start: addDays(week.start, -1), end: addDays(week.end, -1) }, { period: week }),
       [onRangeChange, week]
     );
     const [pagedTo, setPagedTo] = useState<Date>();

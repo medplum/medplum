@@ -39,7 +39,7 @@ import type { JSX, ReactNode } from 'react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { getPatientParticipant } from '../actors';
 import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
-import type { CalendarSelection, DateTimeRange } from '../types';
+import type { CalendarRangeInfo, CalendarSelection, DateTimeRange } from '../types';
 import { AppointmentPatientName } from './AppointmentPatientName';
 import classes from './CalendarBase.module.css';
 import { availableTimeToBusinessHoursEntry, filterBookedSlots, splitAtMidnight } from './CalendarBase.utils';
@@ -219,10 +219,15 @@ export interface CalendarBaseProps extends Omit<
   initialView?: (typeof VIEW_OPTIONS)[number]['value'];
 
   /**
-   * Reports the days on the grid, and the period the view is of: a month view's month, without the
-   * days of the months beside it that fill out its grid.
+   * Called when the calendar moves to other dates, with two ranges, both `end` exclusive:
+   * - `range`: the days drawn on the grid. A month view draws whole weeks, so its range reaches into
+   *   the months on either side.
+   * - `info.period`: the dates the view is of, such as just the month. A Weekdays view's period still
+   *   includes the weekend its grid hides.
+   *
+   * These are FullCalendar's `activeRange` and `currentRange`.
    */
-  onRangeChange?: (range: DateTimeRange, period: DateTimeRange) => void;
+  onRangeChange?: (range: DateTimeRange, info: CalendarRangeInfo) => void;
   className?: string;
   availableTime?: HealthcareServiceAvailableTime[];
   /**
@@ -566,7 +571,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         datesSet={(info) =>
           onRangeChange?.(
             { start: info.start, end: info.end },
-            { start: info.view.currentStart, end: info.view.currentEnd }
+            { period: { start: info.view.currentStart, end: info.view.currentEnd } }
           )
         }
         className={cx(classes.calendar, controller.view?.type)}

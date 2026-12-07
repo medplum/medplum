@@ -510,7 +510,7 @@ describe('CalendarBase', () => {
       const onRangeChange = vi.fn();
       setup({ eventSources: [], onRangeChange, initialView: 'dayGridMonth' });
 
-      const [range, period] = onRangeChange.mock.lastCall ?? [];
+      const [range, { period }] = onRangeChange.mock.lastCall ?? [];
       expect(period).toStrictEqual({
         start: new Date(now.getFullYear(), now.getMonth(), 1),
         end: new Date(now.getFullYear(), now.getMonth() + 1, 1),
