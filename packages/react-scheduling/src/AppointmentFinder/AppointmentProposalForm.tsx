@@ -259,7 +259,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
   const requirements = useMemo(() => getSchedulingRequirements(draft.service), [draft.service]);
   const detailsOutstanding = takesDetails && (!patient || !hasRequiredValues(requirementValues, requirements));
 
-  const finderBlocker = getFinderBlocker(draft);
+  const searchBlocker = getSearchBlocker(draft);
   const nextRangeButton = nextRange && (
     <Button variant="outline" onClick={nextRange.onClick}>
       {nextRange.label}
@@ -523,13 +523,13 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
         </Stack>
       </Stack>
 
-      {finderBlocker && (
+      {searchBlocker && (
         <FinderPanel>
-          <FinderZeroState blocker={finderBlocker} />
-          {finderBlocker === SEARCH_RANGE_PASSED_BLOCKER && nextRangeButton}
+          <FinderZeroState blocker={searchBlocker} />
+          {searchBlocker === SEARCH_RANGE_PASSED_BLOCKER && nextRangeButton}
         </FinderPanel>
       )}
-      {!finderBlocker && (
+      {!searchBlocker && (
         <FinderPanel>
           <Stack ref={resultsRef} className={classes.resultsList} gap="xl">
             {!draft.search.followsSearchRange && (
@@ -1044,7 +1044,7 @@ function getSearchedOptionsHint(searched: number, total: number): string {
  * @param draft - The draft whose search is shown.
  * @returns What holds the search up, if anything.
  */
-function getFinderBlocker(draft: BookingDraft): SelectionBlocker | undefined {
+function getSearchBlocker(draft: BookingDraft): SelectionBlocker | undefined {
   if (draft.blockedBy) {
     return draft.blockedBy;
   }
