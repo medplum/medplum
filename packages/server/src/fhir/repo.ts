@@ -1246,11 +1246,7 @@ export class Repository extends FhirRepository implements Disposable {
       });
     }
 
-    const output = JSON.parse(content) as WithId<T>;
-    if (result.resourceType === 'Binary' && !(result as Binary).data) {
-      // handleBinaryUpdate already ran (no open transaction) and moved the inline data to binary storage
-      delete (output as Binary).data;
-    }
+    const output = deepClone(result);
     return this.redactWriteResult(output, interaction, restoredFields);
   }
 
