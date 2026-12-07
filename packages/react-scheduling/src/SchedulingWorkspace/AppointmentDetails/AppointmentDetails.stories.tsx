@@ -157,7 +157,7 @@ export default {
  *
  *   The times lie beside that form rather than under it, so this panel widens while the
  *   form is open — `onToggleRescheduling` is what tells a host when to make the room.
- *   The `SchedulingWorkspace` widens its drawer on the same signal.
+ *   The `SchedulingWorkspace` widens its pane on the same signal.
  *
  * @returns The story.
  */

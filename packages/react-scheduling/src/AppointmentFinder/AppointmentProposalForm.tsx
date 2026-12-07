@@ -47,7 +47,7 @@ import { BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA } from '../constants';
 import { useChanged } from '../hooks/useChanged';
 import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import { ServiceFacilityInput } from '../ServiceFacilityInput';
-import { formatTimezoneLabel, isViewerTimezone } from '../timezones';
+import { formatTimezoneLabel, getFormatter, isViewerTimezone } from '../timezones';
 import { AppointmentActorSelections } from './AppointmentActorSelections';
 import { AppointmentDayTimes } from './AppointmentDayTimes';
 import classes from './AppointmentFinder.module.css';
@@ -70,6 +70,11 @@ import type { BookingDraft, TypedTime } from './useBookingDraft';
 
 // No month-wide scan exists, so every day is offered and the search answers.
 const NO_MARKED_DATES: Date[] = [];
+
+const SEARCH_RANGE_PASSED_BLOCKER: SelectionBlocker = {
+  message: 'These days have passed. Move to later days to see available times.',
+  severity: 'incomplete',
+};
 
 /** Joins names the way a sentence listing all of them would. */
 const listAll = new Intl.ListFormat('en', { type: 'conjunction' });
@@ -120,6 +125,11 @@ export interface AppointmentProposalFormProps {
    * calendar. Matched by value. The picked appointment shows as picked instead.
    */
   readonly highlightedAppointment?: Appointment;
+  /**
+   * A button under the times moving the days a draft's `searchRange` covers on to the ones after
+   * them, such as by paging a calendar beside the form.
+   */
+  readonly nextRange?: NextRangeButton;
   /** Called whenever the form starts or stops holding answers beyond the ones it opened with. */
   readonly onDirtyChange?: (dirty: boolean) => void;
   /**
@@ -154,6 +164,13 @@ export interface AppointmentProposalFormProps {
    * Listed under the submit button.
    */
   readonly children?: ReactNode;
+}
+
+/** A button paging the days the time search covers. */
+export interface NextRangeButton {
+  /** What the button reads, such as "Next week". */
+  readonly label: string;
+  readonly onClick: () => void;
 }
 
 /** What `onBook` is told about the proposal it was handed. */
@@ -194,6 +211,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
     mrnSystem,
     onHoverAppointment,
     highlightedAppointment,
+    nextRange,
     onDirtyChange,
     onChangeProposal,
     procedureBinding = DEFAULT_PROCEDURE_VALUE_SET,
@@ -240,6 +258,13 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
   // Each field is asked for on its own, by a visit type whose eligibility names it.
   const requirements = useMemo(() => getSchedulingRequirements(draft.service), [draft.service]);
   const detailsOutstanding = takesDetails && (!patient || !hasRequiredValues(requirementValues, requirements));
+
+  const searchBlocker = getSearchBlocker(draft);
+  const nextRangeButton = nextRange && (
+    <Button variant="outline" onClick={nextRange.onClick}>
+      {nextRange.label}
+    </Button>
+  );
 
   // The first window is back and nothing is holding the search up, so what it found —
   // even if that is nothing — is what is on screen.
@@ -498,44 +523,47 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
         </Stack>
       </Stack>
 
-      {draft.blockedBy && (
+      {searchBlocker && (
         <FinderPanel>
-          <FinderZeroState blocker={draft.blockedBy} />
+          <FinderZeroState blocker={searchBlocker} />
+          {searchBlocker === SEARCH_RANGE_PASSED_BLOCKER && nextRangeButton}
         </FinderPanel>
       )}
-      {!draft.blockedBy && (
+      {!searchBlocker && (
         <FinderPanel>
           <Stack ref={resultsRef} className={classes.resultsList} gap="xl">
-            <Box className={classes.monthPicker}>
-              <CalendarDateInput
-                availableDates={NO_MARKED_DATES}
-                allowUnavailableDates
-                earliestDate={new Date()}
-                month={draft.month}
-                range={draft.search.selectedDayRange}
-                onChangeMonth={draft.setMonth}
-                onClick={draft.search.chooseDayRange}
-                onSelectRange={draft.search.chooseDayRange}
-                monthLabel={
-                  <MonthPickerButton
-                    label={
-                      <Text component="span" fz="md" fw={800}>
-                        {formatMonth(draft.month ?? new Date())}
-                      </Text>
-                    }
-                    date={draft.month ?? new Date()}
-                    minDate={new Date()}
-                    onChange={draft.setMonth}
-                  />
-                }
-              />
-              {draft.search.windowError && (
-                <Alert color="yellow" mt={4}>
-                  {draft.search.windowError}
-                </Alert>
-              )}
-              <Divider mt="sm" />
-            </Box>
+            {!draft.search.searchRangeCoverage && (
+              <Box className={classes.monthPicker}>
+                <CalendarDateInput
+                  availableDates={NO_MARKED_DATES}
+                  allowUnavailableDates
+                  earliestDate={new Date()}
+                  month={draft.month}
+                  range={draft.search.selectedDayRange}
+                  onChangeMonth={draft.setMonth}
+                  onClick={draft.search.chooseDayRange}
+                  onSelectRange={draft.search.chooseDayRange}
+                  monthLabel={
+                    <MonthPickerButton
+                      label={
+                        <Text component="span" fz="md" fw={800}>
+                          {formatMonth(draft.month ?? new Date())}
+                        </Text>
+                      }
+                      date={draft.month ?? new Date()}
+                      minDate={new Date()}
+                      onChange={draft.setMonth}
+                    />
+                  }
+                />
+                {draft.search.windowError && (
+                  <Alert color="yellow" mt={4}>
+                    {draft.search.windowError}
+                  </Alert>
+                )}
+                <Divider mt="sm" />
+              </Box>
+            )}
             {draft.search.loadingFirstDays && <Loader size="sm" />}
             {draft.search.findRequestError && (
               <Alert color="red">{normalizeErrorString(draft.search.findRequestError)}</Alert>
@@ -579,10 +607,19 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
                     </Button>
                   </Stack>
                 )}
-                {/* No signal for how far ahead there's anything to find, so this has no end state. */}
-                <Button variant="outline" loading={draft.search.loadingMoreDays} onClick={draft.search.showMoreDays}>
-                  Show more days
-                </Button>
+                {draft.search.searchRangeCoverage === 'start' && (
+                  <Text size="xs" c="dimmed" ta="center">
+                    Times are searched through {formatDay(draft.search.selectedDayRange.end)}.
+                  </Text>
+                )}
+                {draft.search.searchRangeCoverage ? (
+                  nextRangeButton
+                ) : (
+                  // No signal for how far ahead there's anything to find, so this has no end state.
+                  <Button variant="outline" loading={draft.search.loadingMoreDays} onClick={draft.search.showMoreDays}>
+                    Show more days
+                  </Button>
+                )}
               </>
             )}
           </Stack>
@@ -1001,6 +1038,21 @@ function buildBooking(options: BuildBookingOptions): Appointment {
  */
 function getSearchedOptionsHint(searched: number, total: number): string {
   return `Showing times for ${searched} of ${total} ways of holding this visit.`;
+}
+
+/**
+ * @param draft - The draft whose search is shown.
+ * @returns What holds the search up, if anything.
+ */
+function getSearchBlocker(draft: BookingDraft): SelectionBlocker | undefined {
+  if (draft.blockedBy) {
+    return draft.blockedBy;
+  }
+  return draft.search.searchRangeCoverage === 'passed' ? SEARCH_RANGE_PASSED_BLOCKER : undefined;
+}
+
+function formatDay(day: Date): string {
+  return getFormatter({ weekday: 'short', month: 'short', day: 'numeric' }).format(day);
 }
 
 function formatMonth(month: Date): string {
