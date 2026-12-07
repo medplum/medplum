@@ -1,7 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Logger } from '@medplum/core';
-import { deepClone, LRUCache, OperationOutcomeError, setRateLimitReset, tooManyRequests } from '@medplum/core';
+import {
+  badRequest,
+  deepClone,
+  LRUCache,
+  OperationOutcomeError,
+  setRateLimitReset,
+  tooManyRequests,
+} from '@medplum/core';
 import type { FhirRequest, FhirRouter, HttpMethod, RestInteraction } from '@medplum/fhir-router';
 import type { Bundle, Resource } from '@medplum/fhirtypes';
 import type { Response } from 'express';
@@ -86,7 +93,9 @@ export class FhirRateLimiter {
   private delta: number;
   private logThreshold: number;
   private readonly enabled: boolean;
-  /** Nesting depth of {@link FhirRateLimiter.withPrepaid} calls; operations inside are already paid for */
+  /** Points prepaid by {@link FhirRateLimiter.withPrepaid} that operations in its scope draw from before charging */
+  private prepaidBalance: number;
+  /** Nesting depth of {@link FhirRateLimiter.withPrepaid} calls; the balance is discarded when the last one exits */
   private prepaidDepth: number;
 
   private readonly logger: Logger;
@@ -110,6 +119,7 @@ export class FhirRateLimiter {
     this.projectKey = authState.project.id;
 
     this.delta = 0;
+    this.prepaidBalance = 0;
     this.prepaidDepth = 0;
 
     this.logger = logger;
@@ -148,8 +158,14 @@ export class FhirRateLimiter {
    * @param points - Number of rate limit points to consume
    */
   async consume(points: number): Promise<void> {
-    if (this.prepaidDepth > 0) {
-      return;
+    // Draw from the prepaid balance first; only the excess is charged
+    if (this.prepaidBalance > 0) {
+      const covered = Math.min(points, this.prepaidBalance);
+      this.prepaidBalance -= covered;
+      points -= covered;
+      if (points === 0) {
+        return;
+      }
     }
     // If user is already over the limit, just block
     if (this.current && this.current.remainingPoints <= 0) {
@@ -160,18 +176,32 @@ export class FhirRateLimiter {
   }
 
   /**
-   * Consumes the given points once, then runs the callback without charging the operations it performs.
+   * Consumes the given points once, then runs the callback with those points as a balance:
+   * operations inside the callback draw from the balance, and are only charged once it runs out.
    * @param points - Number of rate limit points to consume up front.
    * @param callback - The work covered by the up-front charge.
    * @returns The callback result.
+   * @throws {OperationOutcomeError} 400 if the points exceed the user or project limit, since waiting can never help.
    */
   async withPrepaid<T>(points: number, callback: () => Promise<T>): Promise<T> {
+    const limit = Math.min(this.limiter.points, this.projectLimiter.points);
+    if (this.enabled && points > limit) {
+      throw new OperationOutcomeError(
+        badRequest(
+          `Request costs ${points} FHIR quota points, more than the limit of ${limit} per ${FHIR_RATE_LIMIT_DURATION} seconds`
+        )
+      );
+    }
     await this.consume(points);
+    this.prepaidBalance += points;
     this.prepaidDepth++;
     try {
       return await callback();
     } finally {
       this.prepaidDepth--;
+      if (this.prepaidDepth === 0) {
+        this.prepaidBalance = 0;
+      }
     }
   }
 
@@ -288,14 +318,18 @@ export class FhirRateLimiter {
  * so that the Bundle can be charged once before any entry is processed.
  * @param router - The FHIR router, used to resolve the interaction of each entry.
  * @param req - The FHIR request.
- * @returns The quota points for the Bundle, or undefined if the request is not a batch.
+ * @returns The quota points for the Bundle, or undefined if the request is not a batch or transaction.
  */
 export function getBatchFhirQuotaCost(router: FhirRouter, req: FhirRequest): number | undefined {
   const bundle = req.body as Resource | undefined;
-  if (bundle?.resourceType !== 'Bundle' || findInteraction(router, req.method, req.url) !== 'batch') {
+  if (!isBatchBundle(bundle) || findInteraction(router, req.method, req.url) !== 'batch') {
     return undefined;
   }
   return getBundleFhirQuotaCost(router, bundle);
+}
+
+function isBatchBundle(resource: Resource | undefined): resource is Bundle {
+  return resource?.resourceType === 'Bundle' && (resource.type === 'batch' || resource.type === 'transaction');
 }
 
 function getBundleFhirQuotaCost(router: FhirRouter, bundle: Bundle): number {
@@ -323,21 +357,23 @@ function getBundleFhirQuotaCost(router: FhirRouter, bundle: Bundle): number {
         points += FhirQuotaCost.SEARCH;
         break;
       case 'create':
-        points += FhirQuotaCost.WRITE + (request.ifNoneExist ? FhirQuotaCost.SEARCH : 0);
+        // ifNoneExist is searched when resolving the entry's identity, and again by the conditional create
+        points += FhirQuotaCost.WRITE + (request.ifNoneExist ? 2 * FhirQuotaCost.SEARCH : 0);
         break;
       case 'update':
-      case 'patch':
       case 'delete':
-        // Conditional URLs are resolved by a search
-        points += FhirQuotaCost.WRITE + (request.url.includes('?') ? FhirQuotaCost.SEARCH : 0);
+      case 'patch':
+        // A conditional URL is resolved via search
+        points += FhirQuotaCost.WRITE + (request.url.includes('?') ? 2 * FhirQuotaCost.SEARCH : 0);
         break;
       case 'batch':
-        if (entry.resource?.resourceType === 'Bundle') {
+        if (isBatchBundle(entry.resource)) {
           points += getBundleFhirQuotaCost(router, entry.resource);
         }
         break;
       default:
-        // Operations (including GraphQL) have no fixed cost, so charge them as a write
+        // Operations (including GraphQL) have no fixed cost: charge them as a write up front,
+        // and any work beyond that once the batch's prepaid balance runs out
         points += FhirQuotaCost.WRITE;
     }
   }

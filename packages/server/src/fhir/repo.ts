@@ -531,8 +531,9 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   /**
-   * Charges the FHIR quota once up front, then runs the callback without charging the
-   * FHIR interactions it performs, e.g. the entries of a batch Bundle.
+   * Charges the FHIR quota once up front, then runs the callback with those points as a balance
+   * that the FHIR interactions it performs (e.g. the entries of a batch Bundle) draw from
+   * before charging the quota again.
    * @param points - The quota points to charge.
    * @param callback - The work covered by the charge.
    * @returns The callback result.

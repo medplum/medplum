@@ -107,7 +107,7 @@ describe('FHIR Rate Limits', () => {
     expect(res).toHaveStatus(200);
   });
 
-  test('Blocks oversized transaction bundle', async () => {
+  test('Rejects transaction bundle costing more than the limit as non-retryable', async () => {
     config.defaultFhirQuota = 1;
     await initApp(app, config);
 
@@ -124,7 +124,17 @@ describe('FHIR Rate Limits', () => {
         type: 'transaction',
         entry: [{ request: { method: 'GET', url: 'Patient' } }, { request: { method: 'GET', url: 'Practitioner' } }],
       } satisfies Bundle);
-    expect(res).toHaveStatus(429);
+    expect(res).toHaveStatus(400);
+    expect(res.body.extension).not.toContainEqual(
+      expect.objectContaining({ url: 'https://medplum.com/fhir/StructureDefinition/rate-limit-reset' })
+    );
+
+    // Nothing was charged, so a request within the limit still succeeds
+    const res2 = await request(app)
+      .get('/fhir/R4/Patient/' + randomUUID())
+      .auth(accessToken, { type: 'bearer' })
+      .send();
+    expect(res2).toHaveStatus(404);
   });
 
   test('Reports multiple, in-progress rate limits', async () => {

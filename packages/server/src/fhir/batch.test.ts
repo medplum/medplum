@@ -1951,6 +1951,15 @@ describe('Batch and Transaction processing', () => {
         },
         { request: { method: 'GET', url: 'Patient/' + randomUUID() } },
         { request: { method: 'GET', url: 'Patient?name=test' } },
+        {
+          request: {
+            method: 'POST',
+            url: 'Patient',
+            ifNoneExist: 'identifier=http://example.com/uuid|' + randomUUID(),
+          },
+          resource: { resourceType: 'Patient' },
+        },
+        { request: { method: 'DELETE', url: 'Patient?identifier=http://example.com/uuid|' + randomUUID() } },
       ],
     };
 
@@ -1961,37 +1970,85 @@ describe('Batch and Transaction processing', () => {
       .send(batch);
     expect(res).toHaveStatus(200);
     expect((res.body as Bundle).entry?.map((e) => Number.parseInt(e.response?.status ?? '', 10))).toStrictEqual([
-      201, 201, 404, 200,
+      201, 201, 404, 200, 201, 200,
     ]);
 
-    // Create (100) + conditional update (100 + 20 search) + read (1) + search (20)
-    expect(consumeSpy.mock.calls.filter(([key]) => key === membership.id)).toStrictEqual([[membership.id, 241]]);
+    // Create (100) + conditional update (100 + 2 × 20) + read (1) + search (20)
+    // + conditional create (100 + 2 × 20) + conditional delete (100 + 2 × 20); unmatched conditional
+    // entries search twice, and the up-front charge covers both, so nothing is charged as entries run
+    expect(consumeSpy.mock.calls.filter(([key]) => key === membership.id)).toStrictEqual([[membership.id, 541]]);
     consumeSpy.mockRestore();
   });
 
-  test('Rejects batch over FHIR quota before processing entries', async () => {
+  test('Charges batch operation work beyond its up-front cost', async () => {
+    const { accessToken, membership } = await createTestProject({ withAccessToken: true, withClient: true });
+    const consumeSpy = vi.spyOn(RateLimiterRedis.prototype, 'consume');
+
+    // Six searches (6 × 20) exceed the operation's up-front charge of 100
+    const query = `{ ${[1, 2, 3, 4, 5, 6].map((i) => `p${i}: PatientList(name: "${randomUUID()}") { id }`).join(' ')} }`;
+    const batch: Bundle = {
+      resourceType: 'Bundle',
+      type: 'batch',
+      // A GraphQL entry's body is the GraphQL request, not a FHIR resource
+      entry: [{ request: { method: 'POST', url: '$graphql' }, resource: { query } as unknown as Parameters }],
+    };
+
+    const res = await request(app)
+      .post(`/fhir/R4/`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send(batch);
+    expect(res).toHaveStatus(200);
+    expect((res.body as Bundle).entry?.[0]?.response?.status).toBe('200');
+
+    expect(consumeSpy.mock.calls.filter(([key]) => key === membership.id)).toStrictEqual([
+      [membership.id, 100],
+      [membership.id, 20],
+    ]);
+    consumeSpy.mockRestore();
+  });
+
+  test('Does not charge FHIR quota up front for non-batch Bundle types', async () => {
+    const { accessToken, membership } = await createTestProject({ withAccessToken: true, withClient: true });
+    const consumeSpy = vi.spyOn(RateLimiterRedis.prototype, 'consume');
+
+    const res = await request(app)
+      .post(`/fhir/R4/`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'Bundle',
+        type: 'collection',
+        entry: [{ request: { method: 'POST', url: 'Patient' }, resource: { resourceType: 'Patient' } }],
+      } satisfies Bundle);
+    expect(res).toHaveStatus(400);
+    expect(consumeSpy.mock.calls.filter(([key]) => key === membership.id)).toStrictEqual([]);
+    consumeSpy.mockRestore();
+  });
+
+  test('Rejects batch over remaining FHIR quota before processing entries', async () => {
     const { accessToken } = await createTestProject({
       withAccessToken: true,
       project: {
         systemSetting: [
-          { name: 'userFhirQuota', valueInteger: 100 },
+          { name: 'userFhirQuota', valueInteger: 250 },
           { name: 'enableFhirQuota', valueBoolean: true },
         ],
       },
     });
 
+    // Leaves 150 points, less than the batch's 200 but within the limit
+    const first = await request(app)
+      .post(`/fhir/R4/Patient`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({ resourceType: 'Patient' });
+    expect(first).toHaveStatus(201);
+
     const batch: Bundle = {
       resourceType: 'Bundle',
       type: 'batch',
       entry: [
-        {
-          request: { method: 'POST', url: 'Patient' },
-          resource: { resourceType: 'Patient' },
-        },
-        {
-          request: { method: 'POST', url: 'Patient' },
-          resource: { resourceType: 'Patient' },
-        },
         {
           request: { method: 'POST', url: 'Patient' },
           resource: { resourceType: 'Patient' },

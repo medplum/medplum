@@ -143,7 +143,7 @@ Error handling depends on whether atomic transaction processing is enabled, as w
 
 **Batch Requests (`type: batch`)**
 
-In a batch request, operations are independent. If one operation fails, it does **not** stop the processing of other operations. A batch whose total [FHIR quota](/docs/rate-limits#fhir-interaction-load-rate-limit) cost exceeds the remaining quota is rejected as a whole with `429 Too Many Requests` before any entry is processed.
+In a batch request, operations are independent. If one operation fails, it does **not** stop the processing of other operations. A batch whose total [FHIR quota](/docs/rate-limits#fhir-interaction-load-rate-limit) cost exceeds the remaining quota is rejected as a whole with `429 Too Many Requests` before any entry is processed; one that costs more than the entire per-minute limit is rejected with `400 Bad Request` and must be split into smaller batches. Entries whose work costs more than their up-front charge (such as large GraphQL queries) can still fail individually with `429` once the quota runs out.
 
 -   **Success**: The entry will have a `2xx` status code.
 -   **Failure**: The entry will have a `4xx` or `5xx` status code. The `response.outcome` will contain an `OperationOutcome` describing the error.
