@@ -107,8 +107,9 @@ const RESOURCE_OPTIONS = {
 export interface SchedulingWorkspaceProps {
   readonly className?: string;
   /**
-   * The workspace's background: behind the calendars, the calendar and the pane beside it. Pass the host page's color to sit the workspace flush on
-   * the page. A theme color such as `gray.0`, or any CSS color. Defaults to the body color.
+   * The workspace's background: behind the calendars, the calendar and the pane beside it. Pass the
+   * host page's color to sit the workspace flush on the page. A theme color such as `gray.0`, or any
+   * CSS color. Defaults to the body color.
    */
   readonly backgroundColor?: MantineColor;
   /** The ValueSet the procedure code field binds to. Defaults to full CPT valueset. */
@@ -925,11 +926,11 @@ function useAppointmentServices(
 
 /**
  * Names the button paging the calendar on, by how many days it has on show.
- * @param range - The period on show, `end` exclusive.
+ * @param period - The period on show, `end` exclusive.
  * @returns The button's label.
  */
-function getNextRangeLabel(range: DateTimeRange): string {
-  const days = Math.round((range.end.getTime() - range.start.getTime()) / (24 * 60 * 60 * 1000));
+function getNextRangeLabel(period: DateTimeRange): string {
+  const days = Math.round((period.end.getTime() - period.start.getTime()) / (24 * 60 * 60 * 1000));
   if (days <= 1) {
     return 'Next day';
   }
