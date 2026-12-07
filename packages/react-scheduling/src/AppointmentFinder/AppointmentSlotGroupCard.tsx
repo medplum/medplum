@@ -70,6 +70,14 @@ function TimeButton(props: TimeButtonProps): JSX.Element {
     hovered.current = on;
     onHover(on ? appointment : undefined);
   };
+  // A time picked from elsewhere, such as a calendar beside the list, may be out of sight here.
+  // One just clicked is already in view, so this leaves it be.
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (selected) {
+      ref.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [selected]);
 
   let variant = 'outline';
   if (selected) {
@@ -79,6 +87,7 @@ function TimeButton(props: TimeButtonProps): JSX.Element {
   }
   return (
     <Button
+      ref={ref}
       variant={variant}
       size="sm"
       px="sm"

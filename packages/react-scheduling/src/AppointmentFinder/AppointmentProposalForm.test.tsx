@@ -98,6 +98,8 @@ import type { ProposalFormTestProps } from '../test-utils/formsWithDraft';
 import { ProposalFormWithDraft } from '../test-utils/formsWithDraft';
 import { act, fireEvent, renderWithMedplum, screen, waitFor, within } from '../test-utils/render';
 import { createActorRequirement } from './AppointmentFinder.schedules';
+import { AppointmentProposalForm } from './AppointmentProposalForm';
+import { useBookingDraft } from './useBookingDraft';
 
 /** The timezone the fixtures' visit type is held in, which is not the runner's. */
 const SITE_TIMEZONE = 'America/New_York';
@@ -2204,6 +2206,129 @@ describe('AppointmentProposalForm', () => {
       expect(screen.queryByRole('searchbox', { name: /procedure code/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('searchbox', { name: /diagnosis code/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('checkbox', { name: /medical necessity/i })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Showing a draft its host holds', () => {
+    function Host(): JSX.Element {
+      const draft = useBookingDraft({
+        defaultServiceFacility: MainClinic,
+        defaultService: UltrasoundImagingService,
+        defaultSelections: {
+          Practitioner: [createActorRequirement([{ schedule: DrRiveraSchedule, actorResource: undefined }])],
+        },
+      });
+      return (
+        <>
+          <button type="button" onClick={() => draft.pickAt(new Date('2026-08-17T14:45:00.000Z'))}>
+            Pick from the calendar
+          </button>
+          <button type="button" onClick={() => draft.setService(TelehealthService)}>
+            Offer telehealth
+          </button>
+          <button type="button" onClick={() => draft.setServiceFacility(SatelliteClinic)}>
+            Move to the satellite clinic
+          </button>
+          <button type="button" onClick={() => draft.reset()}>
+            Start over
+          </button>
+          <AppointmentProposalForm draft={draft} onSubmit={onSubmit} />
+        </>
+      );
+    }
+
+    async function clickHost(name: string): Promise<void> {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name }));
+      });
+      await settleAutocomplete();
+    }
+
+    test('Shows the site and visit type the host sets', async () => {
+      renderWithMedplum(<Host />, medplum);
+      await settleAutocomplete();
+
+      await clickHost('Offer telehealth');
+      expect(hasPill('Telehealth Consult')).toBe(true);
+      expect(hasPill('Ultrasound Imaging')).toBe(false);
+
+      await clickHost('Move to the satellite clinic');
+      expect(hasPill('Uro Associates - Satellite')).toBe(true);
+    });
+
+    test('Drops its own answers when the host starts over', async () => {
+      renderWithMedplum(<Host />, medplum);
+      await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
+      expect(screen.getByText('Jordan Reyes')).toBeInTheDocument();
+
+      await clickHost('Start over');
+
+      expect(screen.queryByText('Jordan Reyes')).not.toBeInTheDocument();
+    });
+
+    test('Shows a time the host picks as picked, scrolling it into view', async () => {
+      restoreFind();
+      restoreFind = installFindStub(medplum, {
+        appointments: ['2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z'].map((start) =>
+          buildProposedAppointment({
+            start,
+            durationMinutes: 60,
+            scheduleReferences: [getReferenceString(DrRiveraSchedule)],
+            actorReferences: [getReferenceString(DrRiveraPractitioner)],
+            serviceId: UltrasoundImagingService.id,
+          })
+        ),
+      });
+      renderWithMedplum(<Host />, medplum);
+      const [group] = await screen.findAllByTestId(/^slot-group-/);
+      const [, second] = within(group).getAllByRole('button');
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+      scrollIntoView.mockClear();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Pick from the calendar' }));
+      });
+      expect(second).toHaveAttribute('aria-pressed', 'true');
+      expect(scrollIntoView.mock.contexts).toEqual([second]);
+    });
+  });
+
+  describe('Searching the days a host decides', () => {
+    function setupOnDays(searchRange: { start: Date; end: Date }, onClick = vi.fn()): void {
+      setup(medplum, {
+        defaultService: UltrasoundImagingService,
+        defaultSelections: {
+          Practitioner: [createActorRequirement([{ schedule: DrRiveraSchedule, actorResource: undefined }])],
+        },
+        searchRange,
+        nextRange: { label: 'Next week', onClick },
+      });
+    }
+
+    test('Offers the host’s page button in place of the month picker and "Show more days"', async () => {
+      const onNextRange = vi.fn();
+      setupOnDays({ start: new Date(2026, 7, 17), end: new Date(2026, 7, 24) }, onNextRange);
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Next week' }));
+
+      expect(onNextRange).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Show more days' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Times are searched through', { exact: false })).not.toBeInTheDocument();
+    });
+
+    test('Says where the search stops in a range longer than one search answers', async () => {
+      setupOnDays({ start: new Date(2026, 7, 17), end: new Date(2026, 9, 1) });
+
+      expect(await screen.findByText('Times are searched through Wed, Sep 16.')).toBeInTheDocument();
+    });
+
+    test('Says the days have passed, offering the page button', async () => {
+      setupOnDays({ start: new Date(2026, 7, 9), end: new Date(2026, 7, 16) });
+
+      expect(
+        screen.getByText('These days have passed. Move to later days to see available times.')
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Next week' })).toBeInTheDocument();
     });
   });
 });
