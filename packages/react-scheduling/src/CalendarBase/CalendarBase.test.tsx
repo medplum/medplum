@@ -508,15 +508,24 @@ describe('CalendarBase', () => {
   describe('onRangeChange', () => {
     test('reports a month view’s own month as its period, inside the weeks on its grid', async () => {
       const onRangeChange = vi.fn();
-      setup({ eventSources: [], onRangeChange, initialView: 'dayGridMonth' });
+      setup({ eventSources: [], onRangeChange, initialView: 'dayGridMonth', initialDate: '2026-05-15' });
 
       const [range, { period }] = onRangeChange.mock.lastCall ?? [];
-      expect(period).toStrictEqual({
-        start: new Date(now.getFullYear(), now.getMonth(), 1),
-        end: new Date(now.getFullYear(), now.getMonth() + 1, 1),
+      expect({ range, period }).toStrictEqual({
+        range: { start: new Date(2026, 3, 26), end: new Date(2026, 5, 7) },
+        period: { start: new Date(2026, 4, 1), end: new Date(2026, 5, 1) },
       });
-      expect(range.start.getTime()).toBeLessThanOrEqual(period.start.getTime());
-      expect(range.end.getTime()).toBeGreaterThanOrEqual(period.end.getTime());
+    });
+
+    test('reports a Weekdays view’s whole week as its period, around the weekdays on its grid', async () => {
+      const onRangeChange = vi.fn();
+      setup({ eventSources: [], onRangeChange, initialView: 'timeGridWeekdays', initialDate: '2026-05-13' });
+
+      const [range, { period }] = onRangeChange.mock.lastCall ?? [];
+      expect({ range, period }).toStrictEqual({
+        range: { start: new Date(2026, 4, 11), end: new Date(2026, 4, 16) },
+        period: { start: new Date(2026, 4, 10), end: new Date(2026, 4, 17) },
+      });
     });
 
     test('calls onRangeChange on initial render', async () => {
