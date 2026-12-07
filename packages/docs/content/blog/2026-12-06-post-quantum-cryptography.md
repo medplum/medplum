@@ -37,7 +37,7 @@ Although this guidance is not directed specifically at healthcare organizations,
 The announcement was followed by accelerated migration commitments from major technology providers:
 
 - [Cloudflare](https://blog.cloudflare.com/project-quantum-leap/) moved its target for completing its post-quantum migration from 2029 to 2027, including TLS, SSH, and JWT authentication.
-- [OpenAI and Anthropic](https://openai.com/index/joint-statement-recent-advances-cryptography/) announced plans to accelerate their migrations to the first half of 2027, with critical systems transitioning earlier.
+- [OpenAI and Anthropic](https://openai.com/index/joint-statement-recent-advances-cryptography/) confirmed that they had found weaknesses in some widely used cryptography while testing unreleased AI models, and that they reported those findings to the U.S. government first. Both announced plans to accelerate their own migrations to the first half of 2027, with critical systems transitioning earlier.
 - Amazon, Anthropic, Apple, Cloudflare, Google, Microsoft, OpenAI, and Oracle [jointly endorsed](https://www.anthropic.com/news/joint-statement-post-quantum-cryptography) the accelerated transition.
 
 The [joint statement from ONCD, NSA, and CISA](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/article/4662453/joint-statement-from-oncd-nsa-and-cisa-on-recent-advances-in-cryptographic-and/) emphasizes that recent AI advances "do not present an immediate and widespread threat" to existing cryptography.
@@ -48,13 +48,13 @@ Nevertheless, advances in artificial intelligence and quantum computing are chan
 
 The post-quantum transition affects two fundamental aspects of internet security: confidentiality and authentication.
 
-|                           | Confidentiality                                  | Authentication                                     |
-| ------------------------- | ------------------------------------------------ | -------------------------------------------------- |
-| Purpose                   | Protect information from disclosure              | Establish identity and trust                       |
-| Classical algorithms      | ECDHE, X25519                                    | RSA, ECDSA, EdDSA                                  |
-| Post-quantum alternatives | ML-KEM                                           | ML-DSA, SLH-DSA                                    |
-| Primary risk              | Future decryption of previously captured traffic | Future impersonation and signature forgery         |
-| Migration urgency         | Protect sensitive information today              | Complete migration before practical attacks emerge |
+|                           | Confidentiality                                  | Authentication                                            |
+| ------------------------- | ------------------------------------------------ | --------------------------------------------------------- |
+| Purpose                   | Protect information from disclosure              | Establish identity and trust                              |
+| Classical algorithms      | ECDHE (X25519, P-256)                            | RSA, ECDSA, EdDSA                                         |
+| Post-quantum alternatives | ML-KEM                                           | ML-DSA, SLH-DSA                                           |
+| Primary risk              | Future decryption of previously captured traffic | Future impersonation and signature forgery                |
+| Migration urgency         | **Now**: captured traffic is already at risk     | **Before practical attacks**: long coordination lead time |
 
 ### Confidentiality: harvest now, decrypt later
 
@@ -93,15 +93,15 @@ During 2027, we intend to:
 
 These steps are related. Hybrid ML-KEM key establishment is a TLS 1.3 capability, so retiring TLS 1.2 is a necessary step toward requiring post-quantum connections.
 
-Our cryptographic modernization efforts will also address outbound connections, including webhooks, Subscriptions, and Bots communicating with customer and partner endpoints. Protecting healthcare data requires securing traffic in both directions.
+Our cryptographic modernization efforts will also address outbound connections, including webhooks, Subscriptions, and Bots communicating with customer and partner endpoints. Protecting healthcare data requires securing traffic in both directions. As with inbound connections, we will provide advance notice before enforcing new requirements on outbound connections.
 
-A complete transition will eventually require changes to the public key infrastructure used to authenticate HTTPS servers. A connection can already benefit from post-quantum key establishment while continuing to use a classical RSA or ECDSA certificate.
+A connection can already benefit from post-quantum key establishment while continuing to use a classical RSA or ECDSA certificate. A complete transition will eventually require changes to the public key infrastructure used to authenticate HTTPS servers.
 
 Modern symmetric encryption and hashing algorithms do not require the same fundamental replacement. Established algorithms such as AES-256 and SHA-384 remain important components of post-quantum security architectures.
 
 ## Application security: JWTs
 
-Medplum currently uses RS256 to sign its access tokens. Like other RSA-based signing algorithms, RS256 is vulnerable to sufficiently advanced quantum computers. The same applies to commonly used elliptic curve signing algorithms.
+Medplum's hosted platform currently signs access tokens with RS256, and new signing keys in self-hosted deployments default to ES384. Both RSA and elliptic curve signatures are vulnerable to a sufficiently advanced quantum computer.
 
 In May 2026, the IETF published [RFC 9964 — ML-DSA for JOSE and COSE](https://www.rfc-editor.org/rfc/rfc9964.html), establishing standardized post-quantum signing algorithms for JWTs.
 
@@ -121,9 +121,9 @@ Post-quantum signatures are substantially larger than classical signatures.
 
 These figures represent only the signature portion of a JWT, excluding its header and payload.
 
-With common browser cookie limits of approximately 4 KB, even the smallest ML-DSA signature leaves relatively little room for application data. Larger signatures exceed those limits on their own.
+Access tokens are usually sent in the `Authorization` header, and many servers and reverse proxies limit request headers to about 8 KB (for example, nginx's default `large_client_header_buffers`). An ML-DSA-87 signature alone uses most of that budget before the JWT header and payload are added. Applications that store tokens in browser cookies face a tighter limit of approximately 4 KB, which even the smallest ML-DSA signature nearly fills.
 
-This also has implications for HTTP headers, reverse proxies, API gateways, and bandwidth.
+This also has implications for API gateways, logging, and bandwidth.
 
 The transition provides an opportunity to reconsider where digitally signed tokens are necessary. OAuth 2.0 supports both self-contained and opaque access tokens, each with different security, performance, and architectural tradeoffs.
 
@@ -164,9 +164,9 @@ Medplum will maintain compatibility with applicable healthcare interoperability 
 
 ## Beyond post-quantum: cryptographic agility
 
-On November 30, 2026, Anthropic published theoretical research advancing the analysis of lattice-based cryptography, the mathematical foundation of ML-KEM and ML-DSA.
+On November 30, 2026, Anthropic [published theoretical research](https://github.com/anthropics/formal-math/tree/main/lattices) advancing the analysis of lattice-based cryptography, the mathematical foundation of ML-KEM and ML-DSA.
 
-The research does not demonstrate a practical attack against either standardized algorithm. OpenAI and Anthropic have also clarified that these findings are separate from the cryptographic weaknesses recently disclosed to the U.S. government.
+The research does not demonstrate a practical attack against either standardized algorithm. OpenAI and Anthropic have also clarified that this research is separate from the weaknesses described in their joint statement.
 
 Nevertheless, the research illustrates an important principle: today's post-quantum algorithms may not be tomorrow's preferred algorithms.
 
@@ -199,6 +199,8 @@ For self-hosted customers, TLS typically terminates at infrastructure operated b
 
 We encourage self-hosted customers to enable TLS 1.3 and hybrid ML-KEM key establishment at their public-facing endpoints, review cryptographic protections between infrastructure components, and monitor negotiated protocols and algorithms.
 
+If you deploy with the [Medplum CDK](/docs/self-hosting/install-on-aws), set `loadBalancerSslPolicy` to a post-quantum ELB security policy such as `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`. The default `RECOMMENDED_TLS` policy does not enable post-quantum key establishment.
+
 Our application-level cryptographic modernization efforts are intended to benefit both hosted and self-hosted Medplum deployments.
 
 ## Preparing your applications
@@ -225,7 +227,7 @@ For authentication, customers should inventory systems that sign or verify JWTs,
 
 ## A call to action for healthcare standards organizations
 
-Healthcare organizations are implementing a major new generation of interoperability infrastructure under CMS-0057-F and HTI-4. At the same time, leading technology companies are accelerating plans to migrate away from the classical cryptography underlying many of those interoperability standards.
+Healthcare organizations are implementing a major new generation of interoperability infrastructure under CMS-0057-F and the ASTP/ONC HTI-4 final rule. At the same time, leading technology companies are accelerating plans to migrate away from the classical cryptography underlying many of those interoperability standards.
 
 We believe the healthcare interoperability community should begin addressing this now.
 
@@ -245,6 +247,7 @@ We encourage HL7, ASTP/ONC, CMS, certification organizations, and other industry
 - [ONCD, NSA, and CISA — Joint Statement on Recent Advances in Cryptographic and Cybersecurity Capabilities](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/article/4662453/joint-statement-from-oncd-nsa-and-cisa-on-recent-advances-in-cryptographic-and/)
 - [Cloudflare — Project Quantum Leap](https://blog.cloudflare.com/project-quantum-leap/)
 - [OpenAI and Anthropic — Joint Statement on Recent Advances in Cryptography](https://openai.com/index/joint-statement-recent-advances-cryptography/)
+- [Industry Joint Statement on Post-Quantum Cryptography](https://www.anthropic.com/news/joint-statement-post-quantum-cryptography)
 - [NIST — Post-Quantum Cryptography Project](https://csrc.nist.gov/projects/post-quantum-cryptography)
 - [IETF — RFC 9964: ML-DSA for JOSE and COSE](https://www.rfc-editor.org/rfc/rfc9964.html)
 - [HL7 — SMART App Launch: Asymmetric Client Authentication](https://hl7.org/fhir/smart-app-launch/STU2.2/client-confidential-asymmetric.html)
