@@ -37,9 +37,10 @@ import {
   typedTimeField,
   typeDuration,
 } from '../test-utils/bookingForm';
+import type { BookingFormTestProps } from '../test-utils/formsWithDraft';
+import { BookingFormWithDraft } from '../test-utils/formsWithDraft';
 import { act, fireEvent, renderWithMedplum, screen, within } from '../test-utils/render';
-import type { AppointmentBooking, AppointmentBookingFormProps } from './AppointmentBookingForm';
-import { AppointmentBookingForm } from './AppointmentBookingForm';
+import type { AppointmentBooking } from './AppointmentBookingForm';
 import { createActorRequirement, MAX_ACTOR_COMBINATIONS } from './AppointmentFinder.schedules';
 import { formatZonedDateTimeInput, getDurationMinutes } from './AppointmentFinder.times';
 
@@ -48,9 +49,9 @@ installAutocompleteTimers();
 /** Every mount needs one, and it is the only prop a host must supply. */
 const onBooked = vi.fn();
 
-function setup(medplum: MockClient, props?: Partial<AppointmentBookingFormProps>): void {
+function setup(medplum: MockClient, props?: Partial<BookingFormTestProps>): void {
   const element: JSX.Element = (
-    <AppointmentBookingForm onBooked={onBooked} defaultServiceFacility={MainClinic} {...props} />
+    <BookingFormWithDraft onBooked={onBooked} defaultServiceFacility={MainClinic} {...props} />
   );
   renderWithMedplum(element, medplum);
 }

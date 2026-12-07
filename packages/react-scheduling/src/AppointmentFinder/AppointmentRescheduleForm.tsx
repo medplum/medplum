@@ -18,6 +18,8 @@ import type { AppointmentWrite } from './AppointmentFinder.writes';
 import { readAppointmentWrite } from './AppointmentFinder.writes';
 import type { AppointmentProposalFormProps, BookOptions } from './AppointmentProposalForm';
 import { AppointmentProposalForm } from './AppointmentProposalForm';
+import type { BookingDraftOptions } from './useBookingDraft';
+import { useBookingDraft } from './useBookingDraft';
 import { useRescheduleDefaults } from './useRescheduleDefaults';
 import {
   getMovedSupportingInformation,
@@ -31,22 +33,19 @@ const listAll = new Intl.ListFormat('en', { type: 'conjunction' });
 /** The updated appointment and the slots reserved by a reschedule. */
 export type AppointmentReschedule = AppointmentWrite;
 
-export interface AppointmentRescheduleFormProps extends Omit<
-  AppointmentProposalFormProps,
-  | 'onSubmit'
-  | 'mode'
-  | 'defaultService'
-  | 'defaultServiceFacility'
-  | 'defaultSelections'
-  | 'defaultPatient'
-  | 'ignoreAppointment'
-  | 'ignoreAppointmentSchedules'
-  | 'mrnSystem'
-  | 'procedureBinding'
-  | 'diagnosisBinding'
-  | 'appointmentExtensions'
-  | 'allowRecurring'
-> {
+export interface AppointmentRescheduleFormProps
+  extends
+    Omit<
+      AppointmentProposalFormProps,
+      | 'draft'
+      | 'onSubmit'
+      | 'defaultPatient'
+      | 'mrnSystem'
+      | 'procedureBinding'
+      | 'diagnosisBinding'
+      | 'appointmentExtensions'
+    >,
+    Pick<BookingDraftOptions, 'defaultStart' | 'onChangeService' | 'canBypassSchedulingRules'> {
   /** The appointment being moved. */
   readonly appointment: WithId<Appointment>;
   /**
@@ -89,7 +88,7 @@ export interface AppointmentRescheduleFormProps extends Omit<
  * @returns The form.
  */
 export function AppointmentRescheduleForm(props: AppointmentRescheduleFormProps): JSX.Element {
-  const { appointment, onRescheduled, defaultStart, canBypassSchedulingRules, ...formProps } = props;
+  const { appointment, onRescheduled, defaultStart, canBypassSchedulingRules, onChangeService, ...formProps } = props;
   const medplum = useMedplum();
   const defaults = useRescheduleDefaults(appointment);
 
@@ -215,20 +214,38 @@ export function AppointmentRescheduleForm(props: AppointmentRescheduleFormProps)
           if you continue: {droppedNames}
         </Alert>
       )}
-      <AppointmentProposalForm
+      <RescheduleDraftForm
         {...formProps}
-        mode="reschedule"
-        canBypassSchedulingRules={canBypassSchedulingRules}
-        defaultServiceFacility={getAppointmentSite(appointment)}
-        defaultService={defaults.service}
-        defaultSelections={defaults.selections}
-        defaultStart={defaultStart ?? getOpeningDay(appointment)}
-        ignoreAppointment={appointment}
-        ignoreAppointmentSchedules={defaults.heldSchedules}
+        options={{
+          mode: 'reschedule',
+          canBypassSchedulingRules,
+          onChangeService,
+          defaultServiceFacility: getAppointmentSite(appointment),
+          defaultService: defaults.service,
+          defaultSelections: defaults.selections,
+          defaultStart: defaultStart ?? getOpeningDay(appointment),
+          ignoreAppointment: appointment,
+          ignoreAppointmentSchedules: defaults.heldSchedules,
+        }}
         onSubmit={reschedule}
       />
     </>
   );
+}
+
+interface RescheduleDraftFormProps extends Omit<AppointmentProposalFormProps, 'draft'> {
+  readonly options: BookingDraftOptions;
+}
+
+/**
+ * The proposal form over a draft of its own, opened once there are defaults to open it on.
+ * @param props - The React props.
+ * @returns The form.
+ */
+function RescheduleDraftForm(props: RescheduleDraftFormProps): JSX.Element {
+  const { options, ...formProps } = props;
+  const draft = useBookingDraft(options);
+  return <AppointmentProposalForm {...formProps} draft={draft} />;
 }
 
 /**

@@ -94,10 +94,12 @@ import {
   showMoreDays,
   showNextMonth,
 } from '../test-utils/bookingForm';
+import type { ProposalFormTestProps } from '../test-utils/formsWithDraft';
+import { ProposalFormWithDraft } from '../test-utils/formsWithDraft';
 import { act, fireEvent, renderWithMedplum, screen, waitFor, within } from '../test-utils/render';
 import { createActorRequirement } from './AppointmentFinder.schedules';
-import type { AppointmentProposalFormProps } from './AppointmentProposalForm';
 import { AppointmentProposalForm } from './AppointmentProposalForm';
+import { useBookingDraft } from './useBookingDraft';
 
 /** The timezone the fixtures' visit type is held in, which is not the runner's. */
 const SITE_TIMEZONE = 'America/New_York';
@@ -107,9 +109,9 @@ installAutocompleteTimers();
 /** Stands in for whoever writes the booking. */
 const onSubmit = vi.fn();
 
-function setup(medplum: MockClient, props?: Partial<AppointmentProposalFormProps>): void {
+function setup(medplum: MockClient, props?: Partial<ProposalFormTestProps>): void {
   const element: JSX.Element = (
-    <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} {...props} />
+    <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} {...props} />
   );
   renderWithMedplum(element, medplum);
 }
@@ -1118,7 +1120,7 @@ describe('AppointmentProposalForm', () => {
     test('Reports the proposal as it is chosen, and its drop when the form goes away', async () => {
       const onChangeProposal = vi.fn();
       const { unmount } = renderWithMedplum(
-        <AppointmentProposalForm
+        <ProposalFormWithDraft
           onSubmit={onSubmit}
           defaultServiceFacility={MainClinic}
           onChangeProposal={onChangeProposal}
@@ -1157,7 +1159,7 @@ describe('AppointmentProposalForm', () => {
     test('Reports the proposal, and keeps it when the host moves the day', async () => {
       const onChangeProposal = vi.fn();
       const { rerender } = renderWithMedplum(
-        <AppointmentProposalForm
+        <ProposalFormWithDraft
           onSubmit={onSubmit}
           defaultServiceFacility={MainClinic}
           onChangeProposal={onChangeProposal}
@@ -1176,7 +1178,7 @@ describe('AppointmentProposalForm', () => {
       // Searching another day leaves the time chosen, so a host drawing it keeps drawing
       // what Book would book.
       rerender(
-        <AppointmentProposalForm
+        <ProposalFormWithDraft
           onSubmit={onSubmit}
           defaultServiceFacility={MainClinic}
           onChangeProposal={onChangeProposal}
@@ -1247,7 +1249,7 @@ describe('AppointmentProposalForm', () => {
       return times;
     }
 
-    async function searchForRivera(props?: Partial<AppointmentProposalFormProps>): Promise<HTMLElement[]> {
+    async function searchForRivera(props?: Partial<ProposalFormTestProps>): Promise<HTMLElement[]> {
       setup(medplum, { defaultService: UltrasoundImagingService, ...props });
       await settleAutocomplete();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
@@ -1640,7 +1642,7 @@ describe('AppointmentProposalForm', () => {
    * A form wired the way a project that imported its code value sets wires one.
    * @param props - Anything to set beyond the two bindings.
    */
-  function setupWithCodeValueSets(props?: Partial<AppointmentProposalFormProps>): void {
+  function setupWithCodeValueSets(props?: Partial<ProposalFormTestProps>): void {
     setup(medplum, { procedureBinding: PROCEDURE_VALUE_SET, diagnosisBinding: DIAGNOSIS_VALUE_SET, ...props });
   }
 
@@ -2016,7 +2018,7 @@ describe('AppointmentProposalForm', () => {
     test('Stops searching for a series once the field is taken away', async () => {
       const get = vi.spyOn(medplum, 'get');
       const { rerender } = renderWithMedplum(
-        <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
         medplum
       );
       await chooseImagingService();
@@ -2024,7 +2026,7 @@ describe('AppointmentProposalForm', () => {
       await chooseRepeat('Once a week for 3 weeks');
       expect(lastFindParams(get)?.get('occurrence-count')).toBe('3');
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await settleAutocomplete();
 
       // A count nobody can see, or change, is not one to keep searching by.
@@ -2064,7 +2066,7 @@ describe('AppointmentProposalForm', () => {
 
     test('Drops a series chosen before the field was taken away', async () => {
       const { rerender } = renderWithMedplum(
-        <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
         medplum
       );
       await chooseImagingService();
@@ -2073,7 +2075,7 @@ describe('AppointmentProposalForm', () => {
       await chooseFirstOfferedTime();
       expect(chosenTimeField()).toBeInTheDocument();
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await settleAutocomplete();
 
       // Booked as it stood, it would write a series with no repeat on screen.
@@ -2083,16 +2085,16 @@ describe('AppointmentProposalForm', () => {
 
     test('Drops a single time chosen before the field came back', async () => {
       const { rerender } = renderWithMedplum(
-        <AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
         medplum
       );
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 3 weeks');
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await chooseFirstOfferedTime();
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />);
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />);
       await settleAutocomplete();
 
       // The field says three times again, and a single visit is not what it says.
@@ -2204,6 +2206,129 @@ describe('AppointmentProposalForm', () => {
       expect(screen.queryByRole('searchbox', { name: /procedure code/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('searchbox', { name: /diagnosis code/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('checkbox', { name: /medical necessity/i })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Showing a draft its host holds', () => {
+    function Host(): JSX.Element {
+      const draft = useBookingDraft({
+        defaultServiceFacility: MainClinic,
+        defaultService: UltrasoundImagingService,
+        defaultSelections: {
+          Practitioner: [createActorRequirement([{ schedule: DrRiveraSchedule, actorResource: undefined }])],
+        },
+      });
+      return (
+        <>
+          <button type="button" onClick={() => draft.pickAt(new Date('2026-08-17T14:45:00.000Z'))}>
+            Pick from the calendar
+          </button>
+          <button type="button" onClick={() => draft.setService(TelehealthService)}>
+            Offer telehealth
+          </button>
+          <button type="button" onClick={() => draft.setServiceFacility(SatelliteClinic)}>
+            Move to the satellite clinic
+          </button>
+          <button type="button" onClick={() => draft.reset()}>
+            Start over
+          </button>
+          <AppointmentProposalForm draft={draft} onSubmit={onSubmit} />
+        </>
+      );
+    }
+
+    async function clickHost(name: string): Promise<void> {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name }));
+      });
+      await settleAutocomplete();
+    }
+
+    test('Shows the site and visit type the host sets', async () => {
+      renderWithMedplum(<Host />, medplum);
+      await settleAutocomplete();
+
+      await clickHost('Offer telehealth');
+      expect(hasPill('Telehealth Consult')).toBe(true);
+      expect(hasPill('Ultrasound Imaging')).toBe(false);
+
+      await clickHost('Move to the satellite clinic');
+      expect(hasPill('Uro Associates - Satellite')).toBe(true);
+    });
+
+    test('Drops its own answers when the host starts over', async () => {
+      renderWithMedplum(<Host />, medplum);
+      await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
+      expect(screen.getByText('Jordan Reyes')).toBeInTheDocument();
+
+      await clickHost('Start over');
+
+      expect(screen.queryByText('Jordan Reyes')).not.toBeInTheDocument();
+    });
+
+    test('Shows a time the host picks as picked, scrolling it into view', async () => {
+      restoreFind();
+      restoreFind = installFindStub(medplum, {
+        appointments: ['2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z'].map((start) =>
+          buildProposedAppointment({
+            start,
+            durationMinutes: 60,
+            scheduleReferences: [getReferenceString(DrRiveraSchedule)],
+            actorReferences: [getReferenceString(DrRiveraPractitioner)],
+            serviceId: UltrasoundImagingService.id,
+          })
+        ),
+      });
+      renderWithMedplum(<Host />, medplum);
+      const [group] = await screen.findAllByTestId(/^slot-group-/);
+      const [, second] = within(group).getAllByRole('button');
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+      scrollIntoView.mockClear();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Pick from the calendar' }));
+      });
+      expect(second).toHaveAttribute('aria-pressed', 'true');
+      expect(scrollIntoView.mock.contexts).toEqual([second]);
+    });
+  });
+
+  describe('Searching the days a host decides', () => {
+    function setupOnDays(searchRange: { start: Date; end: Date }, onClick = vi.fn()): void {
+      setup(medplum, {
+        defaultService: UltrasoundImagingService,
+        defaultSelections: {
+          Practitioner: [createActorRequirement([{ schedule: DrRiveraSchedule, actorResource: undefined }])],
+        },
+        searchRange,
+        nextRange: { label: 'Next week', onClick },
+      });
+    }
+
+    test('Offers the host’s page button in place of the month picker and "Show more days"', async () => {
+      const onNextRange = vi.fn();
+      setupOnDays({ start: new Date(2026, 7, 17), end: new Date(2026, 7, 24) }, onNextRange);
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Next week' }));
+
+      expect(onNextRange).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Show more days' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Times are searched through', { exact: false })).not.toBeInTheDocument();
+    });
+
+    test('Says where the search stops in a range longer than one search answers', async () => {
+      setupOnDays({ start: new Date(2026, 7, 17), end: new Date(2026, 9, 1) });
+
+      expect(await screen.findByText('Times are searched through Wed, Sep 16.')).toBeInTheDocument();
+    });
+
+    test('Says the days have passed, offering the page button', async () => {
+      setupOnDays({ start: new Date(2026, 7, 9), end: new Date(2026, 7, 16) });
+
+      expect(
+        screen.getByText('These days have passed. Move to later days to see available times.')
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Next week' })).toBeInTheDocument();
     });
   });
 });
