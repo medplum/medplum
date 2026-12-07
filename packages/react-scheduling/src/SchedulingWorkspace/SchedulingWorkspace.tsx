@@ -240,10 +240,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const theme = useMantineTheme();
 
   // Tagged with the facilities searched, so it is dropped with them.
-  const [schedulesSearchError, setSchedulesSearchError] = useState<{ serviceFacilities: string; error: unknown }>();
+  const [failedScheduleSearch, setFailedScheduleSearch] = useState<{ serviceFacilities: string; error: unknown }>();
 
   const [facilityCandidates, setFacilityCandidates] = useState<FacilityCandidates>();
-  const [candidatesLoading, setCandidatesLoading] = useState(false);
+  const [candidateSearchRunning, setCandidateSearchRunning] = useState(false);
 
   const [deselectedIds, setDeselectedIds] = useState<DeselectedIdsByActorType>(NONE_DESELECTED);
 
@@ -295,28 +295,28 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const { tab: paneTab, discard, close: closeBooking } = bookingPane;
   const { guard } = discard;
 
-  const formDrives = bookingPane.opened;
-  const { filters, fieldsKey, changeFilters, applied, searchedServices } = useCalendarFilters({
+  const calendarFollowsForm = bookingPane.opened;
+  const { filters, filterFieldsKey, changeFilters, activeFilters, searchedServices } = useCalendarFilters({
     draft: bookingPane.draft,
-    formDrives,
+    calendarFollowsForm,
     defaultServiceFacility,
   });
-  const selectedServiceFacilities = applied.serviceFacilities;
-  const serviceFacilitiesKey = getFacilitiesKey(selectedServiceFacilities);
+  const activeServiceFacilities = activeFilters.serviceFacilities;
+  const serviceFacilitiesKey = getFacilitiesKey(activeServiceFacilities);
 
   // Without a facility there is no search, so the last one's loading flag and error go with it.
-  const candidatesSearching = candidatesLoading && !!serviceFacilitiesKey;
+  const candidatesLoading = candidateSearchRunning && !!serviceFacilitiesKey;
   const schedulesLoadingError =
-    schedulesSearchError?.serviceFacilities === serviceFacilitiesKey ? schedulesSearchError.error : undefined;
+    failedScheduleSearch?.serviceFacilities === serviceFacilitiesKey ? failedScheduleSearch.error : undefined;
 
   // Finds all bookable Schedules, with one search per bookable actor type.
   useEffect(() => {
-    if (!selectedServiceFacilities?.length) {
+    if (!activeServiceFacilities?.length) {
       return undefined;
     }
     const controller = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional loading flag
-    setCandidatesLoading(true);
+    setCandidateSearchRunning(true);
     Promise.all(
       BOOKABLE_ACTOR_TYPES.map(async (actorType) => {
         // We search for a large number of schedule candidates here because we
@@ -325,7 +325,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
         const candidates = await searchScheduleCandidates(medplum, searchedServices ?? [], {
           actorType,
           query: '',
-          locations: selectedServiceFacilities,
+          locations: activeServiceFacilities,
           signal: controller.signal,
           count: 250,
         });
@@ -334,25 +334,25 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     )
       .then((results) => {
         if (!controller.signal.aborted) {
-          setSchedulesSearchError(undefined);
+          setFailedScheduleSearch(undefined);
           setFacilityCandidates({
-            serviceFacilities: getFacilitiesKey(selectedServiceFacilities),
+            serviceFacilities: getFacilitiesKey(activeServiceFacilities),
             candidates: Object.fromEntries(results) as CandidatesByActorType,
           });
         }
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
-          setSchedulesSearchError({ serviceFacilities: getFacilitiesKey(selectedServiceFacilities), error: err });
+          setFailedScheduleSearch({ serviceFacilities: getFacilitiesKey(activeServiceFacilities), error: err });
         }
       })
       .finally(() => {
         if (!controller.signal.aborted) {
-          setCandidatesLoading(false);
+          setCandidateSearchRunning(false);
         }
       });
     return () => controller.abort();
-  }, [medplum, searchedServices, selectedServiceFacilities]);
+  }, [medplum, searchedServices, activeServiceFacilities]);
 
   // Only what was found for the facilities chosen now, so none of the last ones' calendars are
   // listed, or searched for Slots, while their replacements' search runs or once they are removed.
@@ -376,7 +376,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     [candidatesByActorType, deselectedIds]
   );
   let activeCandidates = checkedCandidates;
-  if (formDrives) {
+  if (calendarFollowsForm) {
     activeCandidates = namedCandidates.length > 0 ? namedCandidates : allCandidates;
   }
 
@@ -409,7 +409,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       );
     const appointmentsOnShow = (appointments ?? []).filter(isOnShownCalendar);
     const visibleAppointments = appointmentsOnShow.filter((appointment) =>
-      matchesCalendarFilters(appointment, applied)
+      matchesCalendarFilters(appointment, activeFilters)
     );
     const allGroups = Array.from(groupAppointmentsByService(visibleAppointments));
     // Held back until the service is read, or has failed to be, rather than drawn in one color
@@ -473,7 +473,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       shownSlots,
       isOnShownCalendar,
     };
-  }, [activeCandidates, slots, appointments, applied, services, medplum, theme, paneTab, proposal]);
+  }, [activeCandidates, slots, appointments, activeFilters, services, medplum, theme, paneTab, proposal]);
 
   const { timezones, anyUnknown } = useMemo(() => getCalendarTimezones(activeCandidates), [activeCandidates]);
 
@@ -627,9 +627,9 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   let hiddenNotice: string | undefined;
   const statuses: readonly string[] = RESOURCE_OPTIONS.appointmentStatuses;
   if (openAppointment && statuses.includes(openAppointment.status)) {
-    if (!matchesCalendarFilters(openAppointment, applied)) {
+    if (!matchesCalendarFilters(openAppointment, activeFilters)) {
       hiddenNotice = 'The calendar filters hide this appointment.';
-    } else if (!candidatesSearching && !isOnShownCalendar(openAppointment)) {
+    } else if (!candidatesLoading && !isOnShownCalendar(openAppointment)) {
       hiddenNotice = "None of this appointment's calendars are shown.";
     }
   }
@@ -647,7 +647,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   let slotNotice: string | undefined;
   if (
     openSlot &&
-    !candidatesSearching &&
+    !candidatesLoading &&
     !schedules.some((schedule) => getReferenceString(schedule) === openSlot.schedule.reference)
   ) {
     slotNotice = "This blocked time's calendar isn't shown.";
@@ -708,9 +708,9 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       <Box id={sidebarId} className={classes.sidebar} display={calendarsOpen ? undefined : 'none'}>
         <CalendarsPanel
           items={panelItems}
-          candidatesLoading={candidatesSearching}
+          candidatesLoading={candidatesLoading}
           onToggle={toggleCandidate}
-          filters={<CalendarFilters key={fieldsKey} defaultValue={filters} onChange={changeFilters} />}
+          filters={<CalendarFilters key={filterFieldsKey} defaultValue={filters} onChange={changeFilters} />}
           emptyMessage={serviceFacilitiesKey ? undefined : 'Choose a service facility to see its calendars.'}
         />
       </Box>

@@ -755,7 +755,7 @@ describe('SchedulingWorkspace booking', () => {
     });
   });
 
-  describe('The form deciding the calendars on show', () => {
+  describe('The calendar following the booking form', () => {
     test("Shows the calendars found for the form's visit type, then only the ones it names", async () => {
       setup();
       await chooseImagingService();
@@ -774,7 +774,7 @@ describe('SchedulingWorkspace booking', () => {
       expect(calendars()).toStrictEqual(['schedule-dr-rivera', 'schedule-exam-room-a']);
     });
 
-    test('Shows the calendars the checklist hides, until the pane gives way to details', async () => {
+    test('Ignores the Calendars checklist until details replace the booking pane', async () => {
       await medplum.createResource(BOOKED_VISIT);
       setup();
       await settleAutocomplete();
@@ -801,7 +801,7 @@ describe('SchedulingWorkspace booking', () => {
       expect(screen.getByRole('button', { name: `click appointment ${BOOKED_VISIT.id}` })).toBeInTheDocument();
     });
 
-    test("Counts only the form's site of the filters' several, and opens the form on their first", async () => {
+    test("Uses only the form's site when the filters hold several, and reopens the form on their first", async () => {
       setup();
       await settleAutocomplete();
       toggle('Show Calendar Filters');
