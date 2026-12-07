@@ -42,6 +42,7 @@ import {
   Kind,
   parse,
   specifiedRules,
+  stripIgnoredCharacters,
   validate,
 } from 'graphql';
 import type { FhirRequest, FhirResponse, FhirRouteOptions, FhirRouter } from '../fhirrouter';
@@ -547,10 +548,11 @@ class MaxDepthVisitor {
       //     }
       //   )
       // );
+      const query = node.loc?.source?.body ? stripIgnoredCharacters(node.loc.source.body) : undefined;
       this.router.log('warn', 'Query max depth too high', {
         depth: result.depth,
         limit: this.maxDepth,
-        query: node.loc?.source?.body,
+        query,
       });
     }
   }
@@ -641,11 +643,14 @@ class QueryCostVisitor {
         //     extensions: { cost, limit: this.maxCost },
         //   })
         // );
+        // Log once per operation, not once per top-level field
+        const query = node.loc?.source?.body ? stripIgnoredCharacters(node.loc.source.body) : undefined;
         this.router.log('warn', 'GraphQL query too complex', {
           cost,
           limit: this.maxCost,
-          query: node.loc?.source?.body,
+          query,
         });
+        break;
       }
     }
   }
