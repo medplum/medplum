@@ -142,12 +142,13 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
     ref: Ref<CalendarHandle>
   ): JSX.Element {
     // The real grid announces the week it opened on, and nothing is loaded onto the
-    // calendar until it does, and announces each week it is paged to. Its grid reaches a day
-    // past the week either side, as a month view's grid reaches past its month.
+    // calendar until it does, and announces each week it is paged to. Its grid starts a day
+    // before the week, as a month view's starts before its month, and stops a day short of it,
+    // as a Weekdays view's leaves out the Saturday.
     const { onRangeChange } = props;
     const [week, setWeek] = useState(CALENDAR_WEEK);
     useEffect(
-      () => onRangeChange?.({ start: addDays(week.start, -1), end: addDays(week.end, 1) }, week),
+      () => onRangeChange?.({ start: addDays(week.start, -1), end: addDays(week.end, -1) }, week),
       [onRangeChange, week]
     );
     const [pagedTo, setPagedTo] = useState<Date>();
@@ -434,13 +435,13 @@ describe('SchedulingWorkspace booking', () => {
     await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
 
     // From today, as `$find` treats the start as a floor, to the end of the week on show.
-    expect(findDays(get)).toStrictEqual(['2026-08-17', '2026-08-22']);
+    expect(findDays(get)).toStrictEqual(['2026-08-17', '2026-08-21']);
 
     await act(async () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Next week' }));
     });
 
-    expect(findDays(get)).toStrictEqual(['2026-08-23', '2026-08-29']);
+    expect(findDays(get)).toStrictEqual(['2026-08-23', '2026-08-28']);
   });
 
   test('Searches for a weekly series of the length asked for', async () => {

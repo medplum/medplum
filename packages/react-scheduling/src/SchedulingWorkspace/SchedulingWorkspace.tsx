@@ -253,6 +253,17 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     setRange(nextRange);
     setPeriod(nextPeriod);
   }, []);
+  // The days both drawn and in the view's period: a month view's grid reaches into the months
+  // beside it, and a Weekdays view's period keeps the weekend its grid hides.
+  const searchRange = useMemo(
+    () =>
+      range &&
+      period && {
+        start: new Date(Math.max(range.start.getTime(), period.start.getTime())),
+        end: new Date(Math.min(range.end.getTime(), period.end.getTime())),
+      },
+    [range, period]
+  );
 
   // What was selected
   const [selectedAppointment, setSelectedAppointment] = useState<WithId<Appointment>>();
@@ -278,7 +289,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     setNewBlockSlots(undefined);
   }, []);
   const bookingPane = useBookingPane({
-    draft: { defaultServiceFacility, canBypassSchedulingRules, allowRecurring: true, searchRange: period },
+    draft: { defaultServiceFacility, canBypassSchedulingRules, allowRecurring: true, searchRange },
     onOpen: closeForBookingPane,
   });
   const { tab: paneTab, discard, close: closeBooking } = bookingPane;
