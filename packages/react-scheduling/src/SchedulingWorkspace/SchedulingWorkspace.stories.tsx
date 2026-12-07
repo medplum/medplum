@@ -24,6 +24,7 @@ import {
   DIAGNOSIS_VALUE_SET,
   ImagingBenchFixtures,
   inViewerTimezone,
+  MainClinic,
   PatientFixtures,
   PROCEDURE_VALUE_SET,
   SchedulingFixtures,
@@ -88,13 +89,12 @@ export default {
  * a few Providers/Devices/Rooms rows shows real events on the calendar.
  *
  * Click — or drag over — open time on the grid and the booking form opens on the right,
- * headed with the day clicked. Choose "Ultrasound Imaging", then Dr. Maya Rivera, then
- * "Find a time": the search opens on that day rather than today, and the pane widens to
- * lay the times beside the form. Pick one, name a patient ("Jordan"), and book — the
- * pane closes and the appointment appears on the calendar without a reload, because the
- * booking announces what it wrote and the calendar is listening. The toast naming the
- * visit is this story's, raised from `onBooked`: the workspace reports what was booked
- * and leaves how to say so to whatever is hosting it.
+ * headed with the day clicked, with its times beside it. Choose "Ultrasound Imaging", then
+ * Dr. Maya Rivera: the search opens on that day rather than today. Pick one, name a patient
+ * ("Jordan"), and book — the pane closes and the appointment appears on the calendar without
+ * a reload, because the booking announces what it wrote and the calendar is listening.
+ * The toast naming the visit is this story's, raised from `onBooked`: the workspace reports
+ * what was booked and leaves how to say so to whatever is hosting it.
  *
  * The grid highlights the time clicked. Picking a time in the search draws the visit it
  * would book as a draft, hatched and outlined, and it stays drawn while other days are
@@ -127,7 +127,7 @@ export default {
  * The same drawer offers to move the visit. "Reschedule" swaps the details for the form
  * that finds it another time, opened on the visit type and the actors it is held on —
  * for Tuesday's imaging visit, Dr. Rivera, Ultrasound 1 and Exam Room A. Swap the room
- * and find a time and its own hour is offered again, since the search is told to ignore
+ * and its own hour is offered again, since the search is told to ignore
  * the visit being moved. Move it and the drawer goes back to the details, with the event
  * redrawn at its new time behind them.
  *
@@ -160,7 +160,7 @@ export default {
  * @param args - The props set from the Controls panel.
  * @returns The story.
  */
-export const Basic = (args: WorkspaceProps): JSX.Element => <Workspace {...args} />;
+export const Basic = (args: WorkspaceProps): JSX.Element => <Workspace defaultServiceFacility={MainClinic} {...args} />;
 Basic.decorators = [withFixtures(LOCAL_FIXTURES)];
 Basic.argTypes = {
   appointmentCommentMaxLength: { control: { type: 'number', min: 1 } },
@@ -180,7 +180,7 @@ Basic.parameters = { controls: { include: ['appointmentCommentMaxLength'] } };
  * hover either, or click it for its details, and its times are told on its own clock and
  * labelled ET or CT, though the grid still draws it where it falls on yours.
  *
- * Click open time, choose Ultrasound Imaging and Dr. Maya Rivera, then Find a time.
+ * Click open time, then choose Ultrasound Imaging and Dr. Maya Rivera.
  * The times are Rivera's Eastern hours, labelled ET, and the form writes the same zone
  * on the one it keeps.
  *
@@ -189,7 +189,7 @@ Basic.parameters = { controls: { include: ['appointmentCommentMaxLength'] } };
  *
  * @returns The story.
  */
-export const FromADifferentTimezone = (): JSX.Element => <Workspace />;
+export const FromADifferentTimezone = (): JSX.Element => <Workspace defaultServiceFacility={MainClinic} />;
 FromADifferentTimezone.decorators = [withFixtures(ELSEWHERE_FIXTURES)];
 
 /**
@@ -233,7 +233,9 @@ FromADifferentTimezone.decorators = [withFixtures(ELSEWHERE_FIXTURES)];
  *
  * @returns The story.
  */
-export const BypassSchedulingRules = (): JSX.Element => <Workspace canBypassSchedulingRules />;
+export const BypassSchedulingRules = (): JSX.Element => (
+  <Workspace defaultServiceFacility={MainClinic} canBypassSchedulingRules />
+);
 BypassSchedulingRules.decorators = [withFixtures(LOCAL_FIXTURES)];
 
 /**
@@ -246,8 +248,8 @@ BypassSchedulingRules.decorators = [withFixtures(LOCAL_FIXTURES)];
  * visit types on offer are the ones the satellite holds. Click open time and the booking form starts on the
  * satellite too, which is the site the booked appointment records.
  *
- * It is only where the filter starts. Take the pill off and every calendar and appointment comes
- * back.
+ * It is only where the filter starts. Take the pill off and choose the main clinic to see its
+ * calendars instead, or add the main clinic beside it to see both sites' calendars.
  *
  * @returns The story.
  */
@@ -255,6 +257,17 @@ export const AtASite = (): JSX.Element => (
   <Workspace defaultServiceFacility={{ reference: 'Location/satellite-clinic' }} />
 );
 AtASite.decorators = [withFixtures(LOCAL_FIXTURES)];
+
+/**
+ * The workspace as a host opens it without naming a site.
+ *
+ * Every calendar is held somewhere, so nothing is listed or searched for until a service facility
+ * is chosen, and the visit type filter waits on it. The booking form asks for the site first too.
+ *
+ * @returns The story.
+ */
+export const NoSiteChosen = (): JSX.Element => <Workspace />;
+NoSiteChosen.decorators = [withFixtures(LOCAL_FIXTURES)];
 
 interface WorkspaceProps {
   readonly canBypassSchedulingRules?: boolean;

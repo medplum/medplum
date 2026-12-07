@@ -73,10 +73,10 @@ export function AppointmentActorSelect(props: AppointmentActorSelectProps): JSX.
         return candidates.filter((candidate) => getCandidateDisplay(candidate).toLowerCase().includes(needle));
       }
       return resolvedService
-        ? searchScheduleCandidates(medplum, resolvedService, {
+        ? searchScheduleCandidates(medplum, [resolvedService], {
             actorType,
             query,
-            location: serviceFacilityReference ? { reference: serviceFacilityReference } : undefined,
+            locations: serviceFacilityReference ? [{ reference: serviceFacilityReference }] : undefined,
             signal,
           })
         : [];

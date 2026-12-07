@@ -3,6 +3,7 @@
 import type { BusinessHoursInput } from '@fullcalendar/react';
 import { EMPTY, getReferenceString } from '@medplum/core';
 import type { Appointment, HealthcareServiceAvailableTime, Slot } from '@medplum/fhirtypes';
+import type { DateTimeRange } from '../types';
 
 const DayIndexer = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
@@ -65,5 +66,24 @@ export function filterBookedSlots(slots: Slot[], appointments: Appointment[]): S
       }
     }
     return true;
+  });
+}
+
+/**
+ * Cuts ranges at each local midnight they cross, into one piece per day.
+ * @param ranges - The ranges to cut.
+ * @returns The pieces, in order.
+ */
+export function splitAtMidnight(ranges: readonly DateTimeRange[]): DateTimeRange[] {
+  return ranges.flatMap(({ start, end }) => {
+    const pieces: DateTimeRange[] = [];
+    let pieceStart = start;
+    while (pieceStart < end) {
+      const midnight = new Date(pieceStart.getFullYear(), pieceStart.getMonth(), pieceStart.getDate() + 1);
+      const pieceEnd = midnight < end ? midnight : end;
+      pieces.push({ start: pieceStart, end: pieceEnd });
+      pieceStart = pieceEnd;
+    }
+    return pieces;
   });
 }

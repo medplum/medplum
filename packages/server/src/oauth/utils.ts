@@ -64,7 +64,13 @@ import {
   LoginEvent,
   UserAuthenticationEvent,
 } from '../util/auditevent';
-import { getProjectIdFromUrl, getProjectScopedUrl, matchesIpAccessRule, safeFetch } from '../util/url';
+import {
+  getNormalizedPath,
+  getProjectIdFromUrl,
+  getProjectScopedUrl,
+  matchesIpAccessRule,
+  safeFetch,
+} from '../util/url';
 import { getClientRedirectUri, getStandardClientById } from './clients';
 import type { MedplumAccessTokenClaims } from './keys';
 import { generateAccessToken, generateIdToken, generateRefreshToken, generateSecret, verifyJwt } from './keys';
@@ -487,7 +493,7 @@ export async function getMembershipsForLogin(login: Login): Promise<WithId<Proje
  * Returns the project membership for the client application.
  * @param systemRepo - The system repository.
  * @param client - The client application.
- * @param projectId - Optional project ID (e.g. from a project-scoped URL) to restrict the search to.
+ * @param projectId - Optional project ID (e.g. from a project-scoped URL); defaults to the client's own project.
  * @returns The project membership for the client application if found; otherwise undefined.
  */
 export function getClientApplicationMembership(
@@ -502,8 +508,10 @@ export function getClientApplicationMembership(
       value: getReferenceString(client),
     },
   ];
-  if (projectId) {
-    filters.push({ code: 'project', operator: Operator.EQUALS, value: 'Project/' + projectId });
+  // Without a project-scoped URL, only the client's own Project can sign it in
+  const membershipProjectId = projectId ?? client.meta?.project;
+  if (membershipProjectId) {
+    filters.push({ code: 'project', operator: Operator.EQUALS, value: 'Project/' + membershipProjectId });
   }
   return systemRepo.searchOne<ProjectMembership>({ resourceType: 'ProjectMembership', filters });
 }
@@ -802,9 +810,9 @@ export async function setLoginScope(systemRepo: SystemRepository, login: Login, 
 }
 
 export async function getAuthTokens(
-  user: WithId<User | ClientApplication>,
+  user: WithId<User | ClientApplication | Bot>,
   login: WithId<Login>,
-  profile: Reference<ProfileResource>,
+  profile: ProjectMembership['profile'],
   options?: {
     accessLifetime?: string;
     refreshLifetime?: string;
@@ -1413,6 +1421,17 @@ async function tryAddOnBehalfOf(
     return;
   }
 
+  // OAuth routes act on the caller's own login. Log On-Behalf-Of use there before rejecting it.
+  const path = getNormalizedPath(req?.url ?? '').toLowerCase();
+  if (path.startsWith('/oauth2/')) {
+    getLogger().warn('On-Behalf-Of used on OAuth route', {
+      path,
+      project: authState.project.id,
+      membership: authState.membership.id,
+      onBehalfOf: onBehalfOfHeader,
+    });
+  }
+
   if (!authState.membership.admin && !authState.project.superAdmin) {
     throw new OperationOutcomeError(forbidden);
   }
@@ -1495,7 +1514,12 @@ async function tryExternalAuth(
     return undefined;
   }
 
-  const claims = parseJWTPayload(accessToken);
+  let claims: JWTPayload;
+  try {
+    claims = parseJWTPayload(accessToken);
+  } catch {
+    return undefined;
+  }
   if (!hasIssuer(claims)) {
     return undefined;
   }
