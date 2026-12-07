@@ -295,9 +295,11 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const { tab: paneTab, discard, close: closeBooking } = bookingPane;
   const { guard } = discard;
 
-  const calendarFollowsForm = bookingPane.opened;
+  // The Block Time tab blocks calendars whatever the form would book, so the filters decide there.
+  const calendarFollowsForm = bookingPane.opened && paneTab === 'appointment';
   const { filters, filterFieldsKey, changeFilters, activeFilters, searchedServices } = useCalendarFilters({
     draft: bookingPane.draft,
+    bookingOpen: bookingPane.opened,
     calendarFollowsForm,
     defaultServiceFacility,
   });

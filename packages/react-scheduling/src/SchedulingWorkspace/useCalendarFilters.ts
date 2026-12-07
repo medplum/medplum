@@ -12,7 +12,9 @@ import { withFirstSite } from './SchedulingWorkspace.utils';
 export interface CalendarFiltersOptions {
   /** The booking pane's draft, whose site is the filters' first. */
   readonly draft: BookingDraft;
-  /** Whether the calendar follows the booking form rather than the filters, as it does while the pane is open. */
+  /** Whether the booking pane is open, showing the draft rather than following the filters. */
+  readonly bookingOpen: boolean;
+  /** Whether the calendar follows the booking form rather than the filters. */
   readonly calendarFollowsForm: boolean;
   /** The site the filters start on. */
   readonly defaultServiceFacility?: CalendarFilterSite;
@@ -38,11 +40,11 @@ export interface CalendarFiltersState {
  * Holds the filters pane's values, and shares their first site with the booking draft: a site chosen in
  * the form becomes the filters' first, and the filters' first is the site the form opens on.
  *
- * @param options - The draft, whether the calendar follows its form, and the site to start on.
+ * @param options - The draft, whether its pane is open and the calendar follows its form, and the site to start on.
  * @returns The filters, and what narrows the calendar now.
  */
 export function useCalendarFilters(options: CalendarFiltersOptions): CalendarFiltersState {
-  const { draft, calendarFollowsForm, defaultServiceFacility } = options;
+  const { draft, bookingOpen, calendarFollowsForm, defaultServiceFacility } = options;
   const { serviceFacility, service, reset } = draft;
   const [filters, setFilters] = useState<CalendarFilterValues>(() =>
     defaultServiceFacility ? { serviceFacilities: [defaultServiceFacility] } : {}
@@ -59,17 +61,17 @@ export function useCalendarFilters(options: CalendarFiltersOptions): CalendarFil
     }
   }
 
-  // While the calendar follows the filters, the draft holds nothing but the site, and that follows the
+  // While the pane is closed, the draft holds nothing but the site, and that follows the
   // filters' first: after the filters change, and after the form was closed with its site cleared from
   // among several. An effect, as `reset` can't run during render; nothing shows the draft until the pane opens.
   const { serviceFacilities: filterSites, services: filterServices } = filters;
   const firstSite = filterSites?.[0];
   const firstSiteKey = firstSite && getReferenceString(firstSite);
   useEffect(() => {
-    if (!calendarFollowsForm && firstSiteKey !== formSiteKey) {
+    if (!bookingOpen && firstSiteKey !== formSiteKey) {
       reset({ defaultServiceFacility: firstSite });
     }
-  }, [calendarFollowsForm, firstSite, firstSiteKey, formSiteKey, reset]);
+  }, [bookingOpen, firstSite, firstSiteKey, formSiteKey, reset]);
 
   // The same lists while their values hold, so the calendar search keyed on them doesn't run again when
   // the filters follow the form or the panes hand the calendar over.

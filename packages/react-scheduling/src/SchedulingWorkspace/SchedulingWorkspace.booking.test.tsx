@@ -774,6 +774,25 @@ describe('SchedulingWorkspace booking', () => {
       expect(calendars()).toStrictEqual(['schedule-dr-rivera', 'schedule-exam-room-a']);
     });
 
+    test('Leaves the Block Time tab to the filters, keeping the booking answers', async () => {
+      setup();
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      expect(calendars()).toStrictEqual(['schedule-dr-rivera']);
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      });
+      await settleAutocomplete();
+      expect(calendars()).toContain('schedule-dr-okafor');
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
+      });
+      await settleAutocomplete();
+      expect(calendars()).toStrictEqual(['schedule-dr-rivera']);
+    });
+
     test('Ignores the Calendars checklist until details replace the booking pane', async () => {
       await medplum.createResource(BOOKED_VISIT);
       setup();
