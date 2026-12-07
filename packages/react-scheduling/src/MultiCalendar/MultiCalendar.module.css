@@ -185,7 +185,11 @@
    * Clicks pass through it to the time it covers. */
   :global(.appointment.draft) {
     pointer-events: none;
-    background: repeating-linear-gradient(-45deg, var(--appointment-tint) 0 6px, var(--fc-classic-background) 6px 12px);
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--appointment-tint) 0 6px,
+      var(--fc-classic-background) 6px 12px
+    );
 
     &,
     &:not(:focus-visible) {

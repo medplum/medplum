@@ -259,7 +259,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
   const requirements = useMemo(() => getSchedulingRequirements(draft.service), [draft.service]);
   const detailsOutstanding = takesDetails && (!patient || !hasRequiredValues(requirementValues, requirements));
 
-  const finderBlocker = draft.blockedBy ?? (draft.search.searchRangePassed ? SEARCH_RANGE_PASSED_BLOCKER : undefined);
+  const finderBlocker = getFinderBlocker(draft);
   const nextRangeButton = nextRange && (
     <Button variant="outline" onClick={nextRange.onClick}>
       {nextRange.label}
@@ -268,7 +268,6 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
 
   // The first window is back and nothing is holding the search up, so what it found —
   // even if that is nothing — is what is on screen.
-
   const settled = !draft.search.loadingFirstDays && !draft.search.findRequestError && !draft.search.windowError;
 
   // The times scroll apart from the form, so days picked from the calendar above them or the
@@ -1039,6 +1038,17 @@ function buildBooking(options: BuildBookingOptions): Appointment {
  */
 function getSearchedOptionsHint(searched: number, total: number): string {
   return `Showing times for ${searched} of ${total} ways of holding this visit.`;
+}
+
+/**
+ * @param draft - The draft whose search is shown.
+ * @returns What holds the search up, if anything.
+ */
+function getFinderBlocker(draft: BookingDraft): SelectionBlocker | undefined {
+  if (draft.blockedBy) {
+    return draft.blockedBy;
+  }
+  return draft.search.searchRangePassed ? SEARCH_RANGE_PASSED_BLOCKER : undefined;
 }
 
 function formatDay(day: Date): string {

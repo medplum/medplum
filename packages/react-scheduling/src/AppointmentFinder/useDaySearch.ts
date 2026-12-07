@@ -141,7 +141,7 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
     occurrenceCount,
   } = options;
 
-  const [chosenDaySearch, setDaySearch] = useState<DaySearch>(() => openDaySearch(defaultStart ?? new Date()));
+  const [chosenDaySearch, setChosenDaySearch] = useState<DaySearch>(() => openDaySearch(defaultStart ?? new Date()));
   const [combinationLimit, setCombinationLimit] = useState(COMBINATION_WAVE);
 
   // Keyed by day, so bounds that drift within their days, as `new Date()` does, ask nothing new.
@@ -190,7 +190,7 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
   }, [search.loading, search.appointments, daySearch.found, timezone, selectedDayRange, actorResources]);
 
   const chooseDayRange = useCallback((start: Date, end?: Date): void => {
-    setDaySearch(openDaySearch(start, end));
+    setChosenDaySearch(openDaySearch(start, end));
   }, []);
 
   const isDayOnShow = useCallback(
@@ -203,7 +203,7 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
   // `search.appointments` is the settled result of the current window rather than an
   // in-flight one, because the control that calls this is disabled while `loadingMoreDays`.
   const showMoreDays = useCallback((): void => {
-    setDaySearch((previous) => ({
+    setChosenDaySearch((previous) => ({
       original: previous.original,
       range: nextWindow(previous.range),
       found: [...previous.found, ...search.appointments],
@@ -213,7 +213,7 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
   // `original` is carried over, so the days picked stay picked: it is the extension that
   // goes, not the choice of days.
   const reset = useCallback((): void => {
-    setDaySearch(backToFirstWindow);
+    setChosenDaySearch(backToFirstWindow);
     setCombinationLimit(COMBINATION_WAVE);
   }, []);
 
@@ -221,7 +221,7 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
   // actors is not asking about fewer days — unless together they are more than `$find`
   // answers at once, as a series' week soon is, when the days first picked are asked alone.
   const reaskDaysOnShow = useCallback((): void => {
-    setDaySearch((previous) => {
+    setChosenDaySearch((previous) => {
       const everyDay = reaskEveryDayOnShow(previous);
       return getFindWindowError(toSiteWindow(everyDay.range, timezone), occurrenceCount)
         ? backToFirstWindow(previous)
