@@ -155,7 +155,7 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
   const rangeDaySearch = useMemo(
     () =>
       firstDay !== undefined && lastDay !== undefined
-        ? openSearchRange(new Date(firstDay), new Date(lastDay), timezone, occurrenceCount)
+        ? fitSearchRange(new Date(firstDay), new Date(lastDay), timezone, occurrenceCount)
         : undefined,
     [firstDay, lastDay, timezone, occurrenceCount]
   );
@@ -361,7 +361,7 @@ function openDaySearch(start: Date, end: Date = start): DaySearch {
 }
 
 /**
- * Opens the search on days a caller decided, from now on, and no more of them than `$find`
+ * Fits the days a caller decided into one search: from now on, and no more of them than `$find`
  * answers at once.
  * @param firstDay - Local midnight of the first day.
  * @param lastDay - Local midnight of the last day.
@@ -369,7 +369,7 @@ function openDaySearch(start: Date, end: Date = start): DaySearch {
  * @param occurrenceCount - How many weekly occurrences the search is for. Above 1, fewer days fit.
  * @returns The window, with nothing found yet, and how much of the days it covers.
  */
-function openSearchRange(
+function fitSearchRange(
   firstDay: Date,
   lastDay: Date,
   timezone: string | undefined,
