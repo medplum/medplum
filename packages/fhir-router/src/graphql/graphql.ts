@@ -569,8 +569,8 @@ class MaxDepthVisitor {
       let current: DepthRecord = { depth: 0 };
       if (node.kind === Kind.FIELD) {
         if (node.selectionSet?.selections) {
-          current = this.getDepth(...node.selectionSet.selections);
-          current.depth += 1;
+          const inner = this.getDepth(...node.selectionSet.selections);
+          current = { depth: inner.depth + 1, node: inner.node };
         } else {
           current = { depth: 0, node }; // Leaf field node
         }
@@ -589,9 +589,7 @@ class MaxDepthVisitor {
         current = this.getDepth(...node.selectionSet.selections);
       }
 
-      if (current.depth > this.maxDepth) {
-        return current; // Short circuit, no need to keep computing
-      }
+      // No short circuit: the log reports the true max depth. Add an early exit here once the limit is enforced.
       if (current.depth > deepest.depth) {
         deepest = current;
       }
@@ -636,22 +634,21 @@ class QueryCostVisitor {
       const childCost = this.calculateCost(child);
       cost += childCost;
       this.log(child.kind, 'node has final cost', childCost, '(', performance.now() - startTime, 'ms)');
+    }
 
-      if (cost > this.maxCost) {
-        // this.context.reportError(
-        //   new GraphQLError('Query too complex', {
-        //     extensions: { cost, limit: this.maxCost },
-        //   })
-        // );
-        // Log once per operation, not once per top-level field
-        const query = node.loc?.source?.body ? stripIgnoredCharacters(node.loc.source.body) : undefined;
-        this.router.log('warn', 'GraphQL query too complex', {
-          cost,
-          limit: this.maxCost,
-          query,
-        });
-        break;
-      }
+    if (cost > this.maxCost) {
+      // this.context.reportError(
+      //   new GraphQLError('Query too complex', {
+      //     extensions: { cost, limit: this.maxCost },
+      //   })
+      // );
+      // Log once per operation, with the full total. Add an early exit above once the limit is enforced.
+      const query = node.loc?.source?.body ? stripIgnoredCharacters(node.loc.source.body) : undefined;
+      this.router.log('warn', 'GraphQL query too complex', {
+        cost,
+        limit: this.maxCost,
+        query,
+      });
     }
   }
 
@@ -694,10 +691,6 @@ class QueryCostVisitor {
         const fragmentCost = this.calculateCost(...node.selectionSet.selections);
         this.log('Inline fragment on', node.typeCondition?.name.value, 'costs', fragmentCost);
         cost += fragmentCost;
-      }
-
-      if (cost > this.maxCost) {
-        return cost; // Short circuit return, no need to keep processing
       }
     }
 
