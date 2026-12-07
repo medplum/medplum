@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { indexSearchParameterBundle, indexStructureDefinitionBundle } from '@medplum/core';
+import { indexSearchParameterBundle } from '@medplum/core';
 import { readJson, SEARCH_PARAMETER_BUNDLE_FILES } from '@medplum/definitions';
 import type { Bundle, SearchParameter } from '@medplum/fhirtypes';
 import '@testing-library/jest-dom/vitest';
@@ -11,11 +11,7 @@ import { vi } from 'vitest';
 // nothing — silently, with an empty bundle rather than an error. Tests that
 // search need the bundles indexed up front. `searchScheduleCandidates` finds
 // schedules by `Schedule.service-type`, so without this it would appear to find
-// no schedules configured for any service. Resolving a parameter's expression
-// (including `_sort`) also needs the structure definitions, or the search throws
-// "Element definition not found".
-indexStructureDefinitionBundle(readJson('fhir/r4/profiles-types.json') as Bundle);
-indexStructureDefinitionBundle(readJson('fhir/r4/profiles-resources.json') as Bundle);
+// no schedules configured for any service.
 for (const filename of SEARCH_PARAMETER_BUNDLE_FILES) {
   indexSearchParameterBundle(readJson(filename) as Bundle<SearchParameter>);
 }
@@ -63,3 +59,9 @@ window.AnimationEvent = AnimationEvent;
 // moves the active option.
 // See: https://github.com/jsdom/jsdom/issues/1695#issuecomment-449931788
 Element.prototype.scrollIntoView = vi.fn();
+
+// MockClient resolves `_sort` and search filters against the global search
+// parameter registry, so it has to be indexed before any search runs.
+for (const filename of SEARCH_PARAMETER_BUNDLE_FILES) {
+  indexSearchParameterBundle(readJson(filename) as Bundle<SearchParameter>);
+}

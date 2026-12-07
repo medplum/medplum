@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Period, Resource, SearchParameter } from '@medplum/fhirtypes';
+import { LRUCache } from '../cache';
+import type { FhirPathAtom } from '../fhirpath/atoms';
 import { evalFhirPathTyped } from '../fhirpath/parse';
 import { toPeriod, toTypedValue } from '../fhirpath/utils';
 import type { TypedValue } from '../types';
@@ -35,6 +37,16 @@ export function matchesSearchRequest(resource: Resource, searchRequest: SearchRe
   return true;
 }
 
+function getSearchExpression(resourceType: string, searchParam: SearchParameter): FhirPathAtom | string {
+  try {
+    return getSearchParameterDetails(resourceType, searchParam).parsedExpression;
+  } catch {
+    return searchParam.expression as string;
+  }
+}
+
+const searchExprCache = new LRUCache<FhirPathAtom>(1000);
+
 /**
  * Determines if the resource matches the search filter.
  * @param resource - The resource that was created or updated.
@@ -48,8 +60,10 @@ function matchesSearchFilter(resource: Resource, searchRequest: SearchRequest, f
     return false;
   }
   const typedValues = evalFhirPathTyped(
-    getSearchParameterDetails(searchRequest.resourceType, searchParam).parsedExpression,
-    [toTypedValue(resource)]
+    getSearchExpression(searchRequest.resourceType, searchParam),
+    [toTypedValue(resource)],
+    undefined,
+    searchExprCache
   );
   if (filter.operator === Operator.MISSING || filter.operator === Operator.PRESENT) {
     return matchesMissingOrPresent(typedValues, filter);

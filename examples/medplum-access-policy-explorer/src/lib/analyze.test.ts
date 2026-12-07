@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { indexSearchParameter, indexStructureDefinitionBundle } from '@medplum/core';
-import { readJson } from '@medplum/definitions';
-import type { AccessPolicy, Bundle, Observation, Patient, SearchParameter } from '@medplum/fhirtypes';
+import { indexSearchParameter } from '@medplum/core';
+import type { AccessPolicy, Observation, Patient, SearchParameter } from '@medplum/fhirtypes';
 import { explain, findDeadEntries, findFieldIssues, matrixCell, OTHER_TYPE, searchScope } from './analyze';
 import type { AccessRow } from './merge';
 import { mergeAccessPolicies } from './merge';
@@ -87,11 +86,6 @@ describe('mergeAccessPolicies', () => {
 });
 
 describe('analysis', () => {
-  beforeAll(() => {
-    // Core's search matching crawls element definitions to build search parameter details
-    indexStructureDefinitionBundle(readJson('fhir/r4/profiles-resources.json') as Bundle);
-  });
-
   const observation = (status: Observation['status']): Observation => ({
     resourceType: 'Observation',
     status,
