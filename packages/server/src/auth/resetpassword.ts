@@ -1,12 +1,21 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Filter, WithId } from '@medplum/core';
-import { allOk, badRequest, concatUrls, createReference, escapeSearchValue, Operator, resolveId } from '@medplum/core';
-import type { Project, User, UserSecurityRequest } from '@medplum/fhirtypes';
+import {
+  allOk,
+  badRequest,
+  concatUrls,
+  createReference,
+  escapeSearchValue,
+  getReferenceString,
+  Operator,
+  resolveId,
+} from '@medplum/core';
+import type { Project, ProjectMembership, User, UserSecurityRequest } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { body } from 'express-validator';
 import { getConfig } from '../config/loader';
-import { sendEmail } from '../email/email';
+import { sendSystemEmail } from '../email/systemEmail';
 import { sendOutcome } from '../fhir/outcomes';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo } from '../fhir/repo';
@@ -72,8 +81,8 @@ export async function resetPasswordHandler(req: Request, res: Response): Promise
   const url = await resetPassword(systemRepo, user, 'reset', req.body.redirectUri);
 
   if (req.body.sendEmail !== false) {
-    const project = user.project ? await systemRepo.readReference<Project>(user.project) : undefined;
-    await sendEmail(
+    const project = await projectForReset(systemRepo, user);
+    await sendSystemEmail(
       systemRepo,
       {
         to: user.email,
@@ -97,6 +106,27 @@ export async function resetPasswordHandler(req: Request, res: Response): Promise
   }
 
   sendOutcome(res, allOk);
+}
+
+/**
+ * Finds the clinic whose email settings a password reset should use.
+ * A project-scoped user belongs to one project. A server-scoped user is used only when they belong to exactly one project,
+ * which is how each Sayvo clinic's staff are set up. Anyone in several projects gets the server's shared sender.
+ * @param systemRepo - The system repository to use.
+ * @param user - The user resetting their password.
+ * @returns The project, or undefined if there is not exactly one.
+ */
+async function projectForReset(systemRepo: SystemRepository, user: WithId<User>): Promise<WithId<Project> | undefined> {
+  if (user.project) {
+    return systemRepo.readReference<Project>(user.project);
+  }
+  const memberships = await systemRepo.searchResources<ProjectMembership>({
+    resourceType: 'ProjectMembership',
+    filters: [{ code: 'user', operator: Operator.EQUALS, value: getReferenceString(user) }],
+    count: 5,
+  });
+  const ids = [...new Set(memberships.map((m) => resolveId(m.project)).filter((id): id is string => !!id))];
+  return ids.length === 1 ? systemRepo.readResource<Project>('Project', ids[0]) : undefined;
 }
 
 /**

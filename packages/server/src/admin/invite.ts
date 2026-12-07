@@ -35,7 +35,7 @@ import { bcryptHashPassword, createProjectMembership, isPractitionerEmailDomainA
 import { getConfig } from '../config/loader';
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../constants';
 import { getAuthenticatedContext, tryGetRequestContext } from '../context';
-import { sendEmail } from '../email/email';
+import { sendSystemEmail } from '../email/systemEmail';
 import { getAllowedProjects, getRepoForProjects } from '../fhir/accesspolicy';
 import { getDefaultAccessPolicy, getDefaultPatientAccessPolicy } from '../fhir/default-access-policies';
 import type { SystemRepository } from '../fhir/repo';
@@ -612,10 +612,10 @@ async function sendInviteEmail(
       '',
     ].join('\n');
   }
-  // A server-scoped user is shared with other projects, so their mail must not go through this project's SMTP
-  const emailProject = user.project?.reference === getReferenceString(request.project) ? request.project : undefined;
+  // Sayvo: each clinic is its own project, so an invite goes out through the inviting clinic's own email settings when it has
+  // them. A clinic with none, or whose settings fail, uses the server's shared sender.
   try {
-    await sendEmail(systemRepo, options, emailProject);
+    await sendSystemEmail(systemRepo, options, request.project);
   } catch (err) {
     getLogger().warn('Invite email failed', { projectId: request.project.id, err: normalizeErrorString(err) });
     // A common error for new self-hosted Medplum servers is that SES is not configured.
