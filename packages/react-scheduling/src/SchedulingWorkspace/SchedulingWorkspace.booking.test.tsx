@@ -35,11 +35,13 @@ import {
 import { installAutocompleteTimers, removePill, settleAutocomplete } from '../test-utils/asyncAutocomplete';
 import {
   addRow,
+  changeSite,
   chooseActor,
   chooseImagingService,
   choosePatient,
   chooseRepeat,
   chooseSecondOfferedTime,
+  chooseSite,
   clickBook,
   codePill,
   durationEditorButton,
@@ -124,6 +126,7 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
   MultiCalendar: forwardRef(function MultiCalendar(
     props: {
       sources?: {
+        schedule?: { id?: string };
         appointments: Appointment[];
         slots?: Slot[];
         interactive?: boolean;
@@ -198,6 +201,13 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
               click slot {slot.id}
             </button>
           ))}
+        {/* Stands in for the columns the real grid draws, one per calendar. */}
+        <div data-testid="calendars">
+          {(props.sources ?? [])
+            .map((source) => source.schedule?.id)
+            .filter(Boolean)
+            .join(',')}
+        </div>
         {/* Stands in for the highlight the real grid draws over the interval it is given. */}
         <div data-testid="marked-time">{props.selection ? props.selection.start.toISOString() : 'none'}</div>
         <div data-testid="selected-id">{props.selectedId ?? 'none'}</div>
@@ -302,6 +312,14 @@ function markedTime(): string {
  */
 function proposedTime(): string {
   return screen.getByTestId('proposed-time').textContent ?? '';
+}
+
+/**
+ * The calendars drawn.
+ * @returns Their Schedules' ids, in the order they are drawn.
+ */
+function calendars(): string[] {
+  return (screen.getByTestId('calendars').textContent ?? '').split(',').filter(Boolean);
 }
 
 describe('SchedulingWorkspace booking', () => {
@@ -734,6 +752,95 @@ describe('SchedulingWorkspace booking', () => {
 
       expect(bookingPaneHeading()).toBeInTheDocument();
       expect(detailsPane()).not.toBeInTheDocument();
+    });
+  });
+
+  describe('The form deciding the calendars on show', () => {
+    test("Shows the calendars found for the form's visit type, then only the ones it names", async () => {
+      setup();
+      await chooseImagingService();
+      expect(calendars()).toStrictEqual([
+        'schedule-dr-rivera',
+        'schedule-dr-okafor',
+        'schedule-exam-room-a',
+        'schedule-exam-room-b',
+        'schedule-ultrasound-1',
+        'schedule-ultrasound-2',
+      ]);
+
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      await chooseActor(/room/i, 'exam', 'Exam Room A');
+
+      expect(calendars()).toStrictEqual(['schedule-dr-rivera', 'schedule-exam-room-a']);
+    });
+
+    test('Shows the calendars the checklist hides, until the pane gives way to details', async () => {
+      await medplum.createResource(BOOKED_VISIT);
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      fireEvent.click(await screen.findByRole('button', { name: /Dr. Maya Rivera/, pressed: true }));
+      expect(calendars()).not.toContain('schedule-dr-rivera');
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      expect(calendars()).toContain('schedule-dr-rivera');
+
+      await clickBookedVisit();
+      expect(calendars()).not.toContain('schedule-dr-rivera');
+      expect(
+        within(detailsPane() as HTMLElement).getByText("None of this appointment's calendars are shown.")
+      ).toBeInTheDocument();
+    });
+
+    test("Draws the appointments at the form's site whatever their visit type", async () => {
+      await medplum.createResource({ ...BOOKED_VISIT, serviceType: [{ text: 'Telehealth Consult' }] });
+      setup();
+      await chooseImagingService();
+
+      expect(screen.getByRole('button', { name: `click appointment ${BOOKED_VISIT.id}` })).toBeInTheDocument();
+    });
+
+    test("Counts only the form's site of the filters' several, and opens the form on their first", async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await chooseSite('sat', 'Uro Associates - Satellite');
+      expect(calendars()).toContain('schedule-satellite-room');
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      expect(calendars()).not.toContain('schedule-satellite-room');
+      expect(calendars()).toContain('schedule-exam-room-a');
+
+      // The form's site is cleared, which leaves the filters' two alone.
+      await removePill('Uro Associates - Main Clinic');
+      toggle('Hide Booking');
+      await answer('Discard changes');
+      toggle('Show Booking');
+      await settleAutocomplete();
+
+      const pane = screen.getByRole('region', { name: 'Book appointment' });
+      expect(within(pane).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+    });
+
+    test("Makes the form's site the filters' first, and opens the form on the filters' first", async () => {
+      setup();
+      await settleAutocomplete();
+      await changeSite('Uro Associates - Main Clinic', 'sat', 'Uro Associates - Satellite');
+      toggle('Show Calendar Filters');
+      await answer('Discard changes');
+
+      const filters = screen.getByRole('group', { name: 'Filter calendars' });
+      expect(within(filters).getByText('Uro Associates - Satellite')).toBeInTheDocument();
+      expect(within(filters).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+
+      await changeSite('Uro Associates - Satellite', 'main', 'Uro Associates - Main Clinic');
+      toggle('Show Booking');
+      await settleAutocomplete();
+
+      const pane = screen.getByRole('region', { name: 'Book appointment' });
+      expect(within(pane).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
     });
   });
 

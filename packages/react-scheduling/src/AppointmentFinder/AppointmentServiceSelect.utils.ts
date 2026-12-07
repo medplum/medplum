@@ -47,3 +47,20 @@ export function isServiceKeptAtLocation(
   }
   return held.some((site) => site.reference === reference);
 }
+
+/**
+ * Keeps the chosen services that survive a move to any of several sites, by
+ * {@link isServiceKeptAtLocation}. With no site at all, every one is kept.
+ *
+ * @param services - The services chosen.
+ * @param locations - The sites moved to.
+ * @returns The services still standing at any of them.
+ */
+export function keepServicesAtLocations<T extends HealthcareService>(
+  services: readonly T[],
+  locations: readonly (Reference<Location> | WithId<Location>)[]
+): T[] {
+  return locations.length === 0
+    ? [...services]
+    : services.filter((service) => locations.some((location) => isServiceKeptAtLocation(service, location)));
+}

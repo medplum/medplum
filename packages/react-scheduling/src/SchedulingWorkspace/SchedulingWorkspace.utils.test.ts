@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import { TimezoneExtensionURI } from '@medplum/core';
-import type { Appointment, Practitioner, Schedule, Slot } from '@medplum/fhirtypes';
+import type { Appointment, HealthcareService, Practitioner, Schedule, Slot } from '@medplum/fhirtypes';
 import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
 import { formatZonedTime, isViewerTimezone } from '../timezones';
 import {
@@ -10,6 +10,7 @@ import {
   formatWhen,
   getCalendarTimezones,
   isPastEditWindow,
+  withFirstSite,
 } from './SchedulingWorkspace.utils';
 
 const EASTERN = 'America/New_York';
@@ -153,5 +154,34 @@ describe('filterSlotsByDrawnAppointments', () => {
       drawnVisit,
       drawnBuffer,
     ]);
+  });
+});
+
+describe('withFirstSite', () => {
+  const main = { reference: 'Location/main' };
+  const satellite = { reference: 'Location/satellite' };
+  const annex = { reference: 'Location/annex' };
+  const mainOnly: WithId<HealthcareService> = { resourceType: 'HealthcareService', id: 'main-only', location: [main] };
+
+  test('Changes nothing when the site is already first, or is cleared from among several', () => {
+    const filters = { serviceFacilities: [main, satellite] };
+    expect(withFirstSite(filters, main)).toBe(filters);
+    expect(withFirstSite(filters, undefined)).toBe(filters);
+  });
+
+  test('Moves a site the filters hold up to first, and otherwise puts it in place of the first', () => {
+    const filters = { serviceFacilities: [main, satellite], services: [mainOnly] };
+    expect(withFirstSite(filters, satellite)).toStrictEqual({
+      serviceFacilities: [satellite, main],
+      services: [mainOnly],
+    });
+    expect(withFirstSite(filters, annex)).toStrictEqual({ serviceFacilities: [annex, satellite], services: [] });
+  });
+
+  test('Clears a lone site, keeping the visit types for the next one', () => {
+    expect(withFirstSite({ serviceFacilities: [main], services: [mainOnly] }, undefined)).toStrictEqual({
+      serviceFacilities: [],
+      services: [mainOnly],
+    });
   });
 });
