@@ -22,6 +22,7 @@ import { agentStatsHandler } from './operations/agentstats';
 import { agentStatusHandler } from './operations/agentstatus';
 import { agentUpgradeHandler } from './operations/agentupgrade';
 import { aiOperationHandler } from './operations/ai';
+import { assembleHandler } from './operations/assemble';
 import { asyncJobCancelHandler } from './operations/asyncjobcancel';
 import { binaryPresignedUrlHandler } from './operations/binary-presigned-url';
 import { binaryScanHandler } from './operations/binary-scan';
@@ -410,6 +411,11 @@ function initInternalFhirRouter(): FhirRouter {
   router.add('POST', '/Patient/:id/$generate-smart-health-link', generateSmartHealthLinkHandler);
   router.add('POST', '/$resolve-smart-health-link', resolveSmartHealthLinkHandler);
 
+  // Questionnaire $assemble operation
+  router.add('GET', '/Questionnaire/:id/$assemble', assembleHandler);
+  router.add('POST', '/Questionnaire/:id/$assemble', assembleHandler);
+  router.add('POST', '/Questionnaire/$assemble', assembleHandler);
+
   // QuestionnaireResponse $extract operation
   router.add('GET', '/QuestionnaireResponse/:id/$extract', extractHandler);
   router.add('POST', '/QuestionnaireResponse/:id/$extract', extractHandler);
@@ -459,12 +465,22 @@ function initInternalFhirRouter(): FhirRouter {
     return [allOk];
   });
 
-  // Resend subscriptions
+  // Resend subscriptions for the current version
   router.add('POST', '/:resourceType/:id/$resend', async (req: FhirRequest) => {
     const ctx = getAuthenticatedContext();
     const { resourceType, id } = req.params as { resourceType: ResourceType; id: string };
     const options = req.body as ResendSubscriptionsOptions | undefined;
-    await ctx.repo.resendSubscriptions(resourceType, id, options);
+    // The version is only specified in the URL, using the versioned route below
+    await ctx.repo.resendSubscriptions(resourceType, id, { ...options, versionId: undefined });
+    return [allOk];
+  });
+
+  // Resend subscriptions for a specific historical version
+  router.add('POST', '/:resourceType/:id/_history/:vid/$resend', async (req: FhirRequest) => {
+    const ctx = getAuthenticatedContext();
+    const { resourceType, id, vid } = req.params as { resourceType: ResourceType; id: string; vid: string };
+    const options = req.body as ResendSubscriptionsOptions | undefined;
+    await ctx.repo.resendSubscriptions(resourceType, id, { ...options, versionId: vid });
     return [allOk];
   });
 
@@ -513,6 +529,10 @@ protectedRoutes.use('{*splat}', async function routeFhirRequest(req: Request, re
       graphqlMaxSearches: ctx.project.systemSetting?.find((s) => s.name === 'graphqlMaxSearches')?.valueInteger,
       readonlyBatchOnReader: ctx.project.systemSetting?.find((s) => s.name === 'readonlyBatchOnReader')?.valueBoolean,
       searchOnReader: ctx.project.systemSetting?.find((s) => s.name === 'searchOnReader')?.valueBoolean,
+      searchOnReaderResourceTypes: ctx.project.systemSetting
+        ?.find((s) => s.name === 'searchOnReaderResourceTypes')
+        ?.valueString?.split(',')
+        .map((t) => t.trim()),
       transactions: ctx.project.features?.includes('transaction-bundles'),
     },
   };

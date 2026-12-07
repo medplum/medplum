@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import { badRequest, createReference, OperationOutcomeError } from '@medplum/core';
-import type { Login, Patient, Project, ProjectMembership, Reference, User } from '@medplum/fhirtypes';
+import type { AccessPolicy, Login, Patient, Project, ProjectMembership, Reference, User } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
-import { body } from 'express-validator';
 import { sendOutcome } from '../fhir/outcomes';
+import { readMembershipReference } from '../fhir/projectmembership';
 import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
 import { setLoginMembership } from '../oauth/utils';
-import { makeValidationMiddleware } from '../util/validator';
+import { makeValidationMiddleware, stringField } from '../util/validator';
 import { createProfile, createProjectMembership, getOpenRegistrationAccessPolicy, sendLoginResult } from './utils';
 
 export const newPatientValidator = makeValidationMiddleware([
-  body('login').notEmpty().withMessage('Missing login'),
-  body('projectId').notEmpty().withMessage('Project ID is required'),
+  stringField('login', 'Missing login').notEmpty(),
+  stringField('projectId', 'Project ID is required').notEmpty(),
 ]);
 
 /**
@@ -77,16 +77,16 @@ async function createPatient(
     throw new OperationOutcomeError(badRequest('Project does not allow open registration'));
   }
 
+  const policy = await readMembershipReference<AccessPolicy>(
+    systemRepo,
+    createReference(project),
+    policyRef,
+    ['AccessPolicy'],
+    { allowLinkedProjects: true }
+  );
   const profile = (await createProfile(systemRepo, project, 'Patient', firstName, lastName, user.email)) as Patient;
-  const policy = await systemRepo.readReference(policyRef);
-  const membership = await createProjectMembership(systemRepo, user, project, profile, {
+  // The caller sets the membership on the login with `setLoginMembership`
+  return createProjectMembership(systemRepo, user, project, profile, {
     accessPolicy: createReference(policy),
   });
-
-  await systemRepo.updateResource<Login>({
-    ...login,
-    project: createReference(project),
-    membership: createReference(membership),
-  });
-  return membership;
 }

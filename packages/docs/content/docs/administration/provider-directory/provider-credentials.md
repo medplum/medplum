@@ -23,7 +23,7 @@ The next sections discuss how to populate these elements for state medical licen
 
 {{< tip title="Looking up provider data" >}}
 
-Rather than entering NPI, taxonomy, and license data by hand, you can pull much of it from the public [NPPES NPI Registry](https://npiregistry.cms.hhs.gov/api-page) maintained by CMS. See the [NPPES Lookup Bot](https://github.com/medplum/medplum/tree/main/examples/medplum-demo-bots/src/nppes-lookup.ts) for a thin wrapper around the registry API that you can call from another bot to populate `Practitioner.identifier` (NPI), `Practitioner.qualification`, and `PractitionerRole.specialty` (NUCC taxonomy codes).
+Rather than entering NPI, taxonomy, and license data by hand, you can pull much of it from the public [NPPES NPI Registry](https://npiregistry.cms.hhs.gov/api-page) maintained by CMS. The [NPPES Lookup Bot](https://github.com/medplum/medplum/tree/main/examples/medplum-demo-bots/src/nppes-lookup.ts) searches the registry and returns a FHIR Bundle of `Practitioner` and `PractitionerRole` resources, without saving anything. It populates `Practitioner.identifier` (NPI), `Practitioner.qualification` (state licenses with the `practitioner-qualification` extension described below, plus credentials such as MD), and `PractitionerRole.specialty` (NUCC taxonomy codes). NPPES doesn't report whether a license is active, so the bot sets the extension's `status` to `unknown`; verify licenses with the issuing state before relying on them.
 
 {{< /tip >}}
 
@@ -42,6 +42,34 @@ To augment the `issuer`, the Davinci PDEX implementation guide [defines an exten
 
 {{< code-example file="packages/examples/src/fhir-datastore/provider-credentials.ts" language="ts" blocks="practitioner-head,qualifications-head,license,qualifications-tail,practitioner-tail" >}}
 </details>
+
+## DEA Registrations
+
+Prescribers of controlled substances must hold a Drug Enforcement Administration (DEA) registration in each state where they prescribe. A practitioner licensed in several states will often have several DEA numbers, each with its own state and expiration date.
+
+Neither the base FHIR specification nor [US Core](https://hl7.org/fhir/us/core/StructureDefinition-us-core-practitioner.html) defines a DEA-specific element. Following the Da Vinci PDEX Plan-Net pattern used for medical licenses above, model each DEA registration as its own `Practitioner.qualification` entry:
+
+| Element                                     | Value                                                                                                                                                                            |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `qualification[i].identifier`               | The DEA number, with `system` set to the [HL7 DEA NamingSystem](https://terminology.hl7.org/NamingSystem-USDEANumber.html) `http://terminology.hl7.org/NamingSystem/USDEANumber` |
+| `qualification[i].code`                     | `DEA` from the HL7 identifier type code system (`http://terminology.hl7.org/CodeSystem/v2-0203`)                                                                                 |
+| `qualification[i].period`                   | The registration's validity period. Set `period.end` to the expiration date                                                                                                      |
+| `qualification[i].issuer`                   | The Drug Enforcement Administration (not the state)                                                                                                                              |
+| `practitioner-qualification` → `whereValid` | The state the registration covers, as a USPS postal code                                                                                                                         |
+
+Keeping each registration in its own `qualification` entry ties the DEA number, state, and expiration date together, which a flat list in `Practitioner.identifier` cannot do.
+
+<details>
+<summary>Example</summary>
+
+{{< code-example file="packages/examples/src/fhir-datastore/provider-credentials.ts" language="ts" blocks="practitioner-head,qualifications-head,dea,qualifications-tail,practitioner-tail" >}}
+</details>
+
+{{< note >}}
+
+The standard `identifier` search parameter only searches `Practitioner.identifier`, not `Practitioner.qualification.identifier`. If you need to look up practitioners by DEA number, also copy each DEA number into `Practitioner.identifier` with the same `system`. Some integrations, such as [DoseSpot](/docs/integration/dosespot/enroll-user#dea-number-identifier), read DEA numbers from `Practitioner.identifier`.
+
+{{< /note >}}
 
 ## Medical Specialty
 

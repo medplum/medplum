@@ -25,6 +25,7 @@ import type { ServerConfig } from '../config/utils';
 import { AUTH_CODE_EXPIRATION_MS } from '../constants';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from '../fhir/repo';
+import { getCacheRedis } from '../redis';
 import {
   addTestUser,
   createTestProject,
@@ -34,7 +35,7 @@ import {
 } from '../test.setup';
 import { mockFetchJson, mockFetchStatus, mockFetchText } from '../test.setup.fetch';
 import { validateClientCert } from './cert';
-import { generateSecret, verifyJwt } from './keys';
+import { generateRefreshToken, generateSecret, verifyJwt } from './keys';
 import { hashCode } from './utils';
 
 const {
@@ -135,6 +136,7 @@ describe('OAuth2 Token', () => {
   let gcipMissingKeyClient: ClientApplication;
   let invalidAuthClient: ClientApplication;
   let systemRepo: SystemRepository;
+  let userRepo: Repository;
 
   beforeAll(async () => {
     config = await loadTestConfig();
@@ -193,6 +195,7 @@ describe('OAuth2 Token', () => {
 
     // Set the test user password
     await setPassword(systemRepo, user, password);
+    userRepo = systemRepo.withOverrideConfig({ author: membership.profile });
 
     // Create a new client application with external auth
     externalAuthClient = await createClient(systemRepo, {
@@ -562,6 +565,37 @@ describe('OAuth2 Token', () => {
     expect(res3.body.error_description).toBe('Invalid client');
   });
 
+  test('Client credentials without project-scoped URL uses membership in project of client', async () => {
+    const { client, project: homeProject, membership } = await createTestProject({ withClient: true });
+    const { project: otherProject } = await createTestProject();
+    const systemRepo = getGlobalSystemRepo();
+    await withTestContext(() =>
+      systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(otherProject),
+        user: createReference(client),
+        profile: createReference(client),
+      })
+    );
+    // Rewrite the home membership so the other one is stored first
+    await withTestContext(() => systemRepo.updateResource({ ...membership, userName: randomUUID() }));
+
+    const credentials = { grant_type: 'client_credentials', client_id: client.id, client_secret: client.secret };
+    const res = await request(app).post('/oauth2/token').type('form').send(credentials);
+    expect(res).toHaveStatus(200);
+    expect(res.body.project.reference).toBe(getReferenceString(homeProject));
+
+    await withTestContext(() => systemRepo.deleteResource('ProjectMembership', membership.id));
+
+    const res2 = await request(app).post('/oauth2/token').type('form').send(credentials);
+    expect(res2).toHaveStatus(400);
+    expect(res2.body.error_description).toBe('Invalid client');
+
+    const basicAuth = 'Basic ' + encodeBase64(client.id + ':' + client.secret);
+    const res3 = await request(app).get('/fhir/R4/Patient').set('Authorization', basicAuth).send();
+    expect(res3).toHaveStatus(401);
+  });
+
   test('Client credentials IP address restriction', async () => {
     const { client } = await createTestProject({
       withClient: true,
@@ -788,6 +822,81 @@ describe('OAuth2 Token', () => {
     expect(res2.body.id_token).toBeDefined();
     expect(res2.body.access_token).toBeDefined();
     expect(res2.body.refresh_token).toBeUndefined();
+  });
+
+  test('Logs pkceOptional code redemption without PKCE or client authentication', async () => {
+    const codeVerifier = randomUUID();
+    const challenge = { codeChallenge: hashCode(codeVerifier), codeChallengeMethod: 'S256' };
+
+    // Each redemption uses a fresh client so the per-client log throttle does not suppress it
+    const redeem = async (
+      login: Record<string, string>,
+      token: (client: WithId<ClientApplication>) => Record<string, string | string[]>,
+      basicAuth?: (client: WithId<ClientApplication>) => string
+    ): Promise<Record<string, unknown> | undefined> => {
+      const client = await systemRepo.createResource<ClientApplication>({
+        resourceType: 'ClientApplication',
+        secret: generateSecret(32),
+        pkceOptional: true,
+      });
+      const res = await request(app)
+        .post('/auth/login')
+        .type('json')
+        .send({ clientId: client.id, email, password, ...login });
+      expect(res).toHaveStatus(200);
+
+      const warnSpy = vi.spyOn(MedplumCore.Logger.prototype, 'warn');
+      let tokenReq = request(app).post('/oauth2/token').type('form');
+      if (basicAuth) {
+        tokenReq = tokenReq.set('Authorization', 'Basic ' + Buffer.from(basicAuth(client)).toString('base64'));
+      }
+      const res2 = await tokenReq.send({ grant_type: 'authorization_code', code: res.body.code, ...token(client) });
+      expect(res2).toHaveStatus(200);
+      const call = warnSpy.mock.calls.find(
+        ([msg]) => msg === 'Authorization code redeemed by pkceOptional client without verification'
+      );
+      warnSpy.mockRestore();
+      return call?.[1] as Record<string, unknown> | undefined;
+    };
+
+    // Client secret: not logged
+    expect(await redeem({}, (c) => ({ client_id: c.id, client_secret: c.secret as string }))).toBeUndefined();
+
+    // Valid code verifier: not logged
+    expect(await redeem(challenge, () => ({ code_verifier: codeVerifier }))).toBeUndefined();
+
+    // Code challenge without verifier or client authentication: logged
+    expect(await redeem(challenge, () => ({}))).toMatchObject({
+      reason: 'no-pkce-no-client-auth',
+      authMethod: 'none',
+      hasCodeChallenge: true,
+      hasCodeVerifier: false,
+      clientIdPresented: false,
+    });
+
+    // Wrong code verifier, even with a client secret: logged
+    expect(
+      await redeem(challenge, (c) => ({ client_id: c.id, client_secret: c.secret as string, code_verifier: 'wrong' }))
+    ).toMatchObject({ reason: 'invalid-code-verifier', authMethod: 'client_secret_post', hasCodeVerifier: true });
+
+    // Non-string code verifier: logged, and does not break the request
+    expect(await redeem(challenge, () => ({ code_verifier: ['a', 'b'] }))).toMatchObject({
+      reason: 'invalid-code-verifier',
+      hasCodeVerifier: true,
+    });
+
+    // Basic auth header with a client ID but no secret is not client authentication: logged
+    expect(
+      await redeem(
+        {},
+        () => ({}),
+        (c) => c.id
+      )
+    ).toMatchObject({
+      reason: 'no-pkce-no-client-auth',
+      authMethod: 'client_secret_basic',
+      clientIdPresented: true,
+    });
   });
 
   test('Authorization code token with wrong client secret', async () => {
@@ -2051,11 +2160,25 @@ describe('OAuth2 Token', () => {
     });
   });
 
+  test('Client assertion with invalid JSON payload', async () => {
+    const res = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: OAuthGrantType.ClientCredentials,
+      client_assertion_type: OAuthClientAssertionType.JwtBearer,
+      client_assertion: 'eyJhbGciOiJIUzI1NiJ9.dWk.sig', // payload base64url-decodes to "ui"
+    });
+    expect(res).toHaveStatus(400);
+    expect(res.body).toMatchObject({
+      error: 'invalid_request',
+      error_description: 'Invalid client assertion',
+    });
+  });
+
   test('Smart App Launch tokens', async () => {
     // Create a SmartAppLaunch
     const launch = await withTestContext(() =>
-      systemRepo.createResource<SmartAppLaunch>({
+      userRepo.createResource<SmartAppLaunch>({
         resourceType: 'SmartAppLaunch',
+        meta: { project: project.id },
         patient: { reference: `Patient/${randomUUID()}` },
         encounter: { reference: `Encounter/${randomUUID()}` },
       })
@@ -2084,6 +2207,31 @@ describe('OAuth2 Token', () => {
   });
 
   test.each([
+    ['another user', () => systemRepo, async () => project.id],
+    ['another project', () => userRepo, async () => (await createTestProject()).project.id],
+  ])('Smart App Launch from %s', async (_, getRepo, getProjectId) => {
+    const launchProjectId = await getProjectId();
+    const launch = await withTestContext(() =>
+      getRepo().createResource<SmartAppLaunch>({
+        resourceType: 'SmartAppLaunch',
+        meta: { project: launchProjectId },
+        patient: { reference: `Patient/${randomUUID()}` },
+      })
+    );
+
+    const res = await request(app).post('/auth/login').type('json').send({
+      clientId: client.id,
+      launch: launch.id,
+      email,
+      password,
+      codeChallenge: 'xyz',
+      codeChallengeMethod: 'plain',
+    });
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('Invalid launch');
+  });
+
+  test.each([
     {
       fieldName: 'patient',
       resourceType: 'Patient',
@@ -2105,8 +2253,9 @@ describe('OAuth2 Token', () => {
 
       // Create a SmartAppLaunch with both reference and identifier
       const launch = await withTestContext(() =>
-        systemRepo.createResource<SmartAppLaunch>({
+        userRepo.createResource<SmartAppLaunch>({
           resourceType: 'SmartAppLaunch',
+          meta: { project: project.id },
           [fieldName]: {
             reference: `${resourceType}/${fhirId}`,
             identifier: {
@@ -2634,6 +2783,91 @@ describe('OAuth2 Token', () => {
     expect(res.body.access_token).toBeDefined();
     expect(res.body['hub.topic']).not.toBeDefined();
     expect(res.body['hub.url']).not.toBeDefined();
+  });
+
+  test('FHIRcast topic failure returns no tokens', async () => {
+    const multiSpy = vi.spyOn(getCacheRedis(), 'multi').mockImplementationOnce(() => {
+      throw new Error('Redis unavailable');
+    });
+    let res: request.Response;
+    try {
+      res = await request(app).post('/oauth2/token').type('form').send({
+        grant_type: 'client_credentials',
+        client_id: client.id,
+        client_secret: client.secret,
+        scope: 'openid fhircast/Patient-open.read',
+      });
+    } finally {
+      multiSpy.mockRestore();
+    }
+    expect(res).toHaveStatus(400);
+    expect(res.body.error).toBe('Redis unavailable');
+    expect(res.body.access_token).toBeUndefined();
+  });
+
+  test('Refresh token for a login without a membership', async () => {
+    const refreshSecret = generateSecret(32);
+    const login = await systemRepo.createResource<Login>({
+      resourceType: 'Login',
+      user: adminMembership.user,
+      authMethod: 'password',
+      authTime: new Date().toISOString(),
+      granted: true,
+      refreshSecret,
+    });
+    const refreshToken = await generateRefreshToken({ login_id: login.id, refresh_secret: refreshSecret });
+
+    const res = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    });
+    expect(res).toHaveStatus(400);
+    expect(res.body.error).toBe('invalid_request');
+    expect(res.body.error_description).toBe('Invalid profile');
+  });
+
+  test('FHIRcast topic is per project for a server-scoped user', async () => {
+    const userEmail = `fhircast-${randomUUID()}@example.com`;
+    const userPassword = randomUUID();
+    const { project: project1 } = await createTestProject();
+    const { project: project2 } = await createTestProject();
+    for (const p of [project1, project2]) {
+      await inviteUser({
+        project: p,
+        resourceType: 'Practitioner',
+        firstName: 'FHIRcast',
+        lastName: 'User',
+        email: userEmail,
+        password: userPassword,
+        sendEmail: false,
+      });
+    }
+
+    const getTopic = async (projectId: string): Promise<string> => {
+      const res = await request(app).post('/auth/login').type('json').send({
+        email: userEmail,
+        password: userPassword,
+        projectId,
+        codeChallenge: 'xyz',
+        codeChallengeMethod: 'plain',
+        scope: 'openid fhircast/Patient-open.read',
+      });
+      expect(res).toHaveStatus(200);
+
+      const res2 = await request(app).post('/oauth2/token').type('form').send({
+        grant_type: 'authorization_code',
+        code: res.body.code,
+        code_verifier: 'xyz',
+      });
+      expect(res2).toHaveStatus(200);
+      expect(res2.body.project.reference).toBe(`Project/${projectId}`);
+      expect(res2.body['hub.topic']).toBeDefined();
+      return res2.body['hub.topic'];
+    };
+
+    const topic1 = await getTopic(project1.id);
+    expect(await getTopic(project2.id)).not.toBe(topic1);
+    expect(await getTopic(project1.id)).toBe(topic1);
   });
 
   test('Refresh tokens disabled for super admins', async () => {

@@ -7,6 +7,7 @@ import {
   RecurrenceIdExtensionURI,
   SchedulingExternalUrlURI,
   SchedulingMedicalNecessityURI,
+  toAppointmentSiteReference,
   toServiceTypeCodeableConcepts,
 } from '@medplum/core';
 import type { Appointment } from '@medplum/fhirtypes';
@@ -32,6 +33,7 @@ import {
   DrChenPractitioner,
   ElderJordanPatient,
   InfusionService,
+  MainClinic,
   MilesCooperPatient,
   PatientFixtures,
   PROCEDURE_VALUE_SET,
@@ -74,6 +76,7 @@ const AuthorizedAppointment: WithId<Appointment> = {
   serviceType: [...toServiceTypeCodeableConcepts(InfusionService), { coding: [ProcedureCodes[0]] }],
   reasonCode: [{ coding: [DiagnosisCodes[0]] }],
   extension: [{ url: SchedulingMedicalNecessityURI, valueBoolean: true }],
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
   participant: [
     { status: 'accepted', actor: createReference(ElderJordanPatient) },
     { status: 'accepted', actor: createReference(DrChenPractitioner) },
@@ -140,34 +143,35 @@ export default {
  * - Cancelling: "Cancel Appointment" turns the view over to a page of its own, which
  *   requires selecting a `cancelationReason` from the `appointment-cancellation-reason`
  *   value set before it can be confirmed, and sends it as part of a `$cancel` request.
- *   "Back" returns to the details without cancelling anything, and without keeping the
- *   reason that was chosen.
+ *   The visit's details stay listed above the reason, which takes the foot of the page.
+ *   "Back to Appointment Details", under the confirmation, returns to the details without
+ *   cancelling anything, and without keeping the reason that was chosen.
  *
  * - Rescheduling: swaps this view for the form that moves the visit, opened on the
  *   visit type and the actors it is held on now — Dr. Rivera, Ultrasound 1 and Exam
  *   Room A, read back off the Slots it holds. Change any of the actors, or none of
- *   them, find a time, and `$reschedule` moves the visit to it. The search ignores this
+ *   them, pick a time, and `$reschedule` moves the visit to it. The search ignores this
  *   appointment's own Slots, so the hour it already occupies is offered again: that
  *   is what makes "same time, different room" findable. The visit type is shown but
  *   not editable — a move never changes what a visit is.
  *
  *   The times lie beside that form rather than under it, so this panel widens while the
- *   search is open — `onToggleTimeFinder` is what tells a host when to make the room.
+ *   form is open — `onToggleRescheduling` is what tells a host when to make the room.
  *   The `SchedulingWorkspace` widens its drawer on the same signal.
  *
  * @returns The story.
  */
 export const Basic = (): JSX.Element => {
   const [appointment, setAppointment] = useState<WithId<Appointment>>(RiveraImagingAppointment);
-  const [searching, setSearching] = useState(false);
+  const [rescheduling, setRescheduling] = useState(false);
 
   return (
-    <Paper withBorder p="md" maw={searching ? 800 : 460}>
+    <Paper withBorder p="md" maw={rescheduling ? 800 : 460}>
       <AppointmentDetails
         appointment={appointment}
         onCancelled={setAppointment}
         onRescheduled={(reschedule) => setAppointment(reschedule.appointments[0])}
-        onToggleTimeFinder={setSearching}
+        onToggleRescheduling={setRescheduling}
       />
     </Paper>
   );

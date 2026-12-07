@@ -1,15 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { MantineProvider } from '@mantine/core';
 import { cleanNotifications, Notifications } from '@mantine/notifications';
 import { ReadablePromise } from '@medplum/core';
 import { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
 import { SCRIPTSURE_IFRAME_BOT, ScriptSurePracticeProvider } from '@medplum/scriptsure-react';
-import { act, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import type { JSX, ReactNode } from 'react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { act, render, screen, userEvent } from '../../test-utils/render';
 import { ScriptSureReportsMenu } from './ScriptSureReportsMenu';
 
 async function setup(medplum: MockClient, wrap?: (children: ReactNode) => JSX.Element): Promise<void> {
@@ -17,10 +15,8 @@ async function setup(medplum: MockClient, wrap?: (children: ReactNode) => JSX.El
   await act(async () => {
     render(
       <MedplumProvider medplum={medplum}>
-        <MantineProvider>
-          <Notifications />
-          {wrap ? wrap(menu) : menu}
-        </MantineProvider>
+        <Notifications />
+        {wrap ? wrap(menu) : menu}
       </MedplumProvider>
     );
   });

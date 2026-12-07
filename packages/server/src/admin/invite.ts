@@ -27,12 +27,12 @@ import type {
   User,
 } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
-import { body, oneOf } from 'express-validator';
+import { oneOf } from 'express-validator';
 import type Mail from 'nodemailer/lib/mailer';
+import { hasExternalAuth } from '../auth/method';
 import { resetPassword } from '../auth/resetpassword';
 import { bcryptHashPassword, createProjectMembership, isPractitionerEmailDomainAllowed } from '../auth/utils';
 import { getConfig } from '../config/loader';
-import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../constants';
 import { getAuthenticatedContext, tryGetRequestContext } from '../context';
 import { sendEmail } from '../email/email';
 import { getAllowedProjects, getRepoForProjects } from '../fhir/accesspolicy';
@@ -42,29 +42,23 @@ import { getProjectSystemRepo } from '../fhir/repo';
 import { sendFhirResponse } from '../fhir/response';
 import { getLogger } from '../logger';
 import { generateSecret } from '../oauth/keys';
-import { makeValidationMiddleware } from '../util/validator';
+import { LogThrottle } from '../util/logthrottle';
+import { emailField, makeValidationMiddleware, passwordField, stringField } from '../util/validator';
+
+const unverifiedEmailMatchLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
 
 export const inviteValidator = makeValidationMiddleware([
-  body('resourceType').isIn(['Patient', 'Practitioner', 'RelatedPerson']).withMessage('Resource type is required'),
-  body('firstName').notEmpty().withMessage('First name is required'),
-  body('lastName').notEmpty().withMessage('Last name is required'),
-  oneOf(
-    [
-      body('email').isEmail().withMessage('Valid email address is required'),
-      body('externalId').notEmpty().withMessage('External ID cannot be empty'),
-    ],
-    { message: 'Either email or externalId is required' }
-  ),
-  body('patient.reference')
+  stringField('resourceType', 'Resource type is required').isIn(['Patient', 'Practitioner', 'RelatedPerson']),
+  stringField('firstName', 'First name is required').notEmpty(),
+  stringField('lastName', 'Last name is required').notEmpty(),
+  oneOf([emailField(), stringField('externalId', 'External ID cannot be empty').notEmpty()], {
+    message: 'Either email or externalId is required',
+  }),
+  stringField('patient.reference', 'Patient must be a reference to a Patient resource')
     .optional()
     .matches(/^Patient\/[^/]+$/)
     .withMessage('Patient must be a reference to a Patient resource'),
-  body('password')
-    .optional()
-    .isLength({ min: MIN_PASSWORD_LENGTH })
-    .withMessage(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
-    .isByteLength({ max: MAX_PASSWORD_LENGTH })
-    .withMessage(`Password must be no more than ${MAX_PASSWORD_LENGTH} characters`),
+  passwordField().optional(),
 ]);
 
 export async function inviteHandler(req: Request, res: Response): Promise<void> {
@@ -168,7 +162,8 @@ export async function inviteUser(request: ServerInviteRequest): Promise<ServerIn
   }
 
   logger.info('User created', { id: user.id, email });
-  if (!existingUser) {
+  // Users on a domain with an external identity provider cannot set a password, so they get no link
+  if (!existingUser && !(email && (await hasExternalAuth(email)))) {
     passwordResetUrl = await resetPassword(systemRepo, user, 'invite');
   }
 
@@ -178,11 +173,46 @@ export async function inviteUser(request: ServerInviteRequest): Promise<ServerIn
   // Upsert ProjectMembership resource to connect User to profile resource in the given Project
   const membership = await upsertProjectMembership(systemRepo, request, project, user, profile);
 
+  if (existingUser) {
+    logUnverifiedEmailMatch(user, membership, 'invite');
+  }
+
   if (email && request.sendEmail !== false) {
     await sendInviteEmail(systemRepo, request, user, existingUser, passwordResetUrl);
   }
 
   return { user, profile, membership };
+}
+
+/**
+ * Diagnostic logging for a membership granted to an existing User that was matched by email address
+ * but has not verified that address.
+ * @param user - The existing User matched by email address.
+ * @param membership - The ProjectMembership granted to the User.
+ * @param source - The operation that granted the membership.
+ */
+export function logUnverifiedEmailMatch(
+  user: WithId<User>,
+  membership: WithId<ProjectMembership>,
+  source: 'invite' | 'project-init'
+): void {
+  if (user.emailVerified) {
+    return;
+  }
+  const projectId = resolveId(membership.project);
+  unverifiedEmailMatchLogThrottle.maybeLog([projectId, user.id].join('|'), (suppressed) => {
+    getLogger().warn('Membership granted to existing user with unverified email', {
+      source,
+      userId: user.id,
+      userProject: user.project?.reference,
+      projectId,
+      membershipId: membership.id,
+      profile: membership.profile.reference,
+      admin: membership.admin,
+      invitedBy: membership.invitedBy?.reference,
+      suppressed,
+    });
+  });
 }
 
 async function makeUserResource(request: ServerInviteRequest): Promise<User> {
@@ -419,7 +449,9 @@ async function upsertProjectMembership(
     }
   }
 
-  // Apply default membership policy for RelatedPerson invites, with patient as a parameter.
+  // RelatedPerson's profile is not the patient. Put the associated Patient on
+  // ProjectMembership.access.parameter so login substitutes it for %patient in the policy
+  // criteria. Without that parameter, login would substitute the RelatedPerson profile.
   if (
     request.resourceType === 'RelatedPerson' &&
     !partialMembership.accessPolicy &&
@@ -541,8 +573,8 @@ async function sendInviteEmail(
   resetPasswordUrl: string | undefined
 ): Promise<void> {
   const options: Mail.Options = { to: user.email };
-  if (existing) {
-    // Existing user
+  if (existing || !resetPasswordUrl) {
+    // Existing user, or a user who signs in through an external identity provider
     options.subject = `Medplum: Welcome to ${request.project.name}`;
     options.text = [
       `You were invited to ${request.project.name}`,
@@ -570,8 +602,10 @@ async function sendInviteEmail(
       '',
     ].join('\n');
   }
+  // A server-scoped user is shared with other projects, so their mail must not go through this project's SMTP
+  const emailProject = user.project?.reference === getReferenceString(request.project) ? request.project : undefined;
   try {
-    await sendEmail(systemRepo, options, request.project);
+    await sendEmail(systemRepo, options, emailProject);
   } catch (err) {
     getLogger().warn('Invite email failed', { projectId: request.project.id, err: normalizeErrorString(err) });
     // A common error for new self-hosted Medplum servers is that SES is not configured.

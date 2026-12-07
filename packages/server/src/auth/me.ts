@@ -43,7 +43,7 @@ export async function meHandler(req: Request, res: Response): Promise<void> {
   const profileRef = membership.profile as Reference<ProfileResource | ClientApplication>;
   let profile = await readMembershipReference<ProfileResource | ClientApplication>(
     systemRepo,
-    membership,
+    membership.project,
     profileRef,
     membershipProfileTypes,
     { allowLinkedProjects: true }
@@ -51,7 +51,7 @@ export async function meHandler(req: Request, res: Response): Promise<void> {
   if (hasSmartResourceScopes(authState.login) && !repo.canPerformInteraction(AccessPolicyInteraction.READ, profile)) {
     profile = { resourceType: profile.resourceType, id: profile.id } as WithId<ProfileResource>;
   }
-  profile = repo.removeHiddenFields(profile, AccessPolicyInteraction.READ, true);
+  profile = repo.removeHiddenFields(profile, undefined, true);
   if (profile.resourceType === 'ClientApplication') {
     profile = { ...profile };
     delete profile.secret;
@@ -149,7 +149,7 @@ export async function getUserConfiguration(
   if (membership.userConfiguration) {
     result = await readMembershipReference<UserConfiguration>(
       systemRepo,
-      membership,
+      membership.project,
       membership.userConfiguration,
       ['UserConfiguration'],
       { allowLinkedProjects: true }

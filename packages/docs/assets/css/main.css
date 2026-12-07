@@ -14,6 +14,7 @@
 @import './components/hero-code.css';
 @import './components/fhir.css';
 @import './components/footer.css';
+@import './components/guide-downloads.css';
 @import './components/jumbotron.css';
 @import './components/navbar.css';
 @import './components/profile-card.css';
@@ -23,12 +24,14 @@
 @import './components/sidebar.css';
 @import './components/table.css';
 @import './components/tabs.css';
+@import './components/tenancy-diagram.css';
 @import './components/testimonial.css';
 @import './components/toc.css';
 
 @import './pages/home.css';
 @import './pages/brand.css';
 @import './pages/pricing.css';
+@import './pages/compare.css';
 
 :root {
   /* Docusaurus overrides */

@@ -8,7 +8,6 @@ import { IconAlertCircle } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { getErrorMessage } from '../../components/insurance/utils';
 import { applyDarkmode } from '../../components/meds/applyDarkmode';
 import {
   getScriptSureReportWidget,
@@ -16,6 +15,7 @@ import {
   SCRIPTSURE_REPORT_WIDGETS,
 } from '../../scriptsure/reportWidgets';
 import { useScriptSurePractice } from '../../scriptsure/ScriptSurePractice';
+import { getBotErrorMessage } from '../../utils/errors';
 import classes from './EPrescribingPage.module.css';
 
 const PRESCRIBING_TAB = 'prescribing';
@@ -86,7 +86,7 @@ function ScriptSurePrescribingFrame(): JSX.Element | null {
         message: '',
       }),
     onError: (err) =>
-      showNotification({ color: 'red', title: 'Error', message: getErrorMessage(err), autoClose: false }),
+      showNotification({ color: 'red', title: 'Error', message: getBotErrorMessage(err), autoClose: false }),
   });
 
   // The bot returns a UI-agnostic URL; the app appends `darkmode=on|off` once
@@ -131,7 +131,7 @@ function ScriptSureReportFrame({ widget }: { readonly widget: ScriptSureReportWi
         }
       } catch (err) {
         if (!cancelled) {
-          setError(getErrorMessage(err));
+          setError(getBotErrorMessage(err));
         }
       }
     };

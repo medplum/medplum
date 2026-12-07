@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SearchRequest, WithId } from '@medplum/core';
 import { assert } from '@medplum/core';
+import { RepositoryMode } from '@medplum/fhir-router';
 import type { AsyncJob, Group } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import { Queue, Worker } from 'bullmq';
@@ -34,6 +35,8 @@ export interface BulkExportJobData {
   readonly since?: string;
   readonly typeFilters?: SearchRequest[];
   readonly groupId?: string;
+  /** True to write resources deleted since `since` to the `deleted` output. Not supported for Group exports. */
+  readonly includeDeleted?: boolean;
 }
 
 export interface ProjectArchiveJobData extends Pick<
@@ -76,7 +79,7 @@ export const initBulkExportWorker: WorkerInitializer = (config, options) => {
 
 export function queueBulkExport(
   asyncJob: WithId<AsyncJob>,
-  params: Pick<BulkExportJobData, 'exportLevel' | 'types' | 'since' | 'typeFilters' | 'groupId'>
+  params: Pick<BulkExportJobData, 'exportLevel' | 'types' | 'since' | 'typeFilters' | 'groupId' | 'includeDeleted'>
 ): Promise<void> {
   return addJob('BulkExport', asyncJob, params);
 }
@@ -111,13 +114,16 @@ export async function execBulkExportJob(job: Job<BulkExportJobData | ProjectArch
       await archiveProject(exporter, project, (job.data as ProjectArchiveJobData).includeAuditEvents);
       return;
     }
-    const { exportLevel, types, since, typeFilters, groupId } = job.data as BulkExportJobData;
+    const { exportLevel, types, since, typeFilters, groupId, includeDeleted } = job.data as BulkExportJobData;
     if (exportLevel === 'Group') {
       assert(groupId, 'Group export requires a group ID');
+      // Read the Group on the writer so one created just before kickoff isn't missed to replica lag
       const group = await repo.readResource<Group>('Group', groupId);
+      repo.setMode(RepositoryMode.READER);
       await groupExportResources(repo, exporter, project, group, types, since);
     } else {
-      await exportResources(exporter, project, types, exportLevel, since, typeFilters);
+      repo.setMode(RepositoryMode.READER);
+      await exportResources(exporter, project, types, exportLevel, since, typeFilters, includeDeleted);
     }
   });
 }

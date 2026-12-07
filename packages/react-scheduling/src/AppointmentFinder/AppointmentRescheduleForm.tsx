@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Alert, Loader } from '@mantine/core';
+import { Alert, Divider, Loader, Stack } from '@mantine/core';
 import type { MedplumClient, WithId } from '@medplum/core';
 import {
   extractServiceTypeReferences,
@@ -13,10 +13,13 @@ import type { Appointment, Bundle, Parameters, Slot } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
 import type { JSX } from 'react';
 import { useCallback } from 'react';
+import classes from './AppointmentFinder.module.css';
 import type { AppointmentWrite } from './AppointmentFinder.writes';
 import { readAppointmentWrite } from './AppointmentFinder.writes';
 import type { AppointmentProposalFormProps, BookOptions } from './AppointmentProposalForm';
 import { AppointmentProposalForm } from './AppointmentProposalForm';
+import type { BookingDraftOptions } from './useBookingDraft';
+import { useBookingDraft } from './useBookingDraft';
 import { useRescheduleDefaults } from './useRescheduleDefaults';
 import {
   getMovedSupportingInformation,
@@ -30,22 +33,19 @@ const listAll = new Intl.ListFormat('en', { type: 'conjunction' });
 /** The updated appointment and the slots reserved by a reschedule. */
 export type AppointmentReschedule = AppointmentWrite;
 
-export interface AppointmentRescheduleFormProps extends Omit<
-  AppointmentProposalFormProps,
-  | 'onSubmit'
-  | 'mode'
-  | 'defaultService'
-  | 'defaultServiceFacility'
-  | 'defaultSelections'
-  | 'defaultPatient'
-  | 'ignoreAppointment'
-  | 'ignoreAppointmentSchedules'
-  | 'mrnSystem'
-  | 'procedureBinding'
-  | 'diagnosisBinding'
-  | 'appointmentExtensions'
-  | 'allowRecurring'
-> {
+export interface AppointmentRescheduleFormProps
+  extends
+    Omit<
+      AppointmentProposalFormProps,
+      | 'draft'
+      | 'onSubmit'
+      | 'defaultPatient'
+      | 'mrnSystem'
+      | 'procedureBinding'
+      | 'diagnosisBinding'
+      | 'appointmentExtensions'
+    >,
+    Pick<BookingDraftOptions, 'defaultStart' | 'onChangeService' | 'canBypassSchedulingRules'> {
   /** The appointment being moved. */
   readonly appointment: WithId<Appointment>;
   /**
@@ -74,6 +74,9 @@ export interface AppointmentRescheduleFormProps extends Omit<
  * Announces the appointment, the times it gave up and the times it took, so views reading
  * them refresh, then reports what was written through `onRescheduled`.
  *
+ * Controls passed as `children` are offered even where the form cannot open, as the way
+ * out of it.
+ *
  * Only the time, the actors and the service facility are asked for. Everything else on the
  * appointment — who it is for, its status, its visit type, whatever clinical detail it
  * carries — is left exactly as it was. The visit type is shown rather than offered:
@@ -85,7 +88,7 @@ export interface AppointmentRescheduleFormProps extends Omit<
  * @returns The form.
  */
 export function AppointmentRescheduleForm(props: AppointmentRescheduleFormProps): JSX.Element {
-  const { appointment, onRescheduled, defaultStart, canBypassSchedulingRules, ...formProps } = props;
+  const { appointment, onRescheduled, defaultStart, canBypassSchedulingRules, onChangeService, ...formProps } = props;
   const medplum = useMedplum();
   const defaults = useRescheduleDefaults(appointment);
 
@@ -154,27 +157,48 @@ export function AppointmentRescheduleForm(props: AppointmentRescheduleFormProps)
     [appointment, medplum, onRescheduled]
   );
 
+  // Where there is no form to hold them, the host's controls still offer the way out.
+  const controls = formProps.children !== undefined && (
+    <Stack gap="sm" className={classes.controls}>
+      <Divider />
+      {formProps.children}
+    </Stack>
+  );
+
   const serviceRefs = extractServiceTypeReferences(appointment.serviceType);
   if (serviceRefs.length === 0) {
-    return <Alert color="red">This appointment does not have a visit type, and so cannot be rescheduled.</Alert>;
+    return (
+      <>
+        <Alert color="red">This appointment does not have a visit type, and so cannot be rescheduled.</Alert>
+        {controls}
+      </>
+    );
   }
 
   if (defaults.loading) {
     // The form takes its defaults at mount and never again, so it is not mounted until
     // there are defaults to take.
-    return <Loader size="sm" />;
+    return (
+      <>
+        <Loader size="sm" />
+        {controls}
+      </>
+    );
   }
 
   if (defaults.error) {
     // If we failed to read the HealthcareService, or one of the Slots or Schedules currently
     // linked to the Appointment, the `$reschedule` operation will fail. Put up a blocking error.
     return (
-      <Alert
-        color="red"
-        title="Part of what this appointment is booked on could not be read, and so it cannot be rescheduled."
-      >
-        {normalizeErrorString(defaults.error)}
-      </Alert>
+      <>
+        <Alert
+          color="red"
+          title="Part of what this appointment is booked on could not be read, and so it cannot be rescheduled."
+        >
+          {normalizeErrorString(defaults.error)}
+        </Alert>
+        {controls}
+      </>
     );
   }
 
@@ -190,20 +214,38 @@ export function AppointmentRescheduleForm(props: AppointmentRescheduleFormProps)
           if you continue: {droppedNames}
         </Alert>
       )}
-      <AppointmentProposalForm
+      <RescheduleDraftForm
         {...formProps}
-        mode="reschedule"
-        canBypassSchedulingRules={canBypassSchedulingRules}
-        defaultServiceFacility={getAppointmentSite(appointment)}
-        defaultService={defaults.service}
-        defaultSelections={defaults.selections}
-        defaultStart={defaultStart ?? getOpeningDay(appointment)}
-        ignoreAppointment={appointment}
-        ignoreAppointmentSchedules={defaults.heldSchedules}
+        options={{
+          mode: 'reschedule',
+          canBypassSchedulingRules,
+          onChangeService,
+          defaultServiceFacility: getAppointmentSite(appointment),
+          defaultService: defaults.service,
+          defaultSelections: defaults.selections,
+          defaultStart: defaultStart ?? getOpeningDay(appointment),
+          ignoreAppointment: appointment,
+          ignoreAppointmentSchedules: defaults.heldSchedules,
+        }}
         onSubmit={reschedule}
       />
     </>
   );
+}
+
+interface RescheduleDraftFormProps extends Omit<AppointmentProposalFormProps, 'draft'> {
+  readonly options: BookingDraftOptions;
+}
+
+/**
+ * The proposal form over a draft of its own, opened once there are defaults to open it on.
+ * @param props - The React props.
+ * @returns The form.
+ */
+function RescheduleDraftForm(props: RescheduleDraftFormProps): JSX.Element {
+  const { options, ...formProps } = props;
+  const draft = useBookingDraft(options);
+  return <AppointmentProposalForm {...formProps} draft={draft} />;
 }
 
 /**
