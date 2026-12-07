@@ -1,0 +1,8 @@
+---
+description: Always-on guardrails for this fork
+alwaysApply: true
+---
+- Use strict @medplum/fhirtypes R4 types. Never use `any` for FHIR resources.
+- Synthetic data only. No real patient data in tests, logs or prompts.
+- Test from packages/react with `npx vitest run <path>`. Never run the whole monorepo suite.
+- Open pull requests only against this fork (origin). Never against medplum/medplum.
