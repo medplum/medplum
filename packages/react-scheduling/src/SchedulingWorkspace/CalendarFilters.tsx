@@ -6,7 +6,7 @@ import type { HealthcareService, Location, Reference } from '@medplum/fhirtypes'
 import type { JSX } from 'react';
 import { useCallback, useState } from 'react';
 import { AppointmentServiceMultiSelect } from '../AppointmentFinder/AppointmentServiceSelect';
-import { keepServicesAtLocations } from '../AppointmentFinder/AppointmentServiceSelect.utils';
+import { filterServicesKeptAtLocations } from '../AppointmentFinder/AppointmentServiceSelect.utils';
 import { BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA } from '../constants';
 import { ServiceFacilitiesInput } from '../ServiceFacilityInput';
 
@@ -68,7 +68,7 @@ export function CalendarFilters(props: CalendarFiltersProps): JSX.Element {
     (next: WithId<Location>[]): void => {
       setServiceFacilities(next);
       // With no facility left they are kept, unoffered, for the next one to be checked against.
-      const kept = keepServicesAtLocations(services, next);
+      const kept = filterServicesKeptAtLocations(services, next);
       if (kept.length !== services.length) {
         setServices(kept);
         setServiceFieldKey((key) => key + 1);

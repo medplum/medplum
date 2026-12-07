@@ -12,7 +12,7 @@ import {
 } from '@medplum/core';
 import type { Appointment, Extension, Slot } from '@medplum/fhirtypes';
 import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
-import { keepServicesAtLocations } from '../AppointmentFinder/AppointmentServiceSelect.utils';
+import { filterServicesKeptAtLocations } from '../AppointmentFinder/AppointmentServiceSelect.utils';
 import {
   formatDayHeading,
   formatZonedTime,
@@ -134,7 +134,7 @@ export function withFirstSite(
   const serviceFacilities = [site, ...(others.length < sites.length ? others : others.slice(1))];
   return {
     serviceFacilities,
-    services: filters.services && keepServicesAtLocations(filters.services, serviceFacilities),
+    services: filters.services && filterServicesKeptAtLocations(filters.services, serviceFacilities),
   };
 }
 
