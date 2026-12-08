@@ -36,6 +36,7 @@ const OPENS_ON_RIVERA: BookingDraftOptions = {
   defaultServiceFacility: MainClinic,
   defaultService: UltrasoundImagingService,
   defaultSelections: RIVERA,
+  searchRange: { start: new Date(2026, 7, 17), end: new Date(2026, 7, 18) },
 };
 
 /**
@@ -163,20 +164,17 @@ describe('useBookingDraft', () => {
       expect(result.current.search.hasTimes).toBe(true);
     });
 
-    test('Opens on the defaults it is given, measuring dirty against them and searching their day', async () => {
+    test('Opens on the defaults it is given, measuring dirty against them', async () => {
       const { result } = await renderDraft();
-      const wednesday = new Date(2026, 7, 19, 8, 0, 0);
 
       act(() => {
-        result.current.reset({ defaultServiceFacility: SatelliteClinic, defaultStart: wednesday });
+        result.current.reset({ defaultServiceFacility: SatelliteClinic });
       });
 
       expect(result.current.serviceFacility).toBe(SatelliteClinic);
       expect(result.current.service).toBeUndefined();
       expect(result.current.selections).toEqual({});
       expect(result.current.dirty).toBe(false);
-      expect(result.current.month).toBe(wednesday);
-      expect(result.current.search.selectedDayRange.start).toEqual(wednesday);
     });
 
     test('Proposes the typed time it is given, however the last one was proposed', async () => {
@@ -305,27 +303,24 @@ describe('useBookingDraft', () => {
 
   test('Sends no request while nothing is answered', async () => {
     const get = vi.spyOn(medplum, 'get');
-    const { result } = await renderDraft({});
+    const { result } = await renderDraft({ searchRange: OPENS_ON_RIVERA.searchRange });
 
     expect(result.current.blockedBy?.message).toBe('Choose a service facility first.');
     expect(findRequests(get)).toHaveLength(0);
   });
 
-  test('Keeps its identity across a host passing new options and callbacks each render', async () => {
+  test('Keeps its identity across a host passing new options each render, days included', async () => {
     offer(offered('2026-08-17T14:00:00.000Z', 60));
-    const first = vi.fn();
-    const latest = vi.fn();
-    const { result, rerender } = await renderDraft({ ...OPENS_ON_RIVERA, onChangeService: first });
+    const { result, rerender } = await renderDraft({ ...OPENS_ON_RIVERA });
     const before = result.current;
 
-    rerender({ ...OPENS_ON_RIVERA, onChangeService: latest });
+    // New Dates on the same days, as a calendar reporting its range again hands over.
+    rerender({ ...OPENS_ON_RIVERA, searchRange: { start: new Date(2026, 7, 17, 6), end: new Date(2026, 7, 17, 23) } });
     expect(result.current).toBe(before);
 
     act(() => {
       before.setService(undefined);
     });
     expect(result.current).not.toBe(before);
-    expect(latest).toHaveBeenCalledWith(undefined);
-    expect(first).not.toHaveBeenCalled();
   });
 });

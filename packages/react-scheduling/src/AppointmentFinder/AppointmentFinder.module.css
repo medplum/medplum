@@ -38,7 +38,6 @@
   margin-top: auto;
 }
 
-/* No wider than CalendarDateInput's max-width, so the calendar at its top fills it. */
 .results {
   flex: 1 1 350px;
   min-width: 0;
@@ -56,16 +55,6 @@
   overflow-y: auto;
   padding-top: var(--mantine-spacing-sm);
   padding-bottom: var(--mantine-spacing-sm);
-}
-
-/* The calendar sets its month on a bare `<p>`, whose browser margins would push it away
-   from the header above and the weekdays below. */
-.monthPicker p {
-  margin: 0;
-}
-
-.monthPicker table {
-  margin-top: var(--mantine-spacing-xs);
 }
 
 /* Stacked, as they are below the two columns' bases and the gap between them (300px + 350px

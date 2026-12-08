@@ -423,7 +423,6 @@ describe('AppointmentBookingForm', () => {
       });
 
       test('Proposes nothing while the actors chosen are blocked', async () => {
-        const onChangeProposal = vi.fn();
         const providers = Array.from({ length: MAX_ACTOR_COMBINATIONS + 1 }, (_, index) => ({
           schedule: { ...DrRiveraSchedule, id: `provider-${index}` },
           actorResource: undefined,
@@ -433,14 +432,12 @@ describe('AppointmentBookingForm', () => {
           defaultDateTime: OFFERED,
           defaultService: UltrasoundImagingService,
           defaultSelections: { Practitioner: [createActorRequirement(providers)] },
-          onChangeProposal,
         });
         await settleAutocomplete();
 
         // The field is disabled for it, so a time held on the first of them would be booked unseen.
         expect(screen.getByText(/Too many combinations/)).toBeInTheDocument();
         expect(typedTimeField()).toBeDisabled();
-        expect(onChangeProposal).not.toHaveBeenCalledWith(expect.objectContaining({ resourceType: 'Appointment' }));
       });
     });
   });

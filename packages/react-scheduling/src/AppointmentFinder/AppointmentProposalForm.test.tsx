@@ -59,7 +59,6 @@ import {
   changeSite,
   chooseActor,
   chooseAuthorizedService,
-  chooseDay,
   chooseFirstOfferedTime,
   chooseImagingService,
   choosePatient,
@@ -71,8 +70,6 @@ import {
   codePill,
   confirmMedicalNecessity,
   createCode,
-  dayCell,
-  dragDays,
   enterAuthorizationDetails,
   enterCode,
   field,
@@ -90,13 +87,10 @@ import {
   patientDetail,
   searchField,
   setupBookingClient,
-  shiftChooseDay,
-  showMoreDays,
-  showNextMonth,
 } from '../test-utils/bookingForm';
 import type { ProposalFormTestProps } from '../test-utils/formsWithDraft';
 import { ProposalFormWithDraft } from '../test-utils/formsWithDraft';
-import { act, fireEvent, renderWithMedplum, screen, waitFor, within } from '../test-utils/render';
+import { act, fireEvent, renderWithMedplum, screen, within } from '../test-utils/render';
 import { createActorRequirement } from './AppointmentFinder.schedules';
 import { AppointmentProposalForm } from './AppointmentProposalForm';
 import { useBookingDraft } from './useBookingDraft';
@@ -510,29 +504,14 @@ describe('AppointmentProposalForm', () => {
       expect(await screen.findByText('No times are available for this selection.')).toBeInTheDocument();
     });
 
-    test('Replaces the times when another day is chosen', async () => {
-      setup(medplum);
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
-
-      await chooseDay('18');
-
-      await waitFor(() => expect(screen.getByText(/Tuesday, August 18/)).toBeInTheDocument());
-      expect(screen.queryByText(/Monday, August 17/)).not.toBeInTheDocument();
-    });
-
     test('Searches today from now rather than from midnight', async () => {
       const get = vi.spyOn(medplum, 'get');
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
 
-      // The calendar hands back local midnight, so picking today must not walk the
-      // floor back: `$find` honours whatever `start` it is given, and would answer
-      // with times that have already passed.
-      await chooseDay('17');
-
+      // The host's days start at local midnight, and `$find` honours whatever `start` it is given, so
+      // starting there would offer times that have already passed.
       const start = lastFindStart(get);
       expect(start).toBeDefined();
       // Local midnight would be 07:00Z on this clock; the floor must not go back there.
@@ -540,28 +519,8 @@ describe('AppointmentProposalForm', () => {
     });
   });
 
-  describe('Showing several days at a time', () => {
-    test('Offers the day picked, and none of the days around it', async () => {
-      const get = vi.spyOn(medplum, 'get');
-      setup(medplum);
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-
-      expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
-      // "Show more days" is what asks for the days after; a click asks only for its own.
-      expect(screen.queryByText(/Tuesday, August 18/)).not.toBeInTheDocument();
-      expect(screen.queryByText(/Wednesday, August 19/)).not.toBeInTheDocument();
-
-      await chooseDay('20');
-
-      expect(await screen.findByText(/Thursday, August 20/)).toBeInTheDocument();
-      expect(screen.queryByText(/Friday, August 21/)).not.toBeInTheDocument();
-      // The window closes on the 21st because that is the site's next midnight; no time on
-      // the 21st itself fits inside it.
-      expect(new Date(lastFindParams(get)?.get('end') as string).getDate()).toBe(21);
-    });
-
-    test('Asks about the one day picked, with a page wide enough for it', async () => {
+  describe('Showing the days searched', () => {
+    test('Asks about the one day searched, with a page wide enough for it', async () => {
       const get = vi.spyOn(medplum, 'get');
       setup(medplum);
       await chooseImagingService();
@@ -574,71 +533,29 @@ describe('AppointmentProposalForm', () => {
       expect(Number(params.get('_count'))).toBe(288);
     });
 
-    test('Adds the next two days under the ones already on screen', async () => {
-      setup(medplum);
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await screen.findByText(/Monday, August 17/);
-
-      await showMoreDays();
-
-      expect(await screen.findByText(/Tuesday, August 18/)).toBeInTheDocument();
-      expect(screen.getByText(/Wednesday, August 19/)).toBeInTheDocument();
-      // Appended, not replaced: the days already answered stay on screen.
-      expect(screen.getByText(/Monday, August 17/)).toBeInTheDocument();
-    });
-
-    test('Asks only about the days it is adding', async () => {
-      const get = vi.spyOn(medplum, 'get');
-      setup(medplum);
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await screen.findByText(/Monday, August 17/);
-
-      await showMoreDays();
-
-      // Not the days already answered: re-asking would waste a request per click. It opens
-      // on the midnight the first window closed on, which is the site's rather than the
-      // viewer's: midnight in Eastern time is 04:00 UTC, the clock the runner keeps.
-      expect(lastFindStart(get)).toBe('2026-08-18T04:00:00.000Z');
-      expect(Number(lastFindParams(get)?.get('_count'))).toBe(576);
-    });
-
     test('Names a day that offers nothing, so nothing is missing but the days nobody asked about', async () => {
-      setup(medplum);
+      // 21st is a Friday; the clinic keeps no hours on the weekend after it.
+      setup(medplum, { searchRange: { start: new Date(2026, 7, 21), end: new Date(2026, 7, 24) } });
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-
-      // 21st is a Friday; the clinic keeps no hours on the weekend "Show more days" reaches into.
-      await chooseDay('21');
-      await screen.findByText(/Friday, August 21/);
-
-      await showMoreDays();
 
       expect(await screen.findByText(/Saturday, August 22/)).toBeInTheDocument();
       expect(screen.getByText(/Sunday, August 23/)).toBeInTheDocument();
       expect(screen.getAllByText('No times are offered on this day.')).toHaveLength(2);
     });
 
-    test('Marks the days on show against the calendar, widening the range as it grows', async () => {
-      setup(medplum);
+    test('Asks about the whole stretch in one window, not one request per day', async () => {
+      const get = vi.spyOn(medplum, 'get');
+      setup(medplum, { searchRange: { start: new Date(2026, 7, 17), end: new Date(2026, 7, 22) } });
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await screen.findByText(/Monday, August 17/);
+      await screen.findByText(/Friday, August 21/);
 
-      // Which days the times below belong to is otherwise only in their headings.
-      expect(dayCell('17').className).toContain('selected');
-      expect(dayCell('18').closest('td')?.className).not.toContain('inRange');
-
-      await showMoreDays();
-
-      await waitFor(() => expect(dayCell('18').closest('td')?.className).toContain('inRange'));
-      expect(dayCell('19').closest('td')?.className).toContain('inRange');
-      expect(dayCell('20').closest('td')?.className).not.toContain('inRange');
-      // "Show more days" widens the range on show, so its new far end is marked
-      // too, the same as the day first picked.
-      expect(dayCell('17').className).toContain('selected');
-      expect(dayCell('19').className).toContain('selected');
+      // `$find` pages a window at once: one request for all five days, wide enough to hold them.
+      expect(findRequests(get)).toHaveLength(1);
+      const params = lastFindParams(get) as URLSearchParams;
+      expect(new Date(params.get('end') as string).getDate()).toBe(22);
+      expect(Number(params.get('_count'))).toBe(1000);
     });
 
     test('Nests the day headings under the column heading', async () => {
@@ -648,158 +565,6 @@ describe('AppointmentProposalForm', () => {
 
       expect(screen.getByRole('heading', { level: 5, name: 'Select a time' })).toBeInTheDocument();
       expect(await screen.findByRole('heading', { level: 6, name: /Monday, August 17/ })).toBeInTheDocument();
-    });
-
-    test('Puts the added days away when the named resources change', async () => {
-      setup(medplum);
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await screen.findByText(/Monday, August 17/);
-      await showMoreDays();
-      expect(await screen.findByText(/Wednesday, August 19/)).toBeInTheDocument();
-
-      await chooseActor(/provider/i, 'oka', 'Dr. Tunde Okafor');
-
-      // The times on screen were one provider's alone, not times the pair share.
-      await waitFor(() => expect(screen.queryByText(/Wednesday, August 19/)).not.toBeInTheDocument());
-      expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
-    });
-  });
-
-  describe('Choosing several days at once', () => {
-    /** Gets as far as a time search open on the day the form starts on. */
-    async function openFinder(): Promise<void> {
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await screen.findByText(/Monday, August 17/);
-    }
-
-    test('Searches every day a drag covered', async () => {
-      setup(medplum);
-      await openFinder();
-
-      await dragDays('17', '21');
-
-      expect(await screen.findByText(/Friday, August 21/)).toBeInTheDocument();
-      expect(screen.getByText(/Monday, August 17/)).toBeInTheDocument();
-      expect(screen.getByText(/Thursday, August 20/)).toBeInTheDocument();
-      // Stopped at the Friday, so the weekend after it was never asked about.
-      expect(screen.queryByText(/Saturday, August 22/)).not.toBeInTheDocument();
-    });
-
-    test('Asks about the whole stretch in one window, not one request per day', async () => {
-      const get = vi.spyOn(medplum, 'get');
-      setup(medplum);
-      await openFinder();
-      get.mockClear();
-
-      await dragDays('17', '21');
-
-      // `$find` pages a window at once: one request for all five days, wide enough to hold them.
-      expect(findRequests(get)).toHaveLength(1);
-      const params = lastFindParams(get) as URLSearchParams;
-      expect(new Date(params.get('end') as string).getDate()).toBe(22);
-      expect(Number(params.get('_count'))).toBe(1000);
-    });
-
-    test('Marks both ends of a stretch that was picked on purpose', async () => {
-      setup(medplum);
-      await openFinder();
-
-      await dragDays('17', '21');
-
-      // Unlike a picked day, where only that day is marked: every day of a picked
-      // stretch was asked for, so every day is marked.
-      await waitFor(() => expect(dayCell('21').className).toContain('selected'));
-      expect(dayCell('17').className).toContain('selected');
-      expect(dayCell('19').closest('td')?.className).toContain('inRange');
-      expect(dayCell('22').closest('td')?.className).not.toContain('inRange');
-    });
-
-    test('Shift-clicking widens the days searched, holding the end it is not moving', async () => {
-      const get = vi.spyOn(medplum, 'get');
-      setup(medplum);
-      await openFinder();
-      await chooseDay('18');
-      await screen.findByText(/Tuesday, August 18/);
-
-      await shiftChooseDay('21');
-
-      expect(await screen.findByText(/Friday, August 21/)).toBeInTheDocument();
-      // Grew from the day picked, rather than starting over at the day shift-clicked.
-      expect(screen.getByText(/Tuesday, August 18/)).toBeInTheDocument();
-      expect(new Date(lastFindParams(get)?.get('end') as string).getDate()).toBe(22);
-    });
-
-    test('Searches a stretch reaching back over today from now rather than from midnight', async () => {
-      const get = vi.spyOn(medplum, 'get');
-      setup(medplum);
-      await openFinder();
-      await chooseDay('20');
-      await screen.findByText(/Thursday, August 20/);
-
-      // 17th is today: the stretch now reaches back over a day already under way.
-      await shiftChooseDay('17');
-
-      expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
-      const start = new Date(lastFindStart(get) as string);
-      expect(start.getTime()).toBeGreaterThanOrEqual(MONDAY_MORNING.getTime());
-    });
-
-    test('Refuses a stretch longer than one `$find` window', async () => {
-      const get = vi.spyOn(medplum, 'get');
-      setup(medplum);
-      await openFinder();
-      get.mockClear();
-
-      await showNextMonth();
-      await shiftChooseDay('20');
-
-      // Caught before the request, not by a refusal coming back.
-      expect(await screen.findByText('Choose at most 31 days at a time.')).toBeInTheDocument();
-      expect(findRequests(get)).toHaveLength(0);
-    });
-
-    test('Adds days under a stretch that was picked', async () => {
-      setup(medplum);
-      await openFinder();
-      await dragDays('17', '21');
-      await screen.findByText(/Friday, August 21/);
-
-      await showMoreDays();
-
-      expect(await screen.findByText(/Saturday, August 22/)).toBeInTheDocument();
-      expect(screen.getByText(/Sunday, August 23/)).toBeInTheDocument();
-      expect(screen.getByText(/Monday, August 17/)).toBeInTheDocument();
-    });
-
-    test('Puts the added days away back to the stretch that was picked', async () => {
-      setup(medplum);
-      await openFinder();
-      await dragDays('17', '21');
-      await screen.findByText(/Friday, August 21/);
-      await showMoreDays();
-      expect(await screen.findByText(/Sunday, August 23/)).toBeInTheDocument();
-
-      await chooseActor(/provider/i, 'oka', 'Dr. Tunde Okafor');
-
-      // Only what "Show more days" added goes away; the picked stretch stays as the search.
-      await waitFor(() => expect(screen.queryByText(/Sunday, August 23/)).not.toBeInTheDocument());
-      expect(screen.getByText(/Friday, August 21/)).toBeInTheDocument();
-      expect(screen.getByText(/Monday, August 17/)).toBeInTheDocument();
-    });
-
-    test('Keeps the chosen time when a stretch is picked', async () => {
-      setup(medplum);
-      await openFinder();
-      await chooseFirstOfferedTime();
-      const chosen = chosenTimeField()?.value;
-      expect(chosen).toBeDefined();
-
-      await dragDays('17', '21');
-
-      // Which days are on show says nothing about the time already chosen.
-      expect(chosenTimeField()).toHaveValue(chosen);
     });
   });
 
@@ -839,11 +604,9 @@ describe('AppointmentProposalForm', () => {
 
     test('Asks for the day as the site keeps it, not as the booker does', async () => {
       const get = vi.spyOn(medplum, 'get');
-      setup(medplum);
+      setup(medplum, { searchRange: { start: new Date(2026, 7, 18), end: new Date(2026, 7, 19) } });
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-
-      await chooseDay('18');
 
       // Bounded on the runner's clock this would run 00:00Z to 23:59Z, which is 8pm on the
       // 17th to 8pm on the 18th at the site: the clinic's morning missed, and its evening
@@ -928,14 +691,24 @@ describe('AppointmentProposalForm', () => {
       expect(chosenTimeField()?.className).toMatch(/justPicked/);
     });
 
-    test('Keeps the chosen time when the day changes', async () => {
-      setup(medplum);
+    test('Keeps the chosen time when the host moves the days', async () => {
+      const { rerender } = renderWithMedplum(
+        <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} />,
+        medplum
+      );
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseFirstOfferedTime();
       const chosen = chosenTimeField()?.value;
 
-      await chooseDay('18');
+      rerender(
+        <ProposalFormWithDraft
+          onSubmit={onSubmit}
+          defaultServiceFacility={MainClinic}
+          searchRange={{ start: new Date(2026, 7, 18), end: new Date(2026, 7, 19) }}
+        />
+      );
+      await screen.findByText(/Tuesday, August 18/);
 
       expect(chosenTimeField()).toHaveValue(chosen);
     });
@@ -1092,15 +865,6 @@ describe('AppointmentProposalForm', () => {
       expect(screen.queryAllByTestId(/^slot-group-/)).toHaveLength(0);
       expect(screen.getByText('Choose a visit type first.')).toBeInTheDocument();
     });
-
-    test('Reports the visit type as it changes', async () => {
-      const onChangeService = vi.fn();
-      setup(medplum, { onChangeService });
-
-      await chooseImagingService();
-
-      expect(onChangeService).toHaveBeenCalledWith(expect.objectContaining({ id: 'ultrasound-imaging' }));
-    });
   });
 
   describe('Mounting the form', () => {
@@ -1115,121 +879,6 @@ describe('AppointmentProposalForm', () => {
       expect(screen.getByText(MainClinic.name as string)).toBeInTheDocument();
       expect(screen.getByText('Ultrasound Imaging')).toBeInTheDocument();
       expect(screen.getByText('Jordan Reyes')).toBeInTheDocument();
-    });
-
-    test('Reports the proposal as it is chosen, and its drop when the form goes away', async () => {
-      const onChangeProposal = vi.fn();
-      const { unmount } = renderWithMedplum(
-        <ProposalFormWithDraft
-          onSubmit={onSubmit}
-          defaultServiceFacility={MainClinic}
-          onChangeProposal={onChangeProposal}
-        />,
-        medplum
-      );
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await chooseFirstOfferedTime();
-      await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
-      await clickBook();
-
-      // Reported to the instant that got booked: a host drawing it is drawing the visit itself.
-      const proposal = proposedAppointment();
-      expect(onChangeProposal).toHaveBeenLastCalledWith(
-        expect.objectContaining({ start: proposal.start, end: proposal.end })
-      );
-
-      unmount();
-      expect(onChangeProposal).toHaveBeenLastCalledWith(undefined);
-    });
-
-    test('Reports the proposal being dropped when the actors change', async () => {
-      const onChangeProposal = vi.fn();
-      setup(medplum, { onChangeProposal });
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await chooseFirstOfferedTime();
-      expect(onChangeProposal).toHaveBeenLastCalledWith(expect.objectContaining({ start: expect.any(String) }));
-
-      await chooseActor(/provider/i, 'oka', 'Dr. Tunde Okafor');
-
-      expect(onChangeProposal).toHaveBeenLastCalledWith(undefined);
-    });
-
-    test('Reports the proposal, and keeps it when the host moves the day', async () => {
-      const onChangeProposal = vi.fn();
-      const { rerender } = renderWithMedplum(
-        <ProposalFormWithDraft
-          onSubmit={onSubmit}
-          defaultServiceFacility={MainClinic}
-          onChangeProposal={onChangeProposal}
-        />,
-        medplum
-      );
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await chooseFirstOfferedTime();
-      expect(onChangeProposal).toHaveBeenLastCalledWith(
-        expect.objectContaining({ resourceType: 'Appointment', status: 'proposed', start: expect.any(String) })
-      );
-
-      const proposal = onChangeProposal.mock.lastCall?.[0];
-
-      // Searching another day leaves the time chosen, so a host drawing it keeps drawing
-      // what Book would book.
-      rerender(
-        <ProposalFormWithDraft
-          onSubmit={onSubmit}
-          defaultServiceFacility={MainClinic}
-          onChangeProposal={onChangeProposal}
-          defaultStart={new Date(2026, 8, 2)}
-        />
-      );
-      expect(onChangeProposal).toHaveBeenLastCalledWith(proposal);
-    });
-
-    test('Opens the time search on the day the host named', async () => {
-      // In the following month, so the month the calendar would otherwise open on
-      // cannot pass this by accident.
-      setup(medplum, { defaultService: UltrasoundImagingService, defaultStart: new Date(2026, 8, 2, 0, 0, 0) });
-      await settleAutocomplete();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-
-      expect(await screen.findByText(/Wednesday, September 2/)).toBeInTheDocument();
-    });
-
-    test('Opens on today when the day the host named has gone', async () => {
-      setup(medplum, { defaultService: UltrasoundImagingService, defaultStart: new Date(2026, 7, 10, 0, 0, 0) });
-      await settleAutocomplete();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-
-      // Floored to now rather than searching from the stale day named.
-      expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
-      expect(screen.queryByText(/August 10/)).not.toBeInTheDocument();
-    });
-  });
-
-  describe('Jumping to a month', () => {
-    test('Moves the calendar to the month picked from its label', async () => {
-      setup(medplum, { defaultService: UltrasoundImagingService });
-      await settleAutocomplete();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-
-      fireEvent.click(screen.getByRole('button', { name: 'August 2026' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Nov' }));
-
-      expect(screen.getByRole('button', { name: 'November 2026' })).toBeInTheDocument();
-    });
-
-    test('Offers no month before today', async () => {
-      setup(medplum, { defaultService: UltrasoundImagingService });
-      await settleAutocomplete();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-
-      fireEvent.click(screen.getByRole('button', { name: 'August 2026' }));
-
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Jul' }).disabled).toBe(true);
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Aug' }).disabled).toBe(false);
     });
   });
 
@@ -2210,6 +1859,8 @@ describe('AppointmentProposalForm', () => {
   });
 
   describe('Showing a draft its host holds', () => {
+    const MONDAY = { start: new Date(2026, 7, 17), end: new Date(2026, 7, 18) };
+
     function Host(): JSX.Element {
       const draft = useBookingDraft({
         defaultServiceFacility: MainClinic,
@@ -2217,6 +1868,7 @@ describe('AppointmentProposalForm', () => {
         defaultSelections: {
           Practitioner: [createActorRequirement([{ schedule: DrRiveraSchedule, actorResource: undefined }])],
         },
+        searchRange: MONDAY,
       });
       return (
         <>
@@ -2305,14 +1957,13 @@ describe('AppointmentProposalForm', () => {
       });
     }
 
-    test('Offers the host’s page button in place of the month picker and "Show more days"', async () => {
+    test('Offers the host’s page button under the times', async () => {
       const onNextRange = vi.fn();
       setupOnDays({ start: new Date(2026, 7, 17), end: new Date(2026, 7, 24) }, onNextRange);
 
       fireEvent.click(await screen.findByRole('button', { name: 'Next week' }));
 
       expect(onNextRange).toHaveBeenCalledTimes(1);
-      expect(screen.queryByRole('button', { name: 'Show more days' })).not.toBeInTheDocument();
       expect(screen.queryByText('Times are searched through', { exact: false })).not.toBeInTheDocument();
     });
 

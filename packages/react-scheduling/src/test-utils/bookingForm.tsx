@@ -254,80 +254,6 @@ export async function typeDuration(minutes: string): Promise<void> {
 }
 
 /**
- * A day in the time search's calendar.
- * @param dayOfMonth - The number the cell is labelled with.
- * @returns The button for that day.
- */
-export function dayCell(dayOfMonth: string): HTMLElement {
-  return screen.getByRole('button', { name: dayOfMonth });
-}
-
-/**
- * Clicks a day in the time search's calendar.
- * @param dayOfMonth - The number the cell is labelled with.
- */
-export async function chooseDay(dayOfMonth: string): Promise<void> {
-  await act(async () => {
-    fireEvent.click(dayCell(dayOfMonth));
-  });
-  await settleAutocomplete();
-}
-
-/**
- * Drags across the calendar, which asks for the stretch of days the drag covered.
- *
- * Only the two ends are travelled: a drag asks for the days between where it began and
- * where it was let go, so the days passed over on the way change nothing but the band
- * drawn mid-drag, which `CalendarDateInput` proves for itself. Don't restore a step per
- * day here — it costs a render each and settles nothing.
- *
- * One step per act, though, because the day a drag has reached is read back out of
- * state on the next render: a press and a move inside one act would leave the move
- * looking at a drag that had not begun, and the release would ask for a single day.
- * The release goes to the window, where the calendar listens for it — a drag is let go
- * of wherever the pointer has got to, which need not be a day.
- *
- * @param from - The number the cell the drag begins on is labelled with.
- * @param to - The number the cell it is let go on is labelled with.
- */
-export async function dragDays(from: string, to: string): Promise<void> {
-  await act(async () => {
-    fireEvent.pointerDown(dayCell(from));
-  });
-  await act(async () => {
-    fireEvent.pointerOver(dayCell(to));
-  });
-  await act(async () => {
-    fireEvent.pointerUp(window);
-  });
-  await settleAutocomplete();
-}
-
-/**
- * Shift-clicks a day, which moves the nearer end of the days on show to it.
- *
- * Fires only the click, which is what carries the shift: surviving the press that a
- * real shift-click follows (the same press that would otherwise start a drag) is
- * `CalendarDateInput`'s own concern, and is covered by its own tests.
- *
- * @param dayOfMonth - The number the cell is labelled with.
- */
-export async function shiftChooseDay(dayOfMonth: string): Promise<void> {
-  await act(async () => {
-    fireEvent.click(dayCell(dayOfMonth), { shiftKey: true });
-  });
-  await settleAutocomplete();
-}
-
-/** Pages the calendar on to the next month. */
-export async function showNextMonth(): Promise<void> {
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: /next month/i }));
-  });
-  await settleAutocomplete();
-}
-
-/**
  * Chooses how many weeks in a row to book.
  * @param label - The option to choose, as the field lists it.
  */
@@ -338,14 +264,6 @@ export async function chooseRepeat(label: string): Promise<void> {
   await act(async () => {
     fireEvent.click(screen.getByRole('option', { name: label }));
   });
-}
-
-/** Asks for the next couple of days under the ones already on screen. */
-export async function showMoreDays(): Promise<void> {
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: /show more days/i }));
-  });
-  await settleAutocomplete();
 }
 
 /**

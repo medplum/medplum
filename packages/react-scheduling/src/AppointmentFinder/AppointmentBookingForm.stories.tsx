@@ -35,6 +35,9 @@ const STORY_FIXTURES = [
   ...PatientFixtures,
 ];
 
+/** The weekdays of the mocked date's week, which a calendar beside the form would hand it to search. */
+const STORY_WEEK = { start: new Date(2020, 4, 4), end: new Date(2020, 4, 9) };
+
 /**
  * Stands in for the host, which is the only thing a story has to supply.
  * @param booking - What the form wrote.
@@ -75,7 +78,7 @@ export default {
  * @returns The story.
  */
 export const Basic = (): JSX.Element => {
-  const draft = useBookingDraft({});
+  const draft = useBookingDraft({ searchRange: STORY_WEEK });
   return (
     <Document>
       <AppointmentBookingForm draft={draft} onBooked={reportBooking} />
@@ -93,7 +96,7 @@ Basic.decorators = [withFindStub()];
  * @returns The story.
  */
 export const UntypedMedicalRecordNumbers = (): JSX.Element => {
-  const draft = useBookingDraft({ defaultServiceFacility: MainClinic });
+  const draft = useBookingDraft({ defaultServiceFacility: MainClinic, searchRange: STORY_WEEK });
   return (
     <Document>
       <AppointmentBookingForm draft={draft} mrnSystem={MRN_SYSTEM} onBooked={reportBooking} />
@@ -113,7 +116,11 @@ UntypedMedicalRecordNumbers.decorators = [withFindStub()];
  * @returns The story.
  */
 export const SurgicalTeam = (): JSX.Element => {
-  const draft = useBookingDraft({ defaultService: SurgeryService, defaultServiceFacility: MainClinic });
+  const draft = useBookingDraft({
+    defaultService: SurgeryService,
+    defaultServiceFacility: MainClinic,
+    searchRange: STORY_WEEK,
+  });
   return (
     <Document>
       <AppointmentBookingForm draft={draft} onBooked={reportBooking} />
@@ -140,7 +147,11 @@ SurgicalTeam.decorators = [withFindStub()];
  * @returns The story.
  */
 export const AuthRequired = (): JSX.Element => {
-  const draft = useBookingDraft({ defaultService: InfusionService, defaultServiceFacility: MainClinic });
+  const draft = useBookingDraft({
+    defaultService: InfusionService,
+    defaultServiceFacility: MainClinic,
+    searchRange: STORY_WEEK,
+  });
   return (
     <Document>
       <AppointmentBookingForm
@@ -166,7 +177,11 @@ AuthRequired.decorators = [withFindStub()];
  * @returns The story.
  */
 export const PartialAuthRequired = (): JSX.Element => {
-  const draft = useBookingDraft({ defaultService: IronInfusionService, defaultServiceFacility: MainClinic });
+  const draft = useBookingDraft({
+    defaultService: IronInfusionService,
+    defaultServiceFacility: MainClinic,
+    searchRange: STORY_WEEK,
+  });
   return (
     <Document>
       <AppointmentBookingForm
@@ -190,7 +205,11 @@ PartialAuthRequired.decorators = [withFindStub()];
  * @returns The story.
  */
 export const AuthRequiredMissingValueSets = (): JSX.Element => {
-  const draft = useBookingDraft({ defaultService: InfusionService, defaultServiceFacility: MainClinic });
+  const draft = useBookingDraft({
+    defaultService: InfusionService,
+    defaultServiceFacility: MainClinic,
+    searchRange: STORY_WEEK,
+  });
   return (
     <Document>
       <AppointmentBookingForm
@@ -212,7 +231,7 @@ AuthRequiredMissingValueSets.decorators = [withFindStub(), withValueSets({})];
  * @returns The story.
  */
 export const NoAvailability = (): JSX.Element => {
-  const draft = useBookingDraft({ defaultServiceFacility: MainClinic });
+  const draft = useBookingDraft({ defaultServiceFacility: MainClinic, searchRange: STORY_WEEK });
   return (
     <Document>
       <AppointmentBookingForm draft={draft} onBooked={reportBooking} />
@@ -234,7 +253,11 @@ NoAvailability.decorators = [withFindStub({ empty: true })];
  * @returns The story.
  */
 export const SiteAsymmetryByRole = (): JSX.Element => {
-  const draft = useBookingDraft({ defaultServiceFacility: MainClinic, defaultService: UltrasoundImagingService });
+  const draft = useBookingDraft({
+    defaultServiceFacility: MainClinic,
+    defaultService: UltrasoundImagingService,
+    searchRange: STORY_WEEK,
+  });
   return (
     <Document>
       <Stack gap="md">

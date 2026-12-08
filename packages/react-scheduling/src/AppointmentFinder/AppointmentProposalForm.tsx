@@ -5,7 +5,6 @@ import {
   ActionIcon,
   Alert,
   Anchor,
-  Box,
   Button,
   Divider,
   Loader,
@@ -36,7 +35,7 @@ import {
   toAppointmentSiteReference,
 } from '@medplum/core';
 import type { Appointment, Extension, Location, OperationOutcomeIssue, Patient, Reference } from '@medplum/fhirtypes';
-import { CalendarDateInput, ResourceName } from '@medplum/react';
+import { ResourceName } from '@medplum/react';
 import { useMedplum } from '@medplum/react-hooks';
 import { IconArrowBackUp, IconCalendarSearch } from '@tabler/icons-react';
 import type { JSX, ReactNode } from 'react';
@@ -45,7 +44,6 @@ import type { SchedulingActorValue } from '../actors';
 import { getActorType, getActorTypeLabel } from '../actors';
 import { BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA } from '../constants';
 import { useChanged } from '../hooks/useChanged';
-import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import { ServiceFacilityInput } from '../ServiceFacilityInput';
 import { formatTimezoneLabel, getFormatter, isViewerTimezone } from '../timezones';
 import { AppointmentActorSelections } from './AppointmentActorSelections';
@@ -67,9 +65,6 @@ import { BookingRequirementFields } from './BookingRequirementFields';
 import type { BookingConflict } from './findConflicts';
 import { describeConflict } from './findConflicts';
 import type { BookingDraft, TypedTime } from './useBookingDraft';
-
-// No month-wide scan exists, so every day is offered and the search answers.
-const NO_MARKED_DATES: Date[] = [];
 
 const SEARCH_RANGE_PASSED_BLOCKER: SelectionBlocker = {
   message: 'These days have passed. Move to later days to see available times.',
@@ -132,12 +127,6 @@ export interface AppointmentProposalFormProps {
   readonly nextRange?: NextRangeButton;
   /** Called whenever the form starts or stops holding answers beyond the ones it opened with. */
   readonly onDirtyChange?: (dirty: boolean) => void;
-  /**
-   * Called with the appointment that would be booked, a searched or typed time, and with
-   * `undefined` once there is none. Status `proposed`, so a host can draw it on a calendar of
-   * its own as a visit not yet booked. Called on mount, and with `undefined` on unmount.
-   */
-  readonly onChangeProposal?: (proposal: Appointment | undefined) => void;
   /** The ValueSet the procedure code field binds to. Defaults to the full CPT value set. */
   readonly procedureBinding?: string;
   /** The ValueSet the diagnosis code field binds to. Defaults to the full ICD-10-CM value set. */
@@ -215,7 +204,6 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
     highlightedAppointment,
     nextRange,
     onDirtyChange,
-    onChangeProposal,
     procedureBinding = DEFAULT_PROCEDURE_VALUE_SET,
     diagnosisBinding = DEFAULT_DIAGNOSIS_VALUE_SET,
     commentMaxLength,
@@ -269,32 +257,25 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
     </Button>
   );
 
-  // The first window is back and nothing is holding the search up, so what it found —
-  // even if that is nothing — is what is on screen.
-  const settled = !draft.search.loadingFirstDays && !draft.search.findRequestError && !draft.search.windowError;
+  // The days are back and nothing is holding the search up, so what it found — even if that is
+  // nothing — is what is on screen.
+  const settled =
+    draft.search.selectedDayRange !== undefined &&
+    !draft.search.loading &&
+    !draft.search.findRequestError &&
+    !draft.search.windowError;
 
-  // The times scroll apart from the form, so days picked from the calendar above them or the
-  // host's would otherwise land wherever "Show more days" left the column. Keyed on the
-  // picked start's identity, which every pick replaces, even of the same day, and paging
-  // further does not. Before paint, so the new days never flash at the old position.
+  // The times scroll apart from the form, so new days from the host would otherwise land wherever the
+  // column was left. Keyed on the start's identity, which each new stretch of days replaces. Before
+  // paint, so the new days never flash at the old position.
   const resultsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (resultsRef.current) {
       resultsRef.current.scrollTop = 0;
     }
-  }, [draft.search.selectedDayRange.start]);
+  }, [draft.search.selectedDayRange?.start]);
 
   const chosenActorsId = useId();
-
-  useEffect(() => {
-    onChangeProposal?.(draft.chosen);
-  }, [draft.chosen, onChangeProposal]);
-  // Read at unmount, so a host passing a new callback each render isn't told `undefined` each time.
-  const latestOnChangeProposal = useRef(onChangeProposal);
-  useEffect(() => {
-    latestOnChangeProposal.current = onChangeProposal;
-  }, [onChangeProposal]);
-  useEffect(() => () => latestOnChangeProposal.current?.(undefined), []);
 
   const dirty =
     draft.dirty || patient !== initial.patient || requirementValues !== EMPTY_REQUIREMENT_VALUES || comment !== '';
@@ -536,43 +517,11 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
       {!searchBlocker && (
         <FinderPanel>
           <Stack ref={resultsRef} className={classes.resultsList} gap="xl">
-            {!draft.search.searchRangeCoverage && (
-              <Box className={classes.monthPicker}>
-                <CalendarDateInput
-                  availableDates={NO_MARKED_DATES}
-                  allowUnavailableDates
-                  earliestDate={new Date()}
-                  month={draft.month}
-                  range={draft.search.selectedDayRange}
-                  onChangeMonth={draft.setMonth}
-                  onClick={draft.search.chooseDayRange}
-                  onSelectRange={draft.search.chooseDayRange}
-                  monthLabel={
-                    <MonthPickerButton
-                      label={
-                        <Text component="span" fz="md" fw={800}>
-                          {formatMonth(draft.month ?? new Date())}
-                        </Text>
-                      }
-                      date={draft.month ?? new Date()}
-                      minDate={new Date()}
-                      onChange={draft.setMonth}
-                    />
-                  }
-                />
-                {draft.search.windowError && (
-                  <Alert color="yellow" mt={4}>
-                    {draft.search.windowError}
-                  </Alert>
-                )}
-                <Divider mt="sm" />
-              </Box>
-            )}
-            {draft.search.loadingFirstDays && <Loader size="sm" />}
+            {draft.search.loading && <Loader size="sm" />}
             {draft.search.findRequestError && (
               <Alert color="red">{normalizeErrorString(draft.search.findRequestError)}</Alert>
             )}
-            {!draft.search.loadingFirstDays && draft.search.hasTimes && (
+            {!draft.search.loading && draft.search.hasTimes && (
               <Stack gap="xl">
                 {draft.search.timeResultsByDay.map((day) => (
                   <AppointmentDayTimes
@@ -611,19 +560,12 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
                     </Button>
                   </Stack>
                 )}
-                {draft.search.searchRangeCoverage === 'start' && (
+                {draft.search.searchRangeCoverage === 'start' && draft.search.selectedDayRange && (
                   <Text size="xs" c="dimmed" ta="center">
                     Times are searched through {formatDay(draft.search.selectedDayRange.end)}.
                   </Text>
                 )}
-                {draft.search.searchRangeCoverage ? (
-                  nextRangeButton
-                ) : (
-                  // No signal for how far ahead there's anything to find, so this has no end state.
-                  <Button variant="outline" loading={draft.search.loadingMoreDays} onClick={draft.search.showMoreDays}>
-                    Show more days
-                  </Button>
-                )}
+                {nextRangeButton}
               </>
             )}
           </Stack>
@@ -1057,10 +999,6 @@ function getSearchBlocker(draft: BookingDraft): SelectionBlocker | undefined {
 
 function formatDay(day: Date): string {
   return getFormatter({ weekday: 'short', month: 'short', day: 'numeric' }).format(day);
-}
-
-function formatMonth(month: Date): string {
-  return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(month);
 }
 
 /**

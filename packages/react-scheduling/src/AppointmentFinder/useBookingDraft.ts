@@ -25,7 +25,6 @@ import {
   getAppointmentActors,
   getDurationMinutes,
   parseZonedDateTimeInput,
-  startOfDay,
 } from './AppointmentFinder.times';
 import type { AppointmentProposalMode } from './AppointmentProposalForm';
 import { isServiceKeptAtLocation } from './AppointmentServiceSelect.utils';
@@ -33,7 +32,7 @@ import { buildElevatedBooking } from './buildElevatedBooking';
 import type { BookingConflict } from './findConflicts';
 import { findBookingConflicts } from './findConflicts';
 import type { UseDaySearchResult } from './useDaySearch';
-import { floorToNow, useDaySearch } from './useDaySearch';
+import { useDaySearch } from './useDaySearch';
 import { getRescheduleDurationMinutes } from './writeElevatedReschedule';
 
 // The site decides which visit types and actors can be asked for, and the visit type which
@@ -65,13 +64,6 @@ export interface BookingDraftDefaults {
    */
   readonly defaultSelections?: ActorSelections;
   /**
-   * The day the time search opens on. Defaults to today.
-   *
-   * As an option, a later value on a day the search doesn't cover moves the search there,
-   * dropping a time found on the old day and keeping every other answer.
-   */
-  readonly defaultStart?: Date;
-  /**
    * Where a typed time starts out, such as the time clicked on a calendar, for those who
    * may bypass scheduling rules. Read when the draft opens or is reset, and ignored if it has
    * passed by then or when rescheduling, which starts from the visit's own time.
@@ -98,8 +90,6 @@ export interface BookingDraftOptions extends BookingDraftDefaults {
    * so it is not proposed. Defaults to the schedules the draft opens on.
    */
   readonly ignoreAppointmentSchedules?: readonly string[];
-  /** Called with the visit type as it changes. */
-  readonly onChangeService?: (service: WithId<HealthcareService> | undefined) => void;
   /**
    * Allows manual entry of a time and length, bypassing `$find`. Rescheduling starts from
    * the length of `ignoreAppointment`.
@@ -111,12 +101,12 @@ export interface BookingDraftOptions extends BookingDraftDefaults {
    */
   readonly allowRecurring?: boolean;
   /**
-   * The days the time search covers, `end` exclusive, for a host that decides them, such as the
-   * days a calendar beside the form shows. Followed as it changes, in place of `defaultStart` and
-   * the form's month picker and "Show more days". Days already gone are left out, and no more
-   * days are searched than `$find` answers at once.
+   * The days the time search covers, `end` exclusive, such as the days a calendar beside the form
+   * shows. Followed as it changes. Days already gone are left out, and no more days are searched
+   * than `$find` answers at once. Nothing is searched while it is undefined, such as before a calendar
+   * has reported its days.
    */
-  readonly searchRange?: DateTimeRange;
+  readonly searchRange: DateTimeRange | undefined;
 }
 
 /**
@@ -178,10 +168,8 @@ export interface BookingDraft {
   readonly blockedBy: SelectionBlocker | undefined;
   /** The IANA timezone the times are written in, once there is a visit type. */
   readonly timezone: string | undefined;
-  /** The time search: the days on show, the times they offer, and the ways to move it. */
+  /** The time search: the days searched, the times they offer, and the ways to widen and refresh it. */
   readonly search: UseDaySearchResult;
-  /** The month the day picker is turned to. */
-  readonly month: Date | undefined;
   /** The time that would be booked, picked from the search or typed. */
   readonly chosen: Appointment | undefined;
   /** True when the chosen time was typed. */
@@ -215,8 +203,6 @@ export interface BookingDraft {
   readonly setSelections: (selections: ActorSelections) => void;
   /** Changes how many weeks in a row to book. */
   readonly setOccurrenceCount: (occurrenceCount: number) => void;
-  /** Turns the day picker to a month. */
-  readonly setMonth: (month: Date) => void;
   /** Chooses an offered appointment. */
   readonly pick: (appointment: Appointment) => void;
   /**
@@ -243,8 +229,8 @@ export interface BookingDraft {
   /** Puts back the length the visit had before it was changed. */
   readonly resetDuration: () => void;
   /**
-   * Opens a fresh booking: every answer goes back to `defaults`, the search to its first window,
-   * and the draft is no longer dirty. A form showing the draft remounts, dropping its own answers.
+   * Opens a fresh booking: every answer goes back to `defaults`, the search to its first round of actor
+   * combinations, and the draft is no longer dirty. A form showing the draft remounts, dropping its own answers.
    * @param defaults - What to open with. Defaults to the options the draft was given.
    */
   readonly reset: (defaults?: BookingDraftDefaults) => void;
@@ -271,22 +257,17 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     defaultSelections,
     ignoreAppointment,
     ignoreAppointmentSchedules,
-    defaultStart,
     defaultDateTime,
-    onChangeService,
     canBypassSchedulingRules,
     allowRecurring,
     searchRange,
   } = options;
-  // The host's own callback, which may be a new arrow function each render.
-  const latestOnChangeService = useStabilizedCallback(onChangeService);
 
   const [serviceFacility, setServiceFacility] = useState<Reference<Location> | WithId<Location> | undefined>(
     defaultServiceFacility
   );
   const [service, setService] = useState<WithId<HealthcareService> | undefined>(defaultService);
   const [selections, setSelections] = useState<ActorSelections>(defaultSelections ?? {});
-  const [month, setMonth] = useState<Date | undefined>(defaultStart);
   const [chosen, setChosen] = useState<Appointment | undefined>(undefined);
   const [manualChoice, setManualChoice] = useState<Appointment | undefined>(undefined);
   // The time and length as typed, held together, so a length emptied out stays empty rather
@@ -368,13 +349,12 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     service,
     combinations,
     timezone,
-    defaultStart,
     searchRange,
     actorResources,
     ignoreAppointment,
     occurrenceCount: effectiveOccurrenceCount,
   });
-  const { reset: resetDaySearch, refresh: refreshDaySearch, chooseDayRange, timeResultsByDay } = daySearch;
+  const { reset: resetDaySearch, refresh: refreshDaySearch, timeResultsByDay } = daySearch;
 
   const offeredAppointmentAt = useCallback(
     (instant: Date): Appointment | undefined => {
@@ -396,14 +376,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     },
     [timeResultsByDay]
   );
-
-  // Compared by day, so a host building `new Date()` each render moves nothing.
-  // A day already gone opens the search on today, so it is on show whenever today is.
-  const defaultStartMoved = useChanged(defaultStart && startOfDay(defaultStart).getTime());
-  if (defaultStartMoved && defaultStart && !daySearch.isDayOnShow(floorToNow(defaultStart))) {
-    setMonth(defaultStart);
-    daySearch.chooseDayRange(defaultStart);
-  }
 
   // Whatever moves the count moves what was found under it, the field going away included:
   // a proposal carries the series it was found for, and a typed time books a single visit.
@@ -464,10 +436,9 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   const chooseService = useCallback(
     (next: WithId<HealthcareService> | undefined): void => {
       setService(next);
-      latestOnChangeService(next);
       clearResources();
     },
-    [latestOnChangeService, clearResources]
+    [clearResources]
   );
 
   const chooseServiceFacility = useCallback(
@@ -480,10 +451,9 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       // type is kept, unoffered, for the next site to be checked against.
       if (!fixedService && service && !isServiceKeptAtLocation(service, next)) {
         setService(undefined);
-        latestOnChangeService(undefined);
       }
     },
-    [fixedService, service, latestOnChangeService, clearResources]
+    [fixedService, service, clearResources]
   );
 
   const chooseAppointment = useCallback(
@@ -674,9 +644,9 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     };
   }, [medplum, chosen, debouncedChoice, service, manualCandidates, ignoreAppointment]);
 
-  // Re-takes everything read once at mount, or a reset draft would stay dirty, propose against
-  // the old opening, or search the old days. Stabilized because, besides what never changes, it
-  // reads only the host's options, which a host may build anew each render.
+  // Re-takes everything read once at mount, or a reset draft would stay dirty or propose against
+  // the old opening. Stabilized because, besides what never changes, it reads only the host's
+  // options, which a host may build anew each render.
   const reset = useStabilizedCallback((defaults: BookingDraftDefaults = options): void => {
     const nextSelections = defaults.defaultSelections ?? {};
     setServiceFacility(defaults.defaultServiceFacility);
@@ -687,7 +657,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       service: defaults.defaultService,
       selections: nextSelections,
     });
-    setMonth(defaults.defaultStart);
+    resetDaySearch();
     setOccurrenceCount(1);
     setChosen(undefined);
     clearManualTime();
@@ -698,8 +668,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     );
     setBookingStart(upcoming(defaults.defaultDateTime));
     setReproposedKey(undefined);
-    resetDaySearch();
-    chooseDayRange(defaults.defaultStart ?? new Date());
     setResetCount((count) => count + 1);
   });
 
@@ -718,7 +686,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       blockedBy,
       timezone,
       search: daySearch,
-      month,
       chosen,
       manual,
       picked,
@@ -736,7 +703,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       setService: chooseService,
       setSelections: chooseResources,
       setOccurrenceCount,
-      setMonth,
       pick: chooseAppointment,
       offeredAppointmentAt,
       pickAt,
@@ -760,7 +726,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       blockedBy,
       timezone,
       daySearch,
-      month,
       chosen,
       manual,
       picked,
