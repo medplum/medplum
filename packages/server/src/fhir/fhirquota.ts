@@ -148,7 +148,10 @@ export class FhirRateLimiter {
   }
 
   private setState(results: RateLimiterRes[]): void {
-    this.current = results.reduce((min, result) => (result.remainingPoints < min.remainingPoints ? result : min));
+    this.current = results.reduce(
+      (min, result) => (result.remainingPoints < min.remainingPoints ? result : min),
+      results[0]
+    );
   }
 
   getMembershipKey(membershipId: string): string {
