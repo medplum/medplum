@@ -234,7 +234,7 @@ const fhirPathParserBuilder = initFhirPathParserBuilder();
  * @returns The AST representing the expression.
  */
 export function parseFhirPath(input: string): FhirPathAtom {
-  return new FhirPathAtom(input, fhirPathParserBuilder.construct(tokenize(input)).consumeAndParse());
+  return new FhirPathAtom(input, fhirPathParserBuilder.construct(tokenize(input), input).consumeAndParse());
 }
 
 /**
