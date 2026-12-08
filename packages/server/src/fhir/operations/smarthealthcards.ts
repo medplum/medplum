@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { allOk, normalizeErrorString, OAuthSigningAlgorithm } from '@medplum/core';
+import { allOk, concatUrls, normalizeErrorString, OAuthSigningAlgorithm } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { Bundle, Patient, Resource } from '@medplum/fhirtypes';
 import type { JWK, ProtectedHeaderParameters } from 'jose';
@@ -120,7 +120,7 @@ export async function generateSmartHealthCardHandler(req: FhirRequest): Promise<
       .map((s) => s.trim() as Resource['resourceType'])
       .filter(Boolean),
   });
-  const issuer = getConfig().issuer;
+  const issuer = getSmartHealthCardIssuer();
   const { credential, keyId } = await createSmartHealthCardCredential(bundle, issuer, params.exp);
   const shcUri = encodeSmartHealthCardUri(credential);
   const file = JSON.stringify(writeSmartHealthCardFile(credential));
@@ -239,15 +239,15 @@ async function verifySmartHealthCardCredential(
  * Validates SMART Health Card JWT claims and embedded FHIR metadata.
  *
  * @param payload - Decoded SMART Health Card JWT payload to validate.
- * @param options - Validation options, including whether to require the configured issuer.
- * @param options.requireTrustedIssuer - When true, requires the JWT `iss` claim to match the configured issuer URL; otherwise, allows any issuer.
+ * @param options - Validation options, including whether to require the current project's issuer.
+ * @param options.requireTrustedIssuer - When true, requires the JWT `iss` claim to match the current project's issuer URL; otherwise, allows any issuer.
  */
 function validateSmartHealthCardPayload(
   payload: SmartHealthCardJwt,
   options: { requireTrustedIssuer?: boolean } = {}
 ): void {
   const now = Math.floor(Date.now() / 1000);
-  if (options.requireTrustedIssuer && payload.iss !== getConfig().issuer) {
+  if (options.requireTrustedIssuer && payload.iss !== getSmartHealthCardIssuer()) {
     throw new Error('Untrusted SMART Health Card issuer');
   }
   if (typeof payload.nbf !== 'number' || payload.nbf > now) {
@@ -341,6 +341,17 @@ function decodeSmartHealthCardUri(uri: string): string {
 }
 
 /**
+ * Returns the SMART Health Card issuer URL for the current project.
+ *
+ * The server JWKS is also served at `<issuer>/.well-known/jwks.json`, as required for SMART Health Card issuers.
+ *
+ * @returns The project-scoped issuer URL.
+ */
+function getSmartHealthCardIssuer(): string {
+  return concatUrls(getConfig().issuer, `projects/${getAuthenticatedContext().project.id}`);
+}
+
+/**
  * Resolves the local private signing key and key ID for SMART Health Card issuance.
  *
  * @returns Private key and `kid` used to sign SMART Health Card credentials.
@@ -391,7 +402,7 @@ async function decodeSmartHealthCardPayload(credential: string): Promise<SmartHe
  *
  * @param credential - Compact JWS credential whose protected header contains the key ID.
  * @param issuer - Issuer URL from the unverified credential payload.
- * @returns Public key and whether the issuer matches the configured local issuer.
+ * @returns Public key and whether the issuer matches the current project's issuer.
  */
 async function getSmartHealthCardPublicKey(
   credential: string,
@@ -408,7 +419,7 @@ async function getSmartHealthCardPublicKey(
   if (localJwk) {
     return {
       publicKey: await importJWK(localJwk, SHC_SIGNING_ALG),
-      issuerTrusted: issuer === getConfig().issuer,
+      issuerTrusted: issuer === getSmartHealthCardIssuer(),
     };
   }
   const externalJwk = (await getExternalSmartHealthCardJwks(issuer)).find(
