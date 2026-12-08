@@ -12,10 +12,8 @@ import { getServiceColor } from '../colors';
 import type { DateTimeRange } from '../types';
 
 export interface BookingShadingOptions {
-  /** The booking pane's draft, whose visit is shaded. */
-  readonly draft: BookingDraft;
-  /** Whether the draft's form is on show. Nothing is shaded while it isn't. */
-  readonly formShown: boolean;
+  /** The draft of the form on show, whose visit is shaded. Nothing is shaded without one. */
+  readonly draft: BookingDraft | undefined;
   /** The days the calendar draws. */
   readonly range: DateTimeRange | undefined;
 }
@@ -28,31 +26,33 @@ export interface BookingShading {
 }
 
 /**
- * Shades the calendar where the booking draft's visit could go.
+ * Shades the calendar where the visit the form on show would book could go.
  *
  * With no one named, the shading is the visit type's hours. Once anyone is named, it is the times the
  * draft's search offers, and nothing while the ones named can't be searched.
  *
- * @param options - The draft, whether its form is on show, and the days the calendar draws.
+ * @param options - The draft of the form on show, and the days the calendar draws.
  * @returns The shading and its color.
  */
 export function useBookingShading(options: BookingShadingOptions): BookingShading {
-  const { draft, formShown, range } = options;
+  const { draft, range } = options;
   const theme = useMantineTheme();
-  const { service, selections, search } = draft;
+  const service = draft?.service;
+  const selections = draft?.selections;
+  const search = draft?.search;
 
-  const named = useMemo(() => getSelectedCandidates(selections).length > 0, [selections]);
+  const named = useMemo(() => !!selections && getSelectedCandidates(selections).length > 0, [selections]);
   // While the days first asked about are out, the visit type's hours show: the most the search can come back with.
   // Days added to them keep the ones already answered, which stay right.
-  const offeredDays = named && !search.loadingFirstDays ? search.timeResultsByDay : undefined;
+  const offeredDays = named && !search?.loadingFirstDays ? search?.timeResultsByDay : undefined;
 
   const shading = useMemo(() => {
-    if (!formShown || !service || !range) {
+    if (!service || !range) {
       return undefined;
     }
     const offered = offeredDays?.flatMap((day) => day.groups.flatMap((group) => group.appointments));
     return getBookingShading(service, offered, { start: floorToNow(range.start), end: range.end });
-  }, [formShown, service, range, offeredDays]);
+  }, [service, range, offeredDays]);
 
   const shadingColor = service && getServiceColor(theme, getReferenceString(service), service);
 

@@ -5,13 +5,14 @@ import type { NewBookingDraft, NewBookingDraftOptions } from '../AppointmentFind
 import { useBookingDraft } from '../AppointmentFinder/useBookingDraft';
 import type { CalendarSelection, DateTimeRange } from '../types';
 import type { BookingPaneGuard } from './useBookingPaneGuard';
-import { useBookingPaneGuard } from './useBookingPaneGuard';
 
 export type BookingPaneTab = 'appointment' | 'block';
 
 export interface BookingPaneOptions {
   /** What the draft opens with, and the days its time search covers. */
   readonly draft: NewBookingDraftOptions;
+  /** The guard the pane's forms report their answers to. */
+  readonly discard: BookingPaneGuard;
   /** Called as the pane opens, to close what it takes the place of. */
   readonly onOpen: () => void;
 }
@@ -27,7 +28,6 @@ export interface BookingPane {
   /** The Block Time tab's time as typed, for the calendar to highlight. */
   readonly blockHighlight: DateTimeRange | undefined;
   readonly setBlockHighlight: (range: DateTimeRange | undefined) => void;
-  readonly discard: BookingPaneGuard;
   /** Closes the pane without asking, clearing every answer but the service facility. */
   readonly close: () => void;
   /** Opens the pane, or closes it once the viewer agrees to lose any answers. */
@@ -40,21 +40,21 @@ export interface BookingPane {
 }
 
 /**
- * Holds the booking pane beside the calendar: whether it is open, which tab it shows, the booking
- * draft, and the guard that asks before answers are lost.
+ * Holds the booking pane beside the calendar: whether it is open, which tab it shows, and the booking
+ * draft.
  *
- * @param options - What the draft opens with, and what to close as the pane opens.
+ * @param options - What the draft opens with, the guard that asks before answers are lost, and what to
+ * close as the pane opens.
  * @returns The pane's state and actions.
  */
 export function useBookingPane(options: BookingPaneOptions): BookingPane {
-  const { onOpen } = options;
+  const { discard, onOpen } = options;
   const draft = useBookingDraft(options.draft);
   const { reset: resetDraft, serviceFacility, pickAt } = draft;
   const [opened, setOpened] = useState(true);
   const [tab, setTab] = useState<BookingPaneTab>('appointment');
   const [blockRange, setBlockRange] = useState(getNextHalfHour);
   const [blockHighlight, setBlockHighlight] = useState<DateTimeRange | undefined>(blockRange);
-  const discard = useBookingPaneGuard();
   const { guard, reset: resetDirty } = discard;
 
   const open = useCallback(
@@ -109,7 +109,6 @@ export function useBookingPane(options: BookingPaneOptions): BookingPane {
     blockRange,
     blockHighlight,
     setBlockHighlight,
-    discard,
     close,
     toggle,
     selectInterval,

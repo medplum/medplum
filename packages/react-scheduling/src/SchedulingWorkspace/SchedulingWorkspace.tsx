@@ -78,6 +78,7 @@ import {
 import { SlotDetails } from './SlotDetails';
 import type { BookingPaneTab } from './useBookingPane';
 import { useBookingPane } from './useBookingPane';
+import { useBookingPaneGuard } from './useBookingPaneGuard';
 import { useBookingShading } from './useBookingShading';
 import { useCalendarFilters } from './useCalendarFilters';
 import { useOfferedTimeHover } from './useOfferedTimeHover';
@@ -283,8 +284,6 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 
   const calendarRef = useRef<CalendarHandle>(null);
 
-  // The visit the booking form would book, drawn on the calendar.
-  const [proposal, setProposal] = useState<Appointment>();
   const [calendarsOpen, setCalendarsOpen] = useState(false);
   const sidebarId = useId();
   const appliedFiltersId = useId();
@@ -298,26 +297,28 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     setSelectedSlot(undefined);
     setNewBlockSlots(undefined);
   }, []);
+  const discard = useBookingPaneGuard();
+  const { guard } = discard;
   const bookingPane = useBookingPane({
     draft: { defaultServiceFacility, canBypassSchedulingRules, allowRecurring: true, searchRange },
+    discard,
     onOpen: closeForBookingPane,
   });
-  const { tab: paneTab, discard, close: closeBooking } = bookingPane;
-  const { guard } = discard;
+  const { tab: paneTab, close: closeBooking } = bookingPane;
 
-  // Blocking time isn't tied to what the form would book, so on the Block Time tab the filters decide the calendars,
-  // and nothing is shaded or previewed.
-  const formShown = bookingPane.opened && paneTab === 'appointment';
+  // The draft of the form on show, which the calendar, its shading and the time under the pointer follow.
+  // Blocking time isn't tied to what a form would book, so on the Block Time tab the filters decide the
+  // calendars, and nothing is shaded or previewed.
+  const formDraft = bookingPane.opened && paneTab === 'appointment' ? bookingPane.draft : undefined;
   const { filters, changeFilters, calendarFollowsForm, activeFilters, searchedServices } = useCalendarFilters({
-    draft: bookingPane.draft,
+    bookingDraft: bookingPane.draft,
     bookingOpen: bookingPane.opened,
-    formShown,
+    formDraft,
     defaultServiceFacility,
   });
-  const bookingShading = useBookingShading({ draft: bookingPane.draft, formShown, range });
+  const bookingShading = useBookingShading({ draft: formDraft, range });
   const offeredTimeHover = useOfferedTimeHover({
-    draft: bookingPane.draft,
-    formShown,
+    draft: formDraft,
     onSelectInterval: bookingPane.selectInterval,
   });
   const activeServiceFacilities = activeFilters.serviceFacilities;
@@ -381,10 +382,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     () => getCheckedCandidates(candidatesByActorType, deselectedIds),
     [candidatesByActorType, deselectedIds]
   );
-  const { selections } = bookingPane.draft;
+  const formSelections = formDraft?.selections;
   const formCandidates = useMemo(
-    () => getFormCandidates(candidatesByActorType, selections),
-    [candidatesByActorType, selections]
+    () => (formSelections ? getFormCandidates(candidatesByActorType, formSelections) : []),
+    [candidatesByActorType, formSelections]
   );
   const activeCandidates = calendarFollowsForm ? formCandidates : checkedCandidates;
 
@@ -405,6 +406,20 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
         services.get(reference) ?? medplum.getCachedReference<HealthcareService>({ reference })
       ),
     [theme, services, medplum]
+  );
+  // A single appointment drawn apart from the rest, in its visit type's color. Not clickable: there is nothing
+  // booked yet to open.
+  const getAppointmentSource = useCallback(
+    (appointment: Appointment): MultiCalendarSource => {
+      const reference = extractServiceTypeReferences(appointment.serviceType)[0]?.reference;
+      return {
+        color: reference ? serviceColor(reference) : 'gray',
+        slots: [],
+        appointments: [appointment],
+        interactive: false,
+      };
+    },
+    [serviceColor]
   );
 
   const { savedSources, serviceTypes, servicesPending, shownSlots, isOnShownCalendar } = useMemo(() => {
@@ -471,29 +486,27 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     };
   }, [activeCandidates, slots, appointments, activeFilters, services, medplum, serviceColor]);
 
-  // Kept apart from the saved sources, so moving the pointer doesn't filter and group them again. Not clickable:
-  // there is nothing booked yet to open.
+  // Kept apart from the saved sources, so moving the pointer doesn't filter and group them again.
   const { previewedAppointment } = offeredTimeHover;
-  const draftSources = useMemo(() => {
-    const toSource = (appointment: Appointment, label: string): MultiCalendarSource => {
-      const reference = extractServiceTypeReferences(appointment.serviceType)[0]?.reference;
-      return {
-        color: reference ? serviceColor(reference) : 'gray',
-        slots: [],
-        appointments: [appointment],
-        interactive: false,
-        label,
-      };
-    };
-    // Hidden with the Book Appointment tab, as the selection follows the tab on show.
-    const drawnProposal = paneTab === 'appointment' ? proposal : undefined;
-    return [
-      ...(drawnProposal ? [{ ...toSource(drawnProposal, 'Draft New Appointment'), draft: true }] : []),
-      ...(previewedAppointment
-        ? [{ ...toSource(previewedAppointment, getPreviewLabel(previewedAppointment)), draft: true, preview: true }]
+  const drawnProposal = formDraft?.chosen;
+  const draftSources = useMemo(
+    () => [
+      ...(drawnProposal
+        ? [{ ...getAppointmentSource(drawnProposal), label: 'Draft New Appointment', draft: true }]
         : []),
-    ];
-  }, [paneTab, proposal, previewedAppointment, serviceColor]);
+      ...(previewedAppointment
+        ? [
+            {
+              ...getAppointmentSource(previewedAppointment),
+              label: getPreviewLabel(previewedAppointment),
+              draft: true,
+              preview: true,
+            },
+          ]
+        : []),
+    ],
+    [drawnProposal, previewedAppointment, getAppointmentSource]
+  );
   const sources = useMemo(() => [...savedSources, ...draftSources], [savedSources, draftSources]);
 
   const { timezones, anyUnknown } = useMemo(() => getCalendarTimezones(activeCandidates), [activeCandidates]);
@@ -882,7 +895,6 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
                 mrnSystem={mrnSystem}
                 commentMaxLength={appointmentCommentMaxLength}
                 appointmentExtensions={appointmentExtensions}
-                onChangeProposal={setProposal}
                 onHoverAppointment={offeredTimeHover.hoverAppointment}
                 highlightedAppointment={offeredTimeHover.previewedAppointment}
                 onDirtyChange={discard.onBookingDirtyChange}

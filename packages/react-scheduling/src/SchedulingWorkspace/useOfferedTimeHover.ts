@@ -12,10 +12,8 @@ import type { CalendarSelection } from '../types';
 const GRID_ROW_MS = SLOT_DURATION_MINUTES * 60 * 1000;
 
 export interface OfferedTimeHoverOptions {
-  /** The booking pane's draft, which offers the times. */
-  readonly draft: BookingDraft;
-  /** Whether the draft's form is on show. The time under the pointer is dropped as it hides. */
-  readonly formShown: boolean;
+  /** The draft of the form on show, which offers the times. The time under the pointer is dropped without one. */
+  readonly draft: BookingDraft | undefined;
   /** Takes any selection on the calendar other than a click on the shading. */
   readonly onSelectInterval: (interval: CalendarSelection) => void;
 }
@@ -36,22 +34,23 @@ export interface OfferedTimeHover {
 }
 
 /**
- * Follows the booking draft's offered time under the pointer, and lets a click on the calendar's shading
+ * Follows the offered time under the pointer in the form on show, and lets a click on the calendar's shading
  * pick it.
  *
- * @param options - The draft, whether its form is on show, and where other selections go.
+ * @param options - The draft of the form on show, and where other selections go.
  * @returns The time to preview, and the handlers feeding it.
  */
 export function useOfferedTimeHover(options: OfferedTimeHoverOptions): OfferedTimeHover {
-  const { draft, formShown, onSelectInterval } = options;
-  const { search, chosen, offeredAppointmentAt, pick } = draft;
+  const { draft, onSelectInterval } = options;
+  const chosen = draft?.chosen;
+  const offeredAppointmentAt = draft?.offeredAppointmentAt;
+  const pick = draft?.pick;
 
   const [hovered, setHovered] = useState<Appointment>();
   // The pointer may not move to replace a time held across new results, which may no longer be offered, or
-  // across the form hiding, which it left the shading to do.
-  const offeredChanged = useChanged(search.timeResultsByDay);
-  const formShownChanged = useChanged(formShown);
-  if (hovered && (offeredChanged || formShownChanged)) {
+  // across the form hiding or giving way to another, which it left the shading to do.
+  const offeredChanged = useChanged(draft?.search.timeResultsByDay);
+  if (hovered && offeredChanged) {
     setHovered(undefined);
   }
   // A click reports only the grid row it landed in, which can hold several offered times.
@@ -60,7 +59,7 @@ export function useOfferedTimeHover(options: OfferedTimeHoverOptions): OfferedTi
   const hoverShading = useCallback(
     (instant: Date | undefined): void => {
       shadingMinute.current = instant;
-      setHovered(instant && offeredAppointmentAt(instant));
+      setHovered(instant && offeredAppointmentAt?.(instant));
     },
     [offeredAppointmentAt]
   );
@@ -70,8 +69,8 @@ export function useOfferedTimeHover(options: OfferedTimeHoverOptions): OfferedTi
       const minute = shadingMinute.current;
       const click = interval.end.getTime() - interval.start.getTime() <= GRID_ROW_MS;
       const clickInShading = minute && click && interval.start <= minute && minute < interval.end;
-      const offered = clickInShading ? offeredAppointmentAt(minute) : undefined;
-      if (offered) {
+      const offered = clickInShading ? offeredAppointmentAt?.(minute) : undefined;
+      if (offered && pick) {
         pick(offered);
       } else {
         // A drag across rows picks at its start, as anywhere else on the grid, as does a click on the shading

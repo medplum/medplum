@@ -9,12 +9,12 @@ import { useChanged } from '../hooks/useChanged';
 import type { CalendarFilterSite, CalendarFilterValues } from './CalendarFilters';
 
 export interface CalendarFiltersOptions {
-  /** The booking pane's draft. */
-  readonly draft: BookingDraft;
+  /** The booking pane's draft, which shares its service facility with the filters. */
+  readonly bookingDraft: BookingDraft;
   /** Whether the booking pane is open. */
   readonly bookingOpen: boolean;
-  /** Whether the booking pane is open on Book Appointment. */
-  readonly formShown: boolean;
+  /** The draft of the form on show, if any. */
+  readonly formDraft: BookingDraft | undefined;
   /** The service facility the filters start on. */
   readonly defaultServiceFacility?: CalendarFilterSite;
 }
@@ -25,8 +25,8 @@ export interface CalendarFiltersState {
   /** Takes the values the filter fields report. */
   readonly changeFilters: (values: CalendarFilterValues) => void;
   /**
-   * Whether the calendar follows the booking form rather than the filters: while the form is on
-   * show and has a service facility.
+   * Whether the calendar follows the form on show rather than the filters: while there is one and it
+   * has a service facility.
    */
   readonly calendarFollowsForm: boolean;
   /**
@@ -40,16 +40,16 @@ export interface CalendarFiltersState {
 
 /**
  * Holds the filters pane's values, and shares a service facility with the booking form. A facility
- * picked in the form becomes the filters' only value. The form opens on the filters' facility when
- * they hold exactly one, and blank otherwise. Until the form has a facility, the filters keep
- * deciding the calendar.
+ * picked in the booking form becomes the filters' only value. The form opens on the filters' facility
+ * when they hold exactly one, and blank otherwise. While a form is on show and has a facility, it
+ * decides the calendar; until then, the filters do.
  *
- * @param options - The draft, whether its pane is open and its form shown, and the facility to start on.
+ * @param options - The booking draft, whether its pane is open, the form on show, and the facility to start on.
  * @returns The filters, and what narrows the calendar now.
  */
 export function useCalendarFilters(options: CalendarFiltersOptions): CalendarFiltersState {
-  const { draft, bookingOpen, formShown, defaultServiceFacility } = options;
-  const { serviceFacility, service, reset } = draft;
+  const { bookingDraft, bookingOpen, formDraft, defaultServiceFacility } = options;
+  const { serviceFacility, reset } = bookingDraft;
   const [filters, setFilters] = useState<CalendarFilterValues>(() =>
     defaultServiceFacility ? { serviceFacilities: [defaultServiceFacility] } : {}
   );
@@ -57,34 +57,40 @@ export function useCalendarFilters(options: CalendarFiltersOptions): CalendarFil
   const onlyFilterSite = filterSites?.length === 1 ? filterSites[0] : undefined;
   const onlyFilterSiteKey = onlyFilterSite && getReferenceString(onlyFilterSite);
 
-  const formSite = isFilterSite(serviceFacility) ? serviceFacility : undefined;
-  const formSiteKey = formSite && getReferenceString(formSite);
-  const formSiteChanged = useChanged(formSiteKey);
+  const bookingSite = isFilterSite(serviceFacility) ? serviceFacility : undefined;
+  const bookingSiteKey = bookingSite && getReferenceString(bookingSite);
+  const bookingSiteChanged = useChanged(bookingSiteKey);
   // Only while the pane is open: while it is closed, the draft's facility follows the filters'.
-  if (bookingOpen && formSiteChanged && formSite && formSiteKey !== onlyFilterSiteKey) {
-    setFilters({ serviceFacilities: [formSite] });
+  if (bookingOpen && bookingSiteChanged && bookingSite && bookingSiteKey !== onlyFilterSiteKey) {
+    setFilters({ serviceFacilities: [bookingSite] });
   }
 
   // In an effect because `reset` can't run during render. That's safe: the draft isn't on screen while
   // the pane is closed.
   useEffect(() => {
-    if (!bookingOpen && onlyFilterSiteKey !== formSiteKey) {
+    if (!bookingOpen && onlyFilterSiteKey !== bookingSiteKey) {
       reset({ defaultServiceFacility: onlyFilterSite });
     }
-  }, [bookingOpen, onlyFilterSite, onlyFilterSiteKey, formSiteKey, reset]);
+  }, [bookingOpen, onlyFilterSite, onlyFilterSiteKey, bookingSiteKey, reset]);
 
   // The calendar search runs again whenever either list changes. Reusing the filters' lists when they
   // hold just the form's facility or visit type keeps a handover between the panes from repeating a
   // search for the same calendars. A handover to other visit types is a different search, and runs.
+  const formFacility = formDraft?.serviceFacility;
+  const formSite = isFilterSite(formFacility) ? formFacility : undefined;
+  const formSiteKey = formSite && getReferenceString(formSite);
   const formSiteList = useMemo(() => formSite && [formSite], [formSite]);
   const formSites = onlyFilterSiteKey && onlyFilterSiteKey === formSiteKey ? filterSites : formSiteList;
   const formFilters = useMemo(() => ({ serviceFacilities: formSites }), [formSites]);
-  const formServiceList = useMemo(() => service && [service], [service]);
+  const formService = formDraft?.service;
+  const formServiceList = useMemo(() => formService && [formService], [formService]);
   const formServices =
-    service && filterServices?.length === 1 && filterServices[0].id === service.id ? filterServices : formServiceList;
+    formService && filterServices?.length === 1 && filterServices[0].id === formService.id
+      ? filterServices
+      : formServiceList;
   const nonEmptyFilterServices = filterServices?.length ? filterServices : undefined;
 
-  const calendarFollowsForm = formShown && formSite !== undefined;
+  const calendarFollowsForm = formSite !== undefined;
   return {
     filters,
     changeFilters: setFilters,
