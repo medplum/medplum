@@ -251,7 +251,10 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
         {/* Stands in for the real grid paging to the day it is given. */}
         <div data-testid="paged-to">{pagedTo?.toISOString() ?? 'none'}</div>
         {/* Stand in for the events the real grid draws for appointments not yet booked. */}
-        <DraftTimes testId="proposed-time" sources={(props.sources ?? []).filter((source) => source.draft)} />
+        <DraftTimes
+          testId="proposed-time"
+          sources={(props.sources ?? []).filter((source) => source.draft && !source.preview)}
+        />
         <DraftTimes testId="previewed-time" sources={(props.sources ?? []).filter((source) => source.preview)} />
       </div>
     );

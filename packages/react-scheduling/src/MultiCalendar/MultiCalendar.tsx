@@ -31,7 +31,7 @@ export interface MultiCalendarSource {
   draft?: boolean;
   /**
    * Draws the source's appointments as a time being looked at rather than picked, such as one under the
-   * pointer: a draft, fainter and dashed.
+   * pointer: fainter, and with `draft` dashed too.
    */
   preview?: boolean;
   /** Names each of the source's appointments in place of its patient. */
@@ -98,7 +98,7 @@ export const MultiCalendar = forwardRef<CalendarHandle, MultiCalendarProps>(func
       return {
         ...source,
         color: theme.colors[resolved][7],
-        className: cx(`color-${resolved}`, (draft || preview) && 'draft', preview && 'preview'),
+        className: cx(`color-${resolved}`, { draft, preview }),
       };
     });
   }, [sources, theme]);

@@ -198,9 +198,11 @@
     }
   }
 
-  :global(.appointment.draft.preview) {
+  :global(.appointment.preview) {
     opacity: 0.6;
+  }
 
+  :global(.appointment.draft.preview) {
     &,
     &:not(:focus-visible) {
       outline-style: dashed;

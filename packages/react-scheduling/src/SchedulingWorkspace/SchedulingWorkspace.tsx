@@ -490,7 +490,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     return [
       ...(drawnProposal ? [{ ...toSource(drawnProposal, 'Draft New Appointment'), draft: true }] : []),
       ...(previewedAppointment
-        ? [{ ...toSource(previewedAppointment, getPreviewLabel(previewedAppointment)), preview: true }]
+        ? [{ ...toSource(previewedAppointment, getPreviewLabel(previewedAppointment)), draft: true, preview: true }]
         : []),
     ];
   }, [paneTab, proposal, previewedAppointment, serviceColor]);

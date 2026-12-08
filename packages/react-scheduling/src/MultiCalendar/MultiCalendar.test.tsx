@@ -153,7 +153,7 @@ describe('MultiCalendar', () => {
     expect(onSelectAppointment).toHaveBeenCalledWith(expect.objectContaining({ id: 'clickable' }), undefined);
   });
 
-  test('marks the appointments of a draft or preview source, and only those, as drafts', () => {
+  test('marks the appointments of draft and preview sources, each apart from the other', () => {
     const appointment = (id: string, display: string, offsetMinutes: number): Appointment => ({
       resourceType: 'Appointment',
       id,
@@ -174,7 +174,8 @@ describe('MultiCalendar', () => {
     expect(screen.queryByText(/Jane Williams/)).not.toBeInTheDocument();
     expect(screen.getByText('Draft').closest('.event')).toHaveClass('draft');
     expect(screen.getByText('Draft').closest('.event')).not.toHaveClass('preview');
-    expect(screen.getByText('Preview').closest('.event')).toHaveClass('draft', 'preview');
+    expect(screen.getByText('Preview').closest('.event')).toHaveClass('preview');
+    expect(screen.getByText('Preview').closest('.event')).not.toHaveClass('draft');
   });
 
   test('names everyone a slot holds time for, and gives its time when its schedule is unknown', async () => {
