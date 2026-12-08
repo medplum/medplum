@@ -11,7 +11,7 @@ export type BookingPaneTab = 'appointment' | 'block';
 export interface BookingPaneOptions {
   /** What the draft opens with, and the days its time search covers. */
   readonly draft: NewBookingDraftOptions;
-  /** The guard the pane's forms report their answers to. */
+  /** The guard the pane's forms report their answers to, shared with the reschedule pane. */
   readonly discard: BookingPaneGuard;
   /** Called as the pane opens, to close what it takes the place of. */
   readonly onOpen: () => void;
@@ -30,7 +30,7 @@ export interface BookingPane {
   readonly setBlockHighlight: (range: DateTimeRange | undefined) => void;
   /** Closes the pane without asking, clearing every answer but the service facility. */
   readonly close: () => void;
-  /** Opens the pane, or closes it once the viewer agrees to lose any answers. */
+  /** Opens or closes the pane, once the viewer agrees to lose any answers it holds or would take the place of. */
   readonly toggle: () => void;
   /**
    * Takes a click on the calendar: opens the pane when it is closed, sets the block's time on the
@@ -79,13 +79,7 @@ export function useBookingPane(options: BookingPaneOptions): BookingPane {
     resetDirty();
   }, [resetDraft, serviceFacility, resetDirty]);
 
-  const toggle = useCallback((): void => {
-    if (opened) {
-      guard(close);
-    } else {
-      open();
-    }
-  }, [opened, guard, close, open]);
+  const toggle = useCallback((): void => guard(opened ? close : open), [opened, guard, close, open]);
 
   const selectInterval = useCallback(
     (interval: CalendarSelection): void => {
