@@ -255,7 +255,11 @@ class ResourceValidator implements CrawlerVisitor {
         }
       }
 
-      this.validateSlices(element.slicing?.slices, sliceCounts, path);
+      if (!element.slicing?.discriminator.some((d) => d.type === 'profile')) {
+        // Profile discriminators need the referenced resource, which synchronous validation cannot resolve,
+        // so slice cardinality is not enforced for them
+        this.validateSlices(element.slicing?.slices, sliceCounts, path);
+      }
     }
   }
 

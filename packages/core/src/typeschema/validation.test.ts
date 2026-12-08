@@ -27,6 +27,8 @@ import type {
   Observation,
   ObservationComponent,
   Patient,
+  Provenance,
+  ProvenanceAgent,
   Questionnaire,
   QuestionnaireItem,
   Resource,
@@ -43,9 +45,10 @@ import { resolve } from 'path';
 import { HTTP_HL7_ORG, LOINC, RXNORM, SNOMED, UCUM } from '../constants';
 import { ContentType } from '../contenttype';
 import { generateId } from '../crypto';
+import { applyDefaultValuesToResource } from '../default-values';
 import { OperationOutcomeError, validationError } from '../outcomes';
 import { createReference, deepClone } from '../utils';
-import { indexStructureDefinitionBundle, loadDataType } from './types';
+import { indexStructureDefinitionBundle, loadDataType, parseStructureDefinition } from './types';
 import { validateResource, validateTypedValue } from './validation';
 
 const VALID_BP: Observation = {
@@ -809,6 +812,87 @@ describe('FHIR resource validation', () => {
         },
       ];
       expect(() => validateResource(validCondition, { profile: healthConcernsProfile })).not.toThrow();
+    });
+  });
+
+  describe('Slice with profile discriminator', () => {
+    // AI-Provenance from the HL7 AI Transparency on FHIR IG 1.0.0 slices agent and entity on resolve()
+    const provenanceProfile = JSON.parse(
+      readFileSync(resolve(__dirname, '__test__/ai-transparency-provenance.json'), 'utf8')
+    ) as StructureDefinition;
+
+    const aiReason = {
+      coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v3-ObservationValue', code: 'AIAST' }],
+    };
+    const aiAgent: ProvenanceAgent = {
+      role: [
+        {
+          coding: [{ system: 'http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS', code: 'Artificial-Intelligence' }],
+        },
+      ],
+      who: { reference: 'Device/example-ai' },
+    };
+    const baseProvenance: Provenance = {
+      resourceType: 'Provenance',
+      meta: { profile: [provenanceProfile.url] },
+      target: [{ reference: 'ClinicalImpression/example-note' }],
+      recorded: '2026-12-02T15:04:05Z',
+      reason: [aiReason],
+      agent: [aiAgent],
+      entity: [
+        {
+          role: 'derivation',
+          what: { reference: 'DocumentReference/example-input' },
+          agent: [{ who: { reference: 'Practitioner/example-clinician' } }],
+        },
+      ],
+    };
+
+    test('Parses slices', () => {
+      const schema = parseStructureDefinition(provenanceProfile);
+      expect(schema.elements['agent'].slicing?.discriminator).toStrictEqual([
+        { type: 'profile', path: 'who.resolve()' },
+      ]);
+      expect(schema.elements['entity'].slicing?.slices.map((s) => s.name)).toStrictEqual(['modelCard', 'inputPrompt']);
+    });
+
+    test('Valid resource', () => {
+      expect(() => validateResource(baseProvenance, { profile: provenanceProfile })).not.toThrow();
+    });
+
+    test('Other slicing is still enforced', () => {
+      const provenance = { ...baseProvenance, reason: [{ text: 'not AI' }] };
+      expect(() => validateResource(provenance, { profile: provenanceProfile })).toThrow(/AIReason/);
+    });
+
+    test('Default values do not add profile slice entries', () => {
+      // Require a modelCard entity, which has a fixed role, so a min-fill would add an entity
+      const sd = deepClone(provenanceProfile);
+      const modelCard = sd.snapshot?.element?.find((e) => e.id === 'Provenance.entity:modelCard');
+      if (modelCard) {
+        modelCard.min = 1;
+      }
+      const withDefaults = applyDefaultValuesToResource(deepClone(baseProvenance), parseStructureDefinition(sd));
+      expect((withDefaults as Provenance).entity).toHaveLength(1);
+      expect(() => validateResource(withDefaults, { profile: sd })).not.toThrow();
+    });
+
+    test('contentReference does not copy slicing from the referenced element', () => {
+      // Slice agent but not entity, so entity.agent is parsed outside any slicing context
+      const sd = deepClone(provenanceProfile);
+      const elements = sd.snapshot?.element ?? [];
+      delete elements.find((e) => e.id === 'Provenance.entity')?.slicing;
+      sd.snapshot = { element: elements.filter((e) => !e.id?.startsWith('Provenance.entity:')) };
+      const entity = parseStructureDefinition(sd).innerTypes.find((t) => t.name === 'ProvenanceEntity');
+      expect(entity?.elements['agent']).toMatchObject({ type: [{ code: 'ProvenanceAgent' }] });
+      expect(entity?.elements['agent'].slicing).toBeUndefined();
+    });
+
+    // The referenced resource is needed to tell AIagent from Humanagent, so profile slice cardinality is not checked.
+    // Ideally a Provenance without an AI agent would fail.
+    test.fails('Missing AI agent', () => {
+      const provenance = { ...baseProvenance, agent: [{ who: { reference: 'Practitioner/example-clinician' } }] };
+      expect(() => validateResource(provenance, { profile: provenanceProfile })).toThrow();
     });
   });
 

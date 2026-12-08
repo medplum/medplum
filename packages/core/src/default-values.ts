@@ -211,8 +211,9 @@ class DefaultValueVisitor implements SchemaVisitor {
       }
     }
 
-    // Make sure at least slice.min values exist
-    for (let i = matchingItems.length; i < slice.min; i++) {
+    // Make sure at least slice.min values exist, except for profile discriminators, which values never match
+    const minValues = slicing.discriminator.some((d) => d.type === 'profile') ? 0 : slice.min;
+    for (let i = matchingItems.length; i < minValues; i++) {
       if (isComplexTypeCode(slice.type[0].code)) {
         const emptySliceValue = Object.create(null);
         matchingItems.push(emptySliceValue);

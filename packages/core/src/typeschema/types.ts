@@ -386,7 +386,7 @@ class StructureDefinitionParser {
     }
     field.slicing = {
       discriminator: (element.slicing?.discriminator ?? []).map((d) => {
-        if (d.type !== 'value' && d.type !== 'pattern' && d.type !== 'type') {
+        if (d.type !== 'value' && d.type !== 'pattern' && d.type !== 'type' && d.type !== 'profile') {
           throw new Error(`Unsupported slicing discriminator type: ${d.type}`);
         }
         return {
@@ -428,7 +428,10 @@ class StructureDefinitionParser {
   private peek(): ElementDefinition | undefined {
     const element = this.elements[this.index];
     if (element) {
-      this.elementIndex[element.path ?? ''] = element;
+      if (!element.sliceName && !element.id?.includes(':')) {
+        // Index only base elements, so a contentReference does not resolve to a slice of that element
+        this.elementIndex[element.path ?? ''] = element;
+      }
       if (element.contentReference) {
         const contentRefPath = element.contentReference.slice(element.contentReference.indexOf('#') + 1);
         const ref = this.elementIndex[contentRefPath];
@@ -448,6 +451,8 @@ class StructureDefinitionParser {
           },
           contentReference: element.contentReference,
           definition: element.definition,
+          sliceName: element.sliceName,
+          slicing: element.slicing,
         };
       }
       return element;
