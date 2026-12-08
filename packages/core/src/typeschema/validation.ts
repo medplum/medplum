@@ -120,6 +120,11 @@ export interface ValidatorOptions {
     tokens?: Record<string, TypedValueWithPath[]>;
   };
   base64BinaryMaxBytes?: number;
+  /**
+   * Canonical URLs of the profiles each referenced resource conforms to, keyed by reference string.
+   * When set, slices with a profile discriminator are matched against it and their cardinality is enforced.
+   */
+  referenceProfiles?: Record<string, string[]>;
 }
 
 export function validateResource(resource: Resource, options?: ValidatorOptions): OperationOutcomeIssue[] {
@@ -140,6 +145,7 @@ class ResourceValidator implements CrawlerVisitor {
   private readonly schema: InternalTypeSchema;
   private readonly base64BinaryMaxBytes: number;
   private readonly collect: ValidatorOptions['collect'];
+  private readonly referenceProfiles: ValidatorOptions['referenceProfiles'];
 
   constructor(typedValue: TypedValue, options?: ValidatorOptions) {
     this.issues = [];
@@ -155,6 +161,7 @@ class ResourceValidator implements CrawlerVisitor {
     }
     this.base64BinaryMaxBytes = options?.base64BinaryMaxBytes ?? 1 * 1024 * 1024;
     this.collect = options?.collect;
+    this.referenceProfiles = options?.referenceProfiles;
   }
 
   currentResource(): Resource | undefined {
@@ -249,15 +256,18 @@ class ResourceValidator implements CrawlerVisitor {
         this.checkPropertyValue(value);
         this.collectValue(value, element);
 
-        const sliceName = checkSliceElement(value, element.slicing);
+        const sliceName = checkSliceElement(value, element.slicing, this.referenceProfiles);
         if (sliceName && sliceCounts) {
           sliceCounts[sliceName] += 1;
         }
       }
 
-      if (!element.slicing?.discriminator.some((d) => d.type === 'profile')) {
-        // Profile discriminators need the referenced resource, which synchronous validation cannot resolve,
-        // so slice cardinality is not enforced for them
+      if (
+        !element.slicing?.discriminator.some(
+          (d) => d.type === 'profile' && (!this.referenceProfiles || !getProfileDiscriminatorReferencePath(d))
+        )
+      ) {
+        // Profile discriminators need the referenced resources' profiles, so without them slice cardinality is not enforced
         this.validateSlices(element.slicing?.slices, sliceCounts, path);
       }
     }
@@ -772,17 +782,74 @@ export function matchDiscriminant(
   return false;
 }
 
-function checkSliceElement(value: TypedValue, slicingRules: SlicingRules | undefined): string | undefined {
+function checkSliceElement(
+  value: TypedValue,
+  slicingRules: SlicingRules | undefined,
+  referenceProfiles?: Record<string, string[]>
+): string | undefined {
   for (const slice of slicingRules?.slices ?? EMPTY) {
     if (
       slicingRules?.discriminator?.every((discriminator) =>
-        arrayify(getNestedProperty(value, discriminator.path))?.some((v) => matchDiscriminant(v, discriminator, slice))
+        discriminator.type === 'profile'
+          ? matchProfileDiscriminant(value, discriminator, slice, referenceProfiles)
+          : arrayify(getNestedProperty(value, discriminator.path))?.some((v) =>
+              matchDiscriminant(v, discriminator, slice)
+            )
       )
     ) {
       return slice.name;
     }
   }
   return undefined;
+}
+
+/**
+ * Matches a profile discriminator such as `who.resolve()`: the value matches the slice when the resource it references
+ * conforms to one of the target profiles of the slice's reference element.
+ * @param value - The value to match.
+ * @param discriminator - The profile discriminator.
+ * @param slice - The slice to match against.
+ * @param referenceProfiles - Profiles each referenced resource conforms to, keyed by reference string.
+ * @returns True if the value matches the slice.
+ */
+function matchProfileDiscriminant(
+  value: TypedValue,
+  discriminator: SliceDiscriminator,
+  slice: SliceDefinition,
+  referenceProfiles: Record<string, string[]> | undefined
+): boolean {
+  const path = getProfileDiscriminatorReferencePath(discriminator);
+  const targetProfiles = path
+    ? (slice.elements[path] ?? slice.elements[`${path}[x]`])?.type
+        ?.flatMap((t) => t.targetProfile ?? [])
+        .map(stripVersion)
+    : [];
+  if (!path || !referenceProfiles || !targetProfiles?.length) {
+    return false;
+  }
+  return getNestedProperty(value, path)
+    .flat()
+    .some((v) => {
+      const reference = v?.value;
+      return (
+        isReference(reference) &&
+        Object.hasOwn(referenceProfiles, reference.reference) &&
+        referenceProfiles[reference.reference].some((url) => targetProfiles.includes(stripVersion(url)))
+      );
+    });
+}
+
+/**
+ * Returns the path of the reference a profile discriminator resolves, such as `who` for `who.resolve()`.
+ * @param discriminator - The profile discriminator.
+ * @returns The reference path, or undefined if the discriminator is not a field path followed by `.resolve()`.
+ */
+export function getProfileDiscriminatorReferencePath(discriminator: SliceDiscriminator): string | undefined {
+  return /^([A-Za-z]\w*(?:\.[A-Za-z]\w*)*)\.resolve\(\)$/.exec(discriminator.path)?.[1];
+}
+
+function stripVersion(url: string): string {
+  return url.split('|')[0];
 }
 
 function unpackPrimitiveElement(v: TypedValue): [TypedValue | undefined, TypedValue | undefined] {

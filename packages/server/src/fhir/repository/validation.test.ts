@@ -2,13 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createReference } from '@medplum/core';
+import { readJson } from '@medplum/definitions';
 import type {
   Binary,
+  Bundle,
+  Device,
   DicomInstance,
   ElementDefinition,
   Observation,
   Patient,
+  Practitioner,
   ProjectMembership,
+  Provenance,
+  Reference,
   StructureDefinition,
   ValueSet,
 } from '@medplum/fhirtypes';
@@ -329,6 +335,168 @@ describe('Repository validation', () => {
       const updated = await repo.updateResource<DicomInstance>({ ...moved, numberOfFrames: 1 });
       expect(updated.raw.reference).toBe(`Binary/${restricted.id}`);
     }));
+
+  describe('Slices with profile discriminator', () => {
+    const baseProfiles = readJson('fhir/r4/profiles-resources.json') as Bundle<StructureDefinition>;
+    const getBaseProfile = (type: string): StructureDefinition =>
+      baseProfiles.entry?.find((e) => e.resource?.id === type)?.resource as StructureDefinition;
+
+    // Requires an agent whose who reference resolves to a resource conforming to targetProfile
+    function makeProvenanceProfile(targetProfile: string): StructureDefinition {
+      const base = getBaseProfile('Provenance');
+      const elements = base.snapshot?.element ?? [];
+      const entityIndex = elements.findIndex((e) => e.path === 'Provenance.entity');
+      return {
+        ...base,
+        id: undefined,
+        url: 'urn:uuid:' + randomUUID(),
+        name: 'DeviceProvenance',
+        derivation: 'constraint',
+        baseDefinition: base.url,
+        snapshot: {
+          element: [
+            ...elements
+              .slice(0, entityIndex)
+              .map((e): ElementDefinition =>
+                e.path === 'Provenance.agent'
+                  ? { ...e, slicing: { discriminator: [{ type: 'profile', path: 'who.resolve()' }], rules: 'open' } }
+                  : e
+              ),
+            {
+              id: 'Provenance.agent:device',
+              path: 'Provenance.agent',
+              sliceName: 'device',
+              definition: 'Device agent',
+              base: { path: 'Provenance.agent', min: 1, max: '*' },
+              min: 1,
+              max: '*',
+              type: [{ code: 'BackboneElement' }],
+            },
+            {
+              id: 'Provenance.agent:device.who',
+              path: 'Provenance.agent.who',
+              definition: 'The Device',
+              base: { path: 'Provenance.agent.who', min: 1, max: '1' },
+              min: 1,
+              max: '1',
+              type: [{ code: 'Reference', targetProfile: [targetProfile] }],
+            },
+            ...elements.slice(entityIndex),
+          ],
+        },
+      };
+    }
+
+    function makeProvenance(
+      profile: StructureDefinition,
+      who: Reference<Device>,
+      practitioner: Practitioner
+    ): Provenance {
+      return {
+        resourceType: 'Provenance',
+        meta: { profile: [profile.url] },
+        target: [createReference(practitioner)],
+        recorded: new Date().toISOString(),
+        agent: [{ who: createReference(practitioner) }, { who }],
+      };
+    }
+
+    test('Matched by validating the referenced resource', async () =>
+      withTestContext(async () => {
+        const { repo } = await createTestProject({ withRepo: true });
+        const baseDevice = getBaseProfile('Device');
+        const deviceProfile = await repo.createResource<StructureDefinition>({
+          ...baseDevice,
+          id: undefined,
+          url: 'urn:uuid:' + randomUUID(),
+          name: 'TypedDevice',
+          derivation: 'constraint',
+          baseDefinition: baseDevice.url,
+          snapshot: {
+            element: (baseDevice.snapshot?.element ?? []).map((e) => (e.path === 'Device.type' ? { ...e, min: 1 } : e)),
+          },
+        });
+        const profile = await repo.createResource(makeProvenanceProfile(deviceProfile.url));
+        const practitioner = await repo.createResource<Practitioner>({ resourceType: 'Practitioner' });
+        const typed = await repo.createResource<Device>({ resourceType: 'Device', type: { text: 'AI' } });
+        const untyped = await repo.createResource<Device>({ resourceType: 'Device' });
+
+        await expect(
+          repo.createResource(makeProvenance(profile, createReference(typed), practitioner))
+        ).resolves.toBeTruthy();
+        await expect(
+          repo.createResource(makeProvenance(profile, createReference(untyped), practitioner))
+        ).rejects.toThrow("Incorrect number of values provided for slice 'device'");
+        await expect(
+          repo.createResource(makeProvenance(profile, { reference: 'Device/' + randomUUID() }, practitioner))
+        ).rejects.toThrow("Incorrect number of values provided for slice 'device'");
+
+        // A contained Device is resolved
+        await expect(
+          repo.createResource({
+            ...makeProvenance(profile, { reference: '#ai' }, practitioner),
+            contained: [{ resourceType: 'Device', id: 'ai', type: { text: 'AI' } }],
+          })
+        ).resolves.toBeTruthy();
+
+        // A Device created in the same transaction is resolved
+        await expect(
+          repo.withTransaction(
+            async (txRepo) => {
+              const device = await txRepo.createResource<Device>({ resourceType: 'Device', type: { text: 'AI' } });
+              return txRepo.createResource(makeProvenance(profile, createReference(device), practitioner));
+            },
+            { resourceTypes: ['Device', 'Provenance'], source: 'test.validation.profileSlice' }
+          )
+        ).resolves.toBeTruthy();
+
+        // References that cannot be read match no slice and do not fail the write
+        for (const reference of [`Device/${typed.id}/nonsense`, `Device/${typed.id}/_history/not@a-version`]) {
+          await expect(repo.createResource(makeProvenance(profile, { reference }, practitioner))).rejects.toThrow(
+            "Incorrect number of values provided for slice 'device'"
+          );
+        }
+        const withUnreadable = makeProvenance(profile, createReference(typed), practitioner);
+        withUnreadable.agent.push({ who: { reference: 'ExternalType/123' } });
+        await expect(repo.createResource(withUnreadable)).resolves.toBeTruthy();
+      }));
+
+    test('Target profile not loaded matches nothing', async () =>
+      withTestContext(async () => {
+        const { repo } = await createTestProject({ withRepo: true });
+        const deviceProfileUrl = 'urn:uuid:' + randomUUID();
+        const profile = await repo.createResource(makeProvenanceProfile(deviceProfileUrl));
+        const practitioner = await repo.createResource<Practitioner>({ resourceType: 'Practitioner' });
+        const unclaimedDevice = await repo.createResource<Device>({ resourceType: 'Device', type: { text: 'AI' } });
+        const claimed = await repo.createResource<Device>({
+          resourceType: 'Device',
+          meta: { profile: [deviceProfileUrl] },
+        });
+
+        // A target profile without a snapshot cannot be checked either, and does not abort validation
+        const differentialOnly = await repo.createResource<StructureDefinition>({
+          resourceType: 'StructureDefinition',
+          url: 'urn:uuid:' + randomUUID(),
+          name: 'DifferentialDevice',
+          status: 'active',
+          kind: 'resource',
+          abstract: false,
+          type: 'Device',
+          derivation: 'constraint',
+          baseDefinition: 'http://hl7.org/fhir/StructureDefinition/Device',
+          differential: { element: [{ id: 'Device.type', path: 'Device.type', min: 1 }] },
+        });
+        const differentialProfile = await repo.createResource(makeProvenanceProfile(differentialOnly.url));
+        await expect(
+          repo.createResource(makeProvenance(differentialProfile, createReference(unclaimedDevice), practitioner))
+        ).rejects.toThrow("Incorrect number of values provided for slice 'device'");
+
+        // The claim in meta.profile cannot be checked without the StructureDefinition
+        await expect(
+          repo.createResource(makeProvenance(profile, createReference(claimed), practitioner))
+        ).rejects.toThrow("Incorrect number of values provided for slice 'device'");
+      }));
+  });
 
   test('Project default profiles', async () =>
     withTestContext(async () => {

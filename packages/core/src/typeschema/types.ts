@@ -240,6 +240,19 @@ interface BackboneContext {
 }
 
 /**
+ * Returns true if the element belongs to a slice other than a slice of the sliced element itself,
+ * such as Provenance.agent:AIagent.role:AIrole (a slice within a slice) or Provenance.agent.extension:source
+ * (a slice of a child element) while Provenance.agent is sliced.
+ * @param element - The element definition.
+ * @param slicingPath - The path of the sliced element.
+ * @returns True if the element is part of another slicing.
+ */
+function isOtherSliceElement(element: ElementDefinition, slicingPath: string): boolean {
+  const id = element.id ?? '';
+  return id.includes(':') && (!id.startsWith(slicingPath + ':') || id.split(':').length > 2);
+}
+
+/**
  * @experimental
  */
 class StructureDefinitionParser {
@@ -286,7 +299,12 @@ class StructureDefinitionParser {
   parse(): InternalTypeSchema {
     let element = this.next();
     while (element) {
-      if (element.sliceName) {
+      if (
+        this.slicingContext?.field.discriminator.some((d) => d.type === 'profile') &&
+        isOtherSliceElement(element, this.slicingContext.path)
+      ) {
+        // Other slicings inside a profile-discriminated slicing would be mistaken for its slices, so skip them
+      } else if (element.sliceName) {
         // Start of slice: this ElementDefinition defines the top-level element of a slice value
         this.parseSliceStart(element);
       } else if (element.id?.includes(':')) {

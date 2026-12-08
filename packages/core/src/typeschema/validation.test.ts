@@ -36,6 +36,7 @@ import type {
   StructureDefinition,
   StructureDefinitionSnapshot,
   SubstanceProtein,
+  Task,
   Timing,
   User,
   ValueSet,
@@ -888,11 +889,119 @@ describe('FHIR resource validation', () => {
       expect(entity?.elements['agent'].slicing).toBeUndefined();
     });
 
-    // The referenced resource is needed to tell AIagent from Humanagent, so profile slice cardinality is not checked.
-    // Ideally a Provenance without an AI agent would fail.
-    test.fails('Missing AI agent', () => {
-      const provenance = { ...baseProvenance, agent: [{ who: { reference: 'Practitioner/example-clinician' } }] };
-      expect(() => validateResource(provenance, { profile: provenanceProfile })).toThrow();
+    const aiDeviceProfile = 'http://hl7.org/fhir/uv/aitransparency/StructureDefinition/AI-Device';
+    const humanProvenance: Provenance = {
+      ...baseProvenance,
+      agent: [{ who: { reference: 'Practitioner/example-clinician' } }],
+    };
+
+    test('Profile slice cardinality is not checked without referenced resource profiles', () => {
+      expect(() => validateResource(humanProvenance, { profile: provenanceProfile })).not.toThrow();
+    });
+
+    test('AI agent matched by referenced resource profile', () => {
+      for (const url of [aiDeviceProfile, aiDeviceProfile + '|1.0.0']) {
+        const referenceProfiles = { 'Device/example-ai': [url] };
+        expect(() => validateResource(baseProvenance, { profile: provenanceProfile, referenceProfiles })).not.toThrow();
+      }
+    });
+
+    test('Profile discriminator without a field path is not enforced', () => {
+      // Require a modelCard entity, but slice entity on a path the validator cannot resolve
+      const sd = deepClone(provenanceProfile);
+      const elements = sd.snapshot?.element ?? [];
+      const entity = elements.find((e) => e.id === 'Provenance.entity');
+      if (entity?.slicing?.discriminator) {
+        entity.slicing.discriminator = [{ type: 'profile', path: '$this.resolve()' }];
+      }
+      const modelCard = elements.find((e) => e.id === 'Provenance.entity:modelCard');
+      if (modelCard) {
+        modelCard.min = 1;
+      }
+      const referenceProfiles = { 'Device/example-ai': [aiDeviceProfile] };
+      expect(() => validateResource(baseProvenance, { profile: sd, referenceProfiles })).not.toThrow();
+      expect(() => validateResource(humanProvenance, { profile: sd, referenceProfiles })).toThrow(/AIagent/);
+    });
+
+    test('Slices of a child element are not slices of the profile-sliced element', () => {
+      const sd = deepClone(provenanceProfile);
+      const elements = sd.snapshot?.element ?? [];
+      const index = elements.findIndex((e) => e.id === 'Provenance.agent.extension');
+      elements.splice(index + 1, 0, {
+        id: 'Provenance.agent.extension:source',
+        path: 'Provenance.agent.extension',
+        sliceName: 'source',
+        min: 0,
+        max: '1',
+        type: [{ code: 'Extension' }],
+      });
+      expect(parseStructureDefinition(sd).elements['agent'].slicing?.slices.map((s) => s.name)).toStrictEqual([
+        'AIagent',
+        'Humanagent',
+      ]);
+      const referenceProfiles = { 'Device/example-ai': [aiDeviceProfile] };
+      expect(() => validateResource(baseProvenance, { profile: sd, referenceProfiles })).not.toThrow();
+    });
+
+    test('Profile discriminator on a choice element', () => {
+      // Task.input sliced on value.resolve(), where the slice constrains value[x] to Reference(AI-Device)
+      const base = resourcesBundle.entry?.find((e) => e.resource?.id === 'Task')?.resource as StructureDefinition;
+      const elements = base.snapshot?.element ?? [];
+      const outputIndex = elements.findIndex((e) => e.path === 'Task.output');
+      const sd: StructureDefinition = {
+        ...base,
+        url: 'http://example.com/StructureDefinition/device-task',
+        snapshot: {
+          element: [
+            ...elements
+              .slice(0, outputIndex)
+              .map((e): ElementDefinition =>
+                e.path === 'Task.input'
+                  ? { ...e, slicing: { discriminator: [{ type: 'profile', path: 'value.resolve()' }], rules: 'open' } }
+                  : e
+              ),
+            { id: 'Task.input:device', path: 'Task.input', sliceName: 'device', min: 1, max: '*' },
+            {
+              id: 'Task.input:device.value[x]',
+              path: 'Task.input.value[x]',
+              min: 1,
+              max: '1',
+              type: [{ code: 'Reference', targetProfile: [aiDeviceProfile] }],
+            },
+            ...elements.slice(outputIndex),
+          ],
+        },
+      };
+      const task: Task = {
+        resourceType: 'Task',
+        status: 'requested',
+        intent: 'order',
+        input: [{ type: { text: 'model' }, valueReference: { reference: 'Device/example-ai' } }],
+      };
+      expect(() =>
+        validateResource(task, { profile: sd, referenceProfiles: { 'Device/example-ai': [aiDeviceProfile] } })
+      ).not.toThrow();
+      expect(() => validateResource(task, { profile: sd, referenceProfiles: { 'Device/example-ai': [] } })).toThrow(
+        /device/
+      );
+    });
+
+    test('Missing AI agent', () => {
+      // The referenced Device does not conform to AI-Device
+      expect(() =>
+        validateResource(baseProvenance, {
+          profile: provenanceProfile,
+          referenceProfiles: { 'Device/example-ai': ['http://hl7.org/fhir/StructureDefinition/Device'] },
+        })
+      ).toThrow(/AIagent/);
+      expect(() =>
+        validateResource(humanProvenance, {
+          profile: provenanceProfile,
+          referenceProfiles: {
+            'Practitioner/example-clinician': ['http://hl7.org/fhir/StructureDefinition/Practitioner'],
+          },
+        })
+      ).toThrow(/AIagent/);
     });
   });
 
