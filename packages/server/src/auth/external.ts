@@ -247,7 +247,7 @@ export async function externalCallbackHandler(req: Request, res: Response): Prom
     });
   }
 
-  if (body.domain && !identity.email?.endsWith('@' + body.domain)) {
+  if (body.domain && !identity.email?.endsWith('@' + body.domain.toLowerCase())) {
     sendOutcome(res, badRequest('Email address does not match domain'));
     return;
   }

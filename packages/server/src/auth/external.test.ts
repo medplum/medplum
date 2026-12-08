@@ -293,6 +293,23 @@ describe('External', () => {
     expect(redirect.searchParams.get('login')).toBeTruthy();
   });
 
+  test('DomainConfiguration success with uppercase domain in state', async () => {
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ domain: domain.toUpperCase() }),
+    });
+
+    // Identity provider returns the email in mixed case
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email.toUpperCase())));
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(302);
+
+    const redirect = new URL(res.header.location);
+    expect(redirect.pathname).toStrictEqual('/signin');
+    expect(redirect.searchParams.get('login')).toBeTruthy();
+  });
+
   test('Marks the user email verified', async () => {
     // Invited users start unverified, and external auth is the only login they have
     const verifiedEmail = `verify-${randomUUID()}@${domain}`;
