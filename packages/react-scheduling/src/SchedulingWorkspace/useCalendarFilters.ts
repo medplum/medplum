@@ -73,12 +73,15 @@ export function useCalendarFilters(options: CalendarFiltersOptions): CalendarFil
     }
   }, [bookingOpen, onlyFilterSite, onlyFilterSiteKey, formSiteKey, reset]);
 
-  // The calendar search runs again whenever this list changes. Reusing the filters' list when it holds
-  // just the form's facility keeps it from repeating when the panes hand the calendar over.
+  // The calendar search runs again whenever either list changes. Reusing the filters' lists when they
+  // hold just the form's facility or visit type keeps a handover between the panes from repeating a
+  // search for the same calendars. A handover to other visit types is a different search, and runs.
   const formSiteList = useMemo(() => formSite && [formSite], [formSite]);
   const formSites = onlyFilterSiteKey && onlyFilterSiteKey === formSiteKey ? filterSites : formSiteList;
   const formFilters = useMemo(() => ({ serviceFacilities: formSites }), [formSites]);
-  const formServices = useMemo(() => service && [service], [service]);
+  const formServiceList = useMemo(() => service && [service], [service]);
+  const formServices =
+    service && filterServices?.length === 1 && filterServices[0].id === service.id ? filterServices : formServiceList;
   const nonEmptyFilterServices = filterServices?.length ? filterServices : undefined;
 
   const calendarFollowsForm = formShown && formSite !== undefined;

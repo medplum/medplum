@@ -884,6 +884,24 @@ describe('SchedulingWorkspace booking', () => {
       });
       expect(filtersToggle()).toHaveAccessibleDescription('1 Applied');
     });
+
+    test('Searches no calendars again when the pane hands back the same facility and visit type', async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      await chooseImagingService();
+      toggle('Show Booking');
+      await settleAutocomplete();
+      await chooseImagingService();
+
+      const search = vi.spyOn(medplum, 'search');
+      toggle('Hide Booking');
+      await answer('Discard changes');
+      await settleAutocomplete();
+
+      expect(search.mock.calls.filter(([resourceType]) => resourceType === 'Schedule')).toStrictEqual([]);
+    });
   });
 
   describe('Editing a visit from its details', () => {
