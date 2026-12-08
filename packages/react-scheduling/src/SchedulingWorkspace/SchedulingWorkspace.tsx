@@ -209,11 +209,12 @@ export interface SchedulingWorkspaceProps {
  *   Under either filter, the Slots of an appointment it hides, such as its buffers, are hidden
  *   with it. Blocked time stays on every calendar left listed: Slots record no site, and a
  *   block takes its actor's time whatever the visit type.
- * - While the booking pane is open on Book Appointment, its form decides instead. The calendar shows
- *   every calendar at the form's service facility that offers its visit type, or once the form names
- *   anyone, just their calendars. It draws every appointment at that facility, whatever its visit
- *   type. A facility picked in the form becomes the filters' only value, and the form opens on the
- *   filters' facility when they hold exactly one.
+ * - While the booking pane is open on Book Appointment and its form has a service facility, the
+ *   form decides instead, and the filter toggle counts no filters. The calendar shows every calendar
+ *   at the form's service facility that offers its visit type, or once the form names anyone, just
+ *   their calendars. It draws every appointment at that facility, whatever its visit type. A
+ *   facility picked in the form becomes the filters' only value, and the form opens on the filters'
+ *   facility when they hold exactly one. Until the form has a facility, the filters still decide.
  * - Keeps an open appointment or blocked time open until it is closed, even once paging,
  *   filtering, or hiding its calendars takes it off the calendar, with a notice saying when the
  *   filters or hidden calendars are why.
@@ -298,11 +299,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const { guard } = discard;
 
   // Blocking time isn't tied to what the form would book, so the filters decide on the Block Time tab.
-  const calendarFollowsForm = bookingPane.opened && paneTab === 'appointment';
-  const { filters, changeFilters, activeFilters, searchedServices } = useCalendarFilters({
+  const { filters, changeFilters, calendarFollowsForm, activeFilters, searchedServices } = useCalendarFilters({
     draft: bookingPane.draft,
     bookingOpen: bookingPane.opened,
-    calendarFollowsForm,
+    formShown: bookingPane.opened && paneTab === 'appointment',
     defaultServiceFacility,
   });
   const activeServiceFacilities = activeFilters.serviceFacilities;
@@ -674,12 +674,14 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const displayError = resourcesError ?? schedulesLoadingError;
   const bookingLabel = bookingPane.opened ? 'Hide Booking' : 'Show Booking';
   const calendarsLabel = calendarsOpen ? 'Hide Calendar Filters' : 'Show Calendar Filters';
-  // Not counted: every view has a facility.
-  const filterCount =
-    (filters.services?.length ? 1 : 0) +
-    Object.values(panelItems)
-      .flat()
-      .filter((item) => !item.selected).length;
+  // Not counted: every view has a facility. Nothing counts while the form decides the calendar, as
+  // the filters don't apply then.
+  const filterCount = calendarFollowsForm
+    ? 0
+    : (filters.services?.length ? 1 : 0) +
+      Object.values(panelItems)
+        .flat()
+        .filter((item) => !item.selected).length;
   const appliedFiltersLabel = filterCount > 0 ? `${filterCount} Applied` : undefined;
 
   // The pane beside the calendar shows one thing at a time. Opening any of them already

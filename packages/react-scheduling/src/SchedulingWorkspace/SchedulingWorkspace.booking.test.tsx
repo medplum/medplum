@@ -834,19 +834,21 @@ describe('SchedulingWorkspace booking', () => {
       expect(screen.getByRole('button', { name: `click appointment ${BOOKED_VISIT.id}` })).toBeInTheDocument();
     });
 
-    test("Opens the form blank on several facilities, and makes one picked there the filters' only value", async () => {
+    test("Keeps the filters' calendars until the form has a facility, then makes it the filters' only value", async () => {
       setup();
       await settleAutocomplete();
       toggle('Show Calendar Filters');
       await settleAutocomplete();
       await chooseSite('sat', 'Uro Associates - Satellite');
       await chooseImagingService();
+      const filtered = calendars();
+      expect(filtered).not.toStrictEqual([]);
 
       toggle('Show Booking');
       await settleAutocomplete();
       let pane = screen.getByRole('region', { name: 'Book appointment' });
       expect(within(pane).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
-      expect(calendars()).toStrictEqual([]);
+      expect(calendars()).toStrictEqual(filtered);
 
       await chooseSite('sat', 'Uro Associates - Satellite');
       expect(calendars()).toContain('schedule-satellite-room');
@@ -863,6 +865,24 @@ describe('SchedulingWorkspace booking', () => {
       await settleAutocomplete();
       pane = screen.getByRole('region', { name: 'Book appointment' });
       expect(within(pane).getByText('Uro Associates - Satellite')).toBeInTheDocument();
+    });
+
+    test('Counts no filters on the toggle while the form decides the calendar', async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      fireEvent.click(await screen.findByRole('button', { name: /Dr. Maya Rivera/, pressed: true }));
+      const filtersToggle = (): HTMLElement => screen.getByRole('button', { name: /Calendar Filters/ });
+      expect(filtersToggle()).toHaveAccessibleDescription('1 Applied');
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      expect(filtersToggle()).not.toHaveAccessibleDescription();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      });
+      expect(filtersToggle()).toHaveAccessibleDescription('1 Applied');
     });
   });
 

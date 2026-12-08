@@ -13,8 +13,8 @@ export interface CalendarFiltersOptions {
   readonly draft: BookingDraft;
   /** Whether the booking pane is open. */
   readonly bookingOpen: boolean;
-  /** Whether the calendar follows the booking form rather than the filters. */
-  readonly calendarFollowsForm: boolean;
+  /** Whether the booking pane is open on Book Appointment. */
+  readonly formShown: boolean;
   /** The service facility the filters start on. */
   readonly defaultServiceFacility?: CalendarFilterSite;
 }
@@ -24,6 +24,11 @@ export interface CalendarFiltersState {
   readonly filters: CalendarFilterValues;
   /** Takes the values the filter fields report. */
   readonly changeFilters: (values: CalendarFilterValues) => void;
+  /**
+   * Whether the calendar follows the booking form rather than the filters: while the form is on
+   * show and has a service facility.
+   */
+  readonly calendarFollowsForm: boolean;
   /**
    * What narrows the calendars listed and the appointments drawn. While the calendar follows the
    * form, that's the form's service facility alone: a visit type chosen to book hides no appointments.
@@ -36,13 +41,14 @@ export interface CalendarFiltersState {
 /**
  * Holds the filters pane's values, and shares a service facility with the booking form. A facility
  * picked in the form becomes the filters' only value. The form opens on the filters' facility when
- * they hold exactly one, and blank otherwise.
+ * they hold exactly one, and blank otherwise. Until the form has a facility, the filters keep
+ * deciding the calendar.
  *
- * @param options - The draft, whether its pane is open and the calendar follows it, and the facility to start on.
+ * @param options - The draft, whether its pane is open and its form shown, and the facility to start on.
  * @returns The filters, and what narrows the calendar now.
  */
 export function useCalendarFilters(options: CalendarFiltersOptions): CalendarFiltersState {
-  const { draft, bookingOpen, calendarFollowsForm, defaultServiceFacility } = options;
+  const { draft, bookingOpen, formShown, defaultServiceFacility } = options;
   const { serviceFacility, service, reset } = draft;
   const [filters, setFilters] = useState<CalendarFilterValues>(() =>
     defaultServiceFacility ? { serviceFacilities: [defaultServiceFacility] } : {}
@@ -74,9 +80,11 @@ export function useCalendarFilters(options: CalendarFiltersOptions): CalendarFil
   const formServices = useMemo(() => service && [service], [service]);
   const nonEmptyFilterServices = filterServices?.length ? filterServices : undefined;
 
+  const calendarFollowsForm = formShown && formSite !== undefined;
   return {
     filters,
     changeFilters: setFilters,
+    calendarFollowsForm,
     activeFilters: calendarFollowsForm ? formFilters : filters,
     searchedServices: calendarFollowsForm ? formServices : nonEmptyFilterServices,
   };
