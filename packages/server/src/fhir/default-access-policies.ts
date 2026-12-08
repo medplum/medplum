@@ -25,7 +25,7 @@ const CLIENT_SECRET_FIELDS = ['secret', 'retiringSecret'];
 /** Knowledge, terminology, and conformance resources managed by admins rather than front-line users. */
 // Content such as Bot code lives in Binaries, so replacing one in place would bypass the access rules of the
 // resource that references it
-const CREATE_ONLY_RESOURCE_TYPES: ResourceType[] = ['Binary'];
+const CREATE_ONLY_RESOURCE_TYPES: ResourceType[] = ['Binary', 'SmartAppLaunch'];
 
 const PRACTITIONER_READONLY_RESOURCE_TYPES: ResourceType[] = [
   'MedicationKnowledge',

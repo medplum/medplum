@@ -207,6 +207,14 @@ export function shallowMatchesResourcePolicy(
     return false;
   }
 
+  if (
+    policy.resourceType === '*' &&
+    resourceType === 'SmartAppLaunch' &&
+    (interaction === AccessPolicyInteraction.UPDATE || interaction === AccessPolicyInteraction.DELETE)
+  ) {
+    return false;
+  }
+
   // Only use `readonly` if `interaction` is not specified
   if (!policy.interaction) {
     return !policy.readonly || readInteractions.includes(interaction);

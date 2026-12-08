@@ -87,7 +87,7 @@ describe('Default access policies', () => {
   > = {
     Patient: { others: 'none', except: { ...patientCompartmentAccess, RelatedPerson: 'read' } },
     RelatedPerson: { others: 'none', except: patientCompartmentAccess },
-    Admin: { others: 'write', except: {} },
+    Admin: { others: 'write', except: { SmartAppLaunch: 'create' } },
     Practitioner: {
       others: 'write',
       except: {
@@ -99,12 +99,19 @@ describe('Default access policies', () => {
         MedicationKnowledge: 'read',
         ObservationDefinition: 'read',
         PlanDefinition: 'read',
+        SmartAppLaunch: 'create',
         StructureDefinition: 'read',
         ValueSet: 'read',
       },
     },
-    Bot: { others: 'write', except: { Binary: 'create', Bot: 'read', ClientApplication: 'read' } },
-    ClientApplication: { others: 'write', except: { Binary: 'create', Bot: 'read', ClientApplication: 'read' } },
+    Bot: {
+      others: 'write',
+      except: { Binary: 'create', Bot: 'read', ClientApplication: 'read', SmartAppLaunch: 'create' },
+    },
+    ClientApplication: {
+      others: 'write',
+      except: { Binary: 'create', Bot: 'read', ClientApplication: 'read', SmartAppLaunch: 'create' },
+    },
   };
 
   test.each(Object.entries(expectedAccess))('%s default resource type access', (profileType, { others, except }) => {

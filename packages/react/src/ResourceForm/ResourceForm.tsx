@@ -3,9 +3,10 @@
 import { ActionIcon, Alert, Button, Group, Menu, Stack, TextInput, useMantineTheme } from '@mantine/core';
 import {
   AccessPolicyInteraction,
+  accessPolicySupportsInteraction,
   applyDefaultValuesToResource,
-  canWriteResourceType,
   isPopulated,
+  protectedResourceTypes,
   satisfiedAccessPolicy,
   tryGetProfile,
 } from '@medplum/core';
@@ -91,8 +92,12 @@ export function ResourceForm(props: ResourceFormProps): JSX.Element {
       return true;
     }
 
-    return canWriteResourceType(accessPolicy, value?.resourceType);
-  }, [medplum, accessPolicy, value?.resourceType]);
+    const interaction = value.id ? AccessPolicyInteraction.UPDATE : AccessPolicyInteraction.CREATE;
+    return (
+      !protectedResourceTypes.includes(value.resourceType) &&
+      accessPolicySupportsInteraction(accessPolicy, interaction, value.resourceType)
+    );
+  }, [medplum, accessPolicy, value?.id, value?.resourceType]);
 
   if (!schemaLoaded || !value) {
     return <div>Loading...</div>;

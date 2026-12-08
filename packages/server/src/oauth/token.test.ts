@@ -5,6 +5,8 @@ import type {
   AccessPolicy,
   ClientApplication,
   Login,
+  Observation,
+  Patient,
   Project,
   ProjectMembership,
   Reference,
@@ -2243,6 +2245,148 @@ describe('OAuth2 Token', () => {
       expect(res2.body[responseField]).toBe(externalId);
     }
   );
+
+  test('Smart App Launch cannot be updated or deleted to alter an issued token context', async () => {
+    const patientA = await userRepo.createResource<Patient>({
+      resourceType: 'Patient',
+      meta: { project: project.id },
+    });
+    const patientB = await userRepo.createResource<Patient>({
+      resourceType: 'Patient',
+      meta: { project: project.id },
+    });
+    const observationA = await userRepo.createResource<Observation>({
+      resourceType: 'Observation',
+      meta: { project: project.id },
+      status: 'final',
+      code: { text: 'A' },
+      subject: createReference(patientA),
+    });
+    const observationB = await userRepo.createResource<Observation>({
+      resourceType: 'Observation',
+      meta: { project: project.id },
+      status: 'final',
+      code: { text: 'B' },
+      subject: createReference(patientB),
+    });
+    const launch = await userRepo.createResource<SmartAppLaunch>({
+      resourceType: 'SmartAppLaunch',
+      meta: { project: project.id },
+      patient: createReference(patientA),
+    });
+    const originalAuthor = launch.meta?.author?.reference;
+
+    // Sign in with the launch and a patient-scoped access token
+    const loginRes = await request(app).post('/auth/login').type('json').send({
+      clientId: client.id,
+      launch: launch.id,
+      email,
+      password,
+      scope: 'openid offline_access patient/Observation.rs',
+      codeChallenge: 'xyz',
+      codeChallengeMethod: 'plain',
+    });
+    expect(loginRes).toHaveStatus(200);
+    const tokenRes = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: OAuthGrantType.AuthorizationCode,
+      code: loginRes.body.code,
+      client_id: client.id,
+      client_secret: client.secret,
+      code_verifier: 'xyz',
+    });
+    expect(tokenRes).toHaveStatus(200);
+    expect(tokenRes.body.patient).toBe(patientA.id);
+    const accessToken = tokenRes.body.access_token as string;
+    const refreshToken = tokenRes.body.refresh_token as string;
+
+    // A second user, without patient scopes, attempts to update or delete the launch
+    const writerEmail = `writer-${randomUUID()}@example.com`;
+    const writerPassword = randomUUID();
+    const { user: writerUser } = await inviteUser({
+      project,
+      resourceType: 'Practitioner',
+      firstName: 'Writer',
+      lastName: 'User',
+      email: writerEmail,
+    });
+    await setPassword(systemRepo, writerUser, writerPassword);
+    const writerLogin = await request(app).post('/auth/login').type('json').send({
+      clientId: client.id,
+      email: writerEmail,
+      password: writerPassword,
+      codeChallenge: 'xyz',
+      codeChallengeMethod: 'plain',
+    });
+    expect(writerLogin).toHaveStatus(200);
+    const writerTokenRes = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: OAuthGrantType.AuthorizationCode,
+      code: writerLogin.body.code,
+      client_id: client.id,
+      client_secret: client.secret,
+      code_verifier: 'xyz',
+    });
+    expect(writerTokenRes).toHaveStatus(200);
+    const writerToken = writerTokenRes.body.access_token as string;
+
+    // Updates (even non-context), patches, and deletes on SmartAppLaunch are forbidden for non-super-admins
+    const tagRes = await request(app)
+      .put(`/fhir/R4/SmartAppLaunch/${launch.id}`)
+      .set('Authorization', `Bearer ${writerToken}`)
+      .type('json')
+      .send({ ...launch, meta: { ...launch.meta, tag: [{ system: 'https://example.com/tag', code: 'reviewed' }] } });
+    expect(tagRes).toHaveStatus(403);
+
+    const changeRes = await request(app)
+      .put(`/fhir/R4/SmartAppLaunch/${launch.id}`)
+      .set('Authorization', `Bearer ${writerToken}`)
+      .type('json')
+      .send({ ...launch, patient: createReference(patientB) });
+    expect(changeRes).toHaveStatus(403);
+
+    const patchRes = await request(app)
+      .patch(`/fhir/R4/SmartAppLaunch/${launch.id}`)
+      .set('Authorization', `Bearer ${writerToken}`)
+      .type('application/json-patch+json')
+      .send([{ op: 'replace', path: '/patient', value: createReference(patientB) }]);
+    expect(patchRes).toHaveStatus(403);
+
+    const deleteRes = await request(app)
+      .delete(`/fhir/R4/SmartAppLaunch/${launch.id}`)
+      .set('Authorization', `Bearer ${writerToken}`);
+    expect(deleteRes).toHaveStatus(403);
+
+    const storedLaunch = await systemRepo.readResource<SmartAppLaunch>('SmartAppLaunch', launch.id);
+    expect(storedLaunch.patient?.reference).toBe(`Patient/${patientA.id}`);
+    expect(storedLaunch.meta?.author?.reference).toBe(originalAuthor);
+
+    // The issued token still reads patient A only
+    await request(app)
+      .get(`/fhir/R4/Observation/${observationA.id}`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+    await request(app)
+      .get(`/fhir/R4/Observation/${observationB.id}`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(404);
+
+    // Refresh and introspection still report patient A
+    const refreshRes = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: OAuthGrantType.RefreshToken,
+      refresh_token: refreshToken,
+      client_id: client.id,
+      client_secret: client.secret,
+    });
+    expect(refreshRes).toHaveStatus(200);
+    expect(refreshRes.body.patient).toBe(patientA.id);
+
+    const introspectRes = await request(app)
+      .post('/oauth2/introspect')
+      .auth(client.id, client.secret as string)
+      .type('form')
+      .send({ token: accessToken });
+    expect(introspectRes).toHaveStatus(200);
+    expect(introspectRes.body.patient).toBe(patientA.id);
+  });
 
   test('IP address allow', async () => {
     const res = await request(app).post('/auth/login').set('X-Forwarded-For', '5.5.5.5').type('json').send({

@@ -12,6 +12,7 @@ import type {
 } from '@medplum/fhirtypes';
 import {
   AccessPolicyInteraction,
+  accessPolicySupportsInteraction,
   canReadResourceType,
   canWriteResource,
   canWriteResourceType,
@@ -340,5 +341,34 @@ describe('Access', () => {
       expect(canWriteResource(wildcard('*'), observationA)).toBe(false);
       expect(canWriteResource(wildcard('Organization?_compartment=Patient/A'), observationA)).toBe(false);
     });
+  });
+
+  test('Wildcard policy does not grant update or delete on SmartAppLaunch', () => {
+    const launch: Resource = { resourceType: 'SmartAppLaunch', id: 'launch-1' };
+    for (const interaction of [
+      AccessPolicyInteraction.CREATE,
+      AccessPolicyInteraction.READ,
+      AccessPolicyInteraction.VREAD,
+      AccessPolicyInteraction.HISTORY,
+      AccessPolicyInteraction.SEARCH,
+    ]) {
+      expect(accessPolicySupportsInteraction(wildcardPolicy, interaction, 'SmartAppLaunch')).toBe(true);
+      expect(satisfiedAccessPolicy(launch, interaction, wildcardPolicy)?.resourceType).toBe('*');
+    }
+
+    for (const interaction of [AccessPolicyInteraction.UPDATE, AccessPolicyInteraction.DELETE]) {
+      expect(accessPolicySupportsInteraction(wildcardPolicy, interaction, 'SmartAppLaunch')).toBe(false);
+      expect(satisfiedAccessPolicy(launch, interaction, wildcardPolicy)).toBeUndefined();
+    }
+    expect(canWriteResourceType(wildcardPolicy, 'SmartAppLaunch')).toBe(false);
+    expect(canWriteResource(wildcardPolicy, launch)).toBe(false);
+
+    const explicitPolicy: AccessPolicy = {
+      resourceType: 'AccessPolicy',
+      resource: [{ resourceType: 'SmartAppLaunch' }],
+    };
+    expect(canWriteResourceType(explicitPolicy, 'SmartAppLaunch')).toBe(true);
+    expect(canWriteResource(explicitPolicy, launch)).toBe(true);
+    expect(accessPolicySupportsInteraction(explicitPolicy, AccessPolicyInteraction.DELETE, 'SmartAppLaunch')).toBe(true);
   });
 });
