@@ -2046,7 +2046,9 @@ describe('Batch and Transaction processing', () => {
       .send({
         resourceType: 'Bundle',
         type: 'batch',
-        entry: [{ request: { method: 'POST', url: '/' }, resource: { resourceType: 'Bundle', type: 'batch', entry: {} } }],
+        entry: [
+          { request: { method: 'POST', url: '/' }, resource: { resourceType: 'Bundle', type: 'batch', entry: {} } },
+        ],
       });
     expect(res).toHaveStatus(200);
     expect((res.body as Bundle).entry?.[0]?.response?.status).toStrictEqual('400');
