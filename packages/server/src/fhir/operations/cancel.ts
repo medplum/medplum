@@ -56,7 +56,7 @@ export async function appointmentCancelHandler(req: FhirRequest): Promise<FhirRe
       )
     );
   }
-  if (params.comment && remove.includes('comment')) {
+  if (params.comment !== undefined && remove.includes('comment')) {
     throw new OperationOutcomeError(
       badRequest('Cannot both set and remove comment', ['Parameters.comment', 'Parameters.remove'])
     );
@@ -79,7 +79,7 @@ export async function appointmentCancelHandler(req: FhirRequest): Promise<FhirRe
       if (params.cancelationReason) {
         appointment.cancelationReason = params.cancelationReason;
       }
-      if (params.comment) {
+      if (params.comment !== undefined) {
         appointment.comment = params.comment;
       } else if (remove.includes('comment')) {
         delete appointment.comment;

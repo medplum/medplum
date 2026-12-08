@@ -270,6 +270,16 @@ describe('Appointment/$cancel', () => {
       ],
     });
 
+    const blankConflicting = await request
+      .post(`/fhir/R4/Appointment/${appointment.id}/$cancel`)
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .send({ comment: '', remove: 'comment' });
+
+    expect(blankConflicting).toHaveStatus(400);
+    expect(blankConflicting.body).toMatchObject({
+      issue: [{ details: { text: 'Cannot both set and remove comment' } }],
+    });
+
     const unchanged = await systemRepo.readResource<Appointment>('Appointment', appointment.id);
     expect(unchanged).toMatchObject({ status: 'booked', comment: 'Bring insurance card' });
   });
