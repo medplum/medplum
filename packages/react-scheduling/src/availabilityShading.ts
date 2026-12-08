@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DayOfWeek, WithId } from '@medplum/core';
 import { getSchedulingTimezone } from '@medplum/core';
-import type { HealthcareService, HealthcareServiceAvailableTime } from '@medplum/fhirtypes';
+import type { Appointment, HealthcareService, HealthcareServiceAvailableTime } from '@medplum/fhirtypes';
 import { Temporal } from 'temporal-polyfill';
 import { isSupportedTimezone } from './timezones';
 import type { DateTimeRange } from './types';
@@ -20,15 +20,21 @@ function clip(interval: Interval, bounds: Interval): Interval | undefined {
   return start < end ? { start, end } : undefined;
 }
 
-// Joins the intervals that overlap or touch.
-function merge(intervals: readonly Interval[]): Interval[] {
-  const merged: { start: number; end: number }[] = [];
-  for (const interval of [...intervals].sort((a, b) => a.start - b.start)) {
+/**
+ * Joins the ranges that overlap or touch, so each stretch is drawn as one block.
+ * @param ranges - The ranges, in any order.
+ * @returns The joined stretches, in order.
+ */
+export function mergeRanges(ranges: readonly DateTimeRange[]): DateTimeRange[] {
+  const merged: DateTimeRange[] = [];
+  for (const range of [...ranges].sort((a, b) => a.start.getTime() - b.start.getTime())) {
     const last = merged.at(-1);
-    if (last && interval.start <= last.end) {
-      last.end = Math.max(last.end, interval.end);
+    if (last && range.start <= last.end) {
+      if (range.end > last.end) {
+        merged[merged.length - 1] = { start: last.start, end: range.end };
+      }
     } else {
-      merged.push({ start: interval.start, end: interval.end });
+      merged.push(range);
     }
   }
   return merged;
@@ -84,11 +90,35 @@ function openHours(
 export function getServiceOpenTime(service: WithId<HealthcareService>, range: DateTimeRange): DateTimeRange[] {
   const timezone = getSchedulingTimezone(service);
   const bounds = { start: range.start.getTime(), end: range.end.getTime() };
-  return merge(
-    openHours(
-      service.availableTime ?? [],
-      bounds,
-      timezone && isSupportedTimezone(timezone) ? timezone : Temporal.Now.timeZoneId()
-    )
-  ).map(({ start, end }) => ({ start: new Date(start), end: new Date(end) }));
+  const hours = openHours(
+    service.availableTime ?? [],
+    bounds,
+    timezone && isSupportedTimezone(timezone) ? timezone : Temporal.Now.timeZoneId()
+  );
+  return mergeRanges(hours.map(({ start, end }) => ({ start: new Date(start), end: new Date(end) })));
+}
+
+/**
+ * Works out where a visit could go: the times a search offers, joined into stretches, or else the visit type's
+ * hours over the range.
+ * @param service - The visit type.
+ * @param offered - The times a search offers, or undefined when there are none to go by yet, such as before anyone
+ *   is named or while the search is out. An empty list shades nothing.
+ * @param range - The time to look over for the visit type's hours. Offered times are shaded wherever they fall.
+ * @returns The stretches in order.
+ */
+export function getBookingShading(
+  service: WithId<HealthcareService>,
+  offered: readonly Appointment[] | undefined,
+  range: DateTimeRange
+): DateTimeRange[] {
+  if (!offered) {
+    return getServiceOpenTime(service, range);
+  }
+  return mergeRanges(
+    offered.map((appointment) => ({
+      start: new Date(appointment.start as string),
+      end: new Date(appointment.end as string),
+    }))
+  );
 }

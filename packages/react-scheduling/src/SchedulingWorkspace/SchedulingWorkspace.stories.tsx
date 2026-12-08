@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { showNotification } from '@mantine/notifications';
 import { SchedulingColorURI } from '@medplum/core';
-import type { Appointment } from '@medplum/fhirtypes';
+import type { Appointment, HealthcareService } from '@medplum/fhirtypes';
 import type { Meta } from '@storybook/react';
 import { IconCalendarCancel, IconCalendarCheck, IconCalendarEvent } from '@tabler/icons-react';
 import type { JSX } from 'react';
@@ -51,14 +51,22 @@ const ELSEWHERE_FIXTURES = [
 
 /**
  * The same clinic, moved onto whatever clock the reader is on, with Telehealth Consult naming the
- * color it is drawn in.
+ * color it is drawn in and its weekday hours, 8:00 to 18:00. The hours are wider than the 9:00 to 17:00
+ * the `$find` stub offers times in, so the shading visibly narrows once someone is named.
  */
 const LOCAL_FIXTURES = inViewerTimezone(ELSEWHERE_FIXTURES).map((resource) =>
   resource.resourceType === 'HealthcareService' && resource.id === TelehealthService.id
-    ? {
+    ? ({
         ...resource,
         extension: [...(resource.extension ?? []), { url: SchedulingColorURI, valueString: 'grape' }],
-      }
+        availableTime: [
+          {
+            daysOfWeek: ['mon', 'tue', 'wed', 'thu', 'fri'],
+            availableStartTime: '08:00:00',
+            availableEndTime: '18:00:00',
+          },
+        ],
+      } satisfies HealthcareService)
     : resource
 );
 
@@ -98,6 +106,14 @@ export default {
  * what was booked and leaves how to say so to whatever is hosting it.
  *
  * Picking a time draws the visit it would book as a draft, hatched and outlined.
+ *
+ * While booking, the calendar shades where the visit could go, in its visit type's color. Choose
+ * **Telehealth Consult**: its hours, 8:00 to 18:00 on weekdays from "now" on, are shaded. Name
+ * Dr. Olivia Brown and the shading narrows to the times the search offers, 9:00 to 17:00. Move the pointer
+ * across the shading: the time under it is drawn as a fainter, dashed draft, and its button lights up among
+ * the form's times. Telehealth visits run 20 minutes, so 9:20 and 9:40 start inside a grid row; clicking
+ * the shading picks the time at the pointer's minute. Hovering a time in the form's list previews it on the
+ * calendar too. Ultrasound Imaging sets no hours, so it shades nothing until someone is named.
  *
  * Clicking a booked appointment instead — the Tuesday and Wednesday imaging visits, or
  * anything booked from the form — opens its details in the same pane the booking form

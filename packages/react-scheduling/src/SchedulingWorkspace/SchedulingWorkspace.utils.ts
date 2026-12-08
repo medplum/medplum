@@ -11,7 +11,10 @@ import {
   TimezoneExtensionURI,
 } from '@medplum/core';
 import type { Appointment, Extension, Slot } from '@medplum/fhirtypes';
-import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
+import type { BookableActorType } from '../actors';
+import { BOOKABLE_ACTOR_TYPES } from '../actors';
+import type { ActorSelections, ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
+import { getSelectedCandidates } from '../AppointmentFinder/AppointmentFinder.schedules';
 import {
   formatDayHeading,
   formatZonedTime,
@@ -84,6 +87,39 @@ export function groupAppointmentsByService(
     groups.set(reference, group);
   }
   return groups;
+}
+
+/**
+ * Lists the calendars the Calendars checklist leaves ticked.
+ * @param candidatesByActorType - The calendars found, by actor type.
+ * @param deselectedIds - The ids of the Schedules unticked, by actor type.
+ * @returns The ticked calendars.
+ */
+export function getCheckedCandidates(
+  candidatesByActorType: Readonly<Record<BookableActorType, readonly ScheduleCandidate[]>>,
+  deselectedIds: Readonly<Record<BookableActorType, ReadonlySet<string>>>
+): ScheduleCandidate[] {
+  return BOOKABLE_ACTOR_TYPES.flatMap((actorType) =>
+    candidatesByActorType[actorType].filter((c) => !deselectedIds[actorType].has(c.schedule.id))
+  );
+}
+
+/**
+ * Lists the calendars the booking form decides on: the ones it names, or every calendar found
+ * while it names nobody. A calendar named in several rows is listed once.
+ * @param candidatesByActorType - The calendars found for the form's service facility and visit type.
+ * @param selections - Who the form names.
+ * @returns The calendars to show.
+ */
+export function getFormCandidates(
+  candidatesByActorType: Readonly<Record<BookableActorType, readonly ScheduleCandidate[]>>,
+  selections: ActorSelections
+): ScheduleCandidate[] {
+  const named = new Map(getSelectedCandidates(selections).map((c) => [c.schedule.id, c]));
+  if (named.size > 0) {
+    return [...named.values()];
+  }
+  return BOOKABLE_ACTOR_TYPES.flatMap((actorType) => candidatesByActorType[actorType]);
 }
 
 /**
