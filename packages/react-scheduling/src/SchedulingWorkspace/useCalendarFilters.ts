@@ -60,7 +60,8 @@ export function useCalendarFilters(options: CalendarFiltersOptions): CalendarFil
   const formSite = isFilterSite(serviceFacility) ? serviceFacility : undefined;
   const formSiteKey = formSite && getReferenceString(formSite);
   const formSiteChanged = useChanged(formSiteKey);
-  if (formSiteChanged && formSite && formSiteKey !== onlyFilterSiteKey) {
+  // Only while the pane is open: while it is closed, the draft's facility follows the filters'.
+  if (bookingOpen && formSiteChanged && formSite && formSiteKey !== onlyFilterSiteKey) {
     setFilters({ serviceFacilities: [formSite] });
   }
 
