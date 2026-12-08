@@ -40,6 +40,7 @@ import {
   choosePatient,
   chooseRepeat,
   chooseSecondOfferedTime,
+  chooseSite,
   clickBook,
   codePill,
   durationEditorButton,
@@ -124,6 +125,7 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
   MultiCalendar: forwardRef(function MultiCalendar(
     props: {
       sources?: {
+        schedule?: { id?: string };
         appointments: Appointment[];
         slots?: Slot[];
         interactive?: boolean;
@@ -198,6 +200,13 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
               click slot {slot.id}
             </button>
           ))}
+        {/* Stands in for the columns the real grid draws, one per calendar. */}
+        <div data-testid="calendars">
+          {(props.sources ?? [])
+            .map((source) => source.schedule?.id)
+            .filter(Boolean)
+            .join(',')}
+        </div>
         {/* Stands in for the highlight the real grid draws over the interval it is given. */}
         <div data-testid="marked-time">{props.selection ? props.selection.start.toISOString() : 'none'}</div>
         <div data-testid="selected-id">{props.selectedId ?? 'none'}</div>
@@ -302,6 +311,14 @@ function markedTime(): string {
  */
 function proposedTime(): string {
   return screen.getByTestId('proposed-time').textContent ?? '';
+}
+
+/**
+ * The calendars drawn.
+ * @returns Their Schedules' ids, in the order they are drawn.
+ */
+function calendars(): string[] {
+  return (screen.getByTestId('calendars').textContent ?? '').split(',').filter(Boolean);
 }
 
 describe('SchedulingWorkspace booking', () => {
@@ -734,6 +751,156 @@ describe('SchedulingWorkspace booking', () => {
 
       expect(bookingPaneHeading()).toBeInTheDocument();
       expect(detailsPane()).not.toBeInTheDocument();
+    });
+  });
+
+  describe('The calendar following the booking form', () => {
+    test("Shows the calendars found for the form's visit type, then only the ones it names", async () => {
+      setup();
+      await chooseImagingService();
+      expect(calendars()).toStrictEqual([
+        'schedule-dr-rivera',
+        'schedule-dr-okafor',
+        'schedule-exam-room-a',
+        'schedule-exam-room-b',
+        'schedule-ultrasound-1',
+        'schedule-ultrasound-2',
+      ]);
+
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      await chooseActor(/room/i, 'exam', 'Exam Room A');
+
+      expect(calendars()).toStrictEqual(['schedule-dr-rivera', 'schedule-exam-room-a']);
+    });
+
+    test("Drops the last visit type's calendars once the form's visit type changes", async () => {
+      setup();
+      await settleAutocomplete();
+      expect(calendars()).not.toStrictEqual([]);
+
+      const search = medplum.search.bind(medplum);
+      vi.spyOn(medplum, 'search').mockImplementation(((resourceType, query, options) =>
+        resourceType === 'Schedule'
+          ? Promise.reject(new Error('Schedules unavailable'))
+          : search(resourceType, query, options)) as typeof medplum.search);
+      await chooseImagingService();
+
+      expect(calendars()).toStrictEqual([]);
+    });
+
+    test('Leaves the Block Time tab to the filters, keeping the booking answers', async () => {
+      setup();
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      expect(calendars()).toStrictEqual(['schedule-dr-rivera']);
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      });
+      await settleAutocomplete();
+      expect(calendars()).toContain('schedule-dr-okafor');
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
+      });
+      await settleAutocomplete();
+      expect(calendars()).toStrictEqual(['schedule-dr-rivera']);
+    });
+
+    test('Ignores the Calendars checklist until details replace the booking pane', async () => {
+      await medplum.createResource(BOOKED_VISIT);
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      fireEvent.click(await screen.findByRole('button', { name: /Dr. Maya Rivera/, pressed: true }));
+      expect(calendars()).not.toContain('schedule-dr-rivera');
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      expect(calendars()).toContain('schedule-dr-rivera');
+
+      await clickBookedVisit();
+      expect(calendars()).not.toContain('schedule-dr-rivera');
+      expect(
+        within(detailsPane() as HTMLElement).getByText("None of this appointment's calendars are shown.")
+      ).toBeInTheDocument();
+    });
+
+    test("Draws the appointments at the form's site whatever their visit type", async () => {
+      await medplum.createResource({ ...BOOKED_VISIT, serviceType: [{ text: 'Telehealth Consult' }] });
+      setup();
+      await chooseImagingService();
+
+      expect(screen.getByRole('button', { name: `click appointment ${BOOKED_VISIT.id}` })).toBeInTheDocument();
+    });
+
+    test("Keeps the filters' calendars until the form has a facility, then makes it the filters' only value", async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      await chooseSite('sat', 'Uro Associates - Satellite');
+      await chooseImagingService();
+      const filtered = calendars();
+      expect(filtered).not.toStrictEqual([]);
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      let pane = screen.getByRole('region', { name: 'Book appointment' });
+      expect(within(pane).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+      expect(calendars()).toStrictEqual(filtered);
+
+      await chooseSite('sat', 'Uro Associates - Satellite');
+      expect(calendars()).toContain('schedule-satellite-room');
+      expect(calendars()).not.toContain('schedule-exam-room-a');
+
+      toggle('Show Calendar Filters');
+      await answer('Discard changes');
+      const filters = screen.getByRole('group', { name: 'Filter calendars' });
+      expect(within(filters).getByText('Uro Associates - Satellite')).toBeInTheDocument();
+      expect(within(filters).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+      expect(within(filters).queryByText('Ultrasound Imaging')).not.toBeInTheDocument();
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      pane = screen.getByRole('region', { name: 'Book appointment' });
+      expect(within(pane).getByText('Uro Associates - Satellite')).toBeInTheDocument();
+    });
+
+    test('Counts no filters on the toggle while the form decides the calendar', async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      fireEvent.click(await screen.findByRole('button', { name: /Dr. Maya Rivera/, pressed: true }));
+      const filtersToggle = (): HTMLElement => screen.getByRole('button', { name: /Calendar Filters/ });
+      expect(filtersToggle()).toHaveAccessibleDescription('1 Applied');
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      expect(filtersToggle()).not.toHaveAccessibleDescription();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      });
+      expect(filtersToggle()).toHaveAccessibleDescription('1 Applied');
+    });
+
+    test('Searches no calendars again when the pane hands back the same facility and visit type', async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      await chooseImagingService();
+      toggle('Show Booking');
+      await settleAutocomplete();
+      await chooseImagingService();
+
+      const search = vi.spyOn(medplum, 'search');
+      toggle('Hide Booking');
+      await answer('Discard changes');
+      await settleAutocomplete();
+
+      expect(search.mock.calls.filter(([resourceType]) => resourceType === 'Schedule')).toStrictEqual([]);
     });
   });
 
