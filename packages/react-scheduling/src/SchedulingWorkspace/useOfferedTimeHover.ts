@@ -4,11 +4,12 @@ import type { Appointment } from '@medplum/fhirtypes';
 import { useCallback, useRef, useState } from 'react';
 import { getAppointmentKey } from '../AppointmentFinder/AppointmentFinder.times';
 import type { BookingDraft } from '../AppointmentFinder/useBookingDraft';
+import { SLOT_DURATION_MINUTES } from '../CalendarBase/CalendarBase.utils';
 import { useChanged } from '../hooks/useChanged';
 import type { CalendarSelection } from '../types';
 
-// FullCalendar's default `slotDuration`, which the calendar keeps: a click selects one row.
-const GRID_ROW_MS = 30 * 60 * 1000;
+// A click selects one row of the grid; a drag selects more.
+const GRID_ROW_MS = SLOT_DURATION_MINUTES * 60 * 1000;
 
 export interface OfferedTimeHoverOptions {
   /** The booking pane's draft, which offers the times. */

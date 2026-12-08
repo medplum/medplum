@@ -42,7 +42,12 @@ import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import type { CalendarRangeInfo, CalendarSelection, DateTimeRange } from '../types';
 import { AppointmentPatientName } from './AppointmentPatientName';
 import classes from './CalendarBase.module.css';
-import { availableTimeToBusinessHoursEntry, filterBookedSlots, splitAtMidnight } from './CalendarBase.utils';
+import {
+  availableTimeToBusinessHoursEntry,
+  filterBookedSlots,
+  SLOT_DURATION_MINUTES,
+  splitAtMidnight,
+} from './CalendarBase.utils';
 import { ShadingBlock } from './ShadingBlock';
 import { useShadingHover } from './useShadingHover';
 
@@ -139,6 +144,9 @@ function renderDayHeaderContent(info: DayHeaderInfo): JSX.Element {
     </span>
   );
 }
+
+// Held once, so FullCalendar isn't handed a new duration on every render.
+const SLOT_DURATION = { minutes: SLOT_DURATION_MINUTES };
 
 const VIEWS = {
   timeGridWeekdays: {
@@ -536,6 +544,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         plugins={[timeGridPlugin, dayGridPlugin, themePlugin, interactionPlugin]}
         initialView={initialView}
         slotMinHeight={38}
+        slotDuration={SLOT_DURATION}
         eventShortHeight={33}
         colorScheme={colorScheme}
         displayEventEnd={false}
