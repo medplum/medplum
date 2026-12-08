@@ -35,7 +35,7 @@ flowchart TD
 
 ## The Rules
 
-1. **Label every AI-influenced resource.** Put the `AIAST` security label from `http://terminology.hl7.org/CodeSystem/v3-ObservationValue` in `meta.security`. This is the IG's only unconditional requirement. A `Provenance` is optional, but if you record one it must conform to `AI-Provenance`, and every target must carry the label.
+1. **Label every AI-influenced resource.** Put the `AIAST` security label from `http://terminology.hl7.org/CodeSystem/v3-ObservationValue` in `meta.security`. This is the IG's baseline requirement: every AI-influenced resource must carry it. A `Provenance` is optional, but if you record one it must conform to the IG's [`AI-Provenance` profile](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-Provenance.html), and every target must carry the label. Step 4 shows a receipt that conforms.
 2. **Never remove the label.** It stays after a clinician reviews, edits, or signs. It says AI was involved, not whether anyone reviewed the output.
 3. **Represent each AI release as a `Device`.** A new model, prompt, or setting is a new `Device`.
 4. **Record each AI write in a `Provenance`.** Name the `Device`, the input, and the resource version the AI wrote.
@@ -159,9 +159,10 @@ After each AI write, the AI login creates a `Provenance`:
 
 - `target`: the resource (`{ResourceType}/{id}`), so searches find the receipt, and the version the AI wrote (`{ResourceType}/{id}/_history/{versionId}`).
 - `agent`: the `Device`, with `type` `author`, `role` `Artificial-Intelligence`, and `onBehalfOf` the Organization.
-- `entity`: the input `DocumentReference` with `role` `derivation`, and other inputs with `role` `source`.
+- `entity`: each input prompt `DocumentReference` with `role` `derivation`, and other inputs, such as the transcript, with `role` `source`.
 - `activity`: `CREATE` or `UPDATE` from `http://terminology.hl7.org/CodeSystem/v3-DataOperation`.
 - `reason`: `AIAST`.
+- `recorded`: when the receipt was written.
 
 <details>
 <summary>Example: the scribe's receipt</summary>
@@ -205,6 +206,7 @@ After each AI write, the AI login creates a `Provenance`:
    - the Practitioner as an agent with `type` `legal`, and the AI agent from Step 4
    - the latest AI receipt in `entity` with `role` `source`
    - `reason` `AIAST`
+   - `recorded`, when the clinician signed
 
 The two writes are not atomic. Treat the resource as signed only when an `LA` receipt targets its current version and that receipt's `meta.author` is the clinician named as the `legal` agent.
 
@@ -260,7 +262,7 @@ The rows use the scribe's `ClinicalImpression`. For another type, swap the resou
 ## Limits on Medplum
 
 - **`Provenance?reason=AIAST` does not work.** Medplum has no `reason` search parameter on `Provenance`. Use `agent-role`.
-- **Do not load the IG's `AI-Provenance` StructureDefinition.** Its `profile` discriminator is not supported by Medplum's validator, so every write that claims the profile fails.
+- **Do not load the IG's [`AI-Provenance`](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-Provenance.html) StructureDefinition.** Its `profile` discriminator is not supported by Medplum's validator, so every write that claims the profile fails. Write receipts that conform to the profile, as in Step 4, but leave it out of `meta.profile`.
 - **`Device.version` is not searchable.** Search by `Device.identifier` or `Device.type`.
 - **`meta.author` and AuditEvent are not the AI record.** They name the login and record access, not the model, release, or input.
 
