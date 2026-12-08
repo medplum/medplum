@@ -2026,6 +2026,32 @@ describe('Batch and Transaction processing', () => {
     consumeSpy.mockRestore();
   });
 
+  test.each([
+    ['non-array', { entry: {} }],
+    ['null', { entry: [null] }],
+  ])('Rejects batch with %s entry', async (_name, body) => {
+    const res = await request(app)
+      .post(`/fhir/R4/`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({ resourceType: 'Bundle', type: 'batch', ...body });
+    expect(res).toHaveStatus(400);
+  });
+
+  test('Rejects nested batch with non-array entry', async () => {
+    const res = await request(app)
+      .post(`/fhir/R4/`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'Bundle',
+        type: 'batch',
+        entry: [{ request: { method: 'POST', url: '/' }, resource: { resourceType: 'Bundle', type: 'batch', entry: {} } }],
+      });
+    expect(res).toHaveStatus(200);
+    expect((res.body as Bundle).entry?.[0]?.response?.status).toStrictEqual('400');
+  });
+
   test('Rejects batch over remaining FHIR quota before processing entries', async () => {
     const { accessToken } = await createTestProject({
       withAccessToken: true,
