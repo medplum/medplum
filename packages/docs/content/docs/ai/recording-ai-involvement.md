@@ -35,7 +35,7 @@ flowchart TD
 
 ## The Rules
 
-1. **Label every AI-influenced resource.** Put the `AIAST` security label from `http://terminology.hl7.org/CodeSystem/v3-ObservationValue` in `meta.security`. This is the IG's baseline requirement: every AI-influenced resource must carry it. A `Provenance` is optional, but if you record one it must conform to the IG's [`AI-Provenance` profile](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-Provenance.html), and every target must carry the label. Step 4 shows a receipt that conforms.
+1. **Label every AI-influenced resource.** Put the `AIAST` security label from `http://terminology.hl7.org/CodeSystem/v3-ObservationValue` in `meta.security`. This is the IG's [baseline requirement](https://hl7.org/fhir/uv/aitransparency/1.0.0/requirements.html#resource-label): every AI-influenced resource must carry it. A `Provenance` is optional, but if you record one it must conform to the IG's [`AI-Provenance` profile](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-Provenance.html), and every target must carry the label. Step 4 shows a receipt that conforms.
 2. **Never remove the label.** It stays after a clinician reviews, edits, or signs. It says AI was involved, not whether anyone reviewed the output.
 3. **Represent each AI release as a `Device`.** A new model, prompt, or setting is a new `Device`.
 4. **Record each AI write in a `Provenance`.** Name the `Device`, the input, and the resource version the AI wrote.
@@ -53,7 +53,7 @@ Turn on [`checkReferencesOnWrite`](/docs/self-hosting/project-settings) so a log
 
 ## Step 1: Create a Device for Each AI Release
 
-Create one `Device` per release and never edit it. A release is the product, the model version, the prompt or template version, and the generation settings.
+Create one `Device` per release, following the IG's [`AI-Device` profile](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-Device.html), and never edit it. A release is the product, the model version, the prompt or template version, and the generation settings.
 
 - `type` is `Artificial-Intelligence` from `http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS`.
 - `identifier` is your release key.
@@ -87,7 +87,7 @@ Create one `Device` per release and never edit it. A release is the product, the
 
 ## Step 2: Store What the AI Was Given
 
-Before calling the model, store the exact input as a `DocumentReference` with `type` `AIInputPrompt` from `http://terminology.hl7.org/CodeSystem/AIinputsCS`, pointing to a [`Binary`](/docs/fhir-datastore/binary-data) that holds the content. Do not label the input with `AIAST`, unless it is itself AI output.
+Before calling the model, store the exact input as a `DocumentReference`, following the IG's [`AI-InputPrompt` profile](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-InputPrompt.html), with `type` `AIInputPrompt` from `http://terminology.hl7.org/CodeSystem/AIinputsCS`, pointing to a [`Binary`](/docs/fhir-datastore/binary-data) that holds the content. Do not label the input with `AIAST`, unless it is itself AI output.
 
 Set the `Binary`'s [security context](/docs/access/binary-security-context) to the input `DocumentReference`, not the Patient or Encounter, so only logins that can read that `DocumentReference` can read the prompt. Create both in one `transaction` Bundle with `urn:uuid` references, `DocumentReference` first. Hosted Medplum does not process the Bundle atomically, so check both response entries. See [Batch Requests](/docs/fhir-datastore/fhir-batch-requests).
 
@@ -262,7 +262,7 @@ The rows use the scribe's `ClinicalImpression`. For another type, swap the resou
 ## Limits on Medplum
 
 - **`Provenance?reason=AIAST` does not work.** Medplum has no `reason` search parameter on `Provenance`. Use `agent-role`.
-- **Do not load the IG's [`AI-Provenance`](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-Provenance.html) StructureDefinition.** Its `profile` discriminator is not supported by Medplum's validator, so every write that claims the profile fails. Write receipts that conform to the profile, as in Step 4, but leave it out of `meta.profile`.
+- **Do not load the IG's [`AI-Provenance`](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-Provenance.html) StructureDefinition.** Its `profile` discriminator is not supported by Medplum's [validator](/docs/fhir-datastore/profiles), so every write that claims the profile fails. Write receipts that conform to the profile, as in Step 4, but leave it out of `meta.profile`.
 - **`Device.version` is not searchable.** Search by `Device.identifier` or `Device.type`.
 - **`meta.author` and AuditEvent are not the AI record.** They name the login and record access, not the model, release, or input.
 
