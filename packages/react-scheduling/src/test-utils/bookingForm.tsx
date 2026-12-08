@@ -218,14 +218,6 @@ export async function changeSite(from: string, query: string, name: string): Pro
   await chooseSite(query, name);
 }
 
-/** Opens the time search, which is what sends the `$find` request. */
-export async function openTimeFinder(): Promise<void> {
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: /find a time|change time/i }));
-  });
-  await settleAutocomplete();
-}
-
 /**
  * The link beside a typed time's length, which opens the field it is changed in, or null when
  * no time can be typed.
@@ -480,14 +472,6 @@ export function lastFindEnd(get: MockInstance<MedplumClient['get']>): string | u
 }
 
 /**
- * The action that finds a time, under whichever of its three labels.
- * @returns The button.
- */
-export function finderButton(): HTMLElement {
-  return screen.getByRole('button', { name: /find a time|change time|close time finder/i });
-}
-
-/**
  * The action that writes the booking.
  * @returns The button.
  */
@@ -536,7 +520,6 @@ export async function choosePatient(query: string, detail: string): Promise<void
 export async function fillBooking(): Promise<void> {
   await chooseImagingService();
   await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-  await openTimeFinder();
   await chooseFirstOfferedTime();
   await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
 }
@@ -551,7 +534,6 @@ export async function fillBooking(): Promise<void> {
 export async function fillAuthorizedBooking(): Promise<void> {
   await chooseAuthorizedService();
   await chooseActor(/provider/i, 'chen', 'Dr. Wei Chen');
-  await openTimeFinder();
   await chooseFirstOfferedTime();
   await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
 }

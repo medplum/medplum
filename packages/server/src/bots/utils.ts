@@ -213,6 +213,19 @@ export function normalizeBotExecutionResult(result: BotExecutionResult): BotExec
 }
 
 /**
+ * Resolves the Project for a bot's runAs membership, reusing a preloaded candidate if it matches.
+ * @param runAs - The project membership the bot runs as.
+ * @param candidate - Optional already-loaded project to reuse if its ID matches `runAs.project`.
+ * @returns The resolved Project resource.
+ */
+export async function getRunAsProject(runAs: ProjectMembership, candidate?: WithId<Project>): Promise<WithId<Project>> {
+  if (candidate && candidate.id === resolveId(runAs.project)) {
+    return candidate;
+  }
+  return getGlobalSystemRepo().readReference<Project>(runAs.project);
+}
+
+/**
  * Returns whether bots are enabled for a project.
  *
  * Takes the project rather than the bot, because the two differ: a bot shared from a linked project

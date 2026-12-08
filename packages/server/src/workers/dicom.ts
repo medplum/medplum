@@ -182,7 +182,8 @@ export async function execDicomJob(job: Job<DicomJobData>): Promise<void> {
 
     const transferSyntaxUid = naturalized.TransferSyntaxUID as string | undefined;
     const contentType = getContentTypeForTransferSyntax(transferSyntaxUid);
-    const securityContext = createReference(resource);
+    // The frames are as readable as the file they come from
+    const securityContext = binary.securityContext ?? createReference(resource);
     const binaries: Binary[] = [];
 
     async function processPixelData(pixelData: unknown): Promise<void> {

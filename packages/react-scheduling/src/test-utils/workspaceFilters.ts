@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { pillRemoveButton } from './asyncAutocomplete';
-import { screen, userEvent, within } from './render';
+import { fireEvent, screen, userEvent, within } from './render';
 
 /**
  * Picks an option from one of the two filter typeaheads, as a user does: click the field,
@@ -40,4 +40,9 @@ export async function clearFilter(name: string): Promise<void> {
 export async function changeFilterSite(from: string, to: string): Promise<void> {
   await clearFilter(from);
   await chooseFilter('Choose a service facility', to);
+}
+
+/** Opens the filters pane, which starts closed. */
+export function openFilters(): void {
+  fireEvent.click(screen.getByRole('button', { name: 'Show Calendar Filters' }));
 }

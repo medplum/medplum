@@ -23,7 +23,7 @@ The next sections discuss how to populate these elements for state medical licen
 
 {{< tip title="Looking up provider data" >}}
 
-Rather than entering NPI, taxonomy, and license data by hand, you can pull much of it from the public [NPPES NPI Registry](https://npiregistry.cms.hhs.gov/api-page) maintained by CMS. See the [NPPES Lookup Bot](https://github.com/medplum/medplum/tree/main/examples/medplum-demo-bots/src/nppes-lookup.ts) for a thin wrapper around the registry API that you can call from another bot to populate `Practitioner.identifier` (NPI), `Practitioner.qualification`, and `PractitionerRole.specialty` (NUCC taxonomy codes).
+Rather than entering NPI, taxonomy, and license data by hand, you can pull much of it from the public [NPPES NPI Registry](https://npiregistry.cms.hhs.gov/api-page) maintained by CMS. The [NPPES Lookup Bot](https://github.com/medplum/medplum/tree/main/examples/medplum-demo-bots/src/nppes-lookup.ts) searches the registry and returns a FHIR Bundle of `Practitioner` and `PractitionerRole` resources, without saving anything. It populates `Practitioner.identifier` (NPI), `Practitioner.qualification` (state licenses with the `practitioner-qualification` extension described below, plus credentials such as MD), and `PractitionerRole.specialty` (NUCC taxonomy codes). NPPES doesn't report whether a license is active, so the bot sets the extension's `status` to `unknown`; verify licenses with the issuing state before relying on them.
 
 {{< /tip >}}
 
