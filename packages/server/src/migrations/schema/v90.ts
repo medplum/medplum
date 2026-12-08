@@ -13,4 +13,4 @@ import * as fns from '../migrate-functions';
 export async function run(client: PoolClient): Promise<void> {
   const actions: { name: string; durationMs: number }[] = []
   await fns.query(client, actions, 'ALTER TABLE IF EXISTS "Flag" ADD COLUMN IF NOT EXISTS "status" TEXT');
-}
+};

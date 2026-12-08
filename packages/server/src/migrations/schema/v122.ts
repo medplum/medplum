@@ -13,4 +13,4 @@ export async function run(client: PoolClient): Promise<void> {
   const results: { name: string; durationMs: number }[] = []
   await fns.query(client, results, `ALTER TABLE IF EXISTS "CoverageEligibilityRequest" ADD COLUMN IF NOT EXISTS "coverage" TEXT[]`);
   await fns.query(client, results, `ALTER TABLE IF EXISTS "CoverageEligibilityRequest" ADD COLUMN IF NOT EXISTS "__coverageIdentifierSort" TEXT`);
-}
+};
