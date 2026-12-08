@@ -28,13 +28,13 @@ Use `type: "batch"` when partial success is acceptable. If your workflow require
 
 ### Choosing a write pattern
 
-| Requirement | Pattern |
-| --- | --- |
-| Import or synchronize independent records | Batch conditional upserts; inspect each result and handle failures individually |
-| Link new resources | Write dependencies first, confirm success, then write dependents using the saved references |
-| Prevent another writer's changes from being overwritten | Version checking with `ifMatch`, including on individual batch entries |
-| Book or hold an appointment across schedules | Use the [scheduling operations](/docs/scheduling), which validate availability and manage their own database transactions |
-| Commit several resource changes together with no partially committed state | Requires atomic transaction support; currently unavailable for general Bundle submissions on hosted Medplum |
+| Requirement                                                                | Pattern                                                                                                                   |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Import or synchronize independent records                                  | Batch conditional upserts; inspect each result and handle failures individually                                           |
+| Link new resources                                                         | Write dependencies first, confirm success, then write dependents using the saved references                               |
+| Prevent another writer's changes from being overwritten                    | Version checking with `ifMatch`, including on individual batch entries                                                    |
+| Book or hold an appointment across schedules                               | Use the [scheduling operations](/docs/scheduling), which validate availability and manage their own database transactions |
+| Commit several resource changes together with no partially committed state | Requires atomic transaction support; currently unavailable for general Bundle submissions on hosted Medplum               |
 
 Atomicity does not replace idempotency, conflict handling, or response inspection. It also does not make downstream subscriptions, external services, or separate client reads observe all changes simultaneously.
 
@@ -48,27 +48,27 @@ Batch requests are performed by sending a POST request to `[baseURL]/` with a FH
 
 The details of your request will be in the `entry` field of the `Bundle`, which is an array of `BundleEntry` objects. Each `BundleEntry` should have the details of the resource you are working with, as well as additional information about the request you are making.
 
-| Element               | Description                                                                                                                                                                                                                       |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `request.url`         | The URL to send your request to. This is relative to the base R4 FHIR URL (e.g. https://api.medplum.com/fhir/R4).                                                                                                                 |
+| Element               | Description                                                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `request.url`         | The URL to send your request to. This is relative to the base R4 FHIR URL (e.g. https://api.medplum.com/fhir/R4).                  |
 | `request.method`      | The type of HTTP request: **GET** (read a resource or perform a search), **POST** (create), **PUT** (update), **DELETE** (delete). |
-| `request.ifNoneExist` | [See below](#conditional-batch-actions)                                                                                                                                                                                           |
-| `resource`            | The details of the FHIR resource that is being created/updated.                                                                                                                                                                   |
-| `fullUrl`             | [See below](#internal-references)                                                                                                                                                                                                 |
+| `request.ifNoneExist` | [See below](#conditional-batch-actions)                                                                                            |
+| `resource`            | The details of the FHIR resource that is being created/updated.                                                                    |
+| `fullUrl`             | [See below](#internal-references)                                                                                                  |
 
 <details>
 <summary>Example: A simple batch request to simultaneously search for two patients</summary>
 
 {{< tabs groupId="language" >}}
-  {{< tab value="ts" label="Typescript" >}}
+{{< tab value="ts" label="Typescript" >}}
 {{< code-example file="packages/examples/src/fhir-datastore/fhir-batch-requests.ts" language="ts" blocks="simpleBatchTs" >}}
-  {{< /tab >}}
-  {{< tab value="cli" label="CLI" >}}
+{{< /tab >}}
+{{< tab value="cli" label="CLI" >}}
 {{< code-example file="packages/examples/src/fhir-datastore/fhir-batch-requests.ts" language="bash" blocks="simpleBatchCli" >}}
-  {{< /tab >}}
-  {{< tab value="curl" label="cURL" >}}
+{{< /tab >}}
+{{< tab value="curl" label="cURL" >}}
 {{< code-example file="packages/examples/src/fhir-datastore/fhir-batch-requests.ts" language="bash" blocks="simpleBatchCurl" >}}
-  {{< /tab >}}
+{{< /tab >}}
 {{< /tabs >}}
 </details>
 
@@ -99,13 +99,13 @@ Because async batches are processed in the background, data is not immediately a
 
 #### When to use async vs. sync
 
-| Scenario | Recommendation |
-| --- | --- |
-| Bundle is small and inexpensive | Sync (default) |
-| Bundle is large (approaching 5 MB+) or risks timeout | Async |
-| Seeding demo or test data ahead of time | Async (avoids quota, schedule in advance) |
-| Data must be available immediately | Sync (ensure quota headroom or raise [`userFhirQuota`](/docs/rate-limits#how-to-view-and-configure-fhir-quota-rate-limits)) |
-| High-volume import where quota is the bottleneck | Async |
+| Scenario                                             | Recommendation                                                                                                              |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Bundle is small and inexpensive                      | Sync (default)                                                                                                              |
+| Bundle is large (approaching 5 MB+) or risks timeout | Async                                                                                                                       |
+| Seeding demo or test data ahead of time              | Async (avoids quota, schedule in advance)                                                                                   |
+| Data must be available immediately                   | Sync (ensure quota headroom or raise [`userFhirQuota`](/docs/rate-limits#how-to-view-and-configure-fhir-quota-rate-limits)) |
+| High-volume import where quota is the bottleneck     | Async                                                                                                                       |
 
 For a full, step-by-step guide detailing how to submit and poll for the results of asynchronous operations, see **[Processing asynchronous bundles](/docs/fhir-datastore/processing-async-bundles)**.
 
@@ -114,9 +114,9 @@ the batch:
 
 {{< tabs groupId="language" >}}
 
-  {{< tab value="curl" label="cURL" >}}
+{{< tab value="curl" label="cURL" >}}
 {{< code-example file="packages/examples/src/fhir-datastore/fhir-batch-requests.ts" language="bash" blocks="asyncBatchCurl" >}}
-  {{< /tab >}}
+{{< /tab >}}
 {{< /tabs >}}
 
 See the [FHIR Asynchronous Request pattern](http://hl7.org/fhir/R5/async-bundle.html) for more information.
@@ -129,11 +129,11 @@ The response Bundle contains an `entry` array that corresponds one-to-one with t
 
 Each entry in the response Bundle contains a `response` element with the following fields:
 
-| Field | Description |
-| --- | --- |
-| `status` | The HTTP status code for the operation (e.g., "200", "201", "404"). |
-| `outcome` | An [OperationOutcome](/docs/api/fhir/resources/operationoutcome) resource containing details about the operation result. |
-| `location` | For successful create operations, the location of the created resource. |
+| Field      | Description                                                                                                              |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `status`   | The HTTP status code for the operation (e.g., "200", "201", "404").                                                      |
+| `outcome`  | An [OperationOutcome](/docs/api/fhir/resources/operationoutcome) resource containing details about the operation result. |
+| `location` | For successful create operations, the location of the created resource.                                                  |
 
 If the operation returned a resource (e.g., a `read` or `search` operation, or a `create` operation returning the created resource), it will be included in the `resource` field of the entry.
 
@@ -143,10 +143,10 @@ Error handling depends on whether atomic transaction processing is enabled, as w
 
 **Batch Requests (`type: batch`)**
 
-In a batch request, operations are independent. If one operation fails, it does **not** stop the processing of other operations. A batch whose total [FHIR quota](/docs/rate-limits#fhir-interaction-load-rate-limit) cost exceeds the remaining quota is rejected as a whole with `429 Too Many Requests` before any entry is processed; one that costs more than the entire per-minute limit is rejected with `400 Bad Request` and must be split into smaller batches. Entries whose work costs more than their up-front charge (such as large GraphQL queries) can still fail individually with `429` once the quota runs out.
+In a batch request, operations are independent. If one operation fails, it does **not** stop the processing of other operations. A batch whose total [FHIR quota](/docs/rate-limits#fhir-interaction-load-rate-limit) cost exceeds the remaining quota is rejected as a whole with `429 Too Many Requests` before any entry is processed, without consuming any quota; one that costs more than the entire per-minute limit is rejected with `400 Bad Request` and must be split into smaller batches. Quota charged for entries that are rejected before doing any work (such as a malformed request) is refunded when the batch finishes; entries that fail while being processed (such as a failed validation or a read of a missing resource) still consume their cost. Entries whose work costs more than their up-front charge (such as large GraphQL queries) can still fail individually with `429` once the quota runs out.
 
--   **Success**: The entry will have a `2xx` status code.
--   **Failure**: The entry will have a `4xx` or `5xx` status code. The `response.outcome` will contain an `OperationOutcome` describing the error.
+- **Success**: The entry will have a `2xx` status code.
+- **Failure**: The entry will have a `4xx` or `5xx` status code. The `response.outcome` will contain an `OperationOutcome` describing the error.
 
 Example of a batch response with one success and one failure:
 
@@ -189,8 +189,8 @@ Example of a batch response with one success and one failure:
 
 The following behavior applies **only when atomic transaction support is enabled**. It is currently unavailable on hosted Medplum. If **any** operation fails, the entire transaction is rolled back, and the server returns an error for the whole request.
 
--   **Success**: All operations succeeded. The response Bundle contains results for all entries.
--   **Failure**: The server returns an `OperationOutcome` describing the error that caused the transaction to fail. No partial results are returned.
+- **Success**: All operations succeeded. The response Bundle contains results for all entries.
+- **Failure**: The server returns an `OperationOutcome` describing the error that caused the transaction to fail. No partial results are returned.
 
 ## References in Bundles
 
@@ -249,9 +249,9 @@ Use the `ifMatch` property on individual batch entry requests to prevent **lost 
 <summary>Example: Version Checking in a Batch</summary>
 
 {{< tabs groupId="language" >}}
-  {{< tab value="ts" label="Typescript" >}}
+{{< tab value="ts" label="Typescript" >}}
 {{< code-example file="packages/examples/src/fhir-datastore/updating-data.ts" language="ts" blocks="batchIfMatchTs" >}}
-  {{< /tab >}}
+{{< /tab >}}
 {{< /tabs >}}
 </details>
 

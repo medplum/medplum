@@ -77,6 +77,20 @@ type InMemoryBlock = {
 };
 const blockedUsers = new LRUCache<InMemoryBlock>(1000);
 
+/**
+ * Refunds are skipped this close to the end of a counter's window: a refund that reaches Redis after the
+ * key expires would start the next window with a negative counter, handing out free quota there.
+ */
+const REFUND_WINDOW_MARGIN_MS = 1000;
+
+/** A limiter counter that {@link FhirRateLimiter.withPrepaid} charged */
+interface PrepaidCharge {
+  limiter: RateLimiterRedis;
+  key: string;
+  /** When the counter's window closes, at the latest */
+  windowEnd: number;
+}
+
 export function getActiveRateLimitKey(projectId: string, minuteBucket?: number): string {
   const bucket = minuteBucket ?? Math.floor(Date.now() / 60_000);
   return `${FHIR_RATE_LIMIT_ACTIVE_PREFIX}${projectId}:${bucket}`;
@@ -93,10 +107,8 @@ export class FhirRateLimiter {
   private delta: number;
   private logThreshold: number;
   private readonly enabled: boolean;
-  /** Points prepaid by {@link FhirRateLimiter.withPrepaid} that operations in its scope draw from before charging */
-  private prepaidBalance: number;
-  /** Nesting depth of {@link FhirRateLimiter.withPrepaid} calls; the balance is discarded when the last one exits */
-  private prepaidDepth: number;
+  /** Balance of the open {@link FhirRateLimiter.withPrepaid} scope; undefined outside one */
+  private prepaidBalance?: number;
 
   private readonly logger: Logger;
 
@@ -119,8 +131,6 @@ export class FhirRateLimiter {
     this.projectKey = authState.project.id;
 
     this.delta = 0;
-    this.prepaidBalance = 0;
-    this.prepaidDepth = 0;
 
     this.logger = logger;
     this.logThreshold = Math.floor(userLimit * 0.1); // Log requests that consume at least 10% of the user's total limit
@@ -159,7 +169,7 @@ export class FhirRateLimiter {
    */
   async consume(points: number): Promise<void> {
     // Draw from the prepaid balance first; only the excess is charged
-    if (this.prepaidBalance > 0) {
+    if (this.prepaidBalance) {
       const covered = Math.min(points, this.prepaidBalance);
       this.prepaidBalance -= covered;
       points -= covered;
@@ -167,23 +177,23 @@ export class FhirRateLimiter {
         return;
       }
     }
-    // If user is already over the limit, just block
-    if (this.current && this.current.remainingPoints <= 0) {
-      await this.block(points, this.current);
-      return;
-    }
-    await this.consumeImpl(points);
+    await this.charge(points);
   }
 
   /**
-   * Consumes the given points once, then runs the callback with those points as a balance:
+   * Charges the given points once, then runs the callback with those points as a balance:
    * operations inside the callback draw from the balance, and are only charged once it runs out.
+   * Whatever balance is left when the callback exits, however it exits, is refunded.
    * @param points - Number of rate limit points to consume up front.
    * @param callback - The work covered by the up-front charge.
    * @returns The callback result.
    * @throws {OperationOutcomeError} 400 if the points exceed the user or project limit, since waiting can never help.
+   * @throws {OperationOutcomeError} 429 if the points exceed the remaining quota; nothing is charged.
    */
   async withPrepaid<T>(points: number, callback: () => Promise<T>): Promise<T> {
+    if (this.prepaidBalance !== undefined) {
+      throw new Error('Prepaid FHIR quota scopes cannot be nested');
+    }
     const limit = Math.min(this.limiter.points, this.projectLimiter.points);
     if (this.enabled && points > limit) {
       throw new OperationOutcomeError(
@@ -192,25 +202,84 @@ export class FhirRateLimiter {
         )
       );
     }
-    await this.consume(points);
-    this.prepaidBalance += points;
-    this.prepaidDepth++;
+    // Open the scope before charging, so that calls overlapping the charge are rejected too
+    this.prepaidBalance = 0;
+    const charges: PrepaidCharge[] = [];
+    const delta = this.delta;
+    try {
+      await this.charge(points, charges);
+    } catch (err) {
+      // Nothing was consumed: the charged counters are refunded below
+      this.prepaidBalance = undefined;
+      this.delta = delta;
+      await this.refund(charges, points);
+      throw err;
+    }
+    this.prepaidBalance = points;
     try {
       return await callback();
     } finally {
-      this.prepaidDepth--;
-      if (this.prepaidDepth === 0) {
-        this.prepaidBalance = 0;
-      }
+      const balance = this.prepaidBalance;
+      this.prepaidBalance = undefined;
+      this.delta -= balance;
+      await this.refund(charges, balance);
     }
   }
 
-  private async consumeImpl(points: number): Promise<void> {
+  /**
+   * Charges points to the user and project limiters.
+   * @param points - Number of rate limit points to charge.
+   * @param charges - Collects the counters charged for a prepaid balance. When given, a charge exceeding the
+   * remaining quota is rejected without blocking the user, and the caller must refund the collected charges.
+   */
+  private async charge(points: number, charges?: PrepaidCharge[]): Promise<void> {
+    // If user is already over the limit, just block
+    if (this.current && this.current.remainingPoints <= 0) {
+      await this.block(points, this.current);
+      return;
+    }
+    await this.consumeImpl(points, charges);
+  }
+
+  /**
+   * Refunds unused prepaid points to the counters charged for them.
+   * A counter is only refunded while its window is open, with {@link REFUND_WINDOW_MARGIN_MS} to spare.
+   * @param charges - The counters charged for the points.
+   * @param points - The unused points to refund to each counter.
+   */
+  private async refund(charges: PrepaidCharge[], points: number): Promise<void> {
+    if (points === 0) {
+      return;
+    }
+    const results: RateLimiterRes[] = [];
+    for (const { limiter, key, windowEnd } of charges) {
+      if (Date.now() + REFUND_WINDOW_MARGIN_MS >= windowEnd) {
+        continue;
+      }
+      try {
+        results.push(await limiter.reward(key, points));
+      } catch (err) {
+        // A failed refund overcharges its counter, but must not fail the work it was charged for
+        this.logger.error('Error refunding FHIR quota', err as Error);
+      }
+    }
+    const [result, ...others] = results;
+    if (result) {
+      this.setState(result, ...others);
+    }
+  }
+
+  private async consumeImpl(points: number, charges?: PrepaidCharge[]): Promise<void> {
     this.delta += points;
     await this.checkInMemoryBlock(points);
 
+    // The limiter being charged, so that a rejection is attributed to it
+    let limiter = this.limiter;
+    let key = this.userKey;
+    let consumedAt = Date.now();
     try {
-      const result = await this.limiter.consume(this.userKey, points);
+      const result = await limiter.consume(key, points);
+      charges?.push({ limiter, key, windowEnd: consumedAt + result.msBeforeNext });
       if (this.delta > this.logThreshold) {
         this.logger.warn('High rate limit consumption', {
           limit: this.limiter.points,
@@ -219,7 +288,11 @@ export class FhirRateLimiter {
         });
         this.logThreshold = Number.POSITIVE_INFINITY; // Disable additional logs for this request
       }
-      const projectResult = await this.projectLimiter.consume(this.projectKey, points);
+      limiter = this.projectLimiter;
+      key = this.projectKey;
+      consumedAt = Date.now();
+      const projectResult = await limiter.consume(key, points);
+      charges?.push({ limiter, key, windowEnd: consumedAt + projectResult.msBeforeNext });
       this.setState(result, projectResult);
       this.trackActiveConsumer(result.consumedPoints);
     } catch (err: unknown) {
@@ -235,6 +308,22 @@ export class FhirRateLimiter {
         return;
       }
       const result = err;
+      // RateLimiterRedis.consume adds the points to the counter before checking the limit
+      charges?.push({ limiter, key, windowEnd: consumedAt + result.msBeforeNext });
+      if (charges && this.enabled) {
+        // Asking for more than is left is not being over the limit: reject without blocking,
+        // so that the refunded quota remains available to a smaller retry
+        const used = result.consumedPoints - points;
+        this.logger.warn('Insufficient FHIR quota for prepaid request', {
+          limit: limiter.points,
+          used,
+          requested: points,
+          msToReset: result.msBeforeNext,
+        });
+        throw this.rateLimitError(
+          new RateLimiterRes(Math.max(limiter.points - used, 0), result.msBeforeNext, used, false)
+        );
+      }
       this.setState(result);
       this.trackActiveConsumer(result.consumedPoints);
       this.logger.warn('User rate limited', {
@@ -297,11 +386,14 @@ export class FhirRateLimiter {
 
     blockedUsers.set(this.userKey, { result: liveResult, resetTimestamp });
     this.setState(liveResult);
+    throw this.rateLimitError(liveResult);
+  }
 
+  private rateLimitError(result: RateLimiterRes): OperationOutcomeError {
     const outcome = deepClone(tooManyRequests);
-    outcome.issue[0].diagnostics = JSON.stringify({ ...liveResult, limit: this.limiter.points });
-    setRateLimitReset(outcome, liveResult.msBeforeNext);
-    throw new OperationOutcomeError(outcome);
+    outcome.issue[0].diagnostics = JSON.stringify({ ...result, limit: this.limiter.points });
+    setRateLimitReset(outcome, result.msBeforeNext);
+    return new OperationOutcomeError(outcome);
   }
 
   async recordSearch(num = 1): Promise<void> {

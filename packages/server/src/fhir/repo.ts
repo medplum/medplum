@@ -1235,7 +1235,7 @@ export class Repository extends FhirRepository implements Disposable {
 
     this.logAccountsChange(existing, updated, accounts, result);
 
-    // Serialize once: the resource row, history row, cache entry, and returned copy all share this string
+    // Serialize once: the resource row, history row, and cache entry all share this string
     const content = stringify(result);
     await this.handleStorage(result, content, create);
     await this.postCommit(async () => this.handleBinaryUpdate(existing, result));
