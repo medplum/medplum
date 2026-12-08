@@ -241,4 +241,17 @@ describe('Tokenizer', () => {
       { id: 'Quantity', value: '1 week' },
     ]);
   });
+
+  test('Long run of numbers does not recurse', () => {
+    const tokens = tokenize('1 '.repeat(100_000));
+    expect(tokens).toHaveLength(100_000);
+    expect(tokens.every((t) => t.id === 'Number')).toBe(true);
+  });
+
+  test('Number followed by number then unit', () => {
+    expect(tokenize('1 2 days')).toMatchObject([
+      { id: 'Number', value: '1' },
+      { id: 'Quantity', value: '2 days' },
+    ]);
+  });
 });

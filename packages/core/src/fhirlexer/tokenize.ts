@@ -88,11 +88,27 @@ export class Tokenizer {
     return this.result.slice(-1)[0];
   }
 
-  private peekToken(): Token | undefined {
+  /**
+   * Returns true if the next token is a quantity unit: a string, or a standard calendar duration unit.
+   *
+   * Only strings and symbols are examined, which never consume a number. Peeking with `consumeToken`
+   * would recurse through `consumeNumber` for every number in a run like "1 1 1 1 ...".
+   * @returns True if the next token is a unit.
+   */
+  private peekUnit(): boolean {
     this.mark();
-    const token = this.consumeToken();
+    this.consumeWhitespace();
+    const c = this.curr();
+    let token: Token | undefined;
+    if (c === "'" || c === '"' || c === '`') {
+      this.mark();
+      token = this.consumeString(c);
+    } else if (c && /\w/.exec(c)) {
+      this.mark();
+      token = this.consumeSymbol();
+    }
     this.reset();
-    return token;
+    return isUnitToken(token);
   }
 
   private consumeToken(): Token | undefined {
@@ -290,7 +306,7 @@ export class Tokenizer {
       // remainder to be parsed as separate tokens.
       return this.consumeUnquotedString(start);
     } else if (terminal === ' ') {
-      if (isUnitToken(this.peekToken())) {
+      if (this.peekUnit()) {
         id = 'Quantity';
         this.consumeToken();
       }
