@@ -773,6 +773,21 @@ describe('SchedulingWorkspace booking', () => {
       expect(calendars()).toStrictEqual(['schedule-dr-rivera', 'schedule-exam-room-a']);
     });
 
+    test("Drops the last visit type's calendars once the form's visit type changes", async () => {
+      setup();
+      await settleAutocomplete();
+      expect(calendars()).not.toStrictEqual([]);
+
+      const search = medplum.search.bind(medplum);
+      vi.spyOn(medplum, 'search').mockImplementation(((resourceType, query, options) =>
+        resourceType === 'Schedule'
+          ? Promise.reject(new Error('Schedules unavailable'))
+          : search(resourceType, query, options)) as typeof medplum.search);
+      await chooseImagingService();
+
+      expect(calendars()).toStrictEqual([]);
+    });
+
     test('Leaves the Block Time tab to the filters, keeping the booking answers', async () => {
       setup();
       await chooseImagingService();

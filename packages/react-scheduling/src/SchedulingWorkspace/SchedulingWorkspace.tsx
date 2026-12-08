@@ -81,9 +81,9 @@ import { useCalendarFilters } from './useCalendarFilters';
 
 type CandidatesByActorType = Readonly<Record<BookableActorType, ScheduleCandidate[]>>;
 
-interface FacilityCandidates {
-  /** The references of the service facilities searched for, as `getFacilitiesKey` joins them. */
-  readonly serviceFacilities: string;
+interface FoundCandidates {
+  /** What was searched for: the service facilities and visit types, as `searchKey` joins them. */
+  readonly searchKey: string;
   readonly candidates: CandidatesByActorType;
 }
 
@@ -239,14 +239,13 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const medplum = useMedplum();
   const theme = useMantineTheme();
 
-  // Both record the facilities searched, and count only while those are still the ones chosen.
-  const [searchingFacilitiesKey, setSearchingFacilitiesKey] = useState<string>();
+  // Each records what was searched for, and counts only while that is still what is chosen.
+  const [runningSearchKey, setRunningSearchKey] = useState<string>();
   const [failedScheduleSearch, setFailedScheduleSearch] = useState<{
-    serviceFacilities: string;
+    searchKey: string;
     error: OperationOutcome;
   }>();
-
-  const [facilityCandidates, setFacilityCandidates] = useState<FacilityCandidates>();
+  const [foundCandidates, setFoundCandidates] = useState<FoundCandidates>();
 
   const [deselectedIds, setDeselectedIds] = useState<DeselectedIdsByActorType>(NONE_DESELECTED);
 
@@ -308,10 +307,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   });
   const activeServiceFacilities = activeFilters.serviceFacilities;
   const serviceFacilitiesKey = getFacilitiesKey(activeServiceFacilities);
+  const searchKey = `${serviceFacilitiesKey}|${(searchedServices ?? []).map(getReferenceString).join(',')}`;
 
-  const candidatesLoading = searchingFacilitiesKey === serviceFacilitiesKey;
-  const schedulesLoadingError =
-    failedScheduleSearch?.serviceFacilities === serviceFacilitiesKey ? failedScheduleSearch.error : undefined;
+  const candidatesLoading = runningSearchKey === searchKey;
+  const schedulesLoadingError = failedScheduleSearch?.searchKey === searchKey ? failedScheduleSearch.error : undefined;
 
   // Finds all bookable Schedules, with one search per bookable actor type.
   useEffect(() => {
@@ -320,7 +319,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     }
     const controller = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional loading flag
-    setSearchingFacilitiesKey(getFacilitiesKey(activeServiceFacilities));
+    setRunningSearchKey(searchKey);
     Promise.all(
       BOOKABLE_ACTOR_TYPES.map(async (actorType) => {
         // We search for a large number of schedule candidates here because we
@@ -339,32 +338,29 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       .then((results) => {
         if (!controller.signal.aborted) {
           setFailedScheduleSearch(undefined);
-          setFacilityCandidates({
-            serviceFacilities: getFacilitiesKey(activeServiceFacilities),
-            candidates: Object.fromEntries(results) as CandidatesByActorType,
-          });
+          setFoundCandidates({ searchKey, candidates: Object.fromEntries(results) as CandidatesByActorType });
         }
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
           setFailedScheduleSearch({
-            serviceFacilities: getFacilitiesKey(activeServiceFacilities),
+            searchKey,
             error: normalizeOperationOutcome(err),
           });
         }
       })
       .finally(() => {
         if (!controller.signal.aborted) {
-          setSearchingFacilitiesKey(undefined);
+          setRunningSearchKey(undefined);
         }
       });
     return () => controller.abort();
-  }, [medplum, searchedServices, activeServiceFacilities]);
+  }, [medplum, searchedServices, activeServiceFacilities, searchKey]);
 
-  // Only what was found for the facilities chosen now, so none of the last ones' calendars are
-  // listed, or searched for Slots, while their replacements' search runs or once they are removed.
-  const candidatesByActorType =
-    facilityCandidates?.serviceFacilities === serviceFacilitiesKey ? facilityCandidates.candidates : NO_CANDIDATES;
+  // Only what was found for the facilities and visit types chosen now, so none of the last search's
+  // calendars are listed, or searched for Slots, while its replacement runs or once its facilities
+  // are removed.
+  const candidatesByActorType = foundCandidates?.searchKey === searchKey ? foundCandidates.candidates : NO_CANDIDATES;
 
   const checkedCandidates = useMemo(
     () => getCheckedCandidates(candidatesByActorType, deselectedIds),
@@ -767,7 +763,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
               </ActionIcon>
             </Tooltip>
           }
-          loading={resourcesLoading || servicesPending}
+          loading={candidatesLoading || resourcesLoading || servicesPending}
           onSelectInterval={bookingPane.selectInterval}
           onSelectAppointment={selectAppointment}
           onSelectSlot={selectSlot}
