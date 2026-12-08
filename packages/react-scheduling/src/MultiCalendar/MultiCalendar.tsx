@@ -12,7 +12,7 @@ import type { CalendarHandle, ExtendedEvent, FhirEventSource } from '../Calendar
 import { CalendarBase } from '../CalendarBase/CalendarBase';
 import { SlotEvent } from '../CalendarBase/SlotEvent';
 import { getSchedulingColor, resolveThemeColor } from '../colors';
-import type { CalendarSelection, DateTimeRange } from '../types';
+import type { CalendarRangeInfo, CalendarSelection, DateTimeRange } from '../types';
 import classes from './MultiCalendar.module.css';
 
 export type { CalendarHandle } from '../CalendarBase/CalendarBase';
@@ -39,8 +39,8 @@ export interface MultiCalendarProps {
   onSelectSlot?: (slot: Slot, schedule?: WithId<Schedule>) => void;
   onSelectAppointment?: (appointment: Appointment, schedule?: WithId<Schedule>) => void;
   onDoubleClickAppointment?: (appointment: Appointment, schedule?: WithId<Schedule>) => void;
-  onRangeChange?: (range: DateTimeRange) => void;
-  selection?: DateTimeRange;
+  onRangeChange?: (range: DateTimeRange, info: CalendarRangeInfo) => void;
+  selection?: DateTimeRange | null;
   selectedId?: string;
   className?: string;
   availableTime?: HealthcareServiceAvailableTime[];
