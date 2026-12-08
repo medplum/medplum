@@ -35,27 +35,19 @@ import {
   TIME_UNAVAILABLE_CODE,
   toAppointmentSiteReference,
 } from '@medplum/core';
-import type {
-  Appointment,
-  Extension,
-  HealthcareService,
-  Location,
-  OperationOutcomeIssue,
-  Patient,
-  Reference,
-} from '@medplum/fhirtypes';
+import type { Appointment, Extension, Location, OperationOutcomeIssue, Patient, Reference } from '@medplum/fhirtypes';
 import { CalendarDateInput, ResourceName } from '@medplum/react';
 import { useMedplum } from '@medplum/react-hooks';
 import { IconArrowBackUp, IconCalendarSearch } from '@tabler/icons-react';
 import type { JSX, ReactNode } from 'react';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SchedulingActorValue } from '../actors';
 import { getActorType, getActorTypeLabel } from '../actors';
 import { BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA } from '../constants';
 import { useChanged } from '../hooks/useChanged';
 import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import { ServiceFacilityInput } from '../ServiceFacilityInput';
-import { formatTimezoneLabel, isViewerTimezone } from '../timezones';
+import { formatTimezoneLabel, getFormatter, isViewerTimezone } from '../timezones';
 import { AppointmentActorSelections } from './AppointmentActorSelections';
 import { AppointmentDayTimes } from './AppointmentDayTimes';
 import classes from './AppointmentFinder.module.css';
@@ -78,6 +70,11 @@ import type { BookingDraft, TypedTime } from './useBookingDraft';
 
 // No month-wide scan exists, so every day is offered and the search answers.
 const NO_MARKED_DATES: Date[] = [];
+
+const SEARCH_RANGE_PASSED_BLOCKER: SelectionBlocker = {
+  message: 'These days have passed. Move to later days to see available times.',
+  severity: 'incomplete',
+};
 
 /** Joins names the way a sentence listing all of them would. */
 const listAll = new Intl.ListFormat('en', { type: 'conjunction' });
@@ -128,6 +125,11 @@ export interface AppointmentProposalFormProps {
    * calendar. Matched by value. The picked appointment shows as picked instead.
    */
   readonly highlightedAppointment?: Appointment;
+  /**
+   * A button under the times moving the days a draft's `searchRange` covers on to the ones after
+   * them, such as by paging a calendar beside the form.
+   */
+  readonly nextRange?: NextRangeButton;
   /** Called whenever the form starts or stops holding answers beyond the ones it opened with. */
   readonly onDirtyChange?: (dirty: boolean) => void;
   /**
@@ -164,6 +166,13 @@ export interface AppointmentProposalFormProps {
   readonly children?: ReactNode;
 }
 
+/** A button paging the days the time search covers. */
+export interface NextRangeButton {
+  /** What the button reads, such as "Next week". */
+  readonly label: string;
+  readonly onClick: () => void;
+}
+
 /** What `onBook` is told about the proposal it was handed. */
 export interface BookOptions {
   /** True when the time was typed (& unvalidated) rather than chosen from the search. */
@@ -184,6 +193,17 @@ export interface BookOptions {
  * @returns The form.
  */
 export function AppointmentProposalForm(props: AppointmentProposalFormProps): JSX.Element {
+  // Remounted on a reset, which is how the form's own answers clear with the draft's.
+  return <DraftForm key={props.draft.resetCount} {...props} />;
+}
+
+/**
+ * The form over a draft, asking what the draft does not hold: the patient, the visit type's
+ * requirements, and the notes.
+ * @param props - The React props.
+ * @returns The form.
+ */
+function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
   const medplum = useMedplum();
   const {
     draft,
@@ -191,6 +211,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     mrnSystem,
     onHoverAppointment,
     highlightedAppointment,
+    nextRange,
     onDirtyChange,
     onChangeProposal,
     procedureBinding = DEFAULT_PROCEDURE_VALUE_SET,
@@ -220,6 +241,16 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     setWritten(false);
   }
 
+  // Answers to the old visit type's requirements go with it, whoever changed it.
+  const serviceChanged = useChanged(draft.service);
+  if (serviceChanged) {
+    setRequirementValues(EMPTY_REQUIREMENT_VALUES);
+  }
+
+  const [facilityKey, chooseServiceFacility] = useFieldKey(draft.serviceFacility, draft.setServiceFacility);
+  const [serviceKey, chooseService] = useFieldKey(draft.service, draft.setService);
+  const [actorsKey, chooseResources] = useFieldKey(draft.selections, draft.setSelections);
+
   // Only a booking writes the patient, the visit type's codes, and the notes, so only a booking
   // asks for them: `$reschedule` takes a time and the schedules to hold it on.
   const takesDetails = draft.mode === 'book';
@@ -227,6 +258,13 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   // Each field is asked for on its own, by a visit type whose eligibility names it.
   const requirements = useMemo(() => getSchedulingRequirements(draft.service), [draft.service]);
   const detailsOutstanding = takesDetails && (!patient || !hasRequiredValues(requirementValues, requirements));
+
+  const searchBlocker = getSearchBlocker(draft);
+  const nextRangeButton = nextRange && (
+    <Button variant="outline" onClick={nextRange.onClick}>
+      {nextRange.label}
+    </Button>
+  );
 
   // The first window is back and nothing is holding the search up, so what it found —
   // even if that is nothing — is what is on screen.
@@ -258,11 +296,6 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
   const dirty =
     draft.dirty || patient !== initial.patient || requirementValues !== EMPTY_REQUIREMENT_VALUES || comment !== '';
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
-
-  function chooseService(next: WithId<HealthcareService> | undefined): void {
-    draft.setService(next);
-    setRequirementValues(EMPTY_REQUIREMENT_VALUES);
-  }
 
   function choosePatient(next: WithId<Patient> | undefined): void {
     setPatient(next);
@@ -351,11 +384,12 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
     <div className={classes.layout}>
       <Stack className={classes.form} gap="sm">
         <ServiceFacilityInput
+          key={facilityKey}
           label="Service facility"
           placeholder="Choose a service facility"
           searchCriteria={BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA}
           defaultValue={draft.serviceFacility}
-          onChange={draft.setServiceFacility}
+          onChange={chooseServiceFacility}
           required
         />
 
@@ -371,7 +405,7 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
           />
         ) : (
           <AppointmentServiceSelect
-            key={draft.fieldKeys.service}
+            key={serviceKey}
             serviceFacility={draft.serviceFacility}
             defaultValue={draft.service}
             onChange={chooseService}
@@ -390,13 +424,13 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         )}
 
         <AppointmentActorSelections
-          key={`actors-${draft.fieldKeys.actors}`}
+          key={`actors-${actorsKey}`}
           value={draft.selections}
           service={draft.service}
           serviceFacility={draft.serviceFacility}
           disabled={!draft.service || !draft.serviceFacility}
           errors={draft.actorErrors}
-          onChange={draft.setSelections}
+          onChange={chooseResources}
         />
 
         {draft.offersRecurring && (
@@ -489,63 +523,68 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
         </Stack>
       </Stack>
 
-      {draft.blockedBy && (
+      {searchBlocker && (
         <FinderPanel>
-          <FinderZeroState blocker={draft.blockedBy} />
+          <FinderZeroState blocker={searchBlocker} />
+          {searchBlocker === SEARCH_RANGE_PASSED_BLOCKER && nextRangeButton}
         </FinderPanel>
       )}
-      {!draft.blockedBy && (
+      {!searchBlocker && (
         <FinderPanel>
           <Stack ref={resultsRef} className={classes.resultsList} gap="xl">
-            <Box className={classes.monthPicker}>
-              <CalendarDateInput
-                availableDates={NO_MARKED_DATES}
-                allowUnavailableDates
-                earliestDate={new Date()}
-                month={draft.month}
-                range={draft.search.selectedDayRange}
-                onChangeMonth={draft.setMonth}
-                onClick={draft.search.chooseDayRange}
-                onSelectRange={draft.search.chooseDayRange}
-                monthLabel={
-                  <MonthPickerButton
-                    label={
-                      <Text component="span" fz="md" fw={800}>
-                        {formatMonth(draft.month ?? new Date())}
-                      </Text>
-                    }
-                    date={draft.month ?? new Date()}
-                    minDate={new Date()}
-                    onChange={draft.setMonth}
-                  />
-                }
-              />
-              {draft.search.windowError && (
-                <Alert color="yellow" mt={4}>
-                  {draft.search.windowError}
-                </Alert>
-              )}
-              <Divider mt="sm" />
-            </Box>
+            {!draft.search.searchRangeCoverage && (
+              <Box className={classes.monthPicker}>
+                <CalendarDateInput
+                  availableDates={NO_MARKED_DATES}
+                  allowUnavailableDates
+                  earliestDate={new Date()}
+                  month={draft.month}
+                  range={draft.search.selectedDayRange}
+                  onChangeMonth={draft.setMonth}
+                  onClick={draft.search.chooseDayRange}
+                  onSelectRange={draft.search.chooseDayRange}
+                  monthLabel={
+                    <MonthPickerButton
+                      label={
+                        <Text component="span" fz="md" fw={800}>
+                          {formatMonth(draft.month ?? new Date())}
+                        </Text>
+                      }
+                      date={draft.month ?? new Date()}
+                      minDate={new Date()}
+                      onChange={draft.setMonth}
+                    />
+                  }
+                />
+                {draft.search.windowError && (
+                  <Alert color="yellow" mt={4}>
+                    {draft.search.windowError}
+                  </Alert>
+                )}
+                <Divider mt="sm" />
+              </Box>
+            )}
             {draft.search.loadingFirstDays && <Loader size="sm" />}
             {draft.search.findRequestError && (
               <Alert color="red">{normalizeErrorString(draft.search.findRequestError)}</Alert>
             )}
-            {!draft.search.loadingFirstDays &&
-              draft.search.hasTimes &&
-              draft.search.timeResultsByDay.map((day) => (
-                <AppointmentDayTimes
-                  key={day.key}
-                  date={day.date}
-                  groups={day.groups}
-                  timezone={draft.timezone}
-                  // A typed time is written as typed, even when the search offers the same one.
-                  selected={draft.picked}
-                  onSelectAppointment={draft.pick}
-                  onHoverAppointment={onHoverAppointment}
-                  highlighted={highlightedAppointment}
-                />
-              ))}
+            {!draft.search.loadingFirstDays && draft.search.hasTimes && (
+              <Stack gap="xl">
+                {draft.search.timeResultsByDay.map((day) => (
+                  <AppointmentDayTimes
+                    key={day.key}
+                    date={day.date}
+                    groups={day.groups}
+                    timezone={draft.timezone}
+                    // A typed time is written as typed, even when the search offers the same one.
+                    selected={draft.picked}
+                    onSelectAppointment={draft.pick}
+                    onHoverAppointment={onHoverAppointment}
+                    highlighted={highlightedAppointment}
+                  />
+                ))}
+              </Stack>
+            )}
             {settled && (
               <>
                 {!draft.search.hasTimes && (
@@ -568,10 +607,19 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
                     </Button>
                   </Stack>
                 )}
-                {/* No signal for how far ahead there's anything to find, so this has no end state. */}
-                <Button variant="outline" loading={draft.search.loadingMoreDays} onClick={draft.search.showMoreDays}>
-                  Show more days
-                </Button>
+                {draft.search.searchRangeCoverage === 'start' && (
+                  <Text size="xs" c="dimmed" ta="center">
+                    Times are searched through {formatDay(draft.search.selectedDayRange.end)}.
+                  </Text>
+                )}
+                {draft.search.searchRangeCoverage ? (
+                  nextRangeButton
+                ) : (
+                  // No signal for how far ahead there's anything to find, so this has no end state.
+                  <Button variant="outline" loading={draft.search.loadingMoreDays} onClick={draft.search.showMoreDays}>
+                    Show more days
+                  </Button>
+                )}
               </>
             )}
           </Stack>
@@ -579,6 +627,34 @@ export function AppointmentProposalForm(props: AppointmentProposalFormProps): JS
       )}
     </div>
   );
+}
+
+/**
+ * Keys an uncontrolled field, which reads its value only at mount, on the draft value it shows:
+ * the key moves whenever that value changes other than through the field, such as a site dropping
+ * the visit type or a host answering, so the field remounts to show it.
+ *
+ * Eventually we should make `ServiceFacilityInput`, `AppointmentServiceSelect` and
+ * `AppointmentActorSelections` controlled and remove this (tracked in #11678).
+ * @param value - The draft's value.
+ * @param onChange - The draft's action setting it.
+ * @returns The key, and the change handler to give the field.
+ */
+function useFieldKey<T, R extends T>(value: T, onChange: (value: R) => void): [number, (value: R) => void] {
+  const [shown, setShown] = useState(value);
+  const [key, setKey] = useState(0);
+  if (!Object.is(shown, value)) {
+    setShown(value);
+    setKey((current) => current + 1);
+  }
+  const change = useCallback(
+    (next: R): void => {
+      setShown(next);
+      onChange(next);
+    },
+    [onChange]
+  );
+  return [key, change];
 }
 
 interface ChosenTimeProps {
@@ -962,6 +1038,21 @@ function buildBooking(options: BuildBookingOptions): Appointment {
  */
 function getSearchedOptionsHint(searched: number, total: number): string {
   return `Showing times for ${searched} of ${total} ways of holding this visit.`;
+}
+
+/**
+ * @param draft - The draft whose search is shown.
+ * @returns What holds the search up, if anything.
+ */
+function getSearchBlocker(draft: BookingDraft): SelectionBlocker | undefined {
+  if (draft.blockedBy) {
+    return draft.blockedBy;
+  }
+  return draft.search.searchRangeCoverage === 'passed' ? SEARCH_RANGE_PASSED_BLOCKER : undefined;
+}
+
+function formatDay(day: Date): string {
+  return getFormatter({ weekday: 'short', month: 'short', day: 'numeric' }).format(day);
 }
 
 function formatMonth(month: Date): string {

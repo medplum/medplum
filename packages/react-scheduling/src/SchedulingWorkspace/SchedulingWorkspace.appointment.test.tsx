@@ -10,6 +10,7 @@ import { installCancelStub } from '../stories/mockCancel';
 import { installValueSetStub } from '../stories/mockValueSet';
 import { DrRiveraPractitioner, MainClinic, MilesCooperPatient, SchedulingFixtures } from '../stories/scheduling';
 import { act, renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
+import { openFilters } from '../test-utils/workspaceFilters';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
 
 // The calendar opens on today, so the visit is dated into the week on screen rather than
@@ -110,6 +111,7 @@ async function chooseReason(label = 'Patient: Feeling Better'): Promise<void> {
 describe('SchedulingWorkspace appointment details', () => {
   test('shows no details until an appointment is clicked', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await appointmentEvent();
 
@@ -118,6 +120,7 @@ describe('SchedulingWorkspace appointment details', () => {
 
   test('clicking an appointment opens its details, which stay open once it leaves the calendar', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await clickAppointment();
 
@@ -169,6 +172,7 @@ describe('SchedulingWorkspace appointment details', () => {
       });
     }) as typeof medplum.searchResources);
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await clickAppointment();
     const open = within(details() as HTMLElement);
@@ -198,6 +202,7 @@ describe('SchedulingWorkspace appointment details', () => {
 
   test('closing the details leaves the appointment on the calendar', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await clickAppointment();
     await userEvent.click(screen.getByRole('button', { name: 'Close appointment details' }));
@@ -208,6 +213,7 @@ describe('SchedulingWorkspace appointment details', () => {
 
   test('cancelling from the details runs the appointment through $cancel', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await clickAppointment();
     await openCancellation();
@@ -238,6 +244,7 @@ describe('SchedulingWorkspace appointment details', () => {
     // whether or not the details announced anything, which is the thing under test.
     vi.spyOn(medplum, 'post').mockResolvedValue({ ...APPOINTMENT, status: 'cancelled' });
     const { container } = renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await clickAppointment();
     expect(container.querySelector('.appointment.booked')).toBeInTheDocument();
@@ -266,6 +273,7 @@ describe('SchedulingWorkspace appointment details', () => {
       entry: [{ resource: { ...APPOINTMENT, status: 'booked' } }],
     });
     const { container } = renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await clickAppointment();
     expect(container.querySelector('.appointment.pending')).toBeInTheDocument();
@@ -281,6 +289,7 @@ describe('SchedulingWorkspace appointment details', () => {
   test('a refusal does not outlive the details it was raised in', async () => {
     vi.spyOn(medplum, 'post').mockRejectedValue(new Error('Appointment cannot be canceled'));
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await clickAppointment();
     await openCancellation();
@@ -303,6 +312,7 @@ describe('SchedulingWorkspace appointment details', () => {
   test('cancellation reasons come from the default binding', async () => {
     const expand = vi.spyOn(medplum, 'valueSetExpand');
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await clickAppointment();
     await openCancellation();
@@ -323,6 +333,7 @@ describe('SchedulingWorkspace appointment details', () => {
       />,
       medplum
     );
+    openFilters();
 
     await clickAppointment();
     await openCancellation();
@@ -343,6 +354,7 @@ describe('SchedulingWorkspace appointment details', () => {
 
   test('clicking an appointment does not start a booking', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await clickAppointment();
 

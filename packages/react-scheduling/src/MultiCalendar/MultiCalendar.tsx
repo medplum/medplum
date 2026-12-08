@@ -12,7 +12,7 @@ import type { CalendarHandle, ExtendedEvent, FhirEventSource } from '../Calendar
 import { CalendarBase } from '../CalendarBase/CalendarBase';
 import { SlotEvent } from '../CalendarBase/SlotEvent';
 import { getSchedulingColor, resolveThemeColor } from '../colors';
-import type { CalendarSelection, DateTimeRange } from '../types';
+import type { CalendarRangeInfo, CalendarSelection, DateTimeRange } from '../types';
 import classes from './MultiCalendar.module.css';
 
 export type { CalendarHandle } from '../CalendarBase/CalendarBase';
@@ -29,6 +29,11 @@ export interface MultiCalendarSource {
    * hatched and outlined, apart from any appointment stored as proposed.
    */
   draft?: boolean;
+  /**
+   * Draws the source's appointments as a time being looked at rather than picked, such as one under the
+   * pointer: fainter, and with `draft` dashed too.
+   */
+  preview?: boolean;
   /** Names each of the source's appointments in place of its patient. */
   label?: string;
 }
@@ -39,8 +44,8 @@ export interface MultiCalendarProps {
   onSelectSlot?: (slot: Slot, schedule?: WithId<Schedule>) => void;
   onSelectAppointment?: (appointment: Appointment, schedule?: WithId<Schedule>) => void;
   onDoubleClickAppointment?: (appointment: Appointment, schedule?: WithId<Schedule>) => void;
-  onRangeChange?: (range: DateTimeRange) => void;
-  selection?: DateTimeRange;
+  onRangeChange?: (range: DateTimeRange, info: CalendarRangeInfo) => void;
+  selection?: DateTimeRange | null;
   selectedId?: string;
   className?: string;
   availableTime?: HealthcareServiceAvailableTime[];
@@ -83,14 +88,18 @@ export const MultiCalendar = forwardRef<CalendarHandle, MultiCalendarProps>(func
   const { sources, className, ...calendarBaseProps } = props;
 
   const eventSources = useMemo((): FhirEventSource[] => {
-    return sources.map(({ draft, ...source }, i) => {
+    return sources.map(({ draft, preview, ...source }, i) => {
       let colorName = source.color && Object.hasOwn(theme.colors, source.color) ? source.color : undefined;
       colorName ||= getSchedulingColor(source.schedule);
 
       // Convert color name into a concrete color value we can pass to FullCalendar, and a class
       // that styles can pick the color out by.
       const resolved = resolveThemeColor(theme, colorName, i);
-      return { ...source, color: theme.colors[resolved][7], className: cx(`color-${resolved}`, draft && 'draft') };
+      return {
+        ...source,
+        color: theme.colors[resolved][7],
+        className: cx(`color-${resolved}`, { draft, preview }),
+      };
     });
   }, [sources, theme]);
 

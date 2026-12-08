@@ -10,6 +10,9 @@ import { isServiceKeptAtLocation } from '../AppointmentFinder/AppointmentService
 import { BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA } from '../constants';
 import { ServiceFacilitiesInput } from '../ServiceFacilityInput';
 
+/** A service facility the filters hold. A reference only when it is the one the workspace started on. */
+export type CalendarFilterSite = WithId<Location> | (Reference<Location> & { reference: string });
+
 /**
  * The chosen filter values, used to constrain visible Schedules and Appointments.
  */
@@ -19,7 +22,7 @@ export interface CalendarFilterValues {
    * calendars are shown without one. A reference only when it is a site the filters
    * started on and the user has not changed them.
    */
-  readonly serviceFacilities?: readonly (WithId<Location> | (Reference<Location> & { reference: string }))[];
+  readonly serviceFacilities?: readonly CalendarFilterSite[];
   /** The chosen visit types. Absent or empty for every visit type. */
   readonly services?: readonly WithId<HealthcareService>[];
 }

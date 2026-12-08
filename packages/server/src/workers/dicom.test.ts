@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { WithId } from '@medplum/core';
-import { ContentType, createReference } from '@medplum/core';
-import type { Binary, DicomInstance, DicomSeries, DicomStudy, Reference } from '@medplum/fhirtypes';
+import { ContentType, createReference, getReferenceString } from '@medplum/core';
+import type { Binary, DicomInstance, DicomSeries, DicomStudy, Patient, Reference } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import { Readable } from 'node:stream';
 import { initAppServices, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import type { Repository } from '../fhir/repo';
+import { getProjectSystemRepo } from '../fhir/repo';
 import { getTestProjectSystemRepo } from '../fhir/repository/test-utils';
 import { getLogger } from '../logger';
 import { getBinaryStorage } from '../storage/loader';
@@ -273,13 +274,45 @@ describe('DICOM Worker', () => {
     const otherRaw = await withTestContext(() =>
       otherRepo.createResource<Binary>({ resourceType: 'Binary', contentType: 'application/dicom' })
     );
-    const instance = await createDicomInstance({ raw: createReference(otherRaw) });
+    // The author could not write this reference, so set it with the system repository
+    const created = await createDicomInstance();
+    const systemRepo = await getProjectSystemRepo(dicomProjectId);
+    const instance = await systemRepo.patchResource<DicomInstance>('DicomInstance', created.id, [
+      { op: 'replace', path: '/raw', value: createReference(otherRaw) },
+    ]);
 
     await execDicomJob(createJob(instance.id));
 
     const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
     expect(updated.pixelData).toBeUndefined();
     expect(info).toHaveBeenCalledWith('DICOM instance raw Binary not found', { id: instance.id });
+  });
+
+  test('execDicomJob gives frames the security context of the raw Binary', async () => {
+    const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+    const raw = await repo.createResource<Binary>({
+      resourceType: 'Binary',
+      contentType: 'application/dicom',
+      securityContext: createReference(patient),
+    });
+    await getBinaryStorage().writeBinary(raw, 'instance.dcm', 'application/dicom', Readable.from(Buffer.from('dicom')));
+    const instance = await createDicomInstance({ raw: createReference(raw) });
+
+    await execDicomJob(createJob(instance.id));
+
+    const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
+    const frame = await repo.readReference<Binary>(getFirstPixelData(updated));
+    expect(frame.securityContext?.reference).toBe(getReferenceString(patient));
+  });
+
+  test('execDicomJob gives frames the security context of the instance when the raw Binary has none', async () => {
+    const instance = await createDicomInstance();
+
+    await execDicomJob(createJob(instance.id));
+
+    const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
+    const frame = await repo.readReference<Binary>(getFirstPixelData(updated));
+    expect(frame.securityContext?.reference).toBe(getReferenceString(instance));
   });
 
   test('execDicomJob rethrows missing non-deleted instances', async () => {
