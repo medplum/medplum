@@ -26,6 +26,7 @@ import {
   isResourceType,
   isResourceWithId,
   isString,
+  isSuperAdminOnlyInteraction,
   isUUID,
   normalizeErrorString,
   normalizeOperationOutcome,
@@ -2495,8 +2496,13 @@ export class Repository extends FhirRepository implements Disposable {
    * @returns True when the interaction is permitted by the access policy for the given resource type.
    */
   supportsInteraction(interaction: AccessPolicyInteraction, resourceType: string): boolean {
-    if (!this.isSuperAdmin() && protectedResourceTypes.includes(resourceType)) {
-      return false;
+    if (!this.isSuperAdmin()) {
+      if (protectedResourceTypes.includes(resourceType)) {
+        return false;
+      }
+      if (isSuperAdminOnlyInteraction(resourceType, interaction)) {
+        return false;
+      }
     }
     if (!this.context.accessPolicy) {
       return true;
@@ -2518,6 +2524,9 @@ export class Repository extends FhirRepository implements Disposable {
     if (!this.isSuperAdmin()) {
       // Only Super Admins can access server-critical resource types
       if (protectedResourceTypes.includes(resource.resourceType)) {
+        return undefined;
+      }
+      if (isSuperAdminOnlyInteraction(resource.resourceType, interaction)) {
         return undefined;
       }
       // Non-Superusers can only access resources in their Project, with read-only access to linked Projects

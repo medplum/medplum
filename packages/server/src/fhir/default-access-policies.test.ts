@@ -87,7 +87,7 @@ describe('Default access policies', () => {
   > = {
     Patient: { others: 'none', except: { ...patientCompartmentAccess, RelatedPerson: 'read' } },
     RelatedPerson: { others: 'none', except: patientCompartmentAccess },
-    Admin: { others: 'write', except: { SmartAppLaunch: 'create' } },
+    Admin: { others: 'write', except: {} },
     Practitioner: {
       others: 'write',
       except: {

@@ -54,6 +54,25 @@ export const readInteractions: AccessPolicyInteraction[] = [
 ];
 
 /**
+ * Resource types that can be created normally, but only super admins can update or delete.
+ */
+export const superAdminMutableResourceTypes = ['SmartAppLaunch'];
+
+/**
+ * Returns true if the interaction on the resource type is reserved for super admins,
+ * regardless of access policy.
+ * @param resourceType - The resource type.
+ * @param interaction - The interaction.
+ * @returns True if only super admins may perform the interaction on the resource type.
+ */
+export function isSuperAdminOnlyInteraction(resourceType: string, interaction: AccessPolicyInteraction): boolean {
+  return (
+    superAdminMutableResourceTypes.includes(resourceType) &&
+    (interaction === AccessPolicyInteraction.UPDATE || interaction === AccessPolicyInteraction.DELETE)
+  );
+}
+
+/**
  * Determines if the current user can read the specified resource type.
  * @param accessPolicy - The access policy.
  * @param resourceType - The resource type.
@@ -203,14 +222,6 @@ export function shallowMatchesResourcePolicy(
     policy.resourceType !== resourceType &&
     // Project admin resource types are not allowed to be wildcarded; they must be explicitly included
     (policy.resourceType !== '*' || projectAdminResourceTypes.includes(resourceType))
-  ) {
-    return false;
-  }
-
-  if (
-    policy.resourceType === '*' &&
-    resourceType === 'SmartAppLaunch' &&
-    (interaction === AccessPolicyInteraction.UPDATE || interaction === AccessPolicyInteraction.DELETE)
   ) {
     return false;
   }

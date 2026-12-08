@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ProfileResource, WithId } from '@medplum/core';
 import {
-  AccessPolicyInteraction,
   badRequest,
   createReference,
   EMPTY,
@@ -195,31 +194,9 @@ export async function getAccessPolicyForLogin(authState: AuthState): Promise<Acc
     accessPolicy = applySmartScopes(accessPolicy, authState);
   }
 
-  if (project.superAdmin) {
-    // Wildcards do not grant update/delete on SmartAppLaunch, so give super admins explicit entries matching their wildcard rules
-    if (!accessPolicy.resource.some((r) => r.resourceType === 'SmartAppLaunch')) {
-      accessPolicy.resource = accessPolicy.resource.flatMap((r) => {
-        if (
-          r.resourceType === '*' &&
-          !r.readonly &&
-          (!r.interaction ||
-            r.interaction.includes(AccessPolicyInteraction.UPDATE) ||
-            r.interaction.includes(AccessPolicyInteraction.DELETE))
-        ) {
-          const entry: AccessPolicyResource = { ...r, resourceType: 'SmartAppLaunch' };
-          if (r.criteria) {
-            entry.criteria = r.criteria.replace(/^\*\?/, 'SmartAppLaunch?');
-          }
-          return [entry, r];
-        }
-        return [r];
-      });
-    }
-  } else {
+  if (!project.superAdmin) {
     // Only super admins can set Bot.system
     accessPolicy = applyBotSystemReadonly(accessPolicy);
-    // Only super admins can update or delete SmartAppLaunch
-    accessPolicy = applySmartAppLaunchImmutable(accessPolicy);
   }
 
   return accessPolicy;
@@ -505,36 +482,4 @@ function withReadonlyField(entry: AccessPolicyResource, field: string): AccessPo
     return entry;
   }
   return { ...entry, readonlyFields: [...(entry.readonlyFields ?? []), field] };
-}
-
-const smartAppLaunchAllowedInteractions: AccessPolicyInteraction[] = [
-  AccessPolicyInteraction.CREATE,
-  AccessPolicyInteraction.READ,
-  AccessPolicyInteraction.VREAD,
-  AccessPolicyInteraction.HISTORY,
-  AccessPolicyInteraction.SEARCH,
-];
-
-/**
- * Removes `update` and `delete` from explicit `SmartAppLaunch` entries (wildcards are already
- * excluded from granting `update`/`delete` on `SmartAppLaunch` in `shallowMatchesResourcePolicy`).
- * Applied after SMART scopes, which can turn wildcard entries into `SmartAppLaunch` entries.
- * @param accessPolicy - The access policy.
- * @returns The access policy with `SmartAppLaunch` restricted to create/read interactions.
- */
-function applySmartAppLaunchImmutable(accessPolicy: PopulatedAccessPolicy): PopulatedAccessPolicy {
-  accessPolicy.resource = accessPolicy.resource.flatMap((r) => {
-    if (r.resourceType !== 'SmartAppLaunch') {
-      return [r];
-    }
-    const base = r.interaction ?? (r.readonly ? readInteractions : smartAppLaunchAllowedInteractions);
-    const interactions = base.filter(
-      (i) => i !== AccessPolicyInteraction.UPDATE && i !== AccessPolicyInteraction.DELETE
-    );
-    if (interactions.length === 0) {
-      return [];
-    }
-    return [{ ...r, interaction: interactions }];
-  });
-  return accessPolicy;
 }

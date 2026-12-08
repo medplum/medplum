@@ -6,6 +6,7 @@ import {
   accessPolicySupportsInteraction,
   applyDefaultValuesToResource,
   isPopulated,
+  isSuperAdminOnlyInteraction,
   protectedResourceTypes,
   satisfiedAccessPolicy,
   tryGetProfile,
@@ -84,15 +85,19 @@ export function ResourceForm(props: ResourceFormProps): JSX.Element {
       return true;
     }
 
-    if (!accessPolicy) {
-      return true;
-    }
-
     if (!isPopulated(value?.resourceType)) {
       return true;
     }
 
     const interaction = value.id ? AccessPolicyInteraction.UPDATE : AccessPolicyInteraction.CREATE;
+    if (isSuperAdminOnlyInteraction(value.resourceType, interaction)) {
+      return false;
+    }
+
+    if (!accessPolicy) {
+      return true;
+    }
+
     return (
       !protectedResourceTypes.includes(value.resourceType) &&
       accessPolicySupportsInteraction(accessPolicy, interaction, value.resourceType)
