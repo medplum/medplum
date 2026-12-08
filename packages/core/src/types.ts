@@ -434,41 +434,7 @@ export function getElementDefinitionFromElements(
   propertyName: string
 ): InternalSchemaElement | undefined {
   // Always try to match the exact property name first
-  return (
-    elements[propertyName] ??
-    getChoiceOfTypeAliases(elements).get(propertyName) ??
-    findChoiceOfTypeElement(elements, propertyName)
-  );
-}
-
-const choiceOfTypeAliasesCache = new WeakMap<InternalTypeSchema['elements'], Map<string, InternalSchemaElement>>();
-
-/**
- * Returns the precomputed choice-of-type lookups for a mapping of elements,
- * e.g. "value" and "valueString" both resolve to the "value[x]" element.
- * Building the candidate key strings on every lookup is expensive, so they are computed once per mapping.
- * @param elements - A mapping of property names to element definitions
- * @returns Map from alias property name to element definition.
- */
-function getChoiceOfTypeAliases(elements: InternalTypeSchema['elements']): Map<string, InternalSchemaElement> {
-  let aliases = choiceOfTypeAliasesCache.get(elements);
-  if (!aliases) {
-    aliases = new Map();
-    for (const [key, element] of Object.entries(elements)) {
-      if (!key.endsWith('[x]')) {
-        continue;
-      }
-      const baseName = key.slice(0, -3);
-      for (const candidate of [baseName, ...(element.type ?? []).map((t) => baseName + capitalize(t.code))]) {
-        const resolved = findChoiceOfTypeElement(elements, candidate);
-        if (resolved) {
-          aliases.set(candidate, resolved);
-        }
-      }
-    }
-    choiceOfTypeAliasesCache.set(elements, aliases);
-  }
-  return aliases;
+  return elements[propertyName] ?? findChoiceOfTypeElement(elements, propertyName);
 }
 
 function findChoiceOfTypeElement(
