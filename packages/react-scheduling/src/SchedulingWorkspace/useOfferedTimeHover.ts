@@ -68,13 +68,13 @@ export function useOfferedTimeHover(options: OfferedTimeHoverOptions): OfferedTi
   const selectInterval = useCallback(
     (interval: CalendarSelection): void => {
       const minute = shadingMinute.current;
-      // A drag picks at its start, as anywhere else on the grid.
       const click = interval.end.getTime() - interval.start.getTime() <= GRID_ROW_MS;
-      if (minute && click && interval.start <= minute && minute < interval.end) {
-        pickAt(minute);
-      } else {
-        onSelectInterval(interval);
+      if (minute && click && interval.start <= minute && minute < interval.end && pickAt(minute)) {
+        return;
       }
+      // A drag across rows picks at its start, as anywhere else on the grid, as does a click on the shading
+      // with no offered time at its minute.
+      onSelectInterval(interval);
     },
     [pickAt, onSelectInterval]
   );

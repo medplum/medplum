@@ -42,9 +42,9 @@ export function useBookingShading(options: BookingShadingOptions): BookingShadin
   const { service, selections, search } = draft;
 
   const named = useMemo(() => getSelectedCandidates(selections).length > 0, [selections]);
-  // While a search is out, the visit type's hours show: the most it can come back with.
-  const offeredDays =
-    named && !search.loadingFirstDays && !search.loadingMoreDays ? search.timeResultsByDay : undefined;
+  // While the days first asked about are out, the visit type's hours show: the most the search can come back with.
+  // Days added to them keep the ones already answered, which stay right.
+  const offeredDays = named && !search.loadingFirstDays ? search.timeResultsByDay : undefined;
 
   const shading = useMemo(() => {
     if (!formShown || !service || !range) {
