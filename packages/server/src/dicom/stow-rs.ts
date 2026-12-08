@@ -18,7 +18,6 @@ import {
   updateStudyAggregates,
 } from './utils';
 
- 
 const { async, data, utilities } = dcmjs;
 const { AsyncDicomReader } = async;
 const { DicomMetaDictionary } = data;

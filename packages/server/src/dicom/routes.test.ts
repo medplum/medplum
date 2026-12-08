@@ -18,7 +18,6 @@ import { createTestProject } from '../test.setup';
 import { handleSearchSeries } from './qido-rs';
 import { handleRetrieveInstanceFrame, handleRetrieveSeriesMetadata } from './wado-rs';
 
- 
 const { data } = dcmjs;
 const { DicomDict, DicomMetaDictionary } = data;
 

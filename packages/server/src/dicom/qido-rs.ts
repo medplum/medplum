@@ -7,7 +7,6 @@ import type { Request, Response } from 'express';
 import { getAuthenticatedContext } from '../context';
 import { medplumSeriesToDcmjsSeries, medplumStudyToDcmjsStudy, parseQueryInt } from './utils';
 
- 
 const { data } = dcmjs;
 const { DicomMetaDictionary } = data;
 
