@@ -7,7 +7,7 @@ import type { Request, Response } from 'express';
 import { getAuthenticatedContext } from '../context';
 import { medplumSeriesToDcmjsSeries, medplumStudyToDcmjsStudy, parseQueryInt } from './utils';
 
-// eslint-disable-next-line import/no-named-as-default-member
+ 
 const { data } = dcmjs;
 const { DicomMetaDictionary } = data;
 

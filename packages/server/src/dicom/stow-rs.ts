@@ -18,7 +18,7 @@ import {
   updateStudyAggregates,
 } from './utils';
 
-// eslint-disable-next-line import/no-named-as-default-member
+ 
 const { async, data, utilities } = dcmjs;
 const { AsyncDicomReader } = async;
 const { DicomMetaDictionary } = data;
