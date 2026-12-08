@@ -147,7 +147,7 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
         slots?: Slot[];
         interactive?: boolean;
         draft?: boolean;
-        ghost?: boolean;
+        preview?: boolean;
         label?: string;
       }[];
       shading?: readonly { start: Date; end: Date }[];
@@ -251,11 +251,8 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
         {/* Stands in for the real grid paging to the day it is given. */}
         <div data-testid="paged-to">{pagedTo?.toISOString() ?? 'none'}</div>
         {/* Stand in for the events the real grid draws for appointments not yet booked. */}
-        <DraftTimes
-          testId="proposed-time"
-          sources={(props.sources ?? []).filter((source) => source.draft && !source.ghost)}
-        />
-        <DraftTimes testId="previewed-time" sources={(props.sources ?? []).filter((source) => source.ghost)} />
+        <DraftTimes testId="proposed-time" sources={(props.sources ?? []).filter((source) => source.draft)} />
+        <DraftTimes testId="previewed-time" sources={(props.sources ?? []).filter((source) => source.preview)} />
       </div>
     );
   }),
@@ -676,7 +673,7 @@ describe('SchedulingWorkspace booking', () => {
       return screen.getByTestId('previewed-time').textContent ?? '';
     }
 
-    function timeCard(label: RegExp): HTMLElement {
+    function timeButton(label: RegExp): HTMLElement {
       return screen.getByRole('button', { name: label });
     }
 
@@ -712,7 +709,7 @@ describe('SchedulingWorkspace booking', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'hover shading' }));
       expect(previewedTime()).toBe(OFFERED_9_15);
-      expect(timeCard(/^9:15/)).toHaveAttribute('data-variant', 'light');
+      expect(timeButton(/^9:15/)).toHaveAttribute('data-variant', 'light');
 
       // Both start at 9:00, which is offered too.
       fireEvent.click(screen.getByRole('button', { name: 'drag over shading' }));
@@ -728,7 +725,7 @@ describe('SchedulingWorkspace booking', () => {
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseFirstOfferedTime();
 
-      fireEvent.mouseEnter(timeCard(/^9:15/));
+      fireEvent.mouseEnter(timeButton(/^9:15/));
       expect(previewedTime()).toBe(OFFERED_9_15);
       expect(proposedTime()).toBe(OFFERED_9_00);
       expect(screen.getByTestId('previewed-time')).toHaveAttribute(
@@ -736,7 +733,7 @@ describe('SchedulingWorkspace booking', () => {
         `${formatZonedTime(new Date(OFFERED_9_15))} · Proposed`
       );
 
-      fireEvent.mouseLeave(timeCard(/^9:15/));
+      fireEvent.mouseLeave(timeButton(/^9:15/));
       expect(previewedTime()).toBe('none');
     });
   });

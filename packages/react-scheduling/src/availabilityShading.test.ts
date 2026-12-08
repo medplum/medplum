@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DayOfWeek, WithId } from '@medplum/core';
 import { SchedulingParametersURI } from '@medplum/core';
-import type { HealthcareService, HealthcareServiceAvailableTime } from '@medplum/fhirtypes';
-import { getServiceOpenTime, mergeRanges } from './availabilityShading';
+import type { Appointment, HealthcareService, HealthcareServiceAvailableTime } from '@medplum/fhirtypes';
+import { getBookingShading, getServiceOpenTime, mergeRanges } from './availabilityShading';
 import type { DateTimeRange } from './types';
 
 function hours(start: string, end: string, ...daysOfWeek: DayOfWeek[]): HealthcareServiceAvailableTime {
@@ -44,6 +44,36 @@ describe('mergeRanges', () => {
       range('09:10', '09:20'),
     ]);
     expect(merged).toStrictEqual([range('09:00', '10:00'), range('11:00', '11:30')]);
+  });
+});
+
+describe('getBookingShading', () => {
+  const service = visit([hours('08:00:00', '18:00:00', 'mon')], 'Etc/UTC');
+  const range = { start: new Date(MONDAY), end: new Date(WEDNESDAY) };
+  const offeredAt = (start: string, end: string): Appointment => ({
+    resourceType: 'Appointment',
+    status: 'proposed',
+    participant: [],
+    start: `2020-05-04T${start}:00.000Z`,
+    end: `2020-05-04T${end}:00.000Z`,
+  });
+  const iso = (ranges: DateTimeRange[]): string[] =>
+    ranges.map((stretch) => `${stretch.start.toISOString()}/${stretch.end.toISOString()}`);
+
+  test('shades the offered times, joined, in place of the hours', () => {
+    const offered = [offeredAt('09:20', '09:40'), offeredAt('09:00', '09:20'), offeredAt('11:00', '11:20')];
+
+    expect(iso(getBookingShading(service, offered, range))).toEqual([
+      '2020-05-04T09:00:00.000Z/2020-05-04T09:40:00.000Z',
+      '2020-05-04T11:00:00.000Z/2020-05-04T11:20:00.000Z',
+    ]);
+  });
+
+  test('shades the hours with no offered times to go by, and nothing when none are offered', () => {
+    expect(iso(getBookingShading(service, undefined, range))).toEqual([
+      '2020-05-04T08:00:00.000Z/2020-05-04T18:00:00.000Z',
+    ]);
+    expect(getBookingShading(service, [], range)).toEqual([]);
   });
 });
 

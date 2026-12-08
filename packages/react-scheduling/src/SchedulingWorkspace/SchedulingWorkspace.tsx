@@ -80,6 +80,7 @@ import type { BookingPaneTab } from './useBookingPane';
 import { useBookingPane } from './useBookingPane';
 import { useBookingShading } from './useBookingShading';
 import { useCalendarFilters } from './useCalendarFilters';
+import { useOfferedTimeHover } from './useOfferedTimeHover';
 
 type CandidatesByActorType = Readonly<Record<BookableActorType, ScheduleCandidate[]>>;
 
@@ -304,14 +305,21 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const { tab: paneTab, discard, close: closeBooking } = bookingPane;
   const { guard } = discard;
 
-  // Blocking time isn't tied to what the form would book, so the filters decide on the Block Time tab.
+  // Blocking time isn't tied to what the form would book, so on the Block Time tab the filters decide the calendars,
+  // and nothing is shaded or previewed.
+  const formShown = bookingPane.opened && paneTab === 'appointment';
   const { filters, changeFilters, calendarFollowsForm, activeFilters, searchedServices } = useCalendarFilters({
     draft: bookingPane.draft,
     bookingOpen: bookingPane.opened,
-    formShown: bookingPane.opened && paneTab === 'appointment',
+    formShown,
     defaultServiceFacility,
   });
-  const bookingShading = useBookingShading(bookingPane, range);
+  const bookingShading = useBookingShading({ draft: bookingPane.draft, formShown, range });
+  const offeredTimeHover = useOfferedTimeHover({
+    draft: bookingPane.draft,
+    formShown,
+    onSelectInterval: bookingPane.selectInterval,
+  });
   const activeServiceFacilities = activeFilters.serviceFacilities;
   const serviceFacilitiesKey = getFacilitiesKey(activeServiceFacilities);
   const searchKey = `${serviceFacilitiesKey}|${(searchedServices ?? []).map(getReferenceString).join(',')}`;
@@ -463,28 +471,29 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     };
   }, [activeCandidates, slots, appointments, activeFilters, services, medplum, serviceColor]);
 
-  // Kept apart from the saved sources, so moving the pointer doesn't filter and group them again. Hidden with the Book
-  // Appointment tab, as the selection follows the tab on show. Not clickable: there is nothing booked yet to open.
-  const { hoveredAppointment } = bookingShading;
+  // Kept apart from the saved sources, so moving the pointer doesn't filter and group them again. Not clickable:
+  // there is nothing booked yet to open.
+  const { previewedAppointment } = offeredTimeHover;
   const draftSources = useMemo(() => {
-    const toDraftSource = (appointment: Appointment, label: string, ghost?: boolean): MultiCalendarSource => {
+    const toSource = (appointment: Appointment, label: string): MultiCalendarSource => {
       const reference = extractServiceTypeReferences(appointment.serviceType)[0]?.reference;
       return {
         color: reference ? serviceColor(reference) : 'gray',
         slots: [],
         appointments: [appointment],
         interactive: false,
-        draft: true,
-        ghost,
         label,
       };
     };
+    // Hidden with the Book Appointment tab, as the selection follows the tab on show.
     const drawnProposal = paneTab === 'appointment' ? proposal : undefined;
     return [
-      ...(drawnProposal ? [toDraftSource(drawnProposal, 'Draft New Appointment')] : []),
-      ...(hoveredAppointment ? [toDraftSource(hoveredAppointment, getHoveredLabel(hoveredAppointment), true)] : []),
+      ...(drawnProposal ? [{ ...toSource(drawnProposal, 'Draft New Appointment'), draft: true }] : []),
+      ...(previewedAppointment
+        ? [{ ...toSource(previewedAppointment, getPreviewLabel(previewedAppointment)), preview: true }]
+        : []),
     ];
-  }, [paneTab, proposal, hoveredAppointment, serviceColor]);
+  }, [paneTab, proposal, previewedAppointment, serviceColor]);
   const sources = useMemo(() => [...savedSources, ...draftSources], [savedSources, draftSources]);
 
   const { timezones, anyUnknown } = useMemo(() => getCalendarTimezones(activeCandidates), [activeCandidates]);
@@ -742,7 +751,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
           onRangeChange={changeRange}
           shading={bookingShading.shading}
           shadingColor={bookingShading.shadingColor}
-          onHoverShading={bookingShading.hoverShading}
+          onHoverShading={offeredTimeHover.hoverShading}
           toolbarStart={
             <>
               <Indicator disabled={!appliedFiltersLabel} color="blue" size={8} offset={5}>
@@ -788,7 +797,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
             </Tooltip>
           }
           loading={candidatesLoading || resourcesLoading || servicesPending}
-          onSelectInterval={bookingShading.selectInterval}
+          onSelectInterval={offeredTimeHover.selectInterval}
           onSelectAppointment={selectAppointment}
           onSelectSlot={selectSlot}
           selection={(blocking && bookingPane.blockHighlight) || null}
@@ -874,8 +883,8 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
                 commentMaxLength={appointmentCommentMaxLength}
                 appointmentExtensions={appointmentExtensions}
                 onChangeProposal={setProposal}
-                onHoverAppointment={bookingShading.hoverAppointment}
-                highlightedAppointment={bookingShading.hoveredAppointment}
+                onHoverAppointment={offeredTimeHover.hoverAppointment}
+                highlightedAppointment={offeredTimeHover.previewedAppointment}
                 onDirtyChange={discard.onBookingDirtyChange}
                 onBooked={finishBooking}
               />
@@ -970,11 +979,11 @@ function useAppointmentServices(
 }
 
 /**
- * Names an offered time under the pointer, time first, as a short visit's one line is cut off after a few words.
- * @param offered - The offered time.
+ * Labels a previewed time, time first, as a short visit's one line is cut off after a few words.
+ * @param offered - The offered time being previewed.
  * @returns The label.
  */
-function getHoveredLabel(offered: Appointment): string {
+function getPreviewLabel(offered: Appointment): string {
   return `${formatZonedTime(new Date(offered.start as string))} · Proposed`;
 }
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DayOfWeek, WithId } from '@medplum/core';
 import { getSchedulingTimezone } from '@medplum/core';
-import type { HealthcareService, HealthcareServiceAvailableTime } from '@medplum/fhirtypes';
+import type { Appointment, HealthcareService, HealthcareServiceAvailableTime } from '@medplum/fhirtypes';
 import { Temporal } from 'temporal-polyfill';
 import { isSupportedTimezone } from './timezones';
 import type { DateTimeRange } from './types';
@@ -96,4 +96,29 @@ export function getServiceOpenTime(service: WithId<HealthcareService>, range: Da
     timezone && isSupportedTimezone(timezone) ? timezone : Temporal.Now.timeZoneId()
   );
   return mergeRanges(hours.map(({ start, end }) => ({ start: new Date(start), end: new Date(end) })));
+}
+
+/**
+ * Works out where a visit could go: the times a search offers, joined into stretches, or else the visit type's
+ * hours over the range.
+ * @param service - The visit type.
+ * @param offered - The times a search offers, or undefined when there are none to go by yet, such as before anyone
+ *   is named or while the search is out. An empty list shades nothing.
+ * @param range - The time to look over for the visit type's hours. Offered times are shaded wherever they fall.
+ * @returns The stretches in order.
+ */
+export function getBookingShading(
+  service: WithId<HealthcareService>,
+  offered: readonly Appointment[] | undefined,
+  range: DateTimeRange
+): DateTimeRange[] {
+  if (!offered) {
+    return getServiceOpenTime(service, range);
+  }
+  return mergeRanges(
+    offered.map((appointment) => ({
+      start: new Date(appointment.start as string),
+      end: new Date(appointment.end as string),
+    }))
+  );
 }

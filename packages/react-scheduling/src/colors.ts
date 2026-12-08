@@ -59,7 +59,7 @@ export function fallbackColorIndex(key: string): number {
 
 /**
  * The color a visit type's appointments are drawn in: the one its HealthcareService names, or else one
- * picked by its reference, so it holds whichever days are on show, for everyone.
+ * picked from its reference, so the visit type keeps its color whichever days are on show and whoever looks.
  * @param theme - The active Mantine theme.
  * @param reference - The HealthcareService's reference.
  * @param service - The HealthcareService, once read.

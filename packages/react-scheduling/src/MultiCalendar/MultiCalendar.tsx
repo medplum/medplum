@@ -29,8 +29,11 @@ export interface MultiCalendarSource {
    * hatched and outlined, apart from any appointment stored as proposed.
    */
   draft?: boolean;
-  /** Draws a draft fainter, as a time only being considered, such as one under the pointer. */
-  ghost?: boolean;
+  /**
+   * Draws the source's appointments as a time being looked at rather than picked, such as one under the
+   * pointer: a draft, fainter and dashed.
+   */
+  preview?: boolean;
   /** Names each of the source's appointments in place of its patient. */
   label?: string;
 }
@@ -85,7 +88,7 @@ export const MultiCalendar = forwardRef<CalendarHandle, MultiCalendarProps>(func
   const { sources, className, ...calendarBaseProps } = props;
 
   const eventSources = useMemo((): FhirEventSource[] => {
-    return sources.map(({ draft, ghost, ...source }, i) => {
+    return sources.map(({ draft, preview, ...source }, i) => {
       let colorName = source.color && Object.hasOwn(theme.colors, source.color) ? source.color : undefined;
       colorName ||= getSchedulingColor(source.schedule);
 
@@ -95,7 +98,7 @@ export const MultiCalendar = forwardRef<CalendarHandle, MultiCalendarProps>(func
       return {
         ...source,
         color: theme.colors[resolved][7],
-        className: cx(`color-${resolved}`, draft && 'draft', ghost && 'ghost'),
+        className: cx(`color-${resolved}`, (draft || preview) && 'draft', preview && 'preview'),
       };
     });
   }, [sources, theme]);

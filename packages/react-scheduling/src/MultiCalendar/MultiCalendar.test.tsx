@@ -153,7 +153,7 @@ describe('MultiCalendar', () => {
     expect(onSelectAppointment).toHaveBeenCalledWith(expect.objectContaining({ id: 'clickable' }), undefined);
   });
 
-  test('marks the appointments of a draft source, and only those, as drafts', () => {
+  test('marks the appointments of a draft or preview source, and only those, as drafts', () => {
     const appointment = (id: string, display: string, offsetMinutes: number): Appointment => ({
       resourceType: 'Appointment',
       id,
@@ -165,6 +165,7 @@ describe('MultiCalendar', () => {
     const sources: MultiCalendarSource[] = [
       { appointments: [appointment('stored', 'Homer Simpson', 0)], slots: [] },
       { appointments: [appointment('unsaved', 'Jane Williams', 60)], slots: [], draft: true, label: 'Draft' },
+      { appointments: [appointment('hovered', 'Bart Simpson', 120)], slots: [], preview: true, label: 'Preview' },
     ];
     renderWithMedplum(<MultiCalendar sources={sources} />, medplum);
 
@@ -172,6 +173,8 @@ describe('MultiCalendar', () => {
     // Named by the source's label in place of its patient.
     expect(screen.queryByText(/Jane Williams/)).not.toBeInTheDocument();
     expect(screen.getByText('Draft').closest('.event')).toHaveClass('draft');
+    expect(screen.getByText('Draft').closest('.event')).not.toHaveClass('preview');
+    expect(screen.getByText('Preview').closest('.event')).toHaveClass('draft', 'preview');
   });
 
   test('names everyone a slot holds time for, and gives its time when its schedule is unknown', async () => {

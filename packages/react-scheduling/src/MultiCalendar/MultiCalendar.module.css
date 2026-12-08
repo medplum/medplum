@@ -198,7 +198,7 @@
     }
   }
 
-  :global(.appointment.draft.ghost) {
+  :global(.appointment.draft.preview) {
     opacity: 0.6;
 
     &,
