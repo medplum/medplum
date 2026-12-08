@@ -369,6 +369,8 @@ describe('Access', () => {
     };
     expect(canWriteResourceType(explicitPolicy, 'SmartAppLaunch')).toBe(true);
     expect(canWriteResource(explicitPolicy, launch)).toBe(true);
-    expect(accessPolicySupportsInteraction(explicitPolicy, AccessPolicyInteraction.DELETE, 'SmartAppLaunch')).toBe(true);
+    expect(accessPolicySupportsInteraction(explicitPolicy, AccessPolicyInteraction.DELETE, 'SmartAppLaunch')).toBe(
+      true
+    );
   });
 });

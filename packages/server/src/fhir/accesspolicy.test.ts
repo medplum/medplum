@@ -199,7 +199,10 @@ describe('AccessPolicy', () => {
   test.each<[string, TestProjectOptions]>([
     ['without an access policy', {}],
     ['with a wildcard access policy', { accessPolicy: { resource: [{ resourceType: '*' }] } }],
-    ['with an explicit SmartAppLaunch access policy', { accessPolicy: { resource: [{ resourceType: 'SmartAppLaunch' }] } }],
+    [
+      'with an explicit SmartAppLaunch access policy',
+      { accessPolicy: { resource: [{ resourceType: 'SmartAppLaunch' }] } },
+    ],
     [
       'with explicit SmartAppLaunch update and delete interactions',
       {
@@ -228,9 +231,9 @@ describe('AccessPolicy', () => {
       });
       expect(searched.entry?.map((e) => e.resource?.id)).toStrictEqual([launch.id]);
 
-      await expect(repo.updateResource<SmartAppLaunch>({ ...launch, patient: createReference(patientB) })).rejects.toThrow(
-        'Forbidden'
-      );
+      await expect(
+        repo.updateResource<SmartAppLaunch>({ ...launch, patient: createReference(patientB) })
+      ).rejects.toThrow('Forbidden');
       await expect(
         repo.patchResource('SmartAppLaunch', launch.id, [
           { op: 'replace', path: '/patient', value: createReference(patientB) },
@@ -342,9 +345,9 @@ describe('AccessPolicy', () => {
       });
       await expect(repo.readResource<SmartAppLaunch>('SmartAppLaunch', launch.id)).resolves.toBeDefined();
       await expect(repo.search<SmartAppLaunch>({ resourceType: 'SmartAppLaunch' })).resolves.toBeDefined();
-      await expect(repo.updateResource<SmartAppLaunch>({ ...launch, patient: createReference(patientB) })).rejects.toThrow(
-        'Forbidden'
-      );
+      await expect(
+        repo.updateResource<SmartAppLaunch>({ ...launch, patient: createReference(patientB) })
+      ).rejects.toThrow('Forbidden');
       await expect(
         repo.patchResource('SmartAppLaunch', launch.id, [
           { op: 'replace', path: '/patient', value: createReference(patientB) },
@@ -398,7 +401,9 @@ describe('AccessPolicy', () => {
         meta: { project: readonlyProject.id },
         patient: createReference(readonlyPatient),
       });
-      await expect(readonlyRepo.readResource<SmartAppLaunch>('SmartAppLaunch', readonlySeeded.id)).resolves.toBeDefined();
+      await expect(
+        readonlyRepo.readResource<SmartAppLaunch>('SmartAppLaunch', readonlySeeded.id)
+      ).resolves.toBeDefined();
       await expect(readonlyRepo.search<SmartAppLaunch>({ resourceType: 'SmartAppLaunch' })).resolves.toBeDefined();
       await expect(readonlyRepo.createResource<SmartAppLaunch>({ resourceType: 'SmartAppLaunch' })).rejects.toThrow(
         'Forbidden'
