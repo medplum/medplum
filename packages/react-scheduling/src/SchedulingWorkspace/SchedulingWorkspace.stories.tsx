@@ -135,9 +135,11 @@ export default {
  *
  * The details offer to move the visit. "Reschedule" opens the form that finds it another time in
  * the booking pane's place, on the visit type and the actors it is held on — for Tuesday's
- * imaging visit, Dr. Rivera, Ultrasound 1 and Exam Room A. Swap the room and its own hour is
- * offered again, since the search is told to ignore the visit being moved. Move it and the
- * details reopen, with the calendar on its new day.
+ * imaging visit, Dr. Rivera, Ultrasound 1 and Exam Room A — and the calendar follows it as it
+ * does a booking: their calendars, the times they are free shaded, a click on the shading picking
+ * one. The visit stays drawn where it is, and the time picked is drawn beside it as "Moving to".
+ * Swap the room and its own hour is offered again, since the search is told to ignore the visit
+ * being moved. Move it and the details reopen, with the calendar on its new day.
  *
  * Blocked time opens in that pane too: click Exam Room A's "Blocked" block on Thursday to
  * see whose time it holds, when, and why. "Edit" moves it or changes its notes, and

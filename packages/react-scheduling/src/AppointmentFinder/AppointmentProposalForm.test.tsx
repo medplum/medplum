@@ -886,9 +886,9 @@ describe('AppointmentProposalForm', () => {
       expect(chosen.value).toContain(label);
       // Off the proposal, so what the form commits to is what `$book` would be handed.
       expect(chosen).toHaveAccessibleDescription('30 min visit');
-      // A line each, under the action.
+      // A line each, over the action.
       expect(bookButton()).toHaveAccessibleDescription('Provider: Dr. Maya Rivera Room: Exam Room A');
-      expect(isBefore(bookButton(), screen.getByText(/^Provider:/))).toBe(true);
+      expect(isBefore(screen.getByText(/^Room:/), bookButton())).toBe(true);
       expect(isBefore(screen.getByText(/^Provider:/), screen.getByText(/^Room:/))).toBe(true);
     });
 

@@ -66,6 +66,7 @@ import {
 import { act, fireEvent, renderWithMedplum, screen, within } from '../test-utils/render';
 import { formatZonedTime } from '../timezones';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
+import { formatWhen } from './SchedulingWorkspace.utils';
 
 // A separate file from SchedulingWorkspace.test.tsx, whose own fixtures block installs
 // sinon's fake timers: these tests drive autocompletes, which need vitest's.
@@ -1080,6 +1081,10 @@ describe('SchedulingWorkspace booking', () => {
       return screen.queryByRole('region', { name: 'Reschedule appointment' });
     }
 
+    function movingTo(): HTMLElement | null {
+      return within(reschedulePane() as HTMLElement).getByText('Moving to').nextElementSibling as HTMLElement | null;
+    }
+
     async function openReschedule(): Promise<void> {
       fireEvent.click(screen.getByRole('button', { name: 'Reschedule' }));
       await settleAutocomplete();
@@ -1101,7 +1106,8 @@ describe('SchedulingWorkspace booking', () => {
       });
     }
 
-    test("Opens in the booking pane's place, closing the filters and the details", async () => {
+    test('Opens on the visit as it is, with the calendar and the search following the form', async () => {
+      const get = vi.spyOn(medplum, 'get');
       renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
       await settleAutocomplete();
       fireEvent.click(screen.getAllByRole('button', { name: `click appointment ${moving.id}` })[0]);
@@ -1112,6 +1118,26 @@ describe('SchedulingWorkspace booking', () => {
       expect(screen.getByRole('button', { name: 'Show Calendar Filters' })).toHaveAttribute('aria-expanded', 'false');
       const pane = within(reschedulePane() as HTMLElement);
       expect(pane.getByRole('heading', { name: 'Reschedule Appointment' })).toBeInTheDocument();
+      expect(pane.getByText('Moving from').nextElementSibling).toHaveTextContent(formatWhen(moving) as string);
+      expect(movingTo()).toHaveTextContent('Pick a time');
+
+      expect(calendars().sort()).toStrictEqual(HELD_SCHEDULES.sort());
+      expect(findDays(get)).toStrictEqual(['2026-08-17', '2026-08-21']);
+      // Drawn as it was, but neither selected nor clickable while it is being moved.
+      expect(screen.getByTestId('selected-id')).toHaveTextContent('none');
+      expect(screen.queryByRole('button', { name: `click appointment ${moving.id}` })).not.toBeInTheDocument();
+    });
+
+    test('Picks a time from the shading, drawn and listed as where the visit moves to', async () => {
+      await startReschedule();
+      expect(screen.getByTestId('shading')).not.toHaveTextContent('none');
+
+      fireEvent.click(screen.getByRole('button', { name: 'hover shading' }));
+      fireEvent.click(screen.getByRole('button', { name: 'click shading row' }));
+
+      expect(proposedTime()).toBe(OFFERED_9_15);
+      expect(screen.getByTestId('proposed-time')).toHaveAttribute('data-label', 'Moving to');
+      expect(movingTo()).toHaveTextContent(formatWhen(offered(OFFERED_9_15)) as string);
     });
 
     test('Asks before leaving a picked time, whether back to the details or to the booking pane', async () => {
@@ -1146,6 +1172,19 @@ describe('SchedulingWorkspace booking', () => {
       expect(detailsPane()).toBeInTheDocument();
       expect(screen.getByTestId('selected-id')).toHaveTextContent(moving.id);
       expect(screen.getByTestId('paged-to')).toHaveTextContent(OFFERED_9_00);
+    });
+
+    test('Pages a calendar showing only days gone by to today', async () => {
+      // The week on show ends on Friday, and the visit late that day is still open to changes after midnight.
+      moving = await medplum.updateResource({
+        ...moving,
+        start: new Date(2026, 7, 21, 18, 0).toISOString(),
+        end: new Date(2026, 7, 21, 18, 30).toISOString(),
+      });
+      vi.setSystemTime(new Date(2026, 7, 22, 2, 0));
+      await startReschedule();
+
+      expect(new Date(screen.getByTestId('paged-to').textContent ?? '').toDateString()).toBe(new Date().toDateString());
     });
   });
 

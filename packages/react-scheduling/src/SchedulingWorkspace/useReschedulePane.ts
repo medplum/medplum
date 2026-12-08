@@ -9,9 +9,13 @@ import type { BookingDraft } from '../AppointmentFinder/useBookingDraft';
 import { useBookingDraft } from '../AppointmentFinder/useBookingDraft';
 import type { RescheduleDefaults } from '../AppointmentFinder/useRescheduleDefaults';
 import { useRescheduleDefaults } from '../AppointmentFinder/useRescheduleDefaults';
+import type { CalendarSelection, DateTimeRange } from '../types';
+import { isSamePlacement } from './SchedulingWorkspace.utils';
 import type { BookingPaneGuard } from './useBookingPaneGuard';
 
 export interface ReschedulePaneOptions {
+  /** The days the time search covers. */
+  readonly searchRange: DateTimeRange | undefined;
   readonly canBypassSchedulingRules?: boolean;
   /** The guard the move's form reports its answers to, shared with the booking pane. */
   readonly discard: BookingPaneGuard;
@@ -26,21 +30,28 @@ export interface ReschedulePane {
   readonly defaults: RescheduleDefaults;
   /** The move as far as it has been answered. */
   readonly draft: BookingDraft;
+  /** Whether the draft has opened on the appointment's defaults, so its form and the calendar can follow it. */
+  readonly opened: boolean;
+  /** The time picked or typed, unless it would leave the visit where it is. */
+  readonly movingTo: Appointment | undefined;
   /** Starts moving an appointment, opening the draft on it once its defaults are read. */
   readonly start: (appointment: WithId<Appointment>) => void;
   /** Ends the move without asking, emptying the draft and forgetting what its form reported. */
   readonly close: () => void;
+  /** Takes a click on the calendar, picking the offered time holding it. */
+  readonly selectInterval: (interval: CalendarSelection) => void;
 }
 
 /**
- * Holds the move of an appointment in the booking pane's place: which appointment, and the draft its
- * form answers.
+ * Holds the move of an appointment in the booking pane's place: which appointment, the draft its form
+ * and the calendar share, and where it would move to.
  *
- * @param options - Whether a time may be typed, the guard, and what to do as a move starts.
+ * @param options - The days the search covers, whether a time may be typed, the guard, and what to do as a
+ * move starts.
  * @returns The move's state and actions.
  */
 export function useReschedulePane(options: ReschedulePaneOptions): ReschedulePane {
-  const { canBypassSchedulingRules, discard, onStart } = options;
+  const { searchRange, canBypassSchedulingRules, discard, onStart } = options;
   const { reset: resetDirty } = discard;
   const [appointment, setAppointment] = useState<WithId<Appointment>>();
   const defaults = useRescheduleDefaults(appointment);
@@ -48,13 +59,14 @@ export function useReschedulePane(options: ReschedulePaneOptions): ReschedulePan
     mode: 'reschedule',
     ignoreAppointment: appointment,
     ignoreAppointmentSchedules: defaults.heldSchedules,
+    searchRange,
     canBypassSchedulingRules,
   });
-  const { reset: resetDraft } = draft;
+  const { reset: resetDraft, chosen, pickAt } = draft;
 
   const [openedFor, setOpenedFor] = useState<string>();
   const opened = appointment !== undefined && openedFor === appointment.id;
-  // A visit with no visit type can't be moved, so its form never shows.
+  // A visit with no visit type can't be moved, so its form never shows and the calendar shouldn't follow it.
   const openableId = appointment && defaults.service && !defaults.loading ? appointment.id : undefined;
   // Stabilized, so it reads the defaults the effect below opens on without rerunning when a reread
   // brings new ones.
@@ -63,7 +75,6 @@ export function useReschedulePane(options: ReschedulePaneOptions): ReschedulePan
       defaultServiceFacility: appointment && getAppointmentSite(appointment),
       defaultService: defaults.service,
       defaultSelections: defaults.selections,
-      defaultStart: appointment && getOpeningDay(appointment),
     })
   );
   // The defaults come from reads, and `reset` can't run during render. Before paint, so the empty draft
@@ -93,23 +104,27 @@ export function useReschedulePane(options: ReschedulePaneOptions): ReschedulePan
     }
   }, [appointment, resetDraft, resetDirty]);
 
+  const selectInterval = useCallback(
+    (interval: CalendarSelection): void => {
+      if (!interval.allDay) {
+        pickAt(interval.start);
+      }
+    },
+    [pickAt]
+  );
+
   // The form shows loading until the draft has opened, rather than its fields over the empty draft.
   const formDefaults = opened || defaults.error ? defaults : { ...defaults, loading: appointment !== undefined };
+  const movingTo = appointment && chosen && !isSamePlacement(appointment, chosen) ? chosen : undefined;
 
-  return { appointment, defaults: formDefaults, draft, start, close };
-}
-
-/**
- * The day the time search opens on: the day the visit is on now.
- *
- * Floored at today, since a visit can only be moved forwards — opening the calendar on
- * the month a missed visit used to be in would point away from everything on offer.
- *
- * @param appointment - The appointment being moved.
- * @returns The day to open on.
- */
-function getOpeningDay(appointment: Appointment): Date {
-  const now = new Date();
-  const start = appointment.start ? new Date(appointment.start) : undefined;
-  return start && start > now ? start : now;
+  return {
+    appointment,
+    defaults: formDefaults,
+    draft,
+    opened,
+    movingTo,
+    start,
+    close,
+    selectInterval,
+  };
 }

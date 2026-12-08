@@ -159,6 +159,8 @@ export interface AppointmentProposalFormProps {
   readonly onSubmit: (proposal: Appointment, options: BookOptions) => void | Promise<void>;
   /** Extensions to put on every appointment this form books. */
   readonly appointmentExtensions?: readonly Extension[];
+  /** What the host shows about the submit, such as where a visit is moving from and to. Listed above the submit button. */
+  readonly summary?: ReactNode;
   /**
    * Controls of the host's own, such as the way back to where the form was opened from.
    * Listed under the submit button.
@@ -219,6 +221,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
     commentMaxLength,
     onSubmit,
     appointmentExtensions,
+    summary,
     children,
   } = props;
 
@@ -490,6 +493,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
 
         <Stack gap="sm" className={classes.controls}>
           <Divider />
+          {summary}
           {/* A refused time's alert goes once another time is picked: it was about that one. */}
           {writeError !== undefined && (refusedChoice === undefined || timeRefused) && (
             <Alert color="red">
@@ -507,6 +511,8 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
             </Alert>
           )}
           <Stack gap={4}>
+            {/* Read off the proposal, as the search may be what settled who holds it. */}
+            {draft.chosenActors.length > 0 && <ChosenActors id={chosenActorsId} actors={draft.chosenActors} />}
             <Button
               fullWidth
               disabled={!draft.chosen || written || detailsOutstanding || timeRefused}
@@ -516,8 +522,6 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
             >
               {getSubmitLabel(draft.mode, draft.effectiveOccurrenceCount)}
             </Button>
-            {/* Read off the proposal, as the search may be what settled who holds it. */}
-            {draft.chosenActors.length > 0 && <ChosenActors id={chosenActorsId} actors={draft.chosenActors} />}
           </Stack>
           {children}
         </Stack>
@@ -910,7 +914,7 @@ interface ChosenActorsProps {
 }
 
 /**
- * Who the chosen time holds, under the action that books it.
+ * Who the chosen time holds, over the action that books it.
  * @param props - The React props.
  * @returns A line naming each actor.
  */

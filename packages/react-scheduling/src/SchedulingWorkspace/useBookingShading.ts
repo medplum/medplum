@@ -26,7 +26,7 @@ export interface BookingShading {
 }
 
 /**
- * Shades the calendar where the visit the form on show would book could go.
+ * Shades the calendar where the visit the form on show would book or move to could go.
  *
  * With no one named, the shading is the visit type's hours. Once anyone is named, it is the times the
  * draft's search offers, and nothing while the ones named can't be searched.

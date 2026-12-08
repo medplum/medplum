@@ -7,7 +7,7 @@ import { Document } from '@medplum/react';
 import { useMedplum } from '@medplum/react-hooks';
 import type { Meta } from '@storybook/react';
 import type { JSX } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useBookingPaneGuard } from '../SchedulingWorkspace/useBookingPaneGuard';
 import { useReschedulePane } from '../SchedulingWorkspace/useReschedulePane';
 import { withFindStub, withFixtures, withMockedDate, withRescheduleStub } from '../stories/decorators';
@@ -18,6 +18,7 @@ import {
   RiveraImagingHeldSlots,
   SchedulingFixtures,
 } from '../stories/scheduling';
+import { addDays, startOfDay } from './AppointmentFinder.times';
 import type { AppointmentReschedule } from './AppointmentRescheduleForm';
 import { AppointmentRescheduleForm } from './AppointmentRescheduleForm';
 
@@ -140,14 +141,17 @@ interface RescheduleStoryProps {
 }
 
 /**
- * Mounts the form the way the workspace does, over the draft `useReschedulePane` opens on the visit.
+ * Mounts the form the way the workspace does, over the draft `useReschedulePane` opens on the visit, with the
+ * search covering the week from the day the visit is on.
  * @param props - The visit, whether a time may be typed, and what to do once it moves.
  * @returns The form, once the move has started.
  */
 function RescheduleStory(props: RescheduleStoryProps): JSX.Element | null {
   const { appointment, canBypassSchedulingRules, onRescheduled } = props;
+  const day = startOfDay(new Date(appointment.start as string)).getTime();
+  const searchRange = useMemo(() => ({ start: new Date(day), end: addDays(new Date(day), 7) }), [day]);
   const discard = useBookingPaneGuard();
-  const reschedule = useReschedulePane({ canBypassSchedulingRules, discard, onStart: makeRoom });
+  const reschedule = useReschedulePane({ searchRange, canBypassSchedulingRules, discard, onStart: makeRoom });
   const { start } = reschedule;
   useEffect(() => {
     start(appointment);

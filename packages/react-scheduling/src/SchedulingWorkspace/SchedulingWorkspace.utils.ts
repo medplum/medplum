@@ -12,9 +12,10 @@ import {
 } from '@medplum/core';
 import type { Appointment, Extension, Slot } from '@medplum/fhirtypes';
 import type { BookableActorType } from '../actors';
-import { BOOKABLE_ACTOR_TYPES } from '../actors';
+import { BOOKABLE_ACTOR_TYPES, getNonPatientActors } from '../actors';
 import type { ActorSelections, ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
 import { getSelectedCandidates } from '../AppointmentFinder/AppointmentFinder.schedules';
+import { getActorsKey } from '../AppointmentFinder/AppointmentFinder.times';
 import {
   formatDayHeading,
   formatZonedTime,
@@ -204,6 +205,23 @@ export function formatWhen(period: {
     return `${startDay} · ${formatZonedTime(start, timezone)} – ${endDay} · ${formatZonedTime(end, timezone, { withTimezone })}`;
   }
   return `${startDay} · ${formatZonedTimeRange(start, end, timezone)}`;
+}
+
+/**
+ * Whether a proposed time would leave an appointment where it is: the same start and end, held on the
+ * same actors, its patients aside.
+ * @param appointment - The appointment being moved.
+ * @param proposal - Where a form would move it to.
+ * @returns True when the move would change nothing.
+ */
+export function isSamePlacement(appointment: Appointment, proposal: Appointment): boolean {
+  const sameInstant = (left: string | undefined, right: string | undefined): boolean =>
+    left !== undefined && right !== undefined && new Date(left).getTime() === new Date(right).getTime();
+  return (
+    sameInstant(appointment.start, proposal.start) &&
+    sameInstant(appointment.end, proposal.end) &&
+    getActorsKey(getNonPatientActors(appointment)) === getActorsKey(getNonPatientActors(proposal))
+  );
 }
 
 /** How many hours after an appointment ends it can still be changed. */

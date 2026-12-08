@@ -50,6 +50,7 @@ import { getCandidateDisplay, searchScheduleCandidates } from '../AppointmentFin
 import type { AppointmentWrite } from '../AppointmentFinder/AppointmentFinder.writes';
 import type { AppointmentReschedule } from '../AppointmentFinder/AppointmentRescheduleForm';
 import { AppointmentRescheduleForm } from '../AppointmentFinder/AppointmentRescheduleForm';
+import type { BookingDraft } from '../AppointmentFinder/useBookingDraft';
 import { filterBookedSlots } from '../CalendarBase/CalendarBase.utils';
 import { getServiceColor } from '../colors';
 import { DiscardChangesModal } from '../ConfirmModal/DiscardChangesModal';
@@ -57,7 +58,7 @@ import { useSchedulingResources } from '../hooks/useSchedulingResources';
 import type { CalendarHandle, MultiCalendarSource } from '../MultiCalendar/MultiCalendar';
 import { MultiCalendar } from '../MultiCalendar/MultiCalendar';
 import { formatZonedTime } from '../timezones';
-import type { CalendarRangeInfo, CalendarSelection, DateTimeRange } from '../types';
+import type { CalendarRangeInfo, DateTimeRange } from '../types';
 import { AppointmentDetails } from './AppointmentDetails/AppointmentDetails';
 import { BlockTimeForm } from './BlockTimeForm/BlockTimeForm';
 import type { CalendarFilterSite } from './CalendarFilters';
@@ -67,10 +68,12 @@ import { CalendarLegend } from './CalendarLegend';
 import type { CalendarsPanelItem } from './CalendarsPanel/CalendarsPanel';
 import { CalendarsPanel } from './CalendarsPanel/CalendarsPanel';
 import { CalendarTimezoneNotice } from './CalendarTimezoneNotice';
+import { Detail } from './Detail';
 import { PaneHeader } from './PaneHeader';
 import classes from './SchedulingWorkspace.module.css';
 import {
   filterSlotsByDrawnAppointments,
+  formatWhen,
   getCalendarTimezones,
   getCheckedCandidates,
   getFormCandidates,
@@ -204,17 +207,18 @@ export interface SchedulingWorkspaceProps {
  *   same pane the booking form uses, describing the visit and offering to cancel or
  *   reschedule it, or to confirm one still pending.
  * - Moves a visit in the booking pane's place: Reschedule opens {@link AppointmentRescheduleForm} on the
- *   visit's own site, visit type and participants, with the filters pane closed. Leaving asks first once a
- *   new time or provider is picked. Once moved, the visit's details reopen and the calendar pages to its
- *   new day.
+ *   visit's own site, visit type and participants, with the filters pane closed. The visit stays drawn
+ *   where it is while the time picked is drawn as a draft, and both are listed over the button that moves
+ *   it. Leaving asks first once a new time or provider is picked. Once moved, the visit's details reopen
+ *   and the calendar pages to its new day.
  * - Shows blocked time: clicking a Slot opens `SlotDetails` in that same pane, saying
  *   whose time it holds, when, and why, and offering to edit its time and comment or
  *   delete it.
- * - Draws the visit the form would book as a draft appointment, from whenever the form holds
- *   a time until it drops it, and highlights the time being blocked.
- * - While booking, shades where the visit could go, in its visit type's color: the visit type's hours
- *   until the form names anyone, then the times its search offers. The offered time under the
- *   pointer, on the shading or among the form's times, is drawn as a fainter draft, and a click on
+ * - Draws the visit the form would book or move to as a draft appointment, from whenever the form
+ *   holds a time until it drops it, and highlights the time being blocked.
+ * - While booking or moving a visit, shades where it could go, in its visit type's color: the visit
+ *   type's hours until the form names anyone, then the times its search offers. The offered time under
+ *   the pointer, on the shading or among the form's times, is drawn as a fainter draft, and a click on
  *   the shading picks that time, to the minute.
  * - Filters calendars and what is booked on them: a Service facility is required, and nothing
  *   is listed or searched for until one is chosen. It and the optional Visit Type filter each
@@ -230,6 +234,7 @@ export interface SchedulingWorkspaceProps {
  *   their calendars. It draws every appointment at that facility, whatever its visit type. A
  *   facility picked in the form becomes the filters' only value, and the form opens on the filters'
  *   facility when they hold exactly one. Until the form has a facility, the filters still decide.
+ *   A reschedule form decides the same way, without writing its facility into the filters.
  * - Keeps an open appointment or blocked time open until it is closed, even once paging,
  *   filtering, or hiding its calendars takes it off the calendar, with a notice saying when the
  *   filters or hidden calendars are why.
@@ -300,9 +305,20 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const discard = useBookingPaneGuard();
   const { guard } = discard;
 
-  // Takes the filters' place, as the booking pane does.
-  const makeRoomForReschedule = useCallback((): void => setCalendarsOpen(false), []);
-  const reschedule = useReschedulePane({ canBypassSchedulingRules, discard, onStart: makeRoomForReschedule });
+  // Takes the filters' place, as the booking pane does. Days wholly gone offer nothing to move to, so the
+  // calendar leaves them for today.
+  const makeRoomForReschedule = useCallback((): void => {
+    setCalendarsOpen(false);
+    if (searchRange && searchRange.end.getTime() <= Date.now()) {
+      calendarRef.current?.gotoDate(new Date());
+    }
+  }, [searchRange]);
+  const reschedule = useReschedulePane({
+    searchRange,
+    canBypassSchedulingRules,
+    discard,
+    onStart: makeRoomForReschedule,
+  });
   const { appointment: movingAppointment, close: closeReschedule } = reschedule;
 
   const closeForBookingPane = useCallback((): void => {
@@ -317,18 +333,17 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     discard,
     onOpen: closeForBookingPane,
   });
-  const { tab: paneTab, close: closeBooking, selectInterval: selectBookingInterval } = bookingPane;
-  // A click on the calendar opens the booking pane in the move's place, so while moving it asks first, as
-  // leaving does.
-  const selectIntervalWhileMoving = useCallback(
-    (interval: CalendarSelection): void => guard(() => selectBookingInterval(interval)),
-    [guard, selectBookingInterval]
-  );
+  const { tab: paneTab, close: closeBooking } = bookingPane;
 
   // The draft of the form on show, which the calendar, its shading and the time under the pointer follow.
   // Blocking time isn't tied to what a form would book, so on the Block Time tab the filters decide the
   // calendars, and nothing is shaded or previewed.
-  const formDraft = bookingPane.opened && paneTab === 'appointment' ? bookingPane.draft : undefined;
+  let formDraft: BookingDraft | undefined;
+  if (reschedule.opened) {
+    formDraft = reschedule.draft;
+  } else if (bookingPane.opened && paneTab === 'appointment') {
+    formDraft = bookingPane.draft;
+  }
   const { filters, changeFilters, calendarFollowsForm, activeFilters, searchedServices } = useCalendarFilters({
     bookingDraft: bookingPane.draft,
     bookingOpen: bookingPane.opened,
@@ -338,7 +353,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const bookingShading = useBookingShading({ draft: formDraft, range });
   const offeredTimeHover = useOfferedTimeHover({
     draft: formDraft,
-    onSelectInterval: movingAppointment ? selectIntervalWhileMoving : selectBookingInterval,
+    onSelectInterval: movingAppointment ? reschedule.selectInterval : bookingPane.selectInterval,
   });
   const activeServiceFacilities = activeFilters.serviceFacilities;
   const serviceFacilitiesKey = getFacilitiesKey(activeServiceFacilities);
@@ -426,8 +441,8 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       ),
     [theme, services, medplum]
   );
-  // A single appointment drawn apart from the rest, in its visit type's color. Not clickable: there is nothing
-  // booked yet to open.
+  // A single appointment drawn apart from the rest, in its visit type's color. Not clickable: it is the visit
+  // being moved, or one not booked yet.
   const getAppointmentSource = useCallback(
     (appointment: Appointment): MultiCalendarSource => {
       const reference = extractServiceTypeReferences(appointment.serviceType)[0]?.reference;
@@ -469,10 +484,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     // The Slots of an appointment the filters hide go with it. Blocked time stays: the
     // calendars listed are already the ones the filters keep.
     const shownSlots = filterSlotsByDrawnAppointments(slots ?? [], appointments ?? [], visibleAppointments);
-    const openSlots = filterBookedSlots(
-      shownSlots,
-      groups.flatMap(({ group }) => group)
-    );
+    const openSlots = filterBookedSlots(shownSlots, [
+      ...groups.flatMap(({ group }) => group),
+      ...(movingAppointment ? [movingAppointment] : []),
+    ]);
     const calendarSources = activeCandidates.map((candidate): MultiCalendarSource => {
       const scheduleReference = getReferenceString(candidate.schedule);
       return {
@@ -484,7 +499,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     const serviceSources = groups.map(({ group, color }): MultiCalendarSource => ({
       color,
       slots: [],
-      appointments: group,
+      appointments: group.filter((appointment) => appointment.id !== movingAppointment?.id),
     }));
     const legend = groups
       .map(({ reference, group, color }): ServiceTypeLegendItem => ({
@@ -496,23 +511,35 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       // By reference, so the order holds from page to page; the names load only as the legend
       // shows them. The appointments naming no service type go last.
       .sort((a, b) => Number(a.id === 'none') - Number(b.id === 'none') || a.id.localeCompare(b.id));
+    // Drawn as it was before the move began, from the copy held, so it stays on show when the form names other
+    // calendars than the ones it is held on. Not clickable: the time it holds is time it can be moved into.
+    const movingSources = movingAppointment ? [getAppointmentSource(movingAppointment)] : [];
     return {
-      savedSources: [...calendarSources, ...serviceSources],
+      savedSources: [...calendarSources, ...serviceSources, ...movingSources],
       serviceTypes: legend,
       servicesPending: groups.length < allGroups.length,
       shownSlots,
       isOnShownCalendar,
     };
-  }, [activeCandidates, slots, appointments, activeFilters, services, medplum, serviceColor]);
+  }, [
+    activeCandidates,
+    slots,
+    appointments,
+    activeFilters,
+    services,
+    medplum,
+    serviceColor,
+    movingAppointment,
+    getAppointmentSource,
+  ]);
 
   // Kept apart from the saved sources, so moving the pointer doesn't filter and group them again.
   const { previewedAppointment } = offeredTimeHover;
-  const drawnProposal = formDraft?.chosen;
-  const draftSources = useMemo(
-    () => [
-      ...(drawnProposal
-        ? [{ ...getAppointmentSource(drawnProposal), label: 'Draft New Appointment', draft: true }]
-        : []),
+  const drawnProposal = movingAppointment ? reschedule.movingTo : formDraft?.chosen;
+  const draftSources = useMemo(() => {
+    const proposalLabel = movingAppointment ? 'Moving to' : 'Draft New Appointment';
+    return [
+      ...(drawnProposal ? [{ ...getAppointmentSource(drawnProposal), label: proposalLabel, draft: true }] : []),
       ...(previewedAppointment
         ? [
             {
@@ -523,9 +550,8 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
             },
           ]
         : []),
-    ],
-    [drawnProposal, previewedAppointment, getAppointmentSource]
-  );
+    ];
+  }, [movingAppointment, drawnProposal, previewedAppointment, getAppointmentSource]);
   const sources = useMemo(() => [...savedSources, ...draftSources], [savedSources, draftSources]);
 
   const { timezones, anyUnknown } = useMemo(() => getCalendarTimezones(activeCandidates), [activeCandidates]);
@@ -761,6 +787,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const showSlot = openSlot !== undefined && openAppointment === undefined;
   const showBooking = bookingPane.opened && openAppointment === undefined && openSlot === undefined;
   const blocking = showBooking && paneTab === 'block';
+  const nextRange = period && { label: getNextRangeLabel(period), onClick: goToNextRange };
 
   return (
     <div
@@ -845,7 +872,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
           onSelectAppointment={selectAppointment}
           onSelectSlot={selectSlot}
           selection={(blocking && bookingPane.blockHighlight) || null}
-          selectedId={openAppointment?.id ?? openSlot?.id}
+          selectedId={movingAppointment ? undefined : (openAppointment?.id ?? openSlot?.id)}
         />
         <div className={classes.footer}>
           <CalendarTimezoneNotice timezones={timezones} anyUnknown={anyUnknown} />
@@ -864,8 +891,12 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
               appointment={movingAppointment}
               defaults={reschedule.defaults}
               draft={reschedule.draft}
+              nextRange={nextRange}
+              onHoverAppointment={offeredTimeHover.hoverAppointment}
+              highlightedAppointment={offeredTimeHover.previewedAppointment}
               onDirtyChange={discard.onBookingDirtyChange}
               onRescheduled={finishReschedule}
+              summary={<MoveSummary from={movingAppointment} to={reschedule.movingTo} />}
             >
               <Button variant="default" onClick={() => guard(closeReschedule)}>
                 Back to Appointment Details
@@ -940,7 +971,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
             <Tabs.Panel value="appointment">
               <AppointmentBookingForm
                 draft={bookingPane.draft}
-                nextRange={period && { label: getNextRangeLabel(period), onClick: goToNextRange }}
+                nextRange={nextRange}
                 procedureBinding={procedureBinding}
                 diagnosisBinding={diagnosisBinding}
                 mrnSystem={mrnSystem}
@@ -989,6 +1020,37 @@ function SidePane(props: SidePaneProps): JSX.Element {
     <section id={id} className={cx(classes.pane, { [classes.paneWide]: wide })} aria-label={label}>
       {children}
     </section>
+  );
+}
+
+interface MoveSummaryProps {
+  /** The appointment being moved. */
+  readonly from: Appointment;
+  /** Where it would move to, once a different time or actors are picked. */
+  readonly to: Appointment | undefined;
+}
+
+/**
+ * Where a visit is moving from and to, listed over the button that moves it.
+ * @param props - The React props.
+ * @returns The two times.
+ */
+function MoveSummary(props: MoveSummaryProps): JSX.Element {
+  const { from, to } = props;
+  return (
+    <Stack gap="xs">
+      <Detail label="Moving from" value={formatWhen(from)} />
+      <Detail
+        label="Moving to"
+        value={
+          (to && formatWhen(to)) || (
+            <Text c="dimmed" inherit>
+              Pick a time
+            </Text>
+          )
+        }
+      />
+    </Stack>
   );
 }
 

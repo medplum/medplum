@@ -13,7 +13,7 @@ export interface CalendarFiltersOptions {
   readonly bookingDraft: BookingDraft;
   /** Whether the booking pane is open. */
   readonly bookingOpen: boolean;
-  /** The draft of the form on show, if any. */
+  /** The draft of the form on show, if any: the booking form's or the reschedule form's. */
   readonly formDraft: BookingDraft | undefined;
   /** The service facility the filters start on. */
   readonly defaultServiceFacility?: CalendarFilterSite;

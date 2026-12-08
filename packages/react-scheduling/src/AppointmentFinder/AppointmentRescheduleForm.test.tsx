@@ -11,7 +11,7 @@ import {
 import type { Appointment, Parameters, Slot } from '@medplum/fhirtypes';
 import type { MockClient } from '@medplum/mock';
 import type { JSX } from 'react';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { MockInstance } from 'vitest';
 import { useBookingPaneGuard } from '../SchedulingWorkspace/useBookingPaneGuard';
 import { useReschedulePane } from '../SchedulingWorkspace/useReschedulePane';
@@ -29,7 +29,6 @@ import {
 import { installAutocompleteTimers, removePill, settleAutocomplete } from '../test-utils/asyncAutocomplete';
 import {
   chooseActor,
-  chooseDay,
   chooseFirstOfferedTime,
   chooseSite,
   chosenTimeField,
@@ -44,6 +43,7 @@ import {
   typeDuration,
 } from '../test-utils/bookingForm';
 import { act, fireEvent, renderWithMedplum, screen } from '../test-utils/render';
+import { addDays, startOfDay } from './AppointmentFinder.times';
 import type { AppointmentReschedule, AppointmentRescheduleFormProps } from './AppointmentRescheduleForm';
 import { AppointmentRescheduleForm } from './AppointmentRescheduleForm';
 import { SchedulingUnvalidatedRescheduleURI } from './writeElevatedReschedule';
@@ -93,14 +93,17 @@ interface RescheduleFormProps extends Omit<AppointmentRescheduleFormProps, 'defa
 }
 
 /**
- * Mounts the form the way the workspace does, over the draft `useReschedulePane` opens on the visit.
+ * Mounts the form the way the workspace does, over the draft `useReschedulePane` opens on the visit, with the
+ * search covering the day the visit is on.
  * @param props - The form's props, and whether a time may be typed.
  * @returns The form, once the move has started.
  */
 function RescheduleForm(props: RescheduleFormProps): JSX.Element | null {
   const { appointment, canBypassSchedulingRules, ...formProps } = props;
+  const day = startOfDay(new Date(appointment.start as string)).getTime();
+  const searchRange = useMemo(() => ({ start: new Date(day), end: addDays(new Date(day), 1) }), [day]);
   const discard = useBookingPaneGuard();
-  const reschedule = useReschedulePane({ canBypassSchedulingRules, discard, onStart: makeRoom });
+  const reschedule = useReschedulePane({ searchRange, canBypassSchedulingRules, discard, onStart: makeRoom });
   const { start } = reschedule;
   useEffect(() => {
     start(appointment);
@@ -514,22 +517,6 @@ describe('AppointmentRescheduleForm', () => {
       await setup(medplum);
 
       expect(lastFindParams(get)?.get('ignore-appointment')).toBe(`Appointment/${APPOINTMENT.id}`);
-    });
-
-    test('Keeps a time found on another day when a missed visit re-renders', async () => {
-      // A missed visit opens the search on today, and the form is handed a new `new Date()`
-      // on every render. Only a change of day should move the search.
-      const missed = { ...APPOINTMENT, start: '2026-08-14T15:00:00Z', end: '2026-08-14T15:30:00Z' };
-      const rendered = await setup(medplum, { appointment: missed });
-      await chooseDay('19');
-      await chooseFirstOfferedTime();
-      expect(chosenTimeField()).not.toBeNull();
-
-      vi.setSystemTime(new Date(MONDAY_MORNING.getTime() + 60 * 60 * 1000));
-      rendered.rerender(<RescheduleForm appointment={missed} onRescheduled={onRescheduled} />);
-      await settleAutocomplete();
-
-      expect(chosenTimeField()).not.toBeNull();
     });
 
     test('Searches the schedules the visit is held on, until they are changed', async () => {
