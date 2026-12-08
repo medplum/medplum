@@ -23,12 +23,14 @@ import {
   isDefined,
   isResourceWithId,
   normalizeErrorString,
+  normalizeOperationOutcome,
 } from '@medplum/core';
 import type {
   Appointment,
   Extension,
   HealthcareService,
   Location,
+  OperationOutcome,
   Reference,
   Resource,
   Slot,
@@ -239,7 +241,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 
   // Both record the facilities searched, and count only while those are still the ones chosen.
   const [searchingFacilitiesKey, setSearchingFacilitiesKey] = useState<string>();
-  const [failedScheduleSearch, setFailedScheduleSearch] = useState<{ serviceFacilities: string; error: unknown }>();
+  const [failedScheduleSearch, setFailedScheduleSearch] = useState<{
+    serviceFacilities: string;
+    error: OperationOutcome;
+  }>();
 
   const [facilityCandidates, setFacilityCandidates] = useState<FacilityCandidates>();
 
@@ -342,7 +347,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
-          setFailedScheduleSearch({ serviceFacilities: getFacilitiesKey(activeServiceFacilities), error: err });
+          setFailedScheduleSearch({
+            serviceFacilities: getFacilitiesKey(activeServiceFacilities),
+            error: normalizeOperationOutcome(err),
+          });
         }
       })
       .finally(() => {
