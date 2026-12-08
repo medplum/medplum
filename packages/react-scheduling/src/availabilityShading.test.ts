@@ -3,7 +3,8 @@
 import type { DayOfWeek, WithId } from '@medplum/core';
 import { SchedulingParametersURI } from '@medplum/core';
 import type { HealthcareService, HealthcareServiceAvailableTime } from '@medplum/fhirtypes';
-import { getServiceOpenTime } from './availabilityShading';
+import { getServiceOpenTime, mergeRanges } from './availabilityShading';
+import type { DateTimeRange } from './types';
 
 function hours(start: string, end: string, ...daysOfWeek: DayOfWeek[]): HealthcareServiceAvailableTime {
   return { daysOfWeek, availableStartTime: start, availableEndTime: end };
@@ -29,6 +30,22 @@ function open(service: WithId<HealthcareService>, start: string, end: string): s
 // Monday 4 May 2020 to Wednesday 6 May, in UTC.
 const MONDAY = '2020-05-04T00:00:00Z';
 const WEDNESDAY = '2020-05-06T00:00:00Z';
+
+describe('mergeRanges', () => {
+  test('joins ranges that touch or hold one another, whatever order they come in', () => {
+    const range = (start: string, end: string): DateTimeRange => ({
+      start: new Date(`2020-05-04T${start}:00Z`),
+      end: new Date(`2020-05-04T${end}:00Z`),
+    });
+    const merged = mergeRanges([
+      range('11:00', '11:30'),
+      range('09:30', '10:00'),
+      range('09:00', '09:30'),
+      range('09:10', '09:20'),
+    ]);
+    expect(merged).toStrictEqual([range('09:00', '10:00'), range('11:00', '11:30')]);
+  });
+});
 
 describe('getServiceOpenTime', () => {
   test('reads the hours on each day they are set for, joining hours that overlap', () => {

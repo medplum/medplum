@@ -571,7 +571,7 @@ describe('AppointmentProposalForm', () => {
       // `$find` only offers a time that fits inside the window, so one day is asked about
       // up to the following midnight rather than to the last instant of the day itself.
       expect(new Date(params.get('end') as string).getDate()).toBe(18);
-      expect(Number(params.get('_count'))).toBe(65);
+      expect(Number(params.get('_count'))).toBe(288);
     });
 
     test('Adds the next two days under the ones already on screen', async () => {
@@ -601,7 +601,7 @@ describe('AppointmentProposalForm', () => {
       // on the midnight the first window closed on, which is the site's rather than the
       // viewer's: midnight in Eastern time is 04:00 UTC, the clock the runner keeps.
       expect(lastFindStart(get)).toBe('2026-08-18T04:00:00.000Z');
-      expect(Number(lastFindParams(get)?.get('_count'))).toBe(130);
+      expect(Number(lastFindParams(get)?.get('_count'))).toBe(576);
     });
 
     test('Names a day that offers nothing, so nothing is missing but the days nobody asked about', async () => {
@@ -699,7 +699,7 @@ describe('AppointmentProposalForm', () => {
       expect(findRequests(get)).toHaveLength(1);
       const params = lastFindParams(get) as URLSearchParams;
       expect(new Date(params.get('end') as string).getDate()).toBe(22);
-      expect(Number(params.get('_count'))).toBe(325);
+      expect(Number(params.get('_count'))).toBe(1000);
     });
 
     test('Marks both ends of a stretch that was picked on purpose', async () => {

@@ -20,15 +20,21 @@ function clip(interval: Interval, bounds: Interval): Interval | undefined {
   return start < end ? { start, end } : undefined;
 }
 
-// Joins the intervals that overlap or touch.
-function merge(intervals: readonly Interval[]): Interval[] {
-  const merged: { start: number; end: number }[] = [];
-  for (const interval of [...intervals].sort((a, b) => a.start - b.start)) {
+/**
+ * Joins the ranges that overlap or touch, so each stretch is drawn as one block.
+ * @param ranges - The ranges, in any order.
+ * @returns The joined stretches, in order.
+ */
+export function mergeRanges(ranges: readonly DateTimeRange[]): DateTimeRange[] {
+  const merged: DateTimeRange[] = [];
+  for (const range of [...ranges].sort((a, b) => a.start.getTime() - b.start.getTime())) {
     const last = merged.at(-1);
-    if (last && interval.start <= last.end) {
-      last.end = Math.max(last.end, interval.end);
+    if (last && range.start <= last.end) {
+      if (range.end > last.end) {
+        merged[merged.length - 1] = { start: last.start, end: range.end };
+      }
     } else {
-      merged.push({ start: interval.start, end: interval.end });
+      merged.push(range);
     }
   }
   return merged;
@@ -84,11 +90,10 @@ function openHours(
 export function getServiceOpenTime(service: WithId<HealthcareService>, range: DateTimeRange): DateTimeRange[] {
   const timezone = getSchedulingTimezone(service);
   const bounds = { start: range.start.getTime(), end: range.end.getTime() };
-  return merge(
-    openHours(
-      service.availableTime ?? [],
-      bounds,
-      timezone && isSupportedTimezone(timezone) ? timezone : Temporal.Now.timeZoneId()
-    )
-  ).map(({ start, end }) => ({ start: new Date(start), end: new Date(end) }));
+  const hours = openHours(
+    service.availableTime ?? [],
+    bounds,
+    timezone && isSupportedTimezone(timezone) ? timezone : Temporal.Now.timeZoneId()
+  );
+  return mergeRanges(hours.map(({ start, end }) => ({ start: new Date(start), end: new Date(end) })));
 }
