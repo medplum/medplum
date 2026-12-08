@@ -44,7 +44,7 @@ export interface OfferedTimeHover {
  */
 export function useOfferedTimeHover(options: OfferedTimeHoverOptions): OfferedTimeHover {
   const { draft, formShown, onSelectInterval } = options;
-  const { search, chosen, offeredAppointmentAt, pickAt } = draft;
+  const { search, chosen, offeredAppointmentAt, pick } = draft;
 
   const [hovered, setHovered] = useState<Appointment>();
   // The pointer may not move to replace a time held across new results, which may no longer be offered, or
@@ -69,14 +69,17 @@ export function useOfferedTimeHover(options: OfferedTimeHoverOptions): OfferedTi
     (interval: CalendarSelection): void => {
       const minute = shadingMinute.current;
       const click = interval.end.getTime() - interval.start.getTime() <= GRID_ROW_MS;
-      if (minute && click && interval.start <= minute && minute < interval.end && pickAt(minute)) {
-        return;
+      const clickInShading = minute && click && interval.start <= minute && minute < interval.end;
+      const offered = clickInShading ? offeredAppointmentAt(minute) : undefined;
+      if (offered) {
+        pick(offered);
+      } else {
+        // A drag across rows picks at its start, as anywhere else on the grid, as does a click on the shading
+        // with no offered time at its minute.
+        onSelectInterval(interval);
       }
-      // A drag across rows picks at its start, as anywhere else on the grid, as does a click on the shading
-      // with no offered time at its minute.
-      onSelectInterval(interval);
     },
-    [pickAt, onSelectInterval]
+    [offeredAppointmentAt, pick, onSelectInterval]
   );
 
   const isChosen = hovered && chosen && getAppointmentKey(hovered) === getAppointmentKey(chosen);
