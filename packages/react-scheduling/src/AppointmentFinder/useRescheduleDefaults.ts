@@ -71,24 +71,29 @@ export interface RescheduleDefaults {
  * An actor that cannot be read keeps its schedule, shown under the name the schedule
  * gives it: the move is written against the schedule, not the actor.
  *
- * @param appointment - The appointment being moved.
+ * @param appointment - The appointment being moved, if any. Nothing is read without one.
  * @returns Its visit type and actors, whether they are still being read, who a move
  * would drop off it, and why it could not be read, where it could not.
  */
-export function useRescheduleDefaults(appointment: WithId<Appointment>): RescheduleDefaults {
+export function useRescheduleDefaults(appointment: WithId<Appointment> | undefined): RescheduleDefaults {
   const medplum = useMedplum();
 
   // Packed into one string so the effect turns on what is being read rather than on
   // arrays that every render builds anew.
-  const key = [
-    extractServiceTypeReferences(appointment.serviceType)[0]?.reference ?? '',
-    getPrimaryProvider(appointment)?.reference ?? '',
-    ...(appointment.slot ?? []).map((slot) => slot.reference).filter(isDefined),
-  ].join(KEY_SEPARATOR);
+  const key =
+    appointment &&
+    [
+      extractServiceTypeReferences(appointment.serviceType)[0]?.reference ?? '',
+      getPrimaryProvider(appointment)?.reference ?? '',
+      ...(appointment.slot ?? []).map((slot) => slot.reference).filter(isDefined),
+    ].join(KEY_SEPARATOR);
 
   const [loaded, setLoaded] = useState<LoadedDefaults>(NOTHING_LOADED);
 
   useEffect(() => {
+    if (key === undefined) {
+      return undefined;
+    }
     const controller = new AbortController();
     const [serviceReference, primaryReference, ...slotReferences] = key.split(KEY_SEPARATOR);
 
@@ -122,7 +127,7 @@ export function useRescheduleDefaults(appointment: WithId<Appointment>): Resched
     droppedActors: stale ? NO_ACTORS : loaded.droppedActors,
     heldSchedules: stale ? NO_SCHEDULES : loaded.heldSchedules,
     error: stale ? undefined : loaded.error,
-    loading: stale,
+    loading: stale && key !== undefined,
   };
 }
 

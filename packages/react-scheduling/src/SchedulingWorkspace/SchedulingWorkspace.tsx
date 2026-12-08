@@ -84,6 +84,7 @@ import { useBookingPaneGuard } from './useBookingPaneGuard';
 import { useBookingShading } from './useBookingShading';
 import { useCalendarFilters } from './useCalendarFilters';
 import { useOfferedTimeHover } from './useOfferedTimeHover';
+import { useReschedulePane } from './useReschedulePane';
 
 type CandidatesByActorType = Readonly<Record<BookableActorType, ScheduleCandidate[]>>;
 
@@ -297,15 +298,12 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const bookingPaneId = useId();
 
   const discard = useBookingPaneGuard();
-  const { guard, reset: resetDirty } = discard;
+  const { guard } = discard;
 
-  // The appointment being moved, in the booking pane's place.
-  const [movingAppointment, setMovingAppointment] = useState<WithId<Appointment>>();
-  // Back to the appointment's details, forgetting what the move's form reported.
-  const closeReschedule = useCallback((): void => {
-    setMovingAppointment(undefined);
-    resetDirty();
-  }, [resetDirty]);
+  // Takes the filters' place, as the booking pane does.
+  const makeRoomForReschedule = useCallback((): void => setCalendarsOpen(false), []);
+  const reschedule = useReschedulePane({ canBypassSchedulingRules, discard, onStart: makeRoomForReschedule });
+  const { appointment: movingAppointment, close: closeReschedule } = reschedule;
 
   const closeForBookingPane = useCallback((): void => {
     setCalendarsOpen(false);
@@ -612,12 +610,6 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     closeReschedule();
   }, [closeReschedule]);
 
-  // Takes the filters' place, as the booking pane does.
-  const startReschedule = useCallback((appointment: WithId<Appointment>): void => {
-    setCalendarsOpen(false);
-    setMovingAppointment(appointment);
-  }, []);
-
   // Back to the details of the appointment where it now is, with the calendar paged to its day.
   const finishReschedule = useCallback(
     (written: AppointmentReschedule): void | Promise<void> => {
@@ -870,7 +862,8 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
           <div className={classes.paneTabPanel}>
             <AppointmentRescheduleForm
               appointment={movingAppointment}
-              canBypassSchedulingRules={canBypassSchedulingRules}
+              defaults={reschedule.defaults}
+              draft={reschedule.draft}
               onDirtyChange={discard.onBookingDirtyChange}
               onRescheduled={finishReschedule}
             >
@@ -894,7 +887,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
             cancellationReasonValueSet={appointmentCancellationReasonValueSet}
             onCancelled={props.onCancelled}
             onConfirmed={props.onConfirmed}
-            onReschedule={() => startReschedule(openAppointment)}
+            onReschedule={() => reschedule.start(openAppointment)}
             onUpdated={props.onUpdated}
             procedureBinding={procedureBinding}
             diagnosisBinding={diagnosisBinding}

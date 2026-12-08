@@ -8,6 +8,8 @@ import { useMedplum } from '@medplum/react-hooks';
 import type { Meta } from '@storybook/react';
 import type { JSX } from 'react';
 import { useEffect, useState } from 'react';
+import { useBookingPaneGuard } from '../SchedulingWorkspace/useBookingPaneGuard';
+import { useReschedulePane } from '../SchedulingWorkspace/useReschedulePane';
 import { withFindStub, withFixtures, withMockedDate, withRescheduleStub } from '../stories/decorators';
 import {
   ExamRoomBSchedule,
@@ -48,8 +50,8 @@ export default {
 } as Meta;
 
 /**
- * Moving a booked visit, mounted the way a host mounts it: the appointment and a
- * callback.
+ * Moving a booked visit, mounted the way the workspace mounts it: over the draft
+ * `useReschedulePane` opens on the visit, with a callback for once it moves.
  *
  * It opens on what the visit is held on now — "Ultrasound Imaging" with Dr. Rivera,
  * Ultrasound 1 and Exam Room A — read off the Slots the appointment holds rather than
@@ -77,7 +79,7 @@ export const Basic = (): JSX.Element => {
 
   return (
     <Document>
-      <AppointmentRescheduleForm appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
+      <RescheduleStory appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
     </Document>
   );
 };
@@ -95,7 +97,7 @@ export const PendingVisit = (): JSX.Element => {
 
   return (
     <Document>
-      <AppointmentRescheduleForm appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
+      <RescheduleStory appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
     </Document>
   );
 };
@@ -111,7 +113,7 @@ PendingVisit.decorators = [withFixtures([...PendingHeldSlots, PendingAppointment
  */
 export const NoAvailability = (): JSX.Element => (
   <Document>
-    <AppointmentRescheduleForm appointment={RiveraImagingAppointment} onRescheduled={() => undefined} />
+    <RescheduleStory appointment={RiveraImagingAppointment} onRescheduled={() => undefined} />
   </Document>
 );
 NoAvailability.decorators = [withFindStub({ empty: true })];
@@ -130,6 +132,38 @@ function reportReschedule(
     setAppointment(moved);
   };
 }
+
+interface RescheduleStoryProps {
+  readonly appointment: WithId<Appointment>;
+  readonly canBypassSchedulingRules?: boolean;
+  readonly onRescheduled: (reschedule: AppointmentReschedule) => void;
+}
+
+/**
+ * Mounts the form the way the workspace does, over the draft `useReschedulePane` opens on the visit.
+ * @param props - The visit, whether a time may be typed, and what to do once it moves.
+ * @returns The form, once the move has started.
+ */
+function RescheduleStory(props: RescheduleStoryProps): JSX.Element | null {
+  const { appointment, canBypassSchedulingRules, onRescheduled } = props;
+  const discard = useBookingPaneGuard();
+  const reschedule = useReschedulePane({ canBypassSchedulingRules, discard, onStart: makeRoom });
+  const { start } = reschedule;
+  useEffect(() => {
+    start(appointment);
+  }, [start, appointment]);
+  return reschedule.appointment ? (
+    <AppointmentRescheduleForm
+      appointment={appointment}
+      defaults={reschedule.defaults}
+      draft={reschedule.draft}
+      onRescheduled={onRescheduled}
+    />
+  ) : null;
+}
+
+// Nothing to make room for outside the workspace.
+const makeRoom = (): void => undefined;
 
 /**
  * Manual moves can overlap occupied time while keeping the stored appointment length.
@@ -152,7 +186,7 @@ export const ManualOverride = (): JSX.Element => {
         </Alert>
       )}
       {appointment && (
-        <AppointmentRescheduleForm
+        <RescheduleStory
           appointment={appointment}
           canBypassSchedulingRules
           onRescheduled={(result) => {
