@@ -49,15 +49,7 @@ export const globalTypes = {
   },
   colorScheme: {
     name: 'Color scheme',
-    description: 'Mantine color scheme',
-    toolbar: {
-      icon: 'contrast',
-      items: [
-        { value: 'light', icon: 'sun', title: 'Light' },
-        { value: 'dark', icon: 'moon', title: 'Dark' },
-      ],
-      dynamicTitle: true,
-    },
+    description: 'Mantine color scheme, toggled by the tool registered in manager.tsx',
   },
 };
 

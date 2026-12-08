@@ -61,6 +61,7 @@
     "@storybook/addon-docs": "11.0.2",
     "@storybook/addon-links": "11.0.2",
     "@storybook/builder-vite": "11.0.2",
+    "@storybook/icons": "2.2.0",
     "@storybook/react": "11.0.2",
     "@storybook/react-vite": "11.0.2",
     "@types/react": "19.3.3",
