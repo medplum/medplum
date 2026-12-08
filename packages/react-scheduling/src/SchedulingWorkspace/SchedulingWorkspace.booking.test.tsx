@@ -854,8 +854,9 @@ describe('SchedulingWorkspace booking', () => {
       expect(calendars()).toContain('schedule-satellite-room');
       expect(calendars()).not.toContain('schedule-exam-room-a');
 
+      // Nothing to discard: the filters keep the facility.
       toggle('Show Calendar Filters');
-      await answer('Discard changes');
+      await settleAutocomplete();
       const filters = screen.getByRole('group', { name: 'Filter calendars' });
       expect(within(filters).getByText('Uro Associates - Satellite')).toBeInTheDocument();
       expect(within(filters).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
