@@ -3,6 +3,7 @@
 import type { WithId } from '@medplum/core';
 import {
   getExtensionValue,
+  SchedulingColorURI,
   SchedulingMedicalNecessityURI,
   toAppointmentSiteReference,
   toServiceTypeCodeableConcepts,
@@ -20,6 +21,7 @@ import { installFindStub } from '../stories/mockFind';
 import { installValueSetStub } from '../stories/mockValueSet';
 import {
   AuthorizationValueSets,
+  buildProposedAppointment,
   DIAGNOSIS_VALUE_SET,
   DiagnosisCodes,
   ElderJordanPatient,
@@ -31,11 +33,13 @@ import {
   RiveraImagingAppointment,
   RiveraImagingHeldSlots,
   SatelliteClinic,
+  UltrasoundImagingService,
 } from '../stories/scheduling';
 import { installAutocompleteTimers, removePill, settleAutocomplete } from '../test-utils/asyncAutocomplete';
 import {
   addRow,
   chooseActor,
+  chooseFirstOfferedTime,
   chooseImagingService,
   choosePatient,
   chooseRepeat,
@@ -58,6 +62,7 @@ import {
   typedTimeField,
 } from '../test-utils/bookingForm';
 import { act, fireEvent, renderWithMedplum, screen, within } from '../test-utils/render';
+import { formatZonedTime } from '../timezones';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
 
 // A separate file from SchedulingWorkspace.test.tsx, whose own fixtures block installs
@@ -114,6 +119,18 @@ const CLICK_TARGETS = {
 
 type ClickTarget = keyof typeof CLICK_TARGETS;
 
+// Times offered on Tuesday morning at the site, overlapping, so a grid row holds more than one of them.
+const OFFERED_9_00 = '2026-08-18T13:00:00.000Z';
+const OFFERED_9_15 = '2026-08-18T13:15:00.000Z';
+const OFFERED_11_00 = '2026-08-18T15:00:00.000Z';
+
+/** Where the stubbed pointer rests on the shading: past 9:15, in the 9:00 row. */
+const SHADING_POINTER = '2026-08-18T13:20:00.000Z';
+const SHADING_SELECTIONS = {
+  'click shading row': { start: OFFERED_9_00, end: '2026-08-18T13:30:00.000Z' },
+  'drag over shading': { start: OFFERED_9_00, end: '2026-08-18T15:30:00.000Z' },
+};
+
 /*
  * FullCalendar's selection is pointer-driven and needs real layout to hit-test against,
  * which jsdom has none of. So the calendar is stood up as two buttons that report a click
@@ -130,8 +147,12 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
         slots?: Slot[];
         interactive?: boolean;
         draft?: boolean;
+        preview?: boolean;
         label?: string;
       }[];
+      shading?: readonly { start: Date; end: Date }[];
+      shadingColor?: string;
+      onHoverShading?: (instant: Date | undefined) => void;
       onSelectInterval?: (interval: { start: Date; end: Date; allDay?: boolean }) => void;
       onSelectAppointment?: (appointment: Appointment) => void;
       onSelectSlot?: (slot: Slot) => void;
@@ -185,6 +206,23 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
             click {name}
           </button>
         ))}
+        {/* Stand in for the pointer moving onto the shading, then clicking the grid row under it or dragging from it. */}
+        <button type="button" onClick={() => props.onHoverShading?.(new Date(SHADING_POINTER))}>
+          hover shading
+        </button>
+        {Object.entries(SHADING_SELECTIONS).map(([name, selection]) => (
+          <button
+            key={name}
+            type="button"
+            onClick={() => props.onSelectInterval?.({ start: new Date(selection.start), end: new Date(selection.end) })}
+          >
+            {name}
+          </button>
+        ))}
+        {/* Stands in for the shading the real grid draws behind the events. */}
+        <div data-testid="shading" data-color={props.shadingColor}>
+          {props.shading?.map((range) => `${range.start.toISOString()}/${range.end.toISOString()}`).join(',') || 'none'}
+        </div>
         {(props.sources ?? [])
           .filter((source) => source.interactive !== false)
           .flatMap((source) => source.appointments)
@@ -212,24 +250,30 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
         <div data-testid="selected-id">{props.selectedId ?? 'none'}</div>
         {/* Stands in for the real grid paging to the day it is given. */}
         <div data-testid="paged-to">{pagedTo?.toISOString() ?? 'none'}</div>
-        {/* Stands in for the events the real grid draws for appointments not yet booked. */}
-        <div
-          data-testid="proposed-time"
-          data-label={(props.sources ?? [])
-            .filter((source) => source.draft)
-            .map((source) => source.label)
-            .join(',')}
-        >
-          {(props.sources ?? [])
-            .filter((source) => source.draft)
-            .flatMap((source) => source.appointments)
-            .map((appointment) => new Date(appointment.start as string).toISOString())
-            .join(',') || 'none'}
-        </div>
+        {/* Stand in for the events the real grid draws for appointments not yet booked. */}
+        <DraftTimes
+          testId="proposed-time"
+          sources={(props.sources ?? []).filter((source) => source.draft && !source.preview)}
+        />
+        <DraftTimes testId="previewed-time" sources={(props.sources ?? []).filter((source) => source.preview)} />
       </div>
     );
   }),
 }));
+
+function DraftTimes(props: {
+  readonly testId: string;
+  readonly sources: { appointments: Appointment[]; label?: string }[];
+}): JSX.Element {
+  return (
+    <div data-testid={props.testId} data-label={props.sources.map((source) => source.label).join(',')}>
+      {props.sources
+        .flatMap((source) => source.appointments)
+        .map((appointment) => new Date(appointment.start as string).toISOString())
+        .join(',') || 'none'}
+    </div>
+  );
+}
 
 /**
  * Clicks open time on the calendar, the way a user opens the booking form.
@@ -595,6 +639,105 @@ describe('SchedulingWorkspace booking', () => {
       // The form stays mounted behind the Block Time tab, so its time is still there to draw.
       fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
       expect(proposedTime()).toBe(proposed);
+    });
+  });
+
+  describe('Shading where the visit could go', () => {
+    beforeEach(async () => {
+      await medplum.updateResource({
+        ...UltrasoundImagingService,
+        availableTime: [
+          {
+            daysOfWeek: ['mon', 'tue', 'wed', 'thu', 'fri'],
+            availableStartTime: '09:00:00',
+            availableEndTime: '12:00:00',
+          },
+        ],
+        extension: [...(UltrasoundImagingService.extension ?? []), { url: SchedulingColorURI, valueString: 'grape' }],
+      });
+      restoreFind();
+      restoreFind = installFindStub(medplum, {
+        appointments: [OFFERED_9_00, OFFERED_9_15, OFFERED_11_00].map((start) =>
+          buildProposedAppointment({
+            start,
+            scheduleReferences: ['Schedule/schedule-dr-rivera'],
+            actorReferences: ['Practitioner/dr-rivera'],
+            serviceId: UltrasoundImagingService.id,
+          })
+        ),
+      });
+    });
+
+    function shading(): string {
+      return screen.getByTestId('shading').textContent ?? '';
+    }
+
+    function previewedTime(): string {
+      return screen.getByTestId('previewed-time').textContent ?? '';
+    }
+
+    function timeButton(label: RegExp): HTMLElement {
+      return screen.getByRole('button', { name: label });
+    }
+
+    test("Shades the visit type's hours until someone is named, then the times offered", async () => {
+      setup();
+      expect(shading()).toBe('none');
+
+      await chooseImagingService();
+      expect(shading()).toBe(
+        ['17', '18', '19', '20', '21']
+          .map((day) => `2026-08-${day}T13:00:00.000Z/2026-08-${day}T16:00:00.000Z`)
+          .join(',')
+      );
+      expect(screen.getByTestId('shading')).toHaveAttribute('data-color', 'grape');
+
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      expect(shading()).toBe(`${OFFERED_9_00}/2026-08-18T13:45:00.000Z,${OFFERED_11_00}/2026-08-18T15:30:00.000Z`);
+
+      fireEvent.click(screen.getByRole('button', { name: 'hover shading' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      expect(shading()).toBe('none');
+      expect(previewedTime()).toBe('none');
+
+      // The pointer left the shading to change tabs, so nothing is under it on coming back.
+      fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
+      expect(previewedTime()).toBe('none');
+    });
+
+    test('Previews the offered time under the pointer, and a click there, not a drag, picks it to the minute', async () => {
+      setup();
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+
+      fireEvent.click(screen.getByRole('button', { name: 'hover shading' }));
+      expect(previewedTime()).toBe(OFFERED_9_15);
+      expect(timeButton(/^9:15/)).toHaveAttribute('data-variant', 'light');
+
+      // Both start at 9:00, which is offered too.
+      fireEvent.click(screen.getByRole('button', { name: 'drag over shading' }));
+      expect(proposedTime()).toBe(OFFERED_9_00);
+      fireEvent.click(screen.getByRole('button', { name: 'click shading row' }));
+      expect(proposedTime()).toBe(OFFERED_9_15);
+      expect(previewedTime()).toBe('none');
+    });
+
+    test('Previews a time hovered in the form beside the one picked', async () => {
+      setup();
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      await chooseFirstOfferedTime();
+
+      fireEvent.mouseEnter(timeButton(/^9:15/));
+      expect(previewedTime()).toBe(OFFERED_9_15);
+      expect(proposedTime()).toBe(OFFERED_9_00);
+      expect(screen.getByTestId('previewed-time')).toHaveAttribute(
+        'data-label',
+        `${formatZonedTime(new Date(OFFERED_9_15))} · Proposed`
+      );
+
+      fireEvent.mouseLeave(timeButton(/^9:15/));
+      expect(previewedTime()).toBe('none');
     });
   });
 
