@@ -1,8 +1,27 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { MantineColor } from '@mantine/core';
+import type { Appointment } from '@medplum/fhirtypes';
 import type { JSX, ReactNode } from 'react';
-import { createContext, useCallback, useContext, useLayoutEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react';
 import type { CalendarSelection, DateTimeRange } from '../types';
+
+/** Times shaded behind the grid's events, such as where a visit could go. */
+export interface CalendarShadingControl {
+  readonly ranges: readonly DateTimeRange[] | undefined;
+  readonly color: MantineColor | undefined;
+  /** Called with the instant under the pointer on the shading, and with undefined once it leaves. */
+  readonly onHover?: (instant: Date | undefined) => void;
+}
+
+/** An appointment not yet written, drawn as a draft that can't be clicked. */
+export interface CalendarDraft {
+  readonly appointment: Appointment;
+  /** Names the appointment in place of its patient. */
+  readonly label: string;
+  /** Draws it fainter, as a time being looked at rather than one chosen. */
+  readonly preview?: boolean;
+}
 
 /**
  * What the pane on show controls on the workspace's calendar. Each kind has one owner at a time: a
@@ -13,6 +32,9 @@ export interface CalendarControls {
   readonly highlight?: DateTimeRange;
   /** Takes a click or drag on the grid, in place of the workspace's own handling. */
   readonly clicks?: (interval: CalendarSelection) => void;
+  readonly shading?: CalendarShadingControl;
+  /** Drawn in order, so later drafts sit over earlier ones. */
+  readonly drafts?: readonly CalendarDraft[];
 }
 
 export type CalendarControlKind = keyof CalendarControls;
@@ -97,5 +119,32 @@ export function CalendarHighlight(props: { readonly range: DateTimeRange | undef
  */
 export function CalendarClicks(props: { readonly onSelect: (interval: CalendarSelection) => void }): null {
   useCalendarControl('clicks', props.onSelect);
+  return null;
+}
+
+/**
+ * Shades times on the workspace's calendar while mounted. Renders nothing.
+ * @param props - The React props: the ranges, their color, and what follows the pointer over them. Keep
+ * `ranges` and `onHover` stable: a new one re-registers.
+ * @returns Nothing.
+ */
+export function CalendarShading(props: CalendarShadingControl): null {
+  const { ranges, color, onHover } = props;
+  useCalendarControl(
+    'shading',
+    useMemo(() => ({ ranges, color, onHover }), [ranges, color, onHover])
+  );
+  return null;
+}
+
+/**
+ * Draws appointments not yet written on the workspace's calendar while mounted. Renders nothing.
+ * @param props - The React props.
+ * @param props.drafts - The drafts, all in one array so their order doesn't depend on mount order. Keep it
+ * stable: a new array re-registers.
+ * @returns Nothing.
+ */
+export function CalendarDrafts(props: { readonly drafts: readonly CalendarDraft[] }): null {
+  useCalendarControl('drafts', props.drafts);
   return null;
 }

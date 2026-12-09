@@ -739,6 +739,20 @@ describe('SchedulingWorkspace booking', () => {
       fireEvent.mouseLeave(timeButton(/^9:15/));
       expect(previewedTime()).toBe('none');
     });
+
+    test('Drops a time hovered in the form once the Block Time tab hides it', async () => {
+      setup();
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      fireEvent.mouseEnter(timeButton(/^9:15/));
+      expect(previewedTime()).toBe(OFFERED_9_15);
+
+      // Changing tabs moves the pointer off the time without the form seeing it leave.
+      fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      expect(previewedTime()).toBe('none');
+      fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
+      expect(previewedTime()).toBe('none');
+    });
   });
 
   describe('Visit types that require information supporting prior authorization', () => {
