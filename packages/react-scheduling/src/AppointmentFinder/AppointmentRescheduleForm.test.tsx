@@ -36,7 +36,6 @@ import {
   lastFindParams,
   MONDAY_MORNING,
   openDurationEditor,
-  openTimeFinder,
   setupBookingClient,
   typedTimeField,
   typeDuration,
@@ -112,7 +111,6 @@ async function clickReschedule(): Promise<void> {
 
 /** Finds a time and moves the visit to it, keeping everyone it is already held on. */
 async function moveToAnotherTime(): Promise<void> {
-  await openTimeFinder();
   await chooseFirstOfferedTime();
   await clickReschedule();
 }
@@ -226,7 +224,6 @@ describe('AppointmentRescheduleForm', () => {
 
     test('flashes a picked time, but not a time typed over it', async () => {
       await setup(medplum, { canBypassSchedulingRules: true });
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       const field = typedTimeField();
       expect(field.className).toMatch(/justPicked/);
@@ -318,7 +315,6 @@ describe('AppointmentRescheduleForm', () => {
     test('resets a changed length to the picked time it was changed from, not the stored one', async () => {
       const stored = await medplum.updateResource({ ...APPOINTMENT, end: '2026-08-18T15:20:00.000Z' });
       await setup(medplum, { appointment: stored, canBypassSchedulingRules: true });
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       await typeDuration('45');
       await act(async () => {
@@ -491,20 +487,7 @@ describe('AppointmentRescheduleForm', () => {
       const get = vi.spyOn(medplum, 'get');
       await setup(medplum);
 
-      await openTimeFinder();
-
       expect(lastFindParams(get)?.get('ignore-appointment')).toBe(`Appointment/${APPOINTMENT.id}`);
-    });
-
-    test('Tells a host when the search opens, so a narrow one can make room for it', async () => {
-      // The times lie beside the form rather than under it, and a drawer at its own width
-      // is narrower than the two together.
-      const onToggleTimeFinder = vi.fn();
-      await setup(medplum, { onToggleTimeFinder });
-
-      await openTimeFinder();
-
-      expect(onToggleTimeFinder).toHaveBeenLastCalledWith(true);
     });
 
     test('Keeps a time found on another day when a missed visit re-renders', async () => {
@@ -512,7 +495,6 @@ describe('AppointmentRescheduleForm', () => {
       // on every render. Only a change of day should move the search.
       const missed = { ...APPOINTMENT, start: '2026-08-14T15:00:00Z', end: '2026-08-14T15:30:00Z' };
       const rendered = await setup(medplum, { appointment: missed });
-      await openTimeFinder();
       await chooseDay('19');
       await chooseFirstOfferedTime();
       expect(chosenTimeField()).not.toBeNull();
@@ -527,8 +509,6 @@ describe('AppointmentRescheduleForm', () => {
     test('Searches the schedules the visit is held on, until they are changed', async () => {
       const get = vi.spyOn(medplum, 'get');
       await setup(medplum);
-
-      await openTimeFinder();
 
       expect(lastFindParams(get)?.getAll('schedule')).toEqual(expect.arrayContaining(HELD_SCHEDULES));
     });

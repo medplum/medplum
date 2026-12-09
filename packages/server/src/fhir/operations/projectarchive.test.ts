@@ -16,15 +16,34 @@ import type {
 import type { Job } from 'bullmq';
 import express from 'express';
 import request from 'supertest';
+import type { MockInstance } from 'vitest';
 import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
+import { DatabaseMode, getDatabasePool } from '../../database';
 import { getBinaryStorage } from '../../storage/loader';
 import { createTestProject, streamToString, waitForAsyncJob } from '../../test.setup';
 import { execBulkExportJob } from '../../workers/bulk-export';
 import { queueRegistry } from '../../workers/utils';
 import { getTestProjectSystemRepo } from '../repository/test-utils';
 import { DeleteQuery } from '../sql';
+
+function spyOnDatabasePools(shardId: string): {
+  readerSpy: MockInstance;
+  writerSpy: MockInstance;
+  restore: () => void;
+} {
+  const readerSpy = vi.spyOn(getDatabasePool(DatabaseMode.READER, shardId), 'query');
+  const writerSpy = vi.spyOn(getDatabasePool(DatabaseMode.WRITER, shardId), 'query');
+  return {
+    readerSpy,
+    writerSpy,
+    restore: () => {
+      readerSpy.mockRestore();
+      writerSpy.mockRestore();
+    },
+  };
+}
 
 describe('Project $archive and $restore', () => {
   const app = express();
@@ -255,5 +274,27 @@ describe('Project $archive and $restore', () => {
     const restored = await systemRepo.readResource<Project>('Project', b.project.id);
     expect(restored).not.toHaveProperty('superAdmin');
     expect(restored.features).toStrictEqual(b.project.features);
+  });
+
+  test('Archive reads history on the reader pool', async () => {
+    const { project, accessToken, repo } = await createTestProject({
+      withAccessToken: true,
+      withRepo: true,
+      project: { features: ['archive'] },
+      membership: { admin: true },
+    });
+    const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+
+    const { readerSpy, writerSpy, restore } = spyOnDatabasePools(repo.shardId);
+    try {
+      const job = await runJob(`Project/${project.id}/$archive`, accessToken);
+      const selectsFrom = (spy: MockInstance): boolean =>
+        spy.mock.calls.some(([sql]) => typeof sql === 'string' && sql.includes('FROM "Patient_History"'));
+      expect(selectsFrom(readerSpy)).toBe(true);
+      expect(selectsFrom(writerSpy)).toBe(false);
+      expect((await readOutput<Patient>(job, 'Patient')).map((p) => p.id)).toContain(patient.id);
+    } finally {
+      restore();
+    }
   });
 });

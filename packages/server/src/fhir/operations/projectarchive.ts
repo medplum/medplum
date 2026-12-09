@@ -11,6 +11,7 @@ import {
   MEDPLUM_VERSION,
 } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
+import { RepositoryMode } from '@medplum/fhir-router';
 import type { AccessPolicy, Project, Resource, ResourceType } from '@medplum/fhirtypes';
 import { getConfig } from '../../config/loader';
 import { getAuthenticatedContext } from '../../context';
@@ -89,6 +90,8 @@ export async function archiveProject(
 ): Promise<void> {
   // Extended mode keeps meta.author, meta.project, meta.compartment, and meta.accounts
   const repo = exporter.repo.withOverrideConfig({ extendedMode: true });
+  // withOverrideConfig returns a repository with fresh writer-mode connections
+  repo.setMode(RepositoryMode.READER);
   for (const resourceType of getResourceTypes()) {
     if (
       !unarchivedResourceTypes.has(resourceType) &&

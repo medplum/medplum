@@ -24,6 +24,7 @@ import {
 } from '../stories/scheduling';
 import type { AppointmentBooking } from './AppointmentBookingForm';
 import { AppointmentBookingForm } from './AppointmentBookingForm';
+import { useBookingDraft } from './useBookingDraft';
 
 const STORY_FIXTURES = [
   ...SchedulingFixtures,
@@ -62,7 +63,7 @@ export default {
  * With no site handed in, the form asks for a service facility before anything else. Choose
  * "Uro Associates - Main Clinic", then "Ultrasound Imaging", and the three role fields search against it: it is
  * held on practitioners, rooms and devices, and any one of them is enough. So
- * "Find a time" stays unusable until a provider, room or device is named, and says so.
+ * the times beside the form ask for a provider, room or device until one is named.
  *
  * Change a resource with a time already picked and the time goes — it was found for
  * resources that no longer stand — while the search stays open and re-runs, so the
@@ -73,11 +74,14 @@ export default {
  * each name are for.
  * @returns The story.
  */
-export const Basic = (): JSX.Element => (
-  <Document>
-    <AppointmentBookingForm onBooked={reportBooking} />
-  </Document>
-);
+export const Basic = (): JSX.Element => {
+  const draft = useBookingDraft({});
+  return (
+    <Document>
+      <AppointmentBookingForm draft={draft} onBooked={reportBooking} />
+    </Document>
+  );
+};
 Basic.decorators = [withFindStub()];
 
 /**
@@ -88,11 +92,14 @@ Basic.decorators = [withFindStub()];
  * name; drop the prop and the same patient lists by name and birth date alone.
  * @returns The story.
  */
-export const UntypedMedicalRecordNumbers = (): JSX.Element => (
-  <Document>
-    <AppointmentBookingForm defaultServiceFacility={MainClinic} mrnSystem={MRN_SYSTEM} onBooked={reportBooking} />
-  </Document>
-);
+export const UntypedMedicalRecordNumbers = (): JSX.Element => {
+  const draft = useBookingDraft({ defaultServiceFacility: MainClinic });
+  return (
+    <Document>
+      <AppointmentBookingForm draft={draft} mrnSystem={MRN_SYSTEM} onBooked={reportBooking} />
+    </Document>
+  );
+};
 UntypedMedicalRecordNumbers.decorators = [withFindStub()];
 
 /**
@@ -105,15 +112,14 @@ UntypedMedicalRecordNumbers.decorators = [withFindStub()];
  * times narrow.
  * @returns The story.
  */
-export const SurgicalTeam = (): JSX.Element => (
-  <Document>
-    <AppointmentBookingForm
-      defaultService={SurgeryService}
-      defaultServiceFacility={MainClinic}
-      onBooked={reportBooking}
-    />
-  </Document>
-);
+export const SurgicalTeam = (): JSX.Element => {
+  const draft = useBookingDraft({ defaultService: SurgeryService, defaultServiceFacility: MainClinic });
+  return (
+    <Document>
+      <AppointmentBookingForm draft={draft} onBooked={reportBooking} />
+    </Document>
+  );
+};
 SurgicalTeam.decorators = [withFindStub()];
 
 /**
@@ -133,17 +139,19 @@ SurgicalTeam.decorators = [withFindStub()];
  * what keeps a first visit bookable for a patient with no diagnosis on file.
  * @returns The story.
  */
-export const AuthRequired = (): JSX.Element => (
-  <Document>
-    <AppointmentBookingForm
-      defaultService={InfusionService}
-      defaultServiceFacility={MainClinic}
-      procedureBinding={PROCEDURE_VALUE_SET}
-      diagnosisBinding={DIAGNOSIS_VALUE_SET}
-      onBooked={reportBooking}
-    />
-  </Document>
-);
+export const AuthRequired = (): JSX.Element => {
+  const draft = useBookingDraft({ defaultService: InfusionService, defaultServiceFacility: MainClinic });
+  return (
+    <Document>
+      <AppointmentBookingForm
+        draft={draft}
+        procedureBinding={PROCEDURE_VALUE_SET}
+        diagnosisBinding={DIAGNOSIS_VALUE_SET}
+        onBooked={reportBooking}
+      />
+    </Document>
+  );
+};
 AuthRequired.decorators = [withFindStub()];
 
 /**
@@ -157,17 +165,19 @@ AuthRequired.decorators = [withFindStub()];
  * Switch between it and "Infusion Therapy" to see the fields follow the visit type.
  * @returns The story.
  */
-export const PartialAuthRequired = (): JSX.Element => (
-  <Document>
-    <AppointmentBookingForm
-      defaultService={IronInfusionService}
-      defaultServiceFacility={MainClinic}
-      procedureBinding={PROCEDURE_VALUE_SET}
-      diagnosisBinding={DIAGNOSIS_VALUE_SET}
-      onBooked={reportBooking}
-    />
-  </Document>
-);
+export const PartialAuthRequired = (): JSX.Element => {
+  const draft = useBookingDraft({ defaultService: IronInfusionService, defaultServiceFacility: MainClinic });
+  return (
+    <Document>
+      <AppointmentBookingForm
+        draft={draft}
+        procedureBinding={PROCEDURE_VALUE_SET}
+        diagnosisBinding={DIAGNOSIS_VALUE_SET}
+        onBooked={reportBooking}
+      />
+    </Document>
+  );
+};
 PartialAuthRequired.decorators = [withFindStub()];
 
 /**
@@ -179,17 +189,19 @@ PartialAuthRequired.decorators = [withFindStub()];
  * importing the two value sets before go-live rather than a reason the form waits for it.
  * @returns The story.
  */
-export const AuthRequiredMissingValueSets = (): JSX.Element => (
-  <Document>
-    <AppointmentBookingForm
-      defaultService={InfusionService}
-      defaultServiceFacility={MainClinic}
-      procedureBinding={PROCEDURE_VALUE_SET}
-      diagnosisBinding={DIAGNOSIS_VALUE_SET}
-      onBooked={reportBooking}
-    />
-  </Document>
-);
+export const AuthRequiredMissingValueSets = (): JSX.Element => {
+  const draft = useBookingDraft({ defaultService: InfusionService, defaultServiceFacility: MainClinic });
+  return (
+    <Document>
+      <AppointmentBookingForm
+        draft={draft}
+        procedureBinding={PROCEDURE_VALUE_SET}
+        diagnosisBinding={DIAGNOSIS_VALUE_SET}
+        onBooked={reportBooking}
+      />
+    </Document>
+  );
+};
 AuthRequiredMissingValueSets.decorators = [withFindStub(), withValueSets({})];
 
 /**
@@ -199,11 +211,14 @@ AuthRequiredMissingValueSets.decorators = [withFindStub(), withValueSets({})];
  * nobody, and the form says which.
  * @returns The story.
  */
-export const NoAvailability = (): JSX.Element => (
-  <Document>
-    <AppointmentBookingForm defaultServiceFacility={MainClinic} onBooked={reportBooking} />
-  </Document>
-);
+export const NoAvailability = (): JSX.Element => {
+  const draft = useBookingDraft({ defaultServiceFacility: MainClinic });
+  return (
+    <Document>
+      <AppointmentBookingForm draft={draft} onBooked={reportBooking} />
+    </Document>
+  );
+};
 NoAvailability.decorators = [withFindStub({ empty: true })];
 
 /**
@@ -218,27 +233,26 @@ NoAvailability.decorators = [withFindStub({ empty: true })];
  * The rule lives in the schedule search, not in this component.
  * @returns The story.
  */
-export const SiteAsymmetryByRole = (): JSX.Element => (
-  <Document>
-    <Stack gap="md">
-      <Alert color="blue" title="Booking at Uro Associates - Main Clinic">
-        <Text size="sm">Both sit on the clinic's second floor, one floor inside the site being booked at:</Text>
-        <List size="sm" mt="xs">
-          <List.Item>
-            <b>Exam Room B</b> is offered in the Room field.
-          </List.Item>
-          <List.Item>
-            <b>Dr. Ama Osei</b> is left out of the Provider field, whose only role names the floor rather than the
-            clinic.
-          </List.Item>
-        </List>
-      </Alert>
-      <AppointmentBookingForm
-        defaultServiceFacility={MainClinic}
-        defaultService={UltrasoundImagingService}
-        onBooked={reportBooking}
-      />
-    </Stack>
-  </Document>
-);
+export const SiteAsymmetryByRole = (): JSX.Element => {
+  const draft = useBookingDraft({ defaultServiceFacility: MainClinic, defaultService: UltrasoundImagingService });
+  return (
+    <Document>
+      <Stack gap="md">
+        <Alert color="blue" title="Booking at Uro Associates - Main Clinic">
+          <Text size="sm">Both sit on the clinic's second floor, one floor inside the site being booked at:</Text>
+          <List size="sm" mt="xs">
+            <List.Item>
+              <b>Exam Room B</b> is offered in the Room field.
+            </List.Item>
+            <List.Item>
+              <b>Dr. Ama Osei</b> is left out of the Provider field, whose only role names the floor rather than the
+              clinic.
+            </List.Item>
+          </List>
+        </Alert>
+        <AppointmentBookingForm draft={draft} onBooked={reportBooking} />
+      </Stack>
+    </Document>
+  );
+};
 SiteAsymmetryByRole.decorators = [withFindStub()];

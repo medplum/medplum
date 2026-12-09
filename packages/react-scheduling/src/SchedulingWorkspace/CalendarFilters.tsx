@@ -5,23 +5,26 @@ import type { WithId } from '@medplum/core';
 import type { HealthcareService, Location, Reference } from '@medplum/fhirtypes';
 import type { JSX } from 'react';
 import { useCallback, useState } from 'react';
-import { AppointmentServiceSelect } from '../AppointmentFinder/AppointmentServiceSelect';
+import { AppointmentServiceMultiSelect } from '../AppointmentFinder/AppointmentServiceSelect';
 import { isServiceKeptAtLocation } from '../AppointmentFinder/AppointmentServiceSelect.utils';
 import { BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA } from '../constants';
-import { ServiceFacilityInput } from '../ServiceFacilityInput';
+import { ServiceFacilitiesInput } from '../ServiceFacilityInput';
+
+/** A service facility the filters hold. A reference only when it is the one the workspace started on. */
+export type CalendarFilterSite = WithId<Location> | (Reference<Location> & { reference: string });
 
 /**
  * The chosen filter values, used to constrain visible Schedules and Appointments.
  */
 export interface CalendarFilterValues {
   /**
-   * The chosen site, or absent until one is chosen: no calendars are shown without one.
-   * A reference only when it is the site the filters started on and the user has not
-   * changed it.
+   * The chosen sites. Absent or empty until one is chosen: no
+   * calendars are shown without one. A reference only when it is a site the filters
+   * started on and the user has not changed them.
    */
-  readonly serviceFacility?: WithId<Location> | (Reference<Location> & { reference: string });
-  /** The chosen visit type, or absent for every visit type. */
-  readonly service?: WithId<HealthcareService>;
+  readonly serviceFacilities?: readonly CalendarFilterSite[];
+  /** The chosen visit types. Absent or empty for every visit type. */
+  readonly services?: readonly WithId<HealthcareService>[];
 }
 
 export interface CalendarFiltersProps {
@@ -38,71 +41,72 @@ export interface CalendarFiltersProps {
  * Fields narrowing which calendars and appointments are visible
  *
  * Typeaheads rather than lists: a tenant might have dozens of sites or visit
- * types. The same pickers the booking form uses, so a visit type is searched
- * for the same way wherever it is chosen.
+ * types. The same searches the booking form's pickers run, so a visit type is
+ * searched for the same way wherever it is chosen.
  *
- * The filters are not peers. A site decides which visit types are available
- * there, so choosing a site drops a chosen visit type the new site does not
- * hold — the same rule `AppointmentProposalForm` applies when its site
- * changes. A visit type never changes the sites on offer, and is not offered
- * until there is a site.
+ * Each holds any number of values, and any one of them will do.
+ *
+ * The filters are not peers. The sites decide which visit types are available,
+ * so a change of sites drops each chosen visit type none of them holds, the
+ * same rule `AppointmentProposalForm` applies when its site changes. A visit
+ * type never changes the sites on offer, and is not offered until there is a
+ * site.
  *
  * @param props - Component props
  * @returns A React Node with the Service Facility and Visit Type fields in it
  */
 export function CalendarFilters(props: CalendarFiltersProps): JSX.Element {
   const { defaultValue, onChange } = props;
-  const [serviceFacility, setServiceFacility] = useState<CalendarFilterValues['serviceFacility']>(
-    defaultValue?.serviceFacility
-  );
-  const [service, setService] = useState<WithId<HealthcareService> | undefined>(defaultValue?.service);
+  const [serviceFacilities, setServiceFacilities] = useState(defaultValue?.serviceFacilities ?? []);
+  const [services, setServices] = useState(defaultValue?.services ?? []);
 
   // Key to remount field relying on `defaultValue` on change
   // see: https://github.com/medplum/medplum/issues/10288
   const [serviceFieldKey, setServiceFieldKey] = useState(0);
 
-  const selectServiceFacility = useCallback(
-    (next: WithId<Location> | undefined): void => {
-      setServiceFacility(next);
-      // Clear a service selection if it is not available at the newly selected service facility.
-      // With no facility it is kept, unoffered, for the next one to be checked against.
-      const kept = service && isServiceKeptAtLocation(service, next) ? service : undefined;
-      if (kept !== service) {
-        setService(undefined);
+  const selectServiceFacilities = useCallback(
+    (next: WithId<Location>[]): void => {
+      setServiceFacilities(next);
+      // With no facility left they are kept, unoffered, for the next one to be checked against.
+      const kept =
+        next.length === 0
+          ? services
+          : services.filter((service) => next.some((site) => isServiceKeptAtLocation(service, site)));
+      if (kept.length !== services.length) {
+        setServices(kept);
         setServiceFieldKey((key) => key + 1);
       }
-      onChange({ serviceFacility: next, service: kept });
+      onChange({ serviceFacilities: next, services: kept });
     },
-    [onChange, service]
+    [onChange, services]
   );
 
-  const selectService = useCallback(
-    (next: WithId<HealthcareService> | undefined): void => {
-      setService(next);
-      onChange({ serviceFacility, service: next });
+  const selectServices = useCallback(
+    (next: WithId<HealthcareService>[]): void => {
+      setServices(next);
+      onChange({ serviceFacilities, services: next });
     },
-    [serviceFacility, onChange]
+    [serviceFacilities, onChange]
   );
 
   return (
     <Stack gap="xs">
-      <ServiceFacilityInput
+      <ServiceFacilitiesInput
         label="Service Facility"
-        placeholder="Choose a service facility"
+        placeholder={serviceFacilities.length > 0 ? 'Add a service facility' : 'Choose a service facility'}
         searchCriteria={BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA}
-        defaultValue={serviceFacility}
-        onChange={selectServiceFacility}
+        defaultValue={serviceFacilities}
+        onChange={selectServiceFacilities}
         required
       />
-      <AppointmentServiceSelect
+      <AppointmentServiceMultiSelect
         key={serviceFieldKey}
         label="Visit Type"
-        placeholder="All visit types"
-        required={false}
-        serviceFacility={serviceFacility}
-        defaultValue={service}
-        onChange={selectService}
-        disabled={!serviceFacility}
+        placeholder={services.length > 0 ? 'Add a visit type' : 'All visit types'}
+        serviceFacilities={serviceFacilities}
+        defaultValue={services}
+        onChange={selectServices}
+        disabled={serviceFacilities.length === 0}
       />
     </Stack>
   );
