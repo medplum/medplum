@@ -1164,15 +1164,17 @@ export class Repository extends FhirRepository implements Disposable {
     let updated = await rewriteAttachments(RewriteMode.REFERENCE, this, deepClone(validatedResource));
     updated = await replaceConditionalReferences(this, updated);
 
-    // Server-assigned meta elements replace any client-provided values, including primitive ids and extensions
-    const resultMeta: Meta = { ...updated.meta };
-    for (const name of serverAssignedMetaElements) {
-      deleteElement(resultMeta, name);
-    }
-    resultMeta.versionId = this.generateId(resourceType);
-    resultMeta.lastUpdated = this.getLastUpdated(existing, validatedResource);
-    resultMeta.author = this.getAuthor();
-    resultMeta.onBehalfOf = this.context.onBehalfOf;
+    // Server-assigned meta elements replace any client-provided values, including primitive ids and extensions.
+    // One literal rather than deletes keeps meta in V8's fast-property mode
+    const resultMeta: Meta = {
+      ...updated.meta,
+      versionId: this.generateId(resourceType),
+      lastUpdated: this.getLastUpdated(existing, validatedResource),
+      author: this.getAuthor(),
+      onBehalfOf: this.context.onBehalfOf,
+      deleted: undefined,
+    };
+    deletePresentKeys(resultMeta, serverAssignedMetaExtensionKeys);
 
     const result = { ...updated, meta: resultMeta };
 
@@ -1181,7 +1183,8 @@ export class Repository extends FhirRepository implements Disposable {
       if (!isUUID(projectId)) {
         throw new OperationOutcomeError(badRequest('Invalid meta.project'));
       }
-      copyElement(resultMeta, { project: projectId }, 'project');
+      resultMeta.project = projectId;
+      deletePresentKeys(resultMeta, projectExtensionKeys);
     }
     const accounts = await this.getAccounts(existing, updated);
     if (accounts) {
@@ -2691,17 +2694,26 @@ export class Repository extends FhirRepository implements Disposable {
       }
     }
     if (!extendedMode && input.meta) {
+      // Hot path: named accesses, not a loop over names, stay inline-cacheable; assigning undefined (omitted from
+      // JSON) rather than deleting keeps meta in V8's fast-property mode
       const meta = input.meta;
-      // Assigning rather than deleting keeps meta in V8's fast-property mode; undefined is omitted from JSON
-      for (const name of internalMetaElements) {
-        meta[name] = undefined;
-      }
-      // Primitive ids and extensions are rare, so only delete the keys that exist
+      meta.author = undefined;
+      meta.project = undefined;
+      meta.account = undefined;
+      meta.accounts = undefined;
+      meta.compartment = undefined;
+      meta.deleted = undefined;
+      // Must match internalMetaExtensionKeys
       const record = meta as Record<string, unknown>;
-      for (const key of internalMetaExtensionKeys) {
-        if (record[key] !== undefined) {
-          delete record[key];
-        }
+      if (
+        record['_author'] !== undefined ||
+        record['_project'] !== undefined ||
+        record['_account'] !== undefined ||
+        record['_accounts'] !== undefined ||
+        record['_compartment'] !== undefined ||
+        record['_deleted'] !== undefined
+      ) {
+        deletePresentKeys(meta, internalMetaExtensionKeys);
       }
     }
     return input;
@@ -3461,12 +3473,31 @@ function isRestorableToProject(resource: Resource, projectId: string): boolean {
   }
 }
 
-/** Meta elements assigned by the server on every write. */
-const serverAssignedMetaElements = ['versionId', 'lastUpdated', 'author', 'onBehalfOf', 'deleted'] as const;
+/** Primitive extension keys of the meta elements assigned by the server on every write. */
+const serverAssignedMetaExtensionKeys = ['versionId', 'lastUpdated', 'author', 'onBehalfOf', 'deleted'].map(
+  getPrimitiveExtensionKey
+);
+const projectExtensionKeys = [getPrimitiveExtensionKey('project')];
 
-/** Meta elements removed from resources returned outside of extended mode. */
-const internalMetaElements = ['author', 'project', 'account', 'accounts', 'compartment', 'deleted'] as const;
-const internalMetaExtensionKeys = internalMetaElements.map(getPrimitiveExtensionKey);
+/** Primitive extension keys of the meta elements removed from resources returned outside of extended mode. */
+const internalMetaExtensionKeys = ['author', 'project', 'account', 'accounts', 'compartment', 'deleted'].map(
+  getPrimitiveExtensionKey
+);
+
+/**
+ * Deletes the given keys from the object, only where present: deleting a key moves the object out of V8's
+ * fast-property mode, so this suits keys that are rarely present, such as primitive extensions.
+ * @param obj - The object to modify.
+ * @param keys - The keys to delete.
+ */
+function deletePresentKeys(obj: object, keys: readonly string[]): void {
+  const record = obj as Record<string, unknown>;
+  for (const key of keys) {
+    if (record[key] !== undefined) {
+      delete record[key];
+    }
+  }
+}
 
 const superAdminProjectFields = [
   'active',
