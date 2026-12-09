@@ -378,3 +378,18 @@ export function requireSuperAdmin(): SuperAdminRequestContext {
   }
   return ctx;
 }
+
+/**
+ * Returns the authenticated context, and rejects a super admin with forbidden.
+ *
+ * Use it where a request finds something to run with the caller's access by name rather than by id. A super
+ * admin's searches match every project, so the name could resolve to another project's resource.
+ * @returns The authenticated request context.
+ */
+export function requireNotSuperAdmin(): AuthenticatedRequestContext {
+  const ctx = getAuthenticatedContext();
+  if (isSuperAdminContext(ctx)) {
+    throw new OperationOutcomeError(forbidden);
+  }
+  return ctx;
+}

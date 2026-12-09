@@ -210,6 +210,17 @@ describe('Agent/$fetch-logs', () => {
   test('Read access to the Agent is sufficient', async () => {
     const { adminToken, writableAgent, readonlyAgent, readonlyTokens, linkedProjectToken } =
       await createAgentAccessFixture();
+    // Linked projects can read the Agent, but operations do not find it
+    for (const [path, status] of [
+      [`Agent/${readonlyAgent.id}/$fetch-logs`, 403],
+      [`Agent/$fetch-logs?_id=${readonlyAgent.id}`, 400],
+    ] as const) {
+      const res = await request(app)
+        .get(`/fhir/R4/${path}`)
+        .set('Authorization', 'Bearer ' + linkedProjectToken);
+      expect(res).toHaveStatus(status);
+    }
+
     const logs: LogMessage[] = [{ level: 'INFO', timestamp: new Date().toISOString(), msg: 'Test' }];
     const handles = await Promise.all(
       [writableAgent, readonlyAgent].map((agent) =>
@@ -222,7 +233,7 @@ describe('Agent/$fetch-logs', () => {
       )
     );
 
-    for (const token of [...readonlyTokens, linkedProjectToken]) {
+    for (const token of readonlyTokens) {
       let res = await request(app)
         .get(`/fhir/R4/Agent/${readonlyAgent.id}/$fetch-logs`)
         .set('Authorization', 'Bearer ' + token);
