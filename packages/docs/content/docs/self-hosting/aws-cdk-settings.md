@@ -127,6 +127,12 @@ Optional number of days after which bot inputs written by the server [`storeBotI
 
 The maximum number of availability zones to use. If you want to use all availability zones, choose a large number such as 99. If you want to restrict the number, for example to manage EIP limits, then choose a small number such as 1 or 2.
 
+### s3GatewayEndpointEnabled
+
+Optional flag that adds an [S3 gateway endpoint](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html) to the route tables of the VPC's private subnets. S3 requests from private subnets to buckets in the same region then bypass the NAT gateways, which charge per GB processed. Gateway endpoints have no hourly or per-GB charge. Default is `false`.
+
+With the endpoint, S3 sees requests from private subnets as coming from private VPC addresses, not the NAT gateway's public IP. Bucket policies that match `aws:SourceIp` will no longer match those requests; use `aws:SourceVpc` or `aws:SourceVpce` instead. When using `vpcId`, the VPC must have private subnets with egress, and their route tables must not already route through another S3 gateway endpoint.
+
 ### rdsInstances
 
 The number of running RDS instances. Use `1` for a single instance, or `2` for a hot failover on standby.

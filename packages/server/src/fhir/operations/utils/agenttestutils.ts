@@ -25,6 +25,7 @@ import { WebSocket } from 'ws';
 import { globalLogger } from '../../../logger';
 import * as pubsub from '../../../pubsub';
 import { addTestUser, createTestProject } from '../../../test.setup';
+import type { Repository } from '../../repo';
 
 let serverPort: number | undefined;
 const agentWsMap = new Map<string, WebSocket>();
@@ -180,6 +181,8 @@ export interface AgentAccessFixture {
   readonlyTokens: string[];
   /** Token for an admin of a project that links to the Agents' project. */
   linkedProjectToken: string;
+  /** Repository of the project that links to the Agents' project. */
+  linkedProjectRepo: Repository;
   /** Token for a user who can update `writableAgent` but only read `readonlyAgent`. */
   mixedToken: string;
 }
@@ -213,6 +216,8 @@ export async function createAgentAccessFixture(): Promise<AgentAccessFixture> {
     project: { link: [{ project: createReference(project) }] },
     membership: { admin: true },
     withAccessToken: true,
+    withRepo: true,
+    extendedMode: false,
   });
 
   return {
@@ -221,6 +226,7 @@ export async function createAgentAccessFixture(): Promise<AgentAccessFixture> {
     readonlyAgent,
     readonlyTokens: [readonlyPolicyUser.accessToken, readScopeUser.accessToken],
     linkedProjectToken: linkedProject.accessToken,
+    linkedProjectRepo: linkedProject.repo,
     mixedToken: mixedUser.accessToken,
   };
 }
@@ -255,22 +261,18 @@ export async function expectAgentOperationRequiresUpdate<
       }
     }
 
-    // Linked projects grant read access only
+    // Agents of linked projects are readable, but operations only find Agents in the caller's own project
     expect(await get(`Agent/${readonlyAgent.id}`, linkedProjectToken)).toHaveStatus(200);
     expect(await get(`Agent/${readonlyAgent.id}/$${code}`, linkedProjectToken)).toHaveStatus(403);
     let res = await get(`Agent/$${code}`, linkedProjectToken);
-    expect(res).toHaveStatus(200);
-    let bundle = res.body as Bundle<Parameters>;
-    expect(bundle.entry).toHaveLength(2);
-    expectBundleToContainOutcome(bundle, writableAgent, forbidden);
-    expectBundleToContainOutcome(bundle, readonlyAgent, forbidden);
+    expect(res).toHaveStatus(400);
     expect(agentChannels()).toEqual([]);
 
     expect(await get(`Agent/${readonlyAgent.id}/$${code}`, mixedToken)).toHaveStatus(403);
     expect(await get(`Agent/${writableAgent.id}/$${code}`, mixedToken)).toHaveStatus(200);
     res = await get(`Agent/$${code}`, mixedToken);
     expect(res).toHaveStatus(200);
-    bundle = res.body as Bundle<Parameters>;
+    const bundle = res.body as Bundle<Parameters>;
     expect(bundle.entry).toHaveLength(2);
     expectBundleToContainOutcome(bundle, writableAgent, allOk);
     expectBundleToContainOutcome(bundle, readonlyAgent, forbidden);
