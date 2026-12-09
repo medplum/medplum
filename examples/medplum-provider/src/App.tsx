@@ -20,7 +20,7 @@ import {
 } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { Suspense, useState } from 'react';
-import { Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { hasScriptSureIdentifier } from './components/utils';
 import { useDoseSpotAccess } from './hooks/useDoseSpotAccess';
 import './index.css';
@@ -65,12 +65,7 @@ import { InternalSchedulingWorkspacePage } from './pages/scheduling/InternalSche
 import { SearchPage } from './pages/SearchPage';
 import { BillingSetupPage } from './pages/settings/BillingSetupPage';
 import { EligibilitySettingsPage } from './pages/settings/EligibilitySettingsPage';
-import {
-  ELIGIBILITY_SETTINGS_URL,
-  getSettingsMenus,
-  getSettingsNavbarPathname,
-  isSettingsPathname,
-} from './pages/settings/settingsMenus';
+import { ELIGIBILITY_SETTINGS_URL, getSettingsMenus, getSettingsNavbarPathname } from './pages/settings/settingsMenus';
 import { SignInPage } from './pages/SignInPage';
 import { SmartHealthLinkImportModal } from './pages/smart/SmartHealthLinkImportModal';
 import { SmartHealthLinkImportPage } from './pages/smart/SmartHealthLinkImportPage';
@@ -83,9 +78,7 @@ export function App(): JSX.Element | null {
   const medplum = useMedplum();
   const profile = useMedplumProfile();
   const doseSpotCount = useDoseSpotNotifications();
-  const location = useLocation();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const project = medplum.getProject();
   const setupDisabledByProject =
     project?.setting?.find((s) => s.name === PROVIDER_HIDE_GET_STARTED_SETTING)?.valueBoolean === true;
@@ -99,7 +92,6 @@ export function App(): JSX.Element | null {
   const hasBilling = project?.features?.includes('billing') ?? false;
   const accountUrl = profile ? `${SETTINGS_BASE_URL}/${getReferenceString(profile)}` : SETTINGS_BASE_URL;
   const settingsMenus = getSettingsMenus(accountUrl, hasBilling);
-  const inSettings = !!profile && isSettingsPathname(location.pathname);
 
   const [shlOpened, shlHandlers] = useDisclosure(false);
 
@@ -227,137 +219,121 @@ export function App(): JSX.Element | null {
     { label: 'Settings', icon: IconSettings, onClick: () => navigate(accountUrl) },
   ];
 
+  const shellProps = { menuItems: userMenuItems, spotlightActions };
+
   const appShellContent = (
-    <AppShell
-      logo={<Logo size={24} />}
-      pathname={inSettings ? getSettingsNavbarPathname(location.pathname, settingsMenus) : location.pathname}
-      searchParams={searchParams}
-      layoutVersion="v2"
-      showLayoutVersionToggle={false}
-      navbarSearchHidden={inSettings}
-      menus={inSettings ? settingsMenus : appMenus}
-      menuItems={userMenuItems}
-      resourceTypeSearchDisabled={true}
-      spotlightPatientsOnly={true}
-      spotlightActions={spotlightActions}
-    >
-      <Suspense fallback={<Loading />}>
-        <Routes>
-          {profile ? (
-            <>
-              <Route path="/getstarted" element={<GetStartedPage />} />
-              <Route path="/Spaces/Communication" element={<SpacesPage />}>
-                <Route index element={<SpacesPage />} />
-                <Route path=":topicId" element={<SpacesPage />} />
-              </Route>
-              <Route
-                path="/"
-                element={
-                  <Navigate
-                    to={
-                      setupDismissed
-                        ? '/Patient?_count=20&_fields=name,email,gender&_sort=-_lastUpdated'
-                        : '/getstarted'
-                    }
-                    replace
-                  />
-                }
-              />
-              <Route path="/Patient/new" element={<ResourceCreatePage />} />
-              <Route path="/Patient/:patientId" element={<PatientPage />}>
-                <Route path="Encounter" element={<EncountersPage />} />
-                <Route path="Encounter/:encounterId/Task?/:taskId?" element={<EncountersPage />} />
-                <Route path="edit" element={<EditTab />} />
-                <Route path="Communication" element={<CommunicationTab />} />
-                <Route path="Communication/:messageId" element={<CommunicationTab />} />
-                <Route path="Task" element={<TasksTab />} />
-                <Route path="Task/new" element={<TasksTab />} />
-                <Route path="Task/:taskId" element={<TasksTab />} />
-                <Route path="Task/:taskId/new" element={<TasksTab />} />
-                {hasDoseSpot && <Route path="dosespot" element={<DoseSpotTab />} />}
-                {hasScriptSure && <Route path="scriptsure" element={<ScriptSureTab />} />}
-                <Route path="timeline" element={<TimelineTab />} />
-                <Route path="export" element={<ExportTab />} />
-                <Route path="ServiceRequest" element={<LabsPage tab="open" />} />
-                <Route path="ServiceRequest/:serviceRequestId" element={<LabsPage tab="open" />} />
-                <Route path="DiagnosticReport" element={<LabsPage tab="completed" />} />
-                <Route path="DiagnosticReport/:diagnosticReportId" element={<LabsPage tab="completed" />} />
-                <Route path="MedicationRequest" element={<MedicationsPage />} />
-                <Route path="MedicationRequest/:medicationRequestId" element={<MedicationsPage />} />
-                <Route path="DocumentReference" element={<DocumentsPage />} />
-                <Route path="DocumentReference/:documentId" element={<DocumentsPage />} />
-                <Route path=":resourceType" element={<PatientSearchPage />} />
-                <Route path="Coverage" element={<CoveragePage />} />
-                <Route path="Coverage/:coverageId" element={<CoveragePage />} />
-                <Route path="Coverage/:coverageId/CoverageEligibilityRequest/:requestId" element={<CoveragePage />} />
-                <Route path=":resourceType/new" element={<ResourceCreatePage />} />
-                <Route path=":resourceType/:id" element={<ResourcePage />}>
-                  <Route path="" element={<ResourceDetailPage />} />
-                  <Route path="edit" element={<ResourceEditPage />} />
-                  <Route path="history" element={<ResourceHistoryPage />} />
-                </Route>
-                <Route path="" element={<TimelineTab />} />
-              </Route>
-              <Route path="/Communication" element={<MessagesPage />}>
-                <Route index element={<MessagesPage />} />
-                <Route path="new" element={<MessagesPage />} />
-                <Route path=":messageId" element={<MessagesPage />} />
-                <Route path=":messageId/new" element={<MessagesPage />} />
-              </Route>
-              <Route path="/Task" element={<TasksPage />} />
-              <Route path="/Task/new" element={<TasksPage />} />
-              <Route path="/Task/:taskId" element={<TasksPage />} />
-              <Route path="/Task/:taskId/new" element={<TasksPage />} />
-              <Route path="/Fax/Communication" element={<FaxPage />} />
-              <Route path="/Fax/Communication/new" element={<FaxPage />} />
-              <Route path="/Fax/Communication/:faxId" element={<FaxPage />} />
-              <Route path="/Fax/Communication/:faxId/new" element={<FaxPage />} />
-              <Route path="/onboarding" element={<IntakeFormPage />} />
-              <Route path="/Calendar/Schedule" element={<SchedulePage />} />
-              <Route path="/Calendar/Schedule/:id" element={<SchedulePage />} />
-              <Route path="/Calendar/Schedule/:id/settings" element={<ScheduleSettingsPage />} />
-              {/* Internal-only test harness for `SchedulingWorkspace` — intentionally not in `menus` above */}
-              <Route path="/internal-scheduling-workspace" element={<InternalSchedulingWorkspacePage />} />
-              {/* Internal-only test harness for `SchedulingConfigWorkspace` — intentionally not in `menus` above */}
-              <Route path="/internal-scheduling-config" element={<InternalSchedulingConfigWorkspacePage />} />
-              <Route path="/signin" element={<SignInPage />} />
-              <Route path="/register" element={<RegisterPage />} />
-              {hasDoseSpot && <Route path="/dosespot" element={<DoseSpotNotificationsPage />} />}
-              {hasScriptSure && <Route path="/scriptsure" element={<ScriptSurePage />} />}
-              <Route path="/integrations" element={<IntegrationsPage />} />
-              {/* Must precede the /:resourceType catch-alls below */}
-              {hasBilling && <Route path={`${BILLING_SETTINGS_BASE_URL}/*`} element={<BillingSetupPage />} />}
-              <Route path={ELIGIBILITY_SETTINGS_URL} element={<EligibilitySettingsPage />} />
-              <Route
-                path={`${SETTINGS_BASE_URL}/:resourceType/:id`}
-                element={<ResourcePage urlPrefix={SETTINGS_BASE_URL} />}
-              >
+    <Routes>
+      {profile ? (
+        <>
+          <Route path={SETTINGS_BASE_URL} element={<ProviderShell settings menus={settingsMenus} {...shellProps} />}>
+            {hasBilling && <Route path={`${BILLING_SETTINGS_BASE_URL}/*`} element={<BillingSetupPage />} />}
+            <Route path={ELIGIBILITY_SETTINGS_URL} element={<EligibilitySettingsPage />} />
+            <Route path=":resourceType/:id" element={<ResourcePage urlPrefix={SETTINGS_BASE_URL} />}>
+              <Route path="" element={<ResourceDetailPage />} />
+              <Route path="edit" element={<ResourceEditPage />} />
+              <Route path="history" element={<ResourceHistoryPage />} />
+            </Route>
+          </Route>
+          <Route element={<ProviderShell menus={appMenus} {...shellProps} />}>
+            <Route path="/getstarted" element={<GetStartedPage />} />
+            <Route path="/Spaces/Communication" element={<SpacesPage />}>
+              <Route index element={<SpacesPage />} />
+              <Route path=":topicId" element={<SpacesPage />} />
+            </Route>
+            <Route
+              path="/"
+              element={
+                <Navigate
+                  to={
+                    setupDismissed ? '/Patient?_count=20&_fields=name,email,gender&_sort=-_lastUpdated' : '/getstarted'
+                  }
+                  replace
+                />
+              }
+            />
+            <Route path="/Patient/new" element={<ResourceCreatePage />} />
+            <Route path="/Patient/:patientId" element={<PatientPage />}>
+              <Route path="Encounter" element={<EncountersPage />} />
+              <Route path="Encounter/:encounterId/Task?/:taskId?" element={<EncountersPage />} />
+              <Route path="edit" element={<EditTab />} />
+              <Route path="Communication" element={<CommunicationTab />} />
+              <Route path="Communication/:messageId" element={<CommunicationTab />} />
+              <Route path="Task" element={<TasksTab />} />
+              <Route path="Task/new" element={<TasksTab />} />
+              <Route path="Task/:taskId" element={<TasksTab />} />
+              <Route path="Task/:taskId/new" element={<TasksTab />} />
+              {hasDoseSpot && <Route path="dosespot" element={<DoseSpotTab />} />}
+              {hasScriptSure && <Route path="scriptsure" element={<ScriptSureTab />} />}
+              <Route path="timeline" element={<TimelineTab />} />
+              <Route path="export" element={<ExportTab />} />
+              <Route path="ServiceRequest" element={<LabsPage tab="open" />} />
+              <Route path="ServiceRequest/:serviceRequestId" element={<LabsPage tab="open" />} />
+              <Route path="DiagnosticReport" element={<LabsPage tab="completed" />} />
+              <Route path="DiagnosticReport/:diagnosticReportId" element={<LabsPage tab="completed" />} />
+              <Route path="MedicationRequest" element={<MedicationsPage />} />
+              <Route path="MedicationRequest/:medicationRequestId" element={<MedicationsPage />} />
+              <Route path="DocumentReference" element={<DocumentsPage />} />
+              <Route path="DocumentReference/:documentId" element={<DocumentsPage />} />
+              <Route path=":resourceType" element={<PatientSearchPage />} />
+              <Route path="Coverage" element={<CoveragePage />} />
+              <Route path="Coverage/:coverageId" element={<CoveragePage />} />
+              <Route path="Coverage/:coverageId/CoverageEligibilityRequest/:requestId" element={<CoveragePage />} />
+              <Route path=":resourceType/new" element={<ResourceCreatePage />} />
+              <Route path=":resourceType/:id" element={<ResourcePage />}>
                 <Route path="" element={<ResourceDetailPage />} />
                 <Route path="edit" element={<ResourceEditPage />} />
                 <Route path="history" element={<ResourceHistoryPage />} />
               </Route>
-              <Route path="/smart-health-link" element={<SmartHealthLinkImportPage />} />
-              <Route path="/:resourceType" element={<SearchPage />} />
-              <Route path="/:resourceType/new" element={<ResourceCreatePage />} />
-              <Route path="/:resourceType/:id" element={<ResourcePage />}>
-                <Route path="" element={<ResourceDetailPage />} />
-                <Route path="details" element={<ResourceDetailPage />} />
-                <Route path="edit" element={<ResourceEditPage />} />
-                <Route path="history" element={<ResourceHistoryPage />} />
-                <Route path="scheduling" element={<ResourceSchedulingPage />} />
-              </Route>
-              {hasDoseSpot && <Route path="/integrations/dosespot" element={<DoseSpotFavoritesPage />} />}
-            </>
-          ) : (
-            <>
-              <Route path="/signin" element={<SignInPage />} />
-              <Route path="/register" element={<RegisterPage />} />
-              <Route path="*" element={<Navigate to="/signin" replace />} />
-            </>
-          )}
-        </Routes>
-      </Suspense>
-    </AppShell>
+              <Route path="" element={<TimelineTab />} />
+            </Route>
+            <Route path="/Communication" element={<MessagesPage />}>
+              <Route index element={<MessagesPage />} />
+              <Route path="new" element={<MessagesPage />} />
+              <Route path=":messageId" element={<MessagesPage />} />
+              <Route path=":messageId/new" element={<MessagesPage />} />
+            </Route>
+            <Route path="/Task" element={<TasksPage />} />
+            <Route path="/Task/new" element={<TasksPage />} />
+            <Route path="/Task/:taskId" element={<TasksPage />} />
+            <Route path="/Task/:taskId/new" element={<TasksPage />} />
+            <Route path="/Fax/Communication" element={<FaxPage />} />
+            <Route path="/Fax/Communication/new" element={<FaxPage />} />
+            <Route path="/Fax/Communication/:faxId" element={<FaxPage />} />
+            <Route path="/Fax/Communication/:faxId/new" element={<FaxPage />} />
+            <Route path="/onboarding" element={<IntakeFormPage />} />
+            <Route path="/Calendar/Schedule" element={<SchedulePage />} />
+            <Route path="/Calendar/Schedule/:id" element={<SchedulePage />} />
+            <Route path="/Calendar/Schedule/:id/settings" element={<ScheduleSettingsPage />} />
+            {/* Internal-only test harness for `SchedulingWorkspace` — intentionally not in `menus` above */}
+            <Route path="/internal-scheduling-workspace" element={<InternalSchedulingWorkspacePage />} />
+            {/* Internal-only test harness for `SchedulingConfigWorkspace` — intentionally not in `menus` above */}
+            <Route path="/internal-scheduling-config" element={<InternalSchedulingConfigWorkspacePage />} />
+            <Route path="/signin" element={<SignInPage />} />
+            <Route path="/register" element={<RegisterPage />} />
+            {hasDoseSpot && <Route path="/dosespot" element={<DoseSpotNotificationsPage />} />}
+            {hasScriptSure && <Route path="/scriptsure" element={<ScriptSurePage />} />}
+            <Route path="/integrations" element={<IntegrationsPage />} />
+            <Route path="/smart-health-link" element={<SmartHealthLinkImportPage />} />
+            <Route path="/:resourceType" element={<SearchPage />} />
+            <Route path="/:resourceType/new" element={<ResourceCreatePage />} />
+            <Route path="/:resourceType/:id" element={<ResourcePage />}>
+              <Route path="" element={<ResourceDetailPage />} />
+              <Route path="details" element={<ResourceDetailPage />} />
+              <Route path="edit" element={<ResourceEditPage />} />
+              <Route path="history" element={<ResourceHistoryPage />} />
+              <Route path="scheduling" element={<ResourceSchedulingPage />} />
+            </Route>
+            {hasDoseSpot && <Route path="/integrations/dosespot" element={<DoseSpotFavoritesPage />} />}
+          </Route>
+        </>
+      ) : (
+        <Route element={<ProviderShell {...shellProps} />}>
+          <Route path="/signin" element={<SignInPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="*" element={<Navigate to="/signin" replace />} />
+        </Route>
+      )}
+    </Routes>
   );
 
   const content = (
@@ -368,4 +344,42 @@ export function App(): JSX.Element | null {
   );
 
   return hasScriptSure ? <ScriptSurePracticeProvider>{content}</ScriptSurePracticeProvider> : content;
+}
+
+interface ProviderShellProps {
+  readonly settings?: boolean;
+  readonly menus?: NavbarMenu[];
+  readonly menuItems: AppShellMenuItem[];
+  readonly spotlightActions: SpotlightLinkAction[];
+}
+
+/**
+ * Layout route that renders the matched child route inside the AppShell.
+ * @param props - The shell props; `settings` resolves the highlighted link for pages below a settings link and hides
+ * the navbar search.
+ * @returns The AppShell wrapping the route outlet.
+ */
+function ProviderShell(props: ProviderShellProps): JSX.Element {
+  const { settings, menus, menuItems, spotlightActions } = props;
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  return (
+    <AppShell
+      logo={<Logo size={24} />}
+      pathname={settings && menus ? getSettingsNavbarPathname(location.pathname, menus) : location.pathname}
+      searchParams={searchParams}
+      layoutVersion="v2"
+      showLayoutVersionToggle={false}
+      navbarSearchHidden={settings}
+      menus={menus}
+      menuItems={menuItems}
+      resourceTypeSearchDisabled={true}
+      spotlightPatientsOnly={true}
+      spotlightActions={spotlightActions}
+    >
+      <Suspense fallback={<Loading />}>
+        <Outlet />
+      </Suspense>
+    </AppShell>
+  );
 }

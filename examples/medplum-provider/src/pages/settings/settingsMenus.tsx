@@ -24,15 +24,6 @@ const BILLING_SECTION_ICONS: Record<BillingSettingsSection, JSX.Element> = {
 };
 
 /**
- * Whether a pathname is inside the settings area, which swaps the app navbar for the settings navbar.
- * @param pathname - The current pathname.
- * @returns True when the pathname is under `/Settings`.
- */
-export function isSettingsPathname(pathname: string): boolean {
-  return isUnder(pathname, SETTINGS_BASE_URL);
-}
-
-/**
  * The navbar menus of the settings area: a link back to the app, then one group per settings category.
  * @param accountUrl - The signed-in user's profile under `/Settings`, e.g. `/Settings/Practitioner/123`.
  * @param hasBilling - Whether the project has the billing feature.
