@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Bot, ClientApplication, OperationDefinition } from '@medplum/fhirtypes';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildPackage, generateWebhookProxyCode, resolveWithinPackage } from './build';
@@ -131,6 +131,16 @@ describe('buildPackage', () => {
     expect(resolveWithinPackage('/tmp/pkg', 'dist/bots/a.js', 'file')).toBe('/tmp/pkg/dist/bots/a.js');
   });
 
+  it('refuses a symlink inside the package that points outside it', () => {
+    const packageDir = mkdtempSync(join(tmpdir(), 'pkg-symlink-'));
+    const outsideDir = mkdtempSync(join(tmpdir(), 'pkg-outside-'));
+    writeFileSync(join(outsideDir, 'secret.json'), '{}');
+    symlinkSync(join(outsideDir, 'secret.json'), join(packageDir, 'config.json'));
+    expect(() => resolveWithinPackage(packageDir, 'config.json', 'configQuestionnaire')).toThrow(
+      /resolves outside the package directory/
+    );
+  });
+
   it('exposes a stable impl-project identifier distinct from the display name', () => {
     const built = buildPackage(manifest, { target: 'staging' });
     expect(built.implProject).toBe('demo-impl-v1');
@@ -197,11 +207,12 @@ describe('buildPackage', () => {
     ]);
   });
 
-  it('keys the ClientApplication upsert on name, the only field it can be keyed on', () => {
+  it('keys the ClientApplication upsert on its exact name, the only field it can be keyed on', () => {
     const { installBundle } = buildPackage(manifest, { target: 'staging' });
     const entry = (installBundle.entry ?? []).find((e) => e.resource?.resourceType === 'ClientApplication');
     const client = entry?.resource as ClientApplication;
-    expect(entry?.request?.url).toBe('ClientApplication?name=Demo%20Client');
+    // `name=` alone is a prefix match, which would also find "Demo Client Admin".
+    expect(entry?.request?.url).toBe('ClientApplication?name:exact=Demo%20Client');
     expect(client.name).toBe('Demo Client');
     // `ClientAppDef.identifier` is a manifest-local handle: ClientApplication has
     // no identifier element, so writing one would be silently dropped.
@@ -361,6 +372,25 @@ describe('buildPackage', () => {
       expect(() => buildPackage(dataManifest, { target: 'staging', packageDir })).toThrow(
         /missing request\.method\/url/
       );
+    });
+
+    it.each([
+      ['a delete', { request: { method: 'DELETE', url: 'ValueSet?url=https://example.com/vs/demo' } }],
+      [
+        'an update by id',
+        {
+          resource: { resourceType: 'ValueSet', status: 'active' },
+          request: { method: 'PUT', url: 'ValueSet/demo' },
+        },
+      ],
+    ])('refuses a data-bundle entry that $install would refuse: %s', (_, entry) => {
+      const packageDir = mkdtempSync(join(tmpdir(), 'pkg-data-refused-'));
+      mkdirSync(join(packageDir, 'data'), { recursive: true });
+      writeFileSync(
+        join(packageDir, 'data', 'seed.json'),
+        JSON.stringify({ resourceType: 'Bundle', type: 'transaction', entry: [entry] })
+      );
+      expect(() => buildPackage(dataManifest, { target: 'staging', packageDir })).toThrow(/data bundle/);
     });
   });
 

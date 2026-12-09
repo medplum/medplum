@@ -10,7 +10,7 @@ import type {
   Questionnaire,
   Resource,
 } from '@medplum/fhirtypes';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import {
   botIdentifierSystem,
@@ -303,9 +303,10 @@ function buildConsumerEntries(consumer: ConsumerArtifacts, ctx: EntryContext): B
     };
     // `ca.identifier` is deliberately not written: ClientApplication has no
     // identifier element, and `name` is its only search parameter, so the
-    // upsert has to key on name. Two packages shipping the same client name
-    // into one project would therefore collide.
-    entries.push(putEntry(client, `name=${encodeURIComponent(ca.name)}`));
+    // upsert has to key on name. Exactly: a plain `name=` is a prefix match, so
+    // "Lab" would find a customer's "Lab Results Feed". `$install` refuses to
+    // overwrite a match this package did not install either way.
+    entries.push(putEntry(client, `name:exact=${encodeURIComponent(ca.name)}`));
   }
 
   for (const op of consumer.operations ?? []) {
@@ -361,7 +362,7 @@ function buildConfigQuestionnaireEntry(
   }
   const conditional = questionnaire.url
     ? `url=${encodeURIComponent(questionnaire.url)}`
-    : `name=${encodeURIComponent(questionnaire.name ?? questionnaire.title ?? 'install-config')}`;
+    : `name:exact=${encodeURIComponent(questionnaire.name ?? questionnaire.title ?? 'install-config')}`;
   // Tagged like every other entry. It is authored as a standalone JSON file, so
   // it arrives without the `meta` the generated resources are built with — and
   // an untagged entry is one `$uninstall` cannot find.
@@ -398,14 +399,23 @@ function readDataEntries(
     }
     const bundle = JSON.parse(readFileSync(file, 'utf8')) as Bundle;
     for (const [entryIndex, entry] of (bundle.entry ?? []).entries()) {
+      const where = `data bundle ${relativePath} entry[${entryIndex}]`;
       if (!entry.resource) {
-        continue;
+        throw new Error(`${where} has no resource; an install can only create or update resources.`);
       }
       if (!entry.request?.method || !entry.request.url) {
         throw new Error(
-          `data bundle ${relativePath} entry[${entryIndex}] is missing request.method/url; ` +
+          `${where} is missing request.method/url; ` +
             `without a conditional key, re-install would create a duplicate instead of updating.`
         );
+      }
+      // The forms `$install` accepts; it refuses the whole install otherwise.
+      const { method, url } = entry.request;
+      const queryStart = url.indexOf('?');
+      const path = queryStart >= 0 ? url.slice(0, queryStart) : url;
+      const type = entry.resource.resourceType;
+      if (path !== type || !((method === 'POST' && queryStart < 0) || (method === 'PUT' && queryStart > 0))) {
+        throw new Error(`${where}: ${method} ${url} is not allowed; use POST ${type} or PUT ${type}?<query>.`);
       }
       entries.push({
         ...entry,
@@ -448,9 +458,12 @@ function readConfigQuestionnaire(packageDir: string, configPath: string | undefi
 export function resolveWithinPackage(packageDir: string, relativePath: string, field: string): string {
   const root = resolve(packageDir);
   const file = resolve(root, relativePath);
-  if (file !== root && !file.startsWith(root + sep)) {
+  const outside = (path: string, base: string): boolean => path !== base && !path.startsWith(base + sep);
+  // Checked on the real path too: a symlink inside the package can point anywhere.
+  const target = existsSync(file) ? realpathSync(file) : undefined;
+  if (outside(file, root) || (target && outside(target, realpathSync(root)))) {
     throw new Error(
-      `${field} "${relativePath}" resolves outside the package directory (${file}); refusing to read it.`
+      `${field} "${relativePath}" resolves outside the package directory (${target ?? file}); refusing to read it.`
     );
   }
   return file;
