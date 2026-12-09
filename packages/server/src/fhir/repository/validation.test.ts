@@ -2,15 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createReference } from '@medplum/core';
-import type { ElementDefinition, Observation, Patient, StructureDefinition, ValueSet } from '@medplum/fhirtypes';
+import type {
+  Binary,
+  DicomInstance,
+  ElementDefinition,
+  Observation,
+  Patient,
+  ProjectMembership,
+  StructureDefinition,
+  ValueSet,
+} from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
 import assert from 'node:assert';
 import { resolve } from 'path';
 import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
-import { createTestProject, withTestContext } from '../../test.setup';
+import { addTestUser, createTestProject, withTestContext } from '../../test.setup';
 import type { Repository } from '../repo';
+import { getProjectSystemRepo } from '../repo';
 
 describe('Repository validation', () => {
   const rawUsCorePatientProfile = readFileSync(resolve(__dirname, '../__test__/us-core-patient.json'), 'utf8');
@@ -203,6 +213,122 @@ describe('Repository validation', () => {
         );
       }));
   });
+
+  test('ProjectMembership user must be readable by the author', async () =>
+    withTestContext(async () => {
+      const { project, repo } = await createTestProject({ withRepo: true, membership: { admin: true } });
+      const own = await addTestUser(project, {
+        resourceType: 'Patient',
+        accessPolicy: { resourceType: 'AccessPolicy' },
+      });
+      expect(own.user.project?.reference).toBe(`Project/${project.id}`);
+
+      const { project: otherProject } = await createTestProject();
+      const otherPatient = await addTestUser(otherProject, {
+        resourceType: 'Patient',
+        accessPolicy: { resourceType: 'AccessPolicy' },
+      });
+      expect(otherPatient.user.project?.reference).toBe(`Project/${otherProject.id}`);
+      const otherPractitioner = await addTestUser(otherProject);
+      expect(otherPractitioner.user.project).toBeUndefined();
+
+      const membership = {
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        profile: createReference(own.profile),
+      } satisfies Partial<ProjectMembership>;
+
+      // A project admin cannot name a User of another project, or a server-scoped User, by id
+      for (const user of [otherPatient.user, otherPractitioner.user]) {
+        await expect(
+          repo.createResource<ProjectMembership>({ ...membership, user: createReference(user) })
+        ).rejects.toThrow(`Cannot resolve 'User/${user.id}'`);
+      }
+
+      // A User of the admin's own project is allowed, and an unchanged user is not checked again
+      const created = await repo.createResource<ProjectMembership>({ ...membership, user: createReference(own.user) });
+      expect(created.user?.reference).toBe(`User/${own.user.id}`);
+      const updated = await repo.updateResource<ProjectMembership>({ ...created, active: false });
+      expect(updated.active).toBe(false);
+
+      // The system repository, used by invite, is not restricted
+      const systemRepo = await getProjectSystemRepo(project);
+      const invited = await systemRepo.createResource<ProjectMembership>({
+        ...membership,
+        user: createReference(otherPractitioner.user),
+      });
+      expect((await repo.updateResource<ProjectMembership>({ ...invited, active: false })).active).toBe(false);
+    }));
+
+  test('DicomInstance raw must be readable by the author', async () =>
+    withTestContext(async () => {
+      const { project, repo } = await createTestProject({
+        withRepo: true,
+        accessPolicy: { resource: [{ resourceType: 'DicomInstance' }, { resourceType: 'Binary' }] },
+      });
+      const systemRepo = await getProjectSystemRepo(project);
+      const patient = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const restricted = await systemRepo.createResource<Binary>({
+        resourceType: 'Binary',
+        contentType: 'application/dicom',
+        securityContext: createReference(patient),
+      });
+      const readable = await repo.createResource<Binary>({ resourceType: 'Binary', contentType: 'application/dicom' });
+      const { repo: otherRepo } = await createTestProject({ withRepo: true });
+      const other = await otherRepo.createResource<Binary>({
+        resourceType: 'Binary',
+        contentType: 'application/dicom',
+      });
+
+      const instance = {
+        resourceType: 'DicomInstance',
+        study: { display: 'study' },
+        series: { display: 'series' },
+        sopClassUid: '1.2.3',
+        sopInstanceUid: randomUUID(),
+        metadata: '{}',
+      } satisfies Partial<DicomInstance>;
+
+      // Neither a file of another project nor one whose security context the author cannot read
+      for (const binary of [other, restricted]) {
+        await expect(repo.createResource<DicomInstance>({ ...instance, raw: createReference(binary) })).rejects.toThrow(
+          `Cannot resolve 'Binary/${binary.id}'`
+        );
+      }
+
+      const created = await repo.createResource<DicomInstance>({ ...instance, raw: createReference(readable) });
+      await expect(
+        repo.updateResource<DicomInstance>({ ...created, raw: createReference(restricted) })
+      ).rejects.toThrow(`Cannot resolve 'Binary/${restricted.id}'`);
+
+      // A file bound to the instance being created is accepted, as STOW-RS stores it, but only in the same project
+      const id = repo.generateId('DicomInstance');
+      const bound = await repo.createResource<Binary>({
+        resourceType: 'Binary',
+        contentType: 'application/dicom',
+        securityContext: { reference: `DicomInstance/${id}` },
+      });
+      await expect(
+        repo.createResource<DicomInstance>({ ...instance, id, raw: createReference(bound) }, { assignedId: true })
+      ).resolves.toMatchObject({ id });
+      const otherId = repo.generateId('DicomInstance');
+      const otherBound = await otherRepo.createResource<Binary>({
+        resourceType: 'Binary',
+        contentType: 'application/dicom',
+        securityContext: { reference: `DicomInstance/${otherId}` },
+      });
+      await expect(
+        repo.createResource<DicomInstance>(
+          { ...instance, id: otherId, sopInstanceUid: randomUUID(), raw: createReference(otherBound) },
+          { assignedId: true }
+        )
+      ).rejects.toThrow(`Cannot resolve 'Binary/${otherBound.id}'`);
+
+      // The system repository is not restricted, and an unchanged raw is not checked again
+      const moved = await systemRepo.updateResource<DicomInstance>({ ...created, raw: createReference(restricted) });
+      const updated = await repo.updateResource<DicomInstance>({ ...moved, numberOfFrames: 1 });
+      expect(updated.raw.reference).toBe(`Binary/${restricted.id}`);
+    }));
 
   test('Project default profiles', async () =>
     withTestContext(async () => {

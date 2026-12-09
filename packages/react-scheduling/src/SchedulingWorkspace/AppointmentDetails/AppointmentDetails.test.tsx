@@ -246,7 +246,10 @@ describe('AppointmentDetails', () => {
     expect(screen.getByText('Confirmed')).toBeInTheDocument();
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save Changes' })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const edit = await screen.findByRole('button', { name: 'Edit' });
+    await act(async () => {
+      fireEvent.click(edit);
+    });
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeInTheDocument();
     expect(screen.getByText('Miles Cooper')).toBeInTheDocument();
     expect(cancelButton()).not.toBeInTheDocument();
@@ -257,7 +260,7 @@ describe('AppointmentDetails', () => {
 
     expect(screen.getByText('Status').nextElementSibling).toHaveTextContent('booked');
     expect(await screen.findByText('Miles Cooper')).toBeInTheDocument();
-    expect(screen.getByText('Ultrasound Imaging')).toBeInTheDocument();
+    expect(await screen.findByText('Ultrasound Imaging')).toBeInTheDocument();
     expect(screen.getByText('Bring prior films')).toBeInTheDocument();
     // Everyone but the patient, named from their own resources rather than the references' displays.
     expect(await screen.findByText('Dr. Maya Rivera')).toBeInTheDocument();
@@ -677,19 +680,17 @@ describe('AppointmentDetails', () => {
     expect(rescheduleButton()).not.toBeInTheDocument();
   });
 
-  test('takes back the room the reschedule form was given when the view is left', async () => {
-    // A host widens itself to lay the times beside the form; leaving the view takes the
-    // form away, so the width goes back with it whether or not a search was open.
-    const onToggleTimeFinder = vi.fn();
+  test('tells a host when the reschedule form opens and closes, so it can make room for the times', async () => {
+    const onToggleRescheduling = vi.fn();
     renderWithMedplum(
-      <AppointmentDetails appointment={BOOKED_APPOINTMENT} onToggleTimeFinder={onToggleTimeFinder} />,
+      <AppointmentDetails appointment={BOOKED_APPOINTMENT} onToggleRescheduling={onToggleRescheduling} />,
       medplum
     );
 
     await userEvent.click(rescheduleButton() as HTMLElement);
     await userEvent.click(await screen.findByRole('button', { name: 'Back to Appointment Details' }));
 
-    expect(onToggleTimeFinder).toHaveBeenLastCalledWith(false);
+    expect(onToggleRescheduling.mock.calls).toEqual([[true], [false]]);
   });
 
   test('swaps the details for the form that moves the visit, and back again', async () => {
@@ -758,7 +759,11 @@ describe('AppointmentDetails editing', () => {
       />,
       medplum
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const edit = await screen.findByRole('button', { name: 'Edit' });
+    await act(async () => {
+      fireEvent.click(edit);
+    });
+    await settleAutocomplete();
   }
 
   function saveButton(): HTMLElement {

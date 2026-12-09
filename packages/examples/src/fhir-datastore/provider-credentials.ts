@@ -57,6 +57,100 @@ const joeSmith: Practitioner =
       },
       //...
       // end-block license
+      // start-block dea
+      // DEA Registration: New York
+      {
+        identifier: [
+          {
+            type: {
+              coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0203', code: 'DEA' }],
+            },
+            system: 'http://terminology.hl7.org/NamingSystem/USDEANumber',
+            value: 'AS1234563',
+          },
+        ],
+        code: {
+          coding: [
+            {
+              system: 'http://terminology.hl7.org/CodeSystem/v2-0203',
+              code: 'DEA',
+              display: 'Drug Enforcement Administration registration number',
+            },
+          ],
+          text: 'DEA Registration',
+        },
+        // Registration expiration date
+        period: {
+          end: '2027-06-30',
+        },
+        issuer: {
+          display: 'Drug Enforcement Administration',
+        },
+        // Extension: DEA Registration valid in NY
+        extension: [
+          {
+            url: 'http://hl7.org/fhir/us/davinci-pdex-plan-net/StructureDefinition/practitioner-qualification',
+            extension: [
+              {
+                url: 'status',
+                valueCode: 'active',
+              },
+              {
+                url: 'whereValid',
+                valueCodeableConcept: {
+                  coding: [{ system: 'https://www.usps.com/', code: 'NY' }],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      // DEA Registration: New Jersey
+      {
+        identifier: [
+          {
+            type: {
+              coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0203', code: 'DEA' }],
+            },
+            system: 'http://terminology.hl7.org/NamingSystem/USDEANumber',
+            value: 'AS7654329',
+          },
+        ],
+        code: {
+          coding: [
+            {
+              system: 'http://terminology.hl7.org/CodeSystem/v2-0203',
+              code: 'DEA',
+              display: 'Drug Enforcement Administration registration number',
+            },
+          ],
+          text: 'DEA Registration',
+        },
+        period: {
+          end: '2028-01-31',
+        },
+        issuer: {
+          display: 'Drug Enforcement Administration',
+        },
+        extension: [
+          {
+            url: 'http://hl7.org/fhir/us/davinci-pdex-plan-net/StructureDefinition/practitioner-qualification',
+            extension: [
+              {
+                url: 'status',
+                valueCode: 'active',
+              },
+              {
+                url: 'whereValid',
+                valueCodeableConcept: {
+                  coding: [{ system: 'https://www.usps.com/', code: 'NJ' }],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      // end-block dea
       // start-block specialty
       // Internal Medicine Certification
       {

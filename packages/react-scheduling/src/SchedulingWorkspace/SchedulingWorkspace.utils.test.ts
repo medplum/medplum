@@ -4,11 +4,12 @@ import type { WithId } from '@medplum/core';
 import { TimezoneExtensionURI } from '@medplum/core';
 import type { Appointment, Practitioner, Schedule, Slot } from '@medplum/fhirtypes';
 import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
-import { formatZonedTime, isViewerTimezone } from '../AppointmentFinder/AppointmentFinder.times';
+import { formatZonedTime, isViewerTimezone } from '../timezones';
 import {
   filterSlotsByDrawnAppointments,
   formatWhen,
   getCalendarTimezones,
+  getFormCandidates,
   isPastEditWindow,
 } from './SchedulingWorkspace.utils';
 
@@ -153,5 +154,24 @@ describe('filterSlotsByDrawnAppointments', () => {
       drawnVisit,
       drawnBuffer,
     ]);
+  });
+});
+
+describe('getFormCandidates', () => {
+  const rivera: ScheduleCandidate = { schedule: SCHEDULE, actorResource: undefined };
+  const room: ScheduleCandidate = {
+    schedule: { resourceType: 'Schedule', id: 'exam-room-a-schedule', actor: [{ reference: 'Location/exam-room-a' }] },
+    actorResource: undefined,
+  };
+  const found = { Practitioner: [rivera], Location: [room], Device: [] };
+
+  test('Lists a calendar named in several rows once', () => {
+    const selections = {
+      Practitioner: [
+        { id: 'first', candidates: [rivera] },
+        { id: 'second', candidates: [rivera] },
+      ],
+    };
+    expect(getFormCandidates(found, selections)).toStrictEqual([rivera]);
   });
 });

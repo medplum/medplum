@@ -29,10 +29,10 @@
     "@docsearch/js": "5.2.0",
     "@medplum/core": "5.2.18",
     "@swup/preload-plugin": "3.2.12",
-    "@tabler/icons": "3.51.0",
-    "hugo-bin": "0.167.0",
+    "@tabler/icons": "3.55.0",
+    "hugo-bin": "0.169.0",
     "infima": "0.2.0-alpha.45",
-    "mermaid": "12.3.0",
+    "mermaid": "12.4.1",
     "open-color": "1.9.1",
     "rimraf": "6.1.4",
     "swup": "4.10.0"

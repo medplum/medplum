@@ -2,20 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import { SendEmailCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import type { WithId } from '@medplum/core';
-import { allOk, badRequest, getReferenceString, OAuthGrantType } from '@medplum/core';
-import type { Login, Project, Reference, User } from '@medplum/fhirtypes';
+import { allOk, badRequest, createReference, getReferenceString, OAuthGrantType } from '@medplum/core';
+import type { ClientApplication, Login, Project, ProjectMembership, Reference, User } from '@medplum/fhirtypes';
 import type { AwsClientStub } from 'aws-sdk-client-mock';
 import { mockClient } from 'aws-sdk-client-mock';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import type { ParsedMail } from 'mailparser';
 import { simpleParser } from 'mailparser';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { authenticator } from 'otplib';
 import request from 'supertest';
 import { inviteUser } from '../admin/invite';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
-import { MFA_LOGIN_EXPIRATION_MS, MFA_USER_ATTEMPT_LIMIT } from '../constants';
+import { MFA_LOGIN_ATTEMPT_LIMIT, MFA_LOGIN_EXPIRATION_MS, MFA_USER_ATTEMPT_LIMIT } from '../constants';
 import { getGlobalSystemRepo } from '../fhir/repo';
 import { rotateLoginRefreshSecret } from '../oauth/token';
 import { getRateLimitRedis } from '../redis';
@@ -29,6 +30,15 @@ import {
   getEnrolledMfaMethods,
   sendMfaEmailCode,
 } from './utils';
+
+const { mockCreateTransport } = vi.hoisted(() => ({
+  mockCreateTransport: vi.fn(() => ({ sendMail: vi.fn().mockResolvedValue({ messageId: '123' }) })),
+}));
+
+vi.mock('nodemailer', () => ({
+  createTransport: mockCreateTransport,
+  default: { createTransport: mockCreateTransport },
+}));
 
 const app = express();
 
@@ -59,6 +69,27 @@ async function setProjectSetting(project: WithId<Project>, name: string, valueSt
  */
 async function setAllowedMfaMethods(project: WithId<Project>, value: string): Promise<void> {
   await setProjectSetting(project, 'allowedMfaMethods', value);
+}
+
+/**
+ * Configures the project to send its email through its own SMTP relay.
+ * @param project - The project to update.
+ */
+async function setProjectSmtp(project: WithId<Project>): Promise<void> {
+  await withTestContext(async () => {
+    const systemRepo = getGlobalSystemRepo();
+    const current = await systemRepo.readResource<Project>('Project', project.id);
+    await systemRepo.updateResource<Project>({
+      ...current,
+      secret: [
+        { name: 'smtpHost', valueString: 'smtp.project.example.com' },
+        { name: 'smtpPort', valueInteger: 587 },
+        { name: 'smtpUsername', valueString: 'projectuser' },
+        { name: 'smtpPassword', valueString: 'projectpass' },
+        { name: 'smtpFromAddress', valueString: 'support@project.example.com' },
+      ],
+    });
+  });
 }
 
 /**
@@ -96,30 +127,56 @@ function parseEnrollUriLabels(enrollUri: string): { issuer: string | null; label
 }
 
 /**
- * Enrolls the authenticated user in email-based MFA via the reverification flow:
- * requests an emailed code, reads it, and submits it to `/enroll`. Mirrors how
- * the Security page enrolls email MFA, where the user must prove control of
- * their email before the factor is added.
+ * Emails a verification code to the authenticated user via `/send-email-challenge`.
  * @param accessToken - The user's access token.
+ * @returns The emailed code.
  */
-async function enrollEmailMfa(accessToken: string): Promise<void> {
+async function requestEmailCode(accessToken: string): Promise<string> {
   const challenge = await request(app)
     .post('/auth/mfa/send-email-challenge')
     .set('Authorization', `Bearer ${accessToken}`)
     .type('json')
     .send({});
   if (challenge.status !== 200) {
-    throw new Error('Failed to send enrollment email: ' + JSON.stringify(challenge.body));
+    throw new Error('Failed to send verification email: ' + JSON.stringify(challenge.body));
   }
-  const code = await getCodeFromEmail();
+  return getCodeFromEmail();
+}
+
+/**
+ * Enrolls the authenticated user in email-based MFA via the reverification flow:
+ * requests an emailed code, reads it, and submits it to `/enroll`. Mirrors how
+ * the Security page enrolls email MFA, where the user must prove control of
+ * their email before the factor is added.
+ * @param accessToken - The user's access token.
+ * @param enrolledFactorToken - A code from an enrolled method, required when the user already has MFA.
+ */
+async function enrollEmailMfa(accessToken: string, enrolledFactorToken?: string): Promise<void> {
+  const code = await requestEmailCode(accessToken);
   const res = await request(app)
     .post('/auth/mfa/enroll')
     .set('Authorization', `Bearer ${accessToken}`)
     .type('json')
-    .send({ method: 'email', token: code });
+    .send({ method: 'email', token: code, enrolledFactorToken });
   if (res.status !== 200) {
     throw new Error('Failed to enroll in email MFA: ' + JSON.stringify(res.body));
   }
+}
+
+/**
+ * Returns an authenticator code for the previous time step. The default window still accepts it,
+ * and spending it leaves the current code free for a later step of the test.
+ * The code leaves the window when the next step starts, so near the end of a step this waits for
+ * the next one, leaving the caller time to use the code.
+ * @param secret - The authenticator secret.
+ * @returns The authenticator code.
+ */
+async function previousTotpCode(secret: string): Promise<string> {
+  const remainingMs = 30_000 - (Date.now() % 30_000);
+  if (remainingMs < 2_000) {
+    await sleep(remainingMs);
+  }
+  return authenticator.clone({ epoch: Date.now() - 30_000 }).generate(secret);
 }
 
 /**
@@ -215,6 +272,85 @@ describe('MFA', () => {
     const res4 = await send().set('Authorization', `Bearer ${res3.body.access_token}`);
     expect(res4).toHaveStatus(issuedTokenStatus);
     expect(res4.body.enrollUri).toBeUndefined();
+  });
+
+  test('Status requires a login in the project that owns the user', async () => {
+    const { project: ownerProject, client: ownerClient } = await withTestContext(() =>
+      createTestProject({ withClient: true, membership: { admin: true } })
+    );
+    const { user, membership: ownerMembership } = await withTestContext(() =>
+      inviteUser({
+        project: ownerProject,
+        resourceType: 'Patient',
+        firstName: 'Scoped',
+        lastName: 'User',
+        email: `user${randomUUID()}@example.com`,
+        sendEmail: false,
+      })
+    );
+    expect(user.project?.reference).toBe(getReferenceString(ownerProject));
+
+    const { project, client } = await withTestContext(() =>
+      createTestProject({ withClient: true, membership: { admin: true } })
+    );
+    const { profile } = await withTestContext(() => addTestUser(project));
+    const membership = await withTestContext(() =>
+      getGlobalSystemRepo().createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: createReference(user),
+        profile: createReference(profile),
+      })
+    );
+
+    const getMfaStatus = async (
+      issuer: WithId<ClientApplication>,
+      target: WithId<ProjectMembership>
+    ): Promise<request.Response> => {
+      const res1 = await request(app)
+        .post('/auth/preauthorize')
+        .set('Authorization', 'Basic ' + Buffer.from(issuer.id + ':' + issuer.secret).toString('base64'))
+        .set('X-Medplum-On-Behalf-Of', getReferenceString(target))
+        .type('json')
+        .send({ clientId: issuer.id });
+      expect(res1).toHaveStatus(200);
+      const res2 = await request(app).post('/oauth2/token').type('form').send({
+        grant_type: OAuthGrantType.PreAuthorizedCode,
+        client_id: issuer.id,
+        'pre-authorized_code': res1.body.preAuthorizedCode,
+      });
+      expect(res2).toHaveStatus(200);
+      return request(app).get('/auth/mfa/status').set('Authorization', `Bearer ${res2.body.access_token}`);
+    };
+
+    const res1 = await getMfaStatus(client, membership);
+    expect(res1).toHaveStatus(403);
+    expect(res1.body.email).toBeUndefined();
+
+    const res2 = await getMfaStatus(ownerClient, ownerMembership);
+    expect(res2).toHaveStatus(200);
+  });
+
+  test('Status requires the membership user to match the login user', async () => {
+    const { project } = await withTestContext(() => createTestProject());
+    const { accessToken, membership } = await withTestContext(() => addTestUser(project));
+    const { user: other } = await withTestContext(() =>
+      inviteUser({
+        project,
+        resourceType: 'Practitioner',
+        firstName: 'Other',
+        lastName: 'User',
+        email: `other${randomUUID()}@example.com`,
+        sendEmail: false,
+      })
+    );
+    await withTestContext(() =>
+      getGlobalSystemRepo().updateResource<ProjectMembership>({ ...membership, user: createReference(other) })
+    );
+
+    const res = await request(app).get('/auth/mfa/status').set('Authorization', `Bearer ${accessToken}`);
+    expect(res).toHaveStatus(403);
+    expect(res.body.email).toBeUndefined();
   });
 
   test('Login with SMART resource scopes cannot read status', async () => {
@@ -1057,7 +1193,7 @@ describe('MFA', () => {
     expect(enrollTotp).toHaveStatus(200);
 
     // Add email as a second method (reverifying the email via a code)
-    await enrollEmailMfa(accessToken);
+    await enrollEmailMfa(accessToken, await previousTotpCode(totpSecret));
 
     const status2 = await request(app).get('/auth/mfa/status').set('Authorization', `Bearer ${accessToken}`);
     expect(status2.body.enrolledMethods).toEqual(expect.arrayContaining(['totp', 'email']));
@@ -1102,7 +1238,7 @@ describe('MFA', () => {
       .set('Authorization', `Bearer ${accessToken}`)
       .type('json')
       .send({ method: 'totp', token: authenticator.generate(totpSecret) });
-    await enrollEmailMfa(accessToken);
+    await enrollEmailMfa(accessToken, await previousTotpCode(totpSecret));
 
     const loginRes = await request(app).post('/auth/login').type('json').send({ email, password, scope: 'openid' });
     expect(loginRes.body.mfaRequired).toBe(true);
@@ -1345,6 +1481,108 @@ describe('MFA', () => {
     expect(res.body).toMatchObject(badRequest('Email MFA not available'));
   });
 
+  test('send-email-challenge uses the server relay for a server-scoped user', async () => {
+    const email = `email-mfa${randomUUID()}@example.com`;
+    const { accessToken, project } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Email',
+        lastName: 'Relay',
+        projectName: `Project SMTP ${randomUUID()}`,
+        email,
+        password: 'password!@#',
+      })
+    );
+    await setAllowedMfaMethods(project, 'totp,email');
+    await setProjectSmtp(project);
+    mockCreateTransport.mockClear();
+    mockSESv2Client.resetHistory();
+
+    const res = await request(app)
+      .post('/auth/mfa/send-email-challenge')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .type('json')
+      .send({});
+    expect(res).toHaveStatus(200);
+
+    expect(mockCreateTransport).not.toHaveBeenCalled();
+    expect(mockSESv2Client.commandCalls(SendEmailCommand)).toHaveLength(1);
+    const parsed = await getLastEmail();
+    expect(parsed.to).toMatchObject({ text: email });
+    expect(parsed.from?.text).not.toContain('support@project.example.com');
+  });
+
+  test('Sign-in codes for a server-scoped user use the server relay, not the project SMTP relay', async () => {
+    const email = `email-mfa${randomUUID()}@example.com`;
+    const password = 'password!@#';
+    const { accessToken, project: homeProject } = await withTestContext(() =>
+      registerNew({ firstName: 'Email', lastName: 'Home', projectName: `Home ${randomUUID()}`, email, password })
+    );
+    await setAllowedMfaMethods(homeProject, 'totp,email');
+    await enrollEmailMfa(accessToken);
+
+    // The same server-scoped user also belongs to a project that sends through its own SMTP relay
+    const { project: smtpProject } = await withTestContext(() =>
+      registerNew({ firstName: 'Email', lastName: 'Other', projectName: `Other ${randomUUID()}`, email, password })
+    );
+    await setProjectSmtp(smtpProject);
+    mockCreateTransport.mockClear();
+    mockSESv2Client.resetHistory();
+
+    // Email is the only factor, so signing in to that project sends a code right away
+    const loginRes = await request(app)
+      .post('/auth/login')
+      .type('json')
+      .send({ email, password, scope: 'openid', projectId: smtpProject.id });
+    expect(loginRes).toHaveStatus(200);
+    expect(loginRes.body.mfaRequired).toBe(true);
+
+    // Resending goes the same way
+    const resendRes = await request(app).post('/auth/mfa/send-email').type('json').send({ login: loginRes.body.login });
+    expect(resendRes).toHaveStatus(200);
+
+    expect(mockCreateTransport).not.toHaveBeenCalled();
+    expect(mockSESv2Client.commandCalls(SendEmailCommand)).toHaveLength(2);
+    const parsed = await getLastEmail();
+    expect(parsed.to).toMatchObject({ text: email });
+    expect(parsed.from?.text).not.toContain('support@project.example.com');
+  });
+
+  test('MFA codes use the project SMTP relay only for users of that project', async () => {
+    const { project: created } = await createTestProject();
+    await setProjectSmtp(created);
+    const systemRepo = getGlobalSystemRepo();
+    const project = await systemRepo.readResource<Project>('Project', created.id);
+
+    for (const [userProject, expectProjectSmtp] of [
+      [createReference(project), true],
+      [undefined, false],
+    ] as const) {
+      const user = await withTestContext(() =>
+        systemRepo.createResource<User>({
+          resourceType: 'User',
+          firstName: 'Email',
+          lastName: 'Scope',
+          email: `email-scope${randomUUID()}@example.com`,
+          project: userProject,
+        })
+      );
+      const login = await withTestContext(() =>
+        systemRepo.createResource<Login>({
+          resourceType: 'Login',
+          user: createReference(user),
+          project: createReference(project),
+          authMethod: 'password',
+          authTime: new Date().toISOString(),
+        })
+      );
+      mockCreateTransport.mockClear();
+      mockSESv2Client.resetHistory();
+      await withTestContext(() => sendMfaEmailCode(login, user, project));
+      expect(mockCreateTransport).toHaveBeenCalledTimes(expectProjectSmtp ? 1 : 0);
+      expect(mockSESv2Client.commandCalls(SendEmailCommand)).toHaveLength(expectProjectSmtp ? 0 : 1);
+    }
+  });
+
   /**
    * Enrolls the user (identified by `accessToken`) in both TOTP and email MFA.
    * @param accessToken - The user's access token.
@@ -1360,7 +1598,7 @@ describe('MFA', () => {
       .type('json')
       .send({ method: 'totp', token: authenticator.generate(secret) });
 
-    await enrollEmailMfa(accessToken);
+    await enrollEmailMfa(accessToken, await previousTotpCode(secret));
 
     return secret;
   }
@@ -1549,6 +1787,121 @@ describe('MFA', () => {
       .send({ method: 'sms', token: authenticator.generate(secret) });
     expect(badMethod).toHaveStatus(400);
     expect(badMethod.body).toMatchObject(badRequest('Invalid method'));
+  });
+
+  /**
+   * Registers a user in a project that allows both MFA methods.
+   * @returns The user's access token and a helper that POSTs JSON with it.
+   */
+  async function registerWithBothMethodsAllowed(): Promise<{
+    accessToken: string;
+    post: (path: string, body: object) => request.Test;
+  }> {
+    const { accessToken, project } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Add',
+        lastName: 'Method',
+        projectName: `Add Method Project ${randomUUID()}`,
+        email: `add-method${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+    await setAllowedMfaMethods(project, 'totp,email');
+    const post = (path: string, body: object): request.Test =>
+      request(app).post(path).set('Authorization', `Bearer ${accessToken}`).type('json').send(body);
+    return { accessToken, post };
+  }
+
+  async function getEnrolledMethods(accessToken: string): Promise<string[]> {
+    const status = await request(app).get('/auth/mfa/status').set('Authorization', `Bearer ${accessToken}`);
+    return status.body.enrolledMethods;
+  }
+
+  test('Adding TOTP to email MFA requires an emailed code', async () => {
+    const { accessToken, post } = await registerWithBothMethodsAllowed();
+    await enrollEmailMfa(accessToken);
+
+    // The secret offered by /status confirms the new authenticator, but cannot add it on its own
+    const status = await request(app).get('/auth/mfa/status').set('Authorization', `Bearer ${accessToken}`);
+    const secret = new URL(status.body.enrollUri).searchParams.get('secret') as string;
+    const token = authenticator.generate(secret);
+    const missing = await post('/auth/mfa/enroll', { method: 'totp', token });
+    expect(missing).toHaveStatus(400);
+    expect(missing.body).toMatchObject(badRequest('Missing enrolled factor token'));
+    const ownCode = await post('/auth/mfa/enroll', { method: 'totp', token, enrolledFactorToken: token });
+    expect(ownCode).toHaveStatus(400);
+    expect(ownCode.body).toMatchObject(badRequest('Invalid enrolled factor token'));
+
+    // Nor can its codes remove the email method
+    for (const body of [{ token }, { method: 'email', token }]) {
+      const disable = await post('/auth/mfa/disable', body);
+      expect(disable).toHaveStatus(400);
+      expect(disable.body).toMatchObject(badRequest('Invalid token'));
+    }
+    expect(await getEnrolledMethods(accessToken)).toEqual(['email']);
+
+    const code = await requestEmailCode(accessToken);
+    const enroll = await post('/auth/mfa/enroll', { method: 'totp', token, enrolledFactorToken: code });
+    expect(enroll).toHaveStatus(200);
+    expect(await getEnrolledMethods(accessToken)).toEqual(['email', 'totp']);
+
+    // The emailed code is spent
+    const reuse = await post('/auth/mfa/disable', { method: 'totp', token: code });
+    expect(reuse).toHaveStatus(400);
+    expect(reuse.body).toMatchObject(badRequest('Invalid token'));
+  });
+
+  test('Adding email to TOTP MFA requires an authenticator code', async () => {
+    const { accessToken, post } = await registerWithBothMethodsAllowed();
+    const secret = await enrollTotpMfa(accessToken);
+
+    const code = await requestEmailCode(accessToken);
+    const missing = await post('/auth/mfa/enroll', { method: 'email', token: code });
+    expect(missing).toHaveStatus(400);
+    expect(missing.body).toMatchObject(badRequest('Missing enrolled factor token'));
+    const ownCode = await post('/auth/mfa/enroll', { method: 'email', token: code, enrolledFactorToken: code });
+    expect(ownCode).toHaveStatus(400);
+    expect(ownCode.body).toMatchObject(badRequest('Invalid enrolled factor token'));
+    expect(await getEnrolledMethods(accessToken)).toEqual(['totp']);
+
+    // The authenticator code is checked last, so a wrong emailed code does not spend it
+    const totpCode = authenticator.generate(secret);
+    const wrongCode = await post('/auth/mfa/enroll', {
+      method: 'email',
+      token: code === '000000' ? '111111' : '000000',
+      enrolledFactorToken: totpCode,
+    });
+    expect(wrongCode).toHaveStatus(400);
+    expect(wrongCode.body).toMatchObject(badRequest('Invalid token'));
+
+    const enroll = await post('/auth/mfa/enroll', { method: 'email', token: code, enrolledFactorToken: totpCode });
+    expect(enroll).toHaveStatus(200);
+    expect(await getEnrolledMethods(accessToken)).toEqual(['totp', 'email']);
+
+    // The authenticator code is spent
+    const reuse = await post('/auth/mfa/disable', { method: 'email', token: totpCode });
+    expect(reuse).toHaveStatus(400);
+    expect(reuse.body).toMatchObject(badRequest('Invalid token'));
+  });
+
+  test('Codes for an enrolled method are attempt limited', async () => {
+    const { accessToken, post } = await registerWithBothMethodsAllowed();
+    const secret = await enrollTotpMfa(accessToken);
+    const code = await requestEmailCode(accessToken);
+
+    for (let i = 0; i < MFA_LOGIN_ATTEMPT_LIMIT; i++) {
+      const res = await post('/auth/mfa/enroll', { method: 'email', token: code, enrolledFactorToken: 'INVALID' });
+      expect(res).toHaveStatus(400);
+      expect(res.body).toMatchObject(badRequest('Invalid enrolled factor token'));
+    }
+
+    // Even a valid code is refused now, here and at /disable, which shares the limit
+    const totpCode = authenticator.generate(secret);
+    const enroll = await post('/auth/mfa/enroll', { method: 'email', token: code, enrolledFactorToken: totpCode });
+    expect(enroll).toHaveStatus(429);
+    const disable = await post('/auth/mfa/disable', { token: totpCode });
+    expect(disable).toHaveStatus(429);
+    expect(await getEnrolledMethods(accessToken)).toEqual(['totp']);
   });
 
   /**
@@ -2225,13 +2578,13 @@ describe('MFA', () => {
       new URL(body.enrollUri).searchParams.get('secret') as string;
     const startLogin = async (): Promise<any> =>
       (await request(app).post('/auth/login').type('json').send({ email, password, scope: 'openid' })).body;
-    const getStatus = async (): Promise<any> =>
+    const getMfaStatus = async (): Promise<any> =>
       (await request(app).get('/auth/mfa/status').set('Authorization', `Bearer ${accessToken}`)).body;
 
     // Each login and session is offered its own secret, stable across repeated reads
     const otherLogin = await startLogin();
-    const sessionSecret = getSecret(await getStatus());
-    expect(getSecret(await getStatus())).toBe(sessionSecret);
+    const sessionSecret = getSecret(await getMfaStatus());
+    expect(getSecret(await getMfaStatus())).toBe(sessionSecret);
     const login = await startLogin();
     const secret = getSecret(login);
     expect(getSecret((await request(app).get(`/auth/login/${login.login}`)).body)).toBe(secret);
@@ -2810,7 +3163,7 @@ describe('MFA', () => {
         mfaEnrolled: true,
         mfaSecret: secret,
       } as WithId<User>;
-      const login = { resourceType: 'Login' } as Login;
+      const login = { resourceType: 'Login', id: randomUUID(), user: createReference(legacyUser) } as Login;
 
       expect(await verifyConnectedFactor(legacyUser, login, authenticator.generate(secret))).toBe(true);
       expect(await verifyConnectedFactor(legacyUser, login, '000000')).toBe(false);

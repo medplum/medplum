@@ -227,6 +227,7 @@ async function exportDeletedResourceType(
       filters: [
         { code: '_deleted', operator: Operator.EQUALS, value: 'true' },
         { code: '_lastUpdated', operator: Operator.GREATER_THAN_OR_EQUALS, value: since },
+        { code: '_lastUpdated', operator: Operator.LESS_THAN_OR_EQUALS, value: exporter.transactionTime },
       ],
       sortRules: [{ code: '_lastUpdated', descending: false }],
     },
@@ -258,7 +259,11 @@ export async function exportResourceType<T extends Resource>(
     const searchRequest: SearchRequest<T> = {
       resourceType,
       count,
-      filters: [...sinceFilters, ...(typeFilter?.filters ?? [])],
+      filters: [
+        ...sinceFilters,
+        { code: '_lastUpdated', operator: Operator.LESS_THAN_OR_EQUALS, value: exporter.transactionTime },
+        ...(typeFilter?.filters ?? []),
+      ],
       sortRules: [{ code: '_lastUpdated', descending: false }],
     };
     await repo.processAllResources(searchRequest, async (resource) => {
