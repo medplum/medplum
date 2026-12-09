@@ -84,8 +84,20 @@ export const PACKAGE_IDENTIFIER_SYSTEM = 'https://medplum.com/package';
  * names are neither unique nor privileged, so a name-only lookup would let any
  * project that happens to share the conventional name receive a package's impl
  * bots and become the target every install links to.
+ *
+ * The identifier is not privileged either, since any project admin can set
+ * `Project.identifier` on their own project. A project is an impl project only
+ * when it also carries {@link PACKAGE_IMPL_PROJECT_SETTING}.
  */
 export const PACKAGE_IMPL_PROJECT_IDENTIFIER_SYSTEM = 'https://medplum.com/package-impl-project';
+
+/**
+ * `Project.systemSetting` name that marks a project as a marketplace impl project.
+ * Its `valueString` is the project's impl identifier value. Only a super admin can
+ * write `systemSetting`, which is what makes this the proof that the identifier
+ * search alone is not.
+ */
+export const PACKAGE_IMPL_PROJECT_SETTING = 'marketplaceImplProject';
 
 /**
  * Returns the stable identifier value for a package's impl project.

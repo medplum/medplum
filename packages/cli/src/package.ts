@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getReferenceString } from '@medplum/core';
 import type { PackageManifest, TargetEnv, ValidationIssue } from '@medplum/package-types';
-import { buildPackage, loadManifest, validateManifestObject, validateManifestSource } from '@medplum/package-types';
+import { buildPackage, evaluateManifestSource, validateManifestObject } from '@medplum/package-types';
 import { Option } from 'commander';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -45,26 +45,18 @@ function manifestPathFor(packageDir: string): string {
 }
 
 /**
- * Source-validates a manifest module, then evaluates it.
- *
- * Source validation gates loading rather than running alongside it. `loadManifest`
- * executes the module in this process — which, for `publish`, holds super-admin
- * credentials — and the AST rules (no top-level side effects, no value imports
- * beyond `@medplum/package-types`) exist to forbid exactly what executing an
- * unvetted module would run. Evaluating first and reporting afterwards would make
- * them decorative.
+ * Reads a manifest module statically. It is never executed: `publish` holds
+ * super-admin credentials, and a manifest is the package author's input.
  * @param manifestPath - Absolute path to the package's `manifest.ts`.
- * @returns The evaluated manifest, plus any issues the source check raised.
+ * @returns The manifest, plus any issues raised while reading it.
  */
-async function loadValidatedSource(
-  manifestPath: string
-): Promise<{ manifest: PackageManifest; issues: ValidationIssue[] }> {
-  const sourceResult = validateManifestSource(readFileSync(manifestPath, 'utf8'), manifestPath);
-  if (!sourceResult.ok) {
-    printIssues(sourceResult.issues);
-    throw new Error('Manifest module failed source validation; it was not evaluated.');
+function readManifestSource(manifestPath: string): { manifest: PackageManifest; issues: ValidationIssue[] } {
+  const { manifest, issues } = evaluateManifestSource(readFileSync(manifestPath, 'utf8'), manifestPath);
+  if (!manifest) {
+    printIssues(issues);
+    throw new Error('Manifest module could not be read as a declarative manifest.');
   }
-  return { manifest: await loadManifest(manifestPath), issues: sourceResult.issues };
+  return { manifest, issues };
 }
 
 /**
@@ -72,8 +64,8 @@ async function loadValidatedSource(
  * @param packageDir - Directory containing the package's `manifest.ts`.
  * @returns The validated manifest.
  */
-async function loadValidManifest(packageDir: string): Promise<PackageManifest> {
-  const { manifest, issues } = await loadValidatedSource(manifestPathFor(packageDir));
+function loadValidManifest(packageDir: string): PackageManifest {
+  const { manifest, issues } = readManifestSource(manifestPathFor(packageDir));
   const semantic = validateManifestObject(manifest);
   const all = [...issues, ...semantic.issues];
   for (const warning of all.filter((x) => x.severity === 'warning')) {
@@ -99,7 +91,7 @@ packageValidateCommand
       .split(',')
       .filter(Boolean);
 
-    const { manifest, issues } = await loadValidatedSource(manifestPath);
+    const { manifest, issues } = readManifestSource(manifestPath);
     const semantic = validateManifestObject(manifest, { existingVersions });
 
     const all = [...issues, ...semantic.issues];
@@ -121,7 +113,7 @@ packageBuildCommand
   .action(async (packageDir, options) => {
     const target = options.target as TargetEnv;
     const resolvedDir = resolve(packageDir);
-    const manifest = await loadValidManifest(resolvedDir);
+    const manifest = loadValidManifest(resolvedDir);
     const artifacts = buildPackage(manifest, { target, packageDir: resolvedDir });
 
     const destination = options.out ? resolve(options.out) : resolve(resolvedDir, 'dist', 'package', target);
@@ -172,7 +164,7 @@ packagePublishCommand
     }
     console.log('');
 
-    const manifest = await loadValidManifest(resolvedDir);
+    const manifest = loadValidManifest(resolvedDir);
     const artifacts = buildPackage(manifest, { target, packageDir: resolvedDir });
     console.log(
       `built ${artifacts.implBots.length} impl bots, ${artifacts.installBundle.entry?.length ?? 0} install entries`

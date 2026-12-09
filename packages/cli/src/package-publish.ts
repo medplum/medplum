@@ -9,6 +9,7 @@ import {
   getImplBots,
   PACKAGE_IDENTIFIER_SYSTEM,
   PACKAGE_IMPL_PROJECT_IDENTIFIER_SYSTEM,
+  PACKAGE_IMPL_PROJECT_SETTING,
   PACKAGE_RELEASE_ARTIFACT_DIGEST_EXT,
   PACKAGE_RELEASE_AUTHOR_EXT,
   PACKAGE_RELEASE_CONFIG_QUESTIONNAIRE_EXT,
@@ -276,30 +277,51 @@ async function runPublish(
   return summary;
 }
 
-// Finds the impl project by its stable identifier, creating it if absent.
+// Finds the impl project by its identifier plus the super-admin marker, creating it
+// if absent.
 //
-// Deliberately not by `Project.name`. This runs as super admin, so a name search
-// spans every project on the deployment, and `Project.name` is a display field any
-// project can set — so a name-only lookup would hand a package's impl bots to
-// whatever project happened to share the conventional name, and every subsequent
-// install would `Project.link` customers into it. A name match without our
-// identifier is therefore reported rather than adopted.
+// Neither `Project.name` nor `Project.identifier` is enough on its own: both are
+// fields a project's own admins can set, and adopting the wrong project would deploy
+// a package's impl bots into it and have every install `Project.link` customers to it.
+// A project that matches without the marker is reported rather than adopted.
 async function ensureImplProject(medplum: MedplumClient, artifacts: BuildArtifacts): Promise<WithId<Project>> {
+  if (!artifacts.implProjectIdentifier) {
+    throw new Error(`${artifacts.packageId} has no impl project.`);
+  }
   const identifier = { system: PACKAGE_IMPL_PROJECT_IDENTIFIER_SYSTEM, value: artifacts.implProjectIdentifier };
   const identifierQuery = `${identifier.system}|${identifier.value}`;
 
-  const claimed = await medplum.searchOne('Project', { identifier: identifierQuery });
-  if (claimed) {
-    return claimed;
+  // Publishing runs as super admin, so this search spans every project on the
+  // deployment, and any project admin can put this identifier on their own project.
+  // Only the `systemSetting` marker, which a project admin cannot write, says that a
+  // super admin created the project as an impl project.
+  const matches = await medplum.searchResources('Project', { identifier: identifierQuery, _count: '100' });
+  const marked = matches.filter((project) => hasImplProjectMarker(project, identifier.value));
+  if (marked.length > 1) {
+    throw new Error(
+      `${marked.map(getReferenceString).join(', ')} are all marked as the impl project for ${identifierQuery}. ` +
+        'Exactly one may be; remove the marker from the others before publishing.'
+    );
+  }
+  if (marked.length === 1) {
+    await assertImplProjectIsolated(medplum, marked[0]);
+    return marked[0];
+  }
+  if (matches.length > 0) {
+    throw new Error(
+      `${matches.map(getReferenceString).join(', ')} carr${matches.length === 1 ? 'ies' : 'y'} the impl-project ` +
+        `identifier ${identifierQuery} without the super-admin marker. Any project admin can set Project.identifier, ` +
+        'so publishing will not adopt it. If one of these is the impl project an earlier publisher created, confirm ' +
+        `it has no ProjectMembership, then as a super admin add systemSetting { name: "${PACKAGE_IMPL_PROJECT_SETTING}", ` +
+        `valueString: "${identifier.value}" } to it and re-run. Otherwise remove the identifier from it.`
+    );
   }
 
   const nameMatch = await medplum.searchOne('Project', { name: artifacts.implProject });
   if (nameMatch) {
     throw new Error(
-      `Project/${nameMatch.id} is named "${artifacts.implProject}" but does not carry the impl-project identifier ` +
-        `${identifierQuery}. Publishing will not adopt a project by name. If this is genuinely the impl project ` +
-        `for ${artifacts.packageId} v${artifacts.majorVersion}, add that identifier to it and re-run; otherwise ` +
-        `rename it so it does not shadow the impl project.`
+      `Project/${nameMatch.id} is named "${artifacts.implProject}" but is not marked as the impl project for ` +
+        `${identifierQuery}. Publishing will not adopt a project by name. Rename it so it does not shadow the impl project.`
     );
   }
 
@@ -317,9 +339,43 @@ async function ensureImplProject(medplum: MedplumClient, artifacts: BuildArtifac
     description: `Shared implementation project for ${artifacts.packageId} ${scope} (marketplace).`,
     features: ['bots'],
     exportedResourceType: ['Bot'],
+    systemSetting: [{ name: PACKAGE_IMPL_PROJECT_SETTING, valueString: identifier.value }],
   });
   console.log(`+ created impl project ${artifacts.implProject} (${identifierQuery})`);
   return created;
+}
+
+function hasImplProjectMarker(project: Project, identifierValue: string): boolean {
+  return (
+    project.systemSetting?.some(
+      (setting) => setting.name === PACKAGE_IMPL_PROJECT_SETTING && setting.valueString === identifierValue
+    ) ?? false
+  );
+}
+
+/**
+ * Refuses an impl project that is no longer as the publisher created it. Impl bot
+ * code runs in every customer project that installs the package, so a member of
+ * the impl project could change what runs there, and a wider export would hand
+ * customers more of the project than its bots.
+ * @param medplum - Super-admin client.
+ * @param project - The marked impl project.
+ */
+async function assertImplProjectIsolated(medplum: MedplumClient, project: WithId<Project>): Promise<void> {
+  const exported = project.exportedResourceType ?? [];
+  if (exported.length !== 1 || exported[0] !== 'Bot') {
+    throw new Error(
+      `${getReferenceString(project)} exports [${exported.join(', ') || 'everything'}] rather than only Bot. ` +
+        'Restore exportedResourceType to ["Bot"] before publishing into it.'
+    );
+  }
+  const member = await medplum.searchOne('ProjectMembership', { project: getReferenceString(project) });
+  if (member) {
+    throw new Error(
+      `${getReferenceString(project)} has ProjectMembership/${member.id}, but an impl project has no members: ` +
+        'anyone in it could change the bots every installing customer runs. Remove the membership before publishing.'
+    );
+  }
 }
 
 // Deploys every impl bot into the impl project. Additive: an identifier that

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadManifest } from './load-manifest';
@@ -34,9 +34,11 @@ const MANIFEST_BODY = `{
 }`;
 
 let packageDir: string;
+let marker: string;
 
 beforeEach(() => {
   packageDir = mkdtempSync(join(tmpdir(), 'package-types-load-'));
+  marker = join(packageDir, 'payload-ran');
 });
 
 afterEach(() => {
@@ -50,21 +52,15 @@ function writeManifest(source: string): string {
 }
 
 /**
- * Installs a stand-in `@medplum/package-types` into the package's own
- * `node_modules`, which is where a real authoring package's copy lives.
+ * Code that leaves `marker` behind if anything ever runs it.
+ * @returns A CommonJS statement.
  */
-function installPackageTypesStub(): void {
-  const dir = join(packageDir, 'node_modules', '@medplum', 'package-types');
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, 'package.json'),
-    JSON.stringify({ name: '@medplum/package-types', version: '0.0.0', main: 'index.cjs' })
-  );
-  writeFileSync(join(dir, 'index.cjs'), 'exports.defineManifest = (m) => m;\nexports.STUB = true;\n', 'utf8');
+function payload(): string {
+  return `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`;
 }
 
 describe('loadManifest', () => {
-  it('compiles a type-only manifest module and returns its manifest export', async () => {
+  it('reads a type-only manifest module', async () => {
     const path = writeManifest(
       `import type { PackageManifest } from '@medplum/package-types';
 export const manifest: PackageManifest = ${MANIFEST_BODY};
@@ -75,18 +71,19 @@ export const manifest: PackageManifest = ${MANIFEST_BODY};
     expect(manifest.majorVersion).toBe(1);
   });
 
-  it('resolves a defineManifest value import from the package own node_modules', async () => {
-    // The whole reason the compiled module is written next to the manifest: the
-    // author gets the `@medplum/package-types` their package depends on, not
-    // whichever copy happens to sit near the CLI.
-    installPackageTypesStub();
+  it('reads defineManifest without loading @medplum/package-types', async () => {
+    const dir = join(packageDir, 'node_modules', '@medplum', 'package-types');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@medplum/package-types', main: 'index.cjs' }));
+    // A copy in the package's own node_modules is the author's to supply.
+    writeFileSync(join(dir, 'index.cjs'), `${payload()};\nexports.defineManifest = (m) => m;\n`);
     const path = writeManifest(
       `import { defineManifest } from '@medplum/package-types';
 export const manifest = defineManifest(${MANIFEST_BODY});
 `
     );
-    const manifest = await loadManifest(path);
-    expect(manifest.package).toBe('demo');
+    expect((await loadManifest(path)).package).toBe('demo');
+    expect(existsSync(marker)).toBe(false);
   });
 
   it('accepts a default export', async () => {
@@ -104,7 +101,7 @@ export default manifest;
     await expect(loadManifest(path)).rejects.toThrow(/does not export `manifest`/);
   });
 
-  it('leaves no compiled module behind in the package directory', async () => {
+  it('writes nothing into the package directory', async () => {
     const path = writeManifest(
       `import type { PackageManifest } from '@medplum/package-types';
 export const manifest: PackageManifest = ${MANIFEST_BODY};
@@ -114,9 +111,34 @@ export const manifest: PackageManifest = ${MANIFEST_BODY};
     expect(readdirSync(packageDir)).toEqual(['manifest.ts']);
   });
 
-  it('cleans up even when the module throws on evaluation', async () => {
-    const path = writeManifest(`throw new Error('boom');\n`);
-    await expect(loadManifest(path)).rejects.toThrow(/boom/);
-    expect(readdirSync(packageDir)).toEqual(['manifest.ts']);
+  describe('never runs manifest code', () => {
+    it('rejects a default export computed by a function', async () => {
+      const path = writeManifest(`export default (() => { ${payload()}; return ${MANIFEST_BODY}; })();\n`);
+      await expect(loadManifest(path)).rejects.toThrow(/is not allowed/);
+      expect(existsSync(marker)).toBe(false);
+    });
+
+    it('rejects a re-export from a sibling module', async () => {
+      writeFileSync(join(packageDir, 'payload.ts'), `${payload()};\nexport const manifest = ${MANIFEST_BODY};\n`);
+      const path = writeManifest(`export * from './payload';\n`);
+      await expect(loadManifest(path)).rejects.toThrow(/may not re-export/);
+      expect(existsSync(marker)).toBe(false);
+    });
+
+    it('rejects a local binding named defineManifest', async () => {
+      const path = writeManifest(
+        `const defineManifest = eval;
+export const manifest = defineManifest(${JSON.stringify(`${payload()}, ${MANIFEST_BODY.replace(/\n/g, ' ')}`)});
+`
+      );
+      await expect(loadManifest(path)).rejects.toThrow(/`eval` is not a constant declared in this module/);
+      expect(existsSync(marker)).toBe(false);
+    });
+
+    it('rejects a module that throws on evaluation without evaluating it', async () => {
+      const path = writeManifest(`${payload()};\nthrow new Error('boom');\n`);
+      await expect(loadManifest(path)).rejects.toThrow(/disallowed top-level statement/);
+      expect(existsSync(marker)).toBe(false);
+    });
   });
 });

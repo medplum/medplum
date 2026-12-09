@@ -435,7 +435,7 @@ The `package` commands are in beta, and likely to change.
 
 #### validate
 
-Validates a manifest without contacting a server. Checks both the module source (a manifest must be declarative: no top-level side effects, and only `import type` beyond `@medplum/package-types`) and the manifest's semantics (semver shape, identifier uniqueness, runtime matrix completeness, and every consumer-to-impl cross reference).
+Validates a manifest without contacting a server. The CLI reads `manifest.ts` without executing it, so the module must be declarative: the manifest may be built from object and array literals (with spreads), strings, template literals, numbers, booleans, `null`, and top-level `const`s built the same way, wrapped in `defineManifest` imported from `@medplum/package-types`; other imports must be `import type`. Function calls, re-exports from other modules, and any other top-level statement are reported as errors. It then checks the manifest's semantics (semver shape, identifier uniqueness, runtime matrix completeness, and every consumer-to-impl cross reference).
 
 ```bash
 medplum package validate [packageDir]
@@ -480,6 +480,8 @@ medplum package publish [packageDir] --apply
 ```
 
 Publishing requires super-admin credentials. It runs as a dry run unless `--apply` is passed, because a real publish deploys bot code into a shared project and registers a release that cannot be rewritten afterward.
+
+The publisher marks each implementation project it creates with a `marketplaceImplProject` system setting, which only a super admin can write, and reuses a project only when it carries both that marker and the package's impl-project identifier. It refuses a project that has the identifier but not the marker, a marked project that exports anything besides `Bot`, and a marked project that has any `ProjectMembership`.
 
 ##### optional flags for `package publish`
 

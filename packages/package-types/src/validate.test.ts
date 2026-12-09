@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { BotIntegrationArtifacts, DataArtifacts, PackageManifest, PackageManifestBase } from './types';
-import { validateManifestObject, validateManifestSource } from './validate';
+import { validateManifestObject } from './validate';
 
 /** A `bot-integration` manifest, pre-narrowed so tests can reach `artifacts.consumer`. */
 type BotManifest = PackageManifestBase & { type: 'bot-integration'; artifacts: BotIntegrationArtifacts };
@@ -405,57 +405,5 @@ describe('validateManifestObject', () => {
         })
       )
     ).toContain('migration-order');
-  });
-});
-
-describe('validateManifestSource (AST)', () => {
-  const valid = `import type { PackageManifest } from '@medplum/package-types';
-export const manifest: PackageManifest = { schemaVersion: 1 } as PackageManifest;
-`;
-
-  it('passes a declarative manifest module', () => {
-    expect(validateManifestSource(valid).ok).toBe(true);
-  });
-
-  it('passes a defineManifest value import', () => {
-    const src = `import { defineManifest } from '@medplum/package-types';
-export const manifest = defineManifest({ schemaVersion: 1 } as any);
-`;
-    expect(validateManifestSource(src).ok).toBe(true);
-  });
-
-  it('rejects a non-type value import from another module', () => {
-    const src = `import { readFileSync } from 'node:fs';
-export const manifest = { schemaVersion: 1 };
-`;
-    const codes = validateManifestSource(src).issues.map((x) => x.code);
-    expect(codes).toContain('non-type-import');
-  });
-
-  it('rejects a missing manifest export', () => {
-    const src = `import type { PackageManifest } from '@medplum/package-types';
-const notManifest = 1;
-`;
-    expect(validateManifestSource(src).issues.map((x) => x.code)).toContain('manifest-export-missing');
-  });
-
-  it('rejects a manifest exported with let', () => {
-    const src = `export let manifest = { schemaVersion: 1 };
-`;
-    expect(validateManifestSource(src).issues.map((x) => x.code)).toContain('manifest-not-const');
-  });
-
-  it('rejects a top-level side effect (IIFE)', () => {
-    const src = `export const manifest = { schemaVersion: 1 };
-(() => { console.log('boom'); })();
-`;
-    expect(validateManifestSource(src).issues.map((x) => x.code)).toContain('disallowed-statement');
-  });
-
-  it('rejects top-level await in the manifest initializer', () => {
-    const src = `export const manifest = await loadSomething();
-`;
-    const codes = validateManifestSource(src).issues.map((x) => x.code);
-    expect(codes).toContain('manifest-side-effect');
   });
 });

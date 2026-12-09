@@ -26,9 +26,7 @@ const options = {
     '@aws-sdk/client-ssm',
     '@aws-sdk/client-sts',
     '@medplum/core',
-    // Pulls in `typescript` and `esbuild` for manifest validation and evaluation.
-    // Bundling those would bloat the CLI and break esbuild's own binary lookup,
-    // which resolves relative to its package directory.
+    // Pulls in `typescript` to parse manifests; bundling it would bloat the CLI.
     '@medplum/package-types',
     'commander',
     'fast-glob',

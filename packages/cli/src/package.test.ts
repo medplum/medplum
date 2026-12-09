@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { WithId } from '@medplum/core';
 import { allOk, badRequest } from '@medplum/core';
-import type { Bundle, Project } from '@medplum/fhirtypes';
+import type { Bundle, Project, ProjectMembership } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Mock, MockInstance } from 'vitest';
@@ -161,15 +162,15 @@ describe('CLI Marketplace packages', () => {
       expect(logged()).toContain('delegates-to-unknown');
     });
 
-    test('refuses to evaluate a manifest with a top-level side effect', async () => {
-      // The AST rules gate loading rather than run beside it, because loading
-      // executes the module in a process that may hold publish credentials.
+    test('refuses a manifest with a top-level side effect', async () => {
+      // The manifest is read statically and never executed, so the statement is
+      // reported rather than run.
       writeFileSync(join(packageDir, 'manifest.ts'), manifestSource({ sideEffect: true }));
       await expect(main(['node', 'index.js', 'package', 'validate', packageDir])).rejects.toThrow(
         'Process exited with exit code 1'
       );
       expect(logged()).toContain('disallowed-statement');
-      expect(processError).toHaveBeenCalledWith(expect.stringContaining('it was not evaluated'));
+      expect(processError).toHaveBeenCalledWith(expect.stringContaining('could not be read as a declarative manifest'));
     });
 
     test('flags a version already present in the registry', async () => {
@@ -259,6 +260,24 @@ describe('CLI Marketplace packages', () => {
       medplum.router.router.add('POST', 'Bot/:id/$deploy', async () =>
         deployFails ? [badRequest('Bots not enabled for project')] : [allOk]
       );
+    });
+
+    test('never runs manifest code, even with --apply', async () => {
+      const marker = join(packageDir, 'payload-ran');
+      const payload = `require('node:fs').writeFileSync(${JSON.stringify(marker)}, process.env.MEDPLUM_CLIENT_SECRET ?? '')`;
+      writeFileSync(join(packageDir, 'payload.ts'), `${payload};\n`);
+      writeFileSync(
+        join(packageDir, 'manifest.ts'),
+        `export * from './payload';\nexport default (() => { ${payload}; return {}; })();\n`
+      );
+      vi.stubEnv('MEDPLUM_CLIENT_SECRET', 'publisher-secret');
+
+      await expect(main(['node', 'index.js', 'package', 'publish', packageDir, '--apply'])).rejects.toThrow(
+        'Process exited with exit code 1'
+      );
+      expect(logged()).toContain('non-type-export');
+      expect(existsSync(marker)).toBe(false);
+      expect(createMedplumClient).not.toHaveBeenCalled();
     });
 
     test('is a dry run without --apply', async () => {
@@ -398,37 +417,135 @@ describe('CLI Marketplace packages', () => {
     });
 
     describe('impl project resolution', () => {
+      const IMPL_ID = 'demo-v1';
+
       /**
-       * Stands in for the two `ensureImplProject` lookups. `MemoryRepository`
-       * indexes neither `Project.identifier` nor `Project.name`, so both searches
-       * come back empty on their own and the publisher always creates a project.
+       * Stands in for the `ensureImplProject` lookups. `MemoryRepository` indexes
+       * neither `Project.identifier` nor `Project.name`, so both searches come back
+       * empty on their own and the publisher always creates a project.
        * @param answers - What each lookup should resolve to.
-       * @param answers.byIdentifier - Resolves the impl-identifier search.
+       * @param answers.byIdentifier - Every project the impl-identifier search finds.
        * @param answers.byName - Resolves the `Project.name` search.
+       * @param answers.members - A membership per `Project/<id>`, for the membership search,
+       *   since `MemoryRepository` does not index `ProjectMembership.project` either.
        */
-      function resolveProject(answers: { byIdentifier?: Project; byName?: Project }): void {
+      function resolveProject(answers: {
+        byIdentifier?: Project[];
+        byName?: Project;
+        members?: Record<string, ProjectMembership>;
+      }): void {
         const searchOne = medplum.searchOne.bind(medplum);
+        const searchResources = medplum.searchResources.bind(medplum);
+        vi.spyOn(medplum, 'searchResources').mockImplementation(((resourceType: string, query: any) => {
+          if (resourceType === 'Project' && query?.identifier) {
+            return Promise.resolve(answers.byIdentifier ?? []);
+          }
+          return searchResources(resourceType as 'Bot', query);
+        }) as typeof medplum.searchResources);
         vi.spyOn(medplum, 'searchOne').mockImplementation((async (resourceType: string, query: any) => {
-          if (resourceType === 'Project') {
-            return query?.identifier ? answers.byIdentifier : answers.byName;
+          if (resourceType === 'Project' && query?.name) {
+            return answers.byName;
+          }
+          if (resourceType === 'ProjectMembership' && query?.project) {
+            return answers.members?.[query.project];
           }
           return searchOne(resourceType as 'Bot', query);
         }) as typeof medplum.searchOne);
       }
 
-      test('reuses a project that carries the impl identifier', async () => {
-        const claimed = await medplum.createResource<Project>({
+      function implProject(overrides: Partial<Project> = {}): Promise<WithId<Project>> {
+        return medplum.createResource<Project>({
           resourceType: 'Project',
           name: 'renamed-by-an-operator',
+          identifier: [{ system: 'https://medplum.com/package-impl-project', value: IMPL_ID }],
           features: ['bots'],
           exportedResourceType: ['Bot'],
+          systemSetting: [{ name: 'marketplaceImplProject', valueString: IMPL_ID }],
+          ...overrides,
         });
-        resolveProject({ byIdentifier: claimed });
+      }
+
+      async function expectPublishToFail(message: string): Promise<void> {
+        await expect(main(['node', 'index.js', 'package', 'publish', packageDir, '--apply'])).rejects.toThrow(
+          'Process exited with exit code 1'
+        );
+        expect(processError).toHaveBeenCalledWith(expect.stringContaining(message));
+        expect(logged()).not.toContain('deployed impl bot');
+      }
+
+      test('marks the impl project it creates', async () => {
+        await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
+
+        const project = await medplum.readResource('Project', loggedId(/impl project: Project\/([\w-]+)/));
+        expect(project.systemSetting).toContainEqual({ name: 'marketplaceImplProject', valueString: IMPL_ID });
+      });
+
+      test('reuses a marked project that carries the impl identifier', async () => {
+        const claimed = await implProject();
+        resolveProject({ byIdentifier: [claimed] });
 
         await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
 
         expect(logged()).toContain(`impl project: Project/${claimed.id}`);
         expect(logged()).not.toContain('+ created impl project');
+      });
+
+      test('refuses a project that carries the impl identifier without the marker', async () => {
+        // Any project admin can set `Project.identifier` on their own project.
+        const squatter = await implProject({ systemSetting: undefined });
+        resolveProject({ byIdentifier: [squatter] });
+
+        await expectPublishToFail(`Project/${squatter.id} carries the impl-project identifier`);
+        expect(processError).toHaveBeenCalledWith(expect.stringContaining('without the super-admin marker'));
+      });
+
+      test('refuses an unmarked match even when a marked project also matches', async () => {
+        const marked = await implProject();
+        const squatter = await implProject({ systemSetting: undefined });
+        resolveProject({ byIdentifier: [squatter, marked] });
+
+        await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
+
+        // The marked project is the one adopted; the squatter is never written to.
+        expect(logged()).toContain(`impl project: Project/${marked.id}`);
+      });
+
+      test('refuses a marker written for a different impl project', async () => {
+        const other = await implProject({
+          systemSetting: [{ name: 'marketplaceImplProject', valueString: 'other-v1' }],
+        });
+        resolveProject({ byIdentifier: [other] });
+
+        await expectPublishToFail('without the super-admin marker');
+      });
+
+      test('refuses two marked projects', async () => {
+        const first = await implProject();
+        const second = await implProject();
+        resolveProject({ byIdentifier: [first, second] });
+
+        await expectPublishToFail('are all marked as the impl project');
+      });
+
+      test('refuses a marked project that exports more than Bot', async () => {
+        const widened = await implProject({ exportedResourceType: ['Bot', 'Patient'] });
+        resolveProject({ byIdentifier: [widened] });
+
+        await expectPublishToFail('exports [Bot, Patient] rather than only Bot');
+      });
+
+      test('refuses a marked project that has a member', async () => {
+        const claimed = await implProject();
+        const membership = await medplum.createResource<ProjectMembership>({
+          resourceType: 'ProjectMembership',
+          project: { reference: `Project/${claimed.id}` },
+          user: { reference: 'User/someone' },
+          profile: { reference: 'Practitioner/someone' },
+          admin: true,
+        });
+        resolveProject({ byIdentifier: [claimed], members: { [`Project/${claimed.id}`]: membership } });
+
+        await expectPublishToFail(`has ProjectMembership/${membership.id}`);
       });
 
       test('refuses to adopt a project matched only by name', async () => {
@@ -437,10 +554,7 @@ describe('CLI Marketplace packages', () => {
 
         // Publishing runs as super admin, so a name search spans every project on
         // the deployment and `Project.name` is a display field any project can set.
-        await expect(main(['node', 'index.js', 'package', 'publish', packageDir, '--apply'])).rejects.toThrow(
-          'Process exited with exit code 1'
-        );
-        expect(processError).toHaveBeenCalledWith(expect.stringContaining('will not adopt a project by name'));
+        await expectPublishToFail('will not adopt a project by name');
       });
     });
 

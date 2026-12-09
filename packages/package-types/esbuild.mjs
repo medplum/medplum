@@ -20,7 +20,7 @@ const options = {
   minifyIdentifiers: false,
   minifySyntax: true,
   sourcemap: true,
-  external: ['@medplum/fhirtypes', 'esbuild', 'typescript'],
+  external: ['@medplum/fhirtypes', 'typescript'],
 };
 
 esbuild
