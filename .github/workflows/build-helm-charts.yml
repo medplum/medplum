@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: medplum-build-16core
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       id-token: write

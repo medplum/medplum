@@ -15,7 +15,7 @@ permissions:
 jobs:
   build:
     name: Deploy
-    runs-on: medplum-build-16core
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     if: github.repository == 'medplum/medplum'
     permissions:

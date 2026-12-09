@@ -17,7 +17,7 @@ permissions:
 jobs:
   build:
     name: Build
-    runs-on: medplum-build-16core
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       pull-requests: write
@@ -85,7 +85,7 @@ jobs:
   preview:
     name: Deploy previews
     if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork }}
-    runs-on: medplum-build-16core
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [build]
     permissions:
@@ -304,7 +304,7 @@ jobs:
 
   eslint:
     name: Run eslint
-    runs-on: medplum-build-16core
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [build]
     env:
@@ -387,9 +387,8 @@ jobs:
           exit 1
 
   test:
-    # Explicit name keeps required check names stable across datastore version bumps
-    name: Run tests (${{ matrix.node-version }}, ${{ matrix.pg-version }}, ${{ matrix.datastore }})
-    runs-on: medplum-build-16core
+    name: Run tests
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: [build]
     strategy:
@@ -518,7 +517,7 @@ jobs:
 
   test-examples:
     name: Run example tests
-    runs-on: medplum-build-16core
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [build]
     strategy:
@@ -571,8 +570,8 @@ jobs:
         run: ./scripts/test-examples.sh
 
   e2e:
-    name: Run e2e tests (${{ matrix.node-version }}, ${{ matrix.pg-version }}, ${{ matrix.datastore }})
-    runs-on: medplum-build-16core
+    name: Run e2e tests
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [build]
     strategy:
@@ -750,7 +749,7 @@ jobs:
 
   build-docs:
     name: Build the docs
-    runs-on: medplum-build-16core
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       pull-requests: write
