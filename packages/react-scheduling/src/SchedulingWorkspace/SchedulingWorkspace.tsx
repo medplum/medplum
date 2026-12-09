@@ -269,17 +269,6 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
     setRange(nextRange);
     setPeriod(nextPeriod);
   }, []);
-  // The days both drawn and in the view's period: a month view's grid reaches into the months
-  // beside it, and a Weekdays view's period keeps the weekend its grid hides.
-  const searchRange = useMemo(
-    () =>
-      range &&
-      period && {
-        start: new Date(Math.max(range.start.getTime(), period.start.getTime())),
-        end: new Date(Math.min(range.end.getTime(), period.end.getTime())),
-      },
-    [range, period]
-  );
 
   // What was selected
   const [selectedAppointment, setSelectedAppointment] = useState<WithId<Appointment>>();
@@ -302,23 +291,21 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
     setSelectedSlot(undefined);
     setNewBlockSlots(undefined);
   }, []);
-  const bookingPane = useBookingPane({
-    draft: { defaultServiceFacility, canBypassSchedulingRules, allowRecurring: true, searchRange },
-    onOpen: closeForBookingPane,
-  });
+  const bookingPane = useBookingPane({ onOpen: closeForBookingPane });
   const { tab: paneTab, discard, close: closeBooking } = bookingPane;
   const { guard } = discard;
   // The pane on show controls what the calendar marks, its clicks taking the place of the workspace's.
   const controls = useCalendarControls();
-
-  // Blocking time isn't tied to what the form would book, so on the Block Time tab the filters decide the calendars.
-  const formShown = bookingPane.opened && paneTab === 'appointment';
-  const { filters, changeFilters, calendarFollowsForm, activeFilters, searchedServices } = useCalendarFilters({
-    draft: bookingPane.draft,
-    bookingOpen: bookingPane.opened,
-    formShown,
-    defaultServiceFacility,
-  });
+  const { formFilters } = controls;
+  const {
+    filters,
+    changeFilters,
+    onlyServiceFacility,
+    pickServiceFacility,
+    calendarFollowsForm,
+    activeFilters,
+    searchedServices,
+  } = useCalendarFilters({ formFilters, defaultServiceFacility });
   const activeServiceFacilities = activeFilters.serviceFacilities;
   const serviceFacilitiesKey = getFacilitiesKey(activeServiceFacilities);
   const searchKey = `${serviceFacilitiesKey}|${(searchedServices ?? []).map(getReferenceString).join(',')}`;
@@ -380,12 +367,12 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
     () => getCheckedCandidates(candidatesByActorType, deselectedIds),
     [candidatesByActorType, deselectedIds]
   );
-  const { selections } = bookingPane.draft;
+  const formSelections = formFilters?.selections;
   const formCandidates = useMemo(
-    () => getFormCandidates(candidatesByActorType, selections),
-    [candidatesByActorType, selections]
+    () => formSelections && getFormCandidates(candidatesByActorType, formSelections),
+    [candidatesByActorType, formSelections]
   );
-  const activeCandidates = calendarFollowsForm ? formCandidates : checkedCandidates;
+  const activeCandidates = calendarFollowsForm && formCandidates ? formCandidates : checkedCandidates;
 
   const schedules = useMemo(() => activeCandidates.map((c) => c.schedule), [activeCandidates]);
   const {
@@ -864,7 +851,10 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
             <Tabs.Panel value="appointment">
               <CalendarControlActive.Provider value={paneTab === 'appointment'}>
                 <BookingPane
-                  draft={bookingPane.draft}
+                  defaultServiceFacility={onlyServiceFacility}
+                  openedOn={bookingPane.openedOn}
+                  canBypassSchedulingRules={canBypassSchedulingRules}
+                  onPickServiceFacility={pickServiceFacility}
                   range={range}
                   period={period}
                   onNextRange={goToNextRange}
