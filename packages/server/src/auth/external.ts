@@ -184,6 +184,11 @@ export async function externalCallbackHandler(req: Request, res: Response): Prom
       sendOutcome(res, badRequest('Invalid state'));
       return;
     }
+    // Legacy JSON state comes straight from the query string, so check the domain type before string operations
+    if (body.domain !== undefined && !isString(body.domain)) {
+      sendOutcome(res, badRequest('Invalid state'));
+      return;
+    }
     idpVerifier = body.codeChallenge;
   } else {
     // Single use

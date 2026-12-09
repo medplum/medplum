@@ -74,8 +74,7 @@ export async function hasExternalAuth(email: string): Promise<boolean> {
 
 function getEmailDomain(email: string): string {
   // The local part of an email address can contain a quoted "@", so the domain starts after the last one.
-  // Domain names are case-insensitive, so normalize to lowercase. The returned domain is carried in the
-  // external auth state and compared against the (lowercased) email from the identity provider.
+  // Domains are case-insensitive; the external auth callback compares against a lowercased email.
   return email.slice(email.lastIndexOf('@') + 1).toLowerCase();
 }
 
