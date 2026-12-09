@@ -270,7 +270,11 @@ export async function packageInstallHandler(
     // re-invoke that resumes past the committed bundle.
     secretsWritten = await writePackageSecrets(systemRepo, project, questionnaire, settings);
 
-    const setupBotResult = await runSetupBot(ctx, packageRelease, implProject, installation, settings);
+    // Secret answers reach the hook through Project.secret, just written above. Bot
+    // input is stored by default, so passing them in `settings` as well would write
+    // the customer's credentials to bot input storage on every install.
+    const setupBotSettings = withoutSecretSettings(questionnaire, settings);
+    const setupBotResult = await runSetupBot(ctx, packageRelease, implProject, installation, setupBotSettings);
 
     installation = await systemRepo.updateResource<PackageInstallation>(
       clearErrorState({ ...installation, status: 'installed' })
@@ -659,8 +663,8 @@ async function ensureBotMembership(ctx: AuthenticatedRequestContext, bot: WithId
  * themselves. The project-admin policy hides `superAdmin`, `systemSecret`, and
  * `strictMode` on the own-project entry, so a read-modify-write through the caller's
  * repo risks writing the project back without them. The operation has already
- * required the caller to be a project admin or super admin, which is the
- * authorization; this is only about not truncating the resource. Same reason
+ * required the caller to be a project admin, which is the authorization; this is
+ * only about not truncating the resource. Same reason
  * `linkImplProject` uses it.
  *
  * `Project.secret` is a single flat namespace shared with the platform — the `$ai`
@@ -709,6 +713,13 @@ async function writePackageSecrets(
   return incoming.length;
 }
 
+// Returns the install answers minus those the config Questionnaire flags as secrets.
+function withoutSecretSettings(questionnaire: Questionnaire | undefined, settings: InstallSettings): InstallSettings {
+  const secretLinkIds: string[] = [];
+  collectSecretLinkIds(questionnaire?.item, secretLinkIds);
+  return Object.fromEntries(Object.entries(settings).filter(([linkId]) => !secretLinkIds.includes(linkId)));
+}
+
 // Collects the linkIds whose item is flagged as a secret, including inside groups.
 function collectSecretLinkIds(items: QuestionnaireItem[] | undefined, out: string[]): void {
   for (const item of items ?? []) {
@@ -731,7 +742,7 @@ function toProjectSetting(name: string, value: InstallSettings[string]): Project
 }
 
 // Setup-bot phase: invoke the declared setupBot, passing the PackageInstallation and
-// the validated settings. Returns the bot's OperationOutcome (one-shot credentials),
+// the validated settings other than secrets. Returns the bot's OperationOutcome (one-shot credentials),
 // or undefined when the package declares no setupBot.
 async function runSetupBot(
   ctx: AuthenticatedRequestContext,

@@ -1220,14 +1220,18 @@ describe('PackageRelease $install', () => {
       };
     }
 
-    async function installWithSettings(version: string, parameters: Record<string, string>): Promise<void> {
+    async function installWithSettings(
+      version: string,
+      parameters: Record<string, string>,
+      releaseOptions?: { setupBot?: string; implProject?: string }
+    ): Promise<void> {
       const bundle: Bundle = {
         resourceType: 'Bundle',
         meta: { project: project.id },
         type: 'transaction',
         entry: [{ resource: questionnaireWithSecret(), request: { method: 'POST', url: 'Questionnaire' } }],
       };
-      const release = await publishRelease(bundle, { version });
+      const release = await publishRelease(bundle, { version, ...releaseOptions });
       const res = await request(app)
         .post(`/fhir/R4/PackageRelease/${release.id}/$install`)
         .set('Authorization', 'Bearer ' + adminAccessToken)
@@ -1284,6 +1288,29 @@ describe('PackageRelease $install', () => {
       expect(events[0]?.outcomeDesc).toContain('secretsWritten=2');
       expect(events[0]?.outcomeDesc).not.toContain('sk-audited');
       expect(events[0]?.outcomeDesc).not.toContain('whsec-audited');
+    });
+
+    test('Keeps secret answers out of the setup bot input', async () => {
+      // Bot input is stored by default, so a secret passed in `settings` would be
+      // written to bot input storage. The hook reads secrets from Project.secret.
+      const { implProject } = await publishImplProjectWithSetupBot('test-setup-secrets');
+      let secretsWhenRun: Record<string, string | undefined> = {};
+      const execSpy = vi.spyOn(botExecute, 'executeBot').mockImplementation(async () => {
+        secretsWhenRun = await projectSecrets();
+        return { success: true, logResult: '', returnValue: undefined };
+      });
+
+      await installWithSettings(
+        '65.0.0',
+        { API_KEY: 'sk-hook', environment: 'staging', WEBHOOK_SECRET: 'whsec-hook' },
+        { setupBot: 'test-setup-secrets', implProject: implProject.id }
+      );
+
+      expect(execSpy).toHaveBeenCalledTimes(1);
+      const input = execSpy.mock.calls[0][0].input as { settings: Record<string, unknown> };
+      expect(input.settings).toStrictEqual({ environment: 'staging' });
+      expect(secretsWhenRun.API_KEY).toBe('sk-hook');
+      expect(secretsWhenRun.WEBHOOK_SECRET).toBe('whsec-hook');
     });
   });
 
