@@ -637,12 +637,13 @@ describe('PackageRelease $install', () => {
 
   async function publishRelease(
     bundle: Bundle,
-    options?: { version?: string; setupBot?: string; implProject?: string; packageRef?: string }
+    options?: { version?: string; setupBot?: string; implProject?: string; packageRef?: string; project?: string }
   ): Promise<WithId<PackageRelease>> {
+    const releaseProject = options?.project ?? project.id;
     const binary = await withTestContext(() =>
       systemRepo.createResource<Binary>({
         resourceType: 'Binary',
-        meta: { project: project.id },
+        meta: { project: releaseProject },
         contentType: ContentType.FHIR_JSON,
       })
     );
@@ -659,7 +660,7 @@ describe('PackageRelease $install', () => {
     const release = await withTestContext(() =>
       systemRepo.createResource<PackageRelease>({
         resourceType: 'PackageRelease',
-        meta: { project: project.id },
+        meta: { project: releaseProject },
         package: { reference: options?.packageRef ?? 'Package/' + randomUUID() },
         version: options?.version ?? '1.0.0',
         content: { contentType: ContentType.FHIR_JSON, url: `Binary/${binary.id}` },
@@ -1606,6 +1607,95 @@ describe('PackageRelease $install', () => {
       expect(res.status).toBe(400);
       expect(res.body.issue[0].details.text).toContain('must export only Bot resources');
     });
+  });
+
+  test('Matches conditional entries and the existing installation only in the installing project', async () => {
+    // The caller's searches also cover linked projects. This one exports everything
+    // the install looks up, and holds a match for each lookup.
+    const { project: linked } = await createTestProject({
+      project: { exportedResourceType: ['PackageRelease', 'PackageInstallation', 'Questionnaire', 'Patient'] },
+    });
+    const customer = await createTestProject({
+      withAccessToken: true,
+      membership: { admin: true },
+      project: { link: [{ project: createReference(linked) }] },
+    });
+
+    const suffix = randomUUID();
+    const questionnaireUrl = `https://example.com/Questionnaire/${suffix}`;
+    const patientSystem = `https://example.com/patients/${suffix}`;
+    const bundle: Bundle = {
+      resourceType: 'Bundle',
+      type: 'transaction',
+      entry: [
+        {
+          resource: { resourceType: 'Questionnaire', url: questionnaireUrl, status: 'active', title: 'Package' },
+          request: { method: 'PUT', url: `Questionnaire?url=${questionnaireUrl}` },
+        },
+        {
+          resource: { resourceType: 'Patient', identifier: [{ system: patientSystem, value: 'created' }] },
+          request: { method: 'POST', url: 'Patient', ifNoneExist: `identifier=${patientSystem}|created` },
+        },
+        { request: { method: 'DELETE', url: `Patient?identifier=${patientSystem}|deleted` } },
+      ],
+    };
+    const release = await publishRelease(bundle, { version: '66.0.0', project: linked.id });
+
+    const inLinked = await withTestContext(async () => ({
+      questionnaire: await systemRepo.createResource<Questionnaire>({
+        resourceType: 'Questionnaire',
+        meta: { project: linked.id },
+        url: questionnaireUrl,
+        status: 'draft',
+        title: 'Linked',
+      }),
+      created: await systemRepo.createResource({
+        resourceType: 'Patient',
+        meta: { project: linked.id },
+        identifier: [{ system: patientSystem, value: 'created' }],
+      }),
+      deleted: await systemRepo.createResource({
+        resourceType: 'Patient',
+        meta: { project: linked.id },
+        identifier: [{ system: patientSystem, value: 'deleted' }],
+      }),
+      installation: await systemRepo.createResource<PackageInstallation>({
+        resourceType: 'PackageInstallation',
+        meta: { project: linked.id },
+        package: release.package,
+        packageRelease: createReference(release),
+        version: '66.0.0',
+        status: 'installed',
+        installedBy: { reference: 'Practitioner/' + randomUUID() },
+      }),
+    }));
+
+    const res = await request(app)
+      .post(`/fhir/R4/PackageRelease/${release.id}/$install`)
+      .set('Authorization', 'Bearer ' + customer.accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({});
+    expect(res.status).toBe(200);
+
+    // Nothing in the linked project was matched, rewritten or deleted.
+    for (const resource of Object.values(inLinked)) {
+      const current = await withTestContext(() => systemRepo.readResource(resource.resourceType, resource.id));
+      expect(current.meta?.versionId).toBe(resource.meta?.versionId);
+    }
+
+    // Each entry and the installation record landed in the customer's own project.
+    const inCustomer = async (resourceType: 'Questionnaire' | 'Patient' | 'PackageInstallation'): Promise<number> =>
+      (
+        await withTestContext(() =>
+          systemRepo.searchResources({
+            resourceType,
+            filters: [{ code: '_project', operator: Operator.EQUALS, value: customer.project.id }],
+          })
+        )
+      ).length;
+    expect(await inCustomer('Questionnaire')).toBe(1);
+    expect(await inCustomer('Patient')).toBe(1);
+    expect(await inCustomer('PackageInstallation')).toBe(1);
   });
 
   test('Refuses a super admin caller', async () => {

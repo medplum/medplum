@@ -223,11 +223,16 @@ export async function packageInstallHandler(
   const implProject = await resolveImplProject(systemRepo, packageRelease);
 
   // Idempotent reconciliation: resolve what (if anything) is already installed.
+  // Scoped to this project: the caller's searches also cover linked projects, and
+  // the record found here is rewritten with the system repository.
   const packageRef = getReferenceString(packageRelease.package);
   const existing = packageRef
     ? await repo.searchOne<PackageInstallation>({
         resourceType: 'PackageInstallation',
-        filters: [{ code: 'package', operator: Operator.EQUALS, value: packageRef }],
+        filters: [
+          { code: 'package', operator: Operator.EQUALS, value: packageRef },
+          { code: '_project', operator: Operator.EQUALS, value: project.id },
+        ],
       })
     : undefined;
 
@@ -495,13 +500,13 @@ async function applyInstallBundle(
   bundle: Bundle,
   packageRelease: PackageRelease
 ): Promise<Bundle> {
-  const { membership } = getAuthenticatedContext();
+  const { membership, project } = getAuthenticatedContext();
   getLogger().info('Installing package', {
     profile: membership.profile,
     package: packageRelease.package,
     version: packageRelease.version,
   });
-  const result = await processBatch(req, repo, router, await resolveConditionalEntries(repo, bundle));
+  const result = await processBatch(req, repo, router, await resolveConditionalEntries(repo, project.id, bundle));
   validateBatchResponse(result);
   return result;
 }
@@ -524,20 +529,37 @@ async function applyInstallBundle(
  * while one is `in-progress`, which is the writer that serializable isolation
  * would otherwise be guarding against.
  *
+ * Every conditional is matched against the installing project only. The caller's
+ * searches also cover the projects it links to, the package's impl project among
+ * them, and a match there would point the install at another project's resource.
+ * Conditional entries other than `PUT` (`ifNoneExist`, and conditional `PATCH` or
+ * `DELETE` in a data bundle) are left for `processBatch` to resolve, with the same
+ * scope added to their query. Search filters combine with AND, so a `_project`
+ * already in the author's query can only narrow the match further.
+ *
  * @param repo - The FHIR repository of the calling project.
+ * @param projectId - The installing project.
  * @param bundle - The install Bundle as published.
- * @returns An equivalent Bundle whose entries carry no search queries.
+ * @returns An equivalent Bundle whose `PUT` entries carry no search queries.
  */
-async function resolveConditionalEntries(repo: FhirRepository, bundle: Bundle): Promise<Bundle> {
+async function resolveConditionalEntries(repo: FhirRepository, projectId: string, bundle: Bundle): Promise<Bundle> {
+  const scope = `_project=${projectId}`;
   const entries: BundleEntry[] = [];
   for (const entry of bundle.entry ?? []) {
-    const url = entry.request?.url;
-    if (entry.request?.method !== 'PUT' || !url?.includes('?')) {
-      entries.push(entry);
+    const request = entry.request;
+    const url = request?.url;
+    if (request?.method !== 'PUT' || !url?.includes('?')) {
+      if (request?.ifNoneExist) {
+        entries.push({ ...entry, request: { ...request, ifNoneExist: `${request.ifNoneExist}&${scope}` } });
+      } else if ((request?.method === 'PATCH' || request?.method === 'DELETE') && url?.includes('?')) {
+        entries.push({ ...entry, request: { ...request, url: `${url}&${scope}` } });
+      } else {
+        entries.push(entry);
+      }
       continue;
     }
 
-    const searchRequest = parseSearchRequest(url);
+    const searchRequest = parseSearchRequest(`${url}&${scope}`);
     searchRequest.count = 2;
     searchRequest.offset = 0;
     searchRequest.sortRules = undefined;
