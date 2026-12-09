@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { getReferenceString, isDefined } from '@medplum/core';
+import { getExtension, getReferenceString, isDefined, RecurrenceTemplateExtensionURI } from '@medplum/core';
 import type { Appointment, Reference } from '@medplum/fhirtypes';
 import type { SchedulingActorResource, SchedulingActorValue } from '../actors';
+import { getFormatter } from '../timezones';
 
 /**
  * The longest window `Appointment/$find` accepts. Requests wider than this are
@@ -10,7 +11,17 @@ import type { SchedulingActorResource, SchedulingActorValue } from '../actors';
  */
 export const MAX_FIND_WINDOW_DAYS = 31;
 
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
+/** The longest window `Appointment/$find` accepts when searching for a recurring series. */
+export const MAX_RECURRING_FIND_WINDOW_DAYS = 7;
+
+/** 1 extra hour allows selecting the week spanning a DST change (in most timezones). */
+const DST_FUDGE_HOURS = 1;
+
+const MS_PER_HOUR = 60 * 60 * 1000;
+const MS_PER_DAY = 24 * MS_PER_HOUR;
+
+const MAX_FIND_WINDOW_MS = MAX_FIND_WINDOW_DAYS * MS_PER_DAY;
+const MAX_RECURRING_FIND_WINDOW_MS = MAX_RECURRING_FIND_WINDOW_DAYS * MS_PER_DAY + DST_FUDGE_HOURS * MS_PER_HOUR;
 
 /**
  * The most days one listing will name. A search that grows a few days at a time can
@@ -38,26 +49,6 @@ export interface AppointmentDay {
   readonly groups: readonly AppointmentSlotGroup[];
 }
 
-// Building an `Intl.DateTimeFormat` costs far more than formatting with one, and a
-// stretch of days formats a time for every appointment on it, on every render.
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-/**
- * Returns a formatter for a set of options, building it the first time it is asked for.
- * @param key - What tells one formatter apart from another.
- * @param options - How to format, read only when the formatter is built.
- * @param locale - The locale to build it in. Defaults to the browser's.
- * @returns The cached formatter.
- */
-function getFormatter(key: string, options: Intl.DateTimeFormatOptions, locale?: string): Intl.DateTimeFormat {
-  let formatter = formatters.get(key);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, options);
-    formatters.set(key, formatter);
-  }
-  return formatter;
-}
-
 interface ZonedParts {
   readonly year: number;
   readonly month: number;
@@ -75,7 +66,6 @@ interface ZonedParts {
  */
 function getZonedParts(date: Date, timezone: string | undefined): ZonedParts {
   const parts = getFormatter(
-    `parts:${timezone ?? ''}`,
     {
       timeZone: timezone,
       year: 'numeric',
@@ -99,36 +89,6 @@ function getZonedParts(date: Date, timezone: string | undefined): ZonedParts {
   };
 }
 
-export interface FormatZonedTimeOptions {
-  /** Names the zone alongside the time, e.g. "12:30 PM ET". */
-  readonly withTimezone?: boolean;
-}
-
-/**
- * Formats an instant's time of day in a given timezone (e.g. "12:30 PM").
- * @param date - The instant to format.
- * @param timezone - IANA timezone identifier. Defaults to the browser's.
- * @param options - Whether to name the zone as well.
- * @returns The formatted time.
- */
-export function formatZonedTime(date: Date, timezone?: string, options?: FormatZonedTimeOptions): string {
-  return getFormatter(`time:${timezone ?? ''}${options?.withTimezone ? ':named' : ''}`, {
-    timeZone: timezone,
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZoneName: options?.withTimezone ? TIMEZONE_NAME_STYLE : undefined,
-  }).format(date);
-}
-
-/**
- * Formats a calendar day as a heading (e.g. "Monday, July 27").
- * @param date - Local midnight of the day.
- * @returns The formatted day.
- */
-export function formatDayHeading(date: Date): string {
-  return getFormatter('dayHeading', { weekday: 'long', month: 'long', day: 'numeric' }).format(date);
-}
-
 /**
  * Returns how far a timezone is from UTC at a given instant.
  * @param instant - The instant to read the offset at.
@@ -140,43 +100,6 @@ function getTimezoneOffsetMs(instant: Date, timezone: string): number {
   // No zone is offset by part of a minute, so comparing whole minutes is enough
   // and avoids having to format seconds.
   return Date.UTC(year, month - 1, day, hour, minute) - Math.floor(instant.getTime() / 60000) * 60000;
-}
-
-/**
- * The IANA timezone the browser is set to.
- * @returns The viewer's own timezone identifier.
- */
-export function getBrowserTimezone(): string {
-  return getFormatter('resolved', {}).resolvedOptions().timeZone;
-}
-
-/** Timezone format to display beside a time. */
-const TIMEZONE_NAME_STYLE = 'shortGeneric' as const;
-
-/** Arbitrary instant in the browser's timezone. */
-const TIMEZONE_LABEL_INSTANT = new Date(0);
-
-/**
- * Names a timezone the short way it is written beside a time, e.g. "ET" or "GMT+2".
- * @param timezone - IANA timezone identifier. Defaults to the browser's.
- * @returns The zone's short name.
- */
-export function formatTimezoneLabel(timezone?: string): string {
-  const parts = getFormatter(`zoneName:${timezone ?? ''}`, {
-    timeZone: timezone,
-    timeZoneName: TIMEZONE_NAME_STYLE,
-  }).formatToParts(TIMEZONE_LABEL_INSTANT);
-  return parts.find((part) => part.type === 'timeZoneName')?.value ?? '';
-}
-
-/**
- * Whether a timezone is the viewer's own.
- * @param timezone - IANA timezone the times are in, or undefined when it could not be resolved.
- * @param viewer - The viewer's IANA timezone. Defaults to the browser's
- * @returns True when the zone is the viewer's, or when there is no zone to compare.
- */
-export function isViewerTimezone(timezone: string | undefined, viewer?: string): boolean {
-  return !timezone || timezone === (viewer ?? getBrowserTimezone());
 }
 
 /**
@@ -207,6 +130,60 @@ export function parseZonedTime(day: Date, time: string, timezone?: string): Date
   const guess = getTimezoneOffsetMs(new Date(wallClock), timezone);
   const offset = getTimezoneOffsetMs(new Date(wallClock - guess), timezone);
   return new Date(wallClock - offset);
+}
+
+/**
+ * When the occurrences after the first of a weekly series start, as `Appointment/$book` will write them.
+ *
+ * Each keeps the first one's time on the clock of the series' timezone, so a week across a
+ * change of clocks moves the instant rather than the time.
+ *
+ * @param appointment - A proposal, which is the series' first occurrence when it carries a `recurrenceTemplate`.
+ * @param timezone - The zone to keep the time in when the template names none. Defaults to the browser's.
+ * @returns The later starts, in order. Empty for a visit that does not repeat.
+ */
+export function getLaterOccurrenceStarts(appointment: Appointment, timezone?: string): Date[] {
+  const count = getExtension(appointment, RecurrenceTemplateExtensionURI, 'occurrenceCount')?.valuePositiveInt ?? 1;
+  if (!appointment.start || count <= 1) {
+    return [];
+  }
+  const zone =
+    getExtension(appointment, RecurrenceTemplateExtensionURI, 'timezone')?.valueCodeableConcept?.coding?.[0]?.code ??
+    timezone;
+  const { year, month, day, hour, minute } = getZonedParts(new Date(appointment.start), zone);
+  const time = `${hour}:${String(minute).padStart(2, '0')}`;
+  return Array.from({ length: count - 1 }, (_, index) =>
+    parseZonedTime(new Date(year, month - 1, day + 7 * (index + 1)), time, zone)
+  ).filter(isDefined);
+}
+
+/**
+ * Reads a native datetime input's value as an instant in a timezone.
+ * @param value - A `YYYY-MM-DDTHH:MM` value, as the input reports it.
+ * @param timezone - IANA timezone identifier. Defaults to the browser's.
+ * @returns The instant, or undefined while the value is not a complete date and time.
+ */
+export function parseZonedDateTimeInput(value: string, timezone?: string): Date | undefined {
+  const [day, time] = value.split('T');
+  if (!day || !time || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    return undefined;
+  }
+  const [hour, minute] = time.split(':');
+  if (!hour || !minute) {
+    return undefined;
+  }
+  return parseZonedTime(parseDayKey(day), `${hour}:${minute}`, timezone);
+}
+
+/**
+ * Writes an instant as a native datetime input's value, the inverse of {@link parseZonedDateTimeInput}.
+ * @param date - The instant to write.
+ * @param timezone - IANA timezone identifier. Defaults to the browser's.
+ * @returns A `YYYY-MM-DDTHH:MM` value, read in that timezone.
+ */
+export function formatZonedDateTimeInput(date: Date, timezone?: string): string {
+  const { year, month, day, hour, minute } = getZonedParts(date, timezone);
+  return `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}`;
 }
 
 /**
@@ -414,14 +391,14 @@ function pad(value: number): string {
 /**
  * Returns the input type to use for a date or time field.
  *
- * JSDOM does not fire change events for `<input type="date">` or
- * `<input type="time">`, so tests get a plain text field, matching what
+ * JSDOM does not fire change events for `<input type="date">`, `<input type="time">`
+ * or `<input type="datetime-local">`, so tests get a plain text field, matching what
  * `DateTimeInput` does.
  *
  * @param type - The native input type to use outside of tests.
  * @returns The input type for the current environment.
  */
-export function getNativeInputType(type: 'date' | 'time'): string {
+export function getNativeInputType(type: 'date' | 'time' | 'datetime-local'): string {
   return import.meta.env.NODE_ENV === 'test' ? 'text' : type;
 }
 
@@ -518,16 +495,26 @@ export function enumerateDateRange(range: DateRange, limit = MAX_FIND_WINDOW_DAY
  * Reports a window `$find` will not answer, before a request is made for it.
  *
  * @param range - The days asked for.
+ * @param occurrenceCount - How many weekly occurrences the search is for. Above 1, the window is narrower.
  * @returns The message to show, or undefined when the range can be searched.
  */
-export function getFindWindowError(range: DateRange): string | undefined {
+export function getFindWindowError(range: DateRange, occurrenceCount = 1): string | undefined {
   const { start, end } = range;
   if (!start || !end) {
     return undefined;
   }
-  return getDayCount(start, end) > MAX_FIND_WINDOW_DAYS
-    ? `Choose at most ${MAX_FIND_WINDOW_DAYS} days at a time.`
-    : undefined;
+
+  const durationMs = end.getTime() - start.getTime();
+  const allowedMs = occurrenceCount > 1 ? MAX_RECURRING_FIND_WINDOW_MS : MAX_FIND_WINDOW_MS;
+
+  if (durationMs <= allowedMs) {
+    return undefined;
+  }
+
+  if (occurrenceCount > 1) {
+    return `Choose at most ${MAX_RECURRING_FIND_WINDOW_DAYS} days at a time for a recurring appointment.`;
+  }
+  return `Choose at most ${MAX_FIND_WINDOW_DAYS} days at a time.`;
 }
 
 /**

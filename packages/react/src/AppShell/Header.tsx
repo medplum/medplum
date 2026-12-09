@@ -10,9 +10,11 @@ import { ResourceAvatar } from '../ResourceAvatar/ResourceAvatar';
 import type { AppShellAnnouncement } from './AnnouncementBanners';
 import { AnnouncementBanners } from './AnnouncementBanners';
 import classes from './Header.module.css';
+import type { AppShellMenuItem } from './HeaderDropdown';
 import { HeaderDropdown } from './HeaderDropdown';
 import headerDropdownClasses from './HeaderDropdown.module.css';
 import { HeaderSearchInput } from './HeaderSearchInput';
+import { userMenuMiddlewares } from './userMenuMiddlewares';
 
 export interface HeaderProps {
   readonly pathname?: string;
@@ -25,6 +27,7 @@ export interface HeaderProps {
   readonly notifications?: ReactNode;
   readonly announcements?: AppShellAnnouncement[];
   readonly onDismissAnnouncement?: (announcement: AppShellAnnouncement) => void;
+  readonly menuItems?: AppShellMenuItem[];
 }
 
 export function Header(props: HeaderProps): JSX.Element {
@@ -57,6 +60,7 @@ export function Header(props: HeaderProps): JSX.Element {
               shadow="md"
               radius="md"
               position="bottom-end"
+              middlewares={userMenuMiddlewares}
               transitionProps={{ transition: 'fade-down' }}
               opened={userMenuOpened}
               onClose={() => setUserMenuOpened(false)}
@@ -85,7 +89,7 @@ export function Header(props: HeaderProps): JSX.Element {
                 </UnstyledButton>
               </Menu.Target>
               <Menu.Dropdown className={headerDropdownClasses.dropdown}>
-                <HeaderDropdown version={props.version} />
+                <HeaderDropdown version={props.version} menuItems={props.menuItems} />
               </Menu.Dropdown>
             </Menu>
           </Group>

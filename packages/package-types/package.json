@@ -1,6 +1,6 @@
 {
   "name": "@medplum/package-types",
-  "version": "5.1.38",
+  "version": "5.2.18",
   "description": "Medplum marketplace package manifest types, validator, and builder",
   "keywords": [
     "medplum",
@@ -54,10 +54,10 @@
     "typescript": "6.0.3"
   },
   "devDependencies": {
-    "@medplum/fhirtypes": "5.1.38"
+    "@medplum/fhirtypes": "5.2.18"
   },
   "peerDependencies": {
-    "@medplum/fhirtypes": "5.1.38"
+    "@medplum/fhirtypes": "5.2.18"
   },
   "engines": {
     "node": "^22.18.0 || >=24.2.0"

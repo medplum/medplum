@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import type { Appointment, HealthcareService } from '@medplum/fhirtypes';
+import { DEFAULT_MAX_SEARCH_COUNT } from '@medplum/core';
+import type { Appointment, HealthcareService, Reference } from '@medplum/fhirtypes';
 import { useCallback, useMemo, useState } from 'react';
 import type { SchedulingActorResource } from '../actors';
 import type { DateTimeRange } from '../types';
@@ -11,8 +12,11 @@ import {
   addDays,
   endOfDay,
   getDayCount,
+  getFindWindowError,
   getZonedDayRange,
   groupAppointmentsByDay,
+  MAX_FIND_WINDOW_DAYS,
+  MAX_RECURRING_FIND_WINDOW_DAYS,
   startOfDay,
 } from './AppointmentFinder.times';
 import { useProposedAppointments } from './useProposedAppointments';
@@ -20,8 +24,9 @@ import { useProposedAppointments } from './useProposedAppointments';
 // How many days "Show more days" reaches further each time it is pressed.
 const MORE_DAYS = 2;
 
-// Generous heuristic for how many time results might be returned for a given day.
-const TIMES_PER_DAY = 65;
+// A start every five minutes around the clock. Four days or more reach the `$find` cap, which still holds a
+// 15-minute grid open around the clock for a week.
+const TIMES_PER_DAY = 288;
 
 /**
  * How many actor combinations one round of the search covers.
@@ -45,21 +50,40 @@ export interface UseDaySearchOptions {
   /** The day to open on. Defaults to today. */
   readonly defaultStart?: Date;
   /**
+   * The days to search, `end` exclusive, for a caller that decides them itself. Followed as it
+   * changes, in place of `defaultStart` and the days chosen or added here. Days already gone are
+   * left out, and no more days are asked about than `$find` answers at once.
+   */
+  readonly searchRange?: DateTimeRange;
+  /**
    * The actors' own resources, keyed by reference, for whichever of them the caller has
    * already read, so a group can be headed by the actor itself rather than by whatever
    * `$find` copied off the Schedule.
    */
   readonly actorResources?: ReadonlyMap<string, SchedulingActorResource>;
   /**
-   * Fired when what is on show is replaced rather than added to, so the caller can
-   * drop the time it chose out of results that no longer exist.
+   * An appointment whose own times are not to count as taken, for a search run on
+   * behalf of an appointment being moved. See {@link useProposedAppointments}.
    */
-  readonly onResultsReplaced?: () => void;
+  readonly ignoreAppointment?: Reference<Appointment> | WithId<Appointment>;
+  /** How many weekly occurrences to find a series of. See {@link useProposedAppointments}. */
+  readonly occurrenceCount?: number;
 }
+
+/**
+ * How much of a caller's `searchRange` is searched: `'all'` of it, only its `'start'` when it holds
+ * more days than `$find` answers at once, or none because every day of it has `'passed'`.
+ */
+export type SearchRangeCoverage = 'all' | 'start' | 'passed';
 
 export interface UseDaySearchResult {
   /** Every day on show, which is what the calendar marks. */
   readonly selectedDayRange: DateTimeRange;
+  /**
+   * How much of the caller's `searchRange` is searched. Undefined without one, when the days are
+   * chosen and added to here instead.
+   */
+  readonly searchRangeCoverage: SearchRangeCoverage | undefined;
   /** The days on show, grouped by day and actor set, days that offered nothing included. */
   readonly timeResultsByDay: readonly AppointmentDay[];
   /** Whether any day on show offered a time at all. */
@@ -78,6 +102,8 @@ export interface UseDaySearchResult {
   readonly hasMoreCombinations: boolean;
   /** Takes in another round of actor combinations. */
   readonly searchMoreCombinations: () => void;
+  /** Asks again about every day on show, for times that may have been taken since. */
+  readonly refresh: () => void;
   /** A window `$find` will not answer, caught before the request is made. */
   readonly windowError: string | undefined;
   /**
@@ -86,6 +112,8 @@ export interface UseDaySearchResult {
    * A day picked on its own is a stretch of one, so a click and a drag come in the same way.
    */
   readonly chooseDayRange: (start: Date, end?: Date) => void;
+  /** Whether the day an instant falls on is already searched. */
+  readonly isDayOnShow: (date: Date) => boolean;
   /** Reaches further than the days already answered, keeping them on screen. */
   readonly showMoreDays: () => void;
   /**
@@ -108,12 +136,38 @@ export interface UseDaySearchResult {
  * @returns The days on show with their times, load and error state, and the ways in.
  */
 export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
-  const { service, combinations, timezone, defaultStart, actorResources, onResultsReplaced } = options;
+  const {
+    service,
+    combinations,
+    timezone,
+    defaultStart,
+    searchRange,
+    actorResources,
+    ignoreAppointment,
+    occurrenceCount,
+  } = options;
 
-  const [daySearch, setDaySearch] = useState<DaySearch>(() => openDaySearch(defaultStart ?? new Date()));
+  const [chosenDaySearch, setChosenDaySearch] = useState<DaySearch>(() => openDaySearch(defaultStart ?? new Date()));
   const [combinationLimit, setCombinationLimit] = useState(COMBINATION_WAVE);
 
-  const searchedCombinations = useMemo(() => combinations.slice(0, combinationLimit), [combinations, combinationLimit]);
+  // Keyed by day, so bounds that drift within their days, as `new Date()` does, ask nothing new.
+  const firstDay = searchRange && startOfDay(searchRange.start).getTime();
+  const lastDay = searchRange && startOfDay(new Date(searchRange.end.getTime() - 1)).getTime();
+  const rangeDaySearch = useMemo(
+    () =>
+      firstDay !== undefined && lastDay !== undefined
+        ? fitSearchRange(new Date(firstDay), new Date(lastDay), occurrenceCount)
+        : undefined,
+    [firstDay, lastDay, occurrenceCount]
+  );
+  const daySearch = rangeDaySearch?.search ?? chosenDaySearch;
+  const searchRangeCoverage = rangeDaySearch?.coverage;
+  const searchRangePassed = searchRangeCoverage === 'passed';
+
+  const searchedCombinations = useMemo(
+    () => (searchRangePassed ? [] : combinations.slice(0, combinationLimit)),
+    [searchRangePassed, combinations, combinationLimit]
+  );
 
   // Derived rather than held, because the zone is not always known when a day is picked: a
   // search opened straight from the calendar has no service named yet.
@@ -123,8 +177,11 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
     service,
     combinations: searchedCombinations,
     range: siteWindow,
-    count: TIMES_PER_DAY * getDayCount(siteWindow.start, siteWindow.end),
+    count: Math.min(TIMES_PER_DAY * getDayCount(siteWindow.start, siteWindow.end), DEFAULT_MAX_SEARCH_COUNT),
+    ignoreAppointment,
+    occurrenceCount,
   });
+  const { refresh: refreshSearch } = search;
 
   const selectedDayRange = useMemo(
     () => ({ start: daySearch.original.start, end: daySearch.range.end }),
@@ -137,61 +194,104 @@ export function useDaySearch(options: UseDaySearchOptions): UseDaySearchResult {
     return { timeResultsByDay: grouped, hasTimes: grouped.some((day) => day.groups.length > 0) };
   }, [search.loading, search.appointments, daySearch.found, timezone, selectedDayRange, actorResources]);
 
-  const chooseDayRange = useCallback(
-    (start: Date, end?: Date): void => {
-      setDaySearch(openDaySearch(start, end));
-      onResultsReplaced?.();
+  const chooseDayRange = useCallback((start: Date, end?: Date): void => {
+    setChosenDaySearch(openDaySearch(start, end));
+  }, []);
+
+  const isDayOnShow = useCallback(
+    (date: Date): boolean => {
+      return date >= startOfDay(selectedDayRange.start) && date <= selectedDayRange.end;
     },
-    [onResultsReplaced]
+    [selectedDayRange]
   );
 
   // `search.appointments` is the settled result of the current window rather than an
   // in-flight one, because the control that calls this is disabled while `loadingMoreDays`.
   const showMoreDays = useCallback((): void => {
-    setDaySearch((previous) => ({
+    setChosenDaySearch((previous) => ({
       original: previous.original,
       range: nextWindow(previous.range),
       found: [...previous.found, ...search.appointments],
     }));
   }, [search.appointments]);
 
-  // `original` is carried over, so the days picked stay picked and `onResultsReplaced`
-  // does not fire: it is the extension that goes, not the choice of days.
+  // `original` is carried over, so the days picked stay picked: it is the extension that
+  // goes, not the choice of days.
   const reset = useCallback((): void => {
-    setDaySearch(backToFirstWindow);
+    setChosenDaySearch(backToFirstWindow);
     setCombinationLimit(COMBINATION_WAVE);
   }, []);
 
-  // Unlike `reset`, this does announce itself: the times are refetched, so a chosen
-  // one is replaced by an equal object the caller would no longer recognise. The days
-  // paged in are kept and asked again rather than dropped, since asking for more
-  // actors is not asking about fewer days.
+  // The days paged in are kept and asked again rather than dropped, since asking for more
+  // actors is not asking about fewer days — unless together they are more than `$find`
+  // answers at once, as a series' week soon is, when the days first picked are asked alone.
+  const reaskDaysOnShow = useCallback((): void => {
+    setChosenDaySearch((previous) => {
+      const everyDay = reaskEveryDayOnShow(previous);
+      return getFindWindowError(toSiteWindow(everyDay.range, timezone), occurrenceCount)
+        ? backToFirstWindow(previous)
+        : everyDay;
+    });
+  }, [timezone, occurrenceCount]);
+
   const searchMoreCombinations = useCallback((): void => {
     setCombinationLimit((limit) => limit + COMBINATION_WAVE);
-    setDaySearch(reaskEveryDayOnShow);
-    onResultsReplaced?.();
-  }, [onResultsReplaced]);
+    reaskDaysOnShow();
+  }, [reaskDaysOnShow]);
+
+  const refresh = useCallback((): void => {
+    refreshSearch();
+    reaskDaysOnShow();
+  }, [refreshSearch, reaskDaysOnShow]);
 
   // A spinner rather than empty days: only while the first window is still out, before
   // "Show more days" has moved the search past it.
   const loadingFirstDays = search.loading && daySearch.range.start.getTime() === daySearch.original.start.getTime();
 
-  return {
-    selectedDayRange,
-    timeResultsByDay,
-    hasTimes,
-    loadingFirstDays,
-    loadingMoreDays: search.loading && !loadingFirstDays,
-    findRequestError: search.error,
-    windowError: search.windowError,
-    searchedCombinationCount: searchedCombinations.length,
-    totalCombinationCount: combinations.length,
-    hasMoreCombinations: combinations.length > searchedCombinations.length,
-    searchMoreCombinations,
-    chooseDayRange,
-    showMoreDays,
-    reset,
-  };
+  const loadingMoreDays = search.loading && !loadingFirstDays;
+  const { error: findRequestError, windowError } = search;
+  const searchedCombinationCount = searchedCombinations.length;
+  const totalCombinationCount = combinations.length;
+
+  return useMemo(
+    () => ({
+      selectedDayRange,
+      searchRangeCoverage,
+      timeResultsByDay,
+      hasTimes,
+      loadingFirstDays,
+      loadingMoreDays,
+      findRequestError,
+      windowError,
+      searchedCombinationCount,
+      totalCombinationCount,
+      hasMoreCombinations: totalCombinationCount > searchedCombinationCount,
+      searchMoreCombinations,
+      refresh,
+      chooseDayRange,
+      isDayOnShow,
+      showMoreDays,
+      reset,
+    }),
+    [
+      selectedDayRange,
+      searchRangeCoverage,
+      timeResultsByDay,
+      hasTimes,
+      loadingFirstDays,
+      loadingMoreDays,
+      findRequestError,
+      windowError,
+      searchedCombinationCount,
+      totalCombinationCount,
+      searchMoreCombinations,
+      refresh,
+      chooseDayRange,
+      isDayOnShow,
+      showMoreDays,
+      reset,
+    ]
+  );
 }
 
 /**
@@ -241,7 +341,7 @@ function reaskEveryDayOnShow(previous: DaySearch): DaySearch {
  * @param date - Any instant during the day.
  * @returns The later of that instant and now.
  */
-function floorToNow(date: Date): Date {
+export function floorToNow(date: Date): Date {
   const now = new Date();
   return date > now ? date : now;
 }
@@ -259,6 +359,30 @@ function openDaySearch(start: Date, end: Date = start): DaySearch {
   const from = floorToNow(start);
   const window = { start: from, end: endOfDay(end > from ? end : from) };
   return { original: window, range: window, found: [] };
+}
+
+/**
+ * Fits the days a caller decided into one search: from now on, and no more of them than `$find`
+ * answers at once.
+ * @param firstDay - Local midnight of the first day.
+ * @param lastDay - Local midnight of the last day.
+ * @param occurrenceCount - How many weekly occurrences the search is for. Above 1, fewer days fit.
+ * @returns The window, with nothing found yet, and how much of the days it covers.
+ */
+function fitSearchRange(
+  firstDay: Date,
+  lastDay: Date,
+  occurrenceCount = 1
+): { search: DaySearch; coverage: SearchRangeCoverage } {
+  const from = floorToNow(firstDay);
+  const maxDays = occurrenceCount > 1 ? MAX_RECURRING_FIND_WINDOW_DAYS : MAX_FIND_WINDOW_DAYS;
+  const maxLast = addDays(startOfDay(from), maxDays - 1);
+  const last = lastDay < maxLast ? lastDay : maxLast;
+  const search = openDaySearch(from, last);
+  if (lastDay < startOfDay(from)) {
+    return { search, coverage: 'passed' };
+  }
+  return { search, coverage: last < lastDay ? 'start' : 'all' };
 }
 
 /**

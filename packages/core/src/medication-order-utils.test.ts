@@ -3,6 +3,7 @@
 
 import type { Medication, MedicationRequest, Parameters } from '@medplum/fhirtypes';
 import type {
+  MedicationCartContentsResponse,
   MedicationCartManageResponse,
   MedicationCheckoutRequest,
   MedicationCheckoutResponse,
@@ -13,6 +14,7 @@ import type {
   MedicationSearchParams,
 } from './medication-order-utils';
 import {
+  INVALID_MEDICATION_CART_CONTENTS_RESPONSE,
   INVALID_MEDICATION_CART_RESPONSE,
   INVALID_MEDICATION_CHECKOUT_RESPONSE,
   INVALID_MEDICATION_ORDER_RESPONSE,
@@ -24,16 +26,19 @@ import {
   getPendingMedicationOrderId,
   getPendingMedicationOrderStatus,
   isMedicationArray,
+  isMedicationCartContentsResponse,
   isMedicationCartManageResponse,
   isMedicationCheckoutResponse,
   isMedicationOrderResponse,
   isMedicationOrderSetResponse,
   medicationCartClearRequestToParameters,
+  medicationCartContentsRequestToParameters,
   medicationCartRemoveRequestToParameters,
   medicationCheckoutRequestToParameters,
   medicationOrderRequestToParameters,
   medicationOrderSetRequestToParameters,
   medicationSearchParamsToParameters,
+  parametersToMedicationCartContentsResponse,
   parametersToMedicationCartManageResponse,
   parametersToMedicationCheckoutResponse,
   parametersToMedicationOrderResponse,
@@ -570,6 +575,7 @@ describe('Custom FHIR operation Parameters helpers', () => {
       items: [
         { medicationRequestId: 'mr-1', vendorLineId: 'rx-1', status: 'queued' },
         { medicationRequestId: 'mr-2', status: 'failed', error: 'no rxnorm' },
+        { medicationRequestId: 'mr-3', vendorLineId: 'rx-3', status: 'queued', replaced: true },
       ],
     };
     const params: Parameters = {
@@ -593,9 +599,45 @@ describe('Custom FHIR operation Parameters helpers', () => {
             { name: 'error', valueString: 'no rxnorm' },
           ],
         },
+        {
+          name: 'items',
+          part: [
+            { name: 'medicationRequestId', valueId: 'mr-3' },
+            { name: 'vendorLineId', valueString: 'rx-3' },
+            { name: 'status', valueCode: 'queued' },
+            { name: 'replaced', valueBoolean: true },
+          ],
+        },
       ],
     };
     expect(parametersToMedicationCheckoutResponse(params)).toEqual(expected);
+  });
+
+  test.each([
+    { label: 'valueBoolean true', value: { valueBoolean: true }, expected: true },
+    { label: 'valueBoolean false', value: { valueBoolean: false }, expected: undefined },
+    { label: "valueString 'true'", value: { valueString: 'true' }, expected: undefined },
+    { label: 'valueInteger 1', value: { valueInteger: 1 }, expected: undefined },
+  ])('parametersToMedicationCheckoutResponse sets duplicate and replaced only from $label', ({ value, expected }) => {
+    const params: Parameters = {
+      resourceType: 'Parameters',
+      parameter: [
+        { name: 'approvalUrl', valueUri: 'https://example.com/approve' },
+        { name: 'vendorPatientId', valueInteger: 7 },
+        {
+          name: 'items',
+          part: [
+            { name: 'medicationRequestId', valueId: 'mr-1' },
+            { name: 'status', valueCode: 'queued' },
+            { name: 'duplicate', ...value },
+            { name: 'replaced', ...value },
+          ],
+        },
+      ],
+    };
+    const [item] = parametersToMedicationCheckoutResponse(params).items;
+    expect(item.duplicate).toBe(expected);
+    expect(item.replaced).toBe(expected);
   });
 
   test('parametersToMedicationCheckoutResponse tolerates zero items', () => {
@@ -623,6 +665,139 @@ describe('Custom FHIR operation Parameters helpers', () => {
       ],
     };
     expect(parametersToMedicationCheckoutResponse(params).items).toEqual([]);
+  });
+
+  test('medicationCheckoutRequestToParameters emits exclusive, including false', () => {
+    const encode = (exclusive: boolean): Parameters =>
+      medicationCheckoutRequestToParameters({ patientId: 'pat-1', medicationRequestIds: ['mr-1'], exclusive });
+    expect(encode(true).parameter).toContainEqual({ name: 'exclusive', valueBoolean: true });
+    expect(encode(false).parameter).toContainEqual({ name: 'exclusive', valueBoolean: false });
+  });
+
+  test('parametersToMedicationCheckoutResponse decodes an exclusive checkout, keeping partially described warnings', () => {
+    const params: Parameters = {
+      resourceType: 'Parameters',
+      parameter: [
+        { name: 'approvalUrl', valueUri: 'https://example.com/approve' },
+        { name: 'vendorPatientId', valueInteger: 7 },
+        { name: 'exclusive', valueBoolean: false },
+        {
+          name: 'unstagedItems',
+          part: [
+            { name: 'medicationRequestId', valueId: 'mr-lis' },
+            { name: 'vendorLineId', valueString: 'rx-lis' },
+            { name: 'status', valueCode: 'unstaged' },
+          ],
+        },
+        {
+          name: 'unstagedItems',
+          part: [
+            { name: 'medicationRequestId', valueId: 'mr-met' },
+            { name: 'vendorLineId', valueString: 'rx-met' },
+            { name: 'status', valueCode: 'failed' },
+            { name: 'error', valueString: 'vendor 500' },
+          ],
+        },
+        { name: 'unstagedItems', part: [{ name: 'medicationRequestId', valueId: 'mr-no-status' }] },
+        {
+          name: 'unstagedItems',
+          part: [
+            { name: 'medicationRequestId', valueId: 'mr-no-line' },
+            { name: 'status', valueCode: 'failed' },
+          ],
+        },
+        {
+          name: 'retainedItems',
+          part: [
+            { name: 'vendorLineId', valueString: 'rx-portal' },
+            { name: 'drugName', valueString: 'amoxicillin' },
+            { name: 'createdBy', valueString: 'Dr Portal' },
+            { name: 'reason', valueCode: 'vendor-only' },
+          ],
+        },
+        {
+          name: 'retainedItems',
+          part: [
+            { name: 'vendorLineId', valueString: 'rx-x' },
+            { name: 'reason', valueCode: 'bogus' },
+          ],
+        },
+      ],
+    };
+    expect(parametersToMedicationCheckoutResponse(params)).toEqual({
+      approvalUrl: 'https://example.com/approve',
+      vendorPatientId: 7,
+      items: [],
+      exclusive: false,
+      unstagedItems: [
+        { medicationRequestId: 'mr-lis', vendorLineId: 'rx-lis', status: 'unstaged' },
+        { medicationRequestId: 'mr-met', vendorLineId: 'rx-met', status: 'failed', error: 'vendor 500' },
+        { medicationRequestId: 'mr-no-line', status: 'failed' },
+      ],
+      retainedItems: [
+        { vendorLineId: 'rx-portal', drugName: 'amoxicillin', createdBy: 'Dr Portal', reason: 'vendor-only' },
+        { vendorLineId: 'rx-x', reason: 'other' },
+      ],
+    });
+  });
+
+  test.each<{ label: string; extra: Parameters['parameter'] }>([
+    { label: 'a retained line', extra: [{ name: 'retainedItems', part: [{ name: 'reason', valueCode: 'locked' }] }] },
+    {
+      label: 'a failed unstage without a vendor line id',
+      extra: [{ name: 'unstagedItems', part: [{ name: 'status', valueCode: 'failed' }] }],
+    },
+    {
+      label: 'an unstaged line with an unknown status',
+      extra: [{ name: 'unstagedItems', part: [{ name: 'status', valueCode: 'pending' }] }],
+    },
+    { label: 'a second exclusive set to false', extra: [{ name: 'exclusive', valueBoolean: false }] },
+  ])('parametersToMedicationCheckoutResponse reports exclusive: false when true comes with $label', ({ extra }) => {
+    const params: Parameters = {
+      resourceType: 'Parameters',
+      parameter: [
+        { name: 'approvalUrl', valueUri: 'https://example.com/approve' },
+        { name: 'vendorPatientId', valueInteger: 7 },
+        ...(extra ?? []),
+        { name: 'exclusive', valueBoolean: true },
+      ],
+    };
+    expect(parametersToMedicationCheckoutResponse(params).exclusive).toBe(false);
+  });
+
+  test('parametersToMedicationCheckoutResponse ignores a non-boolean exclusive', () => {
+    const params: Parameters = {
+      resourceType: 'Parameters',
+      parameter: [
+        { name: 'approvalUrl', valueUri: 'https://example.com/approve' },
+        { name: 'vendorPatientId', valueInteger: 7 },
+        { name: 'exclusive', valueString: 'true' },
+      ],
+    };
+    expect(parametersToMedicationCheckoutResponse(params)).toStrictEqual({
+      approvalUrl: 'https://example.com/approve',
+      vendorPatientId: 7,
+      items: [],
+    });
+  });
+
+  test('parametersToMedicationCheckoutResponse reports empty lists for an exclusive checkout with nothing to unstage', () => {
+    const params: Parameters = {
+      resourceType: 'Parameters',
+      parameter: [
+        { name: 'approvalUrl', valueUri: 'https://example.com/approve' },
+        { name: 'vendorPatientId', valueInteger: 7 },
+        { name: 'exclusive', valueBoolean: true },
+      ],
+    };
+    expect(parametersToMedicationCheckoutResponse(params)).toStrictEqual({
+      approvalUrl: 'https://example.com/approve',
+      vendorPatientId: 7,
+      items: [],
+      exclusive: true,
+      unstagedItems: [],
+      retainedItems: [],
+    });
   });
 
   test('parametersToMedicationCheckoutResponse rejects missing approvalUrl', () => {
@@ -724,6 +899,192 @@ describe('Custom FHIR operation Parameters helpers', () => {
         parameter: [{ name: 'removedCount', valueInteger: 0 }],
       };
       expect(() => parametersToMedicationCartManageResponse(params)).toThrow(INVALID_MEDICATION_CART_RESPONSE);
+    });
+  });
+
+  describe('cart contents', () => {
+    test('isMedicationCartContentsResponse validates required fields', () => {
+      expect(
+        isMedicationCartContentsResponse({
+          vendorPatientId: 1,
+          vendorTotal: 0,
+          draftCount: 0,
+          locked: false,
+          items: [],
+        })
+      ).toBe(true);
+      expect(isMedicationCartContentsResponse(null)).toBe(false);
+      expect(isMedicationCartContentsResponse({ vendorPatientId: 1, vendorTotal: 0, draftCount: 0, items: [] })).toBe(
+        false
+      );
+    });
+
+    test('medicationCartContentsRequestToParameters encodes the patient only', () => {
+      expect(medicationCartContentsRequestToParameters({ patientId: 'pat-1' }).parameter).toEqual([
+        { name: 'patientId', valueId: 'pat-1' },
+      ]);
+    });
+
+    test('parametersToMedicationCartContentsResponse round-trips reconciled lines', () => {
+      const expected: MedicationCartContentsResponse = {
+        vendorPatientId: 24057,
+        vendorTotal: 2,
+        draftCount: 1,
+        locked: false,
+        items: [
+          {
+            status: 'in-sync',
+            medicationRequestId: 'mr-1',
+            vendorLineId: 'rx-1',
+            drugName: 'Atorvastatin 10 MG',
+            ndc: '00093721410',
+            rxnorm: '859747',
+            quantity: 30,
+            validationState: 'Ready',
+            createdBy: 'Dr. Who',
+            createdAt: '2026-08-16T10:00:00.000Z',
+          },
+          {
+            status: 'vendor-only',
+            medicationRequestId: undefined,
+            vendorLineId: 'rx-2',
+            drugName: 'Melatonin 3 MG',
+            ndc: undefined,
+            rxnorm: undefined,
+            quantity: undefined,
+            validationState: undefined,
+            createdBy: undefined,
+            createdAt: undefined,
+          },
+        ],
+      };
+      const params: Parameters = {
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'vendorPatientId', valueInteger: 24057 },
+          { name: 'vendorTotal', valueInteger: 2 },
+          { name: 'draftCount', valueInteger: 1 },
+          { name: 'locked', valueBoolean: false },
+          {
+            name: 'items',
+            part: [
+              { name: 'status', valueCode: 'in-sync' },
+              { name: 'medicationRequestId', valueId: 'mr-1' },
+              { name: 'vendorLineId', valueString: 'rx-1' },
+              { name: 'drugName', valueString: 'Atorvastatin 10 MG' },
+              { name: 'ndc', valueString: '00093721410' },
+              { name: 'rxnorm', valueString: '859747' },
+              { name: 'quantity', valueDecimal: 30 },
+              { name: 'validationState', valueString: 'Ready' },
+              { name: 'createdBy', valueString: 'Dr. Who' },
+              { name: 'createdAt', valueDateTime: '2026-08-16T10:00:00.000Z' },
+            ],
+          },
+          {
+            name: 'items',
+            part: [
+              { name: 'status', valueCode: 'vendor-only' },
+              { name: 'vendorLineId', valueString: 'rx-2' },
+              { name: 'drugName', valueString: 'Melatonin 3 MG' },
+            ],
+          },
+        ],
+      };
+      expect(parametersToMedicationCartContentsResponse(params)).toEqual(expected);
+    });
+
+    test('parametersToMedicationCartContentsResponse decodes not-staged and missing-from-vendor lines', () => {
+      const params: Parameters = {
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'vendorPatientId', valueInteger: 24057 },
+          { name: 'vendorTotal', valueInteger: 0 },
+          { name: 'draftCount', valueInteger: 2 },
+          { name: 'locked', valueBoolean: false },
+          {
+            name: 'items',
+            part: [
+              { name: 'status', valueCode: 'not-staged' },
+              { name: 'medicationRequestId', valueId: 'mr-1' },
+            ],
+          },
+          {
+            name: 'items',
+            part: [
+              { name: 'status', valueCode: 'missing-from-vendor' },
+              { name: 'medicationRequestId', valueId: 'mr-2' },
+              { name: 'vendorLineId', valueString: 'rx-2' },
+            ],
+          },
+        ],
+      };
+
+      const result = parametersToMedicationCartContentsResponse(params);
+
+      // A not-staged draft has no vendor line to describe; a missing-from-vendor
+      // one keeps the rxId it was stamped with, which is what makes the vendor's
+      // removal verifiable.
+      expect(result.items[0]).toEqual({
+        status: 'not-staged',
+        medicationRequestId: 'mr-1',
+        vendorLineId: undefined,
+        drugName: undefined,
+        ndc: undefined,
+        rxnorm: undefined,
+        quantity: undefined,
+        validationState: undefined,
+        createdBy: undefined,
+        createdAt: undefined,
+      });
+      expect(result.items[1]).toMatchObject({
+        status: 'missing-from-vendor',
+        medicationRequestId: 'mr-2',
+        vendorLineId: 'rx-2',
+      });
+    });
+
+    test('parametersToMedicationCartContentsResponse rejects a missing locked flag', () => {
+      const params: Parameters = {
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'vendorPatientId', valueInteger: 7 },
+          { name: 'vendorTotal', valueInteger: 0 },
+          { name: 'draftCount', valueInteger: 0 },
+        ],
+      };
+      // An absent lock state must not decode as `locked: false` — that reports a
+      // cart as safe to write on the strength of a field the bot never sent.
+      expect(() => parametersToMedicationCartContentsResponse(params)).toThrow(
+        INVALID_MEDICATION_CART_CONTENTS_RESPONSE
+      );
+    });
+
+    test('parametersToMedicationCartContentsResponse drops lines with an unknown status', () => {
+      const params: Parameters = {
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'vendorPatientId', valueInteger: 7 },
+          { name: 'vendorTotal', valueInteger: 0 },
+          { name: 'draftCount', valueInteger: 0 },
+          { name: 'locked', valueBoolean: true },
+          { name: 'items', part: [{ name: 'status', valueCode: 'bogus' }] },
+        ],
+      };
+      expect(parametersToMedicationCartContentsResponse(params)).toMatchObject({ locked: true, items: [] });
+    });
+
+    test('parametersToMedicationCartContentsResponse rejects a missing vendorTotal', () => {
+      const params: Parameters = {
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'vendorPatientId', valueInteger: 7 },
+          { name: 'draftCount', valueInteger: 0 },
+          { name: 'locked', valueBoolean: false },
+        ],
+      };
+      expect(() => parametersToMedicationCartContentsResponse(params)).toThrow(
+        INVALID_MEDICATION_CART_CONTENTS_RESPONSE
+      );
     });
   });
 

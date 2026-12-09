@@ -4,16 +4,16 @@ import type { WithId } from '@medplum/core';
 import { badRequest, isString, isUUID, OAuthSigningAlgorithm, Operator } from '@medplum/core';
 import type { Project, ResourceType, User } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
-import { body } from 'express-validator';
 import type { JWTVerifyOptions } from 'jose';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { randomUUID } from 'node:crypto';
 import { getConfig } from '../config/loader';
 import { sendOutcome } from '../fhir/outcomes';
 import { getGlobalSystemRepo } from '../fhir/repo';
+import { getLogger } from '../logger';
 import type { GoogleCredentialClaims } from '../oauth/utils';
 import { getUserByEmail, tryLogin } from '../oauth/utils';
-import { makeValidationMiddleware } from '../util/validator';
+import { makeValidationMiddleware, optionalStringFields, stringField } from '../util/validator';
 import { isExternalAuth } from './method';
 import { sendVerificationEmail } from './newuser';
 import { getProjectIdByClientId, sendLoginResult } from './utils';
@@ -35,8 +35,19 @@ const JWKS = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/ce
  * These values are obtained from the Google Sign-in button.
  */
 export const googleValidator = makeValidationMiddleware([
-  body('googleClientId').notEmpty().withMessage('Missing googleClientId'),
-  body('googleCredential').notEmpty().withMessage('Missing googleCredential'),
+  stringField('googleClientId', 'Missing googleClientId').notEmpty(),
+  stringField('googleCredential', 'Missing googleCredential').notEmpty(),
+  ...optionalStringFields([
+    'projectId',
+    'redirectUri',
+    'clientId',
+    'scope',
+    'nonce',
+    'codeChallenge',
+    'codeChallengeMethod',
+    'launch',
+    'resourceType',
+  ]),
 ]);
 
 /**
@@ -73,6 +84,11 @@ export async function googleHandler(req: Request, res: Response): Promise<void> 
 
     if (projects.length === 1) {
       projectId = projects[0].id;
+    } else {
+      getLogger().warn('Google client ID matches multiple projects', {
+        googleClientId,
+        projectIds: projects.map((p) => p.id),
+      });
     }
   }
 
@@ -112,6 +128,10 @@ export async function googleHandler(req: Request, res: Response): Promise<void> 
       sendOutcome(res, badRequest('Registration is disabled'));
       return;
     }
+    if (getConfig().newProjectRegistrationEnabled === false && (!projectId || projectId === 'new')) {
+      sendOutcome(res, badRequest('New project registration is disabled'));
+      return;
+    }
     const systemRepo = getGlobalSystemRepo();
     user = await systemRepo.createResource<User>({
       resourceType: 'User',
@@ -123,12 +143,15 @@ export async function googleHandler(req: Request, res: Response): Promise<void> 
       // is falsy here and falls through to the email verification below.
       emailVerified: claims.email_verified,
       project: projectId && projectId !== 'new' ? { reference: 'Project/' + projectId } : undefined,
+      meta: projectId && projectId !== 'new' ? { project: projectId } : undefined,
     });
   } else if (claims.email_verified && !user.emailVerified) {
     // Accept Google's assertion for accounts that predate it too, so a user invited or
     // provisioned before this is not left permanently unverified. Only ever upgrades: a
     // user who verified with Medplum is never downgraded by a false or missing claim.
-    user = await getGlobalSystemRepo().updateResource<User>({ ...user, emailVerified: true });
+    user = await getGlobalSystemRepo().patchResource<User>('User', user.id, [
+      { op: 'add', path: '/emailVerified', value: true },
+    ]);
   }
 
   const login = await tryLogin({
@@ -143,6 +166,7 @@ export async function googleHandler(req: Request, res: Response): Promise<void> 
     launchId: req.body.launch,
     codeChallenge: req.body.codeChallenge,
     codeChallengeMethod: req.body.codeChallengeMethod,
+    redirectUri: req.body.redirectUri,
     remoteAddress: req.ip,
     userAgent: req.get('User-Agent'),
     allowNoMembership: req.body.createUser || projectId === 'new',

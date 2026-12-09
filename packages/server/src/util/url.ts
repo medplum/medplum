@@ -6,7 +6,7 @@ import dns from 'node:dns';
 import type { Dispatcher } from 'undici';
 import { Agent, buildConnector } from 'undici';
 import { getConfig } from '../config/loader';
-import type { MedplumServerConfig } from '../config/types';
+import type { ServerConfig } from '../config/utils';
 
 export interface OutboundUrlValidationOptions {
   readonly allowHttp?: boolean;
@@ -122,7 +122,7 @@ export function safeFetch(input: RequestInfo | URL, init?: RequestInit): Promise
  */
 export function isAllowedOutboundUrlForQueue(
   value: string,
-  config: Pick<MedplumServerConfig, 'allowUnsafeOutbound'>
+  config: Pick<ServerConfig, 'allowUnsafeOutbound'>
 ): boolean {
   try {
     validateOutboundUrl(value, {
@@ -197,6 +197,17 @@ export function isUnsafeIpAddress(address: string): boolean {
     return true;
   }
   return parsedAddress.range() !== 'unicast';
+}
+
+/**
+ * Returns true if the remote address matches the rule value.
+ * @param remoteAddress - The login remote address.
+ * @param ruleValue - The IP Access Rule value.
+ * @returns True if the remote address matches the rule value; otherwise false.
+ */
+export function matchesIpAccessRule(remoteAddress: string, ruleValue: string): boolean {
+  const prefix = ruleValue.endsWith('.') ? ruleValue : ruleValue + '.';
+  return ruleValue === '*' || ruleValue === remoteAddress || remoteAddress.startsWith(prefix);
 }
 
 function stripIpv6Brackets(hostname: string): string {

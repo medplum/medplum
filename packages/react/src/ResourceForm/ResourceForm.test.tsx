@@ -275,8 +275,12 @@ describe('ResourceForm', () => {
 
     expect(await screen.findByText('Resource Type')).toBeInTheDocument();
 
+    // A missing Patient.active means active, so the checkbox starts checked
+    const checkbox = screen.getByLabelText<HTMLInputElement>('Active');
+    expect(checkbox.checked).toBe(true);
+
     await act(async () => {
-      fireEvent.click(screen.getByLabelText('Active'));
+      fireEvent.click(checkbox);
     });
 
     await act(async () => {
@@ -287,7 +291,7 @@ describe('ResourceForm', () => {
 
     const patient = onSubmit.mock.calls[0][0] as Patient;
     expect(patient.resourceType).toBe('Patient');
-    expect(patient.active).toBe(true);
+    expect(patient.active).toBe(false);
   });
 
   test('Clear choice-of-type string', async () => {
@@ -538,5 +542,48 @@ describe('ResourceForm', () => {
       }
       expect(within(typeLabel2.parentElement).queryByText('Missing required property')).not.toBeInTheDocument();
     });
+  });
+
+  test('hideSubmitButton omits the built-in submit action row', async () => {
+    const onSubmit = vi.fn();
+
+    await setup({
+      defaultValue: { resourceType: 'Practitioner', id: '123' },
+      onSubmit,
+      hideSubmitButton: true,
+    });
+
+    expect(await screen.findByText('Resource Type')).toBeInTheDocument();
+    expect(screen.queryByText('Update')).not.toBeInTheDocument();
+    expect(screen.queryByText('Create')).not.toBeInTheDocument();
+  });
+
+  test('formId lets a submit control outside the form target it', async () => {
+    const onSubmit = vi.fn();
+
+    await act(async () => {
+      render(
+        <MedplumProvider medplum={medplum}>
+          <ResourceForm
+            defaultValue={{ resourceType: 'Practitioner', id: '123' }}
+            onSubmit={onSubmit}
+            formId="test-resource-form"
+            hideSubmitButton
+          />
+          <button type="submit" form="test-resource-form">
+            External Save
+          </button>
+        </MedplumProvider>
+      );
+    });
+
+    expect(await screen.findByText('Resource Type')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('External Save'));
+    });
+
+    expect(onSubmit).toHaveBeenCalled();
+    expect((onSubmit.mock.calls[0][0] as Patient).resourceType).toBe('Practitioner');
   });
 });

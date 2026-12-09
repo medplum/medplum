@@ -31,7 +31,6 @@ const options = {
     // which resolves relative to its package directory.
     '@medplum/package-types',
     'commander',
-    'dotenv',
     'fast-glob',
     'iconv-lite',
     'tar',

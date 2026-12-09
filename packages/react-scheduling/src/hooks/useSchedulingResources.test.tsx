@@ -140,17 +140,27 @@ describe('useSchedulingSlots', () => {
 
       await waitFor(() => expect(result.current.slots).toEqual([slotA]));
 
-      // One Slot query scoped to the schedule, bounded by the range.
+      // One Slot query scoped to the schedule, for the Slots overlapping the range.
       expect(searches['Slot']).toHaveLength(1);
       expect(searches['Slot']?.[0].toString()).toEqual(
         getQueryString([
           ['_count', '1000'],
           ['schedule', 'Schedule/schedule-a'],
-          ['start', `ge${RANGE.start.toISOString()}`],
-          ['start', `le${RANGE.end.toISOString()}`],
+          ['start', `lt${RANGE.end.toISOString()}`],
+          ['end', `gt${RANGE.start.toISOString()}`],
           ['status:not', 'entered-in-error'],
         ])
       );
+    });
+
+    test('searches only the given slot statuses', async () => {
+      const searches = configureSearch({ slotsBySchedule: { 'Schedule/schedule-a': [slotA] } });
+
+      setup(useSchedulingSlots, [SCHEDULE_A], RANGE, { slotStatuses: ['busy', 'busy-unavailable'] });
+
+      await waitFor(() => expect(searches['Slot']).toHaveLength(1));
+      expect(searches['Slot']?.[0].get('status')).toBe('busy,busy-unavailable');
+      expect(searches['Slot']?.[0].has('status:not')).toBe(false);
     });
 
     test('emits one Slot query per schedule and merges the results', async () => {
@@ -294,7 +304,7 @@ describe('useSchedulingSlots', () => {
       expect(result.current.slots).toEqual([slotA, created]);
     });
 
-    test('ignores a created Slot that falls outside the range', async () => {
+    test('ignores a created Slot outside the range, keeping one that began before it', async () => {
       configureSearch({ slotsBySchedule: { 'Schedule/schedule-a': [slotA] } });
       const { result } = setup(useSchedulingSlots, [SCHEDULE_A], RANGE);
       await waitFor(() => expect(result.current.slots).toEqual([slotA]));
@@ -317,6 +327,24 @@ describe('useSchedulingSlots', () => {
       });
 
       expect(result.current.slots).toEqual([slotA]);
+
+      // Time off that started before the range still covers part of it.
+      const spanning: WithId<Slot> = {
+        ...slotA,
+        id: 'slot-spanning',
+        start: '2023-12-20T00:00:00.000Z',
+        end: '2024-01-05T00:00:00.000Z',
+      };
+      act(() => {
+        medplum.notifyResourceModified({
+          resourceType: 'Slot',
+          operation: 'create',
+          id: spanning.id,
+          resource: spanning,
+        });
+      });
+
+      expect(result.current.slots).toEqual([slotA, spanning]);
     });
 
     test('ignores a created Slot for an untracked schedule', async () => {
@@ -353,6 +381,48 @@ describe('useSchedulingSlots', () => {
       });
 
       expect(result.current.slots).toEqual([updated]);
+    });
+
+    test('keeps to the given slot statuses', async () => {
+      const busySlot: WithId<Slot> = { ...slotA, status: 'busy' };
+      configureSearch({ slotsBySchedule: { 'Schedule/schedule-a': [busySlot] } });
+      const { result } = setup(useSchedulingSlots, [SCHEDULE_A], RANGE, { slotStatuses: ['busy'] });
+      await waitFor(() => expect(result.current.slots).toEqual([busySlot]));
+
+      // A created Slot outside the statuses is left out, as a refetch would leave it out.
+      const freeSlot: WithId<Slot> = { ...slotA, id: 'slot-free', status: 'free' };
+      act(() => {
+        medplum.notifyResourceModified({
+          resourceType: 'Slot',
+          operation: 'create',
+          id: freeSlot.id,
+          resource: freeSlot,
+        });
+      });
+      expect(result.current.slots).toEqual([busySlot]);
+
+      // A loaded Slot updated out of the statuses is dropped.
+      const freed: WithId<Slot> = { ...busySlot, status: 'free' };
+      act(() => {
+        medplum.notifyResourceModified({ resourceType: 'Slot', operation: 'update', id: freed.id, resource: freed });
+      });
+      expect(result.current.slots).toEqual([]);
+    });
+
+    test('loads no slots for an empty status list', () => {
+      medplum.searchResources = vi.fn();
+      const { result } = setup(useSchedulingSlots, [SCHEDULE_A], RANGE, { slotStatuses: [] });
+
+      // Every Slot has a status, so none can match: no search runs, and there are no slots.
+      expect(medplum.searchResources).not.toHaveBeenCalled();
+      expect(result.current.slots).toEqual([]);
+      expect(result.current.loading).toBe(false);
+
+      // A created Slot is left out too.
+      act(() => {
+        medplum.notifyResourceModified({ resourceType: 'Slot', operation: 'create', id: slotA.id, resource: slotA });
+      });
+      expect(result.current.slots).toEqual([]);
     });
 
     test('removes a deleted Slot by id', async () => {
@@ -399,16 +469,25 @@ describe('useSchedulingAppointments', () => {
 
       await waitFor(() => expect(result.current.appointments).toEqual([apptA]));
 
-      // One Appointment query scoped to the schedule's actor, bounded by the range.
+      // One Appointment query scoped to the schedule's actor, for the Appointments overlapping the range.
       expect(searches['Appointment']).toHaveLength(1);
       expect(searches['Appointment']?.[0].toString()).toEqual(
         getQueryString([
           ['_count', '1000'],
           ['actor', 'Practitioner/pract-a'],
-          ['date', `ge${RANGE.start.toISOString()}`],
-          ['date', `le${RANGE.end.toISOString()}`],
+          ['date', `lt${RANGE.end.toISOString()}`],
+          ['end', `gt${RANGE.start.toISOString()}`],
         ])
       );
+    });
+
+    test('searches only the given appointment statuses', async () => {
+      const searches = configureSearch({ appointmentsByActor: { 'Practitioner/pract-a': [apptA] } });
+
+      setup(useSchedulingAppointments, [SCHEDULE_A], RANGE, { appointmentStatuses: ['booked', 'arrived'] });
+
+      await waitFor(() => expect(searches['Appointment']).toHaveLength(1));
+      expect(searches['Appointment']?.[0].get('status')).toBe('booked,arrived');
     });
 
     test('emits one Appointment query per schedule actor and merges the results', async () => {
@@ -576,6 +655,7 @@ describe('useSchedulingAppointments', () => {
         id: 'appt-new',
         status: 'booked',
         start: '2024-01-15T10:00:00.000Z',
+        end: '2024-01-15T10:30:00.000Z',
         participant: [{ actor: { reference: 'Practitioner/pract-a' }, status: 'accepted' }],
       };
       act(() => {
@@ -590,7 +670,7 @@ describe('useSchedulingAppointments', () => {
       expect(result.current.appointments).toEqual([apptA, created]);
     });
 
-    test('ignores a created Appointment that falls outside the range', async () => {
+    test('ignores a created Appointment outside the range, keeping one that began before it', async () => {
       configureSearch({ appointmentsByActor: { 'Practitioner/pract-a': [apptA] } });
       const { result } = setup(useSchedulingAppointments, [SCHEDULE_A], RANGE);
       await waitFor(() => expect(result.current.appointments).toEqual([apptA]));
@@ -602,6 +682,7 @@ describe('useSchedulingAppointments', () => {
         id: 'appt-outside',
         status: 'booked',
         start: '2024-02-15T10:00:00.000Z',
+        end: '2024-02-15T10:30:00.000Z',
         participant: [{ actor: { reference: 'Practitioner/pract-a' }, status: 'accepted' }],
       };
       act(() => {
@@ -614,6 +695,24 @@ describe('useSchedulingAppointments', () => {
       });
 
       expect(result.current.appointments).toEqual([apptA]);
+
+      // An overnight stay that started before the range still covers part of it.
+      const spanning: WithId<Appointment> = {
+        ...outside,
+        id: 'appt-spanning',
+        start: '2023-12-31T20:00:00.000Z',
+        end: '2024-01-01T08:00:00.000Z',
+      };
+      act(() => {
+        medplum.notifyResourceModified({
+          resourceType: 'Appointment',
+          operation: 'create',
+          id: spanning.id,
+          resource: spanning,
+        });
+      });
+
+      expect(result.current.appointments).toEqual([apptA, spanning]);
     });
 
     test('ignores a created Appointment whose actor is not tracked', async () => {
@@ -655,6 +754,69 @@ describe('useSchedulingAppointments', () => {
       });
 
       expect(result.current.appointments).toEqual([updated]);
+    });
+
+    test('keeps to the given appointment statuses', async () => {
+      configureSearch({ appointmentsByActor: { 'Practitioner/pract-a': [apptA] } });
+      const { result } = setup(useSchedulingAppointments, [SCHEDULE_A], RANGE, { appointmentStatuses: ['booked'] });
+      await waitFor(() => expect(result.current.appointments).toEqual([apptA]));
+
+      // A created Appointment outside the statuses is left out, as a refetch would leave it out.
+      const proposed: WithId<Appointment> = {
+        ...apptA,
+        id: 'appt-proposed',
+        status: 'proposed',
+        start: '2024-01-15T10:00:00.000Z',
+        end: '2024-01-15T10:30:00.000Z',
+      };
+      act(() => {
+        medplum.notifyResourceModified({
+          resourceType: 'Appointment',
+          operation: 'create',
+          id: proposed.id,
+          resource: proposed,
+        });
+      });
+      expect(result.current.appointments).toEqual([apptA]);
+
+      // A loaded Appointment updated out of the statuses is dropped.
+      const cancelled: WithId<Appointment> = { ...apptA, status: 'cancelled' };
+      act(() => {
+        medplum.notifyResourceModified({
+          resourceType: 'Appointment',
+          operation: 'update',
+          id: cancelled.id,
+          resource: cancelled,
+        });
+      });
+      expect(result.current.appointments).toEqual([]);
+    });
+
+    test('loads no appointments for an empty status list', () => {
+      medplum.searchResources = vi.fn();
+      const { result } = setup(useSchedulingAppointments, [SCHEDULE_A], RANGE, { appointmentStatuses: [] });
+
+      // Every Appointment has a status, so none can match: no search runs, and there are no
+      // appointments.
+      expect(medplum.searchResources).not.toHaveBeenCalled();
+      expect(result.current.appointments).toEqual([]);
+      expect(result.current.loading).toBe(false);
+
+      // A created Appointment is left out too.
+      const created: WithId<Appointment> = {
+        ...apptA,
+        start: '2024-01-15T10:00:00.000Z',
+        end: '2024-01-15T10:30:00.000Z',
+      };
+      act(() => {
+        medplum.notifyResourceModified({
+          resourceType: 'Appointment',
+          operation: 'create',
+          id: created.id,
+          resource: created,
+        });
+      });
+      expect(result.current.appointments).toEqual([]);
     });
 
     test('removes a deleted Appointment by id', async () => {
