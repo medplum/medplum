@@ -5,11 +5,11 @@ import { fireEvent, render, screen } from '../test-utils/render';
 import type { DateTimeRange } from '../types';
 import {
   CalendarClicks,
+  CalendarControlActive,
+  CalendarControlProvider,
   CalendarHighlight,
-  CalendarLayersActive,
-  CalendarLayersProvider,
-  useCalendarLayers,
-} from './CalendarLayers';
+  useCalendarControls,
+} from './CalendarControl';
 
 const NOON = { start: new Date('2026-08-18T12:00:00Z'), end: new Date('2026-08-18T13:00:00Z') };
 const THREE = { start: new Date('2026-08-18T15:00:00Z'), end: new Date('2026-08-18T16:00:00Z') };
@@ -19,7 +19,7 @@ const THREE = { start: new Date('2026-08-18T15:00:00Z'), end: new Date('2026-08-
  * @returns The highlight as text, and a button that clicks.
  */
 function Reader(): JSX.Element {
-  const { highlight, clicks } = useCalendarLayers();
+  const { highlight, clicks } = useCalendarControls();
   return (
     <>
       <div data-testid="highlight">
@@ -32,19 +32,19 @@ function Reader(): JSX.Element {
   );
 }
 
-function renderLayers(layers: JSX.Element): (next: JSX.Element) => void {
+function renderControls(controls: JSX.Element): (next: JSX.Element) => void {
   const { rerender } = render(
-    <CalendarLayersProvider>
+    <CalendarControlProvider>
       <Reader />
-      {layers}
-    </CalendarLayersProvider>
+      {controls}
+    </CalendarControlProvider>
   );
   return (next) =>
     rerender(
-      <CalendarLayersProvider>
+      <CalendarControlProvider>
         <Reader />
         {next}
-      </CalendarLayersProvider>
+      </CalendarControlProvider>
     );
 }
 
@@ -52,10 +52,10 @@ function highlight(): string {
   return screen.getByTestId('highlight').textContent ?? '';
 }
 
-describe('CalendarLayers', () => {
-  test('Shows each layer registered, and clears it on unmount', () => {
+describe('CalendarControl', () => {
+  test('Shows each control registered, and clears it on unmount', () => {
     const onSelect = vi.fn();
-    const rerender = renderLayers(
+    const rerender = renderControls(
       <>
         <CalendarHighlight range={NOON} />
         <CalendarClicks onSelect={onSelect} />
@@ -73,35 +73,36 @@ describe('CalendarLayers', () => {
   test.each<[string, (range: DateTimeRange) => JSX.Element]>([
     ['a new value', (range) => <CalendarHighlight range={range} />],
     ['another component', (range) => <CalendarHighlight key={range.start.toISOString()} range={range} />],
-  ])('Replaces a layer with %s', (_name, layer) => {
-    const rerender = renderLayers(layer(NOON));
-    rerender(layer(THREE));
+  ])('Replaces a control with %s', (_name, control) => {
+    const rerender = renderControls(control(NOON));
+    rerender(control(THREE));
     expect(highlight()).toBe('2026-08-18T15:00:00.000Z/2026-08-18T16:00:00.000Z');
   });
 
-  test('Registers a layer only while it is active', () => {
-    const layer = (active: boolean): JSX.Element => (
-      <CalendarLayersActive.Provider value={active}>
+  test('Registers a control only while it is active', () => {
+    const control = (active: boolean): JSX.Element => (
+      <CalendarControlActive.Provider value={active}>
         <CalendarHighlight range={NOON} />
-      </CalendarLayersActive.Provider>
+      </CalendarControlActive.Provider>
     );
-    const rerender = renderLayers(layer(false));
+    const rerender = renderControls(control(false));
     expect(highlight()).toBe('none');
-    rerender(layer(true));
+    rerender(control(true));
     expect(highlight()).toBe('2026-08-18T12:00:00.000Z/2026-08-18T13:00:00.000Z');
-    rerender(layer(false));
+    rerender(control(false));
     expect(highlight()).toBe('none');
   });
 
-  test('Throws on a second layer of one kind', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  test('Throws on a second control of one kind', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(() =>
-      renderLayers(
+      renderControls(
         <>
           <CalendarHighlight range={NOON} />
           <CalendarHighlight range={THREE} />
         </>
       )
-    ).toThrow('A "highlight" calendar layer is already registered');
+    ).toThrow('A "highlight" calendar control is already registered');
+    consoleError.mockRestore();
   });
 });

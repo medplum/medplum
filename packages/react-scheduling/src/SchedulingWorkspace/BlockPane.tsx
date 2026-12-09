@@ -7,7 +7,7 @@ import { useCallback, useState } from 'react';
 import type { CalendarSelection, DateTimeRange } from '../types';
 import type { BlockTimeFormProps } from './BlockTimeForm/BlockTimeForm';
 import { BlockTimeForm } from './BlockTimeForm/BlockTimeForm';
-import { CalendarClicks, CalendarHighlight } from './CalendarLayers';
+import { CalendarClicks, CalendarHighlight } from './CalendarControl';
 
 export interface BlockPaneProps {
   readonly candidatesByActorType: BlockTimeFormProps['candidatesByActorType'];
@@ -21,7 +21,7 @@ export interface BlockPaneProps {
  * The Block Time tab: {@link BlockTimeForm}, starting on `defaultRange`, with its time highlighted
  * on the calendar. A click or drag on the calendar sets that time.
  * @param props - The React props.
- * @returns The form and its calendar layers.
+ * @returns The form and its calendar controls.
  */
 export function BlockPane(props: BlockPaneProps): JSX.Element {
   const [range, setRange] = useState(() => props.defaultRange ?? getNextHalfHour());

@@ -58,9 +58,9 @@ import { formatZonedTime } from '../timezones';
 import type { CalendarRangeInfo, DateTimeRange } from '../types';
 import { AppointmentDetails } from './AppointmentDetails/AppointmentDetails';
 import { BlockPane } from './BlockPane';
+import { CalendarControlActive, CalendarControlProvider, useCalendarControls } from './CalendarControl';
 import type { CalendarFilterSite } from './CalendarFilters';
 import { CalendarFilters } from './CalendarFilters';
-import { CalendarLayersActive, CalendarLayersProvider, useCalendarLayers } from './CalendarLayers';
 import type { ServiceTypeLegendItem } from './CalendarLegend';
 import { CalendarLegend } from './CalendarLegend';
 import type { CalendarsPanelItem } from './CalendarsPanel/CalendarsPanel';
@@ -234,9 +234,9 @@ export interface SchedulingWorkspaceProps {
  */
 export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Element {
   return (
-    <CalendarLayersProvider>
+    <CalendarControlProvider>
       <SchedulingWorkspaceContent {...props} />
-    </CalendarLayersProvider>
+    </CalendarControlProvider>
   );
 }
 
@@ -313,8 +313,8 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
   });
   const { tab: paneTab, discard, close: closeBooking } = bookingPane;
   const { guard } = discard;
-  // The pane on show draws on the calendar through layers, its clicks taking the place of the workspace's.
-  const layers = useCalendarLayers();
+  // The pane on show controls what the calendar marks, its clicks taking the place of the workspace's.
+  const controls = useCalendarControls();
 
   // Blocking time isn't tied to what the form would book, so on the Block Time tab the filters decide the calendars,
   // and nothing is shaded or previewed.
@@ -807,10 +807,10 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
             </Tooltip>
           }
           loading={candidatesLoading || resourcesLoading || servicesPending}
-          onSelectInterval={layers.clicks ?? offeredTimeHover.selectInterval}
+          onSelectInterval={controls.clicks ?? offeredTimeHover.selectInterval}
           onSelectAppointment={selectAppointment}
           onSelectSlot={selectSlot}
-          selection={layers.highlight ?? null}
+          selection={controls.highlight ?? null}
           selectedId={openAppointment?.id ?? openSlot?.id}
         />
         <div className={classes.footer}>
@@ -900,14 +900,14 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
               />
             </Tabs.Panel>
             <Tabs.Panel value="block">
-              <CalendarLayersActive.Provider value={paneTab === 'block'}>
+              <CalendarControlActive.Provider value={paneTab === 'block'}>
                 <BlockPane
                   candidatesByActorType={candidatesByActorType}
                   defaultRange={bookingPane.openedOn}
                   onDirtyChange={discard.onBlockDirtyChange}
                   onBlocked={finishBlock}
                 />
-              </CalendarLayersActive.Provider>
+              </CalendarControlActive.Provider>
             </Tabs.Panel>
           </Tabs>
         </SidePane>
