@@ -49,7 +49,7 @@ import { openApiHandler } from './openapi';
 import { cleanupOtelHeartbeat, initOtelHeartbeat } from './otel/otel';
 import { closeRateLimiter, rateLimitHandler } from './ratelimit';
 import { closeRedis, initRedis } from './redis';
-import { getResponseRequestContext } from './response-locals';
+import { getResponseRequestContext, setRawBody } from './response-locals';
 import { scimRouter } from './scim/routes';
 import { seedDatabase } from './seed';
 import { initServerRegistryHeartbeatListener } from './server-registry';
@@ -249,7 +249,7 @@ export async function initApp(app: Express, config: ServerConfig): Promise<http.
       type: JSON_TYPE,
       limit: config.maxJsonSize,
       verify: (_req, res, buf) => {
-        (res as Response).locals.rawBody = buf;
+        setRawBody(res as Response, buf);
       },
     })
   );
