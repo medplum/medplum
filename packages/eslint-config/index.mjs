@@ -22,8 +22,9 @@ const medplumPlugin = {
   },
 };
 
-// Shared by every block that sets no-restricted-imports on server files, since a later block's
-// options replace an earlier one's rather than merging.
+// A later config block's options for a rule replace an earlier one's rather than merging. Every block
+// that sets no-restricted-imports on server files must include this pattern, and one that sets
+// no-restricted-syntax there must repeat the Response.locals selectors below.
 const SET_RESPONSE_REQUEST_CONTEXT_PATTERN = {
   regex: '(^|/)response-locals$',
   importNames: ['setResponseRequestContext'],
