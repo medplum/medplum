@@ -148,7 +148,6 @@ packagePublishCommand
   // Dry-run is the default. Publishing deploys bot code into a shared impl project
   // and registers an immutable release, so the writes are opt-in rather than opt-out.
   .option('--apply', 'Perform server writes (without this, validate and build only)')
-  .option('--smoke', 'Apply the install Bundle in the caller project to prove it is well-formed, then clean up')
   .option('--force', 'Overwrite an already-published version instead of refusing')
   .option('--catalog-project <projectId>', 'Project to publish Package/PackageRelease/Binary into')
   .action(async (packageDir, options) => {
@@ -185,7 +184,6 @@ packagePublishCommand
     console.log(`authenticated as ${getReferenceString(profile)} @ ${medplum.getBaseUrl()}\n`);
 
     const summary = await publishPackage(medplum, manifest, resolvedDir, target, {
-      smoke: !!options.smoke,
       force: !!options.force,
       catalogProject: options.catalogProject,
     });

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient, WithId } from '@medplum/core';
 import { getReferenceString, normalizeErrorString } from '@medplum/core';
-import type { AuditEvent, AuditEventAgent, Binary, Bot, Bundle, Extension, Project } from '@medplum/fhirtypes';
+import type { AuditEvent, AuditEventAgent, Binary, Bot, Extension, Project } from '@medplum/fhirtypes';
 import type { BuildArtifacts, ImplBot, PackageManifest, TargetEnv } from '@medplum/package-types';
 import {
   buildPackage,
@@ -52,8 +52,6 @@ import { existsSync, readFileSync } from 'node:fs';
  */
 
 export interface PublishOptions {
-  /** Apply the install Bundle in the caller's project to prove it is well-formed. */
-  smoke: boolean;
   /** Overwrite an already-published version instead of refusing. */
   force: boolean;
   /**
@@ -86,8 +84,6 @@ export interface PublishSummary {
    */
   configQuestionnaireBinaryId?: string;
   releaseId?: string;
-  /** Resources the smoke test created but could not delete. */
-  smokeLeftBehind?: string[];
   /**
    * Whether the publish AuditEvent was written. False means the publish happened
    * but is not attributable, which the caller must be able to detect rather than
@@ -95,7 +91,6 @@ export interface PublishSummary {
    */
   auditRecorded?: boolean;
   registrySkipped?: string;
-  smoke?: 'pass' | 'fail' | 'skipped';
   sourceRevision?: string;
   artifactDigest?: string;
   notes: string[];
@@ -246,24 +241,6 @@ async function runPublish(
     summary.notes.push(`registry write skipped: ${release.skipped}`);
   } else {
     summary.releaseId = release.releaseId;
-  }
-
-  if (options.smoke) {
-    const leftBehind: string[] = [];
-    summary.smoke = await smokeTestInstallBundle(medplum, artifacts, leftBehind);
-    if (leftBehind.length > 0) {
-      summary.smokeLeftBehind = leftBehind;
-      summary.notes.push(`smoke test left ${leftBehind.length} resource(s) in the publishing project`);
-    }
-    if (summary.smoke === 'fail') {
-      // The smoke test exists to stop a Bundle that does not apply from becoming a
-      // release that every customer install replays. Reporting 'fail' in the summary
-      // while exiting 0 meant CI stayed green and the release shipped regardless.
-      throw new Error(
-        'Smoke test failed: the install Bundle did not apply cleanly. The release was already registered — ' +
-          'investigate before any customer installs it.'
-      );
-    }
   }
 
   await recordPublishAuditEvent(medplum, {
@@ -659,7 +636,6 @@ async function recordPublishAuditEvent(
       summary.configQuestionnaireBinaryId
         ? { what: { reference: `Binary/${summary.configQuestionnaireBinaryId}` }, name: 'config-questionnaire' }
         : undefined,
-      ...(summary.smokeLeftBehind ?? []).map((ref) => ({ what: { reference: ref }, name: 'smoke-left-behind' })),
       { what: { display: `${summary.packageId}@${summary.version}` }, name: 'package-release' },
     ].filter((e): e is NonNullable<typeof e> => !!e),
   };
@@ -880,105 +856,4 @@ async function uploadConfigQuestionnaire(
     filename: `${artifacts.packageId}-${artifacts.version}-config-questionnaire.json`,
   });
   return binary.id ? getReferenceString(binary) : undefined;
-}
-
-// Applies the install Bundle to prove it is well-formed, then removes exactly the
-// resources it created.
-//
-// This runs in the *caller's* project. An earlier version created a throwaway
-// project first, but `executeBatch` runs in the caller's context and never
-// targeted it, so the Bundle landed in the publisher's own project while an empty
-// project was deleted — the isolation was cosmetic. Proving the Bundle applies is
-// still worth doing, so instead this cleans up precisely: only entries the server
-// reports as `201 Created` are deleted. A `200` means a conditional upsert matched
-// something that already existed in the caller's project, which must not be
-// deleted and is worth surfacing on its own.
-async function smokeTestInstallBundle(
-  medplum: MedplumClient,
-  artifacts: BuildArtifacts,
-  leftBehind: string[]
-): Promise<'pass' | 'fail' | 'skipped'> {
-  const entryCount = artifacts.installBundle.entry?.length ?? 0;
-  if (entryCount === 0) {
-    return 'skipped';
-  }
-
-  let result: Bundle;
-  try {
-    result = await medplum.executeBatch(artifacts.installBundle);
-  } catch (err) {
-    console.warn(`  smoke: failed — ${normalizeErrorString(err)}`);
-    return 'fail';
-  }
-
-  const entries = result.entry ?? [];
-  const ok = entries.every((e) => (e.response?.status ?? '').startsWith('2'));
-  const statuses = entries.map((e) => e.response?.status ?? '');
-  const created = entries
-    .filter((_, i) => statuses[i].startsWith('201'))
-    .map((e) => e.response?.location)
-    .filter((location): location is string => !!location);
-  const matched = statuses.filter((status) => status.startsWith('200')).length;
-
-  console.log(`  smoke: applied ${entryCount} entries → ${ok ? 'all 2xx' : 'some non-2xx'}`);
-  if (matched > 0) {
-    console.warn(
-      `  smoke: ${matched} entr${matched === 1 ? 'y' : 'ies'} updated a resource that already existed in the ` +
-        `publishing project rather than creating one; left in place.`
-    );
-  }
-
-  await deleteSmokeResources(medplum, created, leftBehind);
-  return ok ? 'pass' : 'fail';
-}
-
-// Deletes exactly what the smoke run created. Anything that cannot be removed is
-// recorded, not just logged: a resource the smoke test created and left behind is
-// a stray artifact in the publishing project, and the next run's conditional
-// upsert would silently overwrite it rather than create one.
-async function deleteSmokeResources(medplum: MedplumClient, created: string[], leftBehind: string[]): Promise<void> {
-  let deleted = 0;
-  // Reverse creation order, so a resource that references an earlier one is removed
-  // before the thing it points at.
-  for (const location of [...created].reverse()) {
-    const parsed = parseEntryLocation(location);
-    if (!parsed) {
-      leftBehind.push(location);
-      console.warn(`  smoke: could not parse created location ${location}; left in place`);
-      continue;
-    }
-    const { resourceType, id } = parsed;
-    try {
-      await medplum.deleteResource(resourceType as 'Bot', id);
-      deleted++;
-    } catch (err) {
-      leftBehind.push(`${resourceType}/${id}`);
-      console.warn(`  smoke: could not clean up ${resourceType}/${id} — ${normalizeErrorString(err)}`);
-    }
-  }
-  if (deleted > 0) {
-    console.log(`  smoke: cleaned up ${deleted} created resource(s)`);
-  }
-}
-
-/**
- * Splits a Bundle entry `response.location` into its resource type and id.
- *
- * Scans for the resource type rather than reading a fixed offset, because the
- * location is only loosely specified: `Bot/<id>` today, but a prefixed
- * (`fhir/R4/Bot/<id>`), absolute, or `_history`-suffixed form all name the same
- * resource. Stripping one fixed prefix left the others unparseable, and an
- * unparseable location was skipped outright — so a resource the smoke run really
- * did create was neither deleted nor recorded as left behind.
- * @param location - The `response.location` from a transaction Bundle entry.
- * @returns The resource type and id, or undefined if the location names neither.
- */
-function parseEntryLocation(location: string): { resourceType: string; id: string } | undefined {
-  const segments = location.split('?')[0].split('/').filter(Boolean);
-  for (let i = segments.length - 1; i >= 0; i--) {
-    if (/^[A-Z][A-Za-z]+$/.test(segments[i]) && segments[i + 1]) {
-      return { resourceType: segments[i], id: segments[i + 1] };
-    }
-  }
-  return undefined;
 }

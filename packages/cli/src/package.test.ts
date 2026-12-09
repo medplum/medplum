@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import { allOk, badRequest } from '@medplum/core';
-import type { Bundle, Project, ProjectMembership } from '@medplum/fhirtypes';
+import type { Project, ProjectMembership } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -683,116 +683,6 @@ describe('CLI Marketplace packages', () => {
           'Process exited with exit code 1'
         );
         expect(processError).toHaveBeenCalledWith(expect.stringContaining('not found in this project'));
-      });
-    });
-
-    describe('--smoke', () => {
-      function batchResponse(entries: { status: string; location?: string }[]): Bundle {
-        return {
-          resourceType: 'Bundle',
-          type: 'batch-response',
-          entry: entries.map(({ status, location }) => ({ response: { status, location } })),
-        };
-      }
-
-      async function publishWithSmoke(): Promise<void> {
-        await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply', '--smoke']);
-      }
-
-      test('applies the install Bundle and removes what it created', async () => {
-        await publishWithSmoke();
-
-        const summary = publishSummary();
-        expect(summary.smoke).toBe('pass');
-        expect(summary.smokeLeftBehind).toBeUndefined();
-        // The webhook proxy Bot and the config Questionnaire.
-        expect(logged()).toContain('smoke: cleaned up 2 created resource(s)');
-      });
-
-      test('removes a created resource whose location is an absolute URL', async () => {
-        vi.spyOn(medplum, 'executeBatch').mockResolvedValue(
-          batchResponse([{ status: '201', location: 'https://api.medplum.com/fhir/R4/Questionnaire/q-1' }])
-        );
-        const deleteResource = vi.spyOn(medplum, 'deleteResource').mockResolvedValue(undefined);
-
-        await publishWithSmoke();
-
-        expect(deleteResource).toHaveBeenCalledWith('Questionnaire', 'q-1');
-        expect(publishSummary().smokeLeftBehind).toBeUndefined();
-      });
-
-      test('deletes in reverse creation order', async () => {
-        vi.spyOn(medplum, 'executeBatch').mockResolvedValue(
-          batchResponse([
-            { status: '201', location: 'Bot/bot-1' },
-            { status: '201', location: 'Questionnaire/q-1' },
-          ])
-        );
-        const order: string[] = [];
-        vi.spyOn(medplum, 'deleteResource').mockImplementation(async (resourceType, id) => {
-          order.push(`${resourceType}/${id}`);
-        });
-
-        await publishWithSmoke();
-
-        // A later entry may reference an earlier one.
-        expect(order).toStrictEqual(['Questionnaire/q-1', 'Bot/bot-1']);
-      });
-
-      test('records a created resource it cannot parse rather than dropping it', async () => {
-        vi.spyOn(medplum, 'executeBatch').mockResolvedValue(
-          batchResponse([{ status: '201', location: 'https://api.medplum.com/' }])
-        );
-
-        await publishWithSmoke();
-
-        const summary = publishSummary();
-        expect(summary.smokeLeftBehind).toStrictEqual(['https://api.medplum.com/']);
-        expect(summary.notes).toContainEqual(expect.stringContaining('smoke test left 1 resource(s)'));
-        const audit = await medplum.searchOne('AuditEvent', {});
-        expect(audit?.entity).toContainEqual(expect.objectContaining({ name: 'smoke-left-behind' }));
-      });
-
-      test('records a created resource it cannot delete', async () => {
-        vi.spyOn(medplum, 'executeBatch').mockResolvedValue(
-          batchResponse([{ status: '201', location: 'Questionnaire/q-1' }])
-        );
-        vi.spyOn(medplum, 'deleteResource').mockRejectedValue(new Error('project is read-only'));
-
-        await publishWithSmoke();
-
-        expect(publishSummary().smokeLeftBehind).toStrictEqual(['Questionnaire/q-1']);
-        expect(warned()).toContain('smoke: could not clean up Questionnaire/q-1');
-      });
-
-      test('leaves a resource that already existed in the publishing project', async () => {
-        vi.spyOn(medplum, 'executeBatch').mockResolvedValue(batchResponse([{ status: '200', location: 'Bot/bot-1' }]));
-        const deleteResource = vi.spyOn(medplum, 'deleteResource');
-
-        await publishWithSmoke();
-
-        expect(publishSummary().smoke).toBe('pass');
-        expect(deleteResource).not.toHaveBeenCalled();
-        expect(warned()).toContain('rather than creating one');
-      });
-
-      test('fails the publish when an entry does not apply', async () => {
-        vi.spyOn(medplum, 'executeBatch').mockResolvedValue(batchResponse([{ status: '400' }]));
-
-        // Reporting 'fail' in the summary while exiting 0 would leave CI green and
-        // ship a release that every customer install replays.
-        await expect(publishWithSmoke()).rejects.toThrow('Process exited with exit code 1');
-        expect(processError).toHaveBeenCalledWith(expect.stringContaining('Smoke test failed'));
-        // Already registered by this point, so the failure has to be audited.
-        const audit = await medplum.searchOne('AuditEvent', {});
-        expect(audit?.subtype?.[0].code).toBe('publish-failure');
-      });
-
-      test('fails the publish when the Bundle is rejected outright', async () => {
-        vi.spyOn(medplum, 'executeBatch').mockRejectedValue(new Error('batch not supported'));
-
-        await expect(publishWithSmoke()).rejects.toThrow('Process exited with exit code 1');
-        expect(warned()).toContain('smoke: failed — batch not supported');
       });
     });
   });

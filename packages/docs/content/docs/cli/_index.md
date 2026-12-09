@@ -495,10 +495,6 @@ The publisher marks each implementation project it creates with a `marketplaceIm
 
   - Perform server writes. Without it, the command validates and builds only.
 
-- `--smoke`
-
-  - Apply the install Bundle in the calling project to prove it is well-formed, then delete what it created
-
 - `--force`
 
   - Overwrite an already-published version instead of refusing
