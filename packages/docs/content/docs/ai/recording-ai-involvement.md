@@ -160,7 +160,7 @@ To regenerate, update the draft with [`If-Match`](/docs/fhir-datastore/updating-
 
 ## Step 4: Write the AI Provenance
 
-After each AI write, the AI account creates a `Provenance` using a conditional create keyed on the exact versioned `target` and `activity` (`target={ResourceType}/{id}/_history/{versionId}&activity=http://terminology.hl7.org/CodeSystem/v3-DataOperation|CREATE`, or `UPDATE` for regenerations). Medplum runs that check and create in one serializable transaction, preventing duplicate `Provenance` resources across retries. Omit `meta.profile` on `Provenance`; see [Medplum Limitations](#medplum-limitations).
+After each AI write, the AI account creates a `Provenance` using a conditional create keyed on the exact versioned `target`, `activity`, and AI `Device` (`target={ResourceType}/{id}/_history/{versionId}&activity=http://terminology.hl7.org/CodeSystem/v3-DataOperation|CREATE&agent=Device/{deviceId}`; use `CREATE` for new resources including replacement `DocumentReference` resources, and `UPDATE` for in-place edits). Medplum runs that check and create in one serializable transaction, preventing duplicate `Provenance` resources across retries. Omit `meta.profile` on `Provenance`; see [Medplum Limitations](#medplum-limitations).
 
 - `target`: the resource (`{ResourceType}/{id}`), so searches find the `Provenance`, and the version the AI wrote (`{ResourceType}/{id}/_history/{versionId}`).
 - `occurredDateTime`: when the AI generated or updated the draft.
