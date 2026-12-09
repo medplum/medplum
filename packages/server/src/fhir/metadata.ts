@@ -24,9 +24,10 @@ import {
   getSupportedProfiles,
   getSystemInteractions,
   isResourceTypeAdvertised,
+  TERMINOLOGY_OPERATIONS,
 } from '../config/capabilitystatement';
 import { getConfig } from '../config/loader';
-import type { MedplumServerConfig } from '../config/types';
+import type { ServerConfig } from '../config/utils';
 
 /**
  * The base CapabilityStatement that seeds the server generated statement.
@@ -148,10 +149,17 @@ const supportedProfiles: Record<string, string[]> = {
 };
 
 const supportedOperations: Record<string, CapabilityStatementRestResourceOperation[]> = {
+  ...TERMINOLOGY_OPERATIONS,
   Group: [
     {
       name: 'export',
       definition: 'http://hl7.org/fhir/uv/bulkdata/OperationDefinition/group-export',
+    },
+  ],
+  Questionnaire: [
+    {
+      name: 'assemble',
+      definition: 'http://hl7.org/fhir/uv/sdc/OperationDefinition/Questionnaire-assemble',
     },
   ],
 };
@@ -223,7 +231,7 @@ export function buildCapabilityStatement(): CapabilityStatement {
   };
 }
 
-function buildRest(config: MedplumServerConfig): CapabilityStatementRest[] {
+function buildRest(config: ServerConfig): CapabilityStatementRest[] {
   return [
     {
       mode: 'server',
@@ -247,7 +255,7 @@ function buildRest(config: MedplumServerConfig): CapabilityStatementRest[] {
   ];
 }
 
-function buildSecurity(config: MedplumServerConfig): CapabilityStatementRestSecurity {
+function buildSecurity(config: ServerConfig): CapabilityStatementRestSecurity {
   return {
     cors: true,
     service: ['OAuth', 'Basic', 'SMART-on-FHIR'].map((service) => ({
@@ -280,7 +288,7 @@ function buildSecurity(config: MedplumServerConfig): CapabilityStatementRestSecu
   };
 }
 
-function buildResourceTypes(config: MedplumServerConfig): CapabilityStatementRestResource[] {
+function buildResourceTypes(config: ServerConfig): CapabilityStatementRestResource[] {
   const csConfig = config.capabilityStatement;
   return Object.entries(getAllDataTypes())
     .filter(

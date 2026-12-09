@@ -11,11 +11,16 @@ import {
   getExtensionValue,
   getReferenceString,
   isDefined,
+  isReference,
   isResource,
+  MEDPLUM_VERSION,
   OperationOutcomeError,
   Operator,
   resolveId,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
+  SchedulingBookedByOperationURI,
   SchedulingSlotCapacityURI,
+  TIME_UNAVAILABLE_CODE,
   TimezoneExtensionURI,
 } from '@medplum/core';
 import type {
@@ -29,77 +34,21 @@ import type {
   Slot,
 } from '@medplum/fhirtypes';
 import assert from 'node:assert';
-import { Temporal } from 'temporal-polyfill';
 import type { Interval } from '../../../util/date';
-import { areIntervalsOverlapping, clamp, earliest, latest } from '../../../util/date';
+import { addMinutes, areIntervalsOverlapping, clamp, earliest, latest } from '../../../util/date';
 import type { LayeredDict } from '../../../util/layereddict';
 import type { WithPath } from '../../../util/withpath';
 import { copyPaths, filterWithPaths, getPath, withPath } from '../../../util/withpath';
 import type { Repository } from '../../repo';
+import { alignmentFromParameters, eachDayOfInterval, isAlignedToGrid } from './alignment';
 import type { SchedulingParameters } from './scheduling-parameters';
 import { getHealthcareServiceSchedulingParameters, getScheduleSchedulingParameters } from './scheduling-parameters';
 import { uniqueOn } from './terminology';
-
-export type AlignmentOptions = {
-  interval: number;
-  offset: number;
-  timezone: string;
-};
 
 // Tricky: support zero-based and one-based indexing by including Sunday on both ends.
 // (Date#getDay() uses zero-based indexing and Temporal#dayOfWeek uses one-based indexing)
 type DayOfWeek = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 const dayNames: DayOfWeek[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-
-// JS `%` operator is "remainder", not "modulo", and can return negative numbers.
-// See https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Remainder
-export function mod(n: number, d: number): number {
-  return ((n % d) + d) % d;
-}
-
-// Returns the number of minutes since local (or UTC) midnight for a given date.
-export function minutesSinceMidnight(date: Date, timezone?: string): number {
-  if (timezone && timezone !== 'UTC' && timezone !== 'Etc/UTC') {
-    const zdt = Temporal.Instant.fromEpochMilliseconds(date.valueOf()).toZonedDateTimeISO(timezone);
-    return zdt.hour * 60 + zdt.minute;
-  }
-  return date.getUTCHours() * 60 + date.getUTCMinutes();
-}
-
-/**
- * Returns true when `date` falls exactly on the alignment grid.
- * The grid for a given day is anchored to local midnight in `timezone`:
- * offset, offset+interval, offset+2*interval, ...
- *
- * @param date - a Date to test the alignment of
- * @param alignment - parameters defining the alignment grid
- * @param alignment.interval - minutes between grid entries
- * @param alignment.offset - shift the grid by this amount
- * @param alignment.timezone - anchors the grid to midnight in this timezone
- * @returns boolean
- */
-export function isAlignedToGrid(date: Date, alignment: AlignmentOptions): boolean {
-  if (alignment.interval < 1) {
-    throw new Error(`Invalid alignment interval; must be positive, got ${alignment.interval}`);
-  }
-  if (date.getUTCSeconds() !== 0 || date.getUTCMilliseconds() !== 0) {
-    return false;
-  }
-  return mod(minutesSinceMidnight(date, alignment.timezone) - alignment.offset, alignment.interval) === 0;
-}
-
-export function eachDayOfInterval(interval: Interval, timeZone: string): Temporal.ZonedDateTime[] {
-  let t = Temporal.Instant.fromEpochMilliseconds(interval.start.valueOf())
-    .toZonedDateTimeISO(timeZone)
-    .withPlainTime({ hour: 0, minute: 0, second: 0, millisecond: 0 });
-
-  const results: Temporal.ZonedDateTime[] = [];
-  while (t.epochMilliseconds < interval.end.valueOf()) {
-    results.push(t);
-    t = t.add({ days: 1 });
-  }
-  return results;
-}
 
 function hasMatchingServiceType(slot: Slot, concepts: readonly CodeableConcept[]): boolean {
   const serviceType = slot.serviceType ?? [];
@@ -477,6 +426,91 @@ export function applyExistingSlots(params: {
   return removeAvailability(allAvailability, blockedIntervals);
 }
 
+/**
+ * Applies the overlap capacity a Slot is created under — the resolved `slotCapacity` for its
+ * schedule — so later bookings of other services respect this booking's limit. Buffer
+ * (`busy-unavailable`) Slots are left unstamped: buffer time is exclusive, matching the capacity
+ * `validateAvailability` admitted them at. Capacity 1 (the default) is left unstamped, keeping
+ * ordinary bookings minimal. Any stamp already on the slot is replaced.
+ *
+ * @param slot - The slot to stamp (mutated in place)
+ * @param capacity - The resolved `slotCapacity` for the slot's schedule, if it is known
+ */
+function stampSlotCapacity(slot: Slot, capacity: number | undefined): void {
+  const extension = (slot.extension ?? []).filter((ext) => ext.url !== SchedulingSlotCapacityURI);
+  if (capacity !== undefined && capacity > 1 && slot.status !== 'busy-unavailable') {
+    extension.push({ url: SchedulingSlotCapacityURI, valuePositiveInt: capacity });
+  }
+  if (extension.length > 0) {
+    slot.extension = extension;
+  } else {
+    delete slot.extension;
+  }
+}
+
+/**
+ * Builds the Slot resources that an appointment on `schedule` over `interval` must hold: one
+ * `busy` Slot for the appointment itself, plus a `busy-unavailable` Slot for each configured
+ * buffer. The set is fully determined by the scheduling parameters, so this is the single
+ * definition shared by $find (which proposes them) and the write operations (which persist them).
+ *
+ * @param params - input object
+ * @param params.schedule - The Schedule the slots belong to
+ * @param params.parameters - Scheduling parameters supplying bufferBefore/bufferAfter
+ * @param params.interval - The appointment's own start and end, excluding buffers
+ * @returns The Slot resources for this schedule, unpersisted
+ */
+export function buildAppointmentSlots(params: {
+  schedule: WithId<Schedule>;
+  parameters: LayeredDict<SchedulingParameters>;
+  interval: Interval;
+}): Slot[] {
+  const { schedule, parameters, interval } = params;
+  const start = interval.start.toISOString();
+  const end = interval.end.toISOString();
+
+  const busySlot: Slot = {
+    resourceType: 'Slot',
+    start,
+    end,
+    schedule: createReference(schedule),
+    status: 'busy',
+  };
+
+  const slots: Slot[] = [busySlot];
+
+  const bufferBefore = parameters.get('bufferBefore');
+  if (bufferBefore) {
+    slots.push({
+      resourceType: 'Slot',
+      start: addMinutes(interval.start, -1 * bufferBefore).toISOString(),
+      end: start,
+      schedule: createReference(schedule),
+      status: 'busy-unavailable',
+      comment: 'buffer before appointment',
+    });
+  }
+
+  const bufferAfter = parameters.get('bufferAfter');
+  if (bufferAfter) {
+    slots.push({
+      resourceType: 'Slot',
+      start: end,
+      end: addMinutes(interval.end, bufferAfter).toISOString(),
+      schedule: createReference(schedule),
+      status: 'busy-unavailable',
+      comment: 'buffer after appointment',
+    });
+  }
+
+  const capacity = parameters.get('slotCapacity');
+  for (const slot of slots) {
+    stampSlotCapacity(slot, capacity);
+  }
+
+  return slots;
+}
+
 export function assertAllLoaded<T extends Resource>(
   objects: WithPath<T | Error>[],
   message: string
@@ -500,6 +534,9 @@ export async function getSchedulingParametersGroup(
   }
 
   schedules.forEach((schedule) => {
+    if (schedule.active === false) {
+      throw new OperationOutcomeError(badRequest('Schedule is inactive', getPath(schedule)));
+    }
     if (schedule.actor.length !== 1) {
       throw new OperationOutcomeError(
         badRequest('Scheduling only supported on schedules with exactly one actor', getPath(schedule))
@@ -571,10 +608,9 @@ export function assertAllMatch<T extends object>(
 export async function slotsOverlappingInterval(
   repo: Repository,
   schedules: (WithId<Schedule> | (Reference<Schedule> & { reference: string }))[],
-  interval: Interval
-): Promise<Slot[]> {
-  const searchStart = interval.start.toISOString();
-  const searchEnd = interval.end.toISOString();
+  interval: Interval,
+  tooManyMessage = 'Too many slots found in range; try searching with smaller bounds'
+): Promise<WithId<Slot>[]> {
   const results = await repo.searchResources<Slot>({
     resourceType: 'Slot',
     count: DEFAULT_MAX_SEARCH_COUNT,
@@ -589,18 +625,15 @@ export async function slotsOverlappingInterval(
         operator: Operator.EQUALS,
         value: 'busy,busy-tentative,busy-unavailable,free',
       },
-      {
-        code: '_filter',
-        operator: Operator.EQUALS,
-        value: `((start ge "${searchStart}" and start le "${searchEnd}") or (end ge "${searchStart}" and end le "${searchEnd}") or (start lt "${searchStart}" and end gt "${searchEnd}"))`,
-      },
+      { code: 'start', operator: Operator.LESS_THAN, value: interval.end.toISOString() },
+      { code: 'end', operator: Operator.GREATER_THAN, value: interval.start.toISOString() },
     ],
   });
 
   // If we filled a full search page of slots, then there may be slots we
   // didn't fetch that would impact availability. Fail loudly here.
   if (results.length === DEFAULT_MAX_SEARCH_COUNT) {
-    throw new OperationOutcomeError(badRequest('Too many slots found in range; try searching with smaller bounds'));
+    throw new OperationOutcomeError(badRequest(tooManyMessage));
   }
   return results;
 }
@@ -641,13 +674,7 @@ function validateSlots(slots: WithPath<Slot>[], parameters: SchedulingParameters
     );
   }
 
-  if (
-    !isAlignedToGrid(new Date(busySlot.start), {
-      interval: parameters.alignmentInterval,
-      offset: parameters.alignmentOffset,
-      timezone: parameters.alignmentTimezone,
-    })
-  ) {
+  if (!isAlignedToGrid(new Date(busySlot.start), alignmentFromParameters(parameters))) {
     throw new OperationOutcomeError(
       badRequest('Slot start time is not aligned to the scheduling grid', getPath(busySlot))
     );
@@ -807,6 +834,7 @@ async function validateAvailability(
           severity: 'error',
           code: 'invalid',
           details: {
+            coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
             text: 'Requested time slot is not available',
           },
           diagnostics,
@@ -914,12 +942,8 @@ export async function validateAllAvailability(
 }
 
 /**
- * Stamps each booking Slot with the overlap capacity it was created under — the resolved
- * `slotCapacity` for its schedule — so later bookings of other services respect this
- * booking's limit. Buffer (`busy-unavailable`) Slots are left unstamped: buffer time is
- * exclusive, matching the capacity `validateAvailability` admitted them at.
- *
- * Capacity 1 (the default) is left unstamped, keeping ordinary bookings minimal.
+ * Stamps client-supplied booking Slots with the capacity of the schedule each one names. The
+ * rule itself lives in `stampSlotCapacity`; this resolves the capacity to hand it.
  *
  * @param slots - The proposed slots (mutated in place)
  * @param schedulingParameterGroup - Resolved parameters per schedule
@@ -934,55 +958,127 @@ function stampBookingCapacity(
   }
 
   for (const slot of slots) {
-    // Drop any client-supplied stamp; we set it authoritatively below.
-    const extension = (slot.extension ?? []).filter((ext) => ext.url !== SchedulingSlotCapacityURI);
-    const capacity = slot.schedule.reference ? capacityBySchedule.get(slot.schedule.reference) : undefined;
-
-    // We don't apply capacity to `busy-unavailable` slots, which represent "buffer" that should
-    // not be overbooked.
-    if (capacity !== undefined && capacity > 1 && slot.status !== 'busy-unavailable') {
-      extension.push({ url: SchedulingSlotCapacityURI, valuePositiveInt: capacity });
-    }
-    if (extension.length > 0) {
-      slot.extension = extension;
-    } else {
-      delete slot.extension;
-    }
+    stampSlotCapacity(slot, slot.schedule.reference ? capacityBySchedule.get(slot.schedule.reference) : undefined);
   }
 }
 
-export async function createProposedAppointment(
-  repo: Repository,
-  proposedAppointment: WithPath<Appointment>,
-  customizer: (appointment: Appointment, slots: Slot[]) => void
-): Promise<Bundle<Appointment | Slot>> {
-  const [appointment, slots, healthcareService, schedulingParametersGroup] = await validateProposedAppointment(
-    repo,
-    proposedAppointment
-  );
-
-  // We will write this attribute later, check that we aren't clobbering something that was submitted
-  if (appointment.slot) {
+/**
+ * Runs `validate` for one of several Appointments booked together, and says which one any error it
+ * throws is about. A series' occurrences all share the first's path, so that alone can't.
+ *
+ * @param appointments - The Appointments booked together.
+ * @param idx - The index of the one being validated.
+ * @param validate - Validates it.
+ * @returns What `validate` returns.
+ */
+async function aboutAppointment<T>(appointments: Appointment[], idx: number, validate: () => Promise<T>): Promise<T> {
+  try {
+    return await validate();
+  } catch (err) {
+    if (appointments.length === 1 || !(err instanceof OperationOutcomeError)) {
+      throw err;
+    }
+    const prefix = `Appointment ${idx + 1} of ${appointments.length} (${appointments[idx].start})`;
     throw new OperationOutcomeError(
-      badRequest('Proposed appointment must not have Slot references', `${getPath(proposedAppointment)}.slot`)
+      {
+        ...err.outcome,
+        issue: err.outcome.issue.map((issue) => ({
+          ...issue,
+          details: { ...issue.details, text: issue.details?.text ? `${prefix}: ${issue.details.text}` : prefix },
+        })),
+      },
+      { cause: err }
     );
   }
+}
 
-  stampBookingCapacity(slots, schedulingParametersGroup);
-  customizer(appointment, slots);
+/**
+ * Returns a Repository for writing Slots that does not name a Patient or RelatedPerson on them.
+ *
+ * Slots are visible to everyone who may search their Schedule, e.g. all patients of a
+ * self-scheduling Project. A Patient or RelatedPerson author is replaced with `system`, and one in
+ * `onBehalfOf` or the access policy compartment is dropped. Other authors and compartments, such as
+ * staff or a tenant Organization, are kept. The caller's access policy rules still apply.
+ * @param repo - The caller's Repository, typically transaction-scoped.
+ * @returns A Repository with the caller's permissions for writing Slots.
+ */
+export function getSlotWriterRepo(repo: Repository): Repository {
+  const { author, onBehalfOf, accessPolicy } = repo.getConfig();
+  return repo.withOverrideConfig({
+    author: identifiesPatient(author) ? { reference: 'system' } : author,
+    onBehalfOf: identifiesPatient(onBehalfOf) ? undefined : onBehalfOf,
+    accessPolicy:
+      accessPolicy && identifiesPatient(accessPolicy.compartment)
+        ? { ...accessPolicy, compartment: undefined }
+        : accessPolicy,
+  });
+}
+
+function identifiesPatient(reference: Reference | undefined): boolean {
+  return isReference(reference, 'Patient') || isReference(reference, 'RelatedPerson');
+}
+
+/**
+ * Books proposed Appointments all or none, each validated on its own, in one serializable
+ * transaction.
+ *
+ * @param repo - The Repository to operate with.
+ * @param proposedAppointments - The proposed Appointments to book, in order.
+ * @param customizer - Called with each validated Appointment and its Slots before they are created.
+ * @returns A transaction-response Bundle containing every created Appointment, each followed by its Slots.
+ */
+export async function createProposedAppointments(
+  repo: Repository,
+  proposedAppointments: WithPath<Appointment>[],
+  customizer: (appointment: Appointment, slots: Slot[]) => void
+): Promise<Bundle<Appointment | Slot>> {
+  const validated = await Promise.all(
+    proposedAppointments.map(async (proposedAppointment, idx) => {
+      const [appointment, slots, healthcareService, schedulingParametersGroup] = await aboutAppointment(
+        proposedAppointments,
+        idx,
+        () => validateProposedAppointment(repo, proposedAppointment)
+      );
+
+      // We will write this attribute later, check that we aren't clobbering something that was submitted
+      if (appointment.slot) {
+        throw new OperationOutcomeError(
+          badRequest('Proposed appointment must not have Slot references', `${getPath(proposedAppointment)}.slot`)
+        );
+      }
+
+      appointment.extension = [
+        ...(appointment.extension ?? []).filter((ext) => ext.url !== SchedulingBookedByOperationURI),
+        { url: SchedulingBookedByOperationURI, valueString: MEDPLUM_VERSION },
+      ];
+
+      stampBookingCapacity(slots, schedulingParametersGroup);
+      customizer(appointment, slots);
+      return { appointment, slots, healthcareService, schedulingParametersGroup };
+    })
+  );
 
   const createdResources = await repo.withTransaction(
     async (txRepo) => {
-      await validateAllAvailability(txRepo, slots, healthcareService, schedulingParametersGroup);
-      const createdSlots = new Array<WithId<Slot>>(slots.length);
-      for (const [i, slot] of slots.entries()) {
-        createdSlots[i] = await txRepo.createResource<Slot>(slot);
+      // Sequential: a transaction is pinned to one database connection, and each Appointment's
+      // availability is checked against the ones created before it.
+      const results: (Appointment | Slot)[] = [];
+      const slotRepo = getSlotWriterRepo(txRepo);
+      for (const [idx, { appointment, slots, healthcareService, schedulingParametersGroup }] of validated.entries()) {
+        await aboutAppointment(proposedAppointments, idx, () =>
+          validateAllAvailability(txRepo, slots, healthcareService, schedulingParametersGroup)
+        );
+        const createdSlots = new Array<WithId<Slot>>(slots.length);
+        for (const [i, slot] of slots.entries()) {
+          createdSlots[i] = await slotRepo.createResource<Slot>(slot);
+        }
+        const createdAppointment = await txRepo.createResource<Appointment>({
+          ...appointment,
+          slot: createdSlots.map((slot) => createReference(slot)),
+        });
+        results.push(createdAppointment, ...createdSlots);
       }
-      const createdAppointment = await txRepo.createResource<Appointment>({
-        ...appointment,
-        slot: createdSlots.map((slot) => createReference(slot)),
-      });
-      return [createdAppointment, ...createdSlots];
+      return results;
     },
     { serializable: true, resourceTypes: ['Appointment', 'Slot'], source: 'createProposedAppointment' }
   );

@@ -12,14 +12,12 @@ import type { MedplumClient } from '@medplum/core';
 import { readJson, SEARCH_PARAMETER_BUNDLE_FILES } from '@medplum/definitions';
 import type { Bundle, Reference, SearchParameter, ServiceRequest, Specimen } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
-import * as dotenv from 'dotenv';
 import type { ReadStream } from 'ssh2';
 import { default as SftpClient } from 'ssh2-sftp-client';
+import type { FileInfo } from 'ssh2-sftp-client';
 import { Readable } from 'stream';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { handler, processOruMessage } from './receive-oru-message';
-
-dotenv.config({ quiet: true });
 
 const CONNECTION_DETAILS = {
   SFTP_USER: { name: 'SFTP_USER', valueString: 'user' },
@@ -366,7 +364,7 @@ describe('Read from Partner Lab', () => {
         return [
           { name: '111111.oru', type: '-' },
           { name: '222222.oru', type: '-' },
-        ] as SftpClient.FileInfo[];
+        ] as FileInfo[];
       }
 
       return [];

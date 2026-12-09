@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { MantineProvider } from '@mantine/core';
 import { Notifications, notifications } from '@mantine/notifications';
 import type { WithId } from '@medplum/core';
+import { getQueryString } from '@medplum/core';
 import type { Appointment, ResourceType, Schedule, Slot } from '@medplum/fhirtypes';
 import { HomerEncounter, MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
 import type * as ReactScheduling from '@medplum/react-scheduling';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { render } from '../../test-utils/render';
 import { ScheduleDetails } from './ScheduleDetails';
 
 /** FullCalendar's pointer gestures do not work in jsdom, so tests invoke the callbacks the component passed to it. */
@@ -99,21 +100,17 @@ describe('ScheduleDetails', () => {
       return Promise.resolve([]);
     });
 
-    const result = render(<ScheduleDetails schedule={schedule} />, {
-      wrapper: ({ children }) => (
-        <MemoryRouter>
-          <MedplumProvider medplum={medplum}>
-            <MantineProvider>
-              <Notifications />
-              <Routes>
-                <Route path="/" element={children} />
-                <Route path="/Encounter/:encounterId" element={<div>Encounter Page</div>} />
-              </Routes>
-            </MantineProvider>
-          </MedplumProvider>
-        </MemoryRouter>
-      ),
-    });
+    const result = render(<ScheduleDetails schedule={schedule} />, ({ children }) => (
+      <MemoryRouter>
+        <MedplumProvider medplum={medplum}>
+          <Notifications />
+          <Routes>
+            <Route path="/" element={children} />
+            <Route path="/Encounter/:encounterId" element={<div>Encounter Page</div>} />
+          </Routes>
+        </MedplumProvider>
+      </MemoryRouter>
+    ));
     await waitFor(() => {
       expect(screen.getByText('Today')).toBeInTheDocument();
     });
@@ -251,36 +248,24 @@ describe('ScheduleDetails', () => {
     });
   });
 
-  describe('Filtering', () => {
-    test('omits entered-in-error slots from the calendar', async () => {
-      const freeSlot = createSlot({ id: 'free-slot', status: 'free' });
-      const erroredSlot = createSlot({
-        id: 'errored-slot',
-        status: 'entered-in-error',
-        start: new Date(baseDate.getTime() + 60 * 60 * 1000).toISOString(),
-        end: new Date(baseDate.getTime() + 90 * 60 * 1000).toISOString(),
+  test('searches only the slots and appointments the calendar draws', async () => {
+    await setup(mockSchedule);
+
+    const searchFor = async (resourceType: ResourceType): Promise<URLSearchParams> => {
+      const call = await waitFor(() => {
+        const found = vi.mocked(medplum.searchResources).mock.calls.find(([type]) => type === resourceType);
+        expect(found).toBeDefined();
+        return found;
       });
+      return new URLSearchParams(getQueryString(call?.[1]));
+    };
 
-      await setup(mockSchedule, { slots: [freeSlot, erroredSlot] });
-
-      expect(screen.getAllByText('Available')).toHaveLength(1);
-      expect(screen.queryAllByText('Entered in error')).toHaveLength(0);
-    });
-
-    test('omits cancelled appointments from the calendar', async () => {
-      const bookedAppointment = createAppointment();
-      const cancelledAppointment = createAppointment({
-        id: 'cancelled-appointment',
-        status: 'cancelled',
-        start: new Date(baseDate.getTime() + 60 * 60 * 1000).toISOString(),
-        end: new Date(baseDate.getTime() + 90 * 60 * 1000).toISOString(),
-        participant: [{ actor: { reference: 'Patient/999', display: 'Cancelled Patient' }, status: 'accepted' }],
-      });
-
-      await setup(mockSchedule, { appointments: [bookedAppointment, cancelledAppointment] });
-
-      expect(screen.getByText(/John Doe/)).toBeInTheDocument();
-      expect(screen.queryByText(/Cancelled Patient/)).not.toBeInTheDocument();
-    });
+    // Entered-in-error slots are left out, and free ones kept to be booked from.
+    expect((await searchFor('Slot')).get('status:not')).toBe('entered-in-error');
+    // Cancelled and entered-in-error appointments are left out.
+    const appointmentStatuses = (await searchFor('Appointment')).get('status')?.split(',');
+    expect(appointmentStatuses).toContain('booked');
+    expect(appointmentStatuses).not.toContain('cancelled');
+    expect(appointmentStatuses).not.toContain('entered-in-error');
   });
 });

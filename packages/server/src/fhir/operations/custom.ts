@@ -13,15 +13,25 @@ import {
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { Bot, OperationDefinition, Reference, ResourceType } from '@medplum/fhirtypes';
 import { executeBot } from '../../bots/execute';
-import { acceptsEventStream, getBotDefaultHeaders, getBotProjectMembership } from '../../bots/utils';
+import {
+  acceptsEventStream,
+  getBotBodyInput,
+  getBotDefaultHeaders,
+  getBotProjectMembership,
+  getBotRequestHeaders,
+  isBinaryWithoutData,
+} from '../../bots/utils';
+import { r4ProjectId } from '../../constants';
 import { getAuthenticatedContext } from '../../context';
 import type { Repository } from '../repo';
+import { searchUnique } from '../searchunique';
 import { buildOutputParameters } from './utils/parameters';
 
 /**
  * Dispatches a `$<code>` request to the Bot named by a matching `OperationDefinition`.
  * @param req - The FHIR request.
  * @param repo - The caller's repository.
+ * @param rawBody - The unparsed JSON body, for a bot with `rawBody` set.
  * @param responseStream - Response stream to hand a streaming bot, when the transport can supply one.
  * @returns The FHIR response, or undefined if no custom operation matches. When a
  * streaming bot commits the response itself, the transport must check whether the
@@ -30,6 +40,7 @@ import { buildOutputParameters } from './utils/parameters';
 export async function tryCustomOperation(
   req: FhirRequest,
   repo: Repository,
+  rawBody?: Buffer,
   responseStream?: BotResponseStream
 ): Promise<FhirResponse | undefined> {
   // Parse the URL to find the operation code
@@ -40,16 +51,21 @@ export async function tryCustomOperation(
     return undefined;
   }
 
+  // Operations are found by code, which a super admin would resolve in every project. Every "not found" on a
+  // FHIR route is retried here, so answer as for an unknown operation rather than with forbidden.
+  if (repo.isSuperAdmin()) {
+    return undefined;
+  }
+
   // Search for the OperationDefinition resource
   const operationCode = operationPart.substring(1); // Remove the '$' prefix
-  const operation = await repo.searchOne<OperationDefinition>({
+  const operation = await searchUnique<OperationDefinition>(repo, {
     resourceType: 'OperationDefinition',
     filters: [
-      {
-        code: 'code',
-        operator: Operator.EXACT,
-        value: operationCode,
-      },
+      { code: 'code', operator: Operator.EXACT, value: operationCode },
+      // Base FHIR spec OperationDefinitions live in the R4 project, never have a Bot implementation,
+      // and some share a code (e.g. CodeSystem and ValueSet $validate-code), which would match multiple
+      { code: '_project', operator: Operator.NOT, value: r4ProjectId },
     ],
   });
   if (!operation) {
@@ -93,17 +109,21 @@ export async function tryCustomOperation(
     const resourceId = parts[operationIndex - 1];
     input = await repo.readResource(resourceType, resourceId);
   } else {
-    input = req.method === 'POST' ? req.body : req.query;
+    input = req.method === 'POST' ? getBotBodyInput(bot, req.body, rawBody) : req.query;
   }
 
   // Execute the bot
+  const runAs = await getBotProjectMembership(ctx, bot);
   const result = await executeBot({
     bot,
-    runAs: await getBotProjectMembership(ctx, bot),
+    runAs,
+    callerLogin: runAs.id === ctx.membership.id ? ctx.login : undefined,
+    entryPoint: 'custom-operation',
+    runAsProject: ctx.project,
     requester: ctx.membership.profile,
     input,
     contentType: req.headers?.['content-type'] as string,
-    headers: req.headers,
+    headers: getBotRequestHeaders(req),
     traceId: ctx.traceId,
     defaultHeaders: getBotDefaultHeaders(req, bot),
     responseStream: bot.streamingEnabled && acceptsEventStream(req.headers) ? responseStream : undefined,
@@ -111,6 +131,10 @@ export async function tryCustomOperation(
 
   if (isOperationOutcome(result)) {
     return [result];
+  }
+
+  if (isBinaryWithoutData(result.returnValue)) {
+    return [badRequest('Bot returned a Binary without data')];
   }
 
   if (!result.success) {

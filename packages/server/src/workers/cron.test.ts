@@ -32,7 +32,8 @@ import { getBinaryStorage } from '../storage/loader';
 import type { TestProjectResult } from '../test.setup';
 import { createTestProject, withTestContext } from '../test.setup';
 import type { CronJobData } from './cron';
-import { convertTimingToCron, execBot, getCronQueue } from './cron';
+import { buildCronJobData, convertTimingToCron, execBot, getCronQueue } from './cron';
+import { getDispatchQueue } from './dispatch';
 import { findAndExecDispatchJob } from './test-utils';
 
 describe('Cron Worker', () => {
@@ -93,21 +94,13 @@ describe('Cron Worker', () => {
     expect(queue.upsertJobScheduler).toHaveBeenCalled();
   });
 
-  test('should not add a job to the queue when a bot with cronString', async () => {
-    // Add the bot and check that a job was added to the queue.
-    const queue = getCronQueue() as any;
-    queue.upsertJobScheduler.mockClear();
-    const bot = await withTestContext(() =>
-      botRepo.createResource<Bot>({
-        resourceType: 'Bot',
-        name: 'bot-1',
-        cronString: 'testing',
-      })
-    );
-    expect(bot).toBeDefined();
-    await findAndExecDispatchJob(bot, 'create');
-    expect(queue.upsertJobScheduler).not.toHaveBeenCalled();
-  });
+  test.each(['testing', '*/10 * * * * *'])('should reject a bot with an invalid cronString: %s', (cronString) =>
+    withTestContext(async () => {
+      await expect(botRepo.createResource<Bot>({ resourceType: 'Bot', name: 'bot-1', cronString })).rejects.toThrow(
+        'Constraint bot-1 not met'
+      );
+    })
+  );
 
   test('should not have added a job to the queue due to a cron not created', async () => {
     // Add the bot and check that a job was added to the queue.
@@ -191,7 +184,6 @@ describe('Cron Worker', () => {
 
   test('Job should not be in queue if cron is not enabled', () =>
     withTestContext(async () => {
-      // Create a simple project with no advanced features enabled
       const queue = getCronQueue() as any;
       queue.upsertJobScheduler.mockClear();
 
@@ -203,7 +195,7 @@ describe('Cron Worker', () => {
       });
 
       const repo = new Repository({
-        routing: { kind: 'project-shard', shardId: PLACEHOLDER_SHARD_ID },
+        routing: { kind: 'project-shard', shardId: systemRepo.shardId },
         extendedMode: true,
         projects: [testProject],
         author: { reference: 'ClientApplication/' + randomUUID() },
@@ -251,10 +243,7 @@ describe('Cron Worker', () => {
       // Create a job object to pass to execBot
       const job: Job<CronJobData> = {
         id: bot.id,
-        data: {
-          resourceType: 'Bot',
-          botId: bot.id,
-        },
+        data: buildCronJobData(bot),
       } as Job<CronJobData>;
 
       await execBot(job);
@@ -312,12 +301,8 @@ describe('Cron resource', () => {
     );
 
     // meta.account is a project admin write, which is also who may author a Cron
-    projectAdminRepo = new Repository({
-      routing: { kind: 'project-shard', shardId: PLACEHOLDER_SHARD_ID },
-      extendedMode: true,
-      strictMode: true,
+    projectAdminRepo = repo.clone({
       projectAdmin: true,
-      projects: [project],
       author: createReference(bot),
     });
   });
@@ -375,16 +360,18 @@ describe('Cron resource', () => {
       expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
         `Cron/${cron.id}`,
         { pattern: '* * * * *' },
-        { data: { resourceType: 'Cron', cronId: cron.id } }
+        { data: buildCronJobData(cron) }
       );
     }));
 
-  test.each(['not a cron expression', '10-2 * * * *'])('An invalid cronString is rejected: %s', (cronString) =>
-    withTestContext(async () => {
-      await expect(repo.createResource<Cron>({ ...validCron(), cronString })).rejects.toThrow(
-        `Invalid cron expression: '${cronString}'`
-      );
-    })
+  test.each(['not a cron expression', '10-2 * * * *', '*/10 * * * * *', '@secondly'])(
+    'An invalid cronString is rejected: %s',
+    (cronString) =>
+      withTestContext(async () => {
+        await expect(repo.createResource<Cron>({ ...validCron(), cronString })).rejects.toThrow(
+          `Invalid cron expression: '${cronString}'`
+        );
+      })
   );
 
   test('An inactive Cron schedules nothing', () =>
@@ -429,7 +416,7 @@ describe('Cron resource', () => {
       expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
         `Cron/${cron.id}`,
         { pattern: '* * * * *' },
-        { data: { resourceType: 'Cron', cronId: cron.id } }
+        { data: buildCronJobData(cron) }
       );
     }));
 
@@ -440,7 +427,9 @@ describe('Cron resource', () => {
       const executeBotSpy = vi.spyOn(executeModule, 'executeBot').mockResolvedValue({} as any);
 
       const cron = await repo.createResource<Cron>({ ...validCron(), endTime: '2020-01-01T00:00:00.000Z' });
-      await execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>);
+      await execBot({
+        data: buildCronJobData(cron),
+      } as Job<CronJobData>);
 
       expect(executeBotSpy).not.toHaveBeenCalled();
       expect(queue.removeJobScheduler).toHaveBeenCalledWith(`Cron/${cron.id}`);
@@ -459,7 +448,7 @@ describe('Cron resource', () => {
       expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
         `Cron/${cron.id}`,
         { pattern: '0 */3 * * *' },
-        { data: { resourceType: 'Cron', cronId: cron.id } }
+        { data: buildCronJobData(cron) }
       );
     }));
 
@@ -549,7 +538,7 @@ describe('Cron resource', () => {
       expect(accountedBot.meta?.accounts).toMatchObject([botAccount]);
       expect(cron.meta?.accounts).toMatchObject([cronAccount]);
 
-      await execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>);
+      await execBot({ data: buildCronJobData(cron) } as Job<CronJobData>);
 
       const auditEvent = await systemRepo.searchOne<AuditEvent>({
         resourceType: 'AuditEvent',
@@ -573,7 +562,9 @@ describe('Cron resource', () => {
         targetReference: createReference(accountedBot),
       });
 
-      await execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>);
+      await execBot({
+        data: buildCronJobData(cron),
+      } as Job<CronJobData>);
 
       const auditEvent = await systemRepo.searchOne<AuditEvent>({
         resourceType: 'AuditEvent',
@@ -607,7 +598,7 @@ describe('Cron resource', () => {
 
       const executeBotSpy = vi.spyOn(executeModule, 'executeBot').mockResolvedValue({} as any);
 
-      await execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>);
+      await execBot({ data: buildCronJobData(cron) } as Job<CronJobData>);
 
       expect(executeBotSpy).toHaveBeenCalledTimes(1);
       const args = executeBotSpy.mock.calls[0][0];
@@ -681,40 +672,68 @@ describe('Cron resource', () => {
       expect(queue.upsertJobScheduler).not.toHaveBeenCalled();
     }));
 
+  async function createBotWithMembership(
+    name: string
+  ): Promise<{ bot: WithId<Bot>; membership: WithId<ProjectMembership> }> {
+    const target = await repo.createResource<Bot>({ resourceType: 'Bot', name });
+    const membership = await systemRepo.createResource<ProjectMembership>({
+      resourceType: 'ProjectMembership',
+      project: createReference(project),
+      user: createReference(target),
+      profile: createReference(target),
+    });
+    return { bot: target, membership };
+  }
+
   // None of these recover on a retry, so the tick unregisters the job rather than failing forever
   test.each([
     ['its target bot is deleted', 'targetReference'],
     ['its onBehalfOf membership is deleted', 'onBehalfOf'],
-  ])('execBot unregisters the job once %s', (_name, field) =>
+  ])('execBot unregisters the job once %s, and repointing the Cron registers it again', (_name, field) =>
     withTestContext(async () => {
-      const doomedBot = await repo.createResource<Bot>({ resourceType: 'Bot', name: 'doomed-target' });
-      const doomedMembership = await systemRepo.createResource<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        project: createReference(project),
-        user: createReference(doomedBot),
-        profile: createReference(doomedBot),
-      });
+      const doomed = await createBotWithMembership('doomed-target');
       const cron = await repo.createResource<Cron>({
         ...validCron(),
-        targetReference: createReference(doomedBot),
-        onBehalfOf: createReference(doomedMembership),
+        targetReference: createReference(doomed.bot),
+        onBehalfOf: createReference(doomed.membership),
       });
 
+      // An edit that leaves the schedule and both references alone does not touch the scheduler
+      const queue = getCronQueue() as any;
+      queue.upsertJobScheduler.mockClear();
+      await repo.updateResource<Cron>({ ...cron, parameter: [{ name: 'greeting', valueString: 'hello' }] });
+      await findAndExecDispatchJob(cron, 'update');
+      expect(queue.upsertJobScheduler).not.toHaveBeenCalled();
+
+      const replacement = await createBotWithMembership('replacement-target');
+      let repointed: Cron;
       if (field === 'targetReference') {
-        await repo.deleteResource('Bot', doomedBot.id);
+        await repo.deleteResource('Bot', doomed.bot.id);
+        repointed = { ...cron, targetReference: createReference(replacement.bot) };
       } else {
-        await systemRepo.deleteResource('ProjectMembership', doomedMembership.id);
+        await systemRepo.deleteResource('ProjectMembership', doomed.membership.id);
+        repointed = { ...cron, onBehalfOf: createReference(replacement.membership) };
       }
 
-      const queue = getCronQueue() as any;
       queue.removeJobScheduler.mockClear();
       const executeBotSpy = vi.spyOn(executeModule, 'executeBot').mockResolvedValue({} as any);
 
-      await execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>);
+      await execBot({ data: buildCronJobData(cron) } as Job<CronJobData>);
 
       expect(executeBotSpy).not.toHaveBeenCalled();
       expect(queue.removeJobScheduler).toHaveBeenCalledWith(`Cron/${cron.id}`);
       executeBotSpy.mockRestore();
+
+      queue.upsertJobScheduler.mockClear();
+      // The dispatch mock still holds the earlier edit, which would otherwise be found first
+      (getDispatchQueue() as any).add.mockClear();
+      await repo.updateResource<Cron>(repointed);
+      await findAndExecDispatchJob(cron, 'update');
+      expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
+        `Cron/${cron.id}`,
+        { pattern: cron.cronString },
+        { data: buildCronJobData(cron) }
+      );
     })
   );
 
@@ -729,9 +748,7 @@ describe('Cron resource', () => {
         .spyOn(Repository.prototype, 'readReference')
         .mockRejectedValueOnce(new OperationOutcomeError(serverError(new Error('database is down'))));
 
-      await expect(execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>)).rejects.toThrow(
-        'database is down'
-      );
+      await expect(execBot({ data: buildCronJobData(cron) } as Job<CronJobData>)).rejects.toThrow('database is down');
       expect(queue.removeJobScheduler).not.toHaveBeenCalled();
       readSpy.mockRestore();
     }));
@@ -746,16 +763,19 @@ describe('Cron resource', () => {
       queue.removeJobScheduler.mockClear();
       const executeBotSpy = vi.spyOn(executeModule, 'executeBot').mockResolvedValue({} as any);
 
-      await execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>);
+      await execBot({ data: buildCronJobData(cron) } as Job<CronJobData>);
 
       expect(executeBotSpy).not.toHaveBeenCalled();
       expect(queue.removeJobScheduler).toHaveBeenCalledWith(`Cron/${cron.id}`);
       executeBotSpy.mockRestore();
     }));
 
-  test('execBot skips a job whose project lost the cron feature, but keeps its schedule', () =>
+  test.each<[string, Partial<Project>]>([
+    ['lost the cron feature', { features: [] }],
+    ['is inactive', { active: false }],
+  ])('execBot skips a job whose project %s, but keeps its schedule', (_, projectUpdate) =>
     withTestContext(async () => {
-      // A project of its own, so turning the feature off does not disturb the shared one
+      // A project of its own, so the update does not disturb the shared one
       const gated = await createTestProject({
         withClient: true,
         withRepo: true,
@@ -778,19 +798,20 @@ describe('Cron resource', () => {
         targetReference: createReference(gatedBot),
       });
 
-      await systemRepo.updateResource<Project>({ ...gated.project, features: [] });
+      await systemRepo.updateResource<Project>({ ...gated.project, ...projectUpdate });
 
       const queue = getCronQueue() as any;
       queue.removeJobScheduler.mockClear();
       const executeBotSpy = vi.spyOn(executeModule, 'executeBot').mockResolvedValue({} as any);
 
-      await execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>);
+      await execBot({ data: buildCronJobData(cron) } as Job<CronJobData>);
 
       expect(executeBotSpy).not.toHaveBeenCalled();
-      // The feature can come back, and nothing re-registers a job that was dropped
+      // The project can come back, and nothing re-registers a job that was dropped
       expect(queue.removeJobScheduler).not.toHaveBeenCalled();
       executeBotSpy.mockRestore();
-    }));
+    })
+  );
 });
 
 /*
@@ -872,7 +893,7 @@ describe('Cron across linked projects', () => {
       const cron = await customerRepo.createResource<Cron>(validCron());
 
       const executeBotSpy = vi.spyOn(executeModule, 'executeBot').mockResolvedValue({} as any);
-      await execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>);
+      await execBot({ data: buildCronJobData(cron) } as Job<CronJobData>);
 
       expect(executeBotSpy).toHaveBeenCalledTimes(1);
       const args = executeBotSpy.mock.calls[0][0];
@@ -897,10 +918,12 @@ describe('Cron across linked projects', () => {
       });
 
       const writeFileSpy = vi.spyOn(getBinaryStorage(), 'writeFile');
-      await execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>);
+      await execBot({ data: buildCronJobData(cron) } as Job<CronJobData>);
 
       const [key, , body] = writeFileSpy.mock.calls[0];
-      expect(key).toStrictEqual(expect.stringContaining(`bot/${customer.project.id}/`));
+      // CDK's storageBotInputExpirationDays lifecycle rules only match keys under `bot/`
+      // The expect helps ensure CDK lifecycle rules stay in-sync with the key prefix used for bot inputs
+      expect(key).toMatch(new RegExp(`^bot/${customer.project.id}/`));
       expect(JSON.parse(body as string)).toMatchObject({
         botId: sharedBot.id,
         projectId: customer.project.id,
@@ -993,7 +1016,7 @@ describe('Cron across linked projects', () => {
         targetReference: createReference(bot),
       });
 
-      await execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>);
+      await execBot({ data: buildCronJobData(cron) } as Job<CronJobData>);
 
       const auditEvent = await systemRepo.searchOne<AuditEvent>({
         resourceType: 'AuditEvent',
@@ -1027,7 +1050,7 @@ describe('Cron across linked projects', () => {
       queue.removeJobScheduler.mockClear();
       const executeBotSpy = vi.spyOn(executeModule, 'executeBot').mockResolvedValue({} as any);
 
-      await execBot({ data: { resourceType: 'Cron', cronId: cron.id } } as Job<CronJobData>);
+      await execBot({ data: buildCronJobData(cron) } as Job<CronJobData>);
 
       expect(executeBotSpy).not.toHaveBeenCalled();
       expect(queue.removeJobScheduler).toHaveBeenCalledWith(`Cron/${cron.id}`);

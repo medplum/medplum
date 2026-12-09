@@ -5,21 +5,29 @@ import { allOk, badRequest } from '@medplum/core';
 import type { Login, Reference, User } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
-import { body, validationResult } from 'express-validator';
+import { body } from 'express-validator';
 import { authenticator } from 'otplib';
 import { getConfig } from '../config/loader';
 import { getAuthenticatedContext } from '../context';
-import { invalidRequest, sendOutcome } from '../fhir/outcomes';
+import { sendOutcome } from '../fhir/outcomes';
 import { getGlobalSystemRepo } from '../fhir/repo';
+import { getLogger } from '../logger';
 import { authenticateRequest } from '../oauth/middleware';
 import { verifyMfaToken } from '../oauth/utils';
+import { sendValidationErrors, stringField } from '../util/validator';
+import { assertMfaLoginActive, reserveMfaAttempt, tryReleaseMfaAttempt, verifyTotpToken } from './mfalimit';
 import type { MfaMethod } from './utils';
 import {
+  addMfaMethod,
   buildTotpEnrollment,
+  clearMfaEmailCode,
+  enrollTotp,
   getAllowedMfaMethods,
   getEnrolledMfaMethods,
   getLoginProject,
+  getTotpEnrollmentSecret,
   isMfaRequired,
+  readUserForAccountManagement,
   sendLoginResult,
   sendMfaEmailCode,
   verifyEmailMfaCode,
@@ -38,94 +46,90 @@ function parseMfaMethod(value: unknown): MfaMethod {
 }
 
 /**
- * Returns the union of the user's existing MFA methods plus the new method.
- * @param user - The user.
- * @param method - The method to add.
- * @returns The updated list of MFA methods.
- */
-function addMfaMethod(user: User, method: MfaMethod): MfaMethod[] {
-  const methods = getEnrolledMfaMethods(user);
-  if (!methods.includes(method)) {
-    methods.push(method);
-  }
-  return methods;
-}
-
-/**
  * Verifies that the supplied token proves control of one of the user's
  * currently-enrolled MFA factors. The token may be either an authenticator
  * (TOTP) code or the 6-digit code emailed via `/send-email-challenge`, so the
  * user only needs to satisfy a single connected factor to make a change.
+ * Each attempt counts against the same per-login and per-user limits as the
+ * sign-in challenge; once either is reached, this throws a 429 even for a
+ * correct token.
  * @param user - The user.
  * @param login - The current login (holds the emailed code hash, if any).
  * @param token - The user supplied token.
  * @returns True if the token matches an enrolled factor.
  */
-export async function verifyConnectedFactor(user: User, login: Login, token: string | undefined): Promise<boolean> {
+export async function verifyConnectedFactor(
+  user: WithId<User>,
+  login: Login,
+  token: string | undefined
+): Promise<boolean> {
   if (!token) {
     return false;
   }
+  await reserveMfaAttempt(login);
   const methods = getEnrolledMfaMethods(user);
-
-  // Authenticator app
-  if (methods.includes('totp') && user.mfaSecret) {
-    authenticator.options = { window: getConfig().mfaAuthenticatorWindow ?? 1 };
-    if (authenticator.verify({ token, secret: user.mfaSecret })) {
-      return true;
-    }
+  const verified =
+    // Authenticator app
+    (methods.includes('totp') && !!user.mfaSecret && (await verifyTotpToken(user.id, user.mfaSecret, token))) ||
+    // Emailed code
+    (methods.includes('email') && (await verifyEmailMfaCode(login, token)));
+  if (verified) {
+    await tryReleaseMfaAttempt(getLogger(), login);
   }
-
-  // Emailed code
-  if (methods.includes('email') && (await verifyEmailMfaCode(login, token))) {
-    return true;
-  }
-
-  return false;
+  return verified;
 }
 
 mfaRouter.get('/status', authenticateRequest, async (_req: Request, res: Response) => {
   const ctx = getAuthenticatedContext();
-  const user = await ctx.systemRepo.readReference<User>(ctx.membership.user as Reference<User>);
+  const user = await readUserForAccountManagement(ctx);
   const allowedMethods = getAllowedMfaMethods(ctx.project);
+  const enrolledMethods = getEnrolledMfaMethods(user);
 
-  // The TOTP QR code can always be shown, whether for initial enrollment or for
-  // adding TOTP as a second method to an account already enrolled in
-  // email-based MFA, because a secret is generated on demand if missing.
-  const { enrollUri, enrollQrCode } = await buildTotpEnrollment(ctx.systemRepo, user, ctx.project);
+  // The TOTP QR code is only returned while TOTP is not enrolled: for initial enrollment,
+  // or to add TOTP alongside email-based MFA. The secret alone cannot add a factor to an
+  // account that has one, since `/enroll` then also requires a code from an enrolled method.
+  const enrollment = enrolledMethods.includes('totp')
+    ? undefined
+    : await buildTotpEnrollment(ctx.login, user, ctx.project);
 
   res.json({
     enrolled: Boolean(user.mfaEnrolled),
-    enrolledMethods: getEnrolledMfaMethods(user),
+    enrolledMethods,
     allowedMethods,
     // When MFA is required for the account, the client must not offer to disable
     // it (the `/disable` endpoint enforces this server-side as well).
     mfaRequired: isMfaRequired(user, ctx.project),
     email: user.email,
-    enrollUri,
-    enrollQrCode,
+    enrollUri: enrollment?.enrollUri,
+    enrollQrCode: enrollment?.enrollQrCode,
   });
 });
 
 mfaRouter.post(
   '/login-enroll',
-  [body('login').notEmpty().withMessage('Missing login')],
+  [stringField('login', 'Missing login').notEmpty()],
   async (req: Request, res: Response) => {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      sendOutcome(res, invalidRequest(errors));
+    if (sendValidationErrors(req, res)) {
       return;
     }
 
     const systemRepo = getGlobalSystemRepo();
     const login = await systemRepo.readResource<Login>('Login', req.body.login);
-    const user = await systemRepo.readReference<User>(login.user as Reference<User>);
 
+    const user = await systemRepo.readReference<User>(login.user as Reference<User>);
     if (user.mfaEnrolled) {
       sendOutcome(res, badRequest('Already enrolled'));
       return;
     }
 
+    assertMfaLoginActive(login);
+
     const method = parseMfaMethod(req.body.method);
+
+    if (!getAllowedMfaMethods(await getLoginProject(login)).includes(method)) {
+      sendOutcome(res, badRequest('MFA method not allowed'));
+      return;
+    }
 
     if (method === 'email') {
       // Enroll in email-based MFA. No token to verify here; because email
@@ -142,7 +146,8 @@ mfaRouter.post(
       return;
     }
 
-    if (!user.mfaSecret) {
+    const secret = await getTotpEnrollmentSecret(login, user);
+    if (!secret) {
       sendOutcome(res, badRequest('Secret not found'));
       return;
     }
@@ -152,14 +157,7 @@ mfaRouter.post(
       return;
     }
 
-    const result = await verifyMfaToken(login, req.body.token);
-
-    await systemRepo.updateResource({
-      ...user,
-      mfaEnrolled: true,
-      mfaMethod: addMfaMethod(user, 'totp'),
-    });
-
+    const result = await verifyMfaToken(login, req.body.token, secret);
     await sendLoginResult(res, result);
   }
 );
@@ -167,7 +165,7 @@ mfaRouter.post(
 mfaRouter.post('/enroll', authenticateRequest, async (req: Request, res: Response) => {
   const systemRepo = getGlobalSystemRepo();
   const ctx = getAuthenticatedContext();
-  const user = await systemRepo.readReference<User>(ctx.membership.user as Reference<User>);
+  const user = await readUserForAccountManagement(ctx);
 
   const method = parseMfaMethod(req.body.method);
 
@@ -180,6 +178,13 @@ mfaRouter.post('/enroll', authenticateRequest, async (req: Request, res: Respons
 
   if (!getAllowedMfaMethods(ctx.project).includes(method)) {
     sendOutcome(res, badRequest('MFA method not allowed'));
+    return;
+  }
+
+  const enrolledFactorToken =
+    typeof req.body.enrolledFactorToken === 'string' ? req.body.enrolledFactorToken : undefined;
+  if (user.mfaEnrolled && !enrolledFactorToken) {
+    sendOutcome(res, badRequest('Missing enrolled factor token'));
     return;
   }
 
@@ -196,6 +201,10 @@ mfaRouter.post('/enroll', authenticateRequest, async (req: Request, res: Respons
       sendOutcome(res, badRequest('Invalid token'));
       return;
     }
+    if (user.mfaEnrolled && !(await verifyConnectedFactor(user, ctx.login, enrolledFactorToken))) {
+      sendOutcome(res, badRequest('Invalid enrolled factor token'));
+      return;
+    }
     await systemRepo.updateResource({
       ...user,
       mfaEnrolled: true,
@@ -203,14 +212,13 @@ mfaRouter.post('/enroll', authenticateRequest, async (req: Request, res: Respons
       emailVerified: true,
     });
     // Consume the emailed code so it cannot be reused.
-    if (ctx.login.emailMfa) {
-      await systemRepo.updateResource<Login>({ ...ctx.login, emailMfa: undefined });
-    }
+    await clearMfaEmailCode(ctx.login as WithId<Login>);
     sendOutcome(res, allOk);
     return;
   }
 
-  if (!user.mfaSecret) {
+  const secret = await getTotpEnrollmentSecret(ctx.login, user);
+  if (!secret) {
     sendOutcome(res, badRequest('Secret not found'));
     return;
   }
@@ -220,64 +228,56 @@ mfaRouter.post('/enroll', authenticateRequest, async (req: Request, res: Respons
     return;
   }
 
-  const secret = user.mfaSecret;
+  // Not consumed: confirming the authenticator grants nothing, and the user may sign in with this code
   const token = req.body.token as string;
   authenticator.options = { window: getConfig().mfaAuthenticatorWindow ?? 1 };
   if (!authenticator.verify({ token, secret })) {
     sendOutcome(res, badRequest('Invalid token'));
     return;
   }
+  if (user.mfaEnrolled && !(await verifyConnectedFactor(user, ctx.login, enrolledFactorToken))) {
+    sendOutcome(res, badRequest('Invalid enrolled factor token'));
+    return;
+  }
 
-  await systemRepo.updateResource({
-    ...user,
-    mfaEnrolled: true,
-    mfaMethod: addMfaMethod(user, 'totp'),
-  });
+  await enrollTotp(ctx.login, user, secret);
+  // Consume the emailed code that proved the enrolled factor, if any
+  await clearMfaEmailCode(ctx.login as WithId<Login>);
   sendOutcome(res, allOk);
 });
 
 mfaRouter.post(
   '/verify',
-  [body('login').notEmpty().withMessage('Missing login'), body('token').notEmpty().withMessage('Missing token')],
+  [stringField('login', 'Missing login').notEmpty(), stringField('token', 'Missing token').notEmpty()],
   async (req: Request, res: Response) => {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      sendOutcome(res, invalidRequest(errors));
+    if (sendValidationErrors(req, res)) {
       return;
     }
 
     const systemRepo = getGlobalSystemRepo();
     const login = await systemRepo.readResource<Login>('Login', req.body.login);
-    const result = await verifyMfaToken(login, req.body.token);
+
+    // A code for this login's own enrollment offer enrolls the user, as /login-enroll does
+    const user = await systemRepo.readReference<User>(login.user as Reference<User>);
+    const secret = user.mfaEnrolled ? undefined : await getTotpEnrollmentSecret(login, user);
+    const enrollSecret =
+      secret && getAllowedMfaMethods(await getLoginProject(login)).includes('totp') ? secret : undefined;
+    const result = await verifyMfaToken(login, req.body.token, enrollSecret);
     await sendLoginResult(res, result);
   }
 );
 
 mfaRouter.post(
   '/send-email',
-  [body('login').notEmpty().withMessage('Missing login')],
+  [stringField('login', 'Missing login').notEmpty()],
   async (req: Request, res: Response) => {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      sendOutcome(res, invalidRequest(errors));
+    if (sendValidationErrors(req, res)) {
       return;
     }
 
     const systemRepo = getGlobalSystemRepo();
     const login = await systemRepo.readResource<Login>('Login', req.body.login);
-
-    if (login.revoked) {
-      sendOutcome(res, badRequest('Login revoked'));
-      return;
-    }
-    if (login.granted) {
-      sendOutcome(res, badRequest('Login granted'));
-      return;
-    }
-    if (login.mfaVerified) {
-      sendOutcome(res, badRequest('Login already verified'));
-      return;
-    }
+    assertMfaLoginActive(login);
 
     const user = await systemRepo.readReference<User>(login.user as Reference<User>);
     if (!user.mfaEnrolled || !getEnrolledMfaMethods(user).includes('email')) {
@@ -294,14 +294,15 @@ mfaRouter.post(
  * Emails a verification code to the currently authenticated user so they can
  * prove control of their email address. The same endpoint serves two flows:
  * reverifying the email when enrolling in email-based MFA (`/enroll`), and
- * satisfying the email factor when changing MFA settings — removing a factor or
- * disabling MFA (`/disable`). The code is stored on the current login and later
- * checked by the corresponding endpoint. It is therefore available whenever the
- * user is already enrolled in email MFA or the project allows enrolling in it.
+ * satisfying the email factor when changing MFA settings — adding another
+ * factor (`/enroll`), removing a factor or disabling MFA (`/disable`). The code
+ * is stored on the current login and later checked by the corresponding
+ * endpoint. It is therefore available whenever the user is already enrolled in
+ * email MFA or the project allows enrolling in it.
  */
 mfaRouter.post('/send-email-challenge', authenticateRequest, async (_req: Request, res: Response) => {
   const ctx = getAuthenticatedContext();
-  const user = await ctx.systemRepo.readReference<User>(ctx.membership.user as Reference<User>);
+  const user = await readUserForAccountManagement(ctx);
 
   const emailEnrolled = getEnrolledMfaMethods(user).includes('email');
   const emailAllowed = getAllowedMfaMethods(ctx.project).includes('email');
@@ -320,16 +321,14 @@ mfaRouter.post(
   [body('token').optional().isString(), body('method').optional().isString()],
   async (req: Request, res: Response) => {
     const ctx = getAuthenticatedContext();
-    const user = await ctx.systemRepo.readReference<User>(ctx.membership.user as Reference<User>);
+    const user = await readUserForAccountManagement(ctx);
 
     if (!user.mfaEnrolled) {
       sendOutcome(res, badRequest('User not enrolled in MFA'));
       return;
     }
 
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      sendOutcome(res, invalidRequest(errors));
+    if (sendValidationErrors(req, res)) {
       return;
     }
 
@@ -376,9 +375,8 @@ mfaRouter.post(
       return;
     }
 
-    // Regenerate the authenticator secret whenever TOTP is being removed, so a
-    // future re-enrollment gets a fresh secret. This covers the lost / stolen
-    // device case. Email-only removals leave the secret untouched.
+    // Replace the stored authenticator secret whenever TOTP is being removed, so
+    // the old one is no longer kept. Email-only removals leave it untouched.
     const totpRemoved = !methodToRemove || methodToRemove === 'totp';
 
     await ctx.systemRepo.updateResource({
@@ -389,9 +387,7 @@ mfaRouter.post(
     });
 
     // Consume any emailed verification code so it cannot be reused.
-    if (ctx.login.emailMfa) {
-      await ctx.systemRepo.updateResource<Login>({ ...ctx.login, emailMfa: undefined });
-    }
+    await clearMfaEmailCode(ctx.login as WithId<Login>);
 
     sendOutcome(res, allOk);
   }

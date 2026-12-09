@@ -10,6 +10,7 @@ import type {
   OperationOutcomeIssue,
   Parameters,
   ParametersParameter,
+  Questionnaire,
 } from '@medplum/fhirtypes';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
@@ -21,7 +22,13 @@ import { loadTestConfig } from '../../config/loader';
 import * as pubsub from '../../pubsub';
 import { initTestAuth, waitForAsyncJob } from '../../test.setup';
 import type { AgentPushParameters } from './agentpush';
-import { cleanupMockAgents, configMockAgents, mockAgentResponse } from './utils/agenttestutils';
+import { getAgentCallbackChannel } from './utils/agentcallback';
+import {
+  cleanupMockAgents,
+  configMockAgents,
+  createAgentAccessFixture,
+  mockAgentResponse,
+} from './utils/agenttestutils';
 
 describe('Agent Push', () => {
   const app = express();
@@ -140,6 +147,51 @@ describe('Agent Push', () => {
     expect(res.body).toMatchObject(allOk);
   });
 
+  test('Agents of linked projects cannot be pushed to', async () => {
+    const { adminToken, linkedProjectToken, linkedProjectRepo } = await createAgentAccessFixture();
+    const res1 = await request(app)
+      .post(`/fhir/R4/Agent`)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({
+        resourceType: 'Agent',
+        identifier: [{ system: 'https://example.com/agent', value: randomUUID() }],
+        name: 'Shared Agent',
+        status: 'active',
+      } satisfies Agent);
+    expect(res1).toHaveStatus(201);
+    const sharedAgent = res1.body as WithId<Agent>;
+    const ownDevice = await linkedProjectRepo.createResource<Device>({
+      resourceType: 'Device',
+      url: 'mllp://192.168.50.10:56001',
+    });
+
+    const publishSpy = vi.spyOn(pubsub, 'publish');
+    try {
+      // The Agent of the linked project is readable
+      const res2 = await request(app)
+        .get(`/fhir/R4/Agent/${sharedAgent.id}`)
+        .set('Authorization', 'Bearer ' + linkedProjectToken);
+      expect(res2).toHaveStatus(200);
+
+      const push = (path: string): request.Test =>
+        request(app)
+          .post(`/fhir/R4/${path}`)
+          .set('Content-Type', ContentType.JSON)
+          .set('Authorization', 'Bearer ' + linkedProjectToken)
+          .send({ contentType: ContentType.TEXT, body: 'input', destination: getReferenceString(ownDevice) });
+
+      expect(await push(`Agent/${sharedAgent.id}/$push`)).toHaveStatus(403);
+      const identifier = sharedAgent.identifier?.[0];
+      const res3 = await push(`Agent/$push?identifier=${identifier?.system}|${identifier?.value}`);
+      expect(res3).toHaveStatus(400);
+      expect(res3.body.issue[0].details.text).toStrictEqual('Identifier search found no agent with that identifier');
+      expect(publishSpy).not.toHaveBeenCalled();
+    } finally {
+      publishSpy.mockRestore();
+    }
+  });
+
   test('Destination by device search', async () => {
     const text =
       'MSH|^~\\&|Main_HIS|XYZ_HOSPITAL|iFW|ABC_Lab|20160915003015||ACK|9B38584D|P|2.6.1|\r' +
@@ -156,6 +208,42 @@ describe('Agent Push', () => {
       });
     expect(res).toHaveStatus(200);
     expect(res.body).toMatchObject(allOk);
+  });
+
+  test('Destination by device search rejects parameters that change the result type', async () => {
+    const res1 = await request(app)
+      .post(`/fhir/R4/Questionnaire`)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({
+        resourceType: 'Questionnaire',
+        status: 'draft',
+        url: 'mllp://192.168.50.11:56001',
+      } satisfies Questionnaire);
+    expect(res1).toHaveStatus(201);
+
+    const publishSpy = vi.spyOn(pubsub, 'publish');
+    try {
+      for (const destination of [
+        `Device?_type=Questionnaire&_id=${res1.body.id}`,
+        `Device?_type=Device,Questionnaire&_id=${res1.body.id}`,
+        `Device?model=${device.modelNumber}&_include=Device:patient`,
+        `Device?model=${device.modelNumber}&_revinclude=Provenance:target`,
+      ]) {
+        const res2 = await request(app)
+          .post(`/fhir/R4/Agent/${agent.id}/$push`)
+          .set('Content-Type', ContentType.JSON)
+          .set('Authorization', 'Bearer ' + accessToken)
+          .send({ contentType: ContentType.TEXT, body: 'input', destination });
+        expect(res2).toHaveStatus(400);
+        expect(res2.body.issue[0].details.text).toStrictEqual(
+          '_type, _include, and _revinclude are not supported when searching for Device'
+        );
+      }
+      expect(publishSpy).not.toHaveBeenCalled();
+    } finally {
+      publishSpy.mockRestore();
+    }
   });
 
   test('Missing parameters', async () => {
@@ -320,7 +408,7 @@ describe('Agent Push', () => {
     const transmitRequest = JSON.parse(transmitRequestStr) as AgentTransmitRequest;
 
     await pubsub.publish(
-      transmitRequest.callback as string,
+      getAgentCallbackChannel(),
       JSON.stringify({
         ...transmitRequest,
         type: 'agent:transmit:response',
@@ -385,7 +473,7 @@ round-trip min/avg/max/stddev = 10.316/10.316/10.316/nan ms`,
     const transmitRequest = JSON.parse(transmitRequestStr) as AgentTransmitRequest;
 
     await pubsub.publish(
-      transmitRequest.callback as string,
+      getAgentCallbackChannel(),
       JSON.stringify({
         ...transmitRequest,
         type: 'agent:transmit:response',
@@ -450,7 +538,7 @@ round-trip min/avg/max/stddev = 0.081/0.081/0.081/nan ms`,
     const transmitRequest = JSON.parse(transmitRequestStr) as AgentTransmitRequest;
 
     await pubsub.publish(
-      transmitRequest.callback as string,
+      getAgentCallbackChannel(),
       JSON.stringify({
         ...transmitRequest,
         type: 'agent:transmit:response',
@@ -514,7 +602,7 @@ round-trip min/avg/max/stddev = 0.081/0.081/0.081/nan ms`,
     const transmitRequest = JSON.parse(transmitRequestStr) as AgentTransmitRequest;
 
     await pubsub.publish(
-      transmitRequest.callback as string,
+      getAgentCallbackChannel(),
       JSON.stringify({
         ...transmitRequest,
         type: 'agent:transmit:response',

@@ -44,11 +44,11 @@ import { executeBot } from '../../bots/execute';
 import type { BotExecutionResult } from '../../bots/types';
 import { getBotProjectMembership } from '../../bots/utils';
 import type { AuthenticatedRequestContext } from '../../context';
-import { getAuthenticatedContext } from '../../context';
+import { getAuthenticatedContext, requireNotSuperAdmin } from '../../context';
 import { getLogger } from '../../logger';
 import { getBinaryStorage } from '../../storage/loader';
 import { readStreamToString } from '../../util/streams';
-import { findProjectMembership } from '../../workers/utils';
+import { findProjectMembership } from '../projectmembership';
 import { deployBot } from './deploy';
 
 /**
@@ -190,13 +190,13 @@ export async function packageInstallHandler(
   repo: FhirRepository,
   router: FhirRouter
 ): Promise<FhirResponse> {
-  const ctx = getAuthenticatedContext();
-  const { project, membership, systemRepo } = ctx;
   // A super admin's searches span every project, and this operation finds the
   // existing installation and resolves the Bundle's conditional entries by search,
   // so either could land on another project's resources. Install as an admin of
   // the project the package is for.
-  if (ctx.repo.isSuperAdmin() || !membership.admin) {
+  const ctx = requireNotSuperAdmin();
+  const { project, membership, systemRepo } = ctx;
+  if (!membership.admin) {
     return [forbidden];
   }
 

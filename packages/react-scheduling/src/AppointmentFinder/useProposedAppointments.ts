@@ -4,7 +4,7 @@ import type { MedplumClient, WithId } from '@medplum/core';
 import { getReferenceString, isDefined, isError, normalizeErrorString } from '@medplum/core';
 import type { Appointment, Bundle, HealthcareService, Reference } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ActorCombination } from './AppointmentFinder.schedules';
 import type { DateRange } from './AppointmentFinder.times';
 import { getFindWindowError } from './AppointmentFinder.times';
@@ -28,6 +28,19 @@ export interface UseProposedAppointmentsOptions {
   readonly range: DateRange;
   /** Times to ask for per combination. Defaults to 20. */
   readonly count?: number;
+  /**
+   * An appointment whose own times are not to count as taken.
+   *
+   * For searching on behalf of an appointment that already exists: the times it holds
+   * are the times it is being moved off, and left standing they would block every
+   * search that keeps any of the actors it is held on.
+   */
+  readonly ignoreAppointment?: Reference<Appointment> | WithId<Appointment>;
+  /**
+   * How many weekly occurrences to find a series of. Above 1, each time offered is the
+   * first occurrence of a series, and the days searched may span at most a week.
+   */
+  readonly occurrenceCount?: number;
 }
 
 export interface UseProposedAppointmentsResult {
@@ -42,6 +55,8 @@ export interface UseProposedAppointmentsResult {
   readonly error: Error | undefined;
   /** A window `$find` will not answer, caught before the request is made. */
   readonly windowError: string | undefined;
+  /** Asks `$find` again, bypassing the client's cache of the last answers. */
+  readonly refresh: () => void;
 }
 
 /**
@@ -54,20 +69,29 @@ export interface UseProposedAppointmentsResult {
  * @returns The times offered, plus load and error state.
  */
 export function useProposedAppointments(options: UseProposedAppointmentsOptions): UseProposedAppointmentsResult {
-  const { service, combinations, range, count = DEFAULT_COUNT } = options;
+  const { service, combinations, range, count = DEFAULT_COUNT, ignoreAppointment, occurrenceCount = 1 } = options;
   const medplum = useMedplum();
   const [answered, setAnswered] = useState<SearchState>(NOTHING_ASKED);
+  const [refreshCount, setRefreshCount] = useState(0);
+  const refreshRequested = useRef(false);
+  const refresh = useCallback((): void => {
+    refreshRequested.current = true;
+    setRefreshCount((n) => n + 1);
+  }, []);
 
   const { start, end } = range;
-  const windowError = getFindWindowError(range);
+  const windowError = getFindWindowError(range, occurrenceCount);
   const serviceReference = service && getReferenceString(service);
+  const ignoreReference = ignoreAppointment && getReferenceString(ignoreAppointment);
   const urls =
     serviceReference && start && end && !windowError
-      ? combinations.map((combination) => buildFindUrl(medplum, serviceReference, combination, start, end, count))
+      ? combinations.map((combination) =>
+          buildFindUrl(medplum, combination, { serviceReference, start, end, count, ignoreReference, occurrenceCount })
+        )
       : [];
   const urlsKey = urls.join(URL_SEPARATOR);
 
-  const stale = answered.key !== urlsKey;
+  const stale = answered.key !== urlsKey || answered.refreshCount !== refreshCount;
 
   useEffect(() => {
     if (!urlsKey) {
@@ -76,9 +100,11 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
 
     const controller = new AbortController();
     const requests = urlsKey.split(URL_SEPARATOR);
+    const cache = refreshRequested.current ? 'reload' : undefined;
+    refreshRequested.current = false;
 
     Promise.allSettled(
-      requests.map(async (url) => medplum.get<Bundle<Appointment>>(url, { signal: controller.signal }))
+      requests.map(async (url) => medplum.get<Bundle<Appointment>>(url, { signal: controller.signal, cache }))
     )
       .then((results) => {
         if (controller.signal.aborted) {
@@ -87,18 +113,18 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
         const failure = results.find((result) => result.status === 'rejected');
         setAnswered(
           failure && results.every((result) => result.status === 'rejected')
-            ? { key: urlsKey, appointments: [], error: toError(failure.reason) }
-            : { key: urlsKey, appointments: collectAppointments(results), error: undefined }
+            ? { key: urlsKey, refreshCount, appointments: [], error: toError(failure.reason) }
+            : { key: urlsKey, refreshCount, appointments: collectAppointments(results), error: undefined }
         );
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
-          setAnswered({ key: urlsKey, appointments: [], error: toError(reason) });
+          setAnswered({ key: urlsKey, refreshCount, appointments: [], error: toError(reason) });
         }
       });
 
     return () => controller.abort();
-  }, [medplum, urlsKey]);
+  }, [medplum, urlsKey, refreshCount]);
 
   return {
     // Times already found stay on screen while a narrower search runs, but a
@@ -108,30 +134,36 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
     loading: urls.length > 0 && stale,
     error: stale ? undefined : answered.error,
     windowError,
+    refresh,
   };
 }
 
 /** What one search returned, stamped with the urls it answers. */
 interface SearchState {
   readonly key: string;
+  readonly refreshCount: number;
   readonly appointments: readonly Appointment[];
   readonly error: Error | undefined;
 }
 
-const NOTHING_ASKED: SearchState = { key: '', appointments: [], error: undefined };
+const NOTHING_ASKED: SearchState = { key: '', refreshCount: 0, appointments: [], error: undefined };
 
 function toError(reason: unknown): Error {
   return isError(reason) ? reason : new Error(normalizeErrorString(reason), { cause: reason });
 }
 
-function buildFindUrl(
-  medplum: MedplumClient,
-  serviceReference: string,
-  combination: ActorCombination,
-  start: Date,
-  end: Date,
-  count: number
-): string {
+/** What every combination's `$find` request asks, whoever it is asked of. */
+interface FindSearch {
+  readonly serviceReference: string;
+  readonly start: Date;
+  readonly end: Date;
+  readonly count: number;
+  readonly ignoreReference?: string;
+  readonly occurrenceCount: number;
+}
+
+function buildFindUrl(medplum: MedplumClient, combination: ActorCombination, search: FindSearch): string {
+  const { serviceReference, start, end, count, ignoreReference, occurrenceCount } = search;
   const url = medplum.fhirUrl('Appointment', '$find');
   url.searchParams.set('start', start.toISOString());
   url.searchParams.set('end', end.toISOString());
@@ -140,6 +172,12 @@ function buildFindUrl(
     if (schedule.reference) {
       url.searchParams.append('schedule', schedule.reference);
     }
+  }
+  if (ignoreReference) {
+    url.searchParams.set('ignore-appointment', ignoreReference);
+  }
+  if (occurrenceCount > 1) {
+    url.searchParams.set('occurrence-count', occurrenceCount.toString());
   }
   url.searchParams.set('_count', count.toString());
   return url.toString();

@@ -17,12 +17,15 @@ import type { BotExecutionResult } from '../../bots/types';
 import {
   acceptsEventStream,
   createBotResponseStream,
+  getBotBodyInput,
   getBotDefaultHeaders,
   getBotProjectMembership,
+  getBotRequestHeaders,
   getOutParametersFromResult,
   sendBotResponse,
 } from '../../bots/utils';
-import { getAuthenticatedContext } from '../../context';
+import { getAuthenticatedContext, requireNotSuperAdmin } from '../../context';
+import { searchUnique } from '../searchunique';
 import { sendAsyncResponse } from './utils/asyncjobexecutor';
 
 export const DEFAULT_VM_CONTEXT_TIMEOUT = 10000;
@@ -79,13 +82,17 @@ async function executeOperation(req: Request, res: Response): Promise<OperationO
   // Execute the bot
   // If the request is HTTP POST, then the body is the input
   // If the request is HTTP GET, then the query string is the input
+  const runAs = await getBotProjectMembership(ctx, bot);
   const result = await executeBot({
     bot,
-    runAs: await getBotProjectMembership(ctx, bot),
+    runAs,
+    callerLogin: runAs.id === ctx.membership.id ? ctx.login : undefined,
+    entryPoint: 'execute',
+    runAsProject: ctx.project,
     requester: ctx.membership.profile,
-    input: req.method === 'POST' ? req.body : req.query,
+    input: req.method === 'POST' ? getBotBodyInput(bot, req.body, res.locals.rawBody) : req.query,
     contentType: req.header('content-type') as string,
-    headers: req.headers,
+    headers: getBotRequestHeaders(req),
     traceId: ctx.traceId,
     defaultHeaders: getBotDefaultHeaders(req, bot),
     responseStream,
@@ -113,25 +120,15 @@ async function getBotForRequest(req: Request): Promise<WithId<Bot> | undefined> 
   // Otherwise, search by identifier
   const { identifier } = req.query;
   if (identifier && typeof identifier === 'string') {
-    // Two results are enough to know the identifier is ambiguous. The search is
-    // caller-scoped, so it spans linked projects that export `Bot`, and an
-    // identifier can therefore match in more than one of them. Resolving to an
-    // arbitrary one of those would silently execute code from whichever project
-    // the database happened to return first, so refuse instead.
-    const [bot, duplicate] = await ctx.repo.searchResources<Bot>({
+    // A super admin would resolve the identifier in every project
+    requireNotSuperAdmin();
+    const bot = await searchUnique<Bot>(ctx.repo, {
       resourceType: 'Bot',
       filters: [{ code: 'identifier', operator: Operator.EXACT, value: identifier }],
-      count: 2,
     });
 
     if (!bot) {
       throw new OperationOutcomeError(notFound);
-    }
-
-    if (duplicate) {
-      throw new OperationOutcomeError(
-        badRequest(`Bot identifier "${identifier}" matched multiple bots; qualify it with a system to disambiguate.`)
-      );
     }
 
     return bot;

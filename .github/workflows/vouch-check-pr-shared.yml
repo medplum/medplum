@@ -23,6 +23,9 @@ on:
 
 name: "Vouch - Check PR (shared)"
 
+permissions:
+  contents: read
+
 env:
   COMMUNITY_PR_LABEL: open-to-community
   VOUCHED_PR_LABEL: vouched
@@ -119,11 +122,13 @@ jobs:
           echo "has-label=$HAS_LABEL" >> "$GITHUB_OUTPUT"
 
       # Sparse-checkout of the base ref only, never untrusted PR code, so
-      # this is just pulling a maintainer-controlled template file.
+      # this is just pulling a maintainer-controlled template file. Nothing
+      # after this runs git, so the write token isn't left in .git/config.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.vouch.outputs.status == 'allowed' && steps.label-check.outputs.has-label == 'false'
         with:
           sparse-checkout: .github/pr-unvouched-message
+          persist-credentials: false
 
       # Not part of the vouch action, so it doesn't get dry-run for free --
       # gated on the same VOUCH_DRY_RUN repo variable by hand.
@@ -221,7 +226,7 @@ jobs:
               dry_run: ($dry_run == "true")
             }' "$RUNNER_TEMP/pr.json" | tee "$RUNNER_TEMP/vouch-result/$PR_NUMBER.json"
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && inputs.report-artifact }}
         with:
           name: vouch-result-${{ inputs.pr-number }}

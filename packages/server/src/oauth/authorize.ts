@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { getDateProperty, Operator } from '@medplum/core';
-import type { ClientApplication, Login } from '@medplum/fhirtypes';
+import type { WithId } from '@medplum/core';
+import { createReference, getDateProperty, Operator } from '@medplum/core';
+import type { ClientApplication, Login, SmartAppLaunch } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { URL } from 'node:url';
 import { getConfig } from '../config/loader';
@@ -11,7 +12,7 @@ import { getProjectScopedUrl } from '../util/url';
 import { getClientRedirectUri } from './clients';
 import type { MedplumIdTokenClaims } from './keys';
 import { generateSecret, verifyJwt } from './keys';
-import { getClientApplication } from './utils';
+import { getClientApplication, isValidLaunchForMembership } from './utils';
 
 /*
  * Handles the OAuth/OpenID Authorization Endpoint.
@@ -120,28 +121,49 @@ async function validateAuthorizeRequest(req: Request, res: Response, params: Rec
   }
 
   if (prompt !== 'login' && existingLogin) {
+    if (params.launch && !(await isValidLaunchForLogin(params.launch, existingLogin))) {
+      sendErrorRedirect(res, redirectUri, 'invalid_request', 'Invalid launch', state);
+      return false;
+    }
+
+    // Each authorization is its own grant, so create a new Login rather than overwriting per-request
+    // state (code, nonce, PKCE, refresh secret) that the existing session still depends on.
     const systemRepo = getGlobalSystemRepo();
-    const updatedLogin = await systemRepo.updateResource<Login>({
-      ...existingLogin,
+    const newLogin = await systemRepo.createResource<Login>({
+      resourceType: 'Login',
+      basedOn: createReference(existingLogin),
+      client: existingLogin.client,
+      project: existingLogin.project,
+      profileType: existingLogin.profileType,
+      user: existingLogin.user,
+      membership: existingLogin.membership,
+      scope: existingLogin.scope,
+      authMethod: existingLogin.authMethod,
+      authTime: existingLogin.authTime,
+      mfaVerified: existingLogin.mfaVerified,
+      pictureUrl: existingLogin.pictureUrl,
       nonce: params.nonce as string,
       codeChallenge: params.code_challenge ?? existingLogin.codeChallenge,
       codeChallengeMethod: params.code_challenge_method ?? existingLogin.codeChallengeMethod,
       code: generateSecret(16),
+      refreshSecret: existingLogin.refreshSecret ? generateSecret(32) : undefined,
       launch: params.launch ? { reference: `SmartAppLaunch/${params.launch}` } : existingLogin.launch,
+      remoteAddress: req.ip,
+      userAgent: req.get('User-Agent'),
       granted: false,
     });
 
     if (prompt === 'none') {
       // Redirect straight to application without allowing scope changes
       const redirectUrl = new URL(params.redirect_uri as string);
-      redirectUrl.searchParams.append('code', updatedLogin.code as string);
+      redirectUrl.searchParams.append('code', newLogin.code as string);
       redirectUrl.searchParams.append('state', state);
       res.redirect(redirectUrl.toString());
     } else {
       // Redirect to scope selection page to allow consent to updated scopes
-      params.login = updatedLogin.id;
+      params.login = newLogin.id;
       if (!params.scope) {
-        params.scope = updatedLogin.scope;
+        params.scope = newLogin.scope;
       }
       sendSuccessRedirect(req, res, params);
     }
@@ -189,12 +211,32 @@ async function isValidLaunch(launch: string): Promise<boolean> {
 }
 
 /**
+ * Returns true if the launch parameter is valid for the user of an existing login.
+ * @param launch - The launch parameter (which is a SmartAppLaunch ID).
+ * @param login - The existing login.
+ * @returns True if the launch is valid; false otherwise.
+ */
+async function isValidLaunchForLogin(launch: string, login: Login): Promise<boolean> {
+  if (!login.membership) {
+    return false;
+  }
+  const systemRepo = getGlobalSystemRepo();
+  try {
+    const smartAppLaunch = await systemRepo.readResource<SmartAppLaunch>('SmartAppLaunch', launch);
+    const membership = await systemRepo.readReference(login.membership);
+    return isValidLaunchForMembership(smartAppLaunch, membership);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Tries to get an existing login for the current request.
  * @param req - The HTTP request.
  * @param client - The current client application.
  * @returns Existing login if found; undefined otherwise.
  */
-async function getExistingLogin(req: Request, client: ClientApplication): Promise<Login | undefined> {
+async function getExistingLogin(req: Request, client: ClientApplication): Promise<WithId<Login> | undefined> {
   const login = (await getExistingLoginFromIdTokenHint(req, client)) ?? (await getExistingLoginFromCookie(req, client));
   if (!login) {
     return undefined;
@@ -216,7 +258,10 @@ async function getExistingLogin(req: Request, client: ClientApplication): Promis
  * @param client - The current client application.
  * @returns Existing login if found; undefined otherwise.
  */
-async function getExistingLoginFromIdTokenHint(req: Request, client: ClientApplication): Promise<Login | undefined> {
+async function getExistingLoginFromIdTokenHint(
+  req: Request,
+  client: ClientApplication
+): Promise<WithId<Login> | undefined> {
   const idTokenHint = req.query.id_token_hint as string | undefined;
   if (!idTokenHint) {
     return undefined;
@@ -258,7 +303,7 @@ async function getExistingLoginFromIdTokenHint(req: Request, client: ClientAppli
  * @param client - The current client application.
  * @returns Existing login if found; undefined otherwise.
  */
-async function getExistingLoginFromCookie(req: Request, client: ClientApplication): Promise<Login | undefined> {
+async function getExistingLoginFromCookie(req: Request, client: ClientApplication): Promise<WithId<Login> | undefined> {
   const cookieName = 'medplum-' + client.id;
   const cookieValue = req.cookies[cookieName];
   if (!cookieValue) {

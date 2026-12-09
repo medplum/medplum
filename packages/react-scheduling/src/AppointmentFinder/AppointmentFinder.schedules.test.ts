@@ -1,7 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { parseReference, ServiceTypeReferenceURI } from '@medplum/core';
+import {
+  ALL_SERVICE_TYPES_CODE,
+  allServiceTypesCodeableConcept,
+  getReferenceString,
+  parseReference,
+  SCHEDULING_SERVICE_TYPE_SYSTEM,
+  ServiceTypeReferenceURI,
+} from '@medplum/core';
 import type { Device, HealthcareService, Location, Practitioner, PractitionerRole, Schedule } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import type { SchedulingActorType } from '../actors';
@@ -27,6 +34,7 @@ import {
   getActorCombinations,
   getCandidateActor,
   getCandidateDisplay,
+  getFirstCombinationCandidates,
   getSelectedActorResources,
   getSelectedCandidates,
   getSelectionError,
@@ -72,10 +80,10 @@ async function candidatesFor(
   actorType: SchedulingActorType,
   options?: { query?: string; location?: WithId<Location> }
 ): Promise<ScheduleCandidate[]> {
-  return searchScheduleCandidates(medplum, service, {
+  return searchScheduleCandidates(medplum, [service], {
     actorType,
     query: options?.query ?? '',
-    location: options?.location,
+    locations: options?.location && [options.location],
   });
 }
 
@@ -173,10 +181,11 @@ describe('searchScheduleCandidates', () => {
     const candidates = await candidatesFor(medplum, service, 'Practitioner');
 
     // Comma-separated tokens are an OR, so both codes are one request, and a
-    // schedule linked by either of them is offered.
+    // schedule linked by either of them is offered. The last token finds
+    // schedules offering every visit type.
     expect(medplum.search).toHaveBeenCalledTimes(1);
     expect(querySentTo(medplum)['service-type']).toBe(
-      `${APPOINTMENT_TYPE_SYSTEM}|ultrasound-imaging,${APPOINTMENT_TYPE_SYSTEM}|vascular-study`
+      `${APPOINTMENT_TYPE_SYSTEM}|ultrasound-imaging,${APPOINTMENT_TYPE_SYSTEM}|vascular-study,${SCHEDULING_SERVICE_TYPE_SYSTEM}|${ALL_SERVICE_TYPES_CODE}`
     );
     expect(providersOf(candidates)).toStrictEqual(['Dr. Ada Vance', 'Dr. Maya Rivera', 'Dr. Tunde Okafor']);
   });
@@ -246,6 +255,25 @@ describe('searchScheduleCandidates', () => {
     expect(candidates.every((candidate) => candidate.schedule.serviceType?.[0].extension?.length)).toBe(true);
   });
 
+  test('Offers a schedule marked as offering all visit types', async () => {
+    const medplum = await setupClient();
+    const practitioner = await medplum.createResource<Practitioner>({
+      resourceType: 'Practitioner',
+      name: [{ given: ['Ada'], family: 'Vance', prefix: ['Dr.'] }],
+    });
+    // Carries none of the service's codes and no link back to it.
+    await medplum.createResource<Schedule>({
+      resourceType: 'Schedule',
+      active: true,
+      actor: [{ reference: `Practitioner/${practitioner.id}` }],
+      serviceType: [allServiceTypesCodeableConcept()],
+    });
+
+    const candidates = await candidatesFor(medplum, UltrasoundImagingService, 'Practitioner');
+
+    expect(providersOf(candidates)).toStrictEqual(['Dr. Ada Vance', 'Dr. Maya Rivera', 'Dr. Tunde Okafor']);
+  });
+
   test('Names an actor whose reference carries no display', async () => {
     const medplum = await setupClient();
     const bare = await medplum.createResource<Schedule>({
@@ -313,7 +341,7 @@ describe('searchScheduleCandidates', () => {
   test('Lists every active, bookable schedule unconstrained by service type when no service is given', async () => {
     const medplum = await setupSurgicalClient();
 
-    const candidates = await searchScheduleCandidates(medplum, undefined, { actorType: 'Practitioner', query: '' });
+    const candidates = await searchScheduleCandidates(medplum, [], { actorType: 'Practitioner', query: '' });
 
     // No `service-type` criteria sent, and schedules tied to different services
     // (ultrasound imaging, surgery) are offered side by side.
@@ -326,6 +354,41 @@ describe('searchScheduleCandidates', () => {
       'Dr. Tunde Okafor',
       'Dr. Wei Chen',
     ]);
+  });
+
+  test('Lists the schedules offering any one of several services, in one search', async () => {
+    const medplum = await setupSurgicalClient();
+
+    const either = await searchScheduleCandidates(medplum, [UltrasoundImagingService, SurgeryService], {
+      actorType: 'Practitioner',
+      query: '',
+    });
+
+    expect(medplum.search).toHaveBeenCalledTimes(1);
+    // Dr. Rivera and Dr. Okafor offer imaging alone, and the rest surgery alone.
+    expect(providersOf(either)).toStrictEqual([
+      'Dr. James Kim',
+      'Dr. Maria Martinez',
+      'Dr. Maya Rivera',
+      'Dr. Tunde Okafor',
+      'Dr. Wei Chen',
+    ]);
+  });
+
+  test('Checks each of several services itself when one of them has no codings to search by', async () => {
+    const medplum = await setupSurgicalClient();
+    const untyped: WithId<HealthcareService> = { ...UltrasoundImagingService, type: undefined };
+
+    const either = await searchScheduleCandidates(medplum, [untyped, SurgeryService], {
+      actorType: 'Practitioner',
+      query: '',
+    });
+
+    expect(querySentTo(medplum)).not.toHaveProperty('service-type');
+    // Alice Smith's schedule, which a MockClient seeds, offers neither.
+    expect(providersOf(either)).not.toContain('Alice Smith');
+    expect(providersOf(either)).toContain('Dr. Maya Rivera');
+    expect(providersOf(either)).toContain('Dr. Wei Chen');
   });
 
   test('Lists actors by name, which is the order a field offers them in', async () => {
@@ -350,7 +413,7 @@ describe('searchScheduleCandidates', () => {
   test('Throws on a non-bookable actor type', async () => {
     const medplum = await setupClient();
     await expect(() =>
-      searchScheduleCandidates(medplum, undefined, { actorType: 'HealthcareService', query: '' })
+      searchScheduleCandidates(medplum, [], { actorType: 'HealthcareService', query: '' })
     ).rejects.toThrow();
   });
 });
@@ -372,6 +435,18 @@ describe('narrowing to a location', () => {
     const kept = await candidatesFor(medplum, UltrasoundImagingService, 'Location', { location: SatelliteClinic });
 
     expect(roomsOf(kept)).toStrictEqual(['Satellite Exam Room']);
+  });
+
+  test('Keeps the rooms at any one of several sites', async () => {
+    const medplum = await setupClient();
+
+    const kept = await searchScheduleCandidates(medplum, [UltrasoundImagingService], {
+      actorType: 'Location',
+      query: '',
+      locations: [SatelliteClinic, MainClinic],
+    });
+
+    expect(roomsOf(kept)).toStrictEqual(['Exam Room A', 'Exam Room B', 'Satellite Exam Room']);
   });
 
   test('Keeps every room when no clinic was chosen', async () => {
@@ -560,6 +635,24 @@ describe('narrowing to a location', () => {
     expect(searchResources.mock.calls.filter(([type]) => type === 'PractitionerRole')).toHaveLength(1);
   });
 
+  test('Keeps a practitioner whose role names any one of several sites, with one search of the roles', async () => {
+    const medplum = await setupSurgicalClient();
+    await addSitedSurgeon(medplum, 'Dr. Main', ['Location/main-clinic']);
+    await addSitedSurgeon(medplum, 'Dr. Satellite', ['Location/satellite-clinic']);
+    await addSitedSurgeon(medplum, 'Dr. Elsewhere', ['Location/other-clinic']);
+    const searchResources = vi.spyOn(medplum, 'searchResources');
+
+    const kept = await searchScheduleCandidates(medplum, [SurgeryService], {
+      actorType: 'Practitioner',
+      query: '',
+      locations: [MainClinic, SatelliteClinic],
+    });
+
+    expect(providersOf(kept)).toEqual(expect.arrayContaining(['Dr. Main', 'Dr. Satellite']));
+    expect(providersOf(kept)).not.toContain('Dr. Elsewhere');
+    expect(searchResources.mock.calls.filter(([type]) => type === 'PractitionerRole')).toHaveLength(1);
+  });
+
   test('Drops a device kept at another site, and keeps one that does not say', async () => {
     const medplum = await setupClient();
     const elsewhere = await medplum.createResource<Device>({
@@ -699,6 +792,21 @@ describe('selections', () => {
     ).toStrictEqual([['Schedule/schedule-dr-okafor', 'Schedule/schedule-dr-rivera']]);
   });
 
+  test('The first combination is found on its own, skipping anyone named for two rows', () => {
+    expect(getFirstCombinationCandidates({ Practitioner: [row(RIVERA, OKAFOR), row(RIVERA)] })).toStrictEqual([
+      OKAFOR,
+      RIVERA,
+    ]);
+    expect(getFirstCombinationCandidates({ Practitioner: [row(RIVERA), row(RIVERA)] })).toStrictEqual([]);
+
+    const selections = { Practitioner: [row(RIVERA, OKAFOR), row(RIVERA)], Device: [row(ULTRASOUND, ULTRASOUND_2)] };
+    expect(
+      getFirstCombinationCandidates(selections)
+        .map((candidate) => getReferenceString(candidate.schedule))
+        .sort()
+    ).toStrictEqual(schedulesOf(getActorCombinations(selections))[0]);
+  });
+
   test('An empty row drops out rather than emptying the search', () => {
     // Holding a device nobody asked for would narrow the search to the times that
     // device happens to be free.
@@ -707,20 +815,16 @@ describe('selections', () => {
     ]);
   });
 
-  test('A required role left empty stops the search', () => {
+  test('Searches a device alone, with no provider', () => {
     const selections: ActorSelections = { Device: [row(ULTRASOUND)] };
 
-    // The combination is still buildable — it is the caller that must not run it.
     expect(schedulesOf(getActorCombinations(selections))).toStrictEqual([['Schedule/schedule-ultrasound-1']]);
-    expect(getSelectionError(selections)).toStrictEqual({
-      message: 'Choose at least one provider first.',
-      severity: 'incomplete',
-    });
+    expect(getSelectionError(selections)).toBeUndefined();
   });
 
-  test('A required role whose only row is empty is a role left empty', () => {
-    expect(getSelectionError({ Practitioner: [row()] })).toStrictEqual({
-      message: 'Choose at least one provider first.',
+  test('Rows that are all empty are nothing chosen', () => {
+    expect(getSelectionError({ Practitioner: [row()], Location: [row()] })).toStrictEqual({
+      message: 'Choose at least one provider, room, or device first.',
       severity: 'incomplete',
     });
   });
@@ -774,10 +878,10 @@ describe('selections', () => {
     ).toStrictEqual(['Dr. Maya Rivera', 'Dr. Tunde Okafor', 'Ultrasound 1']);
   });
 
-  test('Accepts a search once a provider is chosen', () => {
+  test('Accepts a search once anyone is chosen', () => {
     expect(getSelectionError({ Practitioner: [row(RIVERA)] })).toBeUndefined();
     expect(getSelectionError({})).toStrictEqual({
-      message: 'Choose at least one provider first.',
+      message: 'Choose at least one provider, room, or device first.',
       severity: 'incomplete',
     });
   });

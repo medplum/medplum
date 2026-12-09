@@ -3,6 +3,7 @@
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import type { SearchRequest, WithId } from '@medplum/core';
 import {
+  badRequest,
   ContentType,
   createReference,
   generateId,
@@ -17,6 +18,7 @@ import type {
   Binary,
   Bot,
   DocumentReference,
+  Login,
   Observation,
   Patient,
   Practitioner,
@@ -35,13 +37,14 @@ import { createHmac, randomUUID } from 'node:crypto';
 import type { Mock, MockInstance } from 'vitest';
 import { vi } from 'vitest';
 import { getConfig, loadTestConfig } from '../config/loader';
-import type { MedplumServerConfig } from '../config/types';
+import type { ServerConfig } from '../config/utils';
 import type * as Constants from '../constants';
 import { WEBSOCKET_SUB_PUBLISH_CHANNEL } from '../constants';
 import { tryGetRequestContext } from '../context';
+import * as projectMembershipUtils from '../fhir/projectmembership';
 import type { SystemRepository } from '../fhir/repo';
 import { Repository } from '../fhir/repo';
-import { setResourceCacheEntry } from '../fhir/repository/resource-cache';
+import { buildResourceCacheSet, writeResourceCache } from '../fhir/repository/resource-cache';
 import { PLACEHOLDER_SHARD_ID } from '../fhir/sharding';
 import * as loggerModule from '../logger';
 import { globalLogger } from '../logger';
@@ -65,7 +68,6 @@ import {
   recordSubscriptionFailure,
 } from './subscription-failure-tracker';
 import { findAndExecDispatchJob, findAndExecSubscriptionJob } from './test-utils';
-import * as workerUtils from './utils';
 
 const wsSubscriptionTestChannels = vi.hoisted(() => {
   const suffix = process.env.VITEST_WORKER_ID ?? process.env.VITEST_POOL_ID ?? `pid-${process.pid}`;
@@ -193,6 +195,33 @@ describe('Subscription Worker', () => {
       await findAndExecSubscriptionJob(patient, 'delete');
     }));
 
+  test('Binary notification does not include embedded data', () =>
+    withTestContext(async () => {
+      const url = 'https://example.com/subscription';
+      await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Binary',
+        channel: { type: 'rest-hook', endpoint: url },
+      });
+      const binary = await repo.createResource<Binary>({
+        resourceType: 'Binary',
+        contentType: ContentType.TEXT,
+        data: 'SGVsbG8gV29ybGQh',
+      });
+
+      fetchMock.mockImplementation(() => mockFetchStatus(200));
+      await findAndExecSubscriptionJob(binary, 'create');
+
+      expect(fetch).toHaveBeenCalledWith(url, expect.objectContaining({ method: 'POST' }));
+      const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string) as Binary;
+      expect(body.id).toStrictEqual(binary.id);
+      expect(body.contentType).toStrictEqual(ContentType.TEXT);
+      expect(body.data).toBeUndefined();
+      expect(body.meta?.tag).toContainEqual({ system: 'http://hl7.org/fhir/v3/ObservationValue', code: 'SUBSETTED' });
+    }));
+
   test('Does not send subscriptions when disabled', () =>
     withTestContext(async () => {
       await repo.createResource<Subscription>({
@@ -219,6 +248,105 @@ describe('Subscription Worker', () => {
       await addSubscriptionJobs(patient, undefined, { project: repo.currentProject(), interaction: 'create' });
 
       expect(subscriptionQueue?.add).not.toHaveBeenCalled();
+    }));
+
+  test('Does not send subscriptions for Login', () =>
+    withTestContext(async () => {
+      await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Login',
+        channel: {
+          type: 'rest-hook',
+          endpoint: 'https://example.com/subscription',
+        },
+      });
+
+      const project = repo.currentProject() as WithId<Project>;
+      const login: WithId<Login> = {
+        resourceType: 'Login',
+        id: randomUUID(),
+        meta: { project: project.id },
+        user: { reference: 'User/' + randomUUID() },
+        authMethod: 'password',
+        authTime: new Date().toISOString(),
+        refreshSecret: randomUUID(),
+      };
+
+      const subscriptionQueue = getSubscriptionQueue();
+      (subscriptionQueue?.add as Mock).mockClear();
+      await addSubscriptionJobs(login, undefined, { project, interaction: 'create' });
+      expect(subscriptionQueue?.add).not.toHaveBeenCalled();
+    }));
+
+  test('Does not send subscriptions when project is inactive', () =>
+    withTestContext(async () => {
+      await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: {
+          type: 'rest-hook',
+          endpoint: 'https://example.com/subscription',
+        },
+      });
+
+      const patient = await repo.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ given: ['Alice'], family: 'Smith' }],
+      });
+
+      await findAndExecDispatchJob(patient, 'create');
+      const subscriptionQueue = getSubscriptionQueue();
+      const [, jobData] = (subscriptionQueue?.add as Mock).mock.lastCall as [string, SubscriptionJobData];
+      expect(jobData.id).toBe(patient.id);
+
+      const project = await systemRepo.updateResource<Project>({
+        ...(repo.currentProject() as WithId<Project>),
+        active: false,
+      });
+
+      // A job queued before the project was deactivated is dropped
+      fetchMock.mockImplementation(() => mockFetchStatus(200));
+      await execSubscriptionJob({ id: '1', data: jobData, attemptsMade: 0 } as unknown as Job<SubscriptionJobData>);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // And no new jobs are queued
+      (subscriptionQueue?.add as Mock).mockClear();
+      await addSubscriptionJobs(patient, undefined, { project, interaction: 'update' });
+      expect(subscriptionQueue?.add).not.toHaveBeenCalled();
+    }));
+
+  test("Redacts AuditEvent display text when the subscription's project redacts AuditEvents", () =>
+    withTestContext(async () => {
+      const subscription = await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'rest-hook', endpoint: 'https://example.com/subscription' },
+      });
+      await systemRepo.updateResource<Project>({
+        ...(repo.currentProject() as WithId<Project>),
+        setting: [{ name: 'redactAuditEvents', valueBoolean: true }],
+      });
+      const patient = await repo.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ given: ['Alice'], family: 'Smith' }],
+      });
+
+      fetchMock.mockImplementation(() => mockFetchStatus(200));
+      await findAndExecSubscriptionJob(patient, 'create');
+
+      const auditEvent = await repo.searchOne<AuditEvent>({
+        resourceType: 'AuditEvent',
+        filters: [{ code: 'entity', operator: Operator.EQUALS, value: getReferenceString(subscription) }],
+      });
+      expect(auditEvent?.entity?.find((e) => e.what?.reference === getReferenceString(patient))?.what).toStrictEqual({
+        reference: getReferenceString(patient),
+      });
     }));
 
   test('Status code 201', () =>
@@ -423,6 +551,54 @@ describe('Subscription Worker', () => {
       },
       { traceId: '12345678901234567890123456789012' }
     ));
+
+  test('Delete in a transaction notifies subscriptions only once committed', () =>
+    withTestContext(async () => {
+      const url = 'https://example.com/subscription';
+      fetchMock.mockImplementation(() => mockFetchStatus(200));
+
+      const patient = await repo.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ given: ['Alice'], family: 'Smith' }],
+      });
+
+      await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: {
+          type: 'rest-hook',
+          endpoint: url,
+        },
+      });
+
+      // Delete the patient, then roll the delete back
+      await expect(
+        repo.withTransaction(
+          async (txRepo) => {
+            await txRepo.deleteResource('Patient', patient.id);
+            throw new Error('Roll it back!');
+          },
+          { resourceTypes: ['Patient'], source: 'test.subscription.rolledBackDelete' }
+        )
+      ).rejects.toThrow('Roll it back!');
+
+      // The patient was never deleted, so no delete job should be dispatched
+      await expect(repo.readResource('Patient', patient.id)).resolves.toMatchObject({ id: patient.id });
+      await expect(findAndExecDispatchJob(patient, 'delete')).rejects.toThrow('Job not found');
+
+      // Delete the patient again, this time committing the transaction
+      await repo.withTransaction(
+        async (txRepo) => {
+          await txRepo.deleteResource('Patient', patient.id);
+        },
+        { resourceTypes: ['Patient'], source: 'test.subscription.committedDelete' }
+      );
+
+      await findAndExecSubscriptionJob(patient, 'delete');
+      expect(fetch).toHaveBeenCalledWith(url, expect.objectContaining({ method: 'POST' }));
+    }));
 
   test('Send subscriptions with signature', () =>
     withTestContext(
@@ -785,6 +961,115 @@ describe('Subscription Worker', () => {
       }
     }));
 
+  test('Server-scoped subscription executes a Bot as itself in the Bot project', () =>
+    withTestContext(async () => {
+      const savedConfig = getConfig().serverScopedSubscriptionsEnabled;
+      getConfig().serverScopedSubscriptionsEnabled = true;
+
+      const botProjectId = botRepo.currentProject()?.id;
+      assert(botProjectId);
+
+      const bot = await botRepo.createResource<Bot>({
+        resourceType: 'Bot',
+        name: 'Server-scoped Bot',
+        runtimeVersion: 'awslambda',
+        code: `export async function handler(medplum, event) { return event.input; }`,
+      });
+      await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: { reference: 'Project/' + botProjectId },
+        user: createReference(bot),
+        profile: createReference(bot),
+      });
+
+      const serverSub = await superAdminRepo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'rest-hook', endpoint: getReferenceString(bot) },
+      });
+      expect(serverSub.meta?.project).toBeUndefined();
+
+      try {
+        // The triggering project is neither the Bot's project nor one the Bot is a member of
+        const patient = await repo.createResource<Patient>({
+          resourceType: 'Patient',
+          name: [{ given: ['Alice'], family: 'Smith' }],
+        });
+
+        await findAndExecSubscriptionJob(patient, 'create', serverSub);
+
+        const auditEvents = await botRepo.searchResources<AuditEvent>({
+          resourceType: 'AuditEvent',
+          filters: [{ code: 'entity', operator: Operator.EQUALS, value: getReferenceString(serverSub) }],
+        });
+        expect(auditEvents).toHaveLength(1);
+        expect(auditEvents[0].outcome).toStrictEqual(AuditEventOutcome.Success);
+        expect(auditEvents[0].meta?.project).toStrictEqual(botProjectId);
+        // Not runAsUser, so the Bot runs as its own membership
+        expect(auditEvents[0].agent?.find((a) => !a.requestor)?.who?.reference).toStrictEqual(getReferenceString(bot));
+      } finally {
+        getConfig().serverScopedSubscriptionsEnabled = savedConfig;
+        await superAdminRepo.deleteResource('Subscription', serverSub.id);
+      }
+    }));
+
+  test('Server-scoped subscription executes a runAsUser Bot as the requester in the triggering project', () =>
+    withTestContext(async () => {
+      const savedConfig = getConfig().serverScopedSubscriptionsEnabled;
+      getConfig().serverScopedSubscriptionsEnabled = true;
+
+      const bot = await botRepo.createResource<Bot>({
+        resourceType: 'Bot',
+        name: 'Server-scoped runAsUser Bot',
+        runAsUser: true,
+        runtimeVersion: 'awslambda',
+        code: `export async function handler(medplum, event) { return event.input; }`,
+      });
+      await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: { reference: 'Project/' + bot.meta?.project },
+        user: createReference(bot),
+        profile: createReference(bot),
+      });
+
+      // The requester's membership lives here; Bots must be enabled where the Bot runs
+      const tenant = await createTestProject({ withClient: true, withRepo: true });
+
+      const serverSub = await superAdminRepo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'rest-hook', endpoint: getReferenceString(bot) },
+      });
+      expect(serverSub.meta?.project).toBeUndefined();
+
+      try {
+        const patient = await tenant.repo.createResource<Patient>({
+          resourceType: 'Patient',
+          name: [{ given: ['Alice'], family: 'Smith' }],
+        });
+
+        await findAndExecSubscriptionJob(patient, 'create', serverSub);
+
+        const auditEvents = await tenant.repo.searchResources<AuditEvent>({
+          resourceType: 'AuditEvent',
+          filters: [{ code: 'entity', operator: Operator.EQUALS, value: getReferenceString(serverSub) }],
+        });
+        expect(auditEvents).toHaveLength(1);
+        expect(auditEvents[0].outcome).toStrictEqual(AuditEventOutcome.Success);
+        expect(auditEvents[0].meta?.project).toStrictEqual(tenant.project.id);
+        expect(auditEvents[0].agent?.find((a) => !a.requestor)?.who?.reference).toStrictEqual(
+          getReferenceString(tenant.client)
+        );
+      } finally {
+        getConfig().serverScopedSubscriptionsEnabled = savedConfig;
+        await superAdminRepo.deleteResource('Subscription', serverSub.id);
+      }
+    }));
+
   // Skip test
   test.skip('Ignore subscriptions with missing criteria', () =>
     withTestContext(async () => {
@@ -1023,6 +1308,58 @@ describe('Subscription Worker', () => {
       expect(jobs[0].changePriority).toHaveBeenCalledWith({ priority: 1 });
       expect(jobs[1].changePriority).toHaveBeenCalledWith({ priority: 2 });
       expect(jobs[2].changePriority).not.toHaveBeenCalled();
+    }));
+
+  test('Logs one summary line per job attempt', () =>
+    withTestContext(async () => {
+      const url = 'https://example.com/subscription';
+      const subscription = await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'rest-hook', endpoint: url },
+      });
+      const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+
+      (fetch as unknown as Mock)
+        .mockImplementationOnce(() => mockFetchStatus(500))
+        .mockImplementation(() => mockFetchStatus(200));
+      const attemptLogs: unknown[] = [];
+      const logger = loggerModule.getLogger();
+      const captureAttempt = (msg: string, data?: unknown): void => {
+        if (msg === 'Subscription job attempt') {
+          attemptLogs.push(data);
+        }
+      };
+      const infoSpy = vi.spyOn(logger, 'info').mockImplementation(captureAttempt);
+      const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(captureAttempt);
+
+      await findAndExecSubscriptionJob(patient, 'create', subscription);
+      // Rerun the same job after disabling the subscription, so it is skipped
+      await repo.updateResource<Subscription>({ ...subscription, status: 'off' });
+      await findAndExecSubscriptionJob(patient, 'create', subscription);
+
+      infoSpy.mockRestore();
+      warnSpy.mockRestore();
+      expect(attemptLogs).toStrictEqual([
+        expect.objectContaining({
+          attemptsMade: 0,
+          delivery: 'rest-hook',
+          status: 500,
+          url,
+          error: 'Received status 500',
+          fetchDurationMs: expect.any(Number),
+        }),
+        expect.objectContaining({
+          attemptsMade: 1,
+          delivery: 'rest-hook',
+          status: 200,
+          error: undefined,
+          fetchDurationMs: expect.any(Number),
+        }),
+        expect.objectContaining({ attemptsMade: 0, skipReason: 'Subscription not active' }),
+      ]);
     }));
 
   test('Retry on exception', () =>
@@ -1278,6 +1615,44 @@ describe('Subscription Worker', () => {
       expect(bundle.entry?.[0]?.resource?.outcome).toStrictEqual('0');
     }));
 
+  test('Skip runAsUser bot subscriptions for system-authored resources', () =>
+    withTestContext(async () => {
+      const bot = await botRepo.createResource<Bot>({
+        resourceType: 'Bot',
+        name: 'Test Bot',
+        runAsUser: true,
+        runtimeVersion: 'awslambda',
+        code: `export async function handler(medplum, event) { return event.input; }`,
+      });
+
+      const subscription = await botRepo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: {
+          type: 'rest-hook',
+          endpoint: getReferenceString(bot),
+        },
+      });
+
+      const patient = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: bot.meta?.project },
+        name: [{ given: ['Alice'], family: 'Smith' }],
+      });
+      expect(patient.meta?.author?.reference).toStrictEqual('system');
+
+      await findAndExecSubscriptionJob(patient, 'create');
+      expect(mockLambdaClient.commandCalls(InvokeCommand)).toHaveLength(0);
+
+      const bundle = await botRepo.search<AuditEvent>({
+        resourceType: 'AuditEvent',
+        filters: [{ code: 'entity', operator: Operator.EQUALS, value: getReferenceString(subscription) }],
+      });
+      expect(bundle.entry).toHaveLength(0);
+    }));
+
   test('Bot subscription execution AuditEvent is always emitted to logs', () =>
     withTestContext(async () => {
       const config = await loadTestConfig();
@@ -1336,6 +1711,270 @@ describe('Subscription Worker', () => {
         filters: [{ code: 'entity', operator: Operator.EQUALS, value: getReferenceString(subscription) }],
       });
       expect(bundle.entry?.map((e) => e.resource?.type.code)).toStrictEqual(['execute']);
+    }));
+
+  async function createBotSubscriptionFixture(
+    maxAttempts?: number
+  ): Promise<{ bot: WithId<Bot>; subscription: WithId<Subscription> }> {
+    const bot = await botRepo.createResource<Bot>({
+      resourceType: 'Bot',
+      name: 'Test Bot',
+      runtimeVersion: 'awslambda',
+      code: `export async function handler(medplum, event) { return event.input; }`,
+    });
+
+    await systemRepo.createResource<ProjectMembership>({
+      resourceType: 'ProjectMembership',
+      project: { reference: 'Project/' + bot.meta?.project },
+      user: createReference(bot),
+      profile: createReference(bot),
+    });
+
+    const subscription = await botRepo.createResource<Subscription>({
+      resourceType: 'Subscription',
+      reason: 'test',
+      status: 'active',
+      criteria: 'Patient',
+      channel: {
+        type: 'rest-hook',
+        endpoint: getReferenceString(bot),
+      },
+      extension:
+        maxAttempts !== undefined
+          ? [
+              {
+                url: 'https://medplum.com/fhir/StructureDefinition/subscription-max-attempts',
+                valueInteger: maxAttempts,
+              },
+            ]
+          : undefined,
+    });
+
+    return { bot, subscription };
+  }
+
+  test('Bot subscription without subscription-max-attempts does not retry on failure', () =>
+    withTestContext(async () => {
+      const { bot, subscription } = await createBotSubscriptionFixture();
+
+      mockLambdaClient.on(InvokeCommand).callsFake(() => ({
+        FunctionError: 'Unhandled',
+        LogResult: Buffer.from('ERROR SENSITIVE_BOT_LOG_DATA\nEND RequestId: 123').toString('base64'),
+        Payload: new TextEncoder().encode(JSON.stringify({ errorType: 'Error', errorMessage: 'Bot failed' })),
+      }));
+
+      const patient = await botRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ given: ['Alice'], family: 'Smith' }],
+      });
+
+      let caughtError: Error | undefined;
+      try {
+        await findAndExecSubscriptionJob(patient, 'create');
+      } catch (err) {
+        caughtError = err as Error;
+      }
+      expect(caughtError).toBeInstanceOf(UnrecoverableError);
+      expect(caughtError?.message).toBe(`Bot execution failed (Bot/${bot.id})`);
+      expect(caughtError?.message).not.toContain('SENSITIVE_BOT_LOG_DATA');
+      expect(mockLambdaClient.commandCalls(InvokeCommand)).toHaveLength(1);
+
+      const bundle = await botRepo.search<AuditEvent>({
+        resourceType: 'AuditEvent',
+        filters: [{ code: 'entity', operator: Operator.EQUALS, value: getReferenceString(subscription) }],
+      });
+      expect(bundle.entry).toHaveLength(1);
+      expect(bundle.entry?.[0]?.resource?.outcome).toStrictEqual('4');
+      expect(bundle.entry?.[0]?.resource?.outcomeDesc).toContain('SENSITIVE_BOT_LOG_DATA');
+    }));
+
+  test('Bot subscription retries on failure when subscription-max-attempts is configured', () =>
+    withTestContext(async () => {
+      const { subscription } = await createBotSubscriptionFixture(2);
+
+      let callCount = 0;
+      mockLambdaClient.on(InvokeCommand).callsFake(({ Payload }) => {
+        callCount++;
+        if (callCount === 1) {
+          return {
+            FunctionError: 'Unhandled',
+            LogResult: Buffer.from('ERROR Unhandled error: attempt 1\nEND RequestId: 123').toString('base64'),
+            Payload: new TextEncoder().encode(JSON.stringify({ errorType: 'Error', errorMessage: 'attempt 1' })),
+          };
+        }
+        if (callCount === 2) {
+          return {
+            LogResult: Buffer.from('INFO Returning error outcome\nEND RequestId: 123').toString('base64'),
+            Payload: new TextEncoder().encode(JSON.stringify(badRequest('attempt 2'))),
+          };
+        }
+        const event = JSON.parse(new TextDecoder().decode(Payload));
+        return {
+          LogResult: Buffer.from('INFO Success\nEND RequestId: 123').toString('base64'),
+          Payload: new TextEncoder().encode(JSON.stringify(event.input)),
+        };
+      });
+
+      const patient = await botRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ given: ['Alice'], family: 'Smith' }],
+      });
+
+      const jobs = await findAndExecSubscriptionJob(patient, 'create');
+      expect(jobs).toHaveLength(3);
+      expect(jobs[0].changePriority).toHaveBeenCalledWith({ priority: 1 });
+      expect(jobs[1].changePriority).toHaveBeenCalledWith({ priority: 2 });
+      expect(jobs[2].changePriority).not.toHaveBeenCalled();
+      expect(mockLambdaClient.commandCalls(InvokeCommand)).toHaveLength(3);
+
+      const bundle = await botRepo.search<AuditEvent>({
+        resourceType: 'AuditEvent',
+        filters: [{ code: 'entity', operator: Operator.EQUALS, value: getReferenceString(subscription) }],
+      });
+      expect(bundle.entry).toHaveLength(3);
+      expect(bundle.entry?.map((e) => e.resource?.outcome).sort()).toStrictEqual(['0', '4', '4']);
+    }));
+
+  test('Bot subscription stops retrying after subscription-max-attempts exhausted', () =>
+    withTestContext(async () => {
+      await createBotSubscriptionFixture(2);
+
+      mockLambdaClient.on(InvokeCommand).callsFake(() => ({
+        FunctionError: 'Unhandled',
+        LogResult: Buffer.from('ERROR Unhandled error: Bot failed\nEND RequestId: 123').toString('base64'),
+        Payload: new TextEncoder().encode(JSON.stringify({ errorType: 'Error', errorMessage: 'Bot failed' })),
+      }));
+
+      const patient = await botRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ given: ['Alice'], family: 'Smith' }],
+      });
+
+      // Same counting as rest-hooks: the initial run plus subscription-max-attempts retries
+      await expect(findAndExecSubscriptionJob(patient, 'create')).rejects.toThrow(UnrecoverableError);
+      expect(mockLambdaClient.commandCalls(InvokeCommand)).toHaveLength(3);
+    }));
+
+  test('Bot subscription setup errors still retry by default when subscription-max-attempts is omitted', () =>
+    withTestContext(async () => {
+      const { bot } = await createBotSubscriptionFixture();
+      const originalFindMembership = projectMembershipUtils.findProjectMembership;
+      let membershipCalls = 0;
+      const findMembershipSpy = vi
+        .spyOn(projectMembershipUtils, 'findProjectMembership')
+        .mockImplementation(async (projectId, profile) => {
+          if (profile.reference === getReferenceString(bot)) {
+            membershipCalls++;
+            if (membershipCalls <= 2) {
+              throw new Error('Transient DB error reading membership');
+            }
+          }
+          return originalFindMembership(projectId, profile);
+        });
+
+      try {
+        const patient = await botRepo.createResource<Patient>({
+          resourceType: 'Patient',
+          name: [{ given: ['Alice'], family: 'Smith' }],
+        });
+
+        const jobs = await findAndExecSubscriptionJob(patient, 'create');
+        expect(jobs).toHaveLength(3);
+        expect(jobs[0].changePriority).toHaveBeenCalledWith({ priority: 1 });
+        expect(jobs[1].changePriority).toHaveBeenCalledWith({ priority: 2 });
+        expect(jobs[2].changePriority).not.toHaveBeenCalled();
+        expect(mockLambdaClient.commandCalls(InvokeCommand)).toHaveLength(1);
+      } finally {
+        findMembershipSpy.mockRestore();
+      }
+    }));
+
+  test('Server-scoped Bot subscription ignores bots when runAs project has bots disabled', () =>
+    withTestContext(async () => {
+      const savedConfig = getConfig().serverScopedSubscriptionsEnabled;
+      getConfig().serverScopedSubscriptionsEnabled = true;
+
+      // Create the Bot in `repo`, whose Project has `features: []` (bots disabled)
+      const disabledProjectId = repo.currentProject()?.id as string;
+      const bot = await repo.createResource<Bot>({
+        resourceType: 'Bot',
+        name: 'Disabled Project Bot',
+        runtimeVersion: 'awslambda',
+        code: `export async function handler(medplum, event) { return event.input; }`,
+      });
+      await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: { reference: 'Project/' + disabledProjectId },
+        user: createReference(bot),
+        profile: createReference(bot),
+      });
+
+      const serverSub = await superAdminRepo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'rest-hook', endpoint: getReferenceString(bot) },
+        extension: [
+          {
+            url: 'https://medplum.com/fhir/StructureDefinition/subscription-max-attempts',
+            valueInteger: 3,
+          },
+        ],
+      });
+
+      try {
+        // Trigger from `botRepo` (which has bots enabled), while the Bot's own runAs project (`repo`) does not
+        const patient = await botRepo.createResource<Patient>({
+          resourceType: 'Patient',
+          name: [{ given: ['Alice'], family: 'Smith' }],
+        });
+
+        const jobs = await findAndExecSubscriptionJob(patient, 'create', serverSub);
+        expect(jobs).toHaveLength(1);
+        expect(mockLambdaClient.commandCalls(InvokeCommand)).toHaveLength(0);
+
+        const auditEvents = await repo.searchResources<AuditEvent>({
+          resourceType: 'AuditEvent',
+          filters: [{ code: 'entity', operator: Operator.EQUALS, value: getReferenceString(serverSub) }],
+        });
+        expect(auditEvents).toHaveLength(1);
+        expect(auditEvents[0].outcomeDesc).toStrictEqual('Bots not enabled');
+      } finally {
+        getConfig().serverScopedSubscriptionsEnabled = savedConfig;
+        await superAdminRepo.deleteResource('Subscription', serverSub.id);
+      }
+    }));
+
+  test('Bot subscription handler failures count toward auto-disable without subscription-max-attempts', () =>
+    withTestContext(async () => {
+      const savedAutoDisable = getConfig().subscriptionAutoDisable;
+      getConfig().subscriptionAutoDisable = [{ maxConsecutiveFailures: 2, timeWindowSeconds: 600 }];
+
+      try {
+        const { subscription } = await createBotSubscriptionFixture();
+        await clearSubscriptionFailures(subscription.id);
+
+        mockLambdaClient.on(InvokeCommand).callsFake(() => ({
+          FunctionError: 'Unhandled',
+          LogResult: Buffer.from('ERROR Unhandled error: Bot failed\nEND RequestId: 123').toString('base64'),
+          Payload: new TextEncoder().encode(JSON.stringify({ errorType: 'Error', errorMessage: 'Bot failed' })),
+        }));
+
+        for (let i = 0; i < 2; i++) {
+          const patient = await botRepo.createResource<Patient>({
+            resourceType: 'Patient',
+            name: [{ given: ['Alice'], family: `AutoDisableBot${i}` }],
+          });
+          await expect(findAndExecSubscriptionJob(patient, 'create', subscription)).rejects.toThrow(UnrecoverableError);
+        }
+
+        const updated = await systemRepo.readResource<Subscription>('Subscription', subscription.id);
+        expect(updated.status).toBe('off');
+        expect(updated.error).toContain('Automatically disabled');
+      } finally {
+        getConfig().subscriptionAutoDisable = savedAutoDisable;
+      }
     }));
 
   test('Execute Bot from linked Project', () =>
@@ -1410,6 +2049,58 @@ describe('Subscription Worker', () => {
         resourceType: 'AuditEvent',
         outcome: '0',
       });
+    }));
+
+  test('Do not execute Bot from unlinked Project', () =>
+    withTestContext(async () => {
+      const bot = await botRepo.createResource<Bot>({
+        resourceType: 'Bot',
+        name: 'Test Bot',
+        description: 'Test Bot',
+        runtimeVersion: 'awslambda',
+        runAsUser: true,
+        code: `export async function handler(medplum, event) { return event.input; }`,
+      });
+
+      // No Project.link to the Bot's Project
+      const { repo } = await createTestProject({ withRepo: true, membership: { admin: true } });
+
+      const subscription = await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: {
+          type: 'rest-hook',
+          endpoint: getReferenceString(bot),
+        },
+      });
+      const subscriptionEvents: SearchRequest<AuditEvent> = {
+        resourceType: 'AuditEvent',
+        filters: [
+          {
+            code: 'entity',
+            operator: Operator.EQUALS,
+            value: getReferenceString(subscription),
+          },
+        ],
+      };
+
+      fetchMock.mockImplementation(() => mockFetchStatus(200));
+
+      // Attempt to trigger the Subscription
+      const patient = await repo.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ given: ['Alice'], family: 'Smith' }],
+      });
+      await expect(findAndExecSubscriptionJob(patient, 'create')).rejects.toThrow(
+        'Bot is not accessible from the Subscription project'
+      );
+      expect(fetch).not.toHaveBeenCalled();
+      expect(mockLambdaClient.commandCalls(InvokeCommand)).toHaveLength(0);
+
+      // The Bot must not have run
+      await expect(repo.search(subscriptionEvents)).resolves.toMatchObject({ entry: [] });
     }));
 
   test('Stop retries if Subscription status not active', () =>
@@ -1995,22 +2686,15 @@ describe('Subscription Worker', () => {
 
       const url = 'https://example.com/subscription';
 
-      // Create an access policy in different project
-      // This should trigger an error when the subscription is executed
-      const accessPolicy = await repo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        resource: [{ resourceType: 'Patient', readonly: false }, { resourceType: 'Subscription' }],
-      });
-
-      const { repo: apTestRepo } = await createTestProject({
+      const { repo: apTestRepo, accessPolicy } = await createTestProject({
         withClient: true,
         withRepo: true,
         project: {
           name: 'AccessPolicy Throw Project',
           features: [],
         },
-        membership: {
-          accessPolicy: createReference(accessPolicy),
+        accessPolicy: {
+          resource: [{ resourceType: 'Patient', readonly: false }, { resourceType: 'Subscription' }],
         },
       });
 
@@ -2066,22 +2750,15 @@ describe('Subscription Worker', () => {
 
       const url = 'https://example.com/subscription';
 
-      // Create an access policy in different project
-      // This should trigger an error when the subscription is executed
-      const accessPolicy = await repo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        resource: [{ resourceType: 'Patient' }, { resourceType: 'Subscription' }],
-      });
-
-      const { repo: apTestRepo } = await createTestProject({
+      const { repo: apTestRepo, accessPolicy } = await createTestProject({
         withClient: true,
         withRepo: true,
         project: {
           name: 'AccessPolicy Not Met but Should Succeed Project',
           features: [],
         },
-        membership: {
-          accessPolicy: createReference(accessPolicy),
+        accessPolicy: {
+          resource: [{ resourceType: 'Patient' }, { resourceType: 'Subscription' }],
         },
       });
 
@@ -2160,7 +2837,7 @@ describe('Subscription Worker', () => {
         name: [{ given: ['Alice'], family: 'Smith' }],
       });
 
-      const spy = vi.spyOn(workerUtils, 'findProjectMembership');
+      const spy = vi.spyOn(projectMembershipUtils, 'findProjectMembership');
 
       await addSubscriptionJobs(patient, undefined, { project, interaction: 'create' });
 
@@ -2218,6 +2895,53 @@ describe('Subscription Worker', () => {
         expect.objectContaining({
           method: 'POST',
           body: expect.stringContaining('?Expires='),
+        })
+      );
+    }));
+
+  test('Do not presign attachments from a different project', () =>
+    withTestContext(async () => {
+      const url = 'https://example.com/subscription';
+
+      const binary = await botRepo.createResource<Binary>({
+        resourceType: 'Binary',
+        contentType: ContentType.TEXT,
+      });
+
+      const subscription = await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: `DocumentReference?location=Binary/${binary.id}`,
+        channel: {
+          type: 'rest-hook',
+          endpoint: url,
+        },
+      });
+      expect(subscription).toBeDefined();
+
+      const documentRef = await repo.createResource<DocumentReference>({
+        resourceType: 'DocumentReference',
+        status: 'current',
+        content: [
+          {
+            attachment: {
+              url: `Binary/${binary.id}`,
+            },
+          },
+        ],
+      });
+      expect(documentRef).toBeDefined();
+
+      fetchMock.mockImplementation(() => mockFetchStatus(200));
+
+      await findAndExecSubscriptionJob(documentRef, 'create', subscription);
+
+      expect(fetch).toHaveBeenCalledWith(
+        url,
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining(`"url":"Binary/${binary.id}"`),
         })
       );
     }));
@@ -2357,10 +3081,9 @@ describe('Subscription Worker', () => {
       const criteriaResourceType = criteria.split('?')[0] as ResourceType;
       const subRef = `Subscription/${subscription.id}`;
       const expiration = Math.floor(Date.now() / 1000) + 3600;
-      await setResourceCacheEntry({
-        ...subscription,
-        meta: { ...subscription.meta, project: projectId },
-      });
+      await writeResourceCache([
+        buildResourceCacheSet({ ...subscription, meta: { ...subscription.meta, project: projectId } }, repo.shardId),
+      ]);
       await addUserActiveWebSocketSubscription(authorRef, subRef);
       await setActiveSubscription(projectId, criteriaResourceType, subRef, {
         criteria,
@@ -2371,6 +3094,45 @@ describe('Subscription Worker', () => {
       });
       return authorRef;
     }
+
+    test('Binary notification does not include embedded data', () =>
+      withTestContext(async () => {
+        const {
+          repo: wsSubRepo,
+          project: wsProject,
+          membership,
+          login,
+        } = await createTestProject({
+          project: { name: 'WebSocket Binary Project', features: ['websocket-subscriptions'] },
+          withRepo: true,
+          withClient: true,
+          withAccessToken: true,
+        });
+        const subscription = await wsSubRepo.createResource<Subscription>({
+          resourceType: 'Subscription',
+          reason: 'test',
+          status: 'active',
+          criteria: 'Binary',
+          channel: { type: 'websocket' },
+        });
+        await bindSubscription(subscription, wsProject.id, login.id, membership.id);
+
+        const nextArgsPromise = waitForNextSubNotification<Binary>();
+        const binary = await wsSubRepo.createResource<Binary>({
+          resourceType: 'Binary',
+          contentType: ContentType.TEXT,
+          data: 'SGVsbG8gV29ybGQh',
+        });
+        await findAndExecDispatchJob(binary, 'create');
+
+        const [resource] = await nextArgsPromise;
+        expect(resource.id).toStrictEqual(binary.id);
+        expect(resource.data).toBeUndefined();
+        expect(resource.meta?.tag).toContainEqual({
+          system: 'http://hl7.org/fhir/v3/ObservationValue',
+          code: 'SUBSETTED',
+        });
+      }));
 
     test('Enabled', () =>
       withTestContext(async () => {
@@ -2432,6 +3194,11 @@ describe('Subscription Worker', () => {
           { includeResource: true },
         ]);
 
+        const differentCase = await wsSubRepo.updateResource<Subscription>({
+          ...subscription,
+          id: subscription.id.toUpperCase(),
+        });
+
         // Delete the patient
         nextArgsPromise = waitForNextSubNotification<Patient>();
         await wsSubRepo.deleteResource('Patient', updatedPatient.id);
@@ -2440,7 +3207,7 @@ describe('Subscription Worker', () => {
         notificationArgs = await nextArgsPromise;
         expect(notificationArgs).toMatchObject<EventNotificationArgs<Patient>>([
           expect.objectContaining(updatedPatient),
-          subscription.id,
+          differentCase.id,
           { includeResource: true },
         ]);
       }));
@@ -2467,13 +3234,14 @@ describe('Subscription Worker', () => {
           channel: { type: 'websocket' },
         });
 
-        await expect(findAndExecSubscriptionJob(resource, 'create')).rejects.toThrow('Not found');
+        await expect(findAndExecSubscriptionJob(resource, 'create')).rejects.toThrow('Job not found');
 
         // No jobs were queued, but we still want to test that execSubscriptionJob handles this gracefully
         // if the job had made its way to the queue previously under different logic
 
         const ctx = tryGetRequestContext();
         const jobData: SubscriptionJobData = {
+          target: { kind: 'project', projectId: subscription.meta?.project as string },
           subscriptionId: subscription.id,
           resourceType: resource.resourceType,
           channelType: subscription.channel.type,
@@ -2483,7 +3251,6 @@ describe('Subscription Worker', () => {
           requestTime: new Date().toISOString(),
           requestId: ctx?.requestId,
           traceId: ctx?.traceId,
-          authState: ctx?.authState,
         };
 
         // For a websocket subscription, this results in "not found" instead of "gone"
@@ -2561,15 +3328,6 @@ describe('Subscription Worker', () => {
         globalLogger.level = LogLevel.WARN;
         const writeSpy = vi.spyOn(globalLogger, 'write' as any).mockImplementation(() => undefined);
 
-        // Create an access policy in different project
-        // This should trigger an error when the subscription is executed
-        const accessPolicy = await repo.createResource<AccessPolicy>({
-          resourceType: 'AccessPolicy',
-          resource: [{ resourceType: 'Patient' }, { resourceType: 'Subscription' }],
-        });
-
-        // Create an access policy in different project
-        // This should trigger an error when the subscription is executed
         const {
           repo: wsRepo,
           project,
@@ -2583,8 +3341,8 @@ describe('Subscription Worker', () => {
             name: 'WebSockets AccessPolicy Denied Project',
             features: ['websocket-subscriptions'],
           },
-          membership: {
-            accessPolicy: createReference(accessPolicy),
+          accessPolicy: {
+            resource: [{ resourceType: 'Patient' }, { resourceType: 'Subscription' }],
           },
         });
 
@@ -2628,15 +3386,6 @@ describe('Subscription Worker', () => {
         // allow the websocket subscription to bypass the access-policy check.
         const url = 'https://example.com/subscription';
 
-        // An access policy that restricts Patient to a specific ID that will never match our patient.
-        const accessPolicy = await repo.createResource<AccessPolicy>({
-          resourceType: 'AccessPolicy',
-          resource: [
-            { resourceType: 'Patient', criteria: `Patient?_id=${generateId()}` },
-            { resourceType: 'Subscription' },
-          ],
-        });
-
         // Create a project whose membership carries the denying access policy.
         // The project must have 'websocket-subscriptions' enabled so that the websocket
         // subscription is fetched and evaluated.
@@ -2653,8 +3402,12 @@ describe('Subscription Worker', () => {
             name: 'Access Policy Cache Channel Type Isolation Project',
             features: ['websocket-subscriptions'],
           },
-          membership: {
-            accessPolicy: createReference(accessPolicy),
+          // An access policy that restricts Patient to a specific ID that will never match our patient.
+          accessPolicy: {
+            resource: [
+              { resourceType: 'Patient', criteria: `Patient?_id=${generateId()}` },
+              { resourceType: 'Subscription' },
+            ],
           },
         });
 
@@ -2759,7 +3512,10 @@ describe('Subscription Worker', () => {
 
         // Whichever membership the unordered lookup returns first gets the denying policy, so a
         // worker that fell back to `findProjectMembership` would deny the allowed subscription.
-        const firstFound = await workerUtils.findProjectMembership(wsProject.id, createReference(practitioner));
+        const firstFound = await projectMembershipUtils.findProjectMembership(
+          wsProject.id,
+          createReference(practitioner)
+        );
         expect([membershipA.id, membershipB.id]).toContain(firstFound?.id);
         const [noAccessMembership, hasAccessMembership] =
           firstFound?.id === membershipA.id ? [membershipA, membershipB] : [membershipB, membershipA];
@@ -2847,11 +3603,6 @@ describe('Subscription Worker', () => {
         globalLogger.level = LogLevel.WARN;
         const writeSpy = vi.spyOn(globalLogger, 'write' as any).mockImplementation(() => undefined);
 
-        const accessPolicy = await superAdminRepo.createResource<AccessPolicy>({
-          resourceType: 'AccessPolicy',
-          resource: [{ resourceType: 'Patient' }, { resourceType: 'Subscription' }],
-        });
-
         const {
           repo: wsRepo,
           project,
@@ -2865,8 +3616,8 @@ describe('Subscription Worker', () => {
             name: 'WebSockets AccessPolicy No Membership Project',
             features: ['websocket-subscriptions'],
           },
-          membership: {
-            accessPolicy: createReference(accessPolicy),
+          accessPolicy: {
+            resource: [{ resourceType: 'Patient' }, { resourceType: 'Subscription' }],
           },
         });
 
@@ -2915,12 +3666,8 @@ describe('Subscription Worker', () => {
         globalLogger.level = LogLevel.WARN;
         const writeSpy = vi.spyOn(globalLogger, 'write' as any).mockImplementation(() => undefined);
 
-        const accessPolicy = await superAdminRepo.createResource<AccessPolicy>({
-          resourceType: 'AccessPolicy',
-          resource: [{ resourceType: 'Patient' }, { resourceType: 'Subscription' }],
-        });
-
         const {
+          accessPolicy,
           repo: wsRepo,
           membership,
           project,
@@ -2933,8 +3680,8 @@ describe('Subscription Worker', () => {
             name: 'WebSockets AccessPolicy Error Project',
             features: ['websocket-subscriptions'],
           },
-          membership: {
-            accessPolicy: createReference(accessPolicy),
+          accessPolicy: {
+            resource: [{ resourceType: 'Patient' }, { resourceType: 'Subscription' }],
           },
         });
 
@@ -3602,7 +4349,7 @@ describe('Subscription Worker', () => {
   });
 
   describe('Subscription auto-disable', () => {
-    let savedConfig: MedplumServerConfig['subscriptionAutoDisable'];
+    let savedConfig: ServerConfig['subscriptionAutoDisable'];
 
     beforeEach(() => {
       savedConfig = getConfig().subscriptionAutoDisable;
@@ -4109,7 +4856,7 @@ describe('Subscription Worker Event Handling', () => {
     const recordHistogramValueSpy = vi.spyOn(otelModule, 'recordHistogramValue').mockImplementation(() => true);
 
     // Initialize the subscription worker with mock config
-    initSubscriptionWorker({} as MedplumServerConfig);
+    initSubscriptionWorker({} as ServerConfig);
 
     // Create test job objects with the structure expected by the handlers
     const createTestJob = (id: string, attemptsMade = 0): Job =>

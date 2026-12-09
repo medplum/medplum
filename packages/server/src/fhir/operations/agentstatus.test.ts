@@ -116,6 +116,14 @@ describe('Agent Status', () => {
     );
   });
 
+  test('Get agent status -- identifier matches no agent', async () => {
+    const res = await request(app)
+      .get(`/fhir/R4/Agent/$status?identifier=https://example.com/agent|${randomUUID()}`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toStrictEqual('Identifier search found no agent with that identifier');
+  });
+
   test('Get agent statuses -- no ID or identifier', async () => {
     const res = await request(app)
       .get('/fhir/R4/Agent/$status')
