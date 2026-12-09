@@ -16,40 +16,38 @@ The example throughout is an AI scribe. A clinician sees a patient, the scribe d
 ```mermaid
 flowchart TD
     Note["ClinicalImpression<br/>(AIAST label)"]
-    AIReceipt["Provenance<br/>(AI receipt)"]
-    SignReceipt["Provenance<br/>(signing receipt)"]
+    AIProv["Provenance<br/>(AI write)"]
+    SignProv["Provenance<br/>(sign-off)"]
     Device["Device<br/>(AI release)"]
-    Input["DocumentReference + Binary<br/>(AI input)"]
+    Input["DocumentReference (AI input)<br/>points to Binary"]
     Transcript["DocumentReference<br/>(visit transcript)"]
     Practitioner["Practitioner<br/>(clinician)"]
 
-    AIReceipt -->|"target (AI version)"| Note
-    AIReceipt -->|"agent (author)"| Device
-    AIReceipt -->|"entity (derivation)"| Input
-    AIReceipt -->|"entity (source)"| Transcript
-    SignReceipt -->|"target (signed version)"| Note
-    SignReceipt -->|"agent (legal)"| Practitioner
-    SignReceipt -->|"agent (author)"| Device
-    SignReceipt -->|"entity (source)"| AIReceipt
+    AIProv -->|"target (AI version)"| Note
+    AIProv -->|"agent (author)"| Device
+    AIProv -->|"entity (derivation)"| Input
+    AIProv -->|"entity (source)"| Transcript
+    SignProv -->|"target (signed version)"| Note
+    SignProv -->|"agent (legal)"| Practitioner
+    SignProv -->|"agent (author)"| Device
+    SignProv -->|"entity (source)"| AIProv
 ```
 
 ## The Rules
 
-1. **Label every AI-influenced resource.** Put the `AIAST` security label from `http://terminology.hl7.org/CodeSystem/v3-ObservationValue` in `meta.security`. This is the IG's [baseline requirement](https://hl7.org/fhir/uv/aitransparency/1.0.0/requirements.html#resource-label): every AI-influenced resource must carry it. A `Provenance` is optional, but if you record one it must conform to the IG's [`AI-Provenance` profile](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-Provenance.html), and every target must carry the label. Step 4 shows a receipt that conforms.
+1. **Label every AI-influenced resource.** Add the `AIAST` security label from `http://terminology.hl7.org/CodeSystem/v3-ObservationValue` to `meta.security`. This is the IG's [baseline requirement](https://hl7.org/fhir/uv/aitransparency/1.0.0/requirements.html#resource-label).
 2. **Never remove the label.** It stays after a clinician reviews, edits, or signs. It says AI was involved, not whether anyone reviewed the output.
 3. **Represent each AI release as a `Device`.** A new model, prompt, or setting is a new `Device`.
-4. **Record each AI write in a `Provenance`.** Name the `Device`, the input, and the resource version the AI wrote.
+4. **Record each AI write in a `Provenance`.** Name the `Device`, the input, and the resource version the AI wrote. Under the IG, `Provenance` is optional; if you record one, it must conform to the [`AI-Provenance` profile](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-Provenance.html) and every target must carry `AIAST`.
 5. **Keep AI output non-final until a person approves or signs it.**
-6. **Enforce rules 1, 2, and 5 with an [AccessPolicy](/docs/access/access-policies).** Profile validation does not enforce them.
+6. **Enforce rules 1, 2, and 5 with an [`AccessPolicy`](/docs/access/access-policies).** Profile validation does not enforce them.
 
 ## Identities
 
-- **AI login:** a `Bot` or `ClientApplication` with its own `ProjectMembership` and AccessPolicy, not a project admin and not a user's token. If a Bot also does other work, move the AI writes into a Bot that does only that, so its policy stays narrow. Leave [`runAsUser`](/docs/bots/bot-run-as-user) unset, or the Bot writes under the caller's policy.
-- **Assistant in the user's session:** some assistants, such as [Spaces](/docs/provider/spaces), run the AI's FHIR requests under the signed-in user's own AccessPolicy. There is no separate AI login, so the user's policy is the only limit on what the AI can write. The app code that runs the AI's writes must add the `AIAST` label and write the receipt, with the user as a second agent. Reads need neither.
-- **AI release:** a `Device`. It cannot log in.
-- **Reviewer, such as a clinician:** their own login. Review, approval, and sign-off happen under it.
-
-Turn on [`checkReferencesOnWrite`](/docs/self-hosting/project-settings) so a login can only reference resources it can read (see [FHIR Interactions](/docs/access/access-policies#fhir-interactions)). The check skips absolute `http(s)` URLs. In a multi-tenant project, scope each login to one tenant as [Tenant Assignment and Access](/docs/access/multi-tenant-access-policy) describes. A receipt does not inherit its target's tenant, so also set `AccessPolicy.compartment` on each per-tenant policy. The server then adds that tenant to `meta.accounts` on every resource the login creates.
+- **AI account:** a dedicated `Bot` or `ClientApplication` with its own `ProjectMembership` and `AccessPolicy`, not a project admin and not a user's token. If an existing `Bot` does other work, move AI writes to a separate `Bot` so its `AccessPolicy` stays narrow. Leave [`runAsUser`](/docs/bots/bot-run-as-user) unset, or the `Bot` writes under the caller's policy.
+- **Assistant in the user's session:** some assistants, such as [Spaces](/docs/provider/spaces), run the AI's FHIR requests under the signed-in user's own `AccessPolicy`. There is no separate AI account, so the user's policy is the only limit on what the AI can write. The app code that runs the AI's writes must add the `AIAST` label and write the `Provenance` with both the AI `Device` and the user listed as agents. AI reads need neither a label nor a `Provenance`.
+- **AI release:** a `Device` named in `Provenance` to identify the model, prompt, and settings. It is not an account and cannot authenticate.
+- **Reviewer account:** each clinician's own account, used for review, approval, and sign-off.
 
 ## Step 1: Create a Device for Each AI Release
 
@@ -89,9 +87,11 @@ Create one `Device` per release, following the IG's [`AI-Device` profile](https:
 
 Before calling the model, store the exact input as a `DocumentReference`, following the IG's [`AI-InputPrompt` profile](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-InputPrompt.html), with `type` `AIInputPrompt` from `http://terminology.hl7.org/CodeSystem/AIinputsCS`, pointing to a [`Binary`](/docs/fhir-datastore/binary-data) that holds the content. Do not label the input with `AIAST`, unless it is itself AI output.
 
-Set the `Binary`'s [security context](/docs/access/binary-security-context) to the input `DocumentReference`, not the Patient or Encounter, so only logins that can read that `DocumentReference` can read the prompt. Create both in one `transaction` Bundle with `urn:uuid` references, `DocumentReference` first. Hosted Medplum does not process the Bundle atomically, so check both response entries. See [Batch Requests](/docs/fhir-datastore/fhir-batch-requests).
+Set the `Binary`'s [security context](/docs/access/binary-security-context) to the input `DocumentReference`, not the `Patient` or `Encounter`, so only accounts that can read that `DocumentReference` can read the prompt. Create both in one `transaction` `Bundle` with `urn:uuid` references, `DocumentReference` first. Hosted Medplum does not process the `Bundle` atomically, so check both response entries. See [Batch Requests](/docs/fhir-datastore/fhir-batch-requests).
 
-If a vendor hosts the model and you cannot see its prompt, store what you sent it and any template ID.
+Inline `Binary.data` is limited to 1 MB decoded by default. For larger inputs, create the `DocumentReference` with a placeholder attachment (`contentType` set, no `url`), stream the prompt to `POST /fhir/R4/Binary` with `X-Security-Context` set to that `DocumentReference`, and update the `DocumentReference` to add `content[0].attachment.url`. That path requires a one-time `update` constraint on the input `DocumentReference` (see [Enforce the Rules with an AccessPolicy](#enforce-the-rules-with-an-accesspolicy)).
+
+If a vendor hosts the model and you cannot see its prompt, store what you sent the vendor and any template ID.
 
 <details>
 <summary>Example: the scribe's input</summary>
@@ -106,6 +106,9 @@ If a vendor hosts the model and you cannot see its prompt, store what you sent i
       "request": { "method": "POST", "url": "DocumentReference" },
       "resource": {
         "resourceType": "DocumentReference",
+        "meta": {
+          "profile": ["http://hl7.org/fhir/uv/aitransparency/StructureDefinition/AI-InputPrompt"]
+        },
         "identifier": [{ "system": "https://example.com/ai-input", "value": "example-encounter-scribe-input" }],
         "status": "current",
         "type": {
@@ -134,13 +137,13 @@ If a vendor hosts the model and you cannot see its prompt, store what you sent i
 
 ## Step 3: Write the Draft with the Label
 
-The AI login writes its output with the `AIAST` label and a non-final status. The label goes in `meta.security` as a `Coding`:
+The AI account writes its output with the `AIAST` label and a non-final status. The label goes in `meta.security` as a `Coding`:
 
 ```json
 "meta": { "security": [{ "system": "http://terminology.hl7.org/CodeSystem/v3-ObservationValue", "code": "AIAST" }] }
 ```
 
-Use a [conditional create](/docs/fhir-datastore/working-with-fhir#creating-patient) keyed on `identifier` so a retry does not make a second draft.
+Use a [conditional create](/docs/fhir-datastore/working-with-fhir#creating-patient) keyed on `identifier` so a retry does not create a duplicate draft.
 
 | Resource                              | Non-final value                           |
 | ------------------------------------- | ----------------------------------------- |
@@ -151,21 +154,24 @@ Use a [conditional create](/docs/fhir-datastore/working-with-fhir#creating-patie
 | `ServiceRequest`, `MedicationRequest` | `status = draft`                          |
 | `Condition`, `AllergyIntolerance`     | `verificationStatus` coding `unconfirmed` |
 
-To regenerate, update the draft with [`If-Match`](/docs/fhir-datastore/updating-data#preventing-lost-updates-with-version-checking) on the version the AI last wrote. A `DocumentReference` can instead be replaced: create a new one with `relatesTo` `replaces` and set the old one's `status` to `superseded`. Either way, write a new receipt for the new version and keep the label.
+On `DocumentReference`, pair `docStatus = preliminary` with `status = current`. Use `http://terminology.hl7.org/CodeSystem/condition-ver-status` for `Condition` and `http://terminology.hl7.org/CodeSystem/allergyintolerance-verification` for `AllergyIntolerance`.
 
-## Step 4: Write the AI Receipt
+To regenerate, update the draft with [`If-Match`](/docs/fhir-datastore/updating-data#preventing-lost-updates-with-version-checking) on the version the AI last wrote. For a `DocumentReference`, you can instead create a new resource with `relatesTo.code` set to `replaces` (targeting the old resource) and set the old resource's `status` to `superseded`. In both cases, keep the `AIAST` label and create a new `Provenance` for the new resource or version.
 
-After each AI write, the AI login creates a `Provenance`:
+## Step 4: Write the AI Provenance
 
-- `target`: the resource (`{ResourceType}/{id}`), so searches find the receipt, and the version the AI wrote (`{ResourceType}/{id}/_history/{versionId}`).
-- `agent`: the `Device`, with `type` `author`, `role` `Artificial-Intelligence`, and `onBehalfOf` the Organization.
+After each AI write, the AI account creates a `Provenance`. Omit `meta.profile` on `Provenance`; see [Medplum Limitations](#medplum-limitations).
+
+- `target`: the resource (`{ResourceType}/{id}`), so searches find the `Provenance`, and the version the AI wrote (`{ResourceType}/{id}/_history/{versionId}`).
+- `occurredDateTime`: when the AI generated or updated the draft.
+- `recorded`: when the `Provenance` was created.
+- `agent`: the `Device`, with `type` `author`, `role` `Artificial-Intelligence`, and `onBehalfOf` the `Organization`.
 - `entity`: each input prompt `DocumentReference` with `role` `derivation`, and other inputs, such as the transcript, with `role` `source`.
 - `activity`: `CREATE` or `UPDATE` from `http://terminology.hl7.org/CodeSystem/v3-DataOperation`.
 - `reason`: `AIAST`.
-- `recorded`: when the receipt was written.
 
 <details>
-<summary>Example: the scribe's receipt</summary>
+<summary>Example: the scribe's Provenance</summary>
 
 ```json
 {
@@ -174,6 +180,7 @@ After each AI write, the AI login creates a `Provenance`:
     { "reference": "ClinicalImpression/example-scribe-note" },
     { "reference": "ClinicalImpression/example-scribe-note/_history/11111111-1111-4111-8111-111111111111" }
   ],
+  "occurredDateTime": "2026-12-02T15:04:00Z",
   "recorded": "2026-12-02T15:04:05Z",
   "reason": [{ "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/v3-ObservationValue", "code": "AIAST" }] }],
   "activity": {
@@ -200,74 +207,127 @@ After each AI write, the AI login creates a `Provenance`:
 
 ## Step 5: Review and Sign
 
-1. Update the resource to its final status with `If-Match`, set the lock field your policy uses (in the example, `assessor`), and keep the label.
+1. Update the resource to its final status (`completed` for `ClinicalImpression`) with `If-Match`, keep the `AIAST` label, and set the reviewer field your `AccessPolicy` uses to lock out further AI edits (`assessor` in this example; see [Enforce the Rules with an AccessPolicy](#enforce-the-rules-with-an-accesspolicy)).
 2. Create a signing `Provenance` that targets the resource and the signed version, with:
    - `activity` `LA` from `http://terminology.hl7.org/CodeSystem/v3-DocumentCompletion`
-   - the Practitioner as an agent with `type` `legal`, and the AI agent from Step 4
-   - the latest AI receipt in `entity` with `role` `source`
+   - the `Practitioner` as an agent with `type` `legal`, and the AI agent from Step 4
+   - the latest AI `Provenance` in `entity` with `role` `source`
    - `reason` `AIAST`
-   - `recorded`, when the clinician signed
+   - `occurredDateTime` and `recorded`, when the clinician signed
 
-The two writes are not atomic. Treat the resource as signed only when an `LA` receipt targets its current version and that receipt's `meta.author` is the clinician named as the `legal` agent.
+<details>
+<summary>Example: the signing Provenance</summary>
+
+```json
+{
+  "resourceType": "Provenance",
+  "target": [
+    { "reference": "ClinicalImpression/example-scribe-note" },
+    { "reference": "ClinicalImpression/example-scribe-note/_history/22222222-2222-4222-8222-222222222222" }
+  ],
+  "occurredDateTime": "2026-12-02T15:10:00Z",
+  "recorded": "2026-12-02T15:10:02Z",
+  "reason": [{ "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/v3-ObservationValue", "code": "AIAST" }] }],
+  "activity": {
+    "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/v3-DocumentCompletion", "code": "LA" }]
+  },
+  "agent": [
+    {
+      "type": {
+        "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/provenance-participant-type", "code": "legal" }]
+      },
+      "who": { "reference": "Practitioner/example-clinician" },
+      "onBehalfOf": { "reference": "Organization/example-clinic" }
+    },
+    {
+      "type": {
+        "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/provenance-participant-type", "code": "author" }]
+      },
+      "role": [{ "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS", "code": "Artificial-Intelligence" }] }],
+      "who": { "reference": "Device/example-scribe-release" },
+      "onBehalfOf": { "reference": "Organization/example-clinic" }
+    }
+  ],
+  "entity": [{ "role": "source", "what": { "reference": "Provenance/example-scribe-provenance" } }]
+}
+```
+
+</details>
+
+The two writes are not atomic. Treat the resource as signed only when a signing `Provenance` (activity `LA`) targets its current version and `meta.author` matches the `legal` agent. Medplum sets `meta.author` from the authenticated account, so this check prevents spoofing. Reading `meta.author` requires the `X-Medplum: extended` header (`MedplumClient` sends it automatically).
 
 If someone approves AI output without signing it, use an agent of `type` `verifier` instead of `legal`, and leave out the `LA` activity.
 
-To see what the reviewer changed, compare the AI's version with the signed version. This needs `vread` and `history`. See [Resource History](/docs/fhir-datastore/resource-history).
+To see what the reviewer changed, compare the AI's version with the signed version. Comparing versions requires the `vread` and `history` `AccessPolicy` interactions. See [Resource History](/docs/fhir-datastore/resource-history).
 
 ## When the Flow Is Different
 
-- **One AI run writes several resources.** For example, a scribe also drafts Conditions and orders. Label each one, use its non-final status, and list them all as targets of one receipt.
+- **One AI run writes several resources.** For example, a scribe also drafts `Condition` and order resources. Label each one, use its non-final status, and list them all as targets of one `Provenance`.
 - **AI output is copied into another resource.** For example, an accepted draft becomes a `Composition`, or a signed note is rendered to a PDF `DocumentReference`. The new resource is AI-influenced, so it gets the `AIAST` label too. List the AI draft's version in the `entity` of that resource's `Provenance`.
-- **One AI's output feeds another AI.** For example, a speech-to-text transcript that feeds a scribe is AI output. Label it, write a receipt for it, and list it as a `source` entity on the next receipt.
-- **A person saves the AI's suggestion.** For example, a clinician accepts a suggested code. The app path that saves it must add the `AIAST` label and write the receipt, even though a human login makes the write.
+- **One AI's output feeds another AI.** For example, a speech-to-text transcript that feeds a scribe is AI output. Label it, write a `Provenance` for it, and list it as a `source` entity on the next `Provenance`.
+- **A person saves the AI's suggestion.** For example, a clinician accepts a suggested code. The app path that saves it must add the `AIAST` label and write the `Provenance`, listing both the AI `Device` and the clinician as agents, even though a human account makes the write.
 
-## Enforce It with the AccessPolicy
+## Enforce the Rules with an AccessPolicy
 
-Use [write constraints](/docs/access/access-policies#write-constraints) with `%before` to make the rules hold no matter what the client sends.
+Use [write constraints](/docs/access/access-policies#write-constraints) with `%before` to enforce these rules regardless of what the account sends.
 
-For the AI login:
+Turn on [`checkReferencesOnWrite`](/docs/self-hosting/project-settings) so an account can reference only resources it can read (see [FHIR Interactions](/docs/access/access-policies#fhir-interactions)). It skips absolute `http(s)` URLs, which is why the `Provenance` write constraint below requires relative references. It also verifies only that the referenced resource exists and is readable, not that a `/_history/{versionId}` version ID is valid.
 
-- Grant only the resource types it writes, plus read on the resources it references, and `search` on any type it conditional-creates. No delete, no wildcard entry, no write on `Device` or on access resources.
-- On each draft type, require the label and the non-final status. On update, also require that the previous version was non-final and that its lock field is still empty, for example `%before.exists() implies %before.assessor.empty()`. Reject a change of subject or encounter.
-- Make `Provenance`, the input `DocumentReference`, and `Binary` create-only. On `Provenance`, require relative `target` references to your draft types only, a `Device` as the only agent, the `AIAST` reason, and a `CREATE` or `UPDATE` activity, and reject `signature`. On the input, require the single `AIInputPrompt` type coding and no `docStatus` or `authenticator`. On `Binary`, require a `DocumentReference` security context.
+In a multi-tenant project, scope each account to one tenant as [Tenant Assignment and Access](/docs/access/multi-tenant-access-policy) describes. A `Provenance` targeting a clinical resource is not in the FHIR Patient compartment, so it does not inherit the patient's tenants in `meta.accounts`. While Medplum generally prefers parameterized `criteria` and [`$set-accounts`](/docs/api/fhir/operations/set-accounts) over `AccessPolicy.compartment`, setting `AccessPolicy.compartment` on a single-tenant AI or clinician `ProjectMembership` stamps that tenant onto `meta.accounts` at creation time and preserves `meta.author`. Never set `AccessPolicy.compartment` on a membership with multiple tenant policies, because Medplum applies only the last policy's compartment. For multi-tenant memberships, have a separate project-admin service call `$set-accounts` on each `Provenance`, and verify a signing `Provenance`'s `meta.author` against version 1 in its `_history` (because `$set-accounts` rewrites `meta.author` to `system` on the current version).
 
-For reviewers and any other login that updates AI-drafted resources:
+For the AI account:
 
-- Require the lock field on every write, for example `assessor.exists()`, so the reviewer's first edit locks the AI out.
-- Reject any update that removes the label:
+- Grant only the resource types it writes, plus `read` on every resource type it references, and `search` on any type it conditional-creates (conditional create runs a search). Grant no `delete`, no wildcard entry, and no write on `Device`, `AccessPolicy`, `ProjectMembership`, `ClientApplication`, or `Bot`.
+- On each draft type, require the `AIAST` label and the non-final status. On update, also require that the previous version was non-final and that its reviewer field is still empty, for example `%before.exists() implies %before.assessor.empty()`. Reject a change of subject or encounter.
+- Restrict supporting resources so the AI account cannot alter history or disguise clinical notes as input prompts:
+  - **`Provenance` (`["create"]`):** require relative `target` references to your draft types only (allowing the `/_history/{versionId}` suffix), a `Device` as the only agent, the `AIAST` reason, and a `CREATE` or `UPDATE` activity. Reject `signature` so the AI account cannot forge sign-off.
+  - **Input `DocumentReference` (`["create", "read"]`):** require the single `AIInputPrompt` type coding, and reject `docStatus` and `authenticator` so the AI account cannot write clinical notes under this rule. Include `read` so `checkReferencesOnWrite` allows `Binary.securityContext` and `Provenance.entity.what` to reference it. If you support inputs over 1 MB, also grant `update` constrained to a one-time URL link (`%before.exists() implies %before.content.attachment.url.empty()`) with `type`, `subject`, and `context` unchanged.
+  - **`Binary` (`["create"]`):** require a `DocumentReference` `securityContext`.
+
+For reviewers and any other account that updates AI-drafted resources:
+
+- Require the reviewer field on every write, for example `assessor.exists()`, so the reviewer's first edit locks the AI account out.
+- Reject any update that removes the `AIAST` label:
 
   ```
   (%before.exists() and %before.meta.security.where(system = 'http://terminology.hl7.org/CodeSystem/v3-ObservationValue' and code = 'AIAST').exists()) implies meta.security.where(system = 'http://terminology.hl7.org/CodeSystem/v3-ObservationValue' and code = 'AIAST').exists()
   ```
 
-- Grant no delete on AI-drafted resource types. Delete does not run write constraints, so it would let a login replace a labeled resource with an unlabeled copy.
-- Grant read on `Binary` and the input `DocumentReference` to whoever reviews what the AI was given.
+- Grant no `delete` on AI-drafted resource types. Delete bypasses write constraints, which would let an account delete a labeled resource and create an unlabeled copy.
+- Grant `read` on `Binary` and the input `DocumentReference` to whoever reviews what the AI was given.
 
-Put each constraint on the entry that grants the write. The first matching entry wins, so an earlier broad entry skips it. List `interaction` on every entry, because an entry without it allows delete. A policy cannot require `If-Match`, so the writer must send it.
+Apply these rules to both policies:
+
+- Place each `writeConstraint` on the entry that grants the write. The first matching entry wins, so an earlier broad entry bypasses later constraints.
+- List `interaction` on every entry, because omitting `interaction` allows `delete` (unless `readonly: true` is set).
+- `AccessPolicy` cannot require `If-Match`, so your application must send it.
 
 ## Find AI-Involved Data
 
-The rows use the scribe's `ClinicalImpression`. For another type, swap the resource type and use the search parameter for its non-final value from Step 3. `DocumentReference` has no `docStatus` search parameter.
+The rows use the scribe's `ClinicalImpression`. For another type, swap the resource type and use the search parameter for its non-final value from Step 3.
 
-| Question                      | Search                                                                                                               |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| AI-involved resources         | `ClinicalImpression?_security=http://terminology.hl7.org/CodeSystem/v3-ObservationValue\|AIAST`                      |
-| AI drafts awaiting review     | add `&status=in-progress`                                                                                            |
-| Receipts that name an AI      | `Provenance?agent-role=http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS\|Artificial-Intelligence`                |
-| Receipts for one release      | `Provenance?agent=Device/{id}`                                                                                       |
-| Everything one input produced | `Provenance?entity=DocumentReference/{id}`                                                                           |
-| All AI releases               | `Device?type=http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS\|Artificial-Intelligence`                          |
-| A resource's signing receipts | `Provenance?target=ClinicalImpression/{id}&activity=http://terminology.hl7.org/CodeSystem/v3-DocumentCompletion\|LA` |
+| Question                          | Search                                                                                                               |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| AI-involved resources             | `ClinicalImpression?_security=http://terminology.hl7.org/CodeSystem/v3-ObservationValue\|AIAST`                      |
+| AI drafts awaiting review         | `ClinicalImpression?_security=http://terminology.hl7.org/CodeSystem/v3-ObservationValue\|AIAST&status=in-progress`   |
+| `Provenance` naming an AI         | `Provenance?agent-role=http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS\|Artificial-Intelligence`                |
+| `Provenance` for one release      | `Provenance?agent=Device/{id}`                                                                                       |
+| Everything one input produced     | `Provenance?entity=DocumentReference/{id}`                                                                           |
+| All AI releases                   | `Device?type=http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS\|Artificial-Intelligence`                          |
+| A resource's signing `Provenance` | `Provenance?target=ClinicalImpression/{id}&activity=http://terminology.hl7.org/CodeSystem/v3-DocumentCompletion\|LA` |
 
-## Limits on Medplum
+Because the signing `Provenance` also lists the AI `Device` as an agent, `Provenance?agent=Device/{id}` returns both AI-write and signing `Provenance` resources. Add `&activity=` to filter by activity.
+
+## Medplum Limitations
 
 - **`Provenance?reason=AIAST` does not work.** Medplum has no `reason` search parameter on `Provenance`. Use `agent-role`.
-- **Do not load the IG's [`AI-Provenance`](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-Provenance.html) StructureDefinition.** Its `profile` discriminator is not supported by Medplum's [validator](/docs/fhir-datastore/profiles), so every write that claims the profile fails. Write receipts that conform to the profile, as in Step 4, but leave it out of `meta.profile`.
+- **`DocumentReference` has no `docStatus` search parameter.** Filter drafts by `docStatus` in application code or query through `Provenance`.
+- **Do not load the IG's [`AI-Provenance`](https://hl7.org/fhir/uv/aitransparency/1.0.0/StructureDefinition-AI-Provenance.html) `StructureDefinition`.** Its `profile` discriminator is not supported by Medplum's [validator](/docs/fhir-datastore/profiles), so every write that claims the profile fails. Write `Provenance` resources that conform to the profile, as in Step 4, but omit the profile URL from `meta.profile`.
 - **`Device.version` is not searchable.** Search by `Device.identifier` or `Device.type`.
-- **`meta.author` and AuditEvent are not the AI record.** They name the login and record access, not the model, release, or input.
 
 ## What Not to Do
 
+- Do not rely on `meta.author` or `AuditEvent` to track AI involvement. `meta.author` identifies only the authenticated account, and `AuditEvent` logs API access; neither captures the AI model, release, or input.
 - Do not mark AI involvement with a custom extension or a `meta.tag`. Use the `AIAST` label.
 - Do not name the AI only by `display`. Reference a `Device`.
 - Do not use the `assembler` agent type for a generative model. Use `author`.
