@@ -9,7 +9,7 @@ import {
   formatWallTime,
   isEmpty,
   isObject,
-  isString,
+  isPrimitiveType,
   PropertyType,
 } from '@medplum/core';
 import type { ElementDefinitionType } from '@medplum/fhirtypes';
@@ -103,6 +103,21 @@ export function ResourcePropertyDisplay(props: ResourcePropertyDisplayProps): JS
     );
   }
 
+  // A primitive with only an extension (e.g. data-absent-reason) arrives as a plain object.
+  // String/Number/Boolean wrappers carry both a value and extensions, so render those normally.
+  if (
+    isPrimitiveType(propertyType) &&
+    isObject(value) &&
+    !(value instanceof String || value instanceof Number || value instanceof Boolean)
+  ) {
+    console.warn('Non-standard FHIR data or missing primitive value with extension', {
+      path: props.path,
+      propertyType,
+      value,
+    });
+    return null;
+  }
+
   switch (propertyType) {
     case PropertyType.boolean:
       return <>{value === undefined ? '' : Boolean(value).toString()}</>;
@@ -123,14 +138,6 @@ export function ResourcePropertyDisplay(props: ResourcePropertyDisplayProps): JS
     case PropertyType.uri:
     case PropertyType.url:
     case PropertyType.xhtml:
-      if (isObject(value) && !isString(value)) {
-        console.warn('Non-standard FHIR data or missing primitive value with extension', {
-          path: props.path,
-          propertyType,
-          value,
-        });
-        return null;
-      }
       return <>{value?.toString()}</>;
     case PropertyType.canonical:
       return <ReferenceDisplay value={{ reference: value }} link={props.link} />;

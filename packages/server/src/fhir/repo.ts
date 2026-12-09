@@ -76,6 +76,7 @@ import assert from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { QueryResult, QueryResultRow } from 'pg';
+import { v7 } from 'uuid';
 import { getConfig } from '../config/loader';
 import { syntheticR4Project } from '../constants';
 import { AuthenticatedRequestContext, tryGetRequestContext } from '../context';
@@ -660,7 +661,7 @@ export class Repository extends FhirRepository implements Disposable {
 
     const resourceWithId = {
       ...resource,
-      id: options?.assignedId && resource.id ? resource.id : this.generateId(),
+      id: options?.assignedId && resource.id ? resource.id : this.generateId(resource.resourceType),
     };
     const startTime = Date.now();
     try {
@@ -681,8 +682,17 @@ export class Repository extends FhirRepository implements Disposable {
     }
   }
 
-  generateId(): string {
-    return randomUUID();
+  /**
+   * Generates a new resource id or versionId.
+   *
+   * AuditEvent gets time-ordered v7 UUIDs: its volume is high and random v4 keys make every
+   * insert miss cache on the id/versionId btree indexes. Its creation time is already public in
+   * `recorded`. Other types keep v4 so ids do not reveal creation time.
+   * @param resourceType - The resource type the id is for.
+   * @returns The new id.
+   */
+  generateId(resourceType: ResourceType): string {
+    return resourceType === 'AuditEvent' ? v7() : randomUUID();
   }
 
   async readResource<T extends Resource>(
@@ -1146,7 +1156,7 @@ export class Repository extends FhirRepository implements Disposable {
 
     const resultMeta: Meta = {
       ...updated.meta,
-      versionId: this.generateId(),
+      versionId: this.generateId(resourceType),
       lastUpdated: this.getLastUpdated(existing, validatedResource),
       author: this.getAuthor(),
       onBehalfOf: this.context.onBehalfOf,
@@ -1700,7 +1710,7 @@ export class Repository extends FhirRepository implements Disposable {
 
             // FHIR logical delete: retain history and append a new deleted version. Instance
             // reads and vread of that version return HTTP 410 Gone; prior versions stay readable.
-            const versionId = txRepo.generateId();
+            const versionId = txRepo.generateId(resourceType);
             const lastUpdated = new Date();
 
             // Main table: empty content with deleted=true so search/read return 410, not 404.
@@ -1896,7 +1906,7 @@ export class Repository extends FhirRepository implements Disposable {
           new InsertQuery(
             resourceType + '_History',
             deleteResult.map((res) => {
-              const versionId = txRepo.generateId();
+              const versionId = txRepo.generateId(resourceType);
               return {
                 id: res.id,
                 versionId,
@@ -2945,7 +2955,7 @@ export class Repository extends FhirRepository implements Disposable {
     logAuditEvent(auditEvent);
 
     if (getConfig().saveAuditEvents && isResource(resource) && resource?.resourceType !== 'AuditEvent') {
-      auditEvent.id = this.generateId();
+      auditEvent.id = this.generateId('AuditEvent');
       const profile = this.currentProject()?.defaultProfile?.find((o) => o.resourceType === 'AuditEvent')?.profile;
       if (profile?.length) {
         auditEvent.meta = { ...auditEvent.meta, profile };

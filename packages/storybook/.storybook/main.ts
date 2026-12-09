@@ -20,7 +20,7 @@ const config: StorybookConfig = {
     '../../react-scheduling/src/SchedulingConfigWorkspace/**/*.mdx',
     '../../react-scheduling/src/SchedulingConfigWorkspace/**/*.stories.@(ts|tsx)',
   ],
-  addons: ['@storybook/addon-links', '@storybook/addon-docs', '@vueless/storybook-dark-mode'],
+  addons: ['@storybook/addon-links', '@storybook/addon-docs'],
   staticDirs: ['../public'],
   framework: {
     name: '@storybook/react-vite',

@@ -49,6 +49,8 @@ export interface MedplumSourceInfraConfig {
   storageLoggingPrefix?: ValueOrExternalSecret<string>;
   baseUrl: ValueOrExternalSecret<string>;
   maxAzs: ValueOrExternalSecret<number>;
+  /** Route S3 traffic from private subnets through a VPC gateway endpoint instead of NAT gateways. */
+  s3GatewayEndpointEnabled?: ValueOrExternalSecret<boolean>;
   rdsInstances: ValueOrExternalSecret<number>;
   rdsInstanceType: ValueOrExternalSecret<string>;
   rdsInstanceVersion?: ValueOrExternalSecret<string>;
@@ -230,6 +232,8 @@ export interface MedplumInfraConfig {
   mtlsWafIpSetArn?: string;
   baseUrl: string;
   maxAzs: number;
+  /** Route S3 traffic from private subnets through a VPC gateway endpoint instead of NAT gateways. */
+  s3GatewayEndpointEnabled?: boolean;
   rdsInstances: number;
   rdsInstanceType: string;
   rdsInstanceVersion?: string;
