@@ -22,6 +22,7 @@ import {
   useCombobox,
 } from '@mantine/core';
 import { useElementSize } from '@mantine/hooks';
+import { showNotification } from '@mantine/notifications';
 import type { WithId } from '@medplum/core';
 import { createReference, formatDate, formatDateTime, formatMoney } from '@medplum/core';
 import type {
@@ -56,13 +57,22 @@ import {
   IconX,
 } from '@tabler/icons-react';
 import type { JSX, MouseEvent, ReactNode, SyntheticEvent } from 'react';
-import { createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  forwardRef,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Link } from 'react-router';
 import { CPT_COPYRIGHT_NOTICE, PROCEDURE_MODIFIERS_VALUE_SET } from '../../config/constants';
 import type { DragHandleProps } from '../../hooks/useDragReorder';
 import { useDragReorder } from '../../hooks/useDragReorder';
 import { showErrorNotification } from '../../utils/notifications';
-import type { ConditionsByCode } from './claimConditions';
+import type { ClearedReasons, ConditionsByCode } from './claimConditions';
 import {
   CLINICAL_STATUSES,
   getClaimEncounter,
@@ -225,10 +235,29 @@ export function ClaimDiagnosesEditor(
   useEffect(() => {
     onConditionsChangeRef.current = onConditionsChange;
   }, [onConditionsChange]);
-  const setConditions = useCallback((next: ConditionsByCode): void => {
-    setLoadedConditions(next);
-    onConditionsChangeRef.current?.(next);
-  }, []);
+  // The visit as last saved, for who added each of its diagnoses.
+  const [visit, setVisit] = useState<Encounter>();
+  const setConditions = useCallback(
+    (next: ConditionsByCode): void => {
+      const apply = (saved?: Encounter): void => {
+        // Together, so a just-added diagnosis never shows with the visit from before it was added.
+        if (saved) {
+          setVisit(saved);
+        }
+        setLoadedConditions(next);
+        onConditionsChangeRef.current?.(next);
+      };
+      if (!encounterKey) {
+        apply();
+        return;
+      }
+      medplum
+        .readReference<Encounter>({ reference: encounterKey })
+        .then(apply)
+        .catch(() => apply());
+    },
+    [medplum, encounterKey]
+  );
 
   useEffect(() => {
     if (!encounterKey) {
@@ -253,7 +282,7 @@ export function ClaimDiagnosesEditor(
       if (picked && code) {
         known.set(code, picked);
       }
-      syncEncounterDiagnoses(medplum, next, { reference: encounterKey }, known)
+      syncEncounterDiagnoses(medplum, next, { reference: encounterKey }, known, showClearedReasons)
         .then(setConditions)
         .catch(showErrorNotification);
     }
@@ -265,7 +294,7 @@ export function ClaimDiagnosesEditor(
     }
     let byCode = new Map(conditions ?? []);
     if (!byCode.has(code)) {
-      byCode = await syncEncounterDiagnoses(medplum, claim, { reference: encounterKey }, byCode);
+      byCode = await syncEncounterDiagnoses(medplum, claim, { reference: encounterKey }, byCode, showClearedReasons);
     }
     const condition = byCode.get(code);
     if (condition) {
@@ -336,6 +365,7 @@ export function ClaimDiagnosesEditor(
                         <DiagnosisHistoryPopover
                           code={coding.code}
                           condition={conditions?.get(coding.code)}
+                          visit={visit}
                           claimId={claim.id}
                         />
                       ) : (
@@ -922,13 +952,18 @@ function DiagnosisInput(props: {
   readonly status?: ReactNode;
 }): JSX.Element {
   const { name, disabled, existing, onChange } = props;
-  // The input's end makes room for the status, however wide its text.
-  const { ref: statusRef, width: statusWidth } = useElementSize();
+  // The input's end makes room for the status, however wide its text. It's measured before the browser paints, so the
+  // status never shows squeezed into a default-width section and then widens.
+  const statusRef = useRef<HTMLDivElement>(null);
+  const [statusWidth, setStatusWidth] = useState(0);
   const medplum = useMedplum();
   const combobox = useCombobox({ onDropdownClose: () => combobox.resetSelectedOption() });
   const [value, setValue] = useState<Coding | undefined>(props.defaultValue);
   // A diagnosis has a status only once it has a code.
   const status = value && props.status;
+  useLayoutEffect(() => {
+    setStatusWidth(statusRef.current?.offsetWidth ?? 0);
+  }, [status]);
   const [search, setSearch] = useState('');
   // Opens on the patient's conditions when they have any, once they've loaded.
   const [chosenTab, setTab] = useState<'existing' | 'new'>();
@@ -996,7 +1031,13 @@ function DiagnosisInput(props: {
         <PillsInput
           disabled={disabled}
           onClick={() => combobox.openDropdown()}
-          rightSection={status ? <div ref={statusRef}>{status}</div> : undefined}
+          rightSection={
+            status ? (
+              <div ref={statusRef} className={classes.statusMeasure}>
+                {status}
+              </div>
+            ) : undefined
+          }
           rightSectionWidth={status && statusWidth ? statusWidth + 12 : undefined}
           rightSectionPointerEvents="all"
         >
@@ -1331,4 +1372,21 @@ function MeasuredRow(props: {
       {props.children(width || undefined)}
     </div>
   );
+}
+
+/**
+ * Calls attention to medication orders that lost their reason when a diagnosis made on the visit was removed, so the
+ * prescriber can give them another.
+ * @param cleared - The removed diagnosis, and the orders it was cleared from.
+ */
+function showClearedReasons(cleared: ClearedReasons): void {
+  const names = cleared.orders.map(
+    (o) => o.medicationCodeableConcept?.text ?? o.medicationCodeableConcept?.coding?.[0]?.display ?? 'Medication order'
+  );
+  showNotification({
+    color: 'orange',
+    autoClose: false,
+    title: `${cleared.code} removed from ${names.length === 1 ? 'a medication order' : `${names.length} medication orders`}`,
+    message: `${names.join(', ')} ${names.length === 1 ? 'no longer has' : 'no longer have'} it as a reason. Update ${names.length === 1 ? 'its reason' : 'their reasons'} if needed.`,
+  });
 }

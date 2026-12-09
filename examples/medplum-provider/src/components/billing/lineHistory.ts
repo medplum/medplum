@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient } from '@medplum/core';
 import { CPT, formatMoney } from '@medplum/core';
-import type { Bundle, ChargeItem, Claim, ClaimItem, Condition, Reference } from '@medplum/fhirtypes';
+import type { Bundle, ChargeItem, Claim, ClaimItem, Condition, Encounter, Reference } from '@medplum/fhirtypes';
 import { getChargeItemModifiers } from '../../utils/chargeitems';
 import { LINE_ADDED_URL, LINE_CHARGE_ITEM_URL } from '../../utils/claims';
+import { getDiagnosisAuthor } from '../../utils/encounter';
 
 /** What a service line bills, in the terms its history is told in. */
 export interface LineSnapshot {
@@ -196,13 +197,15 @@ function getLineKey(item: ClaimItem): string {
  * @param code - The diagnosis's ICD-10 code.
  * @param condition - The visit's Condition for it, if any.
  * @param claimId - The claim it's on; none for the visit's own diagnoses.
+ * @param visit - The visit, for when its diagnosis was a Condition it reused, added to it then.
  * @returns The changes, newest first.
  */
 export async function loadDiagnosisHistory(
   medplum: MedplumClient,
   code: string,
   condition: Condition | undefined,
-  claimId: string | undefined
+  claimId: string | undefined,
+  visit?: Encounter
 ): Promise<LineChange[]> {
   const [conditionHistory, claimHistory] = await Promise.all([
     condition?.id ? medplum.readHistory('Condition', condition.id) : undefined,
@@ -225,11 +228,18 @@ export async function loadDiagnosisHistory(
         described.push(`Changed ICD-10: ${prev.code ?? 'none'} → ${next.code ?? 'none'}`);
       }
       if (prev.status !== next.status) {
-        described.push(`Changed status: ${prev.status ?? 'none'} → ${next.status ?? 'none'}`);
+        described.push(`Changed status: ${formatStatus(prev.status)} → ${formatStatus(next.status)}`);
       }
     }
     pushChange(changes, version.meta, described);
     prev = next;
+  }
+
+  // A Condition from another visit or the chart joined this one when someone added it here.
+  const fromElsewhere = condition && visit?.id && condition.encounter?.reference !== `Encounter/${visit.id}`;
+  const addedHere = fromElsewhere ? getDiagnosisAuthor(visit, condition) : undefined;
+  if (addedHere?.added) {
+    changes.push({ time: addedHere.added, author: addedHere.author, changes: ['Added to this visit'] });
   }
 
   // Where the diagnosis sits on each version of the claim, as its letter.
@@ -257,4 +267,13 @@ export async function loadDiagnosisHistory(
   }
 
   return changes.sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '')).reverse();
+}
+
+// A clinical status code as a name, e.g. "entered-in-error" → "Entered in error".
+function formatStatus(code: string | undefined): string {
+  if (!code) {
+    return 'None';
+  }
+  const words = code.replaceAll('-', ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }

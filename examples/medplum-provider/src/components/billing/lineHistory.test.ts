@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { CPT } from '@medplum/core';
-import type { ChargeItem, Claim, ClaimItem, Condition } from '@medplum/fhirtypes';
+import type { ChargeItem, Claim, ClaimItem, Condition, Encounter } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { describe, expect, test } from 'vitest';
 import { LINE_ADDED_URL, LINE_CHARGE_ITEM_URL } from '../../utils/claims';
+import { ENCOUNTER_DIAGNOSIS_ADDED_URL, ENCOUNTER_DIAGNOSIS_AUTHOR_URL } from '../../utils/encounter';
 import { describeLineChanges, getLineChargeItemId, loadDiagnosisHistory, loadLineHistory } from './lineHistory';
 
 const snapshot = { code: '99213', modifiers: [], units: 1, price: 100, diagnoses: ['E11.9'] };
@@ -128,8 +129,40 @@ describe('lineHistory', () => {
       ['Removed from this claim'],
       ['Moved: B → A'],
       ['Added to this claim as B'],
-      ['Changed status: active → resolved'],
+      ['Changed status: Active → Resolved'],
       ['Added ICD-10: I10'],
     ]);
+  });
+  test("a Condition reused from elsewhere joins the visit's history when someone adds it there", async () => {
+    const medplum = new MockClient();
+    const condition = await medplum.createResource<Condition>({
+      resourceType: 'Condition',
+      subject: { reference: 'Patient/123' },
+      encounter: { reference: 'Encounter/earlier' },
+      code: { coding: [{ code: 'E78.5' }] },
+    });
+    const visit: Encounter = {
+      resourceType: 'Encounter',
+      id: 'today',
+      status: 'finished',
+      class: { code: 'AMB' },
+      diagnosis: [
+        {
+          condition: { reference: `Condition/${condition.id}` },
+          extension: [
+            { url: ENCOUNTER_DIAGNOSIS_AUTHOR_URL, valueReference: { reference: 'Practitioner/adder' } },
+            { url: ENCOUNTER_DIAGNOSIS_ADDED_URL, valueDateTime: '2099-01-01T00:00:00.000Z' },
+          ],
+        },
+      ],
+    };
+
+    const history = await loadDiagnosisHistory(medplum, 'E78.5', condition, undefined, visit);
+    expect(history[0]).toMatchObject({ author: { reference: 'Practitioner/adder' }, changes: ['Added to this visit'] });
+    expect(history.map((h) => h.changes)).toEqual([['Added to this visit'], ['Added ICD-10: E78.5']]);
+
+    // Its own visit's Condition was added with it, so no separate entry.
+    const own = await loadDiagnosisHistory(medplum, 'E78.5', condition, undefined, { ...visit, id: 'earlier' });
+    expect(own.map((h) => h.changes)).toEqual([['Added ICD-10: E78.5']]);
   });
 });

@@ -8,7 +8,16 @@ import {
   HTTP_HL7_ORG,
   HTTP_TERMINOLOGY_HL7_ORG,
 } from '@medplum/core';
-import type { Claim, Coding, Condition, Encounter, EncounterDiagnosis, Reference } from '@medplum/fhirtypes';
+import type {
+  Claim,
+  Coding,
+  Condition,
+  Encounter,
+  EncounterDiagnosis,
+  MedicationRequest,
+  Reference,
+} from '@medplum/fhirtypes';
+import { withDiagnosisAuthor } from '../../utils/encounter';
 
 export const CLINICAL_STATUS_SYSTEM = `${HTTP_TERMINOLOGY_HL7_ORG}/CodeSystem/condition-clinical`;
 
@@ -110,23 +119,29 @@ function toConditionsByCode(conditions: WithId<Condition>[]): Map<string, WithId
 
 /**
  * Brings the visit's diagnoses in line with the claim's: a Condition for each claim diagnosis (created, as active, if
- * the visit doesn't have one for that code). The visit's own claim sets the encounter's list and order; Conditions it
- * drops come off the list but are kept. A related claim only adds to the visit's list, after what's there.
+ * the visit doesn't have one for that code). The visit's own claim sets the encounter's list and order. A Condition it
+ * drops is deleted when it was made for this visit and no other visit lists it, so it leaves the patient's profile
+ * too; one from the patient's chart or another visit only comes off the list. A related claim only adds to the
+ * visit's list, after what's there.
  * @param medplum - The Medplum client.
  * @param claim - The claim, with its diagnoses as edited.
  * @param encounterRef - The visit's encounter.
  * @param known - The Conditions already loaded for the visit, by code.
+ * @param onReasonsCleared - Called for each deleted diagnosis that was the reason for medication orders, once it's
+ * cleared from them.
  * @returns The visit's Conditions by code, including any just created.
  */
 export async function syncEncounterDiagnoses(
   medplum: MedplumClient,
   claim: Claim,
   encounterRef: Reference<Encounter>,
-  known: ConditionsByCode
+  known: ConditionsByCode,
+  onReasonsCleared?: (cleared: ClearedReasons) => void
 ): Promise<Map<string, WithId<Condition>>> {
   const encounterId = encounterRef.reference?.split('/')[1] ?? '';
   const encounter = await medplum.readResource('Encounter', encounterId, { cache: 'no-cache' });
   const byCode = new Map(known);
+  const profile = medplum.getProfile();
   const diagnosis: EncounterDiagnosis[] = [];
   for (const d of claim.diagnosis ?? []) {
     const coding = d.diagnosisCodeableConcept?.coding?.[0];
@@ -135,12 +150,14 @@ export async function syncEncounterDiagnoses(
     }
     let condition = byCode.get(coding.code);
     if (!condition) {
-      condition = await medplum.createResource(newDiagnosisCondition(claim, encounter, coding, medplum.getProfile()));
+      condition = await medplum.createResource(newDiagnosisCondition(claim, encounter, coding, profile));
       byCode.set(coding.code, condition);
     }
     const reference = getReferenceString(condition);
     const existing = encounter.diagnosis?.find((e) => e.condition?.reference === reference);
-    diagnosis.push({ ...existing, condition: { reference }, rank: diagnosis.length + 1 });
+    // A diagnosis new to the visit is credited to whoever adds it, not whoever first recorded its Condition.
+    const entry = existing ?? withDiagnosisAuthor({ condition: { reference } }, profile && createReference(profile));
+    diagnosis.push({ ...entry, condition: { reference }, rank: diagnosis.length + 1 });
   }
   if (claim.related?.length) {
     const listed = new Set(encounter.diagnosis?.map((e) => e.condition?.reference));
@@ -149,12 +166,55 @@ export async function syncEncounterDiagnoses(
       const merged = [...(encounter.diagnosis ?? []), ...added].map((d, i) => ({ ...d, rank: i + 1 }));
       await medplum.patchResource('Encounter', encounter.id, [{ op: 'add', path: '/diagnosis', value: merged }]);
     }
-  } else if (diagnosis.length) {
+    return byCode;
+  }
+  if (diagnosis.length) {
     await medplum.patchResource('Encounter', encounter.id, [{ op: 'add', path: '/diagnosis', value: diagnosis }]);
   } else if (encounter.diagnosis) {
     await medplum.patchResource('Encounter', encounter.id, [{ op: 'remove', path: '/diagnosis' }]);
   }
+  const kept = new Set(diagnosis.map((d) => d.condition?.reference));
+  for (const dropped of encounter.diagnosis ?? []) {
+    const reference = dropped.condition?.reference;
+    if (reference?.startsWith('Condition/') && !kept.has(reference)) {
+      await deleteVisitCondition(medplum, encounter, reference, byCode, onReasonsCleared);
+    }
+  }
   return byCode;
+}
+
+/**
+ * Deletes a Condition taken off the visit, when the visit made it and no other visit lists it.
+ * @param medplum - The Medplum client.
+ * @param encounter - The visit.
+ * @param reference - The Condition's reference.
+ * @param byCode - The visit's Conditions by code, which it comes off once deleted.
+ * @param onReasonsCleared - Told which medication orders had it as their reason, once it's cleared from them.
+ */
+async function deleteVisitCondition(
+  medplum: MedplumClient,
+  encounter: WithId<Encounter>,
+  reference: string,
+  byCode: Map<string, WithId<Condition>>,
+  onReasonsCleared?: (cleared: ClearedReasons) => void
+): Promise<void> {
+  const condition = await medplum.readReference<Condition>({ reference }).catch(() => undefined);
+  if (condition?.encounter?.reference !== getReferenceString(encounter)) {
+    return;
+  }
+  const others = await medplum.searchResources('Encounter', { diagnosis: reference, _count: '2' });
+  if (others.some((e) => e.id !== encounter.id)) {
+    return;
+  }
+  const orders = await clearMedicationReasons(medplum, condition);
+  await medplum.deleteResource('Condition', condition.id);
+  const code = getConditionCode(condition);
+  if (orders.length) {
+    onReasonsCleared?.({ code: code ?? '', orders });
+  }
+  if (code && byCode.get(code)?.id === condition.id) {
+    byCode.delete(code);
+  }
 }
 
 /**
@@ -210,4 +270,49 @@ export async function setClinicalStatus(
   status: Coding
 ): Promise<WithId<Condition>> {
   return medplum.updateResource({ ...condition, clinicalStatus: { coding: [status] } });
+}
+
+/** A deleted diagnosis, and the medication orders it was cleared from as their reason. */
+export interface ClearedReasons {
+  readonly code: string;
+  readonly orders: WithId<MedicationRequest>[];
+}
+
+/**
+ * Takes a Condition off the reasons of the patient's medication orders, so none is left pointing at it once it's
+ * deleted. Orders can't be searched by reason, so the patient's are read and checked.
+ * @param medplum - The Medplum client.
+ * @param condition - The Condition.
+ * @returns The orders it was cleared from.
+ */
+async function clearMedicationReasons(
+  medplum: MedplumClient,
+  condition: WithId<Condition>
+): Promise<WithId<MedicationRequest>[]> {
+  if (!condition.subject?.reference) {
+    return [];
+  }
+  const reference = getReferenceString(condition);
+  const orders = await medplum.searchResources('MedicationRequest', {
+    subject: condition.subject.reference,
+    _count: '1000',
+  });
+  const cleared: WithId<MedicationRequest>[] = [];
+  for (const order of orders) {
+    const reasons = order.reasonReference ?? [];
+    const rest = reasons.filter((r) => r.reference !== reference);
+    if (rest.length === reasons.length) {
+      continue;
+    }
+    cleared.push(
+      await medplum.patchResource(
+        'MedicationRequest',
+        order.id,
+        rest.length
+          ? [{ op: 'replace', path: '/reasonReference', value: rest }]
+          : [{ op: 'remove', path: '/reasonReference' }]
+      )
+    );
+  }
+  return cleared;
 }

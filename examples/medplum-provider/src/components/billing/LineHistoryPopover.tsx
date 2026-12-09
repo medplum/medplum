@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Group, Loader, Popover, ScrollArea, Stack, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { formatDateTime } from '@medplum/core';
-import type { ClaimItem, Condition, Reference } from '@medplum/fhirtypes';
+import type { ClaimItem, Condition, Encounter, Reference } from '@medplum/fhirtypes';
 import { ResourceAvatar, ResourceName, useMedplum } from '@medplum/react';
 import type { JSX } from 'react';
 import { useState } from 'react';
 import { getLineAuthor } from '../../utils/claims';
+import { getDiagnosisAuthor } from '../../utils/encounter';
 import { showErrorNotification } from '../../utils/notifications';
 import classes from './ClaimEditor.module.css';
 import type { LineChange } from './lineHistory';
@@ -103,27 +104,25 @@ export function LineHistoryPopover(props: { readonly item: ClaimItem; readonly c
 }
 
 /**
- * A diagnosis's history: its Condition's versions on the visit and, on a claim, the claim's changes to it.
- * @param props - The diagnosis code, its Condition on the visit, and the claim it's on.
+ * A diagnosis's history: its Condition's versions on the visit and, on a claim, the claim's changes to it. Its avatar
+ * is whoever added it to the visit, not whoever first recorded a Condition the visit reuses.
+ * @param props - The diagnosis code, its Condition on the visit, the visit, and the claim it's on.
  * @param props.code - The ICD-10 code.
  * @param props.condition - The visit's Condition for it, if any.
+ * @param props.visit - The visit, for who added the diagnosis to it.
  * @param props.claimId - The claim; none for the visit's own diagnoses.
  * @returns The avatar with its history.
  */
 export function DiagnosisHistoryPopover(props: {
   readonly code: string;
   readonly condition?: Condition;
+  readonly visit?: Encounter;
   readonly claimId?: string;
 }): JSX.Element {
-  const { code, condition, claimId } = props;
+  const { code, condition, visit, claimId } = props;
   const medplum = useMedplum();
-  return (
-    <HistoryPopover
-      author={condition?.recorder ?? condition?.asserter ?? condition?.meta?.author}
-      added={condition?.recordedDate}
-      load={() => loadDiagnosisHistory(medplum, code, condition, claimId)}
-    />
-  );
+  const addedBy = getDiagnosisAuthor(visit, condition);
+  return <HistoryPopover {...addedBy} load={() => loadDiagnosisHistory(medplum, code, condition, claimId, visit)} />;
 }
 
 // The date and time to the minute, e.g. "11/12/2026, 1:41 PM".

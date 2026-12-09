@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { HTTP_HL7_ORG } from '@medplum/core';
+import type { WithId } from '@medplum/core';
+import { getReferenceString, HTTP_HL7_ORG } from '@medplum/core';
 import type {
   Appointment,
   Coding,
@@ -13,7 +14,13 @@ import type {
 } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { addDiagnosesToEncounter, createAppointment, createEncounter, updateEncounterStatus } from './encounter';
+import {
+  addDiagnosesToEncounter,
+  createAppointment,
+  createEncounter,
+  getDiagnosisAuthor,
+  updateEncounterStatus,
+} from './encounter';
 
 describe('encounter utils', () => {
   let medplum: MockClient;
@@ -393,8 +400,16 @@ describe('encounter utils', () => {
       ]);
 
       expect(updated?.diagnosis).toEqual([
-        { condition: expect.objectContaining({ reference: `Condition/${existingCondition.id}` }), rank: 1 },
+        {
+          condition: expect.objectContaining({ reference: `Condition/${existingCondition.id}` }),
+          rank: 1,
+          extension: expect.any(Array),
+        },
       ]);
+      // Credited to whoever added it to this visit.
+      expect(getDiagnosisAuthor(updated, existingCondition).author?.reference).toBe(
+        getReferenceString(medplum.getProfile() as WithId<Practitioner>)
+      );
       expect(createResourceSpy).not.toHaveBeenCalledWith(expect.objectContaining({ resourceType: 'Condition' }));
     });
 
