@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ClientApplication, IdentityProvider, Project, ProjectSetting } from '@medplum/fhirtypes';
-import type { KeepJobs } from 'bullmq';
+import type { KeepJobs, RateLimiterOptions } from 'bullmq';
 
 export interface MedplumServerConfig {
   port: number;
@@ -89,6 +89,11 @@ export interface MedplumServerConfig {
   heartbeatEnabled?: boolean;
   accurateCountThreshold: number;
   maxSearchOffset?: number;
+  /**
+   * Milliseconds subtracted from the time a bulk export starts reading to produce its `transactionTime`.
+   * Covers `lastUpdated` values assigned before their transaction committed, and read replica lag. Default is 60000.
+   */
+  bulkExportTransactionTimeMarginMs?: number;
   base64BinaryMaxBytes?: number;
   inlineAttachmentsMaxTotalBytes?: number;
   defaultSuperAdminEmail?: string;
@@ -115,7 +120,7 @@ export interface MedplumServerConfig {
   defaultFhirQuota?: number;
   /**
    * @deprecated Ignored. Async work no longer consumes FHIR quota or self-throttles; limit async load with
-   * `workers.bullmq.<workerName>.globalConcurrency` instead.
+   * `workers.bullmq.<workerName>.limiter` instead.
    */
   asyncDelayScaling?: number;
   /** Optional config for global default for `maxUserWebSocketSubscriptions`; overridable by Project setting: `maxUserWebSocketSubscriptions` */
@@ -411,9 +416,16 @@ export interface MedplumBullmqConfig {
    * Maximum number of jobs processed simultaneously across all workers for a queue (cluster-wide).
    * Unlike `concurrency` (which is per-worker), this limit is enforced globally via Redis.
    * When omitted, any previously-set global concurrency limit is removed.
+   * @deprecated Use `limiter` instead. Will be removed in Medplum v6.
    * @see {@link https://docs.bullmq.io/guide/queues/global-concurrency}
    */
   globalConcurrency?: number;
+  /**
+   * Rate limit for a queue: at most `max` jobs are started per `duration` milliseconds.
+   * Unlike `concurrency` (which is per-worker), the limit is enforced across all workers for the queue via Redis.
+   * @see {@link https://docs.bullmq.io/guide/rate-limiting}
+   */
+  limiter?: RateLimiterOptions;
   /**
    * Duration of the job lock in milliseconds while a worker is processing.
    * @see {@link https://docs.bullmq.io/guide/workers/stalled-jobs}

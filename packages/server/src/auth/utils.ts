@@ -68,7 +68,12 @@ export function hasSmartResourceScopes(login: Login): boolean {
  */
 export function getCallerUserReference(ctx: AuthenticatedRequestContext): Reference<User> {
   const { login, membership, onBehalfOfMembership } = ctx.authState;
-  if (onBehalfOfMembership || !membership.user?.reference?.startsWith('User/') || hasSmartResourceScopes(login)) {
+  if (
+    onBehalfOfMembership ||
+    !membership.user?.reference?.startsWith('User/') ||
+    membership.user.reference !== login.user?.reference ||
+    hasSmartResourceScopes(login)
+  ) {
     throw new OperationOutcomeError(forbidden);
   }
   return membership.user as Reference<User>;
@@ -86,13 +91,17 @@ export function canManageUserAccount(login: Login): boolean {
 
 /**
  * Reads the User of the authenticated caller, for routes that manage the caller's own account.
+ * A project-scoped User can only be managed from its own Project.
  * A server-scoped User can only be managed from a login where the user signed in directly.
  * @param ctx - The authenticated request context.
  * @returns The caller's User.
  */
 export async function readUserForAccountManagement(ctx: AuthenticatedRequestContext): Promise<WithId<User>> {
   const user = await ctx.systemRepo.readReference<User>(getCallerUserReference(ctx));
-  if (!user.project && !canManageUserAccount(ctx.authState.login)) {
+  const allowed = user.project
+    ? user.project.reference === getReferenceString(ctx.project)
+    : canManageUserAccount(ctx.authState.login);
+  if (!allowed) {
     getLogger().warn('Account update denied', {
       userId: user.id,
       projectId: ctx.project.id,
@@ -341,7 +350,7 @@ export async function clearMfaEmailCode(login: WithId<Login>): Promise<void> {
  * @param login - The login to attach the hashed code to.
  * @param user - The user to email.
  * @param project - The project the user is logging in to, if known. Supplies the
- * app name in the message and any project-level SMTP configuration.
+ * app name in the message, and the project-level SMTP configuration if the user is scoped to that project.
  */
 export async function sendMfaEmailCode(
   login: WithId<Login>,
@@ -375,7 +384,8 @@ export async function sendMfaEmailCode(
         '',
       ].join('\n'),
     },
-    project
+    // Like other account emails, use the project's relay only for a user scoped to that project
+    project && user.project?.reference === getReferenceString(project) ? project : undefined
   );
 }
 

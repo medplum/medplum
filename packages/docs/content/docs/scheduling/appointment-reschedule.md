@@ -150,6 +150,8 @@ If validation of the new time fails, the whole transaction rolls back: the appoi
 
 ### New Time Not Available
 
+Coded `time-unavailable`, as on [`$book`](/docs/scheduling/appointment-book#time-not-available).
+
 ```json
 {
   "resourceType": "OperationOutcome",
@@ -157,7 +159,10 @@ If validation of the new time fails, the whole transaction rolls back: the appoi
     {
       "severity": "error",
       "code": "invalid",
-      "details": { "text": "Requested time slot is not available" },
+      "details": {
+        "coding": [{ "system": "https://medplum.com/fhir/CodeSystem/scheduling-unavailable-reason", "code": "time-unavailable" }],
+        "text": "Requested time slot is not available"
+      },
       "diagnostics": "{\"schedule\":\"Schedule/room-two-schedule\",\"blockingSlots\":[{\"reference\":\"Slot/other-slot-id\",\"start\":\"2026-03-10T09:00:00.000Z\",\"end\":\"2026-03-10T10:00:00.000Z\",\"status\":\"busy\"}]}"
     }
   ]
