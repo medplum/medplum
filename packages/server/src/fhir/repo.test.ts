@@ -2501,13 +2501,13 @@ describe('FHIR Repo', () => {
       expect(installs.map((i) => i.id)).not.toContain(catalogInstall.id);
     }));
 
-  test('Catalog resource types are not readable cross-project without export', () =>
+  test.each<[string, Project['exportedResourceType']]>([
+    ['exports other types', ['Organization']],
+    // An empty list exports every other type, but a project only becomes a catalog by naming the types.
+    ['exports everything', undefined],
+  ])('Catalog resource types are not readable from a linked project that %s', (_, exportedResourceType) =>
     withTestContext(async () => {
-      // Without exportedResourceType (and without listing the catalog types), a linked
-      // project must not expose its Packages — link alone is insufficient.
-      const { project: catalogProject } = await createTestProject({
-        project: { exportedResourceType: ['Organization'] },
-      });
+      const { project: catalogProject } = await createTestProject({ project: { exportedResourceType } });
       const catalogRepo = await getProjectSystemRepo(catalogProject);
       const pkg = await catalogRepo.createResource<Package>({
         resourceType: 'Package',
@@ -2528,7 +2528,8 @@ describe('FHIR Repo', () => {
       );
       const packages = await customerRepo.searchResources<Package>({ resourceType: 'Package' });
       expect(packages.map((p) => p.id)).not.toContain(pkg.id);
-    }));
+    })
+  );
 
   test('Project.exportedResourceType allows resources in primary project', () =>
     withTestContext(async () => {

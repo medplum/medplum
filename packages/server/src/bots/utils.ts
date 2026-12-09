@@ -38,10 +38,11 @@ import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
 import type { AuthenticatedRequestContext } from '../context';
 import { getAllowedProjects } from '../fhir/accesspolicy';
+import { getPackageSecretNames, isMarkedImplProject } from '../fhir/operations/utils/packages';
 import { sendOutcome } from '../fhir/outcomes';
 import { findProjectMembership } from '../fhir/projectmembership';
 import type { SystemRepository } from '../fhir/repo';
-import { getGlobalSystemRepo, getPermittedProjectIds } from '../fhir/repo';
+import { getGlobalSystemRepo, getPermittedProjectIds, getProjectSystemRepo } from '../fhir/repo';
 import { sendFhirResponse } from '../fhir/response';
 import { parseSmartScopes } from '../fhir/smart';
 import { getLogger } from '../logger';
@@ -439,6 +440,10 @@ async function isLoginValid(systemRepo: SystemRepository, loginId: string): Prom
  *   3. RunAs project system secrets (if bot.system is true and running in a different linked project)
  *   4. RunAs project secrets (if running in a different linked project)
  *
+ * A bot from a marketplace impl project (see {@link isMarkedImplProject}) running in another
+ * project gets only the run-as secrets that project's installation of the package declared. The
+ * run-as project's other secrets are other packages' and the platform's credentials.
+ *
  * @param bot - The bot to get secrets for.
  * @param runAs - The project membership to get secrets for.
  * @returns The collection of secrets.
@@ -449,26 +454,24 @@ export async function getBotSecrets(bot: Bot, runAs: ProjectMembership): Promise
   const system = !!bot.system;
   const secrets: ProjectSetting[] = [];
   const systemRepo = getGlobalSystemRepo();
+  let runAsSecretNames: Set<string> | undefined;
   if (botProjectId !== runAsProjectId) {
-    await addBotSecrets(systemRepo, botProjectId, system, secrets);
+    const botProject = await systemRepo.readResource<Project>('Project', botProjectId);
+    addBotSecrets(botProject, system, secrets);
+    if (isMarkedImplProject(botProject)) {
+      // Installations live on the run-as project's shard, which the global repository cannot search.
+      const projectRepo = await getProjectSystemRepo(runAsProjectId);
+      runAsSecretNames = await getPackageSecretNames(projectRepo, runAsProjectId, botProject);
+    }
   }
-  await addBotSecrets(systemRepo, runAsProjectId, system, secrets);
+  const runAsProject = await systemRepo.readResource<Project>('Project', runAsProjectId);
+  addBotSecrets(runAsProject, system, secrets, runAsSecretNames);
   return Object.fromEntries(secrets.map((s) => [s.name, s]));
 }
 
-async function addBotSecrets(
-  systemRepo: SystemRepository,
-  projectId: string,
-  system: boolean,
-  out: ProjectSetting[]
-): Promise<void> {
-  const project = await systemRepo.readResource<Project>('Project', projectId);
-  if (system && project.systemSecret) {
-    out.push(...project.systemSecret);
-  }
-  if (project.secret) {
-    out.push(...project.secret);
-  }
+function addBotSecrets(project: Project, system: boolean, out: ProjectSetting[], names?: Set<string>): void {
+  const settings = [...(system ? (project.systemSecret ?? []) : []), ...(project.secret ?? [])];
+  out.push(...settings.filter((setting) => !names || names.has(setting.name)));
 }
 
 const MIRRORED_CONTENT_TYPES: string[] = [ContentType.TEXT, ContentType.HL7_V2];

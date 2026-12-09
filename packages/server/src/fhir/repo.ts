@@ -255,7 +255,9 @@ function addSyntheticR4ProjectIfMissing(context: RepositoryContext): void {
  *
  * Linked projects are readable when they export the resource type or export nothing. Project admin
  * resource types never cross a link, except `Project`; `AccessPolicy`, so memberships can reference
- * access policies shared by linked projects; and the catalog types `Package` and `PackageRelease`.
+ * access policies shared by linked projects; and the catalog types `Package` and `PackageRelease`,
+ * which cross only to a project that lists them in `exportedResourceType`. Exporting nothing means
+ * exporting everything, and an ordinary linked project must not become a catalog by accident.
  * @param projects - Projects the caller may access; the first is the caller's own.
  * @param resourceType - The resource type being read.
  * @returns The permitted project IDs, or undefined if all projects are permitted.
@@ -284,8 +286,15 @@ export function getPermittedProjectIds(
     return projectIds;
   }
 
+  const catalogType = catalogResourceTypes.includes(resourceType);
   for (let i = 1; i < projects.length; i++) {
     const project = projects[i];
+    if (catalogType) {
+      if (project.exportedResourceType?.includes(resourceType as ResourceType)) {
+        projectIds.push(project.id);
+      }
+      continue;
+    }
     if (
       resourceType === 'Project' || // When searching for projects, include all projects
       !project.exportedResourceType?.length || // Include projects that do not specify exported resource types

@@ -9,6 +9,7 @@ import {
   forbidden,
   getExtensionValue,
   getReferenceString,
+  isCreated,
   isOk,
   isOperationOutcome,
   isResource,
@@ -17,6 +18,9 @@ import {
   OperationOutcomeError,
   Operator,
   parseSearchRequest,
+  preconditionFailed,
+  projectAdminResourceTypes,
+  protectedResourceTypes,
 } from '@medplum/core';
 import type { FhirRepository, FhirRequest, FhirResponse, FhirRouter } from '@medplum/fhir-router';
 import { processBatch } from '@medplum/fhir-router';
@@ -26,8 +30,10 @@ import type {
   Bot,
   Bundle,
   BundleEntry,
+  BundleEntryRequest,
   Extension,
   OperationOutcome,
+  Package,
   PackageInstallation,
   PackageRelease,
   Parameters,
@@ -42,14 +48,24 @@ import type {
 import { createHash } from 'node:crypto';
 import { executeBot } from '../../bots/execute';
 import type { BotExecutionResult } from '../../bots/types';
-import { getBotProjectMembership } from '../../bots/utils';
+import { canProjectReadBot, getBotProjectMembership } from '../../bots/utils';
 import type { AuthenticatedRequestContext } from '../../context';
 import { getAuthenticatedContext, requireNotSuperAdmin } from '../../context';
 import { getLogger } from '../../logger';
 import { getBinaryStorage } from '../../storage/loader';
 import { readStreamToString } from '../../util/streams';
+import { getDefaultAccessPolicy } from '../default-access-policies';
 import { findProjectMembership } from '../projectmembership';
 import { deployBot } from './deploy';
+import {
+  getInstallationSecretNames,
+  isMarkedImplProject,
+  PackageInstallationImplProjectUrl,
+  PackageInstallationSecretUrl,
+  searchProjectInstallations,
+} from './utils/packages';
+
+export { PackageImplProjectIdentifierSystem, PackageImplProjectSetting } from './utils/packages';
 
 /**
  * Canonical `meta.tag` system applied by the install Bundle to every resource it
@@ -92,22 +108,15 @@ export const PackageReleaseSetupBotUrl = 'https://medplum.com/fhir/StructureDefi
 export const PackageReleaseImplProjectUrl = 'https://medplum.com/fhir/StructureDefinition/packageRelease-impl-project';
 
 /**
- * `identifier.system` the publisher gives a package's shared impl `Project`.
+ * `identifier.system` of a `Package`, valued with the package id that tags everything it installs.
  *
- * Must match `PACKAGE_IMPL_PROJECT_IDENTIFIER_SYSTEM` in `@medplum/package-types`.
+ * Must match `PACKAGE_IDENTIFIER_SYSTEM` in `@medplum/package-types`.
  */
-export const PackageImplProjectIdentifierSystem = 'https://medplum.com/package-impl-project';
+export const PackageIdentifierSystem = 'https://medplum.com/package';
 
-/**
- * `Project.systemSetting` name the publisher stamps on every impl project it
- * creates, valued with the project's impl identifier.
- *
- * The identifier alone proves nothing, since any project admin can set
- * `Project.identifier` on their own project. Only a super admin can write
- * `systemSetting`, so the pair says the publisher created the project. Must match
- * `PACKAGE_IMPL_PROJECT_SETTING` in `@medplum/package-types`.
- */
-export const PackageImplProjectSetting = 'marketplaceImplProject';
+// What an install Bundle may not write: the project's own configuration and identities, which
+// would give a package standing in the project beyond the bots it ships.
+const deniedInstallResourceTypes = new Set([...projectAdminResourceTypes, ...protectedResourceTypes]);
 
 /**
  * Extension on a config `Questionnaire.item` marking its answer as a secret, so
@@ -205,52 +214,58 @@ export async function packageInstallHandler(
   // PackageRelease in their own project or in a linked catalog project that exports
   // it (see catalogResourceTypes / Project.exportedResourceType).
   const packageRelease = await repo.readResource<PackageRelease>('PackageRelease', id);
+  const { packageRef, packageId } = await resolveInstallablePackage(systemRepo, packageRelease);
 
   // Load the install Bundle (install-bundle phase content) and validate the optional settings
   // body against the bundled config Questionnaire *before* mutating any state.
   // The Bundle is stored as a Binary, which cannot be exported cross-project, so it
   // is read via systemRepo now that the caller has proven access to the release.
   const bundle = await readPackageBundle(systemRepo, packageRelease);
+  validateInstallBundle(bundle, packageId);
   const settings = parseSettings(req.body);
   const questionnaire = findQuestionnaire(bundle);
   if (questionnaire) {
     validateSettings(questionnaire, settings);
   }
-  const configHash = computeConfigHash(settings);
+  const secretNames = getSecretLinkIds(questionnaire);
+  // Over the non-secret answers only: it is stored on the installation and in its AuditEvent.
+  const configHash = computeConfigHash(withoutSecretSettings(questionnaire, settings));
 
   // Checked on every install rather than only when the link is first added: the
   // setup bot runs out of this project as the installing admin each time.
   const implProject = await resolveImplProject(systemRepo, packageRelease);
 
+  await assertSecretsUnclaimed(systemRepo, project, packageRef, secretNames);
+
   // Idempotent reconciliation: resolve what (if anything) is already installed.
   // Scoped to this project: the caller's searches also cover linked projects, and
   // the record found here is rewritten with the system repository.
-  const packageRef = getReferenceString(packageRelease.package);
-  const existing = packageRef
-    ? await repo.searchOne<PackageInstallation>({
-        resourceType: 'PackageInstallation',
-        filters: [
-          { code: 'package', operator: Operator.EQUALS, value: packageRef },
-          { code: '_project', operator: Operator.EQUALS, value: project.id },
-        ],
-      })
-    : undefined;
+  const existing = await repo.searchOne<PackageInstallation>({
+    resourceType: 'PackageInstallation',
+    filters: [
+      { code: 'package', operator: Operator.EQUALS, value: packageRef },
+      { code: '_project', operator: Operator.EQUALS, value: project.id },
+    ],
+  });
 
-  const decision = planReconciliation(existing, configHash, packageRelease.version);
+  const decision = planReconciliation(
+    existing,
+    configHash,
+    packageRelease.version,
+    await secretAnswersStored(systemRepo, project, secretNames, settings)
+  );
   if ('respond' in decision) {
     return decision.respond;
   }
   const skipInstallBundle = decision.skipInstallBundle;
 
   // Mark the record `installing` for the duration of this attempt.
-  let installation = await upsertInstalling(
-    systemRepo,
-    existing,
-    project,
-    packageRelease,
-    membership.profile,
-    configHash
-  );
+  let installation = await upsertInstalling(systemRepo, existing, project, packageRelease, membership.profile, {
+    configHash,
+    packageRef,
+    secretNames,
+    implProject,
+  });
 
   let phase: InstallErrorPhase = skipInstallBundle ? 'setup-bot' : 'install-bundle';
   let installBundleResult: Bundle | undefined;
@@ -258,7 +273,7 @@ export async function packageInstallHandler(
   let secretsWritten = 0;
   try {
     if (!skipInstallBundle) {
-      installBundleResult = await applyInstallBundle(req, repo, router, bundle, packageRelease);
+      installBundleResult = await applyInstallBundle(req, repo, router, bundle, packageRelease, packageId);
       commissionedBots = await commissionInstalledBots(ctx, installBundleResult);
       phase = 'setup-bot';
     }
@@ -273,7 +288,7 @@ export async function packageInstallHandler(
     // Before the setup bot, so a hook can verify the state it will run against, and
     // outside the skip above, so a reconfigure with rotated values takes effect on a
     // re-invoke that resumes past the committed bundle.
-    secretsWritten = await writePackageSecrets(systemRepo, project, questionnaire, settings);
+    secretsWritten = await writePackageSecrets(systemRepo, project, secretNames, settings);
 
     // Secret answers reach the hook through Project.secret, just written above. Bot
     // input is stored by default, so passing them in `settings` as well would write
@@ -419,7 +434,8 @@ type ReconcileDecision = { respond: FhirResponse } | { skipInstallBundle: boolea
 function planReconciliation(
   existing: WithId<PackageInstallation> | undefined,
   configHash: string,
-  version: string
+  version: string,
+  secretsStored: boolean
 ): ReconcileDecision {
   if (!existing) {
     return { skipInstallBundle: false };
@@ -442,7 +458,7 @@ function planReconciliation(
       }
       // No-op when nothing changed; otherwise refresh via the idempotent setupBot,
       // skipping the already-committed install bundle.
-      return getExtensionValue(existing, PackageInstallationConfigHashUrl) === configHash
+      return getExtensionValue(existing, PackageInstallationConfigHashUrl) === configHash && secretsStored
         ? { respond: [allOk, existing] }
         : { skipInstallBundle: true };
     case 'installing':
@@ -492,13 +508,53 @@ async function readPackageBundle(systemRepo: FhirRepository, packageRelease: Wit
   return JSON.parse(json) as Bundle;
 }
 
+/**
+ * Resolves the release's `Package` and refuses one that may not be installed.
+ *
+ * The caller proved access to the release; the package is read as system, but only
+ * from the release's own catalog project. Only an `active` package installs, and it
+ * must carry the package id its install tag uses, since that tag is how the install
+ * recognizes the resources it owns.
+ * @param systemRepo - System repository.
+ * @param packageRelease - The release being installed.
+ * @returns The package's reference string and its package id.
+ */
+async function resolveInstallablePackage(
+  systemRepo: FhirRepository,
+  packageRelease: WithId<PackageRelease>
+): Promise<{ packageRef: string; packageId: string }> {
+  if (!packageRelease.package?.reference) {
+    throw new OperationOutcomeError(badRequest(`${getReferenceString(packageRelease)} names no Package`));
+  }
+  const pkg = await systemRepo.readReference<Package>(packageRelease.package);
+  const packageRef = getReferenceString(pkg);
+  // From a system read, as in `readPackageBundle`: the caller's copy carries no `meta.project`.
+  const release = await systemRepo.readResource<PackageRelease>('PackageRelease', packageRelease.id);
+  if (pkg.meta?.project !== release.meta?.project) {
+    throw new OperationOutcomeError(
+      badRequest(`${getReferenceString(packageRelease)} names ${packageRef}, which is outside its catalog project`)
+    );
+  }
+  if (pkg.status !== 'active') {
+    throw new OperationOutcomeError(
+      badRequest(`${packageRef} is ${pkg.status ?? 'without a status'}; only an active package can be installed`)
+    );
+  }
+  const packageId = pkg.identifier?.find((identifier) => identifier.system === PackageIdentifierSystem)?.value;
+  if (!packageId) {
+    throw new OperationOutcomeError(badRequest(`${packageRef} has no ${PackageIdentifierSystem} identifier`));
+  }
+  return { packageRef, packageId };
+}
+
 // Install-bundle phase: apply the declarative Bundle into the calling project.
 async function applyInstallBundle(
   req: FhirRequest,
   repo: FhirRepository,
   router: FhirRouter,
   bundle: Bundle,
-  packageRelease: PackageRelease
+  packageRelease: PackageRelease,
+  packageId: string
 ): Promise<Bundle> {
   const { membership, project } = getAuthenticatedContext();
   getLogger().info('Installing package', {
@@ -506,7 +562,12 @@ async function applyInstallBundle(
     package: packageRelease.package,
     version: packageRelease.version,
   });
-  const result = await processBatch(req, repo, router, await resolveConditionalEntries(repo, project.id, bundle));
+  const result = await processBatch(
+    req,
+    repo,
+    router,
+    await resolveConditionalEntries(repo, project.id, packageId, bundle)
+  );
   validateBatchResponse(result);
   return result;
 }
@@ -532,44 +593,57 @@ async function applyInstallBundle(
  * Every conditional is matched against the installing project only. The caller's
  * searches also cover the projects it links to, the package's impl project among
  * them, and a match there would point the install at another project's resource.
- * Conditional entries other than `PUT` (`ifNoneExist`, and conditional `PATCH` or
- * `DELETE` in a data bundle) are left for `processBatch` to resolve, with the same
- * scope added to their query. Search filters combine with AND, so a `_project`
- * already in the author's query can only narrow the match further.
+ * `ifNoneExist` creates are left for `processBatch` to resolve, with the same scope
+ * added to their query. Search filters combine with AND, so a `_project` already in
+ * the author's query can only narrow the match further.
+ *
+ * A `PUT` that matches a resource this package did not install is refused rather
+ * than applied: the match could be the customer's own resource, or another
+ * package's, which a prefix match on `name` or a reused identifier would otherwise
+ * overwrite. Every written resource carries the package's install tag, which is
+ * how a later install of the same package recognizes it.
  *
  * @param repo - The FHIR repository of the calling project.
  * @param projectId - The installing project.
- * @param bundle - The install Bundle as published.
+ * @param packageId - The package being installed, as its install tag names it.
+ * @param bundle - The install Bundle as published, already checked by `validateInstallBundle`.
  * @returns An equivalent Bundle whose `PUT` entries carry no search queries.
  */
-async function resolveConditionalEntries(repo: FhirRepository, projectId: string, bundle: Bundle): Promise<Bundle> {
+async function resolveConditionalEntries(
+  repo: FhirRepository,
+  projectId: string,
+  packageId: string,
+  bundle: Bundle
+): Promise<Bundle> {
   const scope = `_project=${projectId}`;
   const entries: BundleEntry[] = [];
   for (const entry of bundle.entry ?? []) {
-    const request = entry.request;
-    const url = request?.url;
-    if (request?.method !== 'PUT' || !url?.includes('?')) {
-      if (request?.ifNoneExist) {
-        entries.push({ ...entry, request: { ...request, ifNoneExist: `${request.ifNoneExist}&${scope}` } });
-      } else if ((request?.method === 'PATCH' || request?.method === 'DELETE') && url?.includes('?')) {
-        entries.push({ ...entry, request: { ...request, url: `${url}&${scope}` } });
-      } else {
-        entries.push(entry);
-      }
+    const request = entry.request as BundleEntryRequest;
+    const resource = withInstallTag(entry.resource as Resource, packageId);
+    if (request.method === 'POST') {
+      const ifNoneExist = request.ifNoneExist ? `${request.ifNoneExist}&${scope}` : undefined;
+      entries.push({ ...entry, resource, request: { ...request, ifNoneExist } });
       continue;
     }
 
-    const searchRequest = parseSearchRequest(`${url}&${scope}`);
+    const searchRequest = parseSearchRequest(`${request.url}&${scope}`);
     searchRequest.count = 2;
     searchRequest.offset = 0;
     searchRequest.sortRules = undefined;
     const [match, duplicate] = await repo.searchResources(searchRequest);
     if (duplicate) {
-      throw new OperationOutcomeError(badRequest(`Conditional PUT matched multiple resources: ${url}`));
+      throw new OperationOutcomeError(badRequest(`Conditional PUT matched multiple resources: ${request.url}`));
     }
 
-    const resource = { ...entry.resource } as Resource;
     if (match) {
+      if (!hasInstallTag(match, packageId)) {
+        throw new OperationOutcomeError(
+          conflict(
+            `Install would overwrite ${getReferenceString(match)}, which package ${packageId} did not install ` +
+              `(matched by ${request.url})`
+          )
+        );
+      }
       entries.push({
         ...entry,
         resource: { ...resource, id: match.id },
@@ -578,11 +652,70 @@ async function resolveConditionalEntries(repo: FhirRepository, projectId: string
     } else {
       // Create, not create-by-id: assigning the id would require the privileged
       // id-assignment path, which the installing project admin does not have.
-      delete resource.id;
-      entries.push({ ...entry, resource, request: { method: 'POST', url: searchRequest.resourceType } });
+      const { id: _id, ...created } = resource;
+      entries.push({
+        ...entry,
+        resource: created,
+        request: { method: 'POST', url: searchRequest.resourceType },
+      });
     }
   }
   return { ...bundle, entry: entries };
+}
+
+/**
+ * Refuses an install Bundle that does more than create or update ordinary resources.
+ *
+ * The Bundle is applied with the installing admin's full rights, and its author is
+ * whoever publishes the package, so this is the server's only say over what an
+ * install writes. Allowed: `POST <Type>` (optionally with `ifNoneExist`) and
+ * `PUT <Type>?<query>`. Refused: any other method or URL form, the project's own
+ * configuration and identity types, and a resource tagged as another package's.
+ * @param bundle - The install Bundle as published.
+ * @param packageId - The package being installed.
+ */
+function validateInstallBundle(bundle: Bundle, packageId: string): void {
+  for (const [index, entry] of (bundle.entry ?? []).entries()) {
+    const { request, resource } = entry;
+    const where = `Install Bundle entry ${index}`;
+    if (!request?.url || !resource) {
+      throw new OperationOutcomeError(badRequest(`${where} must carry both a resource and a request`));
+    }
+    const queryStart = request.url.indexOf('?');
+    const path = queryStart >= 0 ? request.url.slice(0, queryStart) : request.url;
+    const allowed =
+      path === resource.resourceType &&
+      ((request.method === 'POST' && queryStart < 0) || (request.method === 'PUT' && queryStart > 0));
+    if (!allowed) {
+      throw new OperationOutcomeError(
+        badRequest(
+          `${where}: ${request.method} ${request.url} is not allowed; an install may only create ` +
+            `(POST ${resource.resourceType}) or conditionally update (PUT ${resource.resourceType}?<query>)`
+        )
+      );
+    }
+    if (deniedInstallResourceTypes.has(resource.resourceType)) {
+      throw new OperationOutcomeError(badRequest(`${where}: an install may not write ${resource.resourceType}`));
+    }
+    const foreign = resource.meta?.tag?.find((tag) => tag.system === PackageInstallTagSystem && tag.code !== packageId);
+    if (foreign) {
+      throw new OperationOutcomeError(
+        badRequest(`${where} is tagged as installed by package ${foreign.code}, not ${packageId}`)
+      );
+    }
+  }
+}
+
+function hasInstallTag(resource: Resource, packageId: string): boolean {
+  return !!resource.meta?.tag?.some((tag) => tag.system === PackageInstallTagSystem && tag.code === packageId);
+}
+
+function withInstallTag(resource: Resource, packageId: string): Resource {
+  if (hasInstallTag(resource, packageId)) {
+    return resource;
+  }
+  const tag = [...(resource.meta?.tag ?? []), { system: PackageInstallTagSystem, code: packageId }];
+  return { ...resource, meta: { ...resource.meta, tag } };
 }
 
 /**
@@ -650,16 +783,21 @@ async function commissionInstalledBots(
 }
 
 /**
- * Creates the installed bot's `ProjectMembership` if it does not have one.
+ * Creates the installed bot's `ProjectMembership` if it needs one and has none.
  *
  * Without it a `runAsUser: false` bot — every webhook proxy — has no identity to
- * execute under, and a cron- or subscription-triggered bot cannot be dispatched
- * at all. Created unconditionally, matching `Bot/$init`, so that a package
- * flipping a bot to `runAsUser: false` in a later release does not need one.
+ * execute under. A `runAsUser: true` bot runs as its caller and gets none: a
+ * membership would let it run under its own identity from a subscription or cron.
+ * The membership gets the project's default Bot access policy, as `Bot/$init`
+ * gives one, so an installed bot is held to the same rules as any other. A bot a
+ * later release flips to `runAsUser: false` gets its membership on that install.
  * @param ctx - The authenticated request context of the installing admin.
  * @param bot - The installed bot.
  */
 async function ensureBotMembership(ctx: AuthenticatedRequestContext, bot: WithId<Bot>): Promise<void> {
+  if (bot.runAsUser) {
+    return;
+  }
   const profile = createReference(bot);
   if (await findProjectMembership(ctx.project.id, profile)) {
     return;
@@ -670,6 +808,7 @@ async function ensureBotMembership(ctx: AuthenticatedRequestContext, bot: WithId
     project: createReference(ctx.project),
     user: profile,
     profile,
+    accessPolicy: getDefaultAccessPolicy(ctx.project, 'Bot'),
   });
 }
 
@@ -697,23 +836,17 @@ async function ensureBotMembership(ctx: AuthenticatedRequestContext, bot: WithId
  * Values are never logged, and only the count reaches the audit record.
  * @param systemRepo - System repository.
  * @param project - The installing project.
- * @param questionnaire - The release's config Questionnaire, if it has one.
+ * @param secretNames - The secret names the release's config Questionnaire declares.
  * @param settings - The validated install answers.
  * @returns How many secrets were written.
  */
 async function writePackageSecrets(
   systemRepo: FhirRepository,
   project: WithId<Project>,
-  questionnaire: Questionnaire | undefined,
+  secretNames: string[],
   settings: InstallSettings
 ): Promise<number> {
-  if (!questionnaire) {
-    return 0;
-  }
-  const secretLinkIds: string[] = [];
-  collectSecretLinkIds(questionnaire.item, secretLinkIds);
-
-  const incoming = secretLinkIds
+  const incoming = secretNames
     .filter((linkId) => settings[linkId] !== undefined)
     .map((linkId) => toProjectSetting(linkId, settings[linkId]));
   if (incoming.length === 0) {
@@ -737,9 +870,83 @@ async function writePackageSecrets(
 
 // Returns the install answers minus those the config Questionnaire flags as secrets.
 function withoutSecretSettings(questionnaire: Questionnaire | undefined, settings: InstallSettings): InstallSettings {
+  const secretLinkIds = getSecretLinkIds(questionnaire);
+  return Object.fromEntries(Object.entries(settings).filter(([linkId]) => !secretLinkIds.includes(linkId)));
+}
+
+// Returns the linkIds the config Questionnaire flags as secrets, which are also their secret names.
+function getSecretLinkIds(questionnaire: Questionnaire | undefined): string[] {
   const secretLinkIds: string[] = [];
   collectSecretLinkIds(questionnaire?.item, secretLinkIds);
-  return Object.fromEntries(Object.entries(settings).filter(([linkId]) => !secretLinkIds.includes(linkId)));
+  return secretLinkIds;
+}
+
+/**
+ * Refuses a secret name that another package's installation in this project declared.
+ *
+ * `Project.secret` is one namespace, and a package's bots see the secrets its
+ * installation declared, so a second package declaring the same name would both
+ * overwrite the first package's credential and read it.
+ * @param systemRepo - System repository.
+ * @param project - The installing project.
+ * @param packageRef - The package being installed.
+ * @param secretNames - The secret names its config Questionnaire declares.
+ */
+async function assertSecretsUnclaimed(
+  systemRepo: FhirRepository,
+  project: WithId<Project>,
+  packageRef: string,
+  secretNames: string[]
+): Promise<void> {
+  if (secretNames.length === 0) {
+    return;
+  }
+  for (const installation of await searchProjectInstallations(systemRepo, project.id)) {
+    if (installation.package?.reference === packageRef) {
+      continue;
+    }
+    const claimed = getInstallationSecretNames(installation).filter((name) => secretNames.includes(name));
+    if (claimed.length > 0) {
+      throw new OperationOutcomeError(
+        conflict(
+          `Secret ${claimed.join(', ')} is already declared by ${installation.package?.reference ?? 'another package'}` +
+            ' installed in this project; two packages cannot share a secret name'
+        )
+      );
+    }
+  }
+}
+
+/**
+ * Returns whether every secret answer submitted equals what `Project.secret` holds.
+ *
+ * The config hash leaves secrets out, so an unchanged hash alone does not mean an
+ * unchanged install: a rotated secret has to reach `Project.secret` and the setup bot.
+ * @param systemRepo - System repository.
+ * @param project - The installing project.
+ * @param secretNames - The secret names the config Questionnaire declares.
+ * @param settings - The validated install answers.
+ * @returns True if no submitted secret differs from the stored one.
+ */
+async function secretAnswersStored(
+  systemRepo: FhirRepository,
+  project: WithId<Project>,
+  secretNames: string[],
+  settings: InstallSettings
+): Promise<boolean> {
+  const submitted = secretNames.filter((name) => settings[name] !== undefined);
+  if (submitted.length === 0) {
+    return true;
+  }
+  const current = await systemRepo.readResource<Project>('Project', project.id);
+  return submitted.every((name) => {
+    const stored = current.secret?.find((setting) => setting.name === name);
+    return !!stored && settingValue(stored) === settingValue(toProjectSetting(name, settings[name]));
+  });
+}
+
+function settingValue(setting: ProjectSetting): string | number | boolean | undefined {
+  return setting.valueString ?? setting.valueBoolean ?? setting.valueInteger ?? setting.valueDecimal;
 }
 
 // Collects the linkIds whose item is flagged as a secret, including inside groups.
@@ -828,6 +1035,16 @@ async function runSetupBot(
       badRequest(
         `Setup bot "${setupBotIdentifier}" must be published with runAsUser: true, otherwise it runs as the impl project rather than the installing project`
       )
+    );
+  }
+
+  // The check main requires wherever a bot is resolved on a system repository: the
+  // search above reached into the impl project by id, so confirm the installing
+  // project, as it stands after linking, can actually reach the bot.
+  const installingProject = await ctx.systemRepo.readResource<Project>('Project', ctx.project.id);
+  if (!(await canProjectReadBot(installingProject, bot))) {
+    throw new OperationOutcomeError(
+      badRequest(`Setup bot "${setupBotIdentifier}" is not reachable from this project through the impl project link`)
     );
   }
 
@@ -935,16 +1152,7 @@ async function resolveImplProject(
   const implProject = await systemRepo.readReference<Project>(implProjectRef);
   const reference = getReferenceString(implProject);
 
-  const identifierValues = new Set(
-    (implProject.identifier ?? [])
-      .filter((identifier) => identifier.system === PackageImplProjectIdentifierSystem)
-      .map((identifier) => identifier.value)
-  );
-  const marked = (implProject.systemSetting ?? []).some(
-    (setting) =>
-      setting.name === PackageImplProjectSetting && !!setting.valueString && identifierValues.has(setting.valueString)
-  );
-  if (!marked) {
+  if (!isMarkedImplProject(implProject)) {
     throw new OperationOutcomeError(
       badRequest(
         `Implementation project ${reference} is not marked as a marketplace impl project; ` +
@@ -995,14 +1203,38 @@ async function linkImplProject(
   });
 }
 
-// Creates or transitions the PackageInstallation record into the `installing` state.
+/**
+ * Creates or transitions the PackageInstallation record into the `installing` state.
+ *
+ * This write is what excludes a concurrent install of the same package, so it must
+ * fail rather than succeed twice. A first install creates the record with a
+ * serializable conditional create, so of two racing first installs only one creates
+ * it; a later install moves the record it read with `If-Match`, so of two racing
+ * re-installs only one moves it. The other gets the same 409 as an install that
+ * finds one already in progress.
+ *
+ * The record also states what the install claims in the project: the secret names
+ * its config Questionnaire declares, which no other package may declare and which
+ * are the only run-as secrets the package's bots see, and the impl project it links.
+ * @param systemRepo - System repository.
+ * @param existing - The installation record found for this package, if any.
+ * @param project - The installing project.
+ * @param packageRelease - The release being installed.
+ * @param installedBy - The installing admin.
+ * @param record - What to record on the installation.
+ * @param record.configHash - Hash of the non-secret install answers.
+ * @param record.packageRef - The package being installed.
+ * @param record.secretNames - The secret names the config Questionnaire declares.
+ * @param record.implProject - The impl project the install links, if any.
+ * @returns The installation record, now `installing`.
+ */
 async function upsertInstalling(
   systemRepo: FhirRepository,
   existing: WithId<PackageInstallation> | undefined,
   project: WithId<Project>,
   packageRelease: PackageRelease,
   installedBy: PackageInstallation['installedBy'],
-  configHash: string
+  record: { configHash: string; packageRef: string; secretNames: string[]; implProject?: WithId<Project> }
 ): Promise<WithId<PackageInstallation>> {
   const base: PackageInstallation = existing
     ? { ...existing }
@@ -1016,17 +1248,45 @@ async function upsertInstalling(
         installedBy,
       };
 
+  const extension = setExtension(base.extension, PackageInstallationConfigHashUrl, {
+    valueString: record.configHash,
+  }).filter((e) => e.url !== PackageInstallationSecretUrl && e.url !== PackageInstallationImplProjectUrl);
+  extension.push(...record.secretNames.map((name) => ({ url: PackageInstallationSecretUrl, valueString: name })));
+  if (record.implProject) {
+    extension.push({ url: PackageInstallationImplProjectUrl, valueReference: createReference(record.implProject) });
+  }
+
   const next: PackageInstallation = {
     ...base,
     status: 'installing',
     packageRelease: createReference(packageRelease),
     version: packageRelease.version,
-    extension: setExtension(base.extension, PackageInstallationConfigHashUrl, { valueString: configHash }),
+    extension,
   };
 
-  return existing
-    ? systemRepo.updateResource<PackageInstallation>(next)
-    : systemRepo.createResource<PackageInstallation>(next);
+  const inProgress = new OperationOutcomeError(conflict('Package installation already in progress', 'in-progress'));
+  if (existing) {
+    try {
+      return await systemRepo.updateResource<PackageInstallation>(next, { ifMatch: existing.meta?.versionId });
+    } catch (err) {
+      if (err instanceof OperationOutcomeError && err.outcome.id === preconditionFailed.id) {
+        throw inProgress;
+      }
+      throw err;
+    }
+  }
+
+  const { resource, outcome } = await systemRepo.conditionalCreate<PackageInstallation>(next, {
+    resourceType: 'PackageInstallation',
+    filters: [
+      { code: 'package', operator: Operator.EQUALS, value: record.packageRef },
+      { code: '_project', operator: Operator.EQUALS, value: project.id },
+    ],
+  });
+  if (!isCreated(outcome)) {
+    throw inProgress;
+  }
+  return resource;
 }
 
 // Records the failed phase + error message so a re-invoke can resume correctly.

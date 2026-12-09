@@ -1,20 +1,25 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { ContentType, createReference, Operator, resolveId } from '@medplum/core';
+import { ContentType, createReference, getReferenceString, Operator, resolveId } from '@medplum/core';
 import type {
+  AccessPolicy,
   AuditEvent,
   Binary,
   Bot,
   Bundle,
+  BundleEntry,
+  ClientApplication,
   Extension,
   OperationOutcome,
   Package,
   PackageInstallation,
   PackageRelease,
+  Patient,
   Project,
   ProjectMembership,
   Questionnaire,
+  Resource,
 } from '@medplum/fhirtypes';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
@@ -23,16 +28,21 @@ import request from 'supertest';
 import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
 import * as botExecute from '../../bots/execute';
+import * as botUtils from '../../bots/utils';
+import { getBotSecrets } from '../../bots/utils';
 import { loadTestConfig } from '../../config/loader';
 import * as storage from '../../storage/loader';
 import type { BinaryStorage } from '../../storage/types';
 import { addTestUser, createTestProject, getSuperAdminAccessToken, withTestContext } from '../../test.setup';
-import type { Repository, SystemRepository } from '../repo';
+import type { SystemRepository } from '../repo';
+import { Repository } from '../repo';
 import {
+  PackageIdentifierSystem,
   PackageImplProjectIdentifierSystem,
   PackageImplProjectSetting,
   PackageInstallationConfigHashUrl,
   PackageInstallationErrorPhaseUrl,
+  PackageInstallTagSystem,
   PackageReleaseImplProjectUrl,
   PackageReleaseSetupBotUrl,
 } from './packageinstall';
@@ -88,11 +98,11 @@ describe('PackageRelease $install', () => {
 
   test('Require semver version string', async () => {
     await expect(async () =>
-      withTestContext(() =>
+      withTestContext(async () =>
         systemRepo.createResource<PackageRelease>({
           resourceType: 'PackageRelease',
           meta: { project: project.id },
-          package: { reference: 'Package/' + randomUUID() },
+          package: { reference: await createPackage() },
           version: 'not-a-semver',
           content: {
             contentType: ContentType.FHIR_JSON,
@@ -104,11 +114,11 @@ describe('PackageRelease $install', () => {
   });
 
   test('Forbidden for non-admin user', async () => {
-    const packageRelease = await withTestContext(() =>
+    const packageRelease = await withTestContext(async () =>
       systemRepo.createResource<PackageRelease>({
         resourceType: 'PackageRelease',
         meta: { project: project.id },
-        package: { reference: 'Package/' + randomUUID() },
+        package: { reference: await createPackage() },
         version: '1.0.0',
         content: {
           contentType: ContentType.FHIR_JSON,
@@ -155,11 +165,11 @@ describe('PackageRelease $install', () => {
     );
 
     // Create PackageRelease
-    const packageRelease = await withTestContext(() =>
+    const packageRelease = await withTestContext(async () =>
       systemRepo.createResource<PackageRelease>({
         resourceType: 'PackageRelease',
         meta: { project: project.id },
-        package: { reference: 'Package/' + randomUUID() },
+        package: { reference: await createPackage() },
         version: '1.0.0',
         content: {
           contentType: ContentType.FHIR_JSON,
@@ -191,9 +201,18 @@ describe('PackageRelease $install', () => {
     expect(installations[0].version).toBe('1.0.0');
   });
 
-  test('An installed bot is deployed and given a membership', async () => {
+  test('An installed bot is deployed, and only a bot running as itself gets a membership', async () => {
     const identifierSystem = 'https://example.com/' + randomUUID();
-
+    const bot = (value: string, runAsUser: boolean): BundleEntry => ({
+      resource: {
+        resourceType: 'Bot',
+        identifier: [{ system: identifierSystem, value }],
+        name: value,
+        runAsUser,
+        code: 'exports.handler = async () => undefined;',
+      },
+      request: { method: 'PUT', url: `Bot?identifier=${encodeURIComponent(identifierSystem)}|${value}` },
+    });
     // A Bundle can only describe the Bot row. Everything that makes a bot
     // callable -- a membership to run as, and code deployed to the runtime -- has
     // to be done by the operation, or the install reports success and the first
@@ -201,66 +220,56 @@ describe('PackageRelease $install', () => {
     const bundle: Bundle = {
       resourceType: 'Bundle',
       type: 'transaction',
-      entry: [
-        {
-          resource: {
-            resourceType: 'Bot',
-            identifier: [{ system: identifierSystem, value: 'proxy' }],
-            name: 'Installed Proxy',
-            runAsUser: true,
-            code: 'exports.handler = async () => undefined;',
-          },
-          request: {
-            method: 'PUT',
-            url: `Bot?identifier=${encodeURIComponent(identifierSystem)}|proxy`,
-          },
-        },
-      ],
+      entry: [bot('proxy', false), bot('caller', true)],
     };
 
-    const binary = await withTestContext(() =>
-      systemRepo.createResource<Binary>({
-        resourceType: 'Binary',
-        meta: { project: project.id },
-        contentType: ContentType.FHIR_JSON,
-      })
-    );
-    const packageRelease = await withTestContext(() =>
-      systemRepo.createResource<PackageRelease>({
-        resourceType: 'PackageRelease',
-        meta: { project: project.id },
-        package: { reference: 'Package/' + randomUUID() },
-        version: '4.0.0',
-        content: { contentType: ContentType.FHIR_JSON, url: `Binary/${binary.id}` },
-      })
-    );
-    vi.spyOn(storage, 'getBinaryStorage').mockImplementation(
-      () => new MockBinaryStorage(JSON.stringify(bundle)) as unknown as BinaryStorage
-    );
+    // A project with a default Bot policy, which an installed bot must be held to like any other.
+    const customer = await createTestProject({
+      withAccessToken: true,
+      membership: { admin: true },
+      project: { features: ['bots'] },
+    });
+    const botPolicy = await withTestContext(async () => {
+      const policy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: customer.project.id },
+        resource: [{ resourceType: 'Patient', readonly: true }],
+      });
+      await systemRepo.updateResource<Project>({
+        ...customer.project,
+        defaultAccessPolicies: [{ profileType: 'Bot', accessPolicy: createReference(policy) }],
+      });
+      return policy;
+    });
+    const release = await publishRelease(bundle, { version: '4.0.0', project: customer.project.id });
 
     const res = await request(app)
-      .post(`/fhir/R4/PackageRelease/${packageRelease.id}/$install`)
-      .set('Authorization', 'Bearer ' + adminAccessToken)
+      .post(`/fhir/R4/PackageRelease/${release.id}/$install`)
+      .set('Authorization', 'Bearer ' + customer.accessToken)
       .set('Content-Type', ContentType.FHIR_JSON)
       .send({});
     expect(res).toHaveStatus(200);
 
-    const found = await request(app)
-      .get(`/fhir/R4/Bot?identifier=${encodeURIComponent(identifierSystem + '|proxy')}`)
-      .set('Authorization', 'Bearer ' + adminAccessToken);
-    expect(found.body.entry).toHaveLength(1);
-    const installedBot = found.body.entry[0].resource as WithId<Bot>;
-
-    // The deploy attached executable code, which is what the runtime needs.
-    expect(installedBot.executableCode?.url).toBeDefined();
-
-    const membership = await withTestContext(() =>
-      systemRepo.searchOne<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        filters: [{ code: 'profile', operator: Operator.EQUALS, value: `Bot/${installedBot.id}` }],
+    const installed = await withTestContext(() =>
+      systemRepo.searchResources<Bot>({
+        resourceType: 'Bot',
+        filters: [{ code: '_project', operator: Operator.EQUALS, value: customer.project.id }],
       })
     );
-    expect(membership).toBeDefined();
+    const membershipOf = async (name: string): Promise<ProjectMembership | undefined> => {
+      const installedBot = installed.find((b) => b.name === name) as WithId<Bot>;
+      // The deploy attached executable code, which is what the runtime needs.
+      expect(installedBot.executableCode?.url).toBeDefined();
+      return withTestContext(() =>
+        systemRepo.searchOne<ProjectMembership>({
+          resourceType: 'ProjectMembership',
+          filters: [{ code: 'profile', operator: Operator.EQUALS, value: `Bot/${installedBot.id}` }],
+        })
+      );
+    };
+    expect((await membershipOf('proxy'))?.accessPolicy?.reference).toBe(getReferenceString(botPolicy));
+    // It runs as its caller; a membership would let it run as itself from a subscription or cron.
+    expect(await membershipOf('caller')).toBeUndefined();
   });
 
   test('An installed bot that cannot be deployed fails the install', async () => {
@@ -294,11 +303,11 @@ describe('PackageRelease $install', () => {
         contentType: ContentType.FHIR_JSON,
       })
     );
-    const packageRelease = await withTestContext(() =>
+    const packageRelease = await withTestContext(async () =>
       systemRepo.createResource<PackageRelease>({
         resourceType: 'PackageRelease',
         meta: { project: botlessProject.project.id },
-        package: { reference: 'Package/' + randomUUID() },
+        package: { reference: await createPackage(botlessProject.project.id) },
         version: '4.1.0',
         content: { contentType: ContentType.FHIR_JSON, url: `Binary/${binary.id}` },
       })
@@ -369,11 +378,11 @@ describe('PackageRelease $install', () => {
         contentType: ContentType.FHIR_JSON,
       })
     );
-    const packageRelease = await withTestContext(() =>
+    const packageRelease = await withTestContext(async () =>
       systemRepo.createResource<PackageRelease>({
         resourceType: 'PackageRelease',
         meta: { project: txProject.project.id },
-        package: { reference: 'Package/' + randomUUID() },
+        package: { reference: await createPackage(txProject.project.id) },
         version: '1.0.0',
         content: { contentType: ContentType.FHIR_JSON, url: `Binary/${binary.id}` },
       })
@@ -441,6 +450,7 @@ describe('PackageRelease $install', () => {
       systemRepo.createResource<Package>({
         resourceType: 'Package',
         meta: { project: catalogProject.id },
+        identifier: [{ system: PackageIdentifierSystem, value: 'pkg-' + randomUUID() }],
         status: 'active',
         name: 'Linked Catalog Package',
         author: { reference: 'Organization/' + randomUUID() },
@@ -506,7 +516,8 @@ describe('PackageRelease $install', () => {
       entry: [
         {
           resource: {
-            resourceType: 'XYZ', // Invalid resource type to cause processing error
+            resourceType: 'Patient',
+            birthDate: 'not a date', // Invalid value to cause a processing error
           },
           request: {
             method: 'POST',
@@ -526,11 +537,11 @@ describe('PackageRelease $install', () => {
     );
 
     // Create PackageRelease
-    const packageRelease = await withTestContext(() =>
+    const packageRelease = await withTestContext(async () =>
       systemRepo.createResource<PackageRelease>({
         resourceType: 'PackageRelease',
         meta: { project: project.id },
-        package: { reference: 'Package/' + randomUUID() },
+        package: { reference: await createPackage() },
         version: '3.0.0',
         content: {
           contentType: ContentType.FHIR_JSON,
@@ -578,6 +589,21 @@ describe('PackageRelease $install', () => {
   // A minimal install Bundle: one customer-side proxy Bot, which doubles as the
   // probe for whether the install bundle re-ran (see countBots). The setup bot is no
   // longer part of the Bundle — it is published into the impl project instead.
+  // An active Package carrying the package id its install tag uses, as the publisher registers one.
+  async function createPackage(projectId = project.id): Promise<string> {
+    const pkg = await withTestContext(() =>
+      systemRepo.createResource<Package>({
+        resourceType: 'Package',
+        meta: { project: projectId },
+        identifier: [{ system: PackageIdentifierSystem, value: 'pkg-' + randomUUID() }],
+        status: 'active',
+        name: 'Test Package',
+        author: { reference: 'Organization/' + randomUUID() },
+      })
+    );
+    return getReferenceString(pkg);
+  }
+
   function installBundle(identifier: string): Bundle {
     return {
       resourceType: 'Bundle',
@@ -657,11 +683,11 @@ describe('PackageRelease $install', () => {
         valueReference: { reference: 'Project/' + options.implProject },
       });
     }
-    const release = await withTestContext(() =>
+    const release = await withTestContext(async () =>
       systemRepo.createResource<PackageRelease>({
         resourceType: 'PackageRelease',
         meta: { project: releaseProject },
-        package: { reference: options?.packageRef ?? 'Package/' + randomUUID() },
+        package: { reference: options?.packageRef ?? (await createPackage(releaseProject)) },
         version: options?.version ?? '1.0.0',
         content: { contentType: ContentType.FHIR_JSON, url: `Binary/${binary.id}` },
         extension: extension.length > 0 ? extension : undefined,
@@ -927,7 +953,7 @@ describe('PackageRelease $install', () => {
   });
 
   test('Installing a different version over an installed package is refused, not silently skipped', async () => {
-    const packageRef = 'Package/' + randomUUID();
+    const packageRef = await createPackage();
     const { implProject } = await publishImplProjectWithSetupBot('test-setup-v1');
     vi.spyOn(botExecute, 'executeBot').mockResolvedValue({ success: true, logResult: '', returnValue: undefined });
 
@@ -969,7 +995,7 @@ describe('PackageRelease $install', () => {
   });
 
   test('A failed install can still be recovered by a newer release', async () => {
-    const packageRef = 'Package/' + randomUUID();
+    const packageRef = await createPackage();
     const { implProject } = await publishImplProjectWithSetupBot('test-setup-recover');
     vi.spyOn(botExecute, 'executeBot')
       .mockResolvedValueOnce({ success: false, logResult: 'kaboom' })
@@ -1221,32 +1247,65 @@ describe('PackageRelease $install', () => {
       };
     }
 
-    async function installWithSettings(
+    // Each test installs into a project of its own: two packages declaring one secret
+    // name in the same project is refused, so the tests would collide in a shared one.
+    let customer: { project: WithId<Project>; accessToken: string };
+    beforeEach(async () => {
+      const created = await createTestProject({ withAccessToken: true, membership: { admin: true } });
+      customer = { project: created.project, accessToken: created.accessToken };
+    });
+
+    function publishSecretRelease(
       version: string,
-      parameters: Record<string, string>,
       releaseOptions?: { setupBot?: string; implProject?: string }
-    ): Promise<void> {
+    ): Promise<WithId<PackageRelease>> {
       const bundle: Bundle = {
         resourceType: 'Bundle',
-        meta: { project: project.id },
         type: 'transaction',
         entry: [{ resource: questionnaireWithSecret(), request: { method: 'POST', url: 'Questionnaire' } }],
       };
-      const release = await publishRelease(bundle, { version, ...releaseOptions });
-      const res = await request(app)
+      return publishRelease(bundle, { version, project: customer.project.id, ...releaseOptions });
+    }
+
+    function installRelease(
+      release: WithId<PackageRelease>,
+      parameters: Record<string, string>
+    ): Promise<request.Response> {
+      return request(app)
         .post(`/fhir/R4/PackageRelease/${release.id}/$install`)
-        .set('Authorization', 'Bearer ' + adminAccessToken)
+        .set('Authorization', 'Bearer ' + customer.accessToken)
         .set('Content-Type', ContentType.FHIR_JSON)
         .send({
           resourceType: 'Parameters',
           parameter: Object.entries(parameters).map(([name, valueString]) => ({ name, valueString })),
         });
+    }
+
+    async function installWithSettings(
+      version: string,
+      parameters: Record<string, string>,
+      releaseOptions?: { setupBot?: string; implProject?: string }
+    ): Promise<WithId<PackageRelease>> {
+      const release = await publishSecretRelease(version, releaseOptions);
+      const res = await installRelease(release, parameters);
       expect(res.status).toBe(200);
+      return release;
     }
 
     async function projectSecrets(): Promise<Record<string, string | undefined>> {
-      const current = await systemRepo.readResource<Project>('Project', project.id);
+      const current = await systemRepo.readResource<Project>('Project', customer.project.id);
       return Object.fromEntries((current.secret ?? []).map((s) => [s.name, s.valueString]));
+    }
+
+    async function configHash(release: WithId<PackageRelease>): Promise<unknown> {
+      const [installation] = await systemRepo.searchResources<PackageInstallation>({
+        resourceType: 'PackageInstallation',
+        filters: [
+          { code: 'package', operator: Operator.EQUALS, value: release.package.reference as string },
+          { code: '_project', operator: Operator.EQUALS, value: customer.project.id },
+        ],
+      });
+      return installation.extension?.find((e) => e.url === PackageInstallationConfigHashUrl)?.valueString;
     }
 
     test('Writes flagged answers to Project.secret and leaves the rest out', async () => {
@@ -1264,14 +1323,19 @@ describe('PackageRelease $install', () => {
       expect(secrets).not.toHaveProperty('environment');
     });
 
-    test('Rotating a secret replaces it rather than appending a duplicate', async () => {
-      await installWithSettings('31.0.0', { API_KEY: 'sk-old', WEBHOOK_SECRET: 'whsec-old' });
-      await installWithSettings('32.0.0', { API_KEY: 'sk-new', WEBHOOK_SECRET: 'whsec-old' });
+    test('Re-installing with a rotated secret replaces it, and the config hash leaves secrets out', async () => {
+      const release = await installWithSettings('31.0.0', { API_KEY: 'sk-old', WEBHOOK_SECRET: 'whsec-old' });
+      const hashBefore = await configHash(release);
 
-      const current = await systemRepo.readResource<Project>('Project', project.id);
+      // Only a secret changed, so the hash is unchanged; the install must still not be a no-op.
+      const res = await installRelease(release, { API_KEY: 'sk-new', WEBHOOK_SECRET: 'whsec-old' });
+      expect(res.status).toBe(200);
+
+      const current = await systemRepo.readResource<Project>('Project', customer.project.id);
       const apiKeys = (current.secret ?? []).filter((s) => s.name === 'API_KEY');
       expect(apiKeys).toHaveLength(1);
       expect(apiKeys[0].valueString).toBe('sk-new');
+      expect(await configHash(release)).toBe(hashBefore);
     });
 
     test('Records how many secrets were written, without the values', async () => {
@@ -1280,7 +1344,7 @@ describe('PackageRelease $install', () => {
       const events = await systemRepo.searchResources<AuditEvent>({
         resourceType: 'AuditEvent',
         filters: [
-          { code: '_project', operator: Operator.EQUALS, value: project.id },
+          { code: '_project', operator: Operator.EQUALS, value: customer.project.id },
           { code: 'type', operator: Operator.EQUALS, value: 'package-install' },
         ],
         sortRules: [{ code: '_lastUpdated', descending: true }],
@@ -1312,6 +1376,37 @@ describe('PackageRelease $install', () => {
       expect(input.settings).toStrictEqual({ environment: 'staging' });
       expect(secretsWhenRun.API_KEY).toBe('sk-hook');
       expect(secretsWhenRun.WEBHOOK_SECRET).toBe('whsec-hook');
+    });
+
+    test('Refuses a second package declaring a secret name another package declared', async () => {
+      await installWithSettings('34.0.0', { API_KEY: 'sk-first-package', WEBHOOK_SECRET: 'whsec-first' });
+
+      // A different package whose config Questionnaire asks for the same names.
+      const res = await installRelease(await publishSecretRelease('34.0.0'), { API_KEY: 'sk-second-package' });
+      expect(res.status).toBe(409);
+      expect(res.body.issue[0].details.text).toContain('API_KEY');
+      expect((await projectSecrets()).API_KEY).toBe('sk-first-package');
+    });
+
+    test("A package's bots see only the secrets its installation declared", async () => {
+      // Another credential in the project, such as a platform key or another package's.
+      await withTestContext(async () => {
+        const current = await systemRepo.readResource<Project>('Project', customer.project.id);
+        await systemRepo.updateResource<Project>({ ...current, secret: [{ name: 'OTHER_KEY', valueString: 'other' }] });
+      });
+      const { implProject, setupBot } = await publishImplProjectWithSetupBot('test-setup-scoped');
+      vi.spyOn(botExecute, 'executeBot').mockResolvedValue({ success: true, logResult: '', returnValue: undefined });
+      await installWithSettings(
+        '35.0.0',
+        { API_KEY: 'sk-scoped', WEBHOOK_SECRET: 'whsec-scoped' },
+        { setupBot: 'test-setup-scoped', implProject: implProject.id }
+      );
+
+      const runAs = { project: createReference(customer.project) } as ProjectMembership;
+      const secrets = await withTestContext(() => getBotSecrets(setupBot, runAs));
+      expect(secrets.API_KEY?.valueString).toBe('sk-scoped');
+      expect(secrets.WEBHOOK_SECRET?.valueString).toBe('whsec-scoped');
+      expect(secrets).not.toHaveProperty('OTHER_KEY');
     });
   });
 
@@ -1636,7 +1731,6 @@ describe('PackageRelease $install', () => {
           resource: { resourceType: 'Patient', identifier: [{ system: patientSystem, value: 'created' }] },
           request: { method: 'POST', url: 'Patient', ifNoneExist: `identifier=${patientSystem}|created` },
         },
-        { request: { method: 'DELETE', url: `Patient?identifier=${patientSystem}|deleted` } },
       ],
     };
     const release = await publishRelease(bundle, { version: '66.0.0', project: linked.id });
@@ -1649,15 +1743,10 @@ describe('PackageRelease $install', () => {
         status: 'draft',
         title: 'Linked',
       }),
-      created: await systemRepo.createResource({
+      patient: await systemRepo.createResource<Patient>({
         resourceType: 'Patient',
         meta: { project: linked.id },
         identifier: [{ system: patientSystem, value: 'created' }],
-      }),
-      deleted: await systemRepo.createResource({
-        resourceType: 'Patient',
-        meta: { project: linked.id },
-        identifier: [{ system: patientSystem, value: 'deleted' }],
       }),
       installation: await systemRepo.createResource<PackageInstallation>({
         resourceType: 'PackageInstallation',
@@ -1677,8 +1766,8 @@ describe('PackageRelease $install', () => {
       .send({});
     expect(res.status).toBe(200);
 
-    // Nothing in the linked project was matched, rewritten or deleted.
-    for (const resource of Object.values(inLinked)) {
+    // Nothing in the linked project was matched or rewritten.
+    for (const resource of Object.values(inLinked) as WithId<Resource>[]) {
       const current = await withTestContext(() => systemRepo.readResource(resource.resourceType, resource.id));
       expect(current.meta?.versionId).toBe(resource.meta?.versionId);
     }
@@ -1696,6 +1785,140 @@ describe('PackageRelease $install', () => {
     expect(await inCustomer('Questionnaire')).toBe(1);
     expect(await inCustomer('Patient')).toBe(1);
     expect(await inCustomer('PackageInstallation')).toBe(1);
+  });
+
+  async function installationsFor(release: WithId<PackageRelease>): Promise<PackageInstallation[]> {
+    return withTestContext(() =>
+      systemRepo.searchResources<PackageInstallation>({
+        resourceType: 'PackageInstallation',
+        filters: [{ code: 'package', operator: Operator.EQUALS, value: release.package.reference as string }],
+      })
+    );
+  }
+
+  async function installAsAdmin(release: WithId<PackageRelease>): Promise<request.Response> {
+    return request(app)
+      .post(`/fhir/R4/PackageRelease/${release.id}/$install`)
+      .set('Authorization', 'Bearer ' + adminAccessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({});
+  }
+
+  test.each<[string, BundleEntry]>([
+    ['a delete', { request: { method: 'DELETE', url: 'Patient?identifier=https://example.com|1' } }],
+    ['an update by id', { resource: { resourceType: 'Patient' }, request: { method: 'PUT', url: 'Patient/1' } }],
+    [
+      'an access policy',
+      { resource: { resourceType: 'AccessPolicy' }, request: { method: 'POST', url: 'AccessPolicy' } },
+    ],
+    [
+      'a membership',
+      {
+        resource: {
+          resourceType: 'ProjectMembership',
+          project: { reference: 'Project/1' },
+          user: { reference: 'User/1' },
+          profile: { reference: 'Practitioner/1' },
+        },
+        request: { method: 'POST', url: 'ProjectMembership' },
+      },
+    ],
+    [
+      "another package's resource",
+      {
+        resource: { resourceType: 'Patient', meta: { tag: [{ system: PackageInstallTagSystem, code: 'other' }] } },
+        request: { method: 'POST', url: 'Patient' },
+      },
+    ],
+  ])('Refuses an install Bundle with %s before changing anything', async (_, entry) => {
+    const release = await publishRelease({ resourceType: 'Bundle', type: 'transaction', entry: [entry] });
+    const res = await installAsAdmin(release);
+    expect(res.status).toBe(400);
+    expect(await installationsFor(release)).toHaveLength(0);
+  });
+
+  test('Refuses to overwrite a resource the package did not install', async () => {
+    // The customer's own client. `name=` is a prefix match, so the package's conditional finds it.
+    const name = 'Lab ' + randomUUID();
+    const own = await withTestContext(() =>
+      systemRepo.createResource<ClientApplication>({
+        resourceType: 'ClientApplication',
+        meta: { project: project.id },
+        name: name + ' Results Feed',
+      })
+    );
+    const release = await publishRelease({
+      resourceType: 'Bundle',
+      type: 'transaction',
+      entry: [
+        {
+          resource: { resourceType: 'ClientApplication', name },
+          request: { method: 'PUT', url: `ClientApplication?name=${encodeURIComponent(name)}` },
+        },
+      ],
+    });
+
+    const res = await installAsAdmin(release);
+    expect(res.status).toBe(409);
+    expect(res.body.issue[0].details.text).toContain(getReferenceString(own));
+    const current = await withTestContext(() =>
+      systemRepo.readResource<ClientApplication>('ClientApplication', own.id)
+    );
+    expect(current.meta?.versionId).toBe(own.meta?.versionId);
+  });
+
+  test('Of two racing first installs, only one records an installation', async () => {
+    const release = await publishRelease(installBundle('test-proxy-race'));
+    // The other install creates its record just after this one looked for one and found none.
+    const searchOne = Repository.prototype.searchOne;
+    let raced = false;
+    vi.spyOn(Repository.prototype, 'searchOne').mockImplementation(async function (this: Repository, search) {
+      const result = await searchOne.call(this, search);
+      if (search.resourceType === 'PackageInstallation' && !raced) {
+        raced = true;
+        await systemRepo.createResource<PackageInstallation>({
+          resourceType: 'PackageInstallation',
+          meta: { project: project.id },
+          package: release.package,
+          packageRelease: createReference(release),
+          version: release.version,
+          status: 'installing',
+          installedBy: { reference: 'Practitioner/' + randomUUID() },
+        });
+      }
+      return result;
+    });
+
+    const res = await installAsAdmin(release);
+    expect(res.status).toBe(409);
+    expect(await installationsFor(release)).toHaveLength(1);
+  });
+
+  test('Refuses a package that is not active', async () => {
+    const release = await publishRelease(installBundle('test-proxy-end-of-life'));
+    await withTestContext(async () => {
+      const pkg = await systemRepo.readReference<Package>(release.package);
+      await systemRepo.updateResource<Package>({ ...pkg, status: 'end-of-life' });
+    });
+
+    const res = await installAsAdmin(release);
+    expect(res.status).toBe(400);
+    expect(res.body.issue[0].details.text).toContain('only an active package can be installed');
+  });
+
+  test('Refuses a setup bot the installing project cannot reach', async () => {
+    const { implProject } = await publishImplProjectWithSetupBot('test-setup-unreachable');
+    const release = await publishRelease(installBundle('test-proxy-unreachable'), {
+      setupBot: 'test-setup-unreachable',
+      implProject: implProject.id,
+    });
+    const execSpy = vi.spyOn(botExecute, 'executeBot');
+    vi.spyOn(botUtils, 'canProjectReadBot').mockResolvedValue(false);
+
+    const res = await installAsAdmin(release);
+    expect(res.status).toBe(400);
+    expect(res.body.issue[0].details.text).toContain('not reachable');
+    expect(execSpy).not.toHaveBeenCalled();
   });
 
   test('Refuses a super admin caller', async () => {
