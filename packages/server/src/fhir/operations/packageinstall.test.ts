@@ -26,9 +26,11 @@ import * as botExecute from '../../bots/execute';
 import { loadTestConfig } from '../../config/loader';
 import * as storage from '../../storage/loader';
 import type { BinaryStorage } from '../../storage/types';
-import { addTestUser, createTestProject, withTestContext } from '../../test.setup';
+import { addTestUser, createTestProject, getSuperAdminAccessToken, withTestContext } from '../../test.setup';
 import type { Repository, SystemRepository } from '../repo';
 import {
+  PackageImplProjectIdentifierSystem,
+  PackageImplProjectSetting,
   PackageInstallationConfigHashUrl,
   PackageInstallationErrorPhaseUrl,
   PackageReleaseImplProjectUrl,
@@ -262,7 +264,6 @@ describe('PackageRelease $install', () => {
   });
 
   test('An installed bot that cannot be deployed fails the install', async () => {
-
     // No `bots` feature, so the package cannot work in this project at all. The
     // install has to say so rather than record `installed` over a dead bot.
     const botlessProject = await createTestProject({
@@ -411,7 +412,6 @@ describe('PackageRelease $install', () => {
   });
 
   test('Project admin can browse and install a release from a linked catalog project', async () => {
-
     // Catalog project publishes the package and exports the catalog types (option 1: link + export).
     const { project: catalogProject } = await createTestProject({
       project: { exportedResourceType: ['Package', 'PackageRelease'] },
@@ -601,16 +601,24 @@ describe('PackageRelease $install', () => {
   // is how a real publisher ships a post-install hook.
   async function publishImplProjectWithSetupBot(
     setupBotIdentifier: string,
-    options?: { runAsUser?: boolean; exportedResourceType?: Project['exportedResourceType'] }
+    options?: {
+      runAsUser?: boolean;
+      exportedResourceType?: Project['exportedResourceType'];
+      systemSetting?: Project['systemSetting'];
+    }
   ): Promise<{ implProject: WithId<Project>; setupBot: WithId<Bot> }> {
+    const implIdentifier = 'impl-' + randomUUID();
     const implProject = await withTestContext(() =>
       systemRepo.createResource<Project>({
         resourceType: 'Project',
-        name: 'impl-' + randomUUID(),
+        name: implIdentifier,
+        identifier: [{ system: PackageImplProjectIdentifierSystem, value: implIdentifier }],
         features: ['bots'],
         // What the publisher sets: a linked customer resolves impl bots across
         // the link and nothing else.
         exportedResourceType: options?.exportedResourceType ?? ['Bot'],
+        // The marker only a super admin can write, which the publisher stamps on create.
+        systemSetting: options?.systemSetting ?? [{ name: PackageImplProjectSetting, valueString: implIdentifier }],
       })
     );
     const setupBot = await withTestContext(() =>
@@ -1474,5 +1482,123 @@ describe('PackageRelease $install', () => {
       expect(res.status).toBe(400);
       expect(res.body.issue[0].details.text).toContain('all resource types');
     });
+
+    async function install(release: WithId<PackageRelease>, token = adminAccessToken): Promise<request.Response> {
+      return request(app)
+        .post(`/fhir/R4/PackageRelease/${release.id}/$install`)
+        .set('Authorization', 'Bearer ' + token)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({});
+    }
+
+    async function isLinked(implProject: WithId<Project>): Promise<boolean> {
+      const updated = await systemRepo.readResource<Project>('Project', project.id);
+      return !!updated.link?.some((l) => l.project?.reference === 'Project/' + implProject.id);
+    }
+
+    test('Refuses an impl project that carries the identifier but not the marker', async () => {
+      // Any project admin can put the impl identifier on their own project; only
+      // the systemSetting marker says the publisher created it.
+      const { implProject } = await publishImplProjectWithSetupBot('test-setup-unmarked', { systemSetting: [] });
+      const execSpy = vi.spyOn(botExecute, 'executeBot');
+      const release = await publishRelease(installBundle('test-proxy-unmarked'), {
+        version: '60.0.0',
+        setupBot: 'test-setup-unmarked',
+        implProject: implProject.id,
+      });
+
+      const res = await install(release);
+      expect(res.status).toBe(400);
+      expect(res.body.issue[0].details.text).toContain('is not marked as a marketplace impl project');
+
+      // Refused before anything was applied, linked, recorded or run.
+      expect(await countBots('test-proxy-unmarked')).toBe(0);
+      expect(await isLinked(implProject)).toBe(false);
+      expect(await searchInstallations('60.0.0')).toHaveLength(0);
+      expect(execSpy).not.toHaveBeenCalled();
+    });
+
+    test('Refuses a marker that does not match the impl identifier', async () => {
+      const { implProject } = await publishImplProjectWithSetupBot('test-setup-mismatch', {
+        systemSetting: [{ name: PackageImplProjectSetting, valueString: 'some-other-impl-v1' }],
+      });
+      const release = await publishRelease(installBundle('test-proxy-mismatch'), {
+        version: '61.0.0',
+        setupBot: 'test-setup-mismatch',
+        implProject: implProject.id,
+      });
+
+      const res = await install(release);
+      expect(res.status).toBe(400);
+      expect(res.body.issue[0].details.text).toContain('is not marked as a marketplace impl project');
+    });
+
+    test('Refuses an impl project that has a member', async () => {
+      const { implProject } = await publishImplProjectWithSetupBot('test-setup-member');
+      const member = await withTestContext(() =>
+        systemRepo.createResource<ProjectMembership>({
+          resourceType: 'ProjectMembership',
+          meta: { project: implProject.id },
+          project: createReference(implProject),
+          user: { reference: 'User/' + randomUUID() },
+          profile: { reference: 'Practitioner/' + randomUUID() },
+          admin: true,
+        })
+      );
+      const execSpy = vi.spyOn(botExecute, 'executeBot');
+      const release = await publishRelease(installBundle('test-proxy-member'), {
+        version: '62.0.0',
+        setupBot: 'test-setup-member',
+        implProject: implProject.id,
+      });
+
+      const res = await install(release);
+      expect(res.status).toBe(400);
+      expect(res.body.issue[0].details.text).toContain(`must have no members; found ProjectMembership/${member.id}`);
+      expect(await isLinked(implProject)).toBe(false);
+      expect(execSpy).not.toHaveBeenCalled();
+    });
+
+    test('Re-checks an impl project that is already linked', async () => {
+      // The link outlives the check that allowed it, and the setup bot runs out of
+      // the impl project on every re-invoke.
+      const { implProject } = await publishImplProjectWithSetupBot('test-setup-recheck');
+      vi.spyOn(botExecute, 'executeBot').mockResolvedValue({ success: true, logResult: '', returnValue: undefined });
+      const release = await publishRelease(installBundle('test-proxy-recheck'), {
+        version: '63.0.0',
+        setupBot: 'test-setup-recheck',
+        implProject: implProject.id,
+      });
+      expect((await install(release)).status).toBe(200);
+      expect(await isLinked(implProject)).toBe(true);
+
+      await withTestContext(() =>
+        systemRepo.updateResource<Project>({ ...implProject, exportedResourceType: ['Bot', 'Patient'] })
+      );
+      const res = await install(release);
+      expect(res.status).toBe(400);
+      expect(res.body.issue[0].details.text).toContain('must export only Bot resources');
+    });
+  });
+
+  test('Refuses a super admin caller', async () => {
+    // A super admin's searches span every project, so finding the existing
+    // installation or a conditional entry by search could match another project's.
+    const release = await publishRelease(installBundle('test-proxy-superadmin'), { version: '64.0.0' });
+
+    const res = await request(app)
+      .post(`/fhir/R4/PackageRelease/${release.id}/$install`)
+      .set('Authorization', 'Bearer ' + (await getSuperAdminAccessToken()))
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({});
+    expect(res.status).toBe(403);
+
+    const installations = await withTestContext(() =>
+      systemRepo.searchResources<PackageInstallation>({
+        resourceType: 'PackageInstallation',
+        filters: [{ code: 'package', operator: Operator.EQUALS, value: release.package.reference as string }],
+      })
+    );
+    expect(installations).toHaveLength(0);
   });
 });

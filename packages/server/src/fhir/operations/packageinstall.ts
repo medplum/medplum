@@ -17,7 +17,6 @@ import {
   OperationOutcomeError,
   Operator,
   parseSearchRequest,
-  resolveId,
 } from '@medplum/core';
 import type { FhirRepository, FhirRequest, FhirResponse, FhirRouter } from '@medplum/fhir-router';
 import { processBatch } from '@medplum/fhir-router';
@@ -91,6 +90,24 @@ export const PackageReleaseSetupBotUrl = 'https://medplum.com/fhir/StructureDefi
  * pure-declarative Bundle entry cannot cleanly mutate the calling project's link.
  */
 export const PackageReleaseImplProjectUrl = 'https://medplum.com/fhir/StructureDefinition/packageRelease-impl-project';
+
+/**
+ * `identifier.system` the publisher gives a package's shared impl `Project`.
+ *
+ * Must match `PACKAGE_IMPL_PROJECT_IDENTIFIER_SYSTEM` in `@medplum/package-types`.
+ */
+export const PackageImplProjectIdentifierSystem = 'https://medplum.com/package-impl-project';
+
+/**
+ * `Project.systemSetting` name the publisher stamps on every impl project it
+ * creates, valued with the project's impl identifier.
+ *
+ * The identifier alone proves nothing, since any project admin can set
+ * `Project.identifier` on their own project. Only a super admin can write
+ * `systemSetting`, so the pair says the publisher created the project. Must match
+ * `PACKAGE_IMPL_PROJECT_SETTING` in `@medplum/package-types`.
+ */
+export const PackageImplProjectSetting = 'marketplaceImplProject';
 
 /**
  * Extension on a config `Questionnaire.item` marking its answer as a secret, so
@@ -175,7 +192,11 @@ export async function packageInstallHandler(
 ): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
   const { project, membership, systemRepo } = ctx;
-  if (!project.superAdmin && !membership.admin) {
+  // A super admin's searches span every project, and this operation finds the
+  // existing installation and resolves the Bundle's conditional entries by search,
+  // so either could land on another project's resources. Install as an admin of
+  // the project the package is for.
+  if (ctx.repo.isSuperAdmin() || !membership.admin) {
     return [forbidden];
   }
 
@@ -196,6 +217,10 @@ export async function packageInstallHandler(
     validateSettings(questionnaire, settings);
   }
   const configHash = computeConfigHash(settings);
+
+  // Checked on every install rather than only when the link is first added: the
+  // setup bot runs out of this project as the installing admin each time.
+  const implProject = await resolveImplProject(systemRepo, packageRelease);
 
   // Idempotent reconciliation: resolve what (if anything) is already installed.
   const packageRef = getReferenceString(packageRelease.package);
@@ -236,14 +261,16 @@ export async function packageInstallHandler(
     // Link the shared impl project (Ticket 0b: handler-side, idempotent) before
     // the setup-bot phase runs, so the setupBot can resolve impl resources through
     // the link.
-    await linkImplProject(systemRepo, project, packageRelease);
+    if (implProject) {
+      await linkImplProject(systemRepo, project, implProject);
+    }
 
     // Before the setup bot, so a hook can verify the state it will run against, and
     // outside the skip above, so a reconfigure with rotated values takes effect on a
     // re-invoke that resumes past the committed bundle.
     secretsWritten = await writePackageSecrets(systemRepo, project, questionnaire, settings);
 
-    const setupBotResult = await runSetupBot(ctx, packageRelease, installation, settings);
+    const setupBotResult = await runSetupBot(ctx, packageRelease, implProject, installation, settings);
 
     installation = await systemRepo.updateResource<PackageInstallation>(
       clearErrorState({ ...installation, status: 'installed' })
@@ -709,6 +736,7 @@ function toProjectSetting(name: string, value: InstallSettings[string]): Project
 async function runSetupBot(
   ctx: AuthenticatedRequestContext,
   packageRelease: PackageRelease,
+  implProject: WithId<Project> | undefined,
   installation: WithId<PackageInstallation>,
   settings: InstallSettings
 ): Promise<Resource | undefined> {
@@ -723,9 +751,7 @@ async function runSetupBot(
   // the request's Repository is built, so the link this handler just appended is
   // not visible to `ctx.repo` until a later request. Scoping a system search to
   // the declared impl project is deterministic on the first install instead.
-  const implProjectId = resolveId(
-    getReleaseExtensionValue(packageRelease, PackageReleaseImplProjectUrl) as Reference<Project> | undefined
-  );
+  const implProjectId = implProject?.id;
   if (!implProjectId) {
     throw new OperationOutcomeError(
       badRequest(`Release declares setup bot "${setupBotIdentifier}" but no impl project to resolve it from`)
@@ -846,43 +872,93 @@ function describeSetupBotFailure(result: BotExecutionResult): string {
   return 'Setup bot execution failed';
 }
 
-// Appends the shared impl `Project` to the calling `Project.link` if the
-// PackageRelease declares one. Idempotent — a second call with the link already
-// present is a no-op. Runs with system privileges (Ticket 0b resolution).
-async function linkImplProject(
+/**
+ * Reads the shared impl `Project` a release names, and refuses one the publisher
+ * did not create or that has changed since.
+ *
+ * Linking it makes its exports readable to the installing project, and the setup
+ * bot runs out of it as the installing admin, so it must be exactly what the
+ * publisher made:
+ * - marked with {@link PackageImplProjectSetting}, which only a super admin can
+ *   write, matching one of its impl identifiers;
+ * - exporting only `Bot`; an unset or empty `exportedResourceType` exports every
+ *   type, which would turn a catalog row pointing at a PHI-bearing project into a
+ *   leak for every installer;
+ * - with no `ProjectMembership`, since a member could change the bots that every
+ *   installing project runs.
+ * @param systemRepo - System repository.
+ * @param packageRelease - The release being installed.
+ * @returns The impl project, or undefined when the release names none.
+ */
+async function resolveImplProject(
   systemRepo: FhirRepository,
-  project: WithId<Project>,
   packageRelease: PackageRelease
-): Promise<void> {
+): Promise<WithId<Project> | undefined> {
   const implProjectRef = getReleaseExtensionValue(packageRelease, PackageReleaseImplProjectUrl) as
     Reference<Project> | undefined;
   if (!implProjectRef?.reference) {
-    return;
+    return undefined;
   }
-
-  const current = await systemRepo.readResource<Project>('Project', project.id);
-  if (current.link?.some((l) => l.project?.reference === implProjectRef.reference)) {
-    return;
-  }
-
-  // The link makes the impl project readable to everyone who installs the package,
-  // so refuse one that exports more than the bots the package needs. An unset or
-  // empty `exportedResourceType` exports *every* type, which would turn a catalog
-  // row pointing at a PHI-bearing project into a leak for every installer.
   const implProject = await systemRepo.readReference<Project>(implProjectRef);
+  const reference = getReferenceString(implProject);
+
+  const identifierValues = new Set(
+    (implProject.identifier ?? [])
+      .filter((identifier) => identifier.system === PackageImplProjectIdentifierSystem)
+      .map((identifier) => identifier.value)
+  );
+  const marked = (implProject.systemSetting ?? []).some(
+    (setting) =>
+      setting.name === PackageImplProjectSetting && !!setting.valueString && identifierValues.has(setting.valueString)
+  );
+  if (!marked) {
+    throw new OperationOutcomeError(
+      badRequest(
+        `Implementation project ${reference} is not marked as a marketplace impl project; ` +
+          "it needs the publisher's systemSetting marker matching its impl identifier"
+      )
+    );
+  }
+
   const exported = implProject.exportedResourceType ?? [];
   if (exported.length === 0 || exported.some((resourceType) => resourceType !== 'Bot')) {
     throw new OperationOutcomeError(
       badRequest(
-        `Implementation project ${implProjectRef.reference} must export only Bot resources; ` +
+        `Implementation project ${reference} must export only Bot resources; ` +
           `found ${exported.length === 0 ? 'all resource types' : exported.join(', ')}`
       )
     );
   }
 
+  const member = await systemRepo.searchOne<ProjectMembership>({
+    resourceType: 'ProjectMembership',
+    filters: [{ code: 'project', operator: Operator.EQUALS, value: reference }],
+  });
+  if (member) {
+    throw new OperationOutcomeError(
+      badRequest(`Implementation project ${reference} must have no members; found ${getReferenceString(member)}`)
+    );
+  }
+
+  return implProject;
+}
+
+// Appends the shared impl `Project` to the calling `Project.link`. Idempotent: a
+// second call with the link already present is a no-op. Runs with system
+// privileges (Ticket 0b resolution).
+async function linkImplProject(
+  systemRepo: FhirRepository,
+  project: WithId<Project>,
+  implProject: WithId<Project>
+): Promise<void> {
+  const reference = getReferenceString(implProject);
+  const current = await systemRepo.readResource<Project>('Project', project.id);
+  if (current.link?.some((l) => l.project?.reference === reference)) {
+    return;
+  }
   await systemRepo.updateResource<Project>({
     ...current,
-    link: [...(current.link ?? []), { project: { reference: implProjectRef.reference } }],
+    link: [...(current.link ?? []), { project: { reference } }],
   });
 }
 
