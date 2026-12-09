@@ -19,7 +19,8 @@ export interface BookingPaneOptions {
 export interface BookingPane {
   readonly opened: boolean;
   readonly tab: BookingPaneTab;
-  readonly setTab: (tab: BookingPaneTab) => void;
+  /** Shows the other tab once the viewer agrees to lose any answers, clearing every answer but the service facility. */
+  readonly switchTab: (tab: BookingPaneTab) => void;
   /** The booking the pane's Book Appointment tab shows, held while the pane is closed too. */
   readonly draft: NewBookingDraft;
   /** The time the Block Time tab opens on. */
@@ -87,6 +88,23 @@ export function useBookingPane(options: BookingPaneOptions): BookingPane {
     }
   }, [opened, guard, close, open]);
 
+  // Only the shown tab's form is mounted, so a switch drops what was typed into the one being left.
+  const switchTab = useCallback(
+    (next: BookingPaneTab): void => {
+      if (next === tab) {
+        return;
+      }
+      guard(() => {
+        resetDraft({ defaultServiceFacility: serviceFacility });
+        // The Block Time form opens again on the last time clicked, so the highlight goes back to it too.
+        setBlockHighlight(blockRange);
+        resetDirty();
+        setTab(next);
+      });
+    },
+    [tab, guard, resetDraft, serviceFacility, blockRange, resetDirty]
+  );
+
   const selectInterval = useCallback(
     (interval: CalendarSelection): void => {
       if (!opened) {
@@ -104,7 +122,7 @@ export function useBookingPane(options: BookingPaneOptions): BookingPane {
   return {
     opened,
     tab,
-    setTab,
+    switchTab,
     draft,
     blockRange,
     blockHighlight,

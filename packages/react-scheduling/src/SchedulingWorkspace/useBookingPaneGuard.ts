@@ -5,30 +5,29 @@ import type { DiscardGuard } from '../hooks/useDiscardGuard';
 import { useDiscardGuard } from '../hooks/useDiscardGuard';
 
 export interface BookingPaneGuard extends DiscardGuard {
-  readonly onBookingDirtyChange: (dirty: boolean) => void;
-  readonly onBlockDirtyChange: (dirty: boolean) => void;
-  /** Forgets what the forms reported, and any action waiting on them, for a pane that has closed. */
+  /** Where the form on show reports whether it holds answers. */
+  readonly onDirtyChange: (dirty: boolean) => void;
+  /** Forgets what the form reported, and any action waiting on it, for a form that has gone. */
   readonly reset: () => void;
 }
 
 /**
- * Asks before something opened from the calendar replaces a booking pane holding unsaved answers.
+ * Asks before something replaces a booking pane form holding unsaved answers.
  *
- * Both tabs stay mounted and both go when the pane closes, so either one holding answers counts.
+ * Only the shown tab's form is mounted, so it alone reports. A form that goes doesn't report
+ * clearing, so whatever removes it calls `reset`.
  *
- * @returns What each form reports through, the guard, and the props for the dialog that asks.
+ * @returns What the form reports through, the guard, and the props for the dialog that asks.
  */
 export function useBookingPaneGuard(): BookingPaneGuard {
-  const [bookingDirty, setBookingDirty] = useState(false);
-  const [blockDirty, setBlockDirty] = useState(false);
-  const discard = useDiscardGuard(bookingDirty || blockDirty);
+  const [dirty, setDirty] = useState(false);
+  const discard = useDiscardGuard(dirty);
   const { cancel } = discard;
 
   const reset = useCallback((): void => {
-    setBookingDirty(false);
-    setBlockDirty(false);
+    setDirty(false);
     cancel();
   }, [cancel]);
 
-  return { ...discard, onBookingDirtyChange: setBookingDirty, onBlockDirtyChange: setBlockDirty, reset };
+  return { ...discard, onDirtyChange: setDirty, reset };
 }

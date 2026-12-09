@@ -858,10 +858,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       )}
       {showBooking && (
         <SidePane id={bookingPaneId} label="Book appointment" wide>
-          {/* Both panels stay mounted, so switching tabs loses nothing typed into either. */}
           <Tabs
             value={paneTab}
-            onChange={(value) => bookingPane.setTab(value as BookingPaneTab)}
+            onChange={(value) => bookingPane.switchTab(value as BookingPaneTab)}
+            keepMounted={false}
             variant="pills"
             radius="xl"
             classNames={{ root: classes.paneTabs, tab: classes.paneTab, panel: classes.paneTabPanel }}
@@ -885,7 +885,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
                 onChangeProposal={setProposal}
                 onHoverAppointment={offeredTimeHover.hoverAppointment}
                 highlightedAppointment={offeredTimeHover.previewedAppointment}
-                onDirtyChange={discard.onBookingDirtyChange}
+                onDirtyChange={discard.onDirtyChange}
                 onBooked={finishBooking}
               />
             </Tabs.Panel>
@@ -894,7 +894,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
                 candidatesByActorType={candidatesByActorType}
                 defaultRange={bookingPane.blockRange}
                 onChangeTime={bookingPane.setBlockHighlight}
-                onDirtyChange={discard.onBlockDirtyChange}
+                onDirtyChange={discard.onDirtyChange}
                 onBlocked={finishBlock}
               />
             </Tabs.Panel>

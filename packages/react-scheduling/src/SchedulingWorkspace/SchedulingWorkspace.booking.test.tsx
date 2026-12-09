@@ -341,6 +341,12 @@ async function answer(button: 'Keep editing' | 'Discard changes'): Promise<void>
   });
 }
 
+async function chooseTab(name: 'Book Appointment' | 'Block Time'): Promise<void> {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('tab', { name }));
+  });
+}
+
 /**
  * What the calendar is marking.
  * @returns The marked instant, or 'none' while the calendar is marking nothing.
@@ -624,21 +630,30 @@ describe('SchedulingWorkspace booking', () => {
       expect(proposedTime()).toBe('none');
     });
 
-    test('Hides the proposal on the Block Time tab, and draws it again on coming back', async () => {
+    test('Asks before a switch to Block Time, keeping the proposal until the answers are discarded', async () => {
       setup();
       await clickCalendar('tuesday morning');
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseSecondOfferedTime();
-      const proposed = proposedTime();
-      expect(screen.getByTestId('proposed-time')).toHaveAttribute('data-label', 'Draft New Appointment');
+      expect(proposedTime()).toBe('2026-08-17T09:30:00.000Z');
 
-      fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      await chooseTab('Block Time');
+      await answer('Keep editing');
+      expect(screen.getByRole('tab', { name: 'Book Appointment' })).toHaveAttribute('aria-selected', 'true');
+      expect(hasPill('Ultrasound Imaging')).toBe(true);
+      expect(proposedTime()).toBe('2026-08-17T09:30:00.000Z');
+
+      await chooseTab('Block Time');
+      await answer('Discard changes');
+      expect(screen.getByRole('tab', { name: 'Block Time' })).toHaveAttribute('aria-selected', 'true');
       expect(proposedTime()).toBe('none');
 
-      // The form stays mounted behind the Block Time tab, so its time is still there to draw.
-      fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
-      expect(proposedTime()).toBe(proposed);
+      // The Block Time form holds nothing, so coming back asks nothing, and the form starts over.
+      await chooseTab('Book Appointment');
+      expect(discardDialog()).not.toBeInTheDocument();
+      expect(hasPill('Ultrasound Imaging')).toBe(false);
+      expect(proposedTime()).toBe('none');
     });
   });
 
@@ -696,12 +711,9 @@ describe('SchedulingWorkspace booking', () => {
       expect(shading()).toBe(`${OFFERED_9_00}/2026-08-18T13:45:00.000Z,${OFFERED_11_00}/2026-08-18T15:30:00.000Z`);
 
       fireEvent.click(screen.getByRole('button', { name: 'hover shading' }));
-      fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      await chooseTab('Block Time');
+      await answer('Discard changes');
       expect(shading()).toBe('none');
-      expect(previewedTime()).toBe('none');
-
-      // The pointer left the shading to change tabs, so nothing is under it on coming back.
-      fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
       expect(previewedTime()).toBe('none');
     });
 
@@ -931,23 +943,38 @@ describe('SchedulingWorkspace booking', () => {
       expect(calendars()).toStrictEqual([]);
     });
 
-    test('Leaves the Block Time tab to the filters, keeping the booking answers', async () => {
+    test('Leaves the Block Time tab to the filters, and starts the form over on coming back', async () => {
+      // Every calendar at the site, as the filters leave them.
+      const siteCalendars = [
+        'alice-smith-schedule',
+        'schedule-dr-kim',
+        'schedule-dr-martinez',
+        'schedule-dr-rivera',
+        'schedule-dr-okafor',
+        'schedule-dr-chen',
+        'schedule-dr-chen-infusion',
+        'schedule-dr-chen-iron-infusion',
+        'schedule-exam-room-a',
+        'schedule-exam-room-b',
+        'schedule-or-3',
+        'schedule-ultrasound-1',
+        'schedule-ultrasound-2',
+      ];
       setup();
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       expect(calendars()).toStrictEqual(['schedule-dr-rivera']);
 
-      await act(async () => {
-        fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
-      });
+      await chooseTab('Block Time');
+      await answer('Discard changes');
       await settleAutocomplete();
-      expect(calendars()).toContain('schedule-dr-okafor');
+      expect(calendars()).toStrictEqual(siteCalendars);
 
-      await act(async () => {
-        fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
-      });
+      // The form starts over with no visit type, so nothing narrows the site's calendars.
+      await chooseTab('Book Appointment');
       await settleAutocomplete();
-      expect(calendars()).toStrictEqual(['schedule-dr-rivera']);
+      expect(hasPill('Ultrasound Imaging')).toBe(false);
+      expect(calendars()).toStrictEqual(siteCalendars);
     });
 
     test('Ignores the Calendars checklist until details replace the booking pane', async () => {

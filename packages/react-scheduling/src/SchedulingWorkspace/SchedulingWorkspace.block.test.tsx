@@ -9,7 +9,7 @@ import type { CalendarHandle } from '../MultiCalendar/MultiCalendar';
 import { installFindStub } from '../stories/mockFind';
 import { MainClinic } from '../stories/scheduling';
 import { installAutocompleteTimers } from '../test-utils/asyncAutocomplete';
-import { chooseActor, chooseImagingService, MONDAY_MORNING, setupBookingClient } from '../test-utils/bookingForm';
+import { chooseActor, MONDAY_MORNING, setupBookingClient } from '../test-utils/bookingForm';
 import { act, fireEvent, renderWithMedplum, screen, within } from '../test-utils/render';
 import { openFilters } from '../test-utils/workspaceFilters';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
@@ -82,6 +82,13 @@ async function dragCalendar(): Promise<void> {
 async function chooseTab(name: 'Book Appointment' | 'Block Time'): Promise<void> {
   await act(async () => {
     fireEvent.click(screen.getByRole('tab', { name }));
+  });
+}
+
+async function answer(button: 'Keep editing' | 'Discard changes'): Promise<void> {
+  const dialog = screen.getByRole('dialog', { name: 'Discard unsaved changes?' });
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole('button', { name: button }));
   });
 }
 
@@ -229,28 +236,32 @@ describe('SchedulingWorkspace blocking', () => {
     expect(within(details).queryByText(FILTERED_NOTICE)).not.toBeInTheDocument();
   });
 
-  test('Keeps each tab’s answers across a switch, highlighting only the block, and sets its time from a click', async () => {
+  test('Asks before a switch drops the block, then opens it again on the time clicked', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
-    await chooseImagingService();
 
     await chooseTab('Block Time');
     await chooseActor(/Provider/, 'riv', 'Dr. Maya Rivera');
     await dragCalendar();
-    expect(screen.getByLabelText(/^Start/)).toHaveValue('2026-08-18T12:00');
     await act(async () => {
       fireEvent.change(screen.getByLabelText(/^End/), { target: { value: '2026-08-18T15:00' } });
     });
-    expect(markedTime()).toBe(`${TUESDAY_NOON.start.toISOString()}/${new Date(2026, 7, 18, 15).toISOString()}`);
+    const typed = `${TUESDAY_NOON.start.toISOString()}/${new Date(2026, 7, 18, 15).toISOString()}`;
+    expect(markedTime()).toBe(typed);
 
     await chooseTab('Book Appointment');
-    expect(markedTime()).toBe('none');
-    expect(within(pane() as HTMLElement).getByText('Ultrasound Imaging')).toBeInTheDocument();
+    await answer('Keep editing');
+    expect(screen.getByLabelText(/^End/)).toHaveValue('2026-08-18T15:00');
+    expect(markedTime()).toBe(typed);
 
-    // A new click puts the block's times back to the time clicked, keeping the calendars named.
+    await chooseTab('Book Appointment');
+    await answer('Discard changes');
+    expect(screen.queryByLabelText(/^End/)).not.toBeInTheDocument();
+    expect(markedTime()).toBe('none');
+
     await chooseTab('Block Time');
-    await dragCalendar();
+    expect(screen.getByLabelText(/^Start/)).toHaveValue('2026-08-18T12:00');
     expect(screen.getByLabelText(/^End/)).toHaveValue('2026-08-18T13:00');
     expect(markedTime()).toBe(`${TUESDAY_NOON.start.toISOString()}/${TUESDAY_NOON.end.toISOString()}`);
-    expect(screen.getByRole('button', { name: 'Block Time on 1 Calendar' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Block Time' })).toBeDisabled();
   });
 });
