@@ -1,0 +1,10 @@
+---
+description: FHIR typing and prior authorization meaning for coverage, claim and ClaimResponse code
+alwaysApply: true
+---
+- Use the generated types from @medplum/fhirtypes for FHIR resources.
+- Take codes and value sets from the FHIR R4 specification and the Da Vinci Prior Authorization Support guide, and invent none.
+- Treat a ClaimResponse with use preauthorization as a prior authorization response, not a payment claim.
+- Read ClaimResponse.outcome as processing status: queued, complete, error or partial. Complete means the payer finished processing without errors and does not mean approved.
+- Read the decision from the review action and adjudication data the profile defines, never from outcome alone.
+- When outcome or the authorization period is missing or unrecognized, show Status unavailable instead of guessing.

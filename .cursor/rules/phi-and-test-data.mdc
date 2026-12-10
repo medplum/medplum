@@ -1,0 +1,8 @@
+---
+description: Synthetic data only; keep protected health information out of code, tests, logs and prompts
+alwaysApply: true
+---
+- Use synthetic data in every fixture, example, test, log line and prompt.
+- Make synthetic values plainly fake, such as the name Test Patient One and identifiers that start with SYN-.
+- Keep all 18 HIPAA identifier types out of code, comments and test data, including IP addresses, device identifiers and full dates of birth.
+- Describe a real record in general terms and copy no value from it.

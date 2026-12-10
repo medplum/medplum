@@ -1,0 +1,8 @@
+---
+description: Audit records and least privilege access for code that reads or writes patient data
+alwaysApply: true
+---
+- Give every new path that reads or writes patient data an AuditEvent record with type, agent, entity and outcome.
+- Surface an audit failure instead of dropping the record silently.
+- Grant access through an AccessPolicy that allows only what the role needs.
+- Never subscribe to AuditEvent changes.
