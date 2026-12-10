@@ -73,8 +73,9 @@ export async function hasExternalAuth(email: string): Promise<boolean> {
 }
 
 function getEmailDomain(email: string): string {
-  // The local part of an email address can contain a quoted "@", so the domain starts after the last one
-  return email.slice(email.lastIndexOf('@') + 1);
+  // The local part of an email address can contain a quoted "@", so the domain starts after the last one.
+  // Domains are case-insensitive; the external auth callback compares against a lowercased email.
+  return email.slice(email.lastIndexOf('@') + 1).toLowerCase();
 }
 
 /**

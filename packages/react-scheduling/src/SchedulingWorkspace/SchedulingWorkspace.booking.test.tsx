@@ -739,6 +739,20 @@ describe('SchedulingWorkspace booking', () => {
       fireEvent.mouseLeave(timeButton(/^9:15/));
       expect(previewedTime()).toBe('none');
     });
+
+    test('Drops a time hovered in the form once the Block Time tab hides it', async () => {
+      setup();
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      fireEvent.mouseEnter(timeButton(/^9:15/));
+      expect(previewedTime()).toBe(OFFERED_9_15);
+
+      // Changing tabs moves the pointer off the time without the form seeing it leave.
+      fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      expect(previewedTime()).toBe('none');
+      fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
+      expect(previewedTime()).toBe('none');
+    });
   });
 
   describe('Visit types that require information supporting prior authorization', () => {
@@ -1008,6 +1022,40 @@ describe('SchedulingWorkspace booking', () => {
       await settleAutocomplete();
       pane = screen.getByRole('region', { name: 'Book appointment' });
       expect(within(pane).getByText('Uro Associates - Satellite')).toBeInTheDocument();
+    });
+
+    test("Leaves the filters and their calendars as they were once the form's facility is cleared", async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      await chooseImagingService();
+      const filtered = calendars();
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      await removePill('Uro Associates - Main Clinic');
+      expect(calendars()).toStrictEqual(filtered);
+
+      toggle('Show Calendar Filters');
+      await answer('Discard changes');
+      const filters = screen.getByRole('group', { name: 'Filter calendars' });
+      expect(within(filters).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+      expect(within(filters).getByText('Ultrasound Imaging')).toBeInTheDocument();
+    });
+
+    test('Opens the form with no facility when the filters hold none', async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      await removePill('Uro Associates - Main Clinic');
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      const pane = screen.getByRole('region', { name: 'Book appointment' });
+      expect(within(pane).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+      expect(within(pane).getByText('Choose a service facility first.')).toBeInTheDocument();
     });
 
     test('Counts no filters on the toggle while the form decides the calendar', async () => {

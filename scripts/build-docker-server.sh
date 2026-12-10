@@ -33,6 +33,16 @@ tar \
   packages/fhir-router/package.json \
   packages/server/package.json
 
+# Download and validate GeoIP databases into packages/server/geoip.
+# If DB-IP is down or rate limiting, set SKIP_GEOIP=1 (in CI, the SKIP_GEOIP repository variable)
+# to ship the image without them. The server runs normally without the data; IP lookups are disabled.
+if [[ "${SKIP_GEOIP:-}" == "1" ]]; then
+  echo "SKIP_GEOIP=1: skipping GeoIP download; image will not include GeoIP databases"
+  mkdir -p packages/server/geoip
+else
+  ./scripts/download-geoip.sh
+fi
+
 # Build server "runtime" tarball
 tar \
   --no-xattrs \
@@ -45,7 +55,8 @@ tar \
   packages/core/dist \
   packages/definitions/dist \
   packages/fhir-router/dist \
-  packages/server/dist
+  packages/server/dist \
+  packages/server/geoip
 
 # Supply chain attestations
 # See: https://docs.docker.com/scout/policy/#supply-chain-attestations
