@@ -32,6 +32,14 @@ interface SealedValue {
 }
 
 /**
+ * Returns true if the server has EncryptedSecret keys configured.
+ * @returns True if `encryptedSecretKeys` has at least one key.
+ */
+export function isSecretEncryptionConfigured(): boolean {
+  return !!getConfig().encryptedSecretKeys?.length;
+}
+
+/**
  * Encrypts a value under the active key.
  * @param context - The context to bind to the value.
  * @param plaintext - The value to encrypt.
