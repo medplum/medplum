@@ -43,7 +43,6 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import type { BookableActorType } from '../actors';
 import { BOOKABLE_ACTOR_TYPES } from '../actors';
 import type { AppointmentBooking } from '../AppointmentFinder/AppointmentBookingForm';
-import { AppointmentBookingForm } from '../AppointmentFinder/AppointmentBookingForm';
 import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
 import { getCandidateDisplay, searchScheduleCandidates } from '../AppointmentFinder/AppointmentFinder.schedules';
 import type { AppointmentWrite } from '../AppointmentFinder/AppointmentFinder.writes';
@@ -54,10 +53,11 @@ import { DiscardChangesModal } from '../ConfirmModal/DiscardChangesModal';
 import { useSchedulingResources } from '../hooks/useSchedulingResources';
 import type { CalendarHandle, MultiCalendarSource } from '../MultiCalendar/MultiCalendar';
 import { MultiCalendar } from '../MultiCalendar/MultiCalendar';
-import { formatZonedTime } from '../timezones';
 import type { CalendarRangeInfo, DateTimeRange } from '../types';
 import { AppointmentDetails } from './AppointmentDetails/AppointmentDetails';
-import { BlockTimeForm } from './BlockTimeForm/BlockTimeForm';
+import { BlockPane } from './BlockPane';
+import { BookingPane } from './BookingPane';
+import { CalendarControlActive, CalendarControlProvider, useCalendarControls } from './CalendarControl';
 import type { CalendarFilterSite } from './CalendarFilters';
 import { CalendarFilters } from './CalendarFilters';
 import type { ServiceTypeLegendItem } from './CalendarLegend';
@@ -78,9 +78,7 @@ import {
 import { SlotDetails } from './SlotDetails';
 import type { BookingPaneTab } from './useBookingPane';
 import { useBookingPane } from './useBookingPane';
-import { useBookingShading } from './useBookingShading';
 import { useCalendarFilters } from './useCalendarFilters';
-import { useOfferedTimeHover } from './useOfferedTimeHover';
 
 type CandidatesByActorType = Readonly<Record<BookableActorType, ScheduleCandidate[]>>;
 
@@ -232,6 +230,14 @@ export interface SchedulingWorkspaceProps {
  * @returns A React Node with the coordinated Calendars panel + calendar UI in it
  */
 export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Element {
+  return (
+    <CalendarControlProvider>
+      <SchedulingWorkspaceContent {...props} />
+    </CalendarControlProvider>
+  );
+}
+
+function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Element {
   const {
     procedureBinding,
     diagnosisBinding,
@@ -263,17 +269,6 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     setRange(nextRange);
     setPeriod(nextPeriod);
   }, []);
-  // The days both drawn and in the view's period: a month view's grid reaches into the months
-  // beside it, and a Weekdays view's period keeps the weekend its grid hides.
-  const searchRange = useMemo(
-    () =>
-      range &&
-      period && {
-        start: new Date(Math.max(range.start.getTime(), period.start.getTime())),
-        end: new Date(Math.min(range.end.getTime(), period.end.getTime())),
-      },
-    [range, period]
-  );
 
   // What was selected
   const [selectedAppointment, setSelectedAppointment] = useState<WithId<Appointment>>();
@@ -283,8 +278,6 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 
   const calendarRef = useRef<CalendarHandle>(null);
 
-  // The visit the booking form would book, drawn on the calendar.
-  const [proposal, setProposal] = useState<Appointment>();
   const [calendarsOpen, setCalendarsOpen] = useState(false);
   const sidebarId = useId();
   const appliedFiltersId = useId();
@@ -298,28 +291,21 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     setSelectedSlot(undefined);
     setNewBlockSlots(undefined);
   }, []);
-  const bookingPane = useBookingPane({
-    draft: { defaultServiceFacility, canBypassSchedulingRules, allowRecurring: true, searchRange },
-    onOpen: closeForBookingPane,
-  });
+  const bookingPane = useBookingPane({ onOpen: closeForBookingPane });
   const { tab: paneTab, discard, close: closeBooking } = bookingPane;
   const { guard } = discard;
-
-  // Blocking time isn't tied to what the form would book, so on the Block Time tab the filters decide the calendars,
-  // and nothing is shaded or previewed.
-  const formShown = bookingPane.opened && paneTab === 'appointment';
-  const { filters, changeFilters, calendarFollowsForm, activeFilters, searchedServices } = useCalendarFilters({
-    draft: bookingPane.draft,
-    bookingOpen: bookingPane.opened,
-    formShown,
-    defaultServiceFacility,
-  });
-  const bookingShading = useBookingShading({ draft: bookingPane.draft, formShown, range });
-  const offeredTimeHover = useOfferedTimeHover({
-    draft: bookingPane.draft,
-    formShown,
-    onSelectInterval: bookingPane.selectInterval,
-  });
+  // The pane on show controls what the calendar marks, its clicks taking the place of the workspace's.
+  const controls = useCalendarControls();
+  const { formFilters } = controls;
+  const {
+    filters,
+    changeFilters,
+    onlyServiceFacility,
+    pickServiceFacility,
+    calendarFollowsForm,
+    activeFilters,
+    searchedServices,
+  } = useCalendarFilters({ formFilters, defaultServiceFacility });
   const activeServiceFacilities = activeFilters.serviceFacilities;
   const serviceFacilitiesKey = getFacilitiesKey(activeServiceFacilities);
   const searchKey = `${serviceFacilitiesKey}|${(searchedServices ?? []).map(getReferenceString).join(',')}`;
@@ -381,12 +367,12 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     () => getCheckedCandidates(candidatesByActorType, deselectedIds),
     [candidatesByActorType, deselectedIds]
   );
-  const { selections } = bookingPane.draft;
+  const formSelections = formFilters?.selections;
   const formCandidates = useMemo(
-    () => getFormCandidates(candidatesByActorType, selections),
-    [candidatesByActorType, selections]
+    () => formSelections && getFormCandidates(candidatesByActorType, formSelections),
+    [candidatesByActorType, formSelections]
   );
-  const activeCandidates = calendarFollowsForm ? formCandidates : checkedCandidates;
+  const activeCandidates = calendarFollowsForm && formCandidates ? formCandidates : checkedCandidates;
 
   const schedules = useMemo(() => activeCandidates.map((c) => c.schedule), [activeCandidates]);
   const {
@@ -473,28 +459,18 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 
   // Kept apart from the saved sources, so moving the pointer doesn't filter and group them again. Not clickable:
   // there is nothing booked yet to open.
-  const { previewedAppointment } = offeredTimeHover;
-  const draftSources = useMemo(() => {
-    const toSource = (appointment: Appointment, label: string): MultiCalendarSource => {
-      const reference = extractServiceTypeReferences(appointment.serviceType)[0]?.reference;
-      return {
-        color: reference ? serviceColor(reference) : 'gray',
-        slots: [],
-        appointments: [appointment],
-        interactive: false,
-        label,
-      };
-    };
-    // Hidden with the Book Appointment tab, as the selection follows the tab on show.
-    const drawnProposal = paneTab === 'appointment' ? proposal : undefined;
-    return [
-      ...(drawnProposal ? [{ ...toSource(drawnProposal, 'Draft New Appointment'), draft: true }] : []),
-      ...(previewedAppointment
-        ? [{ ...toSource(previewedAppointment, getPreviewLabel(previewedAppointment)), draft: true, preview: true }]
-        : []),
-    ];
-  }, [paneTab, proposal, previewedAppointment, serviceColor]);
-  const sources = useMemo(() => [...savedSources, ...draftSources], [savedSources, draftSources]);
+  const { drafts } = controls;
+  const sources = useMemo(
+    () => [
+      ...savedSources,
+      ...(drafts ?? []).map(({ appointment, label, preview }): MultiCalendarSource => {
+        const reference = extractServiceTypeReferences(appointment.serviceType)[0]?.reference;
+        const color = reference ? serviceColor(reference) : 'gray';
+        return { color, slots: [], appointments: [appointment], interactive: false, label, draft: true, preview };
+      }),
+    ],
+    [savedSources, drafts, serviceColor]
+  );
 
   const { timezones, anyUnknown } = useMemo(() => getCalendarTimezones(activeCandidates), [activeCandidates]);
 
@@ -716,7 +692,6 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   // closes the others, so this only decides which wins if they ever hold something together.
   const showSlot = openSlot !== undefined && openAppointment === undefined;
   const showBooking = bookingPane.opened && openAppointment === undefined && openSlot === undefined;
-  const blocking = showBooking && paneTab === 'block';
 
   return (
     <div
@@ -749,9 +724,9 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
           className={classes.multiCalendar}
           sources={sources}
           onRangeChange={changeRange}
-          shading={bookingShading.shading}
-          shadingColor={bookingShading.shadingColor}
-          onHoverShading={offeredTimeHover.hoverShading}
+          shading={controls.shading?.ranges}
+          shadingColor={controls.shading?.color}
+          onHoverShading={controls.shading?.onHover}
           toolbarStart={
             <>
               <Indicator disabled={!appliedFiltersLabel} color="blue" size={8} offset={5}>
@@ -797,10 +772,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
             </Tooltip>
           }
           loading={candidatesLoading || resourcesLoading || servicesPending}
-          onSelectInterval={offeredTimeHover.selectInterval}
+          onSelectInterval={controls.clicks ?? bookingPane.selectInterval}
           onSelectAppointment={selectAppointment}
           onSelectSlot={selectSlot}
-          selection={(blocking && bookingPane.blockHighlight) || null}
+          selection={controls.highlight ?? null}
           selectedId={openAppointment?.id ?? openSlot?.id}
         />
         <div className={classes.footer}>
@@ -874,29 +849,34 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
               <Divider />
             </Stack>
             <Tabs.Panel value="appointment">
-              <AppointmentBookingForm
-                draft={bookingPane.draft}
-                nextRange={period && { label: getNextRangeLabel(period), onClick: goToNextRange }}
-                procedureBinding={procedureBinding}
-                diagnosisBinding={diagnosisBinding}
-                mrnSystem={mrnSystem}
-                commentMaxLength={appointmentCommentMaxLength}
-                appointmentExtensions={appointmentExtensions}
-                onChangeProposal={setProposal}
-                onHoverAppointment={offeredTimeHover.hoverAppointment}
-                highlightedAppointment={offeredTimeHover.previewedAppointment}
-                onDirtyChange={discard.onBookingDirtyChange}
-                onBooked={finishBooking}
-              />
+              <CalendarControlActive.Provider value={paneTab === 'appointment'}>
+                <BookingPane
+                  defaultServiceFacility={onlyServiceFacility}
+                  openedOn={bookingPane.openedOn}
+                  canBypassSchedulingRules={canBypassSchedulingRules}
+                  onPickServiceFacility={pickServiceFacility}
+                  range={range}
+                  period={period}
+                  onNextRange={goToNextRange}
+                  procedureBinding={procedureBinding}
+                  diagnosisBinding={diagnosisBinding}
+                  mrnSystem={mrnSystem}
+                  commentMaxLength={appointmentCommentMaxLength}
+                  appointmentExtensions={appointmentExtensions}
+                  onDirtyChange={discard.onBookingDirtyChange}
+                  onBooked={finishBooking}
+                />
+              </CalendarControlActive.Provider>
             </Tabs.Panel>
             <Tabs.Panel value="block">
-              <BlockTimeForm
-                candidatesByActorType={candidatesByActorType}
-                defaultRange={bookingPane.blockRange}
-                onChangeTime={bookingPane.setBlockHighlight}
-                onDirtyChange={discard.onBlockDirtyChange}
-                onBlocked={finishBlock}
-              />
+              <CalendarControlActive.Provider value={paneTab === 'block'}>
+                <BlockPane
+                  candidatesByActorType={candidatesByActorType}
+                  defaultRange={bookingPane.openedOn}
+                  onDirtyChange={discard.onBlockDirtyChange}
+                  onBlocked={finishBlock}
+                />
+              </CalendarControlActive.Provider>
             </Tabs.Panel>
           </Tabs>
         </SidePane>
@@ -976,31 +956,6 @@ function useAppointmentServices(
   }, [medplum, referencesKey]);
 
   return services;
-}
-
-/**
- * Labels a previewed time, time first, as a short visit's one line is cut off after a few words.
- * @param offered - The offered time being previewed.
- * @returns The label.
- */
-function getPreviewLabel(offered: Appointment): string {
-  return `${formatZonedTime(new Date(offered.start as string))} · Proposed`;
-}
-
-/**
- * Names the button paging the calendar on, by how many days it has on show.
- * @param period - The period on show, `end` exclusive.
- * @returns The button's label.
- */
-function getNextRangeLabel(period: DateTimeRange): string {
-  const days = Math.round((period.end.getTime() - period.start.getTime()) / (24 * 60 * 60 * 1000));
-  if (days <= 1) {
-    return 'Next day';
-  }
-  if (days < 5) {
-    return `Next ${days} days`;
-  }
-  return days <= 7 ? 'Next week' : 'Next month';
 }
 
 function getFacilitiesKey(serviceFacilities: readonly CalendarFilterSite[] | undefined): string {
