@@ -5,84 +5,116 @@ import {
   InvokeModelCommand,
   InvokeModelWithResponseStreamCommand,
 } from '@aws-sdk/client-bedrock-runtime';
-import type { AnthropicMessagesProvider, AnthropicProviderError } from '../../ai/anthropic/types';
-import { anthropicErrorType } from '../../ai/anthropic/types';
+import { SignatureV4 } from '@smithy/signature-v4';
+import type { AiProvider, AiProviderError, AnthropicMessagesApi, OpenAiTransport } from '../../ai/types';
+import { AiUpstreamError } from '../../ai/types';
 
 /** The `anthropic_version` that Bedrock requires in place of the `anthropic-version` header. */
 export const BEDROCK_ANTHROPIC_VERSION = 'bedrock-2023-05-31';
-
-/** An Anthropic model ID on Bedrock, optionally with a cross-region inference profile prefix. */
-const BEDROCK_ANTHROPIC_MODEL = /^((us|eu|apac|global)\.)?anthropic\.claude-[a-z0-9.:-]+$/;
 
 const DEFAULT_ERROR_MESSAGE = 'Upstream model error';
 
 /** Text that identifies server-side resources rather than the request. */
 const SERVER_DETAIL = /arn:|\d{12}/i;
 
-/** Serves the Anthropic Messages API with Anthropic models on AWS Bedrock. */
-export class BedrockAnthropicProvider implements AnthropicMessagesProvider {
-  private readonly client: BedrockRuntimeClient;
+const providers = new Map<string, BedrockProvider>();
+
+/**
+ * Returns the Bedrock provider for a region.
+ * @param region - The AWS region to call Bedrock in.
+ * @returns The provider.
+ */
+export function getBedrockProvider(region: string): BedrockProvider {
+  let provider = providers.get(region);
+  if (!provider) {
+    provider = new BedrockProvider(region);
+    providers.set(region, provider);
+  }
+  return provider;
+}
+
+/**
+ * Serves AI requests with the models on AWS Bedrock, using the server's AWS credentials.
+ *
+ * Bedrock serves each model in one or more formats: Anthropic models in the Anthropic Messages format
+ * (through InvokeModel), and other models in the OpenAI Chat Completions format. Requests are sent to the
+ * Bedrock API for their format, and a model that does not support that format is rejected by Bedrock.
+ * Which models the server may call is set by its IAM policy.
+ */
+export class BedrockProvider implements AiProvider {
+  readonly anthropic: AnthropicMessagesApi;
+  readonly openai: OpenAiTransport;
 
   /**
    * @param region - The AWS region to call Bedrock in.
    */
   constructor(region: string) {
-    this.client = new BedrockRuntimeClient({ region });
-  }
-
-  isModelSupported(model: string): boolean {
-    return BEDROCK_ANTHROPIC_MODEL.test(model);
-  }
-
-  async createMessage(
-    model: string,
-    body: Record<string, unknown>,
-    betas: string[],
-    signal: AbortSignal
-  ): Promise<string> {
-    const command = new InvokeModelCommand(toBedrockCommand(model, body, betas));
-    const output = await this.client.send(command, { abortSignal: signal });
-    return output.body.transformToString();
-  }
-
-  async streamMessage(
-    model: string,
-    body: Record<string, unknown>,
-    betas: string[],
-    signal: AbortSignal
-  ): Promise<AsyncIterable<string>> {
-    const command = new InvokeModelWithResponseStreamCommand(toBedrockCommand(model, body, betas));
-    const output = await this.client.send(command, { abortSignal: signal });
-    return decodeChunks(output.body);
+    const client = new BedrockRuntimeClient({ region });
+    this.anthropic = {
+      createMessage: async (model, body, betas, signal) => {
+        const command = new InvokeModelCommand(toBedrockCommand(model, body, betas));
+        const output = await client.send(command, { abortSignal: signal });
+        return output.body.transformToString();
+      },
+      streamMessage: async (model, body, betas, signal) => {
+        const command = new InvokeModelWithResponseStreamCommand(toBedrockCommand(model, body, betas));
+        const output = await client.send(command, { abortSignal: signal });
+        return decodeChunks(output.body);
+      },
+    };
+    this.openai = {
+      post: async (path, body, signal) => {
+        const hostname = `bedrock-runtime.${region}.amazonaws.com`;
+        const signer = new SignatureV4({
+          service: 'bedrock',
+          region,
+          credentials: client.config.credentials,
+          sha256: client.config.sha256,
+        });
+        const signed = await signer.sign({
+          method: 'POST',
+          protocol: 'https:',
+          hostname,
+          path: `/openai/v1${path}`,
+          headers: { host: hostname, 'content-type': 'application/json' },
+          body,
+        });
+        return fetch(`https://${hostname}/openai/v1${path}`, {
+          method: 'POST',
+          headers: signed.headers,
+          body,
+          signal,
+        });
+      },
+    };
   }
 
   /**
-   * Converts a Bedrock SDK error to an HTTP status and an Anthropic error body.
+   * Converts a Bedrock error to an HTTP status and message.
    *
-   * Request validation messages describe the request body, so they are returned as is.
-   * Every other error gets a generic message; the status and error type identify the failure.
-   * An upstream 401, or a 403 that names server-side resources, describes the server's own
-   * configuration, so it is returned as 500 and flagged as `misconfigured`. Any other upstream 403
-   * means the model is not enabled for the account, so it is returned as 404.
-   * @param err - The error thrown by the Bedrock SDK.
-   * @returns The HTTP status, the Anthropic error body, and whether the server is misconfigured.
+   * Request validation messages describe the request body, so they are returned as is unless they
+   * name server-side resources. Every other error gets a generic message; the status identifies the failure.
+   * An upstream 401 means the server's own credentials were rejected, so it is returned as 500 and
+   * flagged as `misconfigured`. An upstream 403 means the server's IAM policy does not allow the model,
+   * so it is returned as 404.
+   * @param err - The error thrown by the Bedrock SDK, or an error response from the OpenAI-format API.
+   * @returns The HTTP status, the message, and whether the server is misconfigured.
    */
-  toError(err: unknown): AnthropicProviderError {
+  toError(err: unknown): AiProviderError {
     const e = err as { name?: string; $metadata?: { httpStatusCode?: number }; message?: string };
-    const upstream = e.$metadata?.httpStatusCode ?? 500;
-    const serverDetail = !e.message || SERVER_DETAIL.test(e.message);
-    const misconfigured = upstream === 401 || (upstream === 403 && serverDetail);
-    let status = upstream;
-    let message = DEFAULT_ERROR_MESSAGE;
-    if (misconfigured) {
-      status = 500;
-    } else if (upstream === 403) {
-      status = 404;
-      message = 'Model not available';
-    } else if (e.name === 'ValidationException' && e.message && !serverDetail) {
-      message = e.message;
+    const upstream = err instanceof AiUpstreamError ? err.status : (e.$metadata?.httpStatusCode ?? 500);
+    if (upstream === 401) {
+      return { status: 500, message: DEFAULT_ERROR_MESSAGE, misconfigured: true };
     }
-    return { status, body: { type: 'error', error: { type: anthropicErrorType(status), message } }, misconfigured };
+    if (upstream === 403) {
+      return { status: 404, message: 'Model not available', misconfigured: false };
+    }
+    const describesRequest = e.name === 'ValidationException' || err instanceof AiUpstreamError;
+    const message =
+      upstream < 500 && describesRequest && e.message && !SERVER_DETAIL.test(e.message)
+        ? e.message
+        : DEFAULT_ERROR_MESSAGE;
+    return { status: upstream, message, misconfigured: false };
   }
 }
 
