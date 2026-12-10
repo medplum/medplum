@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { useMantineTheme } from '@mantine/core';
-import { createReference, ServiceTypeReferenceURI } from '@medplum/core';
+import type { MantineColor } from '@mantine/core';
+import { DEFAULT_THEME, Text, useMantineTheme } from '@mantine/core';
+import {
+  createReference,
+  RecurrenceIdExtensionURI,
+  ServiceTypeReferenceURI,
+  toAppointmentSiteReference,
+} from '@medplum/core';
 import type {
   Appointment,
   Device,
@@ -14,7 +20,10 @@ import type {
 import { DrAliceSmith, DrAliceSmithSchedule, HomerSimpson, MargeSimpson } from '@medplum/mock';
 import type { Meta } from '@storybook/react';
 import type { JSX } from 'react';
+import { useState } from 'react';
 import { withFixtures, withMockedDate } from '../stories/decorators';
+import { MainClinic } from '../stories/scheduling';
+import type { DateTimeRange } from '../types';
 import type { MultiCalendarSource } from './MultiCalendar';
 import { MultiCalendar } from './MultiCalendar';
 
@@ -93,6 +102,7 @@ export const Basic = (): JSX.Element => {
           start: '2020-05-05T17:00:00Z',
           end: '2020-05-05T18:00:00Z',
           slot: [{ reference: 'Slot/slot-1' }, { reference: 'Slot/slot-2' }],
+          supportingInformation: [toAppointmentSiteReference(MainClinic)],
           participant: [
             {
               status: 'accepted',
@@ -156,6 +166,7 @@ export const Basic = (): JSX.Element => {
           start: '2020-05-05T17:00:00Z',
           end: '2020-05-05T18:00:00Z',
           slot: [{ reference: 'Slot/slot-r1-1' }],
+          supportingInformation: [toAppointmentSiteReference(MainClinic)],
           participant: [
             {
               status: 'accepted',
@@ -178,6 +189,7 @@ export const Basic = (): JSX.Element => {
           start: '2020-05-05T16:00:00Z',
           end: '2020-05-05T17:00:00Z',
           slot: [],
+          supportingInformation: [toAppointmentSiteReference(MainClinic)],
           participant: [
             {
               status: 'accepted',
@@ -196,6 +208,7 @@ export const Basic = (): JSX.Element => {
           start: '2020-05-04T16:15:00Z',
           end: '2020-05-04T17:00:00Z',
           slot: [],
+          supportingInformation: [toAppointmentSiteReference(MainClinic)],
           participant: [
             {
               status: 'accepted',
@@ -220,6 +233,7 @@ export const Basic = (): JSX.Element => {
           start: '2020-05-04T17:30:00Z',
           end: '2020-05-04T18:15:00Z',
           slot: [],
+          supportingInformation: [toAppointmentSiteReference(MainClinic)],
           participant: [
             {
               status: 'accepted',
@@ -267,6 +281,7 @@ const sampleSources: MultiCalendarSource[] = [
         status: 'booked',
         start: '2020-05-06T17:30:00Z',
         end: '2020-05-06T18:30:00Z',
+        supportingInformation: [toAppointmentSiteReference(MainClinic)],
         participant: [
           {
             status: 'accepted',
@@ -316,6 +331,7 @@ const sampleSources: MultiCalendarSource[] = [
         start: '2020-05-05T18:00:00Z',
         end: '2020-05-05T19:00:00Z',
         slot: [],
+        supportingInformation: [toAppointmentSiteReference(MainClinic)],
         participant: [
           {
             status: 'accepted',
@@ -363,6 +379,48 @@ export const WithHoursOfAvailability = (): JSX.Element => {
   );
 };
 
+// In the week of the mocked Monday, May 4. Thursday's evening block runs past midnight into Friday.
+const shading: DateTimeRange[] = [
+  { start: new Date(2020, 4, 4, 8), end: new Date(2020, 4, 4, 12) },
+  { start: new Date(2020, 4, 5, 13), end: new Date(2020, 4, 5, 17, 30) },
+  { start: new Date(2020, 4, 6, 8), end: new Date(2020, 4, 6, 18) },
+  { start: new Date(2020, 4, 7, 9), end: new Date(2020, 4, 7, 11) },
+  { start: new Date(2020, 4, 7, 20), end: new Date(2020, 4, 8, 2) },
+];
+
+export const WithShading = (args: { shadingColor: MantineColor }): JSX.Element => {
+  const [hovered, setHovered] = useState<Date>();
+  return (
+    <div style={{ height: 'calc(100vh - 72px)', padding: '1em', boxSizing: 'border-box' }}>
+      <MultiCalendar
+        sources={sampleSources}
+        shading={shading}
+        shadingColor={args.shadingColor}
+        onHoverShading={setHovered}
+        availableTime={[
+          {
+            daysOfWeek: ['mon', 'tue', 'wed', 'thu', 'fri'],
+            availableStartTime: '08:00:00',
+            availableEndTime: '18:00:00',
+          },
+        ]}
+        toolbarEnd={
+          <Text size="sm" w={140}>
+            {hovered
+              ? hovered.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+              : 'Off the shading'}
+          </Text>
+        }
+      />
+    </div>
+  );
+};
+WithShading.args = { shadingColor: 'teal' };
+WithShading.argTypes = {
+  shadingColor: { control: 'select', options: Object.keys(DEFAULT_THEME.colors) },
+};
+WithShading.parameters = { controls: { include: ['shadingColor'] } };
+
 const bookedVisit = {
   resourceType: 'HealthcareService',
   id: 'booked-visit',
@@ -398,6 +456,7 @@ function colorAppointment(color: string, row: number, status: 'booked' | 'pendin
         extension: [{ url: ServiceTypeReferenceURI, valueReference: createReference(service) }],
       },
     ],
+    supportingInformation: [toAppointmentSiteReference(MainClinic)],
     participant: [
       // No such patient is stored, so the event is labeled with the reference's display.
       { status: 'accepted', actor: { reference: `Patient/${color}`, display: color } },
@@ -453,3 +512,83 @@ export const ThemeColors = (): JSX.Element => {
   );
 };
 ThemeColors.decorators = [withFixtures([bookedVisit, pendingVisit])];
+
+const followUpVisit = {
+  resourceType: 'HealthcareService',
+  id: 'follow-up-visit',
+  name: 'Medication management follow-up',
+} satisfies HealthcareService;
+
+/**
+ * An appointment for the follow-up visit on Tuesday, May 5.
+ * @param hour - The hour it starts at.
+ * @param minutes - How long it lasts.
+ * @param options - How it differs from a single booked visit.
+ * @param options.recurring - Whether it is an occurrence of a recurring series.
+ * @param options.status - The appointment's status.
+ * @returns The appointment.
+ */
+function followUpAppointment(
+  hour: number,
+  minutes: number,
+  { recurring = false, status = 'booked' }: { recurring?: boolean; status?: Appointment['status'] } = {}
+): Appointment {
+  const start = new Date(2020, 4, 5, hour);
+  return {
+    resourceType: 'Appointment',
+    id: `follow-up-${hour}`,
+    status,
+    start: start.toISOString(),
+    end: new Date(start.getTime() + minutes * 60_000).toISOString(),
+    extension: recurring ? [{ url: RecurrenceIdExtensionURI, valueDateTime: start.toISOString() }] : undefined,
+    serviceType: [
+      {
+        extension: [{ url: ServiceTypeReferenceURI, valueReference: createReference(followUpVisit) }],
+      },
+    ],
+    supportingInformation: [toAppointmentSiteReference(MainClinic)],
+    participant: [{ status: 'accepted', actor: createReference(HomerSimpson) }],
+  };
+}
+
+/**
+ * A quarter-hour of blocked time on Tuesday, May 5.
+ * @param hour - The hour it starts at.
+ * @returns The slot.
+ */
+function shortBlockedSlot(hour: number): Slot {
+  const start = new Date(2020, 4, 5, hour);
+  return {
+    resourceType: 'Slot',
+    id: `short-blocked-${hour}`,
+    status: 'busy-unavailable',
+    start: start.toISOString(),
+    end: new Date(start.getTime() + 15 * 60_000).toISOString(),
+    schedule: createReference(DrAliceSmithSchedule),
+  };
+}
+
+export const ShortAppointments = (): JSX.Element => {
+  const sources: MultiCalendarSource[] = [
+    {
+      schedule: DrAliceSmithSchedule,
+      slots: [shortBlockedSlot(15)],
+      appointments: [
+        followUpAppointment(9, 15, { recurring: true }),
+        followUpAppointment(10, 20),
+        followUpAppointment(11, 25),
+        followUpAppointment(13, 30),
+        followUpAppointment(14, 15, { status: 'pending' }),
+      ],
+    },
+    // A source naming no schedule has no one to name beside blocked time, so its time goes there.
+    { slots: [shortBlockedSlot(16)], appointments: [] },
+  ];
+
+  return (
+    <div style={{ height: 700, padding: '1em' }}>
+      <MultiCalendar sources={sources} />
+    </div>
+  );
+};
+ShortAppointments.decorators = [withFixtures([followUpVisit])];

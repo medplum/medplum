@@ -1,16 +1,18 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Group, SegmentedControl, Text, VisuallyHidden } from '@mantine/core';
+import { Group, SegmentedControl, Text, TextInput, VisuallyHidden } from '@mantine/core';
+import { useDebouncedCallback } from '@mantine/hooks';
 import type { SearchRequest } from '@medplum/core';
-import { Operator } from '@medplum/core';
+import { deepEquals } from '@medplum/core';
 import type { Bundle, ProjectMembership, Resource, User } from '@medplum/fhirtypes';
 import type { SearchControlAdditionalColumn, SearchLoadEvent } from '@medplum/react';
-import { SearchControl, useMedplum } from '@medplum/react';
-import { IconCheck, IconX } from '@tabler/icons-react';
+import { SearchControl, setFilters, useMedplum } from '@medplum/react';
+import { IconCheck, IconSearch, IconX } from '@tabler/icons-react';
 import type { JSX, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { getProjectId } from '../utils';
+import { getMemberFilters, SEARCH_DEBOUNCE_MS } from './memberSearch';
 import type { MfaMethod } from './mfa';
 import { getAllowedMfaMethods, getEnrolledMfaMethods } from './mfa';
 
@@ -31,6 +33,8 @@ export interface MemberTableProps {
    * project admin access to read the members' User resources.
    */
   readonly showMfaEnrollment?: boolean;
+  /** Shows a search box that matches members by profile name or User email. */
+  readonly showSearch?: boolean;
 }
 
 const MFA_ENROLLMENT_COLUMN_NAMES: Record<MfaMethod, string> = {
@@ -191,29 +195,38 @@ export function MemberTable(props: MemberTableProps): JSX.Element {
     return columns;
   }, [showMfaEnrollment, allowedMfaMethods, memberUsers]);
 
+  const [query, setQuery] = useState('');
   const [search, setSearch] = useState<SearchRequest>({
     resourceType: 'ProjectMembership',
-    filters: [
-      { code: 'project', operator: Operator.EQUALS, value: 'Project/' + projectId },
-      { code: 'profile-type', operator: Operator.EQUALS, value: profileType },
-    ],
+    filters: getMemberFilters(projectId, profileType, ''),
     fields: props.fields,
     count: 100,
   });
 
+  // setFilters resets to page 1, so skip it when the filters are unchanged (e.g. a trailing space)
+  const applyQuery = useDebouncedCallback(
+    (value: string) =>
+      setSearch((s) => {
+        const filters = getMemberFilters(projectId, profileType, value);
+        return deepEquals(filters, s.filters) ? s : setFilters(s, filters);
+      }),
+    { delay: SEARCH_DEBOUNCE_MS }
+  );
+
+  function handleQueryChange(value: string): void {
+    setQuery(value);
+    applyQuery(value);
+  }
+
   function handleProfileTypeChange(value: string): void {
+    applyQuery.cancel();
     setProfileType(value);
-    setSearch({
-      ...search,
-      filters: [
-        { code: 'project', operator: Operator.EQUALS, value: 'Project/' + projectId },
-        { code: 'profile-type', operator: Operator.EQUALS, value },
-      ],
-    });
+    setSearch((s) => setFilters(s, getMemberFilters(projectId, value, query)));
   }
 
   const showSegmentedControl = props.profileTypeOptions.length > 1;
-  const showToolbar = showSegmentedControl || props.toolbarLeft !== undefined || props.toolbarRight !== undefined;
+  const showToolbar =
+    showSegmentedControl || !!props.showSearch || props.toolbarLeft !== undefined || props.toolbarRight !== undefined;
 
   return (
     <>
@@ -225,6 +238,16 @@ export function MemberTable(props: MemberTableProps): JSX.Element {
                 value={profileType}
                 onChange={handleProfileTypeChange}
                 data={props.profileTypeOptions}
+              />
+            )}
+            {props.showSearch && (
+              <TextInput
+                w={260}
+                placeholder="Search"
+                aria-label="Search by name or email"
+                leftSection={<IconSearch size={16} />}
+                value={query}
+                onChange={(e) => handleQueryChange(e.currentTarget.value)}
               />
             )}
             {props.toolbarLeft}

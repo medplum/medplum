@@ -21,7 +21,7 @@
 # https://github.com/docker-library/official-images#architectures-other-than-amd64
 
 # Stage 1: Build the application and install production dependencies
-FROM dhi.io/node:24.22-dev@sha256:bafdfcbb9cafd172f2648712de827748c3a2cec995ee557c01d9e1e6258b283c AS build-stage
+FROM dhi.io/node:24.22-dev@sha256:20cf36e12660c68b1e28887d1e71a7f2494bcea9d034709368e0afce77728eb0 AS build-stage
 ENV NODE_ENV=production
 WORKDIR /usr/src/medplum
 ADD ./medplum-server-metadata.tar.gz ./
@@ -29,10 +29,17 @@ RUN npm ci --omit=dev && \
   rm package-lock.json
 
 # Stage 2: Create the runtime image
-FROM dhi.io/node:24.22@sha256:957801221fdcd80a47e5eb9260923775a28cca0bde9e1828b19e847ce62e56b0 AS runtime-stage
+FROM dhi.io/node:24.22@sha256:ed3fabe4078bb9d72244e1befc441ed5e827e92cb64932a014337786d635d3f8 AS runtime-stage
 ENV NODE_ENV=production
 WORKDIR /usr/src/medplum
 COPY --from=build-stage /usr/src/medplum/ ./
+
+# The runtime tarball includes DB-IP Lite ASN and Country databases in packages/server/geoip,
+# licensed separately under CC BY 4.0.
+LABEL com.medplum.geoip.provider="DB-IP" \
+  com.medplum.geoip.license="CC-BY-4.0" \
+  com.medplum.geoip.url="https://db-ip.com"
+
 ADD ./medplum-server-runtime.tar.gz ./
 
 EXPOSE 5000 8103

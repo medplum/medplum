@@ -17,21 +17,39 @@ import themePlugin from '@fullcalendar/react/themes/classic';
 import '@fullcalendar/react/themes/classic/palette.css';
 import '@fullcalendar/react/themes/classic/theme.css';
 import timeGridPlugin from '@fullcalendar/react/timegrid';
-import { Button, Group, Loader, SegmentedControl, Text, useComputedColorScheme } from '@mantine/core';
+import type { MantineColor } from '@mantine/core';
+import {
+  ActionIcon,
+  Button,
+  getThemeColor,
+  Group,
+  Loader,
+  NativeSelect,
+  Text,
+  useComputedColorScheme,
+  useMantineTheme,
+} from '@mantine/core';
 import { useDebouncedCallback } from '@mantine/hooks';
 import type { WithId } from '@medplum/core';
 import { assertNever } from '@medplum/core';
 import type { Appointment, HealthcareServiceAvailableTime, Schedule, Slot } from '@medplum/fhirtypes';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import cx from 'clsx';
-import type { JSX } from 'react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import type { JSX, ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { getPatientParticipant } from '../actors';
 import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
-import type { DateTimeRange } from '../types';
+import type { CalendarRangeInfo, CalendarSelection, DateTimeRange } from '../types';
 import { AppointmentPatientName } from './AppointmentPatientName';
 import classes from './CalendarBase.module.css';
-import { availableTimeToBusinessHoursEntry, filterBookedSlots } from './CalendarBase.utils';
+import {
+  availableTimeToBusinessHoursEntry,
+  filterBookedSlots,
+  SLOT_DURATION_MINUTES,
+  splitAtMidnight,
+} from './CalendarBase.utils';
+import { ShadingBlock } from './ShadingBlock';
+import { useShadingHover } from './useShadingHover';
 
 export interface FhirEventSource {
   schedule?: WithId<Schedule>;
@@ -56,6 +74,11 @@ export type ExtendedEvent = (
       type: 'slot';
       slot: Slot;
       schedule?: WithId<Schedule>;
+    }
+  | {
+      type: 'shading';
+      /** The part of a shaded block one day's column shows. */
+      range: DateTimeRange;
     }
 ) & {
   interactive?: boolean;
@@ -122,6 +145,29 @@ function renderDayHeaderContent(info: DayHeaderInfo): JSX.Element {
   );
 }
 
+// Held once, so FullCalendar isn't handed a new duration on every render.
+const SLOT_DURATION = { minutes: SLOT_DURATION_MINUTES };
+
+const VIEWS = {
+  timeGridWeekdays: {
+    type: 'timeGridWeek',
+    weekends: false,
+  },
+  // Fewer, wider days than a week, so overlapping events have room.
+  timeGridFourDay: {
+    type: 'timeGrid',
+    duration: { days: 4 },
+  },
+};
+
+const VIEW_OPTIONS = [
+  { label: 'Month', value: 'dayGridMonth' },
+  { label: 'Week', value: 'timeGridWeek' },
+  { label: 'Weekdays', value: 'timeGridWeekdays' },
+  { label: '4 Day', value: 'timeGridFourDay' },
+  { label: 'Day', value: 'timeGridDay' },
+] as const;
+
 function slotTitle(slot: Slot): string {
   if (slot.status === 'free') {
     return 'Available';
@@ -152,37 +198,114 @@ function slotsToEvents(
 export interface CalendarBaseProps extends Omit<
   React.ComponentProps<typeof FullCalendar>,
   // disallow specifying some FullCalendar props that we rely on
-  'controller' | 'headerToolbar' | 'datesSet' | 'eventDidMount' | 'businessHours' | 'plugins' | 'eventClick' | 'loading'
+  | 'controller'
+  | 'headerToolbar'
+  | 'datesSet'
+  | 'eventDidMount'
+  | 'businessHours'
+  | 'plugins'
+  | 'eventClick'
+  | 'loading'
+  | 'ref'
+  | 'views'
+  | 'initialView'
 > {
   onSelectAppointment?: (appointment: Appointment, schedule?: WithId<Schedule>) => void;
   onSelectSlot?: (slot: Slot, schedule?: WithId<Schedule>) => void;
   onDoubleClickAppointment?: (appointment: Appointment, schedule?: WithId<Schedule>) => void;
   onDoubleClickSlot?: (slot: Slot, schedule?: WithId<Schedule>) => void;
-  onSelectInterval?: (interval: DateTimeRange) => void;
-  selection?: DateTimeRange;
+  onSelectInterval?: (interval: CalendarSelection) => void;
+  /**
+   * The time range to highlight on the calendar. Passing a range or `null` makes the highlight controlled.
+   * Leaving it `undefined` lets the calendar control the highlight itself, e.g. by user clicks.
+   */
+  selection?: DateTimeRange | null;
   /** The id of the event to mark `selected`, such as the appointment open in a details pane. */
   selectedId?: string;
   eventSources: FhirEventSource[];
+  /** The view the calendar opens on, which has to be one the view dropdown offers. */
+  initialView?: (typeof VIEW_OPTIONS)[number]['value'];
 
-  onRangeChange?: (range: DateTimeRange) => void;
+  /**
+   * Called when the calendar moves to other dates, with two ranges, both `end` exclusive:
+   * - `range`: the days drawn on the grid. A month view draws whole weeks, so its range reaches into
+   *   the months on either side.
+   * - `info.period`: the dates the view is of, such as just the month. A Weekdays view's period still
+   *   includes the weekend its grid hides.
+   *
+   * These are FullCalendar's `activeRange` and `currentRange`.
+   */
+  onRangeChange?: (range: DateTimeRange, info: CalendarRangeInfo) => void;
   className?: string;
   availableTime?: HealthcareServiceAvailableTime[];
+  /**
+   * Stretches of time shaded behind the events, such as when a visit could be booked. Drawn as given, so
+   * the caller merges any that overlap. Not drawn in month view. A new array redraws the shading, so keep
+   * the same one between renders.
+   */
+  shading?: readonly DateTimeRange[];
+  /** A Mantine theme color such as `teal` or `teal.3`, or any CSS color. Defaults to gray. */
+  shadingColor?: MantineColor;
+  /**
+   * Called with the minute under the pointer, not snapped to the grid's rows, each time it changes while the
+   * pointer is over `shading` with no appointment or slot in front of it, and with `undefined` once it is not.
+   */
+  onHoverShading?: (instant: Date | undefined) => void;
   loading?: boolean;
+  /** Placed at the start of the toolbar, before the navigation buttons. */
+  toolbarStart?: ReactNode;
+  /** Placed at the end of the toolbar, after the view toggle. */
+  toolbarEnd?: ReactNode;
+}
+
+/** Imperative handle on a calendar. */
+export interface CalendarHandle {
+  /**
+   * Pages the calendar to the day holding `date`, such as that of an appointment just booked.
+   * Stays put when that day is already on screen; switches the view from "Weekdays" to "Week"
+   * if the date is on a weekend.
+   */
+  readonly gotoDate: (date: Date) => void;
+  /** Pages the calendar on to the days after the ones on screen, as its "Next" button does. */
+  readonly next: () => void;
 }
 
 // Some common calendar features:
 // - basic styling & calendar headers components
 // - event double click handlers
 // - availability overlay input in format of `HealthcareService.availableTime`
-export function CalendarBase(props: CalendarBaseProps): JSX.Element {
+export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(function CalendarBase(props, ref) {
   const colorScheme = useComputedColorScheme();
   const controller = useCalendarController();
   const viewType = controller.view?.type;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      gotoDate: (date) => {
+        // Views like 4 Day start at the date they're paged to, which would shift days already in view.
+        const view = controller.view;
+        if (view && date >= view.activeStart && date < view.activeEnd) {
+          return;
+        }
+        // Weekdays has no column for a weekend day, so show the whole week instead.
+        if (controller.view?.type === 'timeGridWeekdays' && (date.getDay() === 0 || date.getDay() === 6)) {
+          controller.changeView('timeGridWeek');
+        }
+        controller.gotoDate(date);
+      },
+      next: () => controller.next(),
+    }),
+    [controller]
+  );
 
   const {
     onRangeChange,
     className,
     availableTime,
+    shading,
+    shadingColor = 'gray',
+    onHoverShading,
     onSelectAppointment,
     onSelectSlot,
     onDoubleClickAppointment,
@@ -191,10 +314,13 @@ export function CalendarBase(props: CalendarBaseProps): JSX.Element {
     selection,
     selectedId,
     loading,
+    toolbarStart,
+    toolbarEnd,
+    initialView = 'timeGridWeek',
     ...fullCalendarProps
   } = props;
 
-  const eventSources = useMemo(
+  const fhirEventSources = useMemo(
     () =>
       props.eventSources.map((fhirSource): EventSourceInput => {
         const { schedule, slots, appointments, interactive, label, ...source } = fhirSource;
@@ -227,6 +353,26 @@ export function CalendarBase(props: CalendarBaseProps): JSX.Element {
     ]
   );
 
+  // Month view has no time grid to shade.
+  const shadingOnShow = viewType === 'dayGridMonth' || !shading?.length ? undefined : shading;
+  const eventSources = useMemo((): EventSourceInput[] => {
+    if (!shadingOnShow) {
+      return fhirEventSources;
+    }
+    const shadingSource: EventSourceInput = {
+      // Clears the theme's own fill so only the block's color shows.
+      color: 'transparent',
+      display: 'background',
+      // Cut here rather than by FullCalendar so each piece carries its own start and end.
+      events: splitAtMidnight(shadingOnShow).map((range) => ({
+        start: range.start,
+        end: range.end,
+        extendedProps: { type: 'shading', range } satisfies ExtendedEvent,
+      })),
+    };
+    return [...fhirEventSources, shadingSource];
+  }, [fhirEventSources, shadingOnShow]);
+
   const rawEventClick = useCallback(
     (eventClickInfo: EventClickInfo) => {
       const ext = eventClickInfo.event.extendedProps as ExtendedEvent;
@@ -238,7 +384,7 @@ export function CalendarBase(props: CalendarBaseProps): JSX.Element {
         onSelectAppointment?.(ext.appointment, ext.schedule);
       } else if (ext.type === 'slot') {
         onSelectSlot?.(ext.slot, ext.schedule);
-      } else {
+      } else if (ext.type !== 'shading') {
         assertNever(ext);
       }
     },
@@ -253,7 +399,7 @@ export function CalendarBase(props: CalendarBaseProps): JSX.Element {
         return true;
       } else if (ext.type === 'slot') {
         onDoubleClickSlot?.(ext.slot, ext.schedule);
-      } else {
+      } else if (ext.type !== 'shading') {
         assertNever(ext);
       }
       return false;
@@ -302,6 +448,8 @@ export function CalendarBase(props: CalendarBaseProps): JSX.Element {
   const calendarRef = useRef<CalendarRef>(null);
   const startMs = selection?.start.getTime();
   const endMs = selection?.end.getTime();
+  const ownsSelection = selection !== undefined;
+  const [selectCount, setSelectCount] = useState(0);
   useEffect(() => {
     const api = calendarRef.current?.getApi();
     if (!api) {
@@ -312,23 +460,51 @@ export function CalendarBase(props: CalendarBaseProps): JSX.Element {
     } else {
       api.unselect();
     }
-  }, [startMs, endMs]);
+  }, [startMs, endMs, selectCount]);
+
+  const theme = useMantineTheme();
+  const shadingCssColor = getThemeColor(shadingColor, theme);
+  const renderBackgroundEventContent = useCallback(
+    (info: EventDisplayInfo): JSX.Element | true => {
+      const ext = info.event.extendedProps as ExtendedEvent;
+      // `true` keeps FullCalendar's default for other background events.
+      return ext.type === 'shading' ? <ShadingBlock range={ext.range} color={shadingCssColor} /> : true;
+    },
+    [shadingCssColor]
+  );
+
+  const shadingHoverProps = useShadingHover(shadingOnShow, onHoverShading);
 
   return (
-    <div data-testid="calendar" className={cx(classes.wrapper, className)}>
+    <div data-testid="calendar" className={cx(classes.wrapper, className)} {...shadingHoverProps}>
       <Group justify="space-between" pb="sm">
         <Group gap="md">
-          <Button.Group>
-            <Button variant="default" size="xs" aria-label="Previous" onClick={() => controller.prev()}>
-              <IconChevronLeft size={12} />
-            </Button>
-            <Button variant="default" size="xs" onClick={() => controller.today()}>
-              Today
-            </Button>
-            <Button variant="default" size="xs" aria-label="Next" onClick={() => controller.next()}>
-              <IconChevronRight size={12} />
-            </Button>
-          </Button.Group>
+          {toolbarStart}
+          <Button variant="default" size="sm" h={32} fw={400} onClick={() => controller.today()}>
+            Today
+          </Button>
+          <Group gap="xs">
+            <ActionIcon
+              variant="default"
+              size={32}
+              radius="xl"
+              c="dimmed"
+              aria-label="Previous"
+              onClick={() => controller.prev()}
+            >
+              <IconChevronLeft size={16} />
+            </ActionIcon>
+            <ActionIcon
+              variant="default"
+              size={32}
+              radius="xl"
+              c="dimmed"
+              aria-label="Next"
+              onClick={() => controller.next()}
+            >
+              <IconChevronRight size={16} />
+            </ActionIcon>
+          </Group>
           <Group>
             <MonthPickerButton
               size="compact-md"
@@ -338,38 +514,43 @@ export function CalendarBase(props: CalendarBaseProps): JSX.Element {
                 </Text>
               }
               date={controller.getDate() ?? new Date()}
-              onChange={(month) => controller.gotoDate(month)}
+              onChange={(month) => {
+                // Weekdays has no column for a weekend 1st, and a Saturday's week falls in the month
+                // before, so go to the month's first weekday.
+                if (viewType === 'timeGridWeekdays' && (month.getDay() === 0 || month.getDay() === 6)) {
+                  controller.gotoDate(new Date(month.getFullYear(), month.getMonth(), month.getDay() === 6 ? 3 : 2));
+                } else {
+                  controller.gotoDate(month);
+                }
+              }}
             />
             {loading && <Loader size="sm" />}
           </Group>
         </Group>
-        <SegmentedControl
-          size="xs"
-          value={controller.view?.type}
-          onChange={(newView) => controller.changeView(newView)}
-          data={[
-            { label: 'Month', value: 'dayGridMonth' },
-            { label: 'Week', value: 'timeGridWeek' },
-            { label: 'Day', value: 'timeGridDay' },
-          ]}
-        />
+        <Group gap="sm">
+          <NativeSelect
+            aria-label="View"
+            // Match the toolbar's 32px buttons. Mantine sets `--input-height` from the size itself.
+            styles={{ wrapper: { '--input-height-sm': '32px' } }}
+            value={viewType ?? initialView}
+            onChange={(e) => controller.changeView(e.currentTarget.value)}
+            data={VIEW_OPTIONS}
+          />
+          {toolbarEnd}
+        </Group>
       </Group>
       <FullCalendar
         height="100%"
         plugins={[timeGridPlugin, dayGridPlugin, themePlugin, interactionPlugin]}
-        initialView="timeGridWeek"
+        initialView={initialView}
         slotMinHeight={38}
+        slotDuration={SLOT_DURATION}
+        eventShortHeight={33}
         colorScheme={colorScheme}
         displayEventEnd={false}
         eventTimeFormat={{ timeStyle: 'short' }}
-        views={{
-          timeGridWeek: {
-            allDaySlot: false,
-          },
-          timeGridDay: {
-            allDaySlot: false,
-          },
-        }}
+        allDaySlot={false}
+        views={VIEWS}
         selectable={selectable}
         unselectAuto={false} // keep selected even if user clicks elsewhere, like booking form
         select={(eventInfo) => {
@@ -378,9 +559,13 @@ export function CalendarBase(props: CalendarBaseProps): JSX.Element {
           if (!eventInfo.jsEvent) {
             return;
           }
-          onSelectInterval?.({ start: eventInfo.start, end: eventInfo.end });
+          onSelectInterval?.({ start: eventInfo.start, end: eventInfo.end, allDay: eventInfo.allDay });
+          if (ownsSelection) {
+            setSelectCount((count) => count + 1);
+          }
         }}
         eventContent={renderEventContent}
+        backgroundEventContent={renderBackgroundEventContent}
         dayHeaderContent={renderDayHeaderContent}
         dayCellTopInnerClass={classes.dayCellTopInner}
         slotHeaderInnerClass={classes.slotHeaderInner}
@@ -392,7 +577,12 @@ export function CalendarBase(props: CalendarBaseProps): JSX.Element {
         eventSources={eventSources}
         controller={controller}
         headerToolbar={false}
-        datesSet={(info) => onRangeChange?.({ start: info.start, end: info.end })}
+        datesSet={(info) =>
+          onRangeChange?.(
+            { start: info.start, end: info.end },
+            { period: { start: info.view.currentStart, end: info.view.currentEnd } }
+          )
+        }
         className={cx(classes.calendar, controller.view?.type)}
         eventDidMount={(info) => {
           if (hasDoubleClickHandler && (info.event.extendedProps as ExtendedEvent).interactive !== false) {
@@ -424,4 +614,4 @@ export function CalendarBase(props: CalendarBaseProps): JSX.Element {
       />
     </div>
   );
-}
+});

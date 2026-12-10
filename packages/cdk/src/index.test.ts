@@ -16,6 +16,13 @@ async function writeConfig(filename: string, config: any): Promise<string> {
   return resolvedPath;
 }
 
+// Clamscan creates its own VPC with an S3 gateway endpoint, so match the BackEnd VPC's by logical ID.
+function backEndS3GatewayEndpoints(template: Template): Record<string, unknown>[] {
+  return Object.entries(template.findResources('AWS::EC2::VPCEndpoint'))
+    .filter(([id]) => id.startsWith('BackEndVPCS3GatewayEndpoint'))
+    .map(([, resource]) => resource.Properties);
+}
+
 describe('Infra', () => {
   const baseConfig = {
     name: 'unittest',
@@ -734,6 +741,35 @@ describe('Infra', () => {
     });
   });
 
+  test('S3 gateway endpoint routes only the private subnets when s3GatewayEndpointEnabled', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumS3GatewayEndpointStack',
+      s3GatewayEndpointEnabled: true,
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    const routeTables = backEndS3GatewayEndpoints(template).map((props) =>
+      (props.RouteTableIds as { Ref: string }[]).map((r) => r.Ref)
+    );
+    expect(routeTables).toStrictEqual([
+      [
+        expect.stringMatching(/^BackEndVPCPrivateSubnet1RouteTable/),
+        expect.stringMatching(/^BackEndVPCPrivateSubnet2RouteTable/),
+      ],
+    ]);
+  });
+
+  test('No S3 gateway endpoint by default', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumNoS3GatewayEndpointStack',
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    expect(backEndS3GatewayEndpoints(template)).toHaveLength(0);
+  });
+
   test('No storage lifecycle rules without storageBotInputExpirationDays', async () => {
     const config = await normalizeInfraConfig({
       ...baseConfig,
@@ -800,5 +836,22 @@ describe('Infra', () => {
       },
       0
     );
+  });
+
+  test('HTTPS listeners use loadBalancerSslPolicy', async () => {
+    const sslPolicy = 'ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09';
+    const sourceConfig = {
+      ...baseConfig,
+      stackName: 'MedplumSslPolicyStack',
+      loadBalancerSslPolicy: sslPolicy,
+      mtlsDomainName: 'mtls.medplum.com',
+      mtlsSslCertArn: 'arn:aws:acm:us-east-1:647991932601:certificate/19d85245-0a1d-4bf5-9789-23082b1a15fc',
+    } as unknown as MedplumSourceInfraConfig;
+    const config = await normalizeInfraConfig(sourceConfig);
+    const app = new App();
+    const stack = new MedplumStack(app, config);
+    const template = Template.fromStack(stack.primaryStack);
+
+    template.resourcePropertiesCountIs('AWS::ElasticLoadBalancingV2::Listener', { SslPolicy: sslPolicy }, 2);
   });
 });

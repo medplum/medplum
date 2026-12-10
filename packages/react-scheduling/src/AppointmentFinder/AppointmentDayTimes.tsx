@@ -3,11 +3,15 @@
 import { Stack, Text, Title } from '@mantine/core';
 import type { Appointment } from '@medplum/fhirtypes';
 import type { JSX } from 'react';
+import { formatDayHeading } from '../timezones';
 import type { AppointmentSlotGroup } from './AppointmentFinder.times';
-import { formatDayHeading } from './AppointmentFinder.times';
+import type { AppointmentSlotGroupCardProps } from './AppointmentSlotGroupCard';
 import { AppointmentSlotGroupCard } from './AppointmentSlotGroupCard';
 
-export interface AppointmentDayTimesProps {
+export interface AppointmentDayTimesProps extends Pick<
+  AppointmentSlotGroupCardProps,
+  'onHoverAppointment' | 'highlighted'
+> {
   /** Local midnight of the day being shown, which titles it. */
   readonly date: Date;
   /** The times offered on that day, empty for a day that offers none. */
@@ -29,11 +33,14 @@ export interface AppointmentDayTimesProps {
  * @returns The day's heading and its times.
  */
 export function AppointmentDayTimes(props: AppointmentDayTimesProps): JSX.Element {
-  const { date, groups, onSelectAppointment, timezone, viewerTimezone, selected } = props;
+  const { date, groups, onSelectAppointment, timezone, viewerTimezone, selected, onHoverAppointment, highlighted } =
+    props;
 
   return (
     <Stack gap="xs">
-      <Title order={4}>{formatDayHeading(date)}</Title>
+      <Title order={6} size="h4">
+        {formatDayHeading(date)}
+      </Title>
       {groups.length === 0 && <Text c="dimmed">No times are offered on this day.</Text>}
       {groups.map((group) => (
         <AppointmentSlotGroupCard
@@ -43,6 +50,8 @@ export function AppointmentDayTimes(props: AppointmentDayTimesProps): JSX.Elemen
           viewerTimezone={viewerTimezone}
           selected={selected}
           onSelectAppointment={onSelectAppointment}
+          onHoverAppointment={onHoverAppointment}
+          highlighted={highlighted}
         />
       ))}
     </Stack>

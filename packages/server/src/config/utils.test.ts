@@ -13,6 +13,8 @@ describe('utils', () => {
     expect(isBooleanConfig('rateLimitsEnabled')).toBe(true);
     expect(isBooleanConfig('requireVerifiedEmailForProjectCreation')).toBe(true);
     expect(isBooleanConfig('storeBotInput')).toBe(true);
+    expect(isBooleanConfig('allowProjectSmtp')).toBe(true);
+    expect(isBooleanConfig('vmContextBotsEnabled')).toBe(true);
   });
 
   test('isIntegerConfig', () => {
@@ -26,6 +28,13 @@ describe('utils', () => {
       baseUrl: 'https://example.com',
     } as any);
     expect(config.maxSearchOffset).toBe(10_000);
+  });
+
+  test('addDefaults sets bulkExportTransactionTimeMarginMs default', () => {
+    const config = addDefaults({
+      baseUrl: 'https://example.com',
+    } as any);
+    expect(config.bulkExportTransactionTimeMarginMs).toBe(60_000);
   });
 
   test('addDefaults enables rate limits by default', () => {

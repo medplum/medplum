@@ -68,10 +68,6 @@
     }
   }
 
-  :global(.dayGridMonth) :global(.appointment) .eventTime {
-    padding-top: 1px;
-  }
-
   /* In light mode, Mantine's named colors are tinted with their lightest shade and written in their
    * darkest, darkened further where that is hard to read on the tint. */
   :global([data-color-scheme='light']) {
@@ -202,6 +198,17 @@
     }
   }
 
+  :global(.appointment.preview) {
+    opacity: 0.6;
+  }
+
+  :global(.appointment.draft.preview) {
+    &,
+    &:not(:focus-visible) {
+      outline-style: dashed;
+    }
+  }
+
   /* Slots are drawn in one gray, whichever source they come from, leaving color to the
    * appointments. The selected one takes a stronger gray. */
   :global(.slot) {
@@ -228,12 +235,18 @@
     }
 
     .eventInner {
-      padding: 4px 4px 0;
+      padding-inline: 4px;
       color: inherit;
     }
 
-    .eventTitle {
-      padding-block: 0;
+    &:not(:global(.busy), :global(.busy-unavailable), :global(.busy-tentative)) {
+      .eventInner {
+        padding: 4px 4px 0;
+      }
+
+      .eventTitle {
+        padding-block: 0;
+      }
     }
   }
 }

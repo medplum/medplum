@@ -142,6 +142,12 @@ describe('AppointmentActorSelect', () => {
 
     await typeInAutocomplete(input, 'riv');
     await clickAutocompleteOption('Dr. Maya Rivera');
+    // The pick is marked in the list, and Dr. Okafor, not picked, is not.
+    await typeInAutocomplete(input, 'dr');
+    const checked = screen.getAllByLabelText('Selected').map((check) => check.closest('[role="option"]')?.textContent);
+    expect(checked).toStrictEqual([expect.stringContaining('Dr. Maya Rivera')]);
+    expect(screen.getByText('Dr. Tunde Okafor')).toBeInTheDocument();
+
     await typeInAutocomplete(input, 'oka');
     await clickAutocompleteOption('Dr. Tunde Okafor');
 
@@ -170,12 +176,11 @@ describe('AppointmentActorSelect', () => {
     expect(screen.queryByRole('option')).not.toBeInTheDocument();
   });
 
-  test('Asks for a provider, but leaves rooms optional', async () => {
+  test('Leaves a provider optional unless the host requires one', async () => {
     const medplum = await setupClient();
     await setup(medplum);
-    expect(screen.queryByText(/Optional\. Leave empty/)).not.toBeInTheDocument();
     // Mantine marks a required field on its label, not on the input inside it.
-    expect(screen.getByText('*')).toBeInTheDocument();
+    expect(screen.queryByText('*')).not.toBeInTheDocument();
   });
 
   test('Searches nothing until a service is chosen', async () => {
