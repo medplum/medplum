@@ -128,7 +128,7 @@ describe('SMART Health operations', () => {
   });
 
   test('Verifies external SMART Health Card signatures without trusting issuer', async () => {
-    const issuer = 'https://issuer.example.com';
+    const issuer = 'https://issuer.example.com/projects/abc';
     const { privateKey, publicKey } = await generateKeyPair('ES384', { extractable: true });
     const publicJwk = await exportJWK(publicKey);
     publicJwk.alg = 'ES384';
@@ -157,7 +157,7 @@ describe('SMART Health operations', () => {
     expect(getBooleanParameter(verifyResponse.body, 'issuerTrusted')).toBe(false);
     expect(getBooleanParameter(verifyResponse.body, 'verified')).toBe(false);
     expect(fetchSpy).toHaveBeenCalledWith(
-      new URL('https://issuer.example.com/.well-known/jwks.json'),
+      new URL('https://issuer.example.com/projects/abc/.well-known/jwks.json'),
       expect.objectContaining({
         redirect: 'error',
         signal: expect.any(AbortSignal),

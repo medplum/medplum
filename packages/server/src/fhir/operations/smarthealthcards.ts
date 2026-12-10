@@ -438,8 +438,7 @@ async function getSmartHealthCardPublicKey(
  * @returns JWK array from the issuer JWKS document.
  */
 async function getExternalSmartHealthCardJwks(issuer: string): Promise<JWK[]> {
-  const issuerUrl = new URL(issuer);
-  const jwksUrl = new URL('/.well-known/jwks.json', issuerUrl);
+  const jwksUrl = new URL(concatUrls(issuer, '.well-known/jwks.json'));
   const response = await safeFetch(jwksUrl, { redirect: 'error', signal: AbortSignal.timeout(5000) });
   if (!response.ok) {
     throw new Error(`SMART Health Card issuer JWKS request failed: ${response.status}`);
