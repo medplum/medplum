@@ -2147,4 +2147,81 @@ describe('Appointment/$find', () => {
       ]);
     });
   });
+
+  describe("alignmentAnchor 'availability-start'", () => {
+    // Mondays 8:30am-12pm and 1pm-3pm
+    const splitDay = {
+      url: 'availability',
+      extension: [
+        {
+          url: 'availableTime',
+          extension: [
+            { url: 'daysOfWeek', valueCode: 'mon' },
+            { url: 'availableStartTime', valueTime: '08:30:00' },
+            { url: 'availableEndTime', valueTime: '12:00:00' },
+          ],
+        },
+        {
+          url: 'availableTime',
+          extension: [
+            { url: 'daysOfWeek', valueCode: 'mon' },
+            { url: 'availableStartTime', valueTime: '13:00:00' },
+            { url: 'availableEndTime', valueTime: '15:00:00' },
+          ],
+        },
+      ],
+    } satisfies SchedulingParametersExtensionExtension;
+    const monday = {
+      start: new Date('2026-03-16T00:00:00-04:00').toISOString(),
+      end: new Date('2026-03-17T00:00:00-04:00').toISOString(),
+    };
+    let anchoredVisit: WithId<HealthcareService>;
+
+    beforeAll(async () => {
+      anchoredVisit = await systemRepo.createResource<HealthcareService>({
+        resourceType: 'HealthcareService',
+        meta: { project: project.id },
+        type: [{ coding: [{ code: 'coaching' }] }],
+        extension: [
+          {
+            url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+            extension: [
+              { url: 'duration', valueDuration: { value: 60, unit: 'min' } },
+              { url: 'alignmentAnchor', valueCode: 'availability-start' },
+            ],
+          },
+        ],
+        name: 'Coaching',
+      });
+    });
+
+    function find(schedules: Schedule[], range = monday): ReturnType<typeof makeRequest> {
+      return makeRequest({
+        ...range,
+        'service-type-reference': `HealthcareService/${anchoredVisit.id}`,
+        schedule: schedules.map((schedule) => `Schedule/${schedule.id}`),
+      });
+    }
+
+    test('rejects more than one schedule, or a nonzero alignmentOffset', async () => {
+      const practitionerSchedule = await makeSchedule([{ service: anchoredVisit, availability: splitDay }]);
+      const roomSchedule = await makeSchedule([{ service: anchoredVisit, availability: splitDay }], {
+        actor: [createReference(location)],
+      });
+      let response = await find([practitionerSchedule, roomSchedule]);
+      expect(response).toHaveStatus(400);
+      expect(response.body.issue[0].details.text).toBe(
+        "alignmentAnchor 'availability-start' supports only one schedule"
+      );
+
+      const offsetSchedule = await makeSchedule([
+        { service: anchoredVisit, availability: splitDay, alignmentOffset: 15 },
+      ]);
+      response = await find([offsetSchedule]);
+      expect(response).toHaveStatus(400);
+      expect(response.body.issue[0].details.text).toBe(
+        "alignmentOffset must be 0 with alignmentAnchor 'availability-start'"
+      );
+    });
+  });
 });

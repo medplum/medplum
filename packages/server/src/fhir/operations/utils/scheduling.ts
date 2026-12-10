@@ -629,7 +629,7 @@ export async function getSchedulingParametersGroup(
 
   const serviceParams = getHealthcareServiceSchedulingParameters(healthcareService);
 
-  return new Map<WithPath<WithId<Schedule>>, LayeredDict<SchedulingParameters & { timezone: string }>>(
+  const group = new Map<WithPath<WithId<Schedule>>, LayeredDict<SchedulingParameters & { timezone: string }>>(
     schedules.map((schedule, idx) => {
       const actor = actors[idx];
       const actorLoaded = isResource(actor);
@@ -660,6 +660,31 @@ export async function getSchedulingParametersGroup(
       ];
     })
   );
+
+  // How schedules booked together should share an availability-start grid is undecided
+  for (const parameters of group.values()) {
+    if (parameters.get('alignmentAnchor') !== 'availability-start') {
+      continue;
+    }
+    if (schedules.length > 1) {
+      throw new OperationOutcomeError(
+        badRequest(
+          "alignmentAnchor 'availability-start' supports only one schedule",
+          parameters.getPath('alignmentAnchor')
+        )
+      );
+    }
+    if (parameters.get('alignmentOffset') !== 0) {
+      throw new OperationOutcomeError(
+        badRequest(
+          "alignmentOffset must be 0 with alignmentAnchor 'availability-start'",
+          parameters.getPath('alignmentOffset')
+        )
+      );
+    }
+  }
+
+  return group;
 }
 
 // Finds keys that can be used to index into `T` and yield a primitive type

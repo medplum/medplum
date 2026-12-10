@@ -72,6 +72,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -107,6 +108,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -147,6 +149,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -179,6 +182,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -209,6 +213,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -240,6 +245,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -270,6 +276,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -310,6 +317,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -354,6 +362,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -386,6 +395,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -1098,6 +1108,7 @@ describe('availabilityStartAlignment', () => {
             alignmentInterval: options.interval,
             alignmentOffset: 0,
             alignmentTimezone: 'Etc/UTC',
+            alignmentAnchor: 'availability-start',
             service: createReference(service),
             slotCapacity: 1,
             timezone: options.timezone ?? 'Etc/UTC',
