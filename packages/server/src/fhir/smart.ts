@@ -335,7 +335,7 @@ function narrowEntry(
       return letter !== undefined && scope.scope.includes(letter);
     });
   }
-  if (result.interaction.length === 0) {
+  if (result.interaction.length === 0 && !result.operation?.length) {
     return undefined;
   }
   return result;

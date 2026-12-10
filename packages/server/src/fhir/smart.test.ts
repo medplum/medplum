@@ -304,7 +304,10 @@ describe('SMART on FHIR', () => {
     test('Operation grants require the matching scope permission', () => {
       const startAccessPolicy: PopulatedAccessPolicy = {
         resourceType: 'AccessPolicy',
-        resource: [{ resourceType: 'EncryptedSecret', operation: ['get-value', 'set-value', 'other'] }],
+        // An operation-only entry, as normalized by buildAccessPolicy
+        resource: [
+          { resourceType: 'EncryptedSecret', interaction: [], operation: ['get-value', 'set-value', 'other'] },
+        ],
       };
       expect(applySmartScopes(startAccessPolicy, authStateFor('user/EncryptedSecret.rs')).resource).toMatchObject([
         { operation: ['get-value'] },
@@ -312,6 +315,7 @@ describe('SMART on FHIR', () => {
       expect(applySmartScopes(startAccessPolicy, authStateFor('user/EncryptedSecret.ru')).resource).toMatchObject([
         { operation: ['get-value', 'set-value'] },
       ]);
+      expect(applySmartScopes(startAccessPolicy, authStateFor('user/EncryptedSecret.c')).resource).toStrictEqual([]);
     });
 
     test('Scope with no permissions grants no access', () => {
