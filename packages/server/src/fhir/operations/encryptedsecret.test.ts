@@ -201,6 +201,15 @@ describe('EncryptedSecret $set-value and $get-value', () => {
     expect(getRes.body.issue[0].diagnostics).toBe('Error: Unable to decrypt secret value');
   });
 
+  test('Without encryptedSecretKeys, set-value and get-value are 400', async () => {
+    const { accessToken, secret } = await setup(fullAccess);
+    await setValue(accessToken, secret.id, 'hunter2');
+
+    config.encryptedSecretKeys = undefined;
+    expect((await setValue(accessToken, secret.id, 'hunter3')).status).toBe(400);
+    expect((await getValue(accessToken, secret.id)).status).toBe(400);
+  });
+
   test('Key rotation: decrypt-only keys still decrypt, removed keys do not', async () => {
     const { accessToken, secret } = await setup(fullAccess);
     await setValue(accessToken, secret.id, 'hunter2');
