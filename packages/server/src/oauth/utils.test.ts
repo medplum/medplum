@@ -844,6 +844,8 @@ describe('isSmartScopeSubset', () => {
     ['user/Patient.rs', 'patient/Patient.cruds', true, false],
     ['user/Patient.rs', 'user/Patient.', false, false],
     ['user/*.rs', 'user/*.', false, false],
+    ['user/*.rs', 'user/EncryptedSecret.rs', false, false],
+    ['user/*.rs', 'user/ProjectMembership.rs', false, false],
   ])('%s covers %s (patient context: %s) -> %s', (existing, requested, hasPatientContext, expected) => {
     expect(isSmartScopeSubset(existing, requested, hasPatientContext)).toBe(expected);
   });

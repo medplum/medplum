@@ -21,6 +21,7 @@ import {
   parseSearchRequest,
   resolveId,
   tooManyRequests,
+  wildcardMatchesResourceType,
 } from '@medplum/core';
 import type {
   AccessPolicy,
@@ -684,8 +685,11 @@ function matchesScope(existing: SmartScope, candidate: SmartScope, hasPatientCon
   if (!matchesPermissionType(existing.permissionType, candidate.permissionType, hasPatientContext)) {
     return false;
   }
-  // An existing wildcard resource type covers any resource type
-  if (existing.resourceType !== '*' && candidate.resourceType !== existing.resourceType) {
+  // An existing wildcard resource type covers every resource type the wildcard matches
+  if (
+    candidate.resourceType !== existing.resourceType &&
+    (existing.resourceType !== '*' || !wildcardMatchesResourceType(candidate.resourceType))
+  ) {
     return false;
   }
   // Scopes granted must be a non-empty subset; an empty permission is not narrower than any other
