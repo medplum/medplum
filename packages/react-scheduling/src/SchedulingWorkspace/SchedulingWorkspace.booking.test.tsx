@@ -1222,6 +1222,62 @@ describe('SchedulingWorkspace booking', () => {
       expect(screen.getByTestId('selected-id')).toHaveTextContent(moving.id);
       expect(screen.getByTestId('paged-to')).toHaveTextContent(OFFERED_9_00);
     });
+
+    test('Searches the days the calendar shows, and pages them with the button under the times', async () => {
+      const get = vi.spyOn(medplum, 'get');
+      await startReschedule();
+      // From today, as `$find` treats the start as a floor, to the end of the week on show.
+      expect(findDays(get)).toStrictEqual(['2026-08-17', '2026-08-21']);
+
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'Next week' }));
+      });
+      expect(findDays(get)).toStrictEqual(['2026-08-23', '2026-08-28']);
+    });
+
+    test('Pages a calendar showing only days gone by to today', async () => {
+      // The week on show ends on Friday, and the visit late that day is still open to changes after midnight.
+      moving = await medplum.updateResource({
+        ...moving,
+        start: new Date(2026, 7, 21, 18, 0).toISOString(),
+        end: new Date(2026, 7, 21, 18, 30).toISOString(),
+      });
+      vi.setSystemTime(new Date(2026, 7, 22, 2, 0));
+      await startReschedule();
+
+      expect(new Date(screen.getByTestId('paged-to').textContent ?? '').toDateString()).toBe('Sat Aug 22 2026');
+    });
+
+    test('Stays open on a newer copy of the visit, keeping the time picked', async () => {
+      const onRescheduled = vi.fn();
+      await startReschedule(onRescheduled);
+      await chooseFirstOfferedTime();
+      await act(async () => {
+        moving = await medplum.updateResource({ ...moving, comment: 'Bring prior imaging' });
+      });
+      await settleAutocomplete();
+      expect(reschedulePane()).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Reschedule appointment' }));
+      });
+      await settleAutocomplete();
+      const [moved] = (onRescheduled.mock.calls[0][0] as AppointmentReschedule).appointments;
+      expect(moved.start).toBe(OFFERED_9_00);
+    });
+
+    test('Closes once the visit is deleted, forgetting the time picked', async () => {
+      await startReschedule();
+      await chooseFirstOfferedTime();
+      await act(async () => {
+        await medplum.deleteResource('Appointment', moving.id);
+      });
+      expect(reschedulePane()).not.toBeInTheDocument();
+
+      await clickCalendar();
+      expect(discardDialog()).not.toBeInTheDocument();
+      expect(bookingPaneHeading()).toBeInTheDocument();
+    });
   });
 
   describe('Editing a visit from its details', () => {

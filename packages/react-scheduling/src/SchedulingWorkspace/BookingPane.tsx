@@ -19,6 +19,7 @@ import {
   CalendarShading,
 } from './CalendarControl';
 import type { CalendarFilterSite } from './CalendarFilters';
+import { getNextRangeLabel, getSearchRange } from './SchedulingWorkspace.utils';
 import { useBookingShading } from './useBookingShading';
 import { useOfferedTimeHover } from './useOfferedTimeHover';
 
@@ -67,17 +68,7 @@ export function BookingPane(props: BookingPaneProps): JSX.Element {
     onNextRange,
     ...formProps
   } = props;
-  // The days both drawn and in the view's period: a month view's grid reaches into the months
-  // beside it, and a Weekdays view's period keeps the weekend its grid hides.
-  const searchRange = useMemo(
-    () =>
-      range &&
-      period && {
-        start: new Date(Math.max(range.start.getTime(), period.start.getTime())),
-        end: new Date(Math.min(range.end.getTime(), period.end.getTime())),
-      },
-    [range, period]
-  );
+  const searchRange = getSearchRange(range, period);
   const draft = useBookingDraft({
     defaultServiceFacility,
     defaultDateTime: openedOn && !openedOn.allDay ? openedOn.start : undefined,
@@ -149,20 +140,4 @@ export function BookingPane(props: BookingPaneProps): JSX.Element {
  */
 function getPreviewLabel(offered: Appointment): string {
   return `${formatZonedTime(new Date(offered.start as string))} · Proposed`;
-}
-
-/**
- * Names the button paging the calendar on, by how many days it has on show.
- * @param period - The period on show, `end` exclusive.
- * @returns The button's label.
- */
-function getNextRangeLabel(period: DateTimeRange): string {
-  const days = Math.round((period.end.getTime() - period.start.getTime()) / (24 * 60 * 60 * 1000));
-  if (days <= 1) {
-    return 'Next day';
-  }
-  if (days < 5) {
-    return `Next ${days} days`;
-  }
-  return days <= 7 ? 'Next week' : 'Next month';
 }
