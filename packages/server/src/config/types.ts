@@ -16,6 +16,8 @@ export interface MedplumServerConfig {
   appBaseUrl: string;
   logLevel?: string;
   binaryStorage?: string;
+  /** Directory containing the GeoIP `asn.mmdb` and `country.mmdb` databases. Defaults to `packages/server/geoip`. */
+  geoipDir?: string;
   storageBaseUrl: string;
   signingKey?: string;
   signingKeyId?: string;
@@ -89,6 +91,11 @@ export interface MedplumServerConfig {
   heartbeatEnabled?: boolean;
   accurateCountThreshold: number;
   maxSearchOffset?: number;
+  /**
+   * Milliseconds subtracted from the time a bulk export starts reading to produce its `transactionTime`.
+   * Covers `lastUpdated` values assigned before their transaction committed, and read replica lag. Default is 60000.
+   */
+  bulkExportTransactionTimeMarginMs?: number;
   base64BinaryMaxBytes?: number;
   inlineAttachmentsMaxTotalBytes?: number;
   defaultSuperAdminEmail?: string;

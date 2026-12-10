@@ -150,6 +150,8 @@ If validation of the new time fails, the whole transaction rolls back: the appoi
 
 ### New Time Not Available
 
+Coded `time-unavailable`, as on [`$book`](/docs/scheduling/appointment-book#time-not-available).
+
 ```json
 {
   "resourceType": "OperationOutcome",
@@ -157,7 +159,10 @@ If validation of the new time fails, the whole transaction rolls back: the appoi
     {
       "severity": "error",
       "code": "invalid",
-      "details": { "text": "Requested time slot is not available" },
+      "details": {
+        "coding": [{ "system": "https://medplum.com/fhir/CodeSystem/scheduling-unavailable-reason", "code": "time-unavailable" }],
+        "text": "Requested time slot is not available"
+      },
       "diagnostics": "{\"schedule\":\"Schedule/room-two-schedule\",\"blockingSlots\":[{\"reference\":\"Slot/other-slot-id\",\"start\":\"2026-03-10T09:00:00.000Z\",\"end\":\"2026-03-10T10:00:00.000Z\",\"status\":\"busy\"}]}"
     }
   ]
@@ -234,7 +239,7 @@ One naming more than one is rejected for the mirror-image reason — there is no
 
 The [`@medplum/react-scheduling`](https://www.npmjs.com/package/@medplum/react-scheduling) library provides an `AppointmentRescheduleForm` component that drives this whole flow. Given an Appointment, it reads back the visit type it is on file for and the Schedules its Slots are held on, shows the visit type fixed and the actors as editable selections, searches with `$find` — passing `ignore-appointment` so the visit does not block its own move — and posts `$reschedule` for the time chosen. It announces the Appointment, the released Slots and the new ones, so a calendar rendered beside it refreshes without the host fetching anything.
 
-The `AppointmentDetails` view mounts it behind a **Reschedule** button, which is how the `SchedulingWorkspace` offers rescheduling from the calendar.
+The `SchedulingWorkspace` offers rescheduling from the calendar: the **Reschedule** button in `AppointmentDetails` opens it in the booking pane's place. `AppointmentDetails` shows that button only when it is given `onReschedule`, for the host to open the form.
 
 ## Related
 

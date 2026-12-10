@@ -3,7 +3,7 @@
 import type { WithId } from '@medplum/core';
 import type { Bundle, Slot } from '@medplum/fhirtypes';
 import type { MockClient } from '@medplum/mock';
-import type { JSX, Ref } from 'react';
+import type { JSX, ReactNode, Ref } from 'react';
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import type { CalendarHandle } from '../MultiCalendar/MultiCalendar';
 import { installFindStub } from '../stories/mockFind';
@@ -11,6 +11,7 @@ import { MainClinic } from '../stories/scheduling';
 import { installAutocompleteTimers } from '../test-utils/asyncAutocomplete';
 import { chooseActor, chooseImagingService, MONDAY_MORNING, setupBookingClient } from '../test-utils/bookingForm';
 import { act, fireEvent, renderWithMedplum, screen, within } from '../test-utils/render';
+import { openFilters } from '../test-utils/workspaceFilters';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
 
 installAutocompleteTimers();
@@ -30,18 +31,22 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
     props: {
       sources?: { slots: Slot[] }[];
       onSelectInterval?: (interval: { start: Date; end: Date }) => void;
-      onRangeChange?: (range: { start: Date; end: Date }) => void;
-      selection?: { start: Date; end: Date };
+      onRangeChange?: (range: { start: Date; end: Date }, info: { period: { start: Date; end: Date } }) => void;
+      selection?: { start: Date; end: Date } | null;
+      toolbarStart?: ReactNode;
+      toolbarEnd?: ReactNode;
     },
     ref: Ref<CalendarHandle>
   ): JSX.Element {
     const { onRangeChange } = props;
-    useEffect(() => onRangeChange?.(CALENDAR_WEEK), [onRangeChange]);
+    useEffect(() => onRangeChange?.(CALENDAR_WEEK, { period: CALENDAR_WEEK }), [onRangeChange]);
     const [pagedTo, setPagedTo] = useState<Date>();
-    useImperativeHandle(ref, () => ({ gotoDate: setPagedTo }), []);
+    useImperativeHandle(ref, () => ({ gotoDate: setPagedTo, next: () => undefined }), []);
 
     return (
       <div>
+        {props.toolbarStart}
+        {props.toolbarEnd}
         <button
           type="button"
           onClick={() =>
@@ -107,8 +112,8 @@ describe('SchedulingWorkspace blocking', () => {
     const onBlocked = vi.fn();
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} onBlocked={onBlocked} />, medplum);
 
-    await dragCalendar();
     await chooseTab('Block Time');
+    await dragCalendar();
     expect(screen.getByLabelText(/^Start/)).toHaveValue('2026-08-18T12:00');
     expect(screen.getByLabelText(/^End/)).toHaveValue('2026-08-18T13:00');
 
@@ -142,13 +147,17 @@ describe('SchedulingWorkspace blocking', () => {
 
   test('Opens a block over several calendars on one drawn, listing the others', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
     const rivera = await screen.findByRole('button', { name: /Dr. Maya Rivera/, pressed: true });
     await act(async () => {
       fireEvent.click(rivera);
     });
 
-    await dragCalendar();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show Booking' }));
+    });
     await chooseTab('Block Time');
+    await dragCalendar();
     await chooseActor(/Provider/, 'riv', 'Dr. Maya Rivera');
     await chooseActor(/Room/, 'exam', 'Exam Room A');
     await act(async () => {
@@ -170,8 +179,8 @@ describe('SchedulingWorkspace blocking', () => {
   test('Pages to a block written in another week', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
-    await dragCalendar();
     await chooseTab('Block Time');
+    await dragCalendar();
     await act(async () => {
       fireEvent.change(screen.getByLabelText(/^Start/), { target: { value: '2026-08-25T12:00' } });
     });
@@ -190,8 +199,8 @@ describe('SchedulingWorkspace blocking', () => {
   test('Stays on a week that a block from an earlier week reaches into', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
 
-    await dragCalendar();
     await chooseTab('Block Time');
+    await dragCalendar();
     await act(async () => {
       fireEvent.change(screen.getByLabelText(/^Start/), { target: { value: '2026-08-10T12:00' } });
     });
@@ -207,8 +216,8 @@ describe('SchedulingWorkspace blocking', () => {
   test('Draws a block written under a filter, with no notice', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={{ reference: 'Location/main-clinic' }} />, medplum);
 
-    await dragCalendar();
     await chooseTab('Block Time');
+    await dragCalendar();
     await chooseActor(/Provider/, 'riv', 'Dr. Maya Rivera');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Block Time on 1 Calendar' }));
@@ -220,30 +229,42 @@ describe('SchedulingWorkspace blocking', () => {
     expect(within(details).queryByText(FILTERED_NOTICE)).not.toBeInTheDocument();
   });
 
-  test('Keeps each tab’s answers and its own highlight across a switch, and the tab across clicks', async () => {
+  test('Keeps each tab’s answers across a switch, highlighting only the block, and sets its time from a click', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
-    await dragCalendar();
     await chooseImagingService();
 
     await chooseTab('Block Time');
+    await chooseActor(/Provider/, 'riv', 'Dr. Maya Rivera');
+    await dragCalendar();
+    expect(screen.getByLabelText(/^Start/)).toHaveValue('2026-08-18T12:00');
     await act(async () => {
       fireEvent.change(screen.getByLabelText(/^End/), { target: { value: '2026-08-18T15:00' } });
     });
     expect(markedTime()).toBe(`${TUESDAY_NOON.start.toISOString()}/${new Date(2026, 7, 18, 15).toISOString()}`);
 
-    // The booking form's highlight is still the time clicked, and its visit type survives.
     await chooseTab('Book Appointment');
-    expect(markedTime()).toBe(`${TUESDAY_NOON.start.toISOString()}/${TUESDAY_NOON.end.toISOString()}`);
+    expect(markedTime()).toBe('none');
     expect(within(pane() as HTMLElement).getByText('Ultrasound Imaging')).toBeInTheDocument();
 
-    // A new click puts the block's times back to the time clicked, keeping the calendars
-    // named, and stays on the Block Time tab.
+    // A new click puts the block's times back to the time clicked, keeping the calendars named.
     await chooseTab('Block Time');
-    await chooseActor(/Provider/, 'riv', 'Dr. Maya Rivera');
     await dragCalendar();
-    expect(screen.getByRole('tab', { name: 'Block Time' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText(/^End/)).toHaveValue('2026-08-18T13:00');
     expect(markedTime()).toBe(`${TUESDAY_NOON.start.toISOString()}/${TUESDAY_NOON.end.toISOString()}`);
     expect(screen.getByRole('button', { name: 'Block Time on 1 Calendar' })).toBeEnabled();
+  });
+
+  test('Starts Block Time on the time clicked to open the pane', async () => {
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Hide Booking' }));
+    });
+    expect(pane()).not.toBeInTheDocument();
+
+    await dragCalendar();
+    await chooseTab('Block Time');
+    expect(screen.getByLabelText(/^Start/)).toHaveValue('2026-08-18T12:00');
+    expect(screen.getByLabelText(/^End/)).toHaveValue('2026-08-18T13:00');
+    expect(markedTime()).toBe(`${TUESDAY_NOON.start.toISOString()}/${TUESDAY_NOON.end.toISOString()}`);
   });
 });

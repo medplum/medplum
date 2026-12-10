@@ -32,6 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/VOUCHED.td
+          persist-credentials: false
 
       # Puts the `vouch` CLI on PATH (installing Nushell if needed), so the
       # prefilter can ask the tool who's vouched instead of parsing

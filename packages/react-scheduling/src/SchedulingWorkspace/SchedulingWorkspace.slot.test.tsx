@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { addDays, formatZonedDateTimeInput } from '../AppointmentFinder/AppointmentFinder.times';
 import { DrRiveraPractitioner, DrRiveraSchedule, MainClinic, SchedulingFixtures } from '../stories/scheduling';
 import { renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
-import { changeFilterSite } from '../test-utils/workspaceFilters';
+import { changeFilterSite, openFilters } from '../test-utils/workspaceFilters';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
 import { formatWhen } from './SchedulingWorkspace.utils';
 
@@ -75,6 +75,7 @@ function appointmentDetails(): HTMLElement | null {
 describe('SchedulingWorkspace blocked time details', () => {
   test('clicking blocked time opens its details, in the pane appointments use', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
@@ -86,6 +87,7 @@ describe('SchedulingWorkspace blocked time details', () => {
 
     // An appointment takes the pane over, and the selection with it, and blocked time takes it back.
     await userEvent.click(screen.getByText('Miles Cooper'));
+    await userEvent.unhover(screen.getByText('Miles Cooper', { selector: '.patient' }));
     expect(appointmentDetails()).toBeInTheDocument();
     expect(slotDetails()).not.toBeInTheDocument();
     expect(screen.getByText('Miles Cooper', { selector: '.appointment *' }).closest('.appointment')).toHaveClass(
@@ -138,6 +140,7 @@ describe('SchedulingWorkspace blocked time details', () => {
       comment: 'Vacation',
     });
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await userEvent.click((await screen.findAllByText('Blocked'))[0]);
     expect(within(slotDetails() as HTMLElement).getByText('Vacation')).toBeInTheDocument();
@@ -155,6 +158,7 @@ describe('SchedulingWorkspace blocked time details', () => {
     });
     await medplum.updateResource({ ...APPOINTMENT, slot: [createReference(buffer)] });
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await userEvent.click(await screen.findByText('Blocked'));
 
@@ -167,6 +171,7 @@ describe('SchedulingWorkspace blocked time details', () => {
 
   test('editing moves blocked time and changes its notes', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
@@ -240,6 +245,7 @@ describe('SchedulingWorkspace blocked time details', () => {
 
   test('deleting blocked time takes it off the calendar, once confirmed', async () => {
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
@@ -271,6 +277,7 @@ describe('SchedulingWorkspace blocked time details', () => {
     // As `$book` holds a buffer: a Slot of its own, apart from the visit's time.
     await medplum.updateResource<Appointment>({ ...APPOINTMENT, slot: [createReference(BLOCKED_SLOT)] });
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
@@ -291,6 +298,7 @@ describe('SchedulingWorkspace blocked time details', () => {
       slot: [createReference(BLOCKED_SLOT)],
     });
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
@@ -304,6 +312,7 @@ describe('SchedulingWorkspace blocked time details', () => {
       slot: [createReference(BLOCKED_SLOT)],
     });
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
@@ -315,6 +324,7 @@ describe('SchedulingWorkspace blocked time details', () => {
   test('blocked time stays locked when the check for an appointment fails', async () => {
     vi.spyOn(medplum, 'searchOne').mockRejectedValue(new Error('Forbidden'));
     renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    openFilters();
 
     await userEvent.click(await screen.findByText('Blocked'));
     const pane = within(slotDetails() as HTMLElement);
