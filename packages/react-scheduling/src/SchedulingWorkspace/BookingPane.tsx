@@ -1,26 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { isDefined } from '@medplum/core';
-import type { Appointment, Location } from '@medplum/fhirtypes';
+import type { Location } from '@medplum/fhirtypes';
 import type { JSX } from 'react';
-import { useCallback, useContext, useMemo, useState } from 'react';
 import type { AppointmentBookingFormProps } from '../AppointmentFinder/AppointmentBookingForm';
 import { AppointmentBookingForm } from '../AppointmentFinder/AppointmentBookingForm';
 import { useBookingDraft } from '../AppointmentFinder/useBookingDraft';
-import { formatZonedTime } from '../timezones';
 import type { CalendarSelection, DateTimeRange } from '../types';
-import type { CalendarDraft } from './CalendarControl';
-import {
-  CalendarClicks,
-  CalendarControlActive,
-  CalendarDrafts,
-  CalendarFormFilters,
-  CalendarShading,
-} from './CalendarControl';
+import { BookingDraftControls } from './BookingDraftControls';
 import type { CalendarFilterSite } from './CalendarFilters';
 import { getNextRangeLabel, getSearchRange } from './SchedulingWorkspace.utils';
-import { useBookingShading } from './useBookingShading';
 import { useOfferedTimeHover } from './useOfferedTimeHover';
 
 export interface BookingPaneProps extends Pick<
@@ -81,63 +70,24 @@ export function BookingPane(props: BookingPaneProps): JSX.Element {
       }
     },
   });
-  const { pickAt } = draft;
-  // Hidden behind the Block Time tab, the pane drops the time under the pointer, which left to change tabs.
-  const shown = useContext(CalendarControlActive);
-  const [proposal, setProposal] = useState<Appointment>();
-  const { shading, shadingColor } = useBookingShading({ draft, formShown: shown, range });
-
-  const pickAtStart = useCallback(
-    (interval: CalendarSelection): void => {
-      if (!interval.allDay) {
-        pickAt(interval.start);
-      }
-    },
-    [pickAt]
-  );
-  const hover = useOfferedTimeHover({ draft, formShown: shown, onSelectInterval: pickAtStart });
-  const { previewedAppointment } = hover;
-
-  const drafts = useMemo(
-    (): CalendarDraft[] =>
-      [
-        proposal && { appointment: proposal, label: 'Draft New Appointment' },
-        previewedAppointment && {
-          appointment: previewedAppointment,
-          label: getPreviewLabel(previewedAppointment),
-          preview: true,
-        },
-      ].filter(isDefined),
-    [proposal, previewedAppointment]
-  );
+  const hover = useOfferedTimeHover(draft);
 
   return (
     <>
-      <CalendarFormFilters
-        serviceFacility={draft.serviceFacility}
-        service={draft.service}
-        selections={draft.selections}
+      <BookingDraftControls
+        draft={draft}
+        hover={hover}
+        drawn={draft.chosen}
+        label="Draft New Appointment"
+        range={range}
       />
-      <CalendarShading ranges={shading} color={shadingColor} onHover={hover.hoverShading} />
-      <CalendarDrafts drafts={drafts} />
-      <CalendarClicks onSelect={hover.selectInterval} />
       <AppointmentBookingForm
         {...formProps}
         draft={draft}
         nextRange={period && { label: getNextRangeLabel(period), onClick: onNextRange }}
-        onChangeProposal={setProposal}
         onHoverAppointment={hover.hoverAppointment}
-        highlightedAppointment={previewedAppointment}
+        highlightedAppointment={hover.previewedAppointment}
       />
     </>
   );
-}
-
-/**
- * Labels a previewed time, time first, as a short visit's one line is cut off after a few words.
- * @param offered - The offered time being previewed.
- * @returns The label.
- */
-function getPreviewLabel(offered: Appointment): string {
-  return `${formatZonedTime(new Date(offered.start as string))} · Proposed`;
 }
