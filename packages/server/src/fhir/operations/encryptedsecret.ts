@@ -20,12 +20,15 @@ import assert from 'node:assert';
 import { getAuthenticatedContext } from '../../context';
 import { AuditEventOutcome } from '../../util/auditevent';
 import type { EncryptionContext } from '../../util/secret-encryption';
-import { open, seal } from '../../util/secret-encryption';
+import { isSecretEncryptionConfigured, open, seal } from '../../util/secret-encryption';
 import type { Repository } from '../repo';
 import { makeOperationDefinition } from './definitions';
 import { buildOutputParameters, parseInputParameters } from './utils/parameters';
 
 const MAX_VALUE_BYTES = 64 * 1024;
+
+// A missing server setting is a 4xx, not a 500
+const notConfigured = badRequest('EncryptedSecret value operations require the encryptedSecretKeys server setting');
 
 export const setValueOperation = makeOperationDefinition(
   { scope: 'instance', resource: 'EncryptedSecret' },
@@ -58,6 +61,9 @@ export const getValueOperation = makeOperationDefinition(
  * @returns The updated EncryptedSecret.
  */
 export async function encryptedSecretSetValueHandler(req: FhirRequest): Promise<FhirResponse> {
+  if (!isSecretEncryptionConfigured()) {
+    return [notConfigured];
+  }
   const { repo } = getAuthenticatedContext();
   const { value } = parseInputParameters<{ value: string }>(setValueOperation, req);
   if (Buffer.byteLength(value, 'utf8') > MAX_VALUE_BYTES) {
@@ -104,6 +110,9 @@ export async function encryptedSecretSetValueHandler(req: FhirRequest): Promise<
  * @returns Parameters with the plaintext `value`.
  */
 export async function encryptedSecretGetValueHandler(req: FhirRequest): Promise<FhirResponse> {
+  if (!isSecretEncryptionConfigured()) {
+    return [notConfigured];
+  }
   const { repo } = getAuthenticatedContext();
   using unrestrictedRepo = getUnrestrictedRepo(repo);
   const secret = await readAuthorizedSecret(repo, unrestrictedRepo, 'get-value', req.params.id);
