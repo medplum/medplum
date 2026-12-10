@@ -11,6 +11,14 @@ export type AlignmentOptions = {
   timezone: string;
 };
 
+// The grid under `alignmentAnchor: availability-start`: every `interval` minutes from the anchor of
+// the region a time falls in. Regions are sorted and don't overlap; times outside every region are off
+// the grid.
+export type AnchoredAlignment = {
+  interval: number;
+  regions: (Interval & { anchor: Date })[];
+};
+
 export function alignmentFromParameters(
   parameters: Pick<SchedulingParameters, 'alignmentInterval' | 'alignmentOffset' | 'alignmentTimezone'>
 ): AlignmentOptions {
@@ -36,7 +44,7 @@ function minutesSinceMidnight(date: Date, timezone?: string): number {
   return date.getUTCHours() * 60 + date.getUTCMinutes();
 }
 
-function assertValidAlignment(alignment: AlignmentOptions): void {
+function assertValidAlignment(alignment: AlignmentOptions | AnchoredAlignment): void {
   if (alignment.interval < 1) {
     throw new Error(`Invalid alignment interval; must be positive, got ${alignment.interval}`);
   }
@@ -50,8 +58,8 @@ function minutesPastGridLine(date: Date, alignment: AlignmentOptions): number {
 
 /**
  * Returns true when `date` falls exactly on the alignment grid.
- * The grid for a given day is anchored to local midnight in `timezone`:
- * offset, offset+interval, offset+2*interval, ...
+ * With `AlignmentOptions`, the grid for a given day is anchored to local midnight in `timezone`:
+ * offset, offset+interval, offset+2*interval, ... With `AnchoredAlignment`, see that type.
  *
  * @param date - a Date to test the alignment of
  * @param alignment - parameters defining the alignment grid
@@ -60,10 +68,14 @@ function minutesPastGridLine(date: Date, alignment: AlignmentOptions): number {
  * @param alignment.timezone - anchors the grid to midnight in this timezone
  * @returns boolean
  */
-export function isAlignedToGrid(date: Date, alignment: AlignmentOptions): boolean {
+export function isAlignedToGrid(date: Date, alignment: AlignmentOptions | AnchoredAlignment): boolean {
   assertValidAlignment(alignment);
   if (date.getUTCSeconds() !== 0 || date.getUTCMilliseconds() !== 0) {
     return false;
+  }
+  if ('regions' in alignment) {
+    const region = alignment.regions.find((region) => region.start <= date && date < region.end);
+    return !!region && mod(date.valueOf() - region.anchor.valueOf(), alignment.interval * 60_000) === 0;
   }
   return minutesPastGridLine(date, alignment) === 0;
 }
@@ -100,7 +112,7 @@ function eachWallClockSpan(interval: Interval, timeZone: string): Interval[] {
 // Given a date that could have a seconds / milliseconds component, return
 // the input date if it does not have any, and the start of the next minute
 // if it does.
-function advanceToMinuteMark(date: Date): Date {
+export function advanceToMinuteMark(date: Date): Date {
   const start = new Date(date);
   start.setSeconds(0, 0);
   if (start.valueOf() !== date.valueOf()) {
@@ -125,13 +137,16 @@ function advanceToMinuteMark(date: Date): Date {
 export function findAlignedSlotTimes(
   interval: Interval,
   options: {
-    alignment: AlignmentOptions;
+    alignment: AlignmentOptions | AnchoredAlignment;
     durationMinutes: number;
     maxCount?: number;
     filter?: (interval: Interval) => boolean;
   }
 ): Interval[] {
   assertValidAlignment(options.alignment);
+  if ('regions' in options.alignment) {
+    return findAnchoredSlotTimes(interval, options.alignment, options);
+  }
 
   const results: Interval[] = [];
 
@@ -164,6 +179,39 @@ export function findAlignedSlotTimes(
       }
       start = addMinutes(start, options.alignment.interval);
       end = addMinutes(start, options.durationMinutes);
+    }
+  }
+
+  return results;
+}
+
+function findAnchoredSlotTimes(
+  interval: Interval,
+  alignment: AnchoredAlignment,
+  options: Parameters<typeof findAlignedSlotTimes>[1]
+): Interval[] {
+  const step = alignment.interval * 60_000;
+  const results: Interval[] = [];
+
+  for (const region of alignment.regions) {
+    const from = Math.max(interval.start.valueOf(), region.start.valueOf());
+    const to = Math.min(interval.end.valueOf(), region.end.valueOf());
+    const anchor = region.anchor.valueOf();
+    const stepsFromAnchor = Math.ceil((from - anchor) / step);
+    const firstGridLine = anchor + stepsFromAnchor * step;
+
+    for (let ms = firstGridLine; ms < to; ms += step) {
+      const start = new Date(ms);
+      const end = addMinutes(start, options.durationMinutes);
+      if (end > interval.end) {
+        break;
+      }
+      if (!options.filter || options.filter({ start, end })) {
+        results.push({ start, end });
+        if (options.maxCount && results.length >= options.maxCount) {
+          return results;
+        }
+      }
     }
   }
 
