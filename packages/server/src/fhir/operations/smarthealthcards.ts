@@ -120,7 +120,7 @@ export async function generateSmartHealthCardHandler(req: FhirRequest): Promise<
       .map((s) => s.trim() as Resource['resourceType'])
       .filter(Boolean),
   });
-  const issuer = getSmartHealthCardIssuer();
+  const issuer = getSmartHealthCardIssuer(ctx.project.id);
   const { credential, keyId } = await createSmartHealthCardCredential(bundle, issuer, params.exp);
   const shcUri = encodeSmartHealthCardUri(credential);
   const file = JSON.stringify(writeSmartHealthCardFile(credential));
@@ -149,6 +149,7 @@ export async function generateSmartHealthCardHandler(req: FhirRequest): Promise<
  * @returns FHIR response containing the verification results, including validity, issuer trust, and decoded payload details.
  */
 export async function verifySmartHealthCardHandler(req: FhirRequest): Promise<FhirResponse> {
+  const { project } = getAuthenticatedContext();
   const params = parseInputParameters<VerifySmartHealthCardParams>(verifySmartHealthCardOperation, req);
   const credential = readSmartHealthCardCredential(params);
   const unverifiedPayload = await decodeSmartHealthCardPayload(credential);
@@ -158,7 +159,7 @@ export async function verifySmartHealthCardHandler(req: FhirRequest): Promise<Fh
   let error: string | undefined = undefined;
 
   try {
-    ({ issuerTrusted } = await verifySmartHealthCardCredential(credential));
+    ({ issuerTrusted } = await verifySmartHealthCardCredential(credential, project.id));
     header = decodeProtectedHeader(credential);
     valid = true;
   } catch (err) {
@@ -217,13 +218,15 @@ async function createSmartHealthCardCredential(
  * Verifies a SMART Health Card credential signature and validates the decoded payload claims.
  *
  * @param credential - Compact JWS credential to verify.
+ * @param projectId - ID of the current project, whose issuer is trusted.
  * @returns The decoded SMART Health Card JWT payload and whether the credential came from a trusted issuer.
  */
 async function verifySmartHealthCardCredential(
-  credential: string
+  credential: string,
+  projectId: string
 ): Promise<{ payload: SmartHealthCardJwt; issuerTrusted: boolean }> {
   const unverifiedPayload = await decodeSmartHealthCardPayload(credential);
-  const { publicKey, issuerTrusted } = await getSmartHealthCardPublicKey(credential, unverifiedPayload.iss);
+  const { publicKey, issuerTrusted } = await getSmartHealthCardPublicKey(credential, unverifiedPayload.iss, projectId);
   const { payload, protectedHeader } = await compactVerify(credential, publicKey);
   if (protectedHeader.alg !== SHC_SIGNING_ALG) {
     throw new Error('Unsupported SMART Health Card signing algorithm');
@@ -231,7 +234,9 @@ async function verifySmartHealthCardCredential(
   const bytes =
     protectedHeader.zip === 'DEF' ? await inflateRaw(payload, { maxOutputLength: SHC_MAX_DECOMPRESSED_SIZE }) : payload;
   const jwt = JSON.parse(Buffer.from(bytes).toString('utf8')) as SmartHealthCardJwt;
-  validateSmartHealthCardPayload(jwt, { requireTrustedIssuer: issuerTrusted });
+  validateSmartHealthCardPayload(jwt, {
+    trustedIssuer: issuerTrusted ? getSmartHealthCardIssuer(projectId) : undefined,
+  });
   return { payload: jwt, issuerTrusted };
 }
 
@@ -239,15 +244,12 @@ async function verifySmartHealthCardCredential(
  * Validates SMART Health Card JWT claims and embedded FHIR metadata.
  *
  * @param payload - Decoded SMART Health Card JWT payload to validate.
- * @param options - Validation options, including whether to require the current project's issuer.
- * @param options.requireTrustedIssuer - When true, requires the JWT `iss` claim to match the current project's issuer URL; otherwise, allows any issuer.
+ * @param options - Validation options, including an issuer the JWT must match.
+ * @param options.trustedIssuer - When set, requires the JWT `iss` claim to equal this issuer URL; otherwise, allows any issuer.
  */
-function validateSmartHealthCardPayload(
-  payload: SmartHealthCardJwt,
-  options: { requireTrustedIssuer?: boolean } = {}
-): void {
+function validateSmartHealthCardPayload(payload: SmartHealthCardJwt, options: { trustedIssuer?: string } = {}): void {
   const now = Math.floor(Date.now() / 1000);
-  if (options.requireTrustedIssuer && payload.iss !== getSmartHealthCardIssuer()) {
+  if (options.trustedIssuer && payload.iss !== options.trustedIssuer) {
     throw new Error('Untrusted SMART Health Card issuer');
   }
   if (typeof payload.nbf !== 'number' || payload.nbf > now) {
@@ -341,14 +343,15 @@ function decodeSmartHealthCardUri(uri: string): string {
 }
 
 /**
- * Returns the SMART Health Card issuer URL for the current project.
+ * Returns the SMART Health Card issuer URL for a project.
  *
  * The server JWKS is also served at `<issuer>/.well-known/jwks.json`, as required for SMART Health Card issuers.
  *
+ * @param projectId - ID of the project issuing the card.
  * @returns The project-scoped issuer URL.
  */
-function getSmartHealthCardIssuer(): string {
-  return concatUrls(getConfig().issuer, `projects/${getAuthenticatedContext().project.id}`);
+function getSmartHealthCardIssuer(projectId: string): string {
+  return concatUrls(getConfig().issuer, `projects/${projectId}`);
 }
 
 /**
@@ -402,11 +405,13 @@ async function decodeSmartHealthCardPayload(credential: string): Promise<SmartHe
  *
  * @param credential - Compact JWS credential whose protected header contains the key ID.
  * @param issuer - Issuer URL from the unverified credential payload.
+ * @param projectId - ID of the current project, whose issuer is trusted.
  * @returns Public key and whether the issuer matches the current project's issuer.
  */
 async function getSmartHealthCardPublicKey(
   credential: string,
-  issuer: string
+  issuer: string,
+  projectId: string
 ): Promise<{ publicKey: KeyLike; issuerTrusted: boolean }> {
   const header = decodeProtectedHeader(credential);
   if (header.alg !== SHC_SIGNING_ALG) {
@@ -419,7 +424,7 @@ async function getSmartHealthCardPublicKey(
   if (localJwk) {
     return {
       publicKey: await importJWK(localJwk, SHC_SIGNING_ALG),
-      issuerTrusted: issuer === getSmartHealthCardIssuer(),
+      issuerTrusted: issuer === getSmartHealthCardIssuer(projectId),
     };
   }
   const externalJwk = (await getExternalSmartHealthCardJwks(issuer)).find(
