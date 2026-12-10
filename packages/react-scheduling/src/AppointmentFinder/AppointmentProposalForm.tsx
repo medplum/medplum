@@ -5,7 +5,6 @@ import {
   ActionIcon,
   Alert,
   Anchor,
-  Box,
   Button,
   Divider,
   Loader,
@@ -36,7 +35,7 @@ import {
   toAppointmentSiteReference,
 } from '@medplum/core';
 import type { Appointment, Extension, Location, OperationOutcomeIssue, Patient, Reference } from '@medplum/fhirtypes';
-import { CalendarDateInput, ResourceName } from '@medplum/react';
+import { ResourceName } from '@medplum/react';
 import { useMedplum } from '@medplum/react-hooks';
 import { IconArrowBackUp, IconCalendarSearch } from '@tabler/icons-react';
 import type { JSX, ReactNode } from 'react';
@@ -45,7 +44,6 @@ import type { SchedulingActorValue } from '../actors';
 import { getActorType, getActorTypeLabel } from '../actors';
 import { BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA } from '../constants';
 import { useChanged } from '../hooks/useChanged';
-import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import { ServiceFacilityInput } from '../ServiceFacilityInput';
 import { formatTimezoneLabel, getFormatter, isViewerTimezone } from '../timezones';
 import { AppointmentActorSelections } from './AppointmentActorSelections';
@@ -67,9 +65,6 @@ import { BookingRequirementFields } from './BookingRequirementFields';
 import type { BookingConflict } from './findConflicts';
 import { describeConflict } from './findConflicts';
 import type { BookingDraft, TypedTime } from './useBookingDraft';
-
-// No month-wide scan exists, so every day is offered and the search answers.
-const NO_MARKED_DATES: Date[] = [];
 
 const SEARCH_RANGE_PASSED_BLOCKER: SelectionBlocker = {
   message: 'These days have passed. Move to later days to see available times.',
@@ -270,10 +265,9 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
   // even if that is nothing — is what is on screen.
   const settled = !draft.search.loading && !draft.search.findRequestError && !draft.search.windowError;
 
-  // The times scroll apart from the form, so days picked from the calendar above them or the
-  // host's would otherwise land wherever the column was last scrolled to. Keyed on the picked
-  // start's identity, which every pick replaces, even of the same day. Before paint, so the new
-  // days never flash at the old position.
+  // The times scroll apart from the form, so new days from the host would otherwise land wherever
+  // the column was last scrolled to. Keyed on the start's identity, which each new stretch of days
+  // replaces. Before paint, so the new days never flash at the old position.
   const resultsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (resultsRef.current) {
@@ -532,38 +526,6 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
       {!searchBlocker && (
         <FinderPanel>
           <Stack ref={resultsRef} className={classes.resultsList} gap="xl">
-            {!draft.search.searchRangeCoverage && (
-              <Box className={classes.monthPicker}>
-                <CalendarDateInput
-                  availableDates={NO_MARKED_DATES}
-                  allowUnavailableDates
-                  earliestDate={new Date()}
-                  month={draft.month}
-                  range={draft.search.selectedDayRange}
-                  onChangeMonth={draft.setMonth}
-                  onClick={draft.search.chooseDayRange}
-                  onSelectRange={draft.search.chooseDayRange}
-                  monthLabel={
-                    <MonthPickerButton
-                      label={
-                        <Text component="span" fz="md" fw={800}>
-                          {formatMonth(draft.month ?? new Date())}
-                        </Text>
-                      }
-                      date={draft.month ?? new Date()}
-                      minDate={new Date()}
-                      onChange={draft.setMonth}
-                    />
-                  }
-                />
-                {draft.search.windowError && (
-                  <Alert color="yellow" mt={4}>
-                    {draft.search.windowError}
-                  </Alert>
-                )}
-                <Divider mt="sm" />
-              </Box>
-            )}
             {draft.search.loading && <Loader size="sm" />}
             {draft.search.findRequestError && (
               <Alert color="red">{normalizeErrorString(draft.search.findRequestError)}</Alert>
@@ -1046,10 +1008,6 @@ function getSearchBlocker(draft: BookingDraft): SelectionBlocker | undefined {
 
 function formatDay(day: Date): string {
   return getFormatter({ weekday: 'short', month: 'short', day: 'numeric' }).format(day);
-}
-
-function formatMonth(month: Date): string {
-  return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(month);
 }
 
 /**
