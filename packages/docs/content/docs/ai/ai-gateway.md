@@ -91,4 +91,4 @@ Every request is logged with its token usage and recorded as an `AuditEvent`. St
 
 ## Self-hosting
 
-The server calls Bedrock in `awsRegion` with its own AWS credentials. Grant its role `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the models you want projects to use: the IAM policy decides which models are available, and a model it does not allow returns 404. With the Medplum CDK, set `aiGatewayBedrockEnabled: true` in the infra config. Request bodies may be up to 20 MB.
+The server calls Bedrock in `awsRegion` with its own AWS credentials. Grant its role `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the models you want projects to use: the IAM policy decides which models are available, and a model it does not allow returns 404. With the Medplum CDK, set `bedrockEnabled: true` in the infra config to grant these on all Bedrock models. Request bodies may be up to 20 MB.
