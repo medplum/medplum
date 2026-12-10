@@ -551,6 +551,12 @@ Optional default bot runtime version. See [Bot runtime version](/docs/api/fhir/m
 
 **Default:** `awslambda`
 
+### packageReleaseTarget
+
+Optional Marketplace release target this server installs, such as `production`. `medplum package publish --target` records a target on each `PackageRelease`; when this is set, `$install` refuses a release built for another target, or one that records none.
+
+**Default:** none, so a release built for any target can be installed
+
 ### defaultProjectFeatures
 
 Optional default project features. See [Project Settings](/docs/access/projects#settings)

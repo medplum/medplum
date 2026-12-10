@@ -125,6 +125,7 @@ import { addSubscriptionJobs } from '../workers/subscription';
 import { checkWebSocketSubscriptionLimit } from '../ws/subscriptions';
 import { FhirQuotaCost } from './fhirquota';
 import { logAsyncJobAccess } from './operations/utils/asyncjobexecutor';
+import { PackageInstallTagSystem } from './operations/utils/packages';
 import { clamp, makeOperationDefinitionParameter, parseParametersFromDefinitions } from './operations/utils/parameters';
 import { getPatients } from './patient';
 import { preCommitValidation } from './precommit';
@@ -1171,6 +1172,7 @@ export class Repository extends FhirRepository implements Disposable {
     }
 
     const restoredFields = this.restoreReadonlyFields(validatedResource, existing);
+    this.keepPackageInstallTags(validatedResource, existing);
     // replaceConditionalReferences rewrites nested references in place, so it needs a resource
     // that shares no structure with validatedResource or the cached existing resource.
     let updated = await rewriteAttachments(RewriteMode.REFERENCE, this, deepClone(validatedResource));
@@ -2886,6 +2888,25 @@ export class Repository extends FhirRepository implements Disposable {
       }
     }
     return original ? fieldsToRestore : EMPTY;
+  }
+
+  /**
+   * Keeps the package install tags of the stored version on an update by anyone other than an admin.
+   * A bot carrying one runs as package code, without its caller's admin rights, so that code must not be able to
+   * lift the restriction by removing the tag from its own bot.
+   * @param input - The resource being written, updated in place.
+   * @param original - The stored version, if any.
+   */
+  private keepPackageInstallTags<T extends Resource>(input: T, original: T | undefined): void {
+    if (!original || this.isSuperAdmin() || this.isProjectAdmin()) {
+      return;
+    }
+    const installTags = original.meta?.tag?.filter((tag) => tag.system === PackageInstallTagSystem);
+    if (!installTags?.length) {
+      return;
+    }
+    const otherTags = (input.meta?.tag ?? []).filter((tag) => tag.system !== PackageInstallTagSystem);
+    input.meta = { ...input.meta, tag: [...otherTags, ...installTags] };
   }
 
   /**

@@ -4,24 +4,27 @@
 import type { WithId } from '@medplum/core';
 import { allOk, badRequest, parseJWTPayload, resolveId } from '@medplum/core';
 import type { FhirRequest } from '@medplum/fhir-router';
-import type { Bot, Login, ProjectMembership } from '@medplum/fhirtypes';
+import type { Bot, Login, Project, ProjectMembership } from '@medplum/fhirtypes';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
-import { getGlobalSystemRepo, Repository } from '../fhir/repo';
+import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from '../fhir/repo';
 import { getResourceCacheKey } from '../fhir/repository/resource-cache';
 import { globalLogger } from '../logger';
 import * as keysModule from '../oauth/keys';
 import { getLoginForAccessToken, revokeLogin } from '../oauth/utils';
 import { getCacheRedis } from '../redis';
 import { createTestProject, withTestContext } from '../test.setup';
+import { executeBot } from './execute';
 import type { BotExecutionRequest } from './types';
+import * as botUtils from './utils';
 import {
   clearBotAccessTokenCache,
   getBotAccessToken,
   getBotRequestHeaders,
   getJsFileExtension,
+  isPackageBot,
   logBotCallerSmartScopes,
   normalizeBotExecutionResult,
 } from './utils';
@@ -292,5 +295,75 @@ describe('getBotAccessToken', () => {
       expect(await getBotAccessToken(bot, membership)).toBe(token1);
       vi.advanceTimersByTime(2 * 60 * 1000);
       expect(await getBotAccessToken(bot, membership)).not.toBe(token1);
+    }));
+});
+
+describe('Package bots run as their caller, without admin rights', () => {
+  let admin: { project: WithId<Project>; membership: WithId<ProjectMembership> };
+
+  beforeAll(async () => {
+    const config = await loadTestConfig();
+    await initApp(express(), config);
+    admin = await createTestProject({ withClient: true, membership: { admin: true }, project: { features: ['bots'] } });
+  });
+
+  afterAll(async () => {
+    await shutdownApp();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function createBot(projectId: string, tag?: { system: string; code: string }): Promise<WithId<Bot>> {
+    return (await getProjectSystemRepo(projectId)).createResource<Bot>({
+      resourceType: 'Bot',
+      meta: { project: projectId, tag: tag ? [tag] : undefined },
+      name: 'bot-' + randomUUID(),
+      runAsUser: true,
+      runtimeVersion: 'unsupported' as Bot['runtimeVersion'],
+    });
+  }
+
+  test("A token issued without admin has none of the membership's admin rights", () =>
+    withTestContext(async () => {
+      const bot = { resourceType: 'Bot', id: randomUUID() } as WithId<Bot>;
+      const restricted = await getLoginForAccessToken(undefined, await getBotAccessToken(bot, admin.membership, true));
+      expect(restricted?.authState.membership.admin).toBe(false);
+      await expect(restricted?.repo.readResource<Project>('Project', admin.project.id)).rejects.toThrow();
+
+      const full = await getLoginForAccessToken(undefined, await getBotAccessToken(bot, admin.membership));
+      expect(full?.authState.membership.admin).toBe(true);
+      expect((await full?.repo.readResource<Project>('Project', admin.project.id))?.id).toBe(admin.project.id);
+    }));
+
+  test('Recognizes bots $install wrote and bots in a marked impl project', () =>
+    withTestContext(async () => {
+      const systemRepo = getGlobalSystemRepo();
+      const implIdentifier = 'impl-' + randomUUID();
+      const implProject = await systemRepo.createResource<Project>({
+        resourceType: 'Project',
+        name: implIdentifier,
+        identifier: [{ system: 'https://medplum.com/package-impl-project', value: implIdentifier }],
+        systemSetting: [{ name: 'marketplaceImplProject', valueString: implIdentifier }],
+      });
+      const installTag = { system: 'https://medplum.com/package-install', code: 'pkg-' + randomUUID() };
+
+      expect(await isPackageBot(await createBot(admin.project.id, installTag), admin.project)).toBe(true);
+      expect(await isPackageBot(await createBot(implProject.id), admin.project)).toBe(true);
+      expect(await isPackageBot(await createBot(admin.project.id), admin.project)).toBe(false);
+    }));
+
+  test('Package code, and code a caller without admin runs, gets a token without admin', () =>
+    withTestContext(async () => {
+      const tokenSpy = vi.spyOn(botUtils, 'getBotAccessToken');
+      const installTag = { system: 'https://medplum.com/package-install', code: 'pkg-' + randomUUID() };
+      const run = (bot: WithId<Bot>, runAs: WithId<ProjectMembership>): Promise<unknown> =>
+        executeBot({ bot, runAs, input: {}, contentType: 'application/json' });
+
+      await run(await createBot(admin.project.id, installTag), admin.membership);
+      await run(await createBot(admin.project.id), { ...admin.membership, admin: false });
+      await run(await createBot(admin.project.id), admin.membership);
+      expect(tokenSpy.mock.calls.map((call) => call[2])).toStrictEqual([true, true, false]);
     }));
 });

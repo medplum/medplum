@@ -94,6 +94,22 @@ describe('FHIR Repo', () => {
     stdoutSpy.mockRestore();
   });
 
+  test('Only an admin can remove a package install tag', () =>
+    withTestContext(async () => {
+      const installTag = { system: 'https://medplum.com/package-install', code: 'pkg-' + randomUUID() };
+      const patient = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: testProject.id, tag: [installTag, { system: 'https://example.com', code: 'other' }] },
+      });
+      const nonAdminRepo = new Repository({ ...testProjectRepo.getConfig(), projectAdmin: false });
+      const adminRepo = new Repository({ ...testProjectRepo.getConfig(), projectAdmin: true });
+
+      const kept = await nonAdminRepo.updateResource<Patient>({ ...patient, meta: { ...patient.meta, tag: [] } });
+      expect(kept.meta?.tag).toStrictEqual([installTag]);
+      const removed = await adminRepo.updateResource<Patient>({ ...kept, meta: { ...kept.meta, tag: [] } });
+      expect(removed.meta?.tag ?? []).toStrictEqual([]);
+    }));
+
   test('Reject non-UUID meta.project', () =>
     withTestContext(async () => {
       await expect(

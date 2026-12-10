@@ -22,6 +22,20 @@ export const PackageImplProjectIdentifierSystem = 'https://medplum.com/package-i
  */
 export const PackageImplProjectSetting = 'marketplaceImplProject';
 
+/**
+ * `identifier.system` of a `Package`, valued with the package id that tags everything it installs. Its installations
+ * carry the same identifier.
+ *
+ * Must match `PACKAGE_IDENTIFIER_SYSTEM` in `@medplum/package-types`.
+ */
+export const PackageIdentifierSystem = 'https://medplum.com/package';
+
+/**
+ * `meta.tag` system `$install` puts on every resource it writes, coded with the package id. A later install of
+ * the same package recognizes its own resources by it, and a bot carrying it runs as package code.
+ */
+export const PackageInstallTagSystem = 'https://medplum.com/package-install';
+
 /** Repeated on a `PackageInstallation`: one `Project.secret` name its config Questionnaire declares. */
 export const PackageInstallationSecretUrl = 'https://medplum.com/fhir/StructureDefinition/packageInstallation-secret';
 
@@ -92,6 +106,30 @@ export async function getPackageSecretNames(
   for (const installation of await searchProjectInstallations(systemRepo, projectId)) {
     const linked = installation.extension?.find((extension) => extension.url === PackageInstallationImplProjectUrl);
     if (linked?.valueReference?.reference === reference) {
+      getInstallationSecretNames(installation).forEach((name) => names.add(name));
+    }
+  }
+  return names;
+}
+
+/**
+ * Returns the `Project.secret` names a project's installations of the given packages declared, found by package id.
+ * @param systemRepo - System repository.
+ * @param projectId - The project the installations belong to.
+ * @param packageIds - The package ids, as a bot's install tags carry them.
+ * @returns The declared secret names; empty if the project has no installation of those packages.
+ */
+export async function getTaggedPackageSecretNames(
+  systemRepo: FhirRepository,
+  projectId: string,
+  packageIds: string[]
+): Promise<Set<string>> {
+  const names = new Set<string>();
+  for (const installation of await searchProjectInstallations(systemRepo, projectId)) {
+    const installed = installation.identifier?.some(
+      (identifier) => identifier.system === PackageIdentifierSystem && packageIds.includes(identifier.value as string)
+    );
+    if (installed) {
       getInstallationSecretNames(installation).forEach((name) => names.add(name));
     }
   }

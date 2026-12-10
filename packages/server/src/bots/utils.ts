@@ -36,9 +36,15 @@ import type {
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
+import { LoginWithoutAdminUrl } from '../constants';
 import type { AuthenticatedRequestContext } from '../context';
 import { getAllowedProjects } from '../fhir/accesspolicy';
-import { getPackageSecretNames, isMarkedImplProject } from '../fhir/operations/utils/packages';
+import {
+  getPackageSecretNames,
+  getTaggedPackageSecretNames,
+  isMarkedImplProject,
+  PackageInstallTagSystem,
+} from '../fhir/operations/utils/packages';
 import { sendOutcome } from '../fhir/outcomes';
 import { findProjectMembership } from '../fhir/projectmembership';
 import type { SystemRepository } from '../fhir/repo';
@@ -354,23 +360,62 @@ export function clearBotAccessTokenCache(): void {
   botAccessTokenInFlight.clear();
 }
 
-export function getBotAccessToken(bot: WithId<Bot>, runAs: WithId<ProjectMembership>): Promise<string> {
+/**
+ * Returns an access token for a bot execution, running as `runAs`.
+ * @param bot - The bot being executed.
+ * @param runAs - The membership the bot runs as.
+ * @param withoutAdmin - When true, the token never carries project-admin rights, even if `runAs` is an admin's.
+ * @returns The access token.
+ */
+export function getBotAccessToken(
+  bot: WithId<Bot>,
+  runAs: WithId<ProjectMembership>,
+  withoutAdmin = false
+): Promise<string> {
   const versionId = runAs.meta?.versionId;
   if (!versionId) {
     // Without a versionId, changes to the membership can't be detected, so the token is never cached
-    return ensureBotAccessToken(runAs, undefined);
+    return ensureBotAccessToken(runAs, withoutAdmin, undefined);
   }
 
-  const cacheKey = `${bot.id}:${runAs.id}:${versionId}`;
+  const cacheKey = `${bot.id}:${runAs.id}:${versionId}:${withoutAdmin}`;
   let pending = botAccessTokenInFlight.get(cacheKey);
   if (!pending) {
-    pending = ensureBotAccessToken(runAs, cacheKey).finally(() => botAccessTokenInFlight.delete(cacheKey));
+    pending = ensureBotAccessToken(runAs, withoutAdmin, cacheKey).finally(() =>
+      botAccessTokenInFlight.delete(cacheKey)
+    );
     botAccessTokenInFlight.set(cacheKey, pending);
   }
   return pending;
 }
 
-async function ensureBotAccessToken(runAs: WithId<ProjectMembership>, cacheKey: string | undefined): Promise<string> {
+/**
+ * Returns whether a bot runs marketplace package code: a bot `$install` wrote, which carries the package's
+ * install tag, or one deployed in a package's impl project.
+ * @param bot - The bot.
+ * @param runAsProject - The project the bot runs in, already read.
+ * @returns True if the bot is package code.
+ */
+export async function isPackageBot(bot: WithId<Bot>, runAsProject: WithId<Project>): Promise<boolean> {
+  if (bot.meta?.tag?.some((tag) => tag.system === PackageInstallTagSystem)) {
+    return true;
+  }
+  const botProjectId = bot.meta?.project;
+  if (!botProjectId) {
+    return false;
+  }
+  const botProject =
+    botProjectId === runAsProject.id
+      ? runAsProject
+      : await getGlobalSystemRepo().readResource<Project>('Project', botProjectId);
+  return isMarkedImplProject(botProject);
+}
+
+async function ensureBotAccessToken(
+  runAs: WithId<ProjectMembership>,
+  withoutAdmin: boolean,
+  cacheKey: string | undefined
+): Promise<string> {
   const systemRepo = getGlobalSystemRepo();
   if (cacheKey) {
     const cached = botAccessTokenCache.get(cacheKey);
@@ -391,6 +436,7 @@ async function ensureBotAccessToken(runAs: WithId<ProjectMembership>, cacheKey: 
     authTime: new Date().toISOString(),
     scope: 'openid',
     granted: true,
+    extension: withoutAdmin ? [{ url: LoginWithoutAdminUrl, valueBoolean: true }] : undefined,
   });
 
   // Create the access token
@@ -440,9 +486,10 @@ async function isLoginValid(systemRepo: SystemRepository, loginId: string): Prom
  *   3. RunAs project system secrets (if bot.system is true and running in a different linked project)
  *   4. RunAs project secrets (if running in a different linked project)
  *
- * A bot from a marketplace impl project (see {@link isMarkedImplProject}) running in another
- * project gets only the run-as secrets that project's installation of the package declared. The
- * run-as project's other secrets are other packages' and the platform's credentials.
+ * Package code sees only the secrets its package's installation declared (see `assertSecretsUnclaimed`), not the
+ * project's others, which belong to other packages, the customer and the platform. That covers a bot from a
+ * marketplace impl project (see {@link isMarkedImplProject}) running in another project, and a bot `$install` wrote,
+ * which carries its package's install tag.
  *
  * @param bot - The bot to get secrets for.
  * @param runAs - The project membership to get secrets for.
@@ -454,19 +501,49 @@ export async function getBotSecrets(bot: Bot, runAs: ProjectMembership): Promise
   const system = !!bot.system;
   const secrets: ProjectSetting[] = [];
   const systemRepo = getGlobalSystemRepo();
-  let runAsSecretNames: Set<string> | undefined;
+  const packageIds = (bot.meta?.tag ?? [])
+    .filter((tag) => tag.system === PackageInstallTagSystem && !!tag.code)
+    .map((tag) => tag.code as string);
+  let implProject: WithId<Project> | undefined;
   if (botProjectId !== runAsProjectId) {
     const botProject = await systemRepo.readResource<Project>('Project', botProjectId);
-    addBotSecrets(botProject, system, secrets);
-    if (isMarkedImplProject(botProject)) {
-      // Installations live on the run-as project's shard, which the global repository cannot search.
-      const projectRepo = await getProjectSystemRepo(runAsProjectId);
-      runAsSecretNames = await getPackageSecretNames(projectRepo, runAsProjectId, botProject);
-    }
+    addBotSecrets(botProject, system, secrets, await getPackageCodeSecretNames(botProjectId, packageIds));
+    implProject = isMarkedImplProject(botProject) ? botProject : undefined;
   }
   const runAsProject = await systemRepo.readResource<Project>('Project', runAsProjectId);
-  addBotSecrets(runAsProject, system, secrets, runAsSecretNames);
+  addBotSecrets(
+    runAsProject,
+    system,
+    secrets,
+    await getPackageCodeSecretNames(runAsProjectId, packageIds, implProject)
+  );
   return Object.fromEntries(secrets.map((s) => [s.name, s]));
+}
+
+/**
+ * Returns the secret names package code may see in a project, or undefined when the bot is not package code there.
+ * @param projectId - The project whose secrets are being read.
+ * @param packageIds - The packages whose install tags the bot carries.
+ * @param implProject - The impl project the bot runs from, if it is an impl bot running in another project.
+ * @returns The names its packages' installations in the project declared.
+ */
+async function getPackageCodeSecretNames(
+  projectId: string,
+  packageIds: string[],
+  implProject?: WithId<Project>
+): Promise<Set<string> | undefined> {
+  if (packageIds.length === 0 && !implProject) {
+    return undefined;
+  }
+  // Installations live on the project's shard, which the global repository cannot search.
+  const projectRepo = await getProjectSystemRepo(projectId);
+  const names = packageIds.length
+    ? await getTaggedPackageSecretNames(projectRepo, projectId, packageIds)
+    : new Set<string>();
+  if (implProject) {
+    (await getPackageSecretNames(projectRepo, projectId, implProject)).forEach((name) => names.add(name));
+  }
+  return names;
 }
 
 function addBotSecrets(project: Project, system: boolean, out: ProjectSetting[], names?: Set<string>): void {

@@ -9,6 +9,7 @@ import {
   escapeSearchValue,
   forbidden,
   getDateProperty,
+  getExtensionValue,
   getReferenceString,
   getStatus,
   isJwt,
@@ -47,7 +48,7 @@ import { hasExternalAuth } from '../auth/method';
 import { assertMfaLoginActive, reserveMfaAttempt, tryReleaseMfaAttempt, verifyTotpToken } from '../auth/mfalimit';
 import { enrollTotp, getEnrolledMfaMethods } from '../auth/utils';
 import { getConfig } from '../config/loader';
-import { MFA_LOGIN_ATTEMPT_LIMIT } from '../constants';
+import { LoginWithoutAdminUrl, MFA_LOGIN_ATTEMPT_LIMIT } from '../constants';
 import { getAccessPolicyForLogin, getRepoForLogin } from '../fhir/accesspolicy';
 import { getInactiveReason, membershipProfileTypes, readMembershipReference } from '../fhir/projectmembership';
 import type { SystemRepository } from '../fhir/repo';
@@ -1379,7 +1380,11 @@ async function makeAuthResult(
     login,
     smartAppLaunch,
     project,
-    membership,
+    // Before on-behalf-of and the repository, which both decide on `admin`.
+    membership:
+      membership.admin && getExtensionValue(login, LoginWithoutAdminUrl) === true
+        ? { ...membership, admin: false }
+        : membership,
     userConfig,
     accessToken: opts?.accessToken,
     profile: opts?.profile,

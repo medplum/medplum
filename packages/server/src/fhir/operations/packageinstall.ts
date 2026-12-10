@@ -7,6 +7,7 @@ import {
   conflict,
   createReference,
   forbidden,
+  getExtension,
   getExtensionValue,
   getReferenceString,
   isCreated,
@@ -21,10 +22,13 @@ import {
   preconditionFailed,
   projectAdminResourceTypes,
   protectedResourceTypes,
+  readInteractions,
 } from '@medplum/core';
 import type { FhirRepository, FhirRequest, FhirResponse, FhirRouter } from '@medplum/fhir-router';
 import { processBatch } from '@medplum/fhir-router';
 import type {
+  AccessPolicy,
+  AccessPolicyResource,
   AuditEvent,
   Binary,
   Bot,
@@ -32,6 +36,7 @@ import type {
   BundleEntry,
   BundleEntryRequest,
   Extension,
+  Identifier,
   OperationOutcome,
   Package,
   PackageInstallation,
@@ -49,6 +54,7 @@ import { createHash } from 'node:crypto';
 import { executeBot } from '../../bots/execute';
 import type { BotExecutionResult } from '../../bots/types';
 import { canProjectReadBot, getBotProjectMembership } from '../../bots/utils';
+import { getConfig } from '../../config/loader';
 import type { AuthenticatedRequestContext } from '../../context';
 import { getAuthenticatedContext, requireNotSuperAdmin } from '../../context';
 import { getLogger } from '../../logger';
@@ -60,19 +66,19 @@ import { deployBot } from './deploy';
 import {
   getInstallationSecretNames,
   isMarkedImplProject,
+  PackageIdentifierSystem,
   PackageInstallationImplProjectUrl,
   PackageInstallationSecretUrl,
+  PackageInstallTagSystem,
   searchProjectInstallations,
 } from './utils/packages';
 
-export { PackageImplProjectIdentifierSystem, PackageImplProjectSetting } from './utils/packages';
-
-/**
- * Canonical `meta.tag` system applied by the install Bundle to every resource it
- * creates, so that `$uninstall` (Ticket 4b) can find and remove them. Defined here
- * for cross-reference; the install handler does not depend on it directly.
- */
-export const PackageInstallTagSystem = 'https://medplum.com/package-install';
+export {
+  PackageIdentifierSystem,
+  PackageImplProjectIdentifierSystem,
+  PackageImplProjectSetting,
+  PackageInstallTagSystem,
+} from './utils/packages';
 
 /**
  * Coding system for the install `AuditEvent`'s type and subtype.
@@ -90,10 +96,10 @@ export const PackageInstallAuditSystem = PackageInstallTagSystem;
  * The setupBot is an ordinary impl bot: published once into the shared impl
  * project rather than copied into every customer project by the install Bundle.
  * It runs with `runAsUser: true`, so it executes as the project admin who
- * invoked `$install` and writes into their project — which is what it needs, as
- * its job is to populate `Project.secret` from the install answers, and a bot's
- * own membership is not a project admin. Because it is version-tagged, an
- * upgrade picks up the new hook without a per-customer redeploy.
+ * invoked `$install` and writes into their project, though without admin rights:
+ * package code never gets them (see `isPackageBot`). It reads secret answers from
+ * `Project.secret`, which `$install` writes before running it. Because it is
+ * version-tagged, an upgrade picks up the new hook without a per-customer redeploy.
  *
  * Requires {@link PackageReleaseImplProjectUrl} to also be declared.
  */
@@ -108,15 +114,27 @@ export const PackageReleaseSetupBotUrl = 'https://medplum.com/fhir/StructureDefi
 export const PackageReleaseImplProjectUrl = 'https://medplum.com/fhir/StructureDefinition/packageRelease-impl-project';
 
 /**
- * `identifier.system` of a `Package`, valued with the package id that tags everything it installs.
- *
- * Must match `PACKAGE_IDENTIFIER_SYSTEM` in `@medplum/package-types`.
+ * Extension on a `PackageRelease` naming the target it was built for (`staging`, `production`), as
+ * `medplum package publish` records it. When the server's `packageReleaseTarget` is set, only releases built for
+ * that target install.
  */
-export const PackageIdentifierSystem = 'https://medplum.com/package';
+export const PackageReleaseTargetUrl = 'https://medplum.com/fhir/StructureDefinition/package-release-target';
 
-// What an install Bundle may not write: the project's own configuration and identities, which
-// would give a package standing in the project beyond the bots it ships.
-const deniedInstallResourceTypes = new Set([...projectAdminResourceTypes, ...protectedResourceTypes]);
+/**
+ * Extension on a `PackageRelease`, one per bot that declares its own access policy: sub-extension `bot` is the
+ * bot's identifier, and `policy` references an `AccessPolicy` contained in the release. It is on the release, not
+ * in the install Bundle, so an installer can read it before installing.
+ */
+export const PackageReleaseBotAccessPolicyUrl =
+  'https://medplum.com/fhir/StructureDefinition/packageRelease-bot-access-policy';
+
+/** The extension that points an `OperationDefinition` at the bot implementing it. */
+const OperationImplementationUrl = 'https://medplum.com/fhir/StructureDefinition/operationDefinition-implementation';
+
+// What an install Bundle may not write: the project's own configuration and identities, which would give a
+// package standing in the project beyond the bots it ships, and Subscriptions, which would keep sending the
+// project's data to an endpoint the package chose.
+const deniedInstallResourceTypes = new Set([...projectAdminResourceTypes, ...protectedResourceTypes, 'Subscription']);
 
 /**
  * Extension on a config `Questionnaire.item` marking its answer as a secret, so
@@ -144,6 +162,9 @@ export const PackageInstallationConfigHashUrl =
   'https://medplum.com/fhir/StructureDefinition/packageInstallation-config-hash';
 export const PackageInstallationMigrationProgressUrl =
   'https://medplum.com/fhir/StructureDefinition/packageInstallation-migration-progress';
+/** The version that was installed when a reconfigure of it began; removed once an install succeeds. */
+export const PackageInstallationInstalledVersionUrl =
+  'https://medplum.com/fhir/StructureDefinition/packageInstallation-installed-version';
 
 /**
  * Default staleness window for an `installing` record. A record stuck in
@@ -214,6 +235,7 @@ export async function packageInstallHandler(
   // PackageRelease in their own project or in a linked catalog project that exports
   // it (see catalogResourceTypes / Project.exportedResourceType).
   const packageRelease = await repo.readResource<PackageRelease>('PackageRelease', id);
+  assertReleaseTarget(packageRelease);
   const { packageRef, packageId } = await resolveInstallablePackage(systemRepo, packageRelease);
 
   // Load the install Bundle (install-bundle phase content) and validate the optional settings
@@ -234,6 +256,7 @@ export async function packageInstallHandler(
   // Checked on every install rather than only when the link is first added: the
   // setup bot runs out of this project as the installing admin each time.
   const implProject = await resolveImplProject(systemRepo, packageRelease);
+  const botPolicies = await readBotAccessPolicies(systemRepo, project, packageRelease);
 
   await assertSecretsUnclaimed(systemRepo, project, packageRef, secretNames);
 
@@ -263,9 +286,19 @@ export async function packageInstallHandler(
   let installation = await upsertInstalling(systemRepo, existing, project, packageRelease, membership.profile, {
     configHash,
     packageRef,
+    packageId,
     secretNames,
     implProject,
   });
+
+  // Checked again now that this install's claims are recorded. Two packages installing at once can both pass the
+  // check above, but the later of them to get here sees the other's record, so no two go on with the same name.
+  try {
+    assertNoOtherClaims(await searchProjectInstallations(systemRepo, project.id), packageRef, secretNames);
+  } catch (err) {
+    await restoreInstallation(systemRepo, installation, existing);
+    throw err;
+  }
 
   let phase: InstallErrorPhase = skipInstallBundle ? 'setup-bot' : 'install-bundle';
   let installBundleResult: Bundle | undefined;
@@ -273,8 +306,8 @@ export async function packageInstallHandler(
   let secretsWritten = 0;
   try {
     if (!skipInstallBundle) {
-      installBundleResult = await applyInstallBundle(req, repo, router, bundle, packageRelease, packageId);
-      commissionedBots = await commissionInstalledBots(ctx, installBundleResult);
+      installBundleResult = await applyInstallBundle(req, repo, router, bundle, packageRelease, packageId, implProject);
+      commissionedBots = await commissionInstalledBots(ctx, installBundleResult, packageId, botPolicies);
       phase = 'setup-bot';
     }
 
@@ -441,6 +474,19 @@ function planReconciliation(
     return { skipInstallBundle: false };
   }
   const sameVersion = existing.version === version;
+  // Set while a reconfigure of an installed version is in flight, or after it failed: the project still holds that
+  // version, so moving to another one is still an upgrade.
+  const installedVersion = getExtensionValue(existing, PackageInstallationInstalledVersionUrl);
+  if (existing.status !== 'installed' && typeof installedVersion === 'string' && installedVersion !== version) {
+    return {
+      respond: [
+        conflict(
+          `Package is installed at version ${installedVersion}; installing ${version} is an upgrade, not an install`,
+          'version-mismatch'
+        ),
+      ],
+    };
+  }
   switch (existing.status) {
     case 'installed':
       if (!sameVersion) {
@@ -473,15 +519,36 @@ function planReconciliation(
       // so redoing the install-bundle phase is correct either way. Only resume
       // past it when the prior failure was in the setupBot, and only for the
       // same version: whatever the install bundle committed belongs to the old
-      // one. A failed install must stay recoverable by a newer release, because
-      // `PackageInstallation` is read-only to project admins and they have no
-      // way to clear it themselves.
+      // one. A failed first install must stay recoverable by a newer release,
+      // because `PackageInstallation` is read-only to project admins and they
+      // have no way to clear it themselves; a failed reconfigure was refused above.
       return {
         skipInstallBundle: sameVersion && getExtensionValue(existing, PackageInstallationErrorPhaseUrl) === 'setup-bot',
       };
     default:
       // 'requested' or unknown → full install from scratch.
       return { skipInstallBundle: false };
+  }
+}
+
+/**
+ * Refuses a release built for another target than the one this server installs (`packageReleaseTarget`), so a
+ * staging build, which points at staging services, cannot be installed on production.
+ * @param packageRelease - The release being installed.
+ */
+function assertReleaseTarget(packageRelease: WithId<PackageRelease>): void {
+  const expected = getConfig().packageReleaseTarget;
+  if (!expected) {
+    return;
+  }
+  const target = getExtensionValue(packageRelease, PackageReleaseTargetUrl);
+  if (target !== expected) {
+    throw new OperationOutcomeError(
+      badRequest(
+        `${getReferenceString(packageRelease)} was built for ${typeof target === 'string' ? target : 'no target'}; ` +
+          `this server installs ${expected} releases`
+      )
+    );
   }
 }
 
@@ -554,9 +621,10 @@ async function applyInstallBundle(
   router: FhirRouter,
   bundle: Bundle,
   packageRelease: PackageRelease,
-  packageId: string
+  packageId: string,
+  implProject: WithId<Project> | undefined
 ): Promise<Bundle> {
-  const { membership, project } = getAuthenticatedContext();
+  const { membership, project, systemRepo } = getAuthenticatedContext();
   getLogger().info('Installing package', {
     profile: membership.profile,
     package: packageRelease.package,
@@ -566,7 +634,12 @@ async function applyInstallBundle(
     req,
     repo,
     router,
-    await resolveConditionalEntries(repo, project.id, packageId, bundle)
+    await resolveConditionalEntries(
+      repo,
+      project.id,
+      packageId,
+      await resolveOperationImplementations(systemRepo, bundle, implProject)
+    )
   );
   validateBatchResponse(result);
   return result;
@@ -601,7 +674,8 @@ async function applyInstallBundle(
  * than applied: the match could be the customer's own resource, or another
  * package's, which a prefix match on `name` or a reused identifier would otherwise
  * overwrite. Every written resource carries the package's install tag, which is
- * how a later install of the same package recognizes it.
+ * how a later install of the same package recognizes it, and no other `meta`
+ * than its profiles and tags.
  *
  * @param repo - The FHIR repository of the calling project.
  * @param projectId - The installing project.
@@ -619,7 +693,7 @@ async function resolveConditionalEntries(
   const entries: BundleEntry[] = [];
   for (const entry of bundle.entry ?? []) {
     const request = entry.request as BundleEntryRequest;
-    const resource = withInstallTag(entry.resource as Resource, packageId);
+    const resource = withInstallMeta(entry.resource as Resource, packageId);
     if (request.method === 'POST') {
       const ifNoneExist = request.ifNoneExist ? `${request.ifNoneExist}&${scope}` : undefined;
       entries.push({ ...entry, resource, request: { ...request, ifNoneExist } });
@@ -710,12 +784,93 @@ function hasInstallTag(resource: Resource, packageId: string): boolean {
   return !!resource.meta?.tag?.some((tag) => tag.system === PackageInstallTagSystem && tag.code === packageId);
 }
 
-function withInstallTag(resource: Resource, packageId: string): Resource {
-  if (hasInstallTag(resource, packageId)) {
-    return resource;
+// Rebuilds `meta` from the profiles and tags, plus this package's install tag. The rest of `meta` (accounts,
+// compartments, security labels) decides who can see a resource, which is not the package's to set.
+function withInstallMeta(resource: Resource, packageId: string): Resource {
+  const tag = (resource.meta?.tag ?? []).filter((t) => t.system !== PackageInstallTagSystem);
+  tag.push({ system: PackageInstallTagSystem, code: packageId });
+  return { ...resource, meta: { profile: resource.meta?.profile, tag } };
+}
+
+/**
+ * Points each `OperationDefinition` in an install Bundle at its implementing bot in the release's impl project.
+ *
+ * The publisher names the bot by identifier, because its id is only known once deployed, and leaves the Bundle as
+ * built so it still matches the release's artifact digest. Custom operations dispatch only on a literal
+ * `Bot/<id>`, so it is resolved here. A literal reference is accepted only to a bot in the impl project: anything
+ * else would let a package route its operation to a bot it does not own.
+ * @param systemRepo - System repository.
+ * @param bundle - The install Bundle as published.
+ * @param implProject - The release's verified impl project, if any.
+ * @returns The Bundle with every implementation reference resolved.
+ */
+async function resolveOperationImplementations(
+  systemRepo: FhirRepository,
+  bundle: Bundle,
+  implProject: WithId<Project> | undefined
+): Promise<Bundle> {
+  const entries: BundleEntry[] = [];
+  for (const [index, entry] of (bundle.entry ?? []).entries()) {
+    const resource = entry.resource;
+    if (resource?.resourceType !== 'OperationDefinition' || !getExtension(resource, OperationImplementationUrl)) {
+      entries.push(entry);
+      continue;
+    }
+    const where = `Install Bundle entry ${index} (OperationDefinition ${resource.code})`;
+    const extension: Extension[] = [];
+    for (const ext of resource.extension ?? []) {
+      extension.push(
+        ext.url === OperationImplementationUrl
+          ? {
+              url: ext.url,
+              valueReference: await resolveImplementationBot(systemRepo, ext.valueReference, implProject, where),
+            }
+          : ext
+      );
+    }
+    entries.push({ ...entry, resource: { ...resource, extension } });
   }
-  const tag = [...(resource.meta?.tag ?? []), { system: PackageInstallTagSystem, code: packageId }];
-  return { ...resource, meta: { ...resource.meta, tag } };
+  return { ...bundle, entry: entries };
+}
+
+async function resolveImplementationBot(
+  systemRepo: FhirRepository,
+  reference: Reference | undefined,
+  implProject: WithId<Project> | undefined,
+  where: string
+): Promise<Reference> {
+  if (!implProject) {
+    throw new OperationOutcomeError(badRequest(`${where} names a bot, but the release has no impl project`));
+  }
+  if (reference?.reference) {
+    const bot = reference.reference.startsWith('Bot/')
+      ? await systemRepo.readReference<Bot>(reference as Reference<Bot>).catch(() => undefined)
+      : undefined;
+    if (bot?.meta?.project !== implProject.id) {
+      throw new OperationOutcomeError(
+        badRequest(`${where}: ${reference.reference} is not a bot in the release's impl project`)
+      );
+    }
+    return { reference: getReferenceString(bot) };
+  }
+  const { system, value } = reference?.identifier ?? {};
+  if (!system || !value) {
+    throw new OperationOutcomeError(badRequest(`${where} names its bot by neither reference nor identifier`));
+  }
+  const [bot, duplicate] = await systemRepo.searchResources<Bot>({
+    resourceType: 'Bot',
+    filters: [
+      { code: 'identifier', operator: Operator.EQUALS, value: `${system}|${value}` },
+      { code: '_project', operator: Operator.EQUALS, value: implProject.id },
+    ],
+    count: 2,
+  });
+  if (!bot || duplicate) {
+    throw new OperationOutcomeError(
+      badRequest(`${where}: ${duplicate ? 'more than one bot' : 'no bot'} in the impl project has identifier ${value}`)
+    );
+  }
+  return { reference: getReferenceString(bot), identifier: { system, value } };
 }
 
 /**
@@ -737,11 +892,15 @@ function withInstallTag(resource: Resource, packageId: string): Resource {
  * drops the `executableCode` the previous deploy attached.
  * @param ctx - The authenticated request context of the installing admin.
  * @param installBundleResult - The install-bundle batch response, whose entries carry the written resources.
+ * @param packageId - The package being installed.
+ * @param botPolicies - The access policies the release declares for its bots.
  * @returns References to the bots commissioned, for the install audit record.
  */
 async function commissionInstalledBots(
   ctx: AuthenticatedRequestContext,
-  installBundleResult: Bundle
+  installBundleResult: Bundle,
+  packageId: string,
+  botPolicies: BotAccessPolicyDeclaration[]
 ): Promise<string[]> {
   const commissioned: string[] = [];
   for (const entry of installBundleResult.entry ?? []) {
@@ -754,7 +913,7 @@ async function commissionInstalledBots(
     // to check the `bots` feature, and a project admin's own read does not
     // necessarily carry it (same rationale as `Bot/$init`).
     const bot = await ctx.systemRepo.readResource<Bot>('Bot', written.id);
-    await ensureBotMembership(ctx, bot);
+    await ensureBotMembership(ctx, bot, packageId, botPolicies);
     commissioned.push(getReferenceString(bot));
 
     if (!bot.code) {
@@ -783,33 +942,192 @@ async function commissionInstalledBots(
 }
 
 /**
- * Creates the installed bot's `ProjectMembership` if it needs one and has none.
+ * Gives an installed bot the `ProjectMembership` it needs, with the access policy it should have.
  *
- * Without it a `runAsUser: false` bot — every webhook proxy — has no identity to
- * execute under. A `runAsUser: true` bot runs as its caller and gets none: a
- * membership would let it run under its own identity from a subscription or cron.
- * The membership gets the project's default Bot access policy, as `Bot/$init`
- * gives one, so an installed bot is held to the same rules as any other. A bot a
- * later release flips to `runAsUser: false` gets its membership on that install.
+ * A `runAsUser: false` bot, such as a webhook proxy, has no identity to execute under without one. It gets the
+ * policy the release declares for it, or else the project's default Bot policy, as `Bot/$init` gives one. A
+ * `runAsUser: true` bot runs as its caller and gets none: a membership would let it run under its own identity from
+ * a subscription or cron, so one an earlier install made is removed when a release flips the bot.
+ *
+ * Only memberships this package's installs created, which carry its install tag, are changed. One the project made
+ * for the bot itself is the project's to manage.
  * @param ctx - The authenticated request context of the installing admin.
  * @param bot - The installed bot.
+ * @param packageId - The package being installed.
+ * @param botPolicies - The access policies the release declares for its bots.
  */
-async function ensureBotMembership(ctx: AuthenticatedRequestContext, bot: WithId<Bot>): Promise<void> {
+async function ensureBotMembership(
+  ctx: AuthenticatedRequestContext,
+  bot: WithId<Bot>,
+  packageId: string,
+  botPolicies: BotAccessPolicyDeclaration[]
+): Promise<void> {
+  const profile = createReference(bot);
+  const membership = await findProjectMembership(ctx.project.id, profile);
+  const installed = !!membership && hasInstallTag(membership, packageId);
   if (bot.runAsUser) {
+    if (installed) {
+      await ctx.systemRepo.deleteResource('ProjectMembership', membership.id);
+    }
     return;
   }
-  const profile = createReference(bot);
-  if (await findProjectMembership(ctx.project.id, profile)) {
+  if (membership && !installed) {
+    return;
+  }
+
+  const declared = botPolicies.find((d) =>
+    bot.identifier?.some((i) => i.system === d.bot.system && i.value === d.bot.value)
+  );
+  const accessPolicy = declared
+    ? createReference(await upsertBotAccessPolicy(ctx, packageId, declared))
+    : getDefaultAccessPolicy(ctx.project, 'Bot');
+  if (membership) {
+    if (membership.accessPolicy?.reference !== accessPolicy?.reference) {
+      await ctx.systemRepo.updateResource<ProjectMembership>({ ...membership, accessPolicy });
+    }
     return;
   }
   await ctx.systemRepo.createResource<ProjectMembership>({
     resourceType: 'ProjectMembership',
-    meta: { project: ctx.project.id },
+    meta: { project: ctx.project.id, tag: [{ system: PackageInstallTagSystem, code: packageId }] },
     project: createReference(ctx.project),
     user: profile,
     profile,
-    accessPolicy: getDefaultAccessPolicy(ctx.project, 'Bot'),
+    accessPolicy,
   });
+}
+
+/** An access policy a release declares for one of its bots, as `$install` will write it. */
+interface BotAccessPolicyDeclaration {
+  bot: Identifier;
+  policy: AccessPolicy;
+}
+
+/**
+ * Reads the access policies a release declares for its bots (see {@link PackageReleaseBotAccessPolicyUrl}), and
+ * refuses any that would give a bot more than the project would otherwise give it.
+ *
+ * Each policy lists concrete resource types, none of the project's configuration or identity types, and no write
+ * access to `Bot`, which would let a bot rewrite other bots. When the project has a default Bot policy, every
+ * declared entry must also be within an entry of that policy, and the policy keeps its compartment and IP rules.
+ * @param systemRepo - System repository.
+ * @param project - The installing project.
+ * @param packageRelease - The release being installed.
+ * @returns The declared policies, ready to write.
+ */
+async function readBotAccessPolicies(
+  systemRepo: FhirRepository,
+  project: WithId<Project>,
+  packageRelease: PackageRelease
+): Promise<BotAccessPolicyDeclaration[]> {
+  const declarations: BotAccessPolicyDeclaration[] = [];
+  for (const extension of packageRelease.extension ?? []) {
+    if (extension.url !== PackageReleaseBotAccessPolicyUrl) {
+      continue;
+    }
+    const bot = getExtensionValue(extension, 'bot') as Identifier | undefined;
+    const policyRef = getExtensionValue(extension, 'policy') as Reference | undefined;
+    const contained = packageRelease.contained?.find(
+      (r) => r.resourceType === 'AccessPolicy' && `#${r.id}` === policyRef?.reference
+    ) as AccessPolicy | undefined;
+    if (!bot?.system || !bot.value || !contained?.resource?.length) {
+      throw new OperationOutcomeError(
+        badRequest(`${getReferenceString(packageRelease)} has a bot access policy without a bot or a policy`)
+      );
+    }
+    const where = `The access policy declared for bot ${bot.value}`;
+    for (const entry of contained.resource) {
+      if (entry.resourceType === '*' || deniedInstallResourceTypes.has(entry.resourceType)) {
+        throw new OperationOutcomeError(badRequest(`${where} may not grant ${entry.resourceType}`));
+      }
+      if (entry.resourceType === 'Bot' && entryInteractions(entry).some((i) => !READ_INTERACTIONS.includes(i))) {
+        throw new OperationOutcomeError(badRequest(`${where} may only read Bot`));
+      }
+    }
+    declarations.push({
+      bot: { system: bot.system, value: bot.value },
+      policy: { resourceType: 'AccessPolicy', resource: contained.resource.map(copyPolicyEntry) },
+    });
+  }
+
+  const defaultRef = declarations.length ? getDefaultAccessPolicy(project, 'Bot') : undefined;
+  if (defaultRef) {
+    const defaultPolicy = await systemRepo.readReference<AccessPolicy>(defaultRef);
+    for (const { bot, policy } of declarations) {
+      const broader = policy.resource?.find(
+        (entry) => !defaultPolicy.resource?.some((allowed) => isEntryWithin(entry, allowed))
+      );
+      if (broader) {
+        throw new OperationOutcomeError(
+          badRequest(
+            `The access policy declared for bot ${bot.value} grants ${broader.resourceType} beyond this project's ` +
+              'default Bot access policy'
+          )
+        );
+      }
+      policy.compartment = defaultPolicy.compartment;
+      policy.ipAccessRule = defaultPolicy.ipAccessRule;
+    }
+  }
+  return declarations;
+}
+
+const READ_INTERACTIONS: readonly string[] = readInteractions;
+
+// The resource-policy elements a release may declare; anything else in the published entry is dropped.
+function copyPolicyEntry(entry: AccessPolicyResource): AccessPolicyResource {
+  const { resourceType, readonly, interaction, criteria, hiddenFields, readonlyFields } = entry;
+  return { resourceType, readonly, interaction, criteria, hiddenFields, readonlyFields };
+}
+
+// The interactions a resource policy entry allows, as `buildAccessPolicy` reads it.
+function entryInteractions(entry: AccessPolicyResource): string[] {
+  if (entry.interaction?.length) {
+    return entry.interaction;
+  }
+  return entry.readonly ? [...READ_INTERACTIONS] : [...READ_INTERACTIONS, 'create', 'update', 'delete'];
+}
+
+// Whether a declared entry allows nothing that `allowed` does not: the same type (or `allowed` covers every type),
+// no other interactions, the same criteria if `allowed` has any, and at least its hidden and read-only fields.
+function isEntryWithin(entry: AccessPolicyResource, allowed: AccessPolicyResource): boolean {
+  const allowedInteractions = entryInteractions(allowed);
+  return (
+    (allowed.resourceType === entry.resourceType || allowed.resourceType === '*') &&
+    entryInteractions(entry).every((i) => allowedInteractions.includes(i)) &&
+    (!allowed.criteria || allowed.criteria === entry.criteria) &&
+    (allowed.hiddenFields ?? []).every((f) => entry.hiddenFields?.includes(f)) &&
+    (allowed.readonlyFields ?? []).every((f) => entry.readonlyFields?.includes(f))
+  );
+}
+
+/**
+ * Writes the access policy a release declares for a bot into the installing project, tagged as this package's
+ * and named for the bot, updating the one an earlier install wrote.
+ * @param ctx - The authenticated request context of the installing admin.
+ * @param packageId - The package being installed.
+ * @param declared - The declared policy.
+ * @returns The policy as written.
+ */
+async function upsertBotAccessPolicy(
+  ctx: AuthenticatedRequestContext,
+  packageId: string,
+  declared: BotAccessPolicyDeclaration
+): Promise<WithId<AccessPolicy>> {
+  const name = `${packageId}: ${declared.bot.value}`;
+  const tag = { system: PackageInstallTagSystem, code: packageId };
+  const existing = await ctx.systemRepo.searchOne<AccessPolicy>({
+    resourceType: 'AccessPolicy',
+    filters: [
+      { code: '_project', operator: Operator.EQUALS, value: ctx.project.id },
+      { code: '_tag', operator: Operator.EQUALS, value: `${tag.system}|${tag.code}` },
+      { code: 'name', operator: Operator.EXACT, value: name },
+    ],
+  });
+  const policy: AccessPolicy = { ...declared.policy, meta: { project: ctx.project.id, tag: [tag] }, name };
+  return existing
+    ? ctx.systemRepo.updateResource<AccessPolicy>({ ...policy, id: existing.id })
+    : ctx.systemRepo.createResource<AccessPolicy>(policy);
 }
 
 /**
@@ -829,9 +1147,9 @@ async function ensureBotMembership(ctx: AuthenticatedRequestContext, bot: WithId
  * `linkImplProject` uses it.
  *
  * `Project.secret` is a single flat namespace shared with the platform — the `$ai`
- * endpoint reads `OPENAI_API_KEY` from it, for instance — so names are deliberately
- * not namespaced per package, and two packages choosing the same name will collide.
- * That is a review concern rather than something to mangle here.
+ * endpoint reads `OPENAI_API_KEY` from it, for instance — and names are not
+ * namespaced per package. `assertSecretsUnclaimed` has already refused any name
+ * another package declared or that was set before this package declared it.
  *
  * Values are never logged, and only the count reaches the audit record.
  * @param systemRepo - System repository.
@@ -882,11 +1200,12 @@ function getSecretLinkIds(questionnaire: Questionnaire | undefined): string[] {
 }
 
 /**
- * Refuses a secret name that another package's installation in this project declared.
+ * Refuses a secret name this package may not declare in the project.
  *
- * `Project.secret` is one namespace, and a package's bots see the secrets its
- * installation declared, so a second package declaring the same name would both
- * overwrite the first package's credential and read it.
+ * A package's bots see the secrets its installation declared, and `$install` writes its answers over them, so a
+ * name is the package's only if no other package's installation declared it and it was not already set before this
+ * package first declared it. Otherwise a package could read or replace another package's credential, or one the
+ * customer or the platform set, such as `OPENAI_API_KEY`.
  * @param systemRepo - System repository.
  * @param project - The installing project.
  * @param packageRef - The package being installed.
@@ -901,7 +1220,29 @@ async function assertSecretsUnclaimed(
   if (secretNames.length === 0) {
     return;
   }
-  for (const installation of await searchProjectInstallations(systemRepo, project.id)) {
+  const installations = await searchProjectInstallations(systemRepo, project.id);
+  assertNoOtherClaims(installations, packageRef, secretNames);
+
+  const declaredBefore = new Set(
+    installations.filter((i) => i.package?.reference === packageRef).flatMap(getInstallationSecretNames)
+  );
+  const current = await systemRepo.readResource<Project>('Project', project.id);
+  const alreadySet = secretNames.filter(
+    (name) => !declaredBefore.has(name) && current.secret?.some((setting) => setting.name === name)
+  );
+  if (alreadySet.length > 0) {
+    throw new OperationOutcomeError(
+      conflict(
+        `Secret ${alreadySet.join(', ')} is already set in this project; a package can only declare a secret ` +
+          'that does not exist yet'
+      )
+    );
+  }
+}
+
+// Refuses a secret name that another package's installation declared.
+function assertNoOtherClaims(installations: PackageInstallation[], packageRef: string, secretNames: string[]): void {
+  for (const installation of installations) {
     if (installation.package?.reference === packageRef) {
       continue;
     }
@@ -914,6 +1255,19 @@ async function assertSecretsUnclaimed(
         )
       );
     }
+  }
+}
+
+// Puts an installation record back as this attempt found it, or removes the one this attempt created.
+async function restoreInstallation(
+  systemRepo: FhirRepository,
+  installation: WithId<PackageInstallation>,
+  existing: WithId<PackageInstallation> | undefined
+): Promise<void> {
+  if (existing) {
+    await systemRepo.updateResource<PackageInstallation>(existing);
+  } else {
+    await systemRepo.deleteResource('PackageInstallation', installation.id);
   }
 }
 
@@ -1224,6 +1578,7 @@ async function linkImplProject(
  * @param record - What to record on the installation.
  * @param record.configHash - Hash of the non-secret install answers.
  * @param record.packageRef - The package being installed.
+ * @param record.packageId - Its package id, which its bots' install tags carry.
  * @param record.secretNames - The secret names the config Questionnaire declares.
  * @param record.implProject - The impl project the install links, if any.
  * @returns The installation record, now `installing`.
@@ -1234,7 +1589,13 @@ async function upsertInstalling(
   project: WithId<Project>,
   packageRelease: PackageRelease,
   installedBy: PackageInstallation['installedBy'],
-  record: { configHash: string; packageRef: string; secretNames: string[]; implProject?: WithId<Project> }
+  record: {
+    configHash: string;
+    packageRef: string;
+    packageId: string;
+    secretNames: string[];
+    implProject?: WithId<Project>;
+  }
 ): Promise<WithId<PackageInstallation>> {
   const base: PackageInstallation = existing
     ? { ...existing }
@@ -1248,9 +1609,12 @@ async function upsertInstalling(
         installedBy,
       };
 
-  const extension = setExtension(base.extension, PackageInstallationConfigHashUrl, {
+  let extension = setExtension(base.extension, PackageInstallationConfigHashUrl, {
     valueString: record.configHash,
   }).filter((e) => e.url !== PackageInstallationSecretUrl && e.url !== PackageInstallationImplProjectUrl);
+  if (existing?.status === 'installed') {
+    extension = setExtension(extension, PackageInstallationInstalledVersionUrl, { valueString: existing.version });
+  }
   extension.push(...record.secretNames.map((name) => ({ url: PackageInstallationSecretUrl, valueString: name })));
   if (record.implProject) {
     extension.push({ url: PackageInstallationImplProjectUrl, valueReference: createReference(record.implProject) });
@@ -1258,6 +1622,11 @@ async function upsertInstalling(
 
   const next: PackageInstallation = {
     ...base,
+    // How a bot's install tag finds the installation, and with it the secrets the bot may see.
+    identifier: [
+      ...(base.identifier ?? []).filter((i) => i.system !== PackageIdentifierSystem),
+      { system: PackageIdentifierSystem, value: record.packageId },
+    ],
     status: 'installing',
     packageRelease: createReference(packageRelease),
     version: packageRelease.version,
@@ -1306,7 +1675,8 @@ function clearErrorState(installation: PackageInstallation): PackageInstallation
     (e) =>
       e.url !== PackageInstallationErrorPhaseUrl &&
       e.url !== PackageInstallationLastErrorUrl &&
-      e.url !== PackageInstallationInFlightTargetUrl
+      e.url !== PackageInstallationInFlightTargetUrl &&
+      e.url !== PackageInstallationInstalledVersionUrl
   );
   return { ...installation, extension: extension.length > 0 ? extension : undefined };
 }

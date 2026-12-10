@@ -12,6 +12,7 @@ import {
   getBotSecrets,
   getRunAsProject,
   isBotEnabledForProject,
+  isPackageBot,
   logBotCallerSmartScopes,
   normalizeBotExecutionResult,
   writeBotInputToStorage,
@@ -43,7 +44,9 @@ export async function executeBot(request: BotExecutionRequest): Promise<BotExecu
     logBotCallerSmartScopes(request);
     const context: BotExecutionContext = {
       ...request,
-      accessToken: await getBotAccessToken(bot, runAs),
+      // Package code runs as its caller, but never with the caller's admin rights. A run-as membership that is
+      // already without admin passes that on, so package code cannot regain admin by executing another bot.
+      accessToken: await getBotAccessToken(bot, runAs, !runAs.admin || (await isPackageBot(bot, project))),
       secrets: await getBotSecrets(bot, runAs),
     };
 

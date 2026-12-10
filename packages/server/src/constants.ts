@@ -79,3 +79,11 @@ export const MIN_PASSWORD_LENGTH = 8;
  * than silent, and to bound work on the hashing path.
  */
 export const MAX_PASSWORD_LENGTH = 72;
+
+/**
+ * Extension on a `Login` whose access never includes project-admin rights, even when its membership is an admin's.
+ *
+ * Bot logins for marketplace package code carry it: the code runs as its caller, but is not trusted with the
+ * caller's administration of the project.
+ */
+export const LoginWithoutAdminUrl = 'https://medplum.com/fhir/StructureDefinition/login-without-admin';
