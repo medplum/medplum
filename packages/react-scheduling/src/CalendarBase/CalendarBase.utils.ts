@@ -7,6 +7,9 @@ import type { DateTimeRange } from '../types';
 
 const DayIndexer = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
+/** How long one row of the time grid runs, which is also what a click on the grid selects. */
+export const SLOT_DURATION_MINUTES = 30;
+
 export function availableTimeToBusinessHoursEntry(availableTime: HealthcareServiceAvailableTime): BusinessHoursInput[] {
   const startTime = availableTime.allDay ? '00:00:00' : availableTime.availableStartTime;
   const endTime = availableTime.allDay ? '24:00:00' : availableTime.availableEndTime;

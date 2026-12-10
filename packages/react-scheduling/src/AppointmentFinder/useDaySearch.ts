@@ -24,8 +24,9 @@ import { useProposedAppointments } from './useProposedAppointments';
 // How many days "Show more days" reaches further each time it is pressed.
 const MORE_DAYS = 2;
 
-// Generous heuristic for how many time results might be returned for a given day.
-const TIMES_PER_DAY = 65;
+// A start every five minutes around the clock. Four days or more reach the `$find` cap, which still holds a
+// 15-minute grid open around the clock for a week.
+const TIMES_PER_DAY = 288;
 
 /**
  * How many actor combinations one round of the search covers.
