@@ -144,7 +144,6 @@ export function satisfiedAccessPolicy(
 }
 
 /**
-/**
  * Finds the access policy entry that permits each interaction on a resource.
  * Equivalent to calling `satisfiedAccessPolicy` for each interaction, but evaluates each entry's criteria at most once.
  * @param resource - The resource being acted upon.
