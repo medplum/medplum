@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient, WithId } from '@medplum/core';
 import { getReferenceString, normalizeErrorString } from '@medplum/core';
-import type { AuditEvent, AuditEventAgent, Binary, Bot, Extension, Project } from '@medplum/fhirtypes';
+import type { AccessPolicy, AuditEvent, AuditEventAgent, Binary, Bot, Extension, Project } from '@medplum/fhirtypes';
 import type { BuildArtifacts, ImplBot, PackageManifest, TargetEnv } from '@medplum/package-types';
 import {
+  botIdentifierSystem,
   buildPackage,
   getImplBots,
   PACKAGE_IDENTIFIER_SYSTEM,
@@ -12,6 +13,7 @@ import {
   PACKAGE_IMPL_PROJECT_SETTING,
   PACKAGE_RELEASE_ARTIFACT_DIGEST_EXT,
   PACKAGE_RELEASE_AUTHOR_EXT,
+  PACKAGE_RELEASE_BOT_ACCESS_POLICY_EXT,
   PACKAGE_RELEASE_CONFIG_QUESTIONNAIRE_EXT,
   PACKAGE_RELEASE_IDENTIFIER_SYSTEM,
   PACKAGE_RELEASE_IMPL_PROJECT_EXT,
@@ -184,6 +186,13 @@ async function runPublish(
   options: PublishOptions,
   provenance: PublishProvenance
 ): Promise<PublishSummary> {
+  // The catalog upsert matches rows by identifier, and a super admin's search spans
+  // every project, so it is always scoped to the project the rows are written to.
+  const catalogScope = options.catalogProject ?? medplum.getProject()?.id;
+  if (!catalogScope) {
+    throw new Error('Cannot publish: no --catalog-project and no active project to scope the catalog lookup to.');
+  }
+
   // A data-only package has no impl project: nothing to deploy, nothing for a
   // customer to link to, and creating one anyway would leave an empty project per
   // release plus a `Project.link` pointing at nothing.
@@ -233,6 +242,7 @@ async function runPublish(
     questionnaireBinaryRef,
     implProject,
     catalogProject,
+    catalogScope,
     force: options.force,
     provenance,
   });
@@ -294,7 +304,9 @@ async function ensureImplProject(medplum: MedplumClient, artifacts: BuildArtifac
     );
   }
 
-  const nameMatch = await medplum.searchOne('Project', { name: artifacts.implProject });
+  // Exact: `name` alone is a prefix match, so it would also find "demo-impl-v10", and
+  // any project named to start like this one could block the publish.
+  const nameMatch = await medplum.searchOne('Project', { 'name:exact': artifacts.implProject });
   if (nameMatch) {
     throw new Error(
       `Project/${nameMatch.id} is named "${artifacts.implProject}" but is not marked as the impl project for ` +
@@ -529,6 +541,8 @@ interface RegisterReleaseOptions {
   /** Absent for a data-only package, which has no impl bots to link to. */
   implProject?: WithId<Project>;
   catalogProject?: string;
+  /** The project the catalog lookup is limited to: `catalogProject`, else the caller's. */
+  catalogScope: string;
   force: boolean;
   provenance: PublishProvenance;
 }
@@ -559,6 +573,10 @@ function computeArtifactDigest(manifest: PackageManifest, artifacts: BuildArtifa
   return `sha256:${createHash('sha256').update(canonical, 'utf8').digest('hex')}`;
 }
 
+// `safe.bareRepository=explicit` stops a bare repository planted in the package
+// directory from supplying git config, and with it commands for git to run.
+const GIT_REV_PARSE_HEAD = ['-c', 'safe.bareRepository=explicit', 'rev-parse', 'HEAD'];
+
 // The commit the release was built from. CI provides it directly; locally, fall
 // back to git so a manual publish is still attributable. Undefined rather than a
 // guess when neither is available — a wrong revision is worse than none, and this
@@ -572,7 +590,8 @@ function resolveSourceRevision(packageDir: string): string | undefined {
     return fromCi;
   }
   try {
-    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: packageDir, encoding: 'utf8' }).trim() || undefined;
+    const head = execFileSync('git', GIT_REV_PARSE_HEAD, { cwd: packageDir, encoding: 'utf8' }); // NOSONAR: git comes from PATH like node itself; whoever controls PATH already controls this CLI
+    return head.trim() || undefined;
   } catch {
     return undefined;
   }
@@ -658,8 +677,17 @@ async function recordPublishAuditEvent(
 // Questionnaire) is carried via extensions. Guarded: if the server does not know
 // these resource types yet, it is skipped with a warning.
 async function registerRelease(medplum: MedplumClient, options: RegisterReleaseOptions): Promise<RegisterResult> {
-  const { manifest, artifacts, binary, questionnaireBinaryRef, implProject, catalogProject, force, provenance } =
-    options;
+  const {
+    manifest,
+    artifacts,
+    binary,
+    questionnaireBinaryRef,
+    implProject,
+    catalogProject,
+    catalogScope,
+    force,
+    provenance,
+  } = options;
   const author = medplum.getProfile();
   if (!author) {
     throw new Error('Cannot register release: no authenticated profile for Package.author');
@@ -685,7 +713,7 @@ async function registerRelease(medplum: MedplumClient, options: RegisterReleaseO
       PACKAGE_IDENTIFIER_SYSTEM,
       artifacts.packageId,
       pkgBody,
-      catalogProject
+      catalogScope
     );
 
     // No impl-project extension for a data-only release: `$install` skips linking
@@ -717,6 +745,9 @@ async function registerRelease(medplum: MedplumClient, options: RegisterReleaseO
       });
     }
 
+    const { contained, extensions: policyExtensions } = botAccessPolicyEntries(artifacts);
+    extension.push(...policyExtensions);
+
     const releaseIdValue = versionedImplIdentifier(artifacts.packageId, artifacts.version);
     const releaseBody = {
       resourceType: 'PackageRelease',
@@ -730,6 +761,7 @@ async function registerRelease(medplum: MedplumClient, options: RegisterReleaseO
         url: getReferenceString(binary),
         title: `${artifacts.packageId}-${artifacts.version}-install.json`,
       },
+      ...(contained.length > 0 ? { contained } : {}),
       extension,
     };
 
@@ -739,7 +771,7 @@ async function registerRelease(medplum: MedplumClient, options: RegisterReleaseO
       PACKAGE_RELEASE_IDENTIFIER_SYSTEM,
       releaseIdValue,
       releaseBody,
-      catalogProject,
+      catalogScope,
       // Rewriting a release in place would repoint an already-published version at
       // a different install Bundle, so a customer reinstalling would get something
       // other than what they first installed.
@@ -771,6 +803,31 @@ async function registerRelease(medplum: MedplumClient, options: RegisterReleaseO
   }
 }
 
+/**
+ * Puts each consumer bot's declared access policy on the release, as a contained
+ * `AccessPolicy` plus an extension naming the bot it is for, so the installer can
+ * read it before installing and `$install` can apply it.
+ * @param artifacts - The compiled build artifacts.
+ * @returns The contained policies and their extensions; both empty when no bot declares one.
+ */
+function botAccessPolicyEntries(artifacts: BuildArtifacts): { contained: AccessPolicy[]; extensions: Extension[] } {
+  const system = botIdentifierSystem(artifacts.packageId);
+  const contained: AccessPolicy[] = [];
+  const extensions: Extension[] = [];
+  for (const [n, { identifier, policy }] of artifacts.botAccessPolicies.entries()) {
+    const id = `bot-policy-${n}`;
+    contained.push({ resourceType: 'AccessPolicy', id, name: identifier, resource: policy.resource });
+    extensions.push({
+      url: PACKAGE_RELEASE_BOT_ACCESS_POLICY_EXT,
+      extension: [
+        { url: 'bot', valueIdentifier: { system, value: identifier } },
+        { url: 'policy', valueReference: { reference: `#${id}` } },
+      ],
+    });
+  }
+  return { contained, extensions };
+}
+
 interface IdentifiedResource {
   id?: string;
   identifier?: { system?: string; value?: string }[];
@@ -785,14 +842,18 @@ async function upsertByIdentifier(
   system: string,
   value: string,
   body: Record<string, unknown>,
-  catalogProject?: string,
+  projectId: string,
   options?: { immutable?: boolean; label?: string }
 ): Promise<IdentifiedResource> {
-  // Scope the match to the catalog project; otherwise a super admin publishing
-  // from their own project would match a row there and update the wrong copy.
-  const projectFilter = catalogProject ? `&_project=${catalogProject}` : '';
+  // Always scoped: a super admin's search spans every project, so an unscoped list
+  // would match, and overwrite, a row with this identifier in any of them.
   const pageSize = 1000; // Medplum's DEFAULT_MAX_SEARCH_COUNT; larger values are clamped.
-  const listUrl = `${medplum.fhirUrl(resourceType).toString()}?_count=${pageSize}&_total=accurate${projectFilter}`;
+  const listUrl = medplum.fhirUrl(resourceType);
+  listUrl.search = new URLSearchParams({
+    _count: String(pageSize),
+    _total: 'accurate',
+    _project: projectId,
+  }).toString();
   const bundle: { total?: number; entry?: { resource?: IdentifiedResource }[] } = await medplum.get(listUrl);
   const entries = bundle.entry ?? [];
   if ((bundle.total ?? entries.length) > pageSize) {

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadManifest } from './load-manifest';
@@ -94,6 +94,15 @@ export default manifest;
 `
     );
     expect((await loadManifest(path)).package).toBe('demo');
+  });
+
+  it('refuses a manifest.ts that links outside the package directory', async () => {
+    const outsideDir = mkdtempSync(join(tmpdir(), 'package-types-outside-'));
+    writeFileSync(join(outsideDir, 'manifest.ts'), `export const manifest = ${MANIFEST_BODY};\n`);
+    const path = join(packageDir, 'manifest.ts');
+    symlinkSync(join(outsideDir, 'manifest.ts'), path);
+    await expect(loadManifest(path)).rejects.toThrow(/manifest "manifest.ts" resolves outside the package directory/);
+    rmSync(outsideDir, { recursive: true, force: true });
   });
 
   it('throws when the module exports no manifest', async () => {

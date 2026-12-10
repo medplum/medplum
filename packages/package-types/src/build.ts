@@ -6,6 +6,7 @@ import type {
   BundleEntry,
   ClientApplication,
   Coding,
+  Meta,
   OperationDefinition,
   Questionnaire,
   Resource,
@@ -24,7 +25,8 @@ import {
   packageVersionRef,
   versionedImplIdentifier,
 } from './constants';
-import type { BotRuntime, Hooks, ImplBot, PackageManifest, TargetEnv } from './types';
+import { PROJECT_ADMIN_RESOURCE_TYPES, PROTECTED_RESOURCE_TYPES } from './reserved-types';
+import type { BotAccessPolicy, BotRuntime, Hooks, ImplBot, PackageManifest, TargetEnv } from './types';
 import { getImplBots, hasConsumerArtifacts, implVersioning } from './types';
 
 export interface BuildOptions {
@@ -72,6 +74,11 @@ export interface BuildArtifacts {
   configQuestionnaire?: string;
   /** Bot identifier for the post-install hook, when declared. */
   setupBotIdentifier?: string;
+  /**
+   * Access policies declared by consumer bots, keyed by the bot's customer-side
+   * identifier, for the publisher to put on the release. Never in the install Bundle.
+   */
+  botAccessPolicies: { identifier: string; policy: BotAccessPolicy }[];
 }
 
 // Customer-side proxy bot runtime by target (no per-bot matrix for proxies).
@@ -96,6 +103,33 @@ function implTag(packageId: string, version: string): Coding[] {
     { system: PACKAGE_IMPL_VERSION_TAG_SYSTEM, code: packageVersionRef(packageId, version) },
   ];
 }
+
+/** Every package tag and identifier system starts with this. */
+const PACKAGE_SYSTEM_PREFIX = 'https://medplum.com/package';
+
+// `meta` for an author-supplied resource: its profiles and its own tags, then this
+// package's install tags. Everything else is dropped, since `account`,
+// `compartment`, `security` and `project` decide who can see the resource, and a
+// copied package tag would make it look like it belongs to some other package.
+function authoredInstallMeta(meta: Meta | undefined, packageId: string, version: string): Meta {
+  const tag = [
+    ...(meta?.tag ?? []).filter((coding) => !coding.system?.startsWith(PACKAGE_SYSTEM_PREFIX)),
+    ...installTag(packageId, version),
+  ];
+  return meta?.profile?.length ? { profile: meta.profile, tag } : { tag };
+}
+
+// Types a data bundle may not install. The `$install` hardening in
+// medplum/medplum#9490 refuses the project-admin and protected types and
+// Subscription. Bots and ClientApplications are refused here too: the manifest's
+// consumer and impl sections build them with the right runtime, identifiers and tags.
+const DATA_BUNDLE_REFUSED_TYPES = new Set([
+  ...PROJECT_ADMIN_RESOURCE_TYPES,
+  ...PROTECTED_RESOURCE_TYPES,
+  'Subscription',
+  'Bot',
+  'ClientApplication',
+]);
 
 /**
  * Generates customer-side proxy bot code. The proxy keeps a stable identity
@@ -233,7 +267,17 @@ export function buildPackage(manifest: PackageManifest, options: BuildOptions): 
     hooks: manifest.hooks,
     configQuestionnaire: manifest.configQuestionnaire,
     setupBotIdentifier: postInstallId,
+    botAccessPolicies: hasConsumerArtifacts(manifest) ? botAccessPolicies(manifest.artifacts.consumer) : [],
   };
+}
+
+// Webhook bots first, then proxy bots, each in manifest order.
+function botAccessPolicies(consumer: ConsumerArtifacts): BuildArtifacts['botAccessPolicies'] {
+  return [...(consumer.webhookBots ?? []), ...(consumer.proxyBots ?? [])].flatMap((bot) =>
+    bot.accessPolicy
+      ? [{ identifier: bot.identifier, policy: { resource: bot.accessPolicy.resource.map((r) => ({ ...r })) } }]
+      : []
+  );
 }
 
 /** The release coordinates every generated install entry is stamped with. */
@@ -304,8 +348,9 @@ function buildConsumerEntries(consumer: ConsumerArtifacts, ctx: EntryContext): B
     // `ca.identifier` is deliberately not written: ClientApplication has no
     // identifier element, and `name` is its only search parameter, so the
     // upsert has to key on name. Exactly: a plain `name=` is a prefix match, so
-    // "Lab" would find a customer's "Lab Results Feed". `$install` refuses to
-    // overwrite a match this package did not install either way.
+    // "Lab" would find a customer's "Lab Results Feed". The `$install` hardening
+    // in medplum/medplum#9490 also refuses to overwrite a match this package did
+    // not install.
     entries.push(putEntry(client, `name:exact=${encodeURIComponent(ca.name)}`));
   }
 
@@ -329,10 +374,10 @@ function buildConsumerEntries(consumer: ConsumerArtifacts, ctx: EntryContext): B
         {
           url: OPERATION_DEFINITION_IMPLEMENTATION_EXTENSION,
           valueReference: {
-            // Logical reference to the impl bot. Core's `tryCustomOperation`
-            // requires a literal `Bot/<id>`, so the publisher resolves this
-            // across the Project.link before the release is registered; it is
-            // an authoring convenience, not the wire form.
+            // Identifier only. `$install` resolves it to `Bot/<id>` within the
+            // release's impl project (the hardening in medplum/medplum#9490). A
+            // literal `Bot/<id>` must not be written here, by the build or the
+            // publisher: it would name a bot without going through that check.
             identifier: { system: identifierSystem, value: implIdentifierFor(op.delegatesTo, implVersionTag) },
           },
         },
@@ -363,11 +408,9 @@ function buildConfigQuestionnaireEntry(
   const conditional = questionnaire.url
     ? `url=${encodeURIComponent(questionnaire.url)}`
     : `name:exact=${encodeURIComponent(questionnaire.name ?? questionnaire.title ?? 'install-config')}`;
-  // Tagged like every other entry. It is authored as a standalone JSON file, so
-  // it arrives without the `meta` the generated resources are built with — and
-  // an untagged entry is one `$uninstall` cannot find.
+  // Tagged like every other entry: an untagged entry is one `$uninstall` cannot find.
   return putEntry(
-    { ...questionnaire, meta: { ...questionnaire.meta, tag: installTag(ctx.packageId, ctx.version) } },
+    { ...questionnaire, meta: authoredInstallMeta(questionnaire.meta, ctx.packageId, ctx.version) },
     conditional
   );
 }
@@ -403,29 +446,30 @@ function readDataEntries(
       if (!entry.resource) {
         throw new Error(`${where} has no resource; an install can only create or update resources.`);
       }
+      const type = entry.resource.resourceType;
+      if (DATA_BUNDLE_REFUSED_TYPES.has(type)) {
+        throw new Error(
+          type === 'Bot' || type === 'ClientApplication'
+            ? `${where} is a ${type}; declare it in the manifest's artifacts.consumer or artifacts.impl instead.`
+            : `${where} has resourceType ${type}, which a package install may not write.`
+        );
+      }
       if (!entry.request?.method || !entry.request.url) {
         throw new Error(
           `${where} is missing request.method/url; ` +
             `without a conditional key, re-install would create a duplicate instead of updating.`
         );
       }
-      // The forms `$install` accepts; it refuses the whole install otherwise.
+      // The only forms the `$install` hardening in medplum/medplum#9490 accepts.
       const { method, url } = entry.request;
       const queryStart = url.indexOf('?');
       const path = queryStart >= 0 ? url.slice(0, queryStart) : url;
-      const type = entry.resource.resourceType;
       if (path !== type || !((method === 'POST' && queryStart < 0) || (method === 'PUT' && queryStart > 0))) {
         throw new Error(`${where}: ${method} ${url} is not allowed; use POST ${type} or PUT ${type}?<query>.`);
       }
       entries.push({
         ...entry,
-        resource: {
-          ...entry.resource,
-          meta: {
-            ...entry.resource.meta,
-            tag: [...(entry.resource.meta?.tag ?? []), ...installTag(packageId, version)],
-          },
-        },
+        resource: { ...entry.resource, meta: authoredInstallMeta(entry.resource.meta, packageId, version) },
       });
     }
   }
@@ -440,7 +484,14 @@ function readConfigQuestionnaire(packageDir: string, configPath: string | undefi
   if (!existsSync(file)) {
     throw new Error(`configQuestionnaire not found at ${file}`);
   }
-  return JSON.parse(readFileSync(file, 'utf8')) as Questionnaire;
+  const questionnaire = JSON.parse(readFileSync(file, 'utf8')) as Questionnaire;
+  // Otherwise this entry would get round the data-bundle type checks.
+  if (questionnaire.resourceType !== 'Questionnaire') {
+    throw new Error(
+      `configQuestionnaire ${configPath} has resourceType ${questionnaire.resourceType}; it must be a Questionnaire.`
+    );
+  }
+  return questionnaire;
 }
 
 /**

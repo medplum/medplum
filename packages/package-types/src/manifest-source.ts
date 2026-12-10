@@ -17,6 +17,9 @@ const DEFINE_MANIFEST = 'defineManifest';
  */
 const MAX_EVALUATED_SIZE = 100_000;
 
+/** Bound on the source text, checked before it is parsed. */
+const MAX_MANIFEST_SOURCE_LENGTH = 1_000_000;
+
 /** Marks a value that could not be read; its issue has already been reported. */
 const INVALID = Symbol('invalid');
 type Evaluated = unknown;
@@ -51,6 +54,14 @@ export interface ManifestSourceResult extends ValidationResult {
  * @returns The issues found, and the manifest when there are no errors.
  */
 export function evaluateManifestSource(sourceText: string, fileName = 'manifest.ts'): ManifestSourceResult {
+  if (sourceText.length > MAX_MANIFEST_SOURCE_LENGTH) {
+    const issue: ValidationIssue = {
+      severity: 'error',
+      code: 'manifest-too-large',
+      message: `${fileName} is ${sourceText.length} characters; a manifest may be at most ${MAX_MANIFEST_SOURCE_LENGTH}.`,
+    };
+    return { ok: false, issues: [issue] };
+  }
   try {
     return new ManifestEvaluator(sourceText, fileName).run();
   } catch (error) {

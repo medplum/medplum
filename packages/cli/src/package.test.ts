@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { allOk, badRequest } from '@medplum/core';
-import type { Project, ProjectMembership } from '@medplum/fhirtypes';
+import { allOk, badRequest, projectAdminResourceTypes, protectedResourceTypes } from '@medplum/core';
+import type { Bundle, Package, Project, ProjectMembership } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type * as ChildProcess from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Mock, MockInstance } from 'vitest';
@@ -13,15 +15,22 @@ import type { PublishSummary } from './package-publish';
 import { createMedplumClient } from './util/client';
 
 vi.mock('./util/client');
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof ChildProcess>();
+  return { ...actual, execFileSync: vi.fn(actual.execFileSync) };
+});
 
 interface ManifestOverrides {
   version?: string;
   delegatesTo?: string;
   sideEffect?: boolean;
+  /** Source text of the webhook bot's `accessPolicy`. */
+  accessPolicy?: string;
 }
 
 function manifestSource(overrides: ManifestOverrides = {}): string {
-  const { version = '1.2.3', delegatesTo = 'demo-impl', sideEffect = false } = overrides;
+  const { version = '1.2.3', delegatesTo = 'demo-impl', sideEffect = false, accessPolicy } = overrides;
+  const policy = accessPolicy ? `, accessPolicy: ${accessPolicy}` : '';
   const runtime = `{
       local: { runtimeVersion: 'vmcontext' },
       staging: { runtimeVersion: 'awslambda', timeout: 30 },
@@ -41,7 +50,7 @@ ${sideEffect ? "console.log('side effect');\n" : ''}export const manifest: Packa
   configQuestionnaire: './config-questionnaire.json',
   artifacts: {
     consumer: {
-      webhookBots: [{ identifier: 'demo-webhook', delegatesTo: '${delegatesTo}', runAsUser: false }],
+      webhookBots: [{ identifier: 'demo-webhook', delegatesTo: '${delegatesTo}', runAsUser: false${policy} }],
     },
     impl: {
       bots: [{ identifier: 'demo-impl', file: 'dist/bots/demo-impl.js', runtime: ${runtime} }],
@@ -180,6 +189,19 @@ describe('CLI Marketplace packages', () => {
       expect(logged()).toContain('version-not-unique');
     });
 
+    test('refuses a manifest.ts that links outside the package', async () => {
+      const outside = mkdtempSync(join(tmpdir(), 'medplum-cli-outside-'));
+      writeFileSync(join(outside, 'manifest.ts'), manifestSource());
+      rmSync(join(packageDir, 'manifest.ts'));
+      symlinkSync(join(outside, 'manifest.ts'), join(packageDir, 'manifest.ts'));
+
+      await expect(main(['node', 'index.js', 'package', 'validate', packageDir])).rejects.toThrow(
+        'Process exited with exit code 1'
+      );
+      expect(processError).toHaveBeenCalledWith(expect.stringContaining('resolves outside the package directory'));
+      rmSync(outside, { recursive: true, force: true });
+    });
+
     test('reports a missing manifest', async () => {
       const empty = mkdtempSync(join(tmpdir(), 'medplum-cli-empty-'));
       await expect(main(['node', 'index.js', 'package', 'validate', empty])).rejects.toThrow(
@@ -243,6 +265,30 @@ describe('CLI Marketplace packages', () => {
       expect(processError).toHaveBeenCalledWith(expect.stringContaining("'sandbox' is invalid"));
     });
 
+    // Kept in step with core by hand, since @medplum/package-types does not depend on it.
+    test.each([...projectAdminResourceTypes, ...protectedResourceTypes])(
+      'refuses a data bundle that writes %s',
+      async (resourceType) => {
+        writeFileSync(join(packageDir, 'manifest.ts'), DATA_ONLY_MANIFEST);
+        mkdirSync(join(packageDir, 'data'));
+        writeFileSync(
+          join(packageDir, 'data', 'seed.json'),
+          JSON.stringify({
+            resourceType: 'Bundle',
+            type: 'transaction',
+            entry: [{ resource: { resourceType }, request: { method: 'POST', url: resourceType } }],
+          })
+        );
+
+        await expect(main(['node', 'index.js', 'package', 'build', packageDir])).rejects.toThrow(
+          'Process exited with exit code 1'
+        );
+        expect(processError).toHaveBeenCalledWith(
+          expect.stringContaining(`has resourceType ${resourceType}, which a package install may not write`)
+        );
+      }
+    );
+
     test('refuses to build a manifest that fails validation', async () => {
       writeFileSync(join(packageDir, 'manifest.ts'), manifestSource({ delegatesTo: 'typo-impl' }));
       await expect(main(['node', 'index.js', 'package', 'build', packageDir])).rejects.toThrow(
@@ -261,6 +307,27 @@ describe('CLI Marketplace packages', () => {
         deployFails ? [badRequest('Bots not enabled for project')] : [allOk]
       );
     });
+
+    /**
+     * Applies `_project` to the catalog listing the way the server does, which
+     * `MemoryRepository` cannot. A row without `meta.project` is in the caller's
+     * project. Without `_project` the listing spans every project, as it does for
+     * a super admin.
+     */
+    function scopeCatalogListing(): void {
+      const get = medplum.get.bind(medplum);
+      vi.spyOn(medplum, 'get').mockImplementation((async (url: string | URL, options?: any) => {
+        const parsed = new URL(String(url));
+        const project = parsed.searchParams.get('_project');
+        if (!/\/(Package|PackageRelease)$/.test(parsed.pathname) || !project) {
+          return get(url, options);
+        }
+        parsed.searchParams.delete('_project');
+        const bundle: Bundle = await get(parsed, options);
+        const entry = bundle.entry?.filter((e) => (e.resource?.meta?.project ?? medplum.getProject()?.id) === project);
+        return { ...bundle, entry, total: entry?.length ?? 0 };
+      }) as typeof medplum.get);
+    }
 
     test('never runs manifest code, even with --apply', async () => {
       const marker = join(packageDir, 'payload-ran');
@@ -319,6 +386,7 @@ describe('CLI Marketplace packages', () => {
     });
 
     test('refuses to republish a version, and overwrites it under --force', async () => {
+      scopeCatalogListing();
       await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
       const releaseId = loggedId(/PackageRelease\/([\w-]+)/);
 
@@ -389,6 +457,108 @@ describe('CLI Marketplace packages', () => {
       expect(audit?.outcomeDesc).toContain(`sourceRevision=${sha}`);
     });
 
+    describe('source revision', () => {
+      test('prefers GITHUB_SHA to SOURCE_REVISION, and either to git', async () => {
+        vi.stubEnv('GITHUB_SHA', 'a'.repeat(40));
+        vi.stubEnv('SOURCE_REVISION', 'b'.repeat(40));
+        await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
+        expect(publishSummary().sourceRevision).toBe('a'.repeat(40));
+        expect(execFileSync).not.toHaveBeenCalledWith('git', expect.anything(), expect.anything());
+      });
+
+      test('falls back to SOURCE_REVISION outside GitHub Actions', async () => {
+        vi.stubEnv('GITHUB_SHA', undefined);
+        vi.stubEnv('SOURCE_REVISION', 'b'.repeat(40));
+        await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
+        expect(publishSummary().sourceRevision).toBe('b'.repeat(40));
+        expect(execFileSync).not.toHaveBeenCalledWith('git', expect.anything(), expect.anything());
+      });
+
+      test('asks git last, refusing config from a bare repository in the package', async () => {
+        vi.stubEnv('GITHUB_SHA', undefined);
+        vi.stubEnv('SOURCE_REVISION', undefined);
+        (execFileSync as unknown as Mock).mockReturnValueOnce(`${'c'.repeat(40)}\n`);
+        await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
+        expect(publishSummary().sourceRevision).toBe('c'.repeat(40));
+        expect(execFileSync).toHaveBeenCalledWith('git', ['-c', 'safe.bareRepository=explicit', 'rev-parse', 'HEAD'], {
+          cwd: packageDir,
+          encoding: 'utf8',
+        });
+      });
+    });
+
+    test('puts a declared bot access policy on the release for the installer to read', async () => {
+      writeFileSync(
+        join(packageDir, 'manifest.ts'),
+        manifestSource({
+          accessPolicy: `{ resource: [
+            { resourceType: 'Patient', interaction: ['read', 'search'], criteria: 'Patient?_tag=demo' },
+            { resourceType: 'Bot', readonly: true },
+          ] }`,
+        })
+      );
+
+      await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
+
+      const release = await medplum.readResource('PackageRelease', loggedId(/PackageRelease\/([\w-]+)/));
+      expect(release.contained).toEqual([
+        {
+          resourceType: 'AccessPolicy',
+          id: 'bot-policy-0',
+          name: 'demo-webhook',
+          resource: [
+            { resourceType: 'Patient', interaction: ['read', 'search'], criteria: 'Patient?_tag=demo' },
+            { resourceType: 'Bot', readonly: true },
+          ],
+        },
+      ]);
+      expect(
+        release.extension?.filter(
+          (e) => e.url === 'https://medplum.com/fhir/StructureDefinition/packageRelease-bot-access-policy'
+        )
+      ).toEqual([
+        {
+          url: 'https://medplum.com/fhir/StructureDefinition/packageRelease-bot-access-policy',
+          extension: [
+            { url: 'bot', valueIdentifier: { system: 'https://www.medplum.com/bots/demo', value: 'demo-webhook' } },
+            { url: 'policy', valueReference: { reference: '#bot-policy-0' } },
+          ],
+        },
+      ]);
+    });
+
+    describe('catalog lookup', () => {
+      test('leaves a Package with the same identifier in another project alone', async () => {
+        scopeCatalogListing();
+        const elsewhere = await medplum.createResource<Package>({
+          resourceType: 'Package',
+          meta: { project: 'another-project' },
+          identifier: [{ system: 'https://medplum.com/package', value: 'demo' }],
+          status: 'active',
+          name: 'Another project’s demo',
+          author: { reference: 'Practitioner/another-author' },
+        });
+
+        await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
+
+        const packageId = loggedId(/registered Package\/([\w-]+)/);
+        expect(packageId).not.toBe(elsewhere.id);
+        expect((await medplum.readResource('Package', elsewhere.id)).name).toBe('Another project’s demo');
+      });
+
+      test('refuses to publish with no project to scope it to', async () => {
+        medplum.mock.setProject(undefined);
+
+        await expect(main(['node', 'index.js', 'package', 'publish', packageDir, '--apply'])).rejects.toThrow(
+          'Process exited with exit code 1'
+        );
+        expect(processError).toHaveBeenCalledWith(
+          expect.stringContaining('no --catalog-project and no active project to scope the catalog lookup to')
+        );
+        expect(logged()).not.toContain('created impl project');
+      });
+    });
+
     test('creates no impl project for a data-only package', async () => {
       writeFileSync(join(packageDir, 'manifest.ts'), DATA_ONLY_MANIFEST);
       mkdirSync(join(packageDir, 'data'), { recursive: true });
@@ -425,7 +595,7 @@ describe('CLI Marketplace packages', () => {
        * empty on their own and the publisher always creates a project.
        * @param answers - What each lookup should resolve to.
        * @param answers.byIdentifier - Every project the impl-identifier search finds.
-       * @param answers.byName - Resolves the `Project.name` search.
+       * @param answers.byName - Resolves the exact `Project.name` search.
        * @param answers.members - A membership per `Project/<id>`, for the membership search,
        *   since `MemoryRepository` does not index `ProjectMembership.project` either.
        */
@@ -443,7 +613,7 @@ describe('CLI Marketplace packages', () => {
           return searchResources(resourceType as 'Bot', query);
         }) as typeof medplum.searchResources);
         vi.spyOn(medplum, 'searchOne').mockImplementation((async (resourceType: string, query: any) => {
-          if (resourceType === 'Project' && query?.name) {
+          if (resourceType === 'Project' && query?.['name:exact']) {
             return answers.byName;
           }
           if (resourceType === 'ProjectMembership' && query?.project) {

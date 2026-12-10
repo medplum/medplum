@@ -13,7 +13,7 @@ import {
   PACKAGE_INSTALL_TAG_SYSTEM,
   PACKAGE_INSTALL_VERSION_TAG_SYSTEM,
 } from './constants';
-import type { PackageManifest } from './types';
+import type { BotAccessPolicy, PackageManifest } from './types';
 
 const DEMO_BOT_SYSTEM = botIdentifierSystem('demo');
 
@@ -392,6 +392,70 @@ describe('buildPackage', () => {
       );
       expect(() => buildPackage(dataManifest, { target: 'staging', packageDir })).toThrow(/data bundle/);
     });
+
+    function writeSeed(resource: Record<string, unknown>): string {
+      const packageDir = mkdtempSync(join(tmpdir(), 'pkg-data-seed-'));
+      mkdirSync(join(packageDir, 'data'));
+      writeFileSync(
+        join(packageDir, 'data', 'seed.json'),
+        JSON.stringify({
+          resourceType: 'Bundle',
+          type: 'transaction',
+          entry: [{ resource, request: { method: 'POST', url: resource.resourceType } }],
+        })
+      );
+      return packageDir;
+    }
+
+    it.each(['AccessPolicy', 'ProjectMembership', 'Login', 'Subscription'])(
+      'refuses a data-bundle %s, which $install refuses',
+      (resourceType) => {
+        const packageDir = writeSeed({ resourceType });
+        expect(() => buildPackage(dataManifest, { target: 'staging', packageDir })).toThrow(
+          `data bundle data/seed.json entry[0] has resourceType ${resourceType}, which a package install may not write.`
+        );
+      }
+    );
+
+    it.each(['Bot', 'ClientApplication'])('refuses a data-bundle %s, which the manifest declares instead', (type) => {
+      const packageDir = writeSeed({ resourceType: type, name: 'smuggled' });
+      expect(() => buildPackage(dataManifest, { target: 'staging', packageDir })).toThrow(
+        `data bundle data/seed.json entry[0] is a ${type}; declare it in the manifest's artifacts.consumer or artifacts.impl instead.`
+      );
+    });
+
+    it('keeps only the profile and non-package tags of an authored meta', () => {
+      const profile = ['https://example.com/StructureDefinition/demo-valueset'];
+      const ownTag = { system: 'https://example.com/tags', code: 'reference' };
+      const packageDir = writeSeed({
+        resourceType: 'ValueSet',
+        status: 'active',
+        meta: {
+          profile,
+          tag: [
+            ownTag,
+            { system: PACKAGE_INSTALL_TAG_SYSTEM, code: 'someone-elses-package' },
+            { system: PACKAGE_IMPL_TAG_SYSTEM, code: 'someone-elses-package' },
+          ],
+          // Each of these decides who can read the resource once installed.
+          project: 'another-project',
+          account: { reference: 'Organization/another-org' },
+          accounts: [{ reference: 'Organization/another-org' }],
+          compartment: [{ reference: 'Project/another-project' }],
+          security: [{ system: 'http://terminology.hl7.org/CodeSystem/v3-Confidentiality', code: 'R' }],
+        },
+      });
+
+      const [entry] = buildPackage(dataManifest, { target: 'staging', packageDir }).installBundle.entry ?? [];
+      expect(entry.resource?.meta).toEqual({
+        profile,
+        tag: [
+          ownTag,
+          { system: PACKAGE_INSTALL_TAG_SYSTEM, code: 'demo-data' },
+          { system: PACKAGE_INSTALL_VERSION_TAG_SYSTEM, code: 'demo-data@1.2.3' },
+        ],
+      });
+    });
   });
 
   it('embeds the config Questionnaire when packageDir is set', () => {
@@ -424,6 +488,75 @@ describe('buildPackage', () => {
       system: PACKAGE_INSTALL_VERSION_TAG_SYSTEM,
       code: 'demo@1.2.3',
     });
+  });
+
+  it('drops everything but the tags from an authored config Questionnaire meta', () => {
+    const packageDir = mkdtempSync(join(tmpdir(), 'pkg-questionnaire-meta-'));
+    writeFileSync(
+      join(packageDir, 'config-questionnaire.json'),
+      JSON.stringify({
+        resourceType: 'Questionnaire',
+        url: 'https://medplum.com/fhir/Questionnaire/demo-install-config',
+        status: 'active',
+        meta: {
+          project: 'another-project',
+          account: { reference: 'Organization/another-org' },
+          compartment: [{ reference: 'Project/another-project' }],
+          tag: [{ system: PACKAGE_INSTALL_TAG_SYSTEM, code: 'someone-elses-package' }],
+        },
+      })
+    );
+
+    const entry = (buildPackage(manifest, { target: 'staging', packageDir }).installBundle.entry ?? []).find(
+      (e) => e.resource?.resourceType === 'Questionnaire'
+    );
+    expect(entry?.resource?.meta).toEqual({
+      tag: [
+        { system: PACKAGE_INSTALL_TAG_SYSTEM, code: 'demo' },
+        { system: PACKAGE_INSTALL_VERSION_TAG_SYSTEM, code: 'demo@1.2.3' },
+      ],
+    });
+  });
+
+  it('refuses a configQuestionnaire file that holds some other resource', () => {
+    const packageDir = mkdtempSync(join(tmpdir(), 'pkg-questionnaire-type-'));
+    writeFileSync(
+      join(packageDir, 'config-questionnaire.json'),
+      JSON.stringify({ resourceType: 'AccessPolicy', name: 'install-config' })
+    );
+    expect(() => buildPackage(manifest, { target: 'staging', packageDir })).toThrow(
+      'configQuestionnaire ./config-questionnaire.json has resourceType AccessPolicy; it must be a Questionnaire.'
+    );
+  });
+
+  it('carries consumer bot access policies to the publisher, not into the install Bundle', () => {
+    const webhookPolicy: BotAccessPolicy = {
+      resource: [{ resourceType: 'Patient', interaction: ['read'], criteria: 'Patient?_tag=demo-webhook-only' }],
+    };
+    const proxyPolicy: BotAccessPolicy = { resource: [{ resourceType: 'Observation', readonly: true }] };
+    const withPolicies: PackageManifest = {
+      ...manifest,
+      artifacts: {
+        ...manifest.artifacts,
+        consumer: {
+          webhookBots: [
+            { identifier: 'demo-webhook', delegatesTo: 'demo-impl', runAsUser: false, accessPolicy: webhookPolicy },
+          ],
+          proxyBots: [
+            { identifier: 'demo-proxy', delegatesTo: 'demo-impl', runAsUser: false, accessPolicy: proxyPolicy },
+            { identifier: 'demo-plain-proxy', delegatesTo: 'demo-impl' },
+          ],
+        },
+      },
+    };
+
+    const built = buildPackage(withPolicies, { target: 'staging' });
+    expect(built.botAccessPolicies).toEqual([
+      { identifier: 'demo-webhook', policy: webhookPolicy },
+      { identifier: 'demo-proxy', policy: proxyPolicy },
+    ]);
+    expect(JSON.stringify(built.installBundle)).not.toContain('demo-webhook-only');
+    expect(buildPackage(manifest, { target: 'staging' }).botAccessPolicies).toEqual([]);
   });
 
   it('points the release at the version-tagged hook identifier', () => {

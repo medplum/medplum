@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
+import { resolveWithinPackage } from './build';
 import { evaluateManifestSource } from './manifest-source';
 import type { PackageManifest } from './types';
 
@@ -14,6 +15,7 @@ import type { PackageManifest } from './types';
  */
 export async function loadManifest(manifestPath: string): Promise<PackageManifest> {
   const abs = resolve(manifestPath);
+  resolveWithinPackage(dirname(abs), basename(abs), 'manifest');
   const { manifest, issues } = evaluateManifestSource(await readFile(abs, 'utf8'), abs);
   if (!manifest) {
     const errors = issues.filter((issue) => issue.severity === 'error').map((issue) => `  ${issue.message}`);

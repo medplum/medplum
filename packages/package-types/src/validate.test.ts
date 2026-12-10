@@ -1,6 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { BotIntegrationArtifacts, DataArtifacts, PackageManifest, PackageManifestBase } from './types';
+import type {
+  BotAccessPolicy,
+  BotIntegrationArtifacts,
+  DataArtifacts,
+  PackageManifest,
+  PackageManifestBase,
+} from './types';
 import { validateManifestObject } from './validate';
 
 /** A `bot-integration` manifest, pre-narrowed so tests can reach `artifacts.consumer`. */
@@ -272,7 +278,13 @@ describe('validateManifestObject', () => {
     expect(errorCodes(m)).toContain('hook-unknown');
   });
 
-  it('flags a hook bot that would run as itself rather than the installing admin', () => {
+  it('refuses a bot that asks for admin', () => {
+    const m = baseManifest();
+    m.artifacts.impl.bots[0] = { ...m.artifacts.impl.bots[0], admin: true, adminReason: 'writes memberships' };
+    expect(errorCodes(m)).toContain('admin-not-granted');
+  });
+
+  it('flags a hook bot that would run as itself rather than as the installer', () => {
     const m = baseManifest({ hooks: { postInstall: 'demo-hook' } });
     m.artifacts.impl.bots.push({
       identifier: 'demo-hook',
@@ -405,5 +417,101 @@ describe('validateManifestObject', () => {
         })
       )
     ).toContain('migration-order');
+  });
+});
+
+describe('bot access policies', () => {
+  function withWebhookPolicy(accessPolicy: BotAccessPolicy): BotManifest {
+    const m = baseManifest();
+    m.artifacts.consumer.webhookBots = [
+      { identifier: 'demo-webhook', delegatesTo: 'demo-impl', runAsUser: false, accessPolicy },
+    ];
+    return m;
+  }
+
+  it('accepts a policy no server-independent rule refuses', () => {
+    const m = withWebhookPolicy({
+      resource: [
+        { resourceType: 'Patient', interaction: ['read', 'search'], criteria: 'Patient?_tag=demo' },
+        { resourceType: 'Observation', interaction: ['create'], hiddenFields: ['note'], readonlyFields: ['subject'] },
+        { resourceType: 'Bot', interaction: ['read', 'vread', 'history', 'search'] },
+        { resourceType: 'Bot', readonly: true },
+      ],
+    });
+    m.artifacts.consumer.proxyBots = [
+      {
+        identifier: 'demo-bot',
+        delegatesTo: 'demo-impl',
+        runAsUser: false,
+        accessPolicy: { resource: [{ resourceType: 'Patient', readonly: true }] },
+      },
+    ];
+    expect(validateManifestObject(m).issues).toEqual([]);
+  });
+
+  it('refuses a policy on a proxy bot that runs as the calling user', () => {
+    const accessPolicy: BotAccessPolicy = { resource: [{ resourceType: 'Patient', readonly: true }] };
+    const m = baseManifest();
+    // runAsUser defaults to true for a proxy bot.
+    m.artifacts.consumer.proxyBots = [
+      { identifier: 'demo-bot', delegatesTo: 'demo-impl', accessPolicy },
+      { identifier: 'demo-caller-bot', delegatesTo: 'demo-impl', runAsUser: true, accessPolicy },
+    ];
+    const issues = validateManifestObject(m).issues.filter((x) => x.code === 'access-policy-run-as-user');
+    expect(issues.map((x) => x.path)).toEqual([
+      'artifacts.consumer.proxyBots[0].accessPolicy',
+      'artifacts.consumer.proxyBots[1].accessPolicy',
+    ]);
+    expect(issues[0].message).toContain('proxy bot "demo-bot" declares an accessPolicy but runs as the calling user');
+  });
+
+  it.each<[string, BotAccessPolicy, string]>([
+    ['an empty resource list', { resource: [] }, 'access-policy-empty'],
+    ['a wildcard resource type', { resource: [{ resourceType: '*', readonly: true }] }, 'access-policy-wildcard'],
+    [
+      'a project-admin type',
+      { resource: [{ resourceType: 'ProjectMembership', readonly: true }] },
+      'access-policy-admin-type',
+    ],
+    [
+      'another project-admin type',
+      { resource: [{ resourceType: 'AccessPolicy', readonly: true }] },
+      'access-policy-admin-type',
+    ],
+    ['a protected type', { resource: [{ resourceType: 'Login', readonly: true }] }, 'access-policy-admin-type'],
+    ['a Bot entry with no restriction', { resource: [{ resourceType: 'Bot' }] }, 'access-policy-bot-writable'],
+    [
+      'a Bot entry that can update',
+      { resource: [{ resourceType: 'Bot', interaction: ['read', 'update'] }] },
+      'access-policy-bot-writable',
+    ],
+    [
+      // `interaction` wins over `readonly` when an access policy is evaluated.
+      'a Bot entry marked readonly whose interactions write',
+      { resource: [{ resourceType: 'Bot', readonly: true, interaction: ['create'] }] },
+      'access-policy-bot-writable',
+    ],
+    [
+      'criteria for another resource type',
+      { resource: [{ resourceType: 'Patient', readonly: true, criteria: 'Observation?code=1234' }] },
+      'access-policy-criteria',
+    ],
+    [
+      'criteria that is not a search',
+      { resource: [{ resourceType: 'Patient', readonly: true, criteria: 'Patient' }] },
+      'access-policy-criteria',
+    ],
+    [
+      'an unknown interaction',
+      { resource: [{ resourceType: 'Patient', interaction: ['patch' as 'update'] }] },
+      'access-policy-interaction-unknown',
+    ],
+    [
+      'a field the policy does not support',
+      { resource: [{ resourceType: 'Patient', readonly: true, compartment: { reference: 'Patient/1' } } as never] },
+      'access-policy-field-unknown',
+    ],
+  ])('refuses %s', (_, accessPolicy, code) => {
+    expect(errorCodes(withWebhookPolicy(accessPolicy))).toEqual([code]);
   });
 });

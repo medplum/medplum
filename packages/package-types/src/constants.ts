@@ -154,6 +154,15 @@ export const PACKAGE_RELEASE_ARTIFACT_DIGEST_EXT =
   'https://medplum.com/fhir/StructureDefinition/packageRelease-artifact-digest';
 
 /**
+ * One per consumer bot that declares an access policy: a `bot` sub-extension
+ * (`valueIdentifier`) and a `policy` sub-extension (`valueReference` to a
+ * contained `AccessPolicy`). Matches `PackageReleaseBotAccessPolicyUrl` in
+ * `packageinstall.ts`.
+ */
+export const PACKAGE_RELEASE_BOT_ACCESS_POLICY_EXT =
+  'https://medplum.com/fhir/StructureDefinition/packageRelease-bot-access-policy';
+
+/**
  * Questionnaire item extension: `$install` writes the answer to `Project.secret`.
  *
  * Matches `PackageSecretExtensionUrl` in `packageinstall.ts`, which is what acts

@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getReferenceString } from '@medplum/core';
 import type { PackageManifest, TargetEnv, ValidationIssue } from '@medplum/package-types';
-import { buildPackage, evaluateManifestSource, validateManifestObject } from '@medplum/package-types';
+import {
+  buildPackage,
+  evaluateManifestSource,
+  resolveWithinPackage,
+  validateManifestObject,
+} from '@medplum/package-types';
 import { Option } from 'commander';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -37,7 +42,7 @@ function printIssues(issues: ValidationIssue[]): void {
 }
 
 function manifestPathFor(packageDir: string): string {
-  const path = resolve(packageDir, 'manifest.ts');
+  const path = resolveWithinPackage(packageDir, 'manifest.ts', 'manifest');
   if (!existsSync(path)) {
     throw new Error(`No manifest.ts found at ${path}`);
   }
@@ -132,6 +137,7 @@ packageBuildCommand
       hooks: artifacts.hooks,
       configQuestionnaire: artifacts.configQuestionnaire,
       setupBotIdentifier: artifacts.setupBotIdentifier,
+      botAccessPolicies: artifacts.botAccessPolicies,
     };
     writeFileSync(resolve(destination, 'build-manifest.json'), JSON.stringify(summary, null, 2));
 

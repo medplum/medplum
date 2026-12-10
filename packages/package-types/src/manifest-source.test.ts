@@ -211,6 +211,17 @@ export const manifest = define({ package: 'demo' });
       const source = `const S0 = 'xxxxxxxxxx';\n${levels.join('\n')}\nexport const manifest = { s: S40 };`;
       expect(evaluateManifestSource(source).ok).toBe(false);
     });
+
+    it('refuses source over 1,000,000 characters', () => {
+      const source = `export const manifest = {};\n//${'x'.repeat(1_000_000)}`;
+      expect(evaluateManifestSource(source, 'big.ts').issues).toEqual([
+        {
+          severity: 'error',
+          code: 'manifest-too-large',
+          message: 'big.ts is 1000030 characters; a manifest may be at most 1000000.',
+        },
+      ]);
+    });
   });
 });
 

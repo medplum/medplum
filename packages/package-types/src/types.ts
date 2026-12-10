@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { Bot, ClientApplication, OperationDefinition } from '@medplum/fhirtypes';
+import type { AccessPolicyResource, Bot, ClientApplication, OperationDefinition } from '@medplum/fhirtypes';
 
 /**
  * Marketplace package manifest types.
@@ -58,16 +58,35 @@ export type BotRuntimeMatrix = Record<TargetEnv, BotRuntime>;
 export type EnvConstants = Record<TargetEnv, Record<string, string>>;
 
 /**
- * Admin-grant discriminator: a bot that requests `admin: true` must justify it
- * with `adminReason`. `admin` defaulting to false/absent forbids `adminReason`.
+ * Admin-grant discriminator, kept so a manifest that asks for admin fails
+ * validation with a clear error instead of a type error.
  *
- * Declaration only in v1. Admin is granted via `ProjectMembership.admin`, which
- * the install Bundle cannot write, so nothing in the build output acts on this
- * yet — a bot needing admin must still be granted it by the package's post-install
- * hook. Declaring it here makes the request reviewable at publish time and gives
- * the install handler something to act on once it can.
+ * Package bots never run with project-admin rights: the server issues their
+ * tokens without admin, even for a caller or membership that has it. So
+ * validation refuses `admin: true` (`admin-not-granted`).
  */
 export type AdminGrant = { admin?: false; adminReason?: never } | { admin: true; adminReason: string };
+
+/**
+ * One resource type in a {@link BotAccessPolicy}, written as in an `AccessPolicy`.
+ * As there, `readonly` is ignored when `interaction` is set.
+ */
+export interface BotAccessPolicyResource extends Pick<
+  AccessPolicyResource,
+  'resourceType' | 'interaction' | 'criteria' | 'hiddenFields' | 'readonlyFields'
+> {
+  readonly?: boolean;
+}
+
+/**
+ * Access policy for a consumer bot that runs as its own membership
+ * (`runAsUser: false`). `$install` gives it to the bot's membership in place of
+ * the project's default Bot policy, and refuses it if it is broader than that
+ * default. It is shown on the release, so the installer can read it first.
+ */
+export interface BotAccessPolicy {
+  resource: BotAccessPolicyResource[];
+}
 
 /**
  * A webhook proxy bot written into the customer project (stable identity). It
@@ -85,6 +104,8 @@ export type WebhookBot = Pick<Bot, 'name' | 'description'> & {
    * because an inbound webhook has no calling user.
    */
   runAsUser: false;
+  /** What the bot's own membership may access, in place of the project's default Bot policy. */
+  accessPolicy?: BotAccessPolicy;
 } & AdminGrant;
 
 /**
@@ -108,6 +129,12 @@ export type ProxyBot = Pick<Bot, 'name' | 'description' | 'runAsUser'> & {
   identifier: string;
   /** Impl bot identifier this proxy forwards to (base identifier, no `@version`). */
   delegatesTo: string;
+  /**
+   * What the bot's own membership may access, in place of the project's default
+   * Bot policy. Only for `runAsUser: false`; a bot that runs as the caller has the
+   * caller's access instead.
+   */
+  accessPolicy?: BotAccessPolicy;
 } & AdminGrant;
 
 /**

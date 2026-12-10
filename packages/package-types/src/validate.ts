@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { TARGET_ENVS } from './constants';
-import type { ImplBot, PackageManifest } from './types';
+import { PROJECT_ADMIN_RESOURCE_TYPES, PROTECTED_RESOURCE_TYPES } from './reserved-types';
+import type { BotAccessPolicy, BotAccessPolicyResource, ImplBot, PackageManifest } from './types';
 import { getImplBots, hasConsumerArtifacts } from './types';
 
 export interface ValidationIssue {
@@ -152,9 +153,9 @@ function stemsAlign(fileStem: string, identifierStemValue: string): boolean {
 /**
  * Validates the semantic invariants TypeScript cannot express on a loaded
  * manifest object: semver shape, major match, identifier uniqueness, runtime
- * matrix completeness, `delegatesTo`/`bindings` cross-references, env-constant
- * key symmetry, strictly ascending `migrations`, and (optionally) version
- * uniqueness against the registry.
+ * matrix completeness, `delegatesTo`/`bindings` cross-references, consumer bot
+ * access policies, env-constant key symmetry, strictly ascending `migrations`,
+ * and (optionally) version uniqueness against the registry.
  * @param manifest - The loaded manifest object.
  * @param options - Optional semantic-validation options (e.g. registry versions).
  * @returns The validation result with any issues found.
@@ -342,16 +343,23 @@ function checkImplBotFile(ctx: SemanticContext, bot: ImplBot, path: string): voi
   }
 }
 
-// `admin: true` is a privilege request, so it has to carry a reason a reviewer
-// can weigh. Shared by impl, webhook, and proxy bots.
+// The server never runs package code with project-admin rights, whatever its
+// membership says, so a request for admin could only mislead a reviewer.
+// Shared by impl, webhook, and proxy bots.
 function checkAdminReason(
   issues: ValidationIssue[],
   bot: { admin?: boolean; adminReason?: string },
   label: string,
   path: string
 ): void {
-  if (bot.admin === true && !bot.adminReason) {
-    issues.push(err('admin-reason-missing', `${label} requests admin without adminReason.`, path));
+  if (bot.admin === true) {
+    issues.push(
+      err(
+        'admin-not-granted',
+        `${label} requests admin, but package bots never run with project-admin rights. Remove admin and adminReason.`,
+        path
+      )
+    );
   }
 }
 
@@ -456,6 +464,8 @@ function checkWebhookBots(
     }
     checkDelegatesTo(ctx, `webhook bot "${wb.identifier}"`, wb.delegatesTo, `${path}.delegatesTo`);
     checkAdminReason(ctx.issues, wb, `webhook bot "${wb.identifier}"`, `${path}.adminReason`);
+    // The build writes every webhook bot with runAsUser: false.
+    checkBotAccessPolicy(ctx, wb.accessPolicy, false, `webhook bot "${wb.identifier}"`, `${path}.accessPolicy`);
   }
 }
 
@@ -499,7 +509,105 @@ function checkProxyBots(ctx: SemanticContext, consumer: ConsumerArtifacts, proxy
     }
     checkDelegatesTo(ctx, `proxy bot "${pb.identifier}"`, pb.delegatesTo, `${path}.delegatesTo`);
     checkAdminReason(ctx.issues, pb, `proxy bot "${pb.identifier}"`, `${path}.adminReason`);
+    const runAsUser = pb.runAsUser ?? true;
+    checkBotAccessPolicy(ctx, pb.accessPolicy, runAsUser, `proxy bot "${pb.identifier}"`, `${path}.accessPolicy`);
   }
+}
+
+const READ_INTERACTIONS = new Set(['read', 'vread', 'history', 'search']);
+const POLICY_INTERACTIONS = new Set([...READ_INTERACTIONS, 'create', 'update', 'delete']);
+const POLICY_RESOURCE_FIELDS = new Set([
+  'resourceType',
+  'readonly',
+  'interaction',
+  'criteria',
+  'hiddenFields',
+  'readonlyFields',
+]);
+const ADMIN_RESOURCE_TYPES = new Set([...PROJECT_ADMIN_RESOURCE_TYPES, ...PROTECTED_RESOURCE_TYPES]);
+
+/**
+ * Checks what can be decided without a server about a consumer bot's
+ * `accessPolicy`. Whether it is no broader than the project's default Bot policy
+ * is for `$install` to decide, against that project.
+ * @param ctx - Shared semantic-validation state.
+ * @param policy - The bot's declared policy, if any.
+ * @param runAsUser - Whether the bot runs as the calling user once built.
+ * @param label - The bot, for messages.
+ * @param path - The policy's location in the manifest.
+ */
+function checkBotAccessPolicy(
+  ctx: SemanticContext,
+  policy: BotAccessPolicy | undefined,
+  runAsUser: boolean,
+  label: string,
+  path: string
+): void {
+  if (policy === undefined) {
+    return;
+  }
+  if (runAsUser) {
+    ctx.issues.push(
+      err(
+        'access-policy-run-as-user',
+        `${label} declares an accessPolicy but runs as the calling user (proxy bots default to runAsUser: true), so the policy would never apply. Set runAsUser: false, or remove the policy.`,
+        path
+      )
+    );
+  }
+  for (const key of Object.keys(policy).filter((k) => k !== 'resource')) {
+    ctx.issues.push(err('access-policy-field-unknown', `${label} accessPolicy has unsupported field "${key}".`, path));
+  }
+  if (!Array.isArray(policy.resource) || policy.resource.length === 0) {
+    ctx.issues.push(
+      err('access-policy-empty', `${label} accessPolicy must list at least one resource.`, `${path}.resource`)
+    );
+    return;
+  }
+  for (const [i, entry] of policy.resource.entries()) {
+    checkBotAccessPolicyResource(ctx, entry, label, `${path}.resource[${i}]`);
+  }
+}
+
+function checkBotAccessPolicyResource(
+  ctx: SemanticContext,
+  entry: BotAccessPolicyResource,
+  label: string,
+  path: string
+): void {
+  const type = entry.resourceType;
+  const refuse = (code: string, message: string): void => {
+    ctx.issues.push(err(code, `${label} accessPolicy ${message}`, path));
+  };
+  for (const key of Object.keys(entry).filter((k) => !POLICY_RESOURCE_FIELDS.has(k))) {
+    refuse('access-policy-field-unknown', `entry for ${type} has unsupported field "${key}".`);
+  }
+  if (type === '*') {
+    refuse('access-policy-wildcard', 'may not use resourceType "*"; list each resource type the bot needs.');
+  } else if (ADMIN_RESOURCE_TYPES.has(type)) {
+    refuse('access-policy-admin-type', `may not grant ${type}, which only project admins or the system may access.`);
+  }
+  for (const interaction of (entry.interaction ?? []).filter((x) => !POLICY_INTERACTIONS.has(x))) {
+    refuse('access-policy-interaction-unknown', `entry for ${type} has unknown interaction "${interaction}".`);
+  }
+  // A bot that can write Bots can change the code other bots run.
+  if (type === 'Bot' && !isReadOnly(entry)) {
+    refuse(
+      'access-policy-bot-writable',
+      'must grant Bot read-only: interaction limited to read, vread, history and search, or readonly: true with no interaction.'
+    );
+  }
+  if (entry.criteria !== undefined && !entry.criteria.startsWith(`${type}?`)) {
+    refuse('access-policy-criteria', `criteria "${entry.criteria}" must start with "${type}?".`);
+  }
+}
+
+// As core's access check reads a policy entry: `readonly` counts only when
+// `interaction` is absent.
+function isReadOnly(entry: BotAccessPolicyResource): boolean {
+  return entry.interaction
+    ? entry.interaction.every((interaction) => READ_INTERACTIONS.has(interaction))
+    : entry.readonly === true;
 }
 
 // A linked identifier names a bot in the impl project; a proxy or webhook
@@ -608,9 +716,8 @@ function checkContractCompleteness(ctx: SemanticContext, consumer: ConsumerArtif
 }
 
 // A hook is published as an impl bot rather than shipped in the install Bundle,
-// so it must name one, and it must be able to act as the installing admin (its
-// job includes writing `Project.secret`, which a bot's own non-admin membership
-// cannot do).
+// so it must name one, and it must run as the installer: an impl bot's own
+// membership is in the impl project, not the customer's.
 function checkHooks(ctx: SemanticContext): void {
   for (const [key, identifier] of Object.entries(ctx.manifest.hooks ?? {})) {
     if (!identifier) {
@@ -632,7 +739,7 @@ function checkHooks(ctx: SemanticContext): void {
       ctx.issues.push(
         err(
           'hook-run-as-bot',
-          `hook bot "${identifier}" sets runAsUser: false, so it would execute as its own non-admin membership and could not write Project.secret. Hooks must run as the installing admin.`,
+          `hook bot "${identifier}" sets runAsUser: false, so it would execute as its own membership in the impl project rather than in the customer's. Hooks must run as the installer.`,
           path
         )
       );
