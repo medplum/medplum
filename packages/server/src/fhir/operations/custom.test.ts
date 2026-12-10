@@ -163,7 +163,11 @@ describe('Custom operation', () => {
       };
       `;
 
-    async function setupStreamingOperation(code: string, streamingEnabled: boolean): Promise<void> {
+    async function setupStreamingOperation(
+      code: string,
+      streamingEnabled: boolean,
+      botCode = streamingCode
+    ): Promise<void> {
       const res1 = await request(app)
         .post('/fhir/R4/Bot')
         .set('Content-Type', ContentType.FHIR_JSON)
@@ -182,7 +186,7 @@ describe('Custom operation', () => {
         .post(`/fhir/R4/Bot/${bot.id}/$deploy`)
         .set('Content-Type', ContentType.FHIR_JSON)
         .set('Authorization', 'Bearer ' + accessToken)
-        .send({ code: streamingCode });
+        .send({ code: botCode });
       expect(res2).toHaveStatus(200);
 
       const res3 = await request(app)
@@ -220,6 +224,28 @@ describe('Custom operation', () => {
         .send({});
       expect(res).toHaveStatus(200);
       expect(res.headers['content-type']).toContain(ContentType.EVENT_STREAM);
+      expect(res.text).toContain('data: Hello');
+    });
+
+    test('Ends a stream the bot left open', async () => {
+      await setupStreamingOperation(
+        'unended-stream-operation',
+        true,
+        `exports.handler = async function (medplum, event) {
+          event.responseStream.startStreaming(200, { 'Content-Type': 'text/event-stream' });
+          event.responseStream.write('data: Hello\\n\\n');
+          return { message: 'streamed' };
+        };`
+      );
+
+      const res = await request(app)
+        .post('/fhir/R4/$unended-stream-operation')
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .set('Accept', ContentType.EVENT_STREAM)
+        .timeout(5000)
+        .send({});
+      expect(res).toHaveStatus(200);
       expect(res.text).toContain('data: Hello');
     });
 

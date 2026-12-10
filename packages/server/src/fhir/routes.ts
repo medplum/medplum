@@ -553,7 +553,10 @@ protectedRoutes.use('{*splat}', async function routeFhirRequest(req: Request, re
   }
 
   if (res.headersSent) {
-    // A streaming bot behind a custom operation committed the response itself.
+    // A streaming bot behind a custom operation committed the response itself; close it if the bot left it open.
+    if (!res.writableEnded) {
+      res.end();
+    }
     return;
   }
 
