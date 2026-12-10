@@ -50,6 +50,7 @@ import type { CalendarsPanelItem } from './CalendarsPanel/CalendarsPanel';
 import { CalendarsPanel } from './CalendarsPanel/CalendarsPanel';
 import { CalendarTimezoneNotice } from './CalendarTimezoneNotice';
 import { PaneHeader } from './PaneHeader';
+import { ReschedulePane } from './ReschedulePane';
 import classes from './SchedulingWorkspace.module.css';
 import {
   filterSlotsByDrawnAppointments,
@@ -95,12 +96,9 @@ type PaneMode =
       /** The time clicked to open the pane, for its tabs to start on. */
       readonly openedOn?: CalendarSelection;
     }
-  | {
-      readonly kind: 'appointment';
-      readonly appointment: WithId<Appointment>;
-      /** Whether its reschedule form is open, which widens the pane. */
-      readonly rescheduling: boolean;
-    }
+  | { readonly kind: 'appointment'; readonly appointment: WithId<Appointment> }
+  /** Moving the appointment, in the booking pane's place. */
+  | { readonly kind: 'reschedule'; readonly appointment: WithId<Appointment> }
   | {
       readonly kind: 'slot';
       readonly slot: WithId<Slot>;
@@ -207,6 +205,9 @@ export interface SchedulingWorkspaceProps {
  * - Shows what is booked: clicking an appointment opens `AppointmentDetails` in the
  *   same pane the booking form uses, describing the visit and offering to cancel or
  *   reschedule it, or to confirm one still pending.
+ * - Moves a visit in the booking pane's place: Reschedule opens `ReschedulePane` on the visit, with the
+ *   filters closed. Leaving asks first once a new time or provider is picked. Once moved, the visit's
+ *   details reopen and the calendar pages to its new day.
  * - Shows blocked time: clicking a Slot opens `SlotDetails` in that same pane, saying
  *   whose time it holds, when, and why, and offering to edit its time and comment or
  *   delete it.
@@ -255,6 +256,7 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
     appointmentCommentMaxLength,
     onBooked,
     onBlocked,
+    onRescheduled,
     appointmentCancellationReasonValueSet,
     canBypassSchedulingRules,
     appointmentExtensions,
@@ -289,15 +291,14 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
   const [mode, setMode] = useState<PaneMode>({ kind: 'booking', tab: 'appointment' });
   const discard = useBookingPaneGuard();
   const { guard, reset: resetDiscard } = discard;
-  // Shows `next` in place of what the pane showed. The booking pane takes the filters' place too; anything
-  // else takes the booking pane's, dropping what its forms reported.
+  // Shows `next` in place of what the pane showed, dropping what its forms reported. A form takes the
+  // filters' place too.
   const showPane = useCallback(
     (next: PaneMode): void => {
-      if (next.kind === 'booking') {
+      if (next.kind === 'booking' || next.kind === 'reschedule') {
         setFiltersOpen(false);
-      } else {
-        resetDiscard();
       }
+      resetDiscard();
       setMode(next);
     },
     [resetDiscard]
@@ -471,7 +472,7 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
   const toggleFilters = useCallback((): void => {
     if (filtersOpen) {
       setFiltersOpen(false);
-    } else if (bookingOpen) {
+    } else if (bookingOpen || mode.kind === 'reschedule') {
       guard(() => {
         closePane();
         setFiltersOpen(true);
@@ -479,11 +480,12 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
     } else {
       setFiltersOpen(true);
     }
-  }, [filtersOpen, bookingOpen, guard, closePane]);
+  }, [filtersOpen, bookingOpen, mode.kind, guard, closePane]);
 
+  // Asks first, as opening it takes the place of a reschedule in progress.
   const openBooking = useCallback(
-    (openedOn?: CalendarSelection): void => showPane({ kind: 'booking', tab: 'appointment', openedOn }),
-    [showPane]
+    (openedOn?: CalendarSelection): void => guard(() => showPane({ kind: 'booking', tab: 'appointment', openedOn })),
+    [guard, showPane]
   );
 
   // Opens the pane, or closes it once the viewer agrees to lose any answers.
@@ -531,12 +533,8 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
   );
 
   const showAppointment = useCallback(
-    (appointment: WithId<Appointment>): void => {
-      // Opened again, it keeps its reschedule form open, and the pane wide for it.
-      const rescheduling = mode.kind === 'appointment' && mode.appointment.id === appointment.id && mode.rescheduling;
-      showPane({ kind: 'appointment', appointment, rescheduling });
-    },
-    [mode, showPane]
+    (appointment: WithId<Appointment>): void => showPane({ kind: 'appointment', appointment }),
+    [showPane]
   );
 
   const selectAppointment = useCallback(
@@ -562,9 +560,18 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
     [showAppointment, onBooked]
   );
 
-  const toggleRescheduling = useCallback((rescheduling: boolean): void => {
-    setMode((prev) => (prev.kind === 'appointment' ? { ...prev, rescheduling } : prev));
-  }, []);
+  // Back to the details of the appointment where it now is, with the calendar paged to its day.
+  const finishReschedule = useCallback(
+    (reschedule: AppointmentReschedule): void | Promise<void> => {
+      const [moved] = reschedule.appointments;
+      showAppointment(moved);
+      if (moved.start) {
+        calendarRef.current?.gotoDate(new Date(moved.start));
+      }
+      return onRescheduled?.(reschedule);
+    },
+    [showAppointment, onRescheduled]
+  );
 
   const selectSlot = useCallback(
     (slot: Slot): void => {
@@ -721,7 +728,7 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
           onSelectInterval={selectInterval}
           onSelectAppointment={selectAppointment}
           onSelectSlot={selectSlot}
-          selectedId={openAppointment?.id ?? openSlot?.id}
+          selectedId={mode.kind === 'appointment' || mode.kind === 'reschedule' ? mode.appointment.id : openSlot?.id}
           filtersId={sidebarId}
           filtersOpen={filtersOpen}
           filterCount={filterCount}
@@ -735,7 +742,7 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
         </div>
       </div>
       {mode.kind === 'appointment' && (
-        <SidePane key={mode.appointment.id} label="Appointment details" wide={mode.rescheduling}>
+        <SidePane key={mode.appointment.id} label="Appointment details">
           <PaneHeader title="Appointment Details" closeLabel="Close appointment details" onClose={closePane} />
           {hiddenNotice && (
             <Alert color="blue" mb="sm">
@@ -744,17 +751,27 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
           )}
           <AppointmentDetails
             appointment={mode.appointment}
-            canBypassSchedulingRules={canBypassSchedulingRules}
             cancellationReasonValueSet={appointmentCancellationReasonValueSet}
             onCancelled={props.onCancelled}
             onConfirmed={props.onConfirmed}
-            onRescheduled={props.onRescheduled}
-            onToggleRescheduling={toggleRescheduling}
+            onReschedule={() => showPane({ kind: 'reschedule', appointment: mode.appointment })}
             onUpdated={props.onUpdated}
             procedureBinding={procedureBinding}
             diagnosisBinding={diagnosisBinding}
             mrnSystem={mrnSystem}
             commentMaxLength={appointmentCommentMaxLength}
+          />
+        </SidePane>
+      )}
+      {mode.kind === 'reschedule' && (
+        <SidePane key={mode.appointment.id} label="Reschedule appointment" wide>
+          <ReschedulePane
+            appointment={mode.appointment}
+            canBypassSchedulingRules={canBypassSchedulingRules}
+            onDirtyChange={discard.onBookingDirtyChange}
+            onRescheduled={finishReschedule}
+            onClose={() => guard(closePane)}
+            onBack={() => guard(() => showAppointment(mode.appointment))}
           />
         </SidePane>
       )}
