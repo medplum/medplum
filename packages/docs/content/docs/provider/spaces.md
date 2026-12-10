@@ -87,7 +87,7 @@ You must be a project administrator to add secrets. In the [Medplum App](https:/
 See [Bot Secrets](/docs/bots/bot-secrets) for the same workflow described in more detail.
 
 {{< warning >}}
-If the key is missing, the `$ai` operation returns `OpenAI API key not configured in project secrets` and every Spaces turn fails. Set this before rolling Spaces out to users.
+If the key is missing, the `$ai` operation returns `No AI provider is configured for this project` and every Spaces turn fails. Set this before rolling Spaces out to users.
 {{< /warning >}}
 
 ### Request The Spaces Bots
