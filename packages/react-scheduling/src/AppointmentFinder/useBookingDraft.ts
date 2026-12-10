@@ -119,9 +119,8 @@ export interface BookingDraftOptions extends BookingDraftDefaults {
   readonly allowRecurring?: boolean;
   /**
    * The days the time search covers, `end` exclusive, for a host that decides them, such as the
-   * days a calendar beside the form shows. Followed as it changes, in place of `defaultStart` and
-   * the form's month picker. Days already gone are left out, and no more days are searched than
-   * `$find` answers at once.
+   * days a calendar beside the form shows. Followed as it changes, in place of `defaultStart`. Days
+   * already gone are left out, and no more days are searched than `$find` answers at once.
    */
   readonly searchRange?: DateTimeRange;
 }
