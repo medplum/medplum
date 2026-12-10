@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { MantineColor } from '@mantine/core';
-import type { Appointment } from '@medplum/fhirtypes';
+import type { WithId } from '@medplum/core';
+import type { Appointment, HealthcareService, Location, Reference } from '@medplum/fhirtypes';
 import type { JSX, ReactNode } from 'react';
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react';
+import type { ActorSelections } from '../AppointmentFinder/AppointmentFinder.schedules';
 import type { CalendarSelection, DateTimeRange } from '../types';
 
 /** Times shaded behind the grid's events, such as where a visit could go. */
@@ -24,6 +26,17 @@ export interface CalendarDraft {
 }
 
 /**
+ * The filters a form sets on the calendar, in place of the filters pane's: the calendars at its service facility
+ * offering its visit type, or once it names anyone, just theirs.
+ */
+export interface FormFiltersControl {
+  /** Without one, the filters pane still decides the calendar. */
+  readonly serviceFacility: Reference<Location> | WithId<Location> | undefined;
+  readonly service: WithId<HealthcareService> | undefined;
+  readonly selections: ActorSelections;
+}
+
+/**
  * What the pane on show controls on the workspace's calendar. Each kind has one owner at a time: a
  * kind present here, even with an undefined value, is held by a component.
  */
@@ -35,6 +48,7 @@ export interface CalendarControls {
   readonly shading?: CalendarShadingControl;
   /** Drawn in order, so later drafts sit over earlier ones. */
   readonly drafts?: readonly CalendarDraft[];
+  readonly formFilters?: FormFiltersControl;
 }
 
 export type CalendarControlKind = keyof CalendarControls;
@@ -146,5 +160,20 @@ export function CalendarShading(props: CalendarShadingControl): null {
  */
 export function CalendarDrafts(props: { readonly drafts: readonly CalendarDraft[] }): null {
   useCalendarControl('drafts', props.drafts);
+  return null;
+}
+
+/**
+ * Narrows the workspace's calendar to a form's service facility, visit type and actors while mounted.
+ * Renders nothing.
+ * @param props - The React props. Keep `selections` stable: a new one re-registers.
+ * @returns Nothing.
+ */
+export function CalendarFormFilters(props: FormFiltersControl): null {
+  const { serviceFacility, service, selections } = props;
+  useCalendarControl(
+    'formFilters',
+    useMemo(() => ({ serviceFacility, service, selections }), [serviceFacility, service, selections])
+  );
   return null;
 }

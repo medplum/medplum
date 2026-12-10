@@ -12,7 +12,12 @@ import { useResourceType } from './useResourceType';
 
 const baseTabs = ['Details', 'Edit', 'History'];
 
-export function ResourcePage(): JSX.Element | null {
+/** `urlPrefix` is the path the resource URL is mounted under, e.g. `/Settings` for `/Settings/Practitioner/123`. */
+export interface ResourcePageProps {
+  readonly urlPrefix?: string;
+}
+
+export function ResourcePage(props: ResourcePageProps): JSX.Element | null {
   const navigate = useNavigate();
   const medplum = useMedplum();
 
@@ -45,7 +50,12 @@ export function ResourcePage(): JSX.Element | null {
   return (
     <Document key={getReferenceString(resource)}>
       <Stack>
-        <LinkTabs variant="pills" baseUrl={`/${resourceType}/${id}`} tabs={tabs} classNames={classes} />
+        <LinkTabs
+          variant="pills"
+          baseUrl={`${props.urlPrefix ?? ''}/${resourceType}/${id}`}
+          tabs={tabs}
+          classNames={classes}
+        />
         <Outlet />
       </Stack>
     </Document>
