@@ -26,6 +26,8 @@ const options = {
     '@aws-sdk/client-ssm',
     '@aws-sdk/client-sts',
     '@medplum/core',
+    // Pulls in `typescript` to parse manifests; bundling it would bloat the CLI.
+    '@medplum/package-types',
     'commander',
     'fast-glob',
     'iconv-lite',
