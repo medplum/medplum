@@ -20,7 +20,10 @@ export interface BookingPane {
   readonly opened: boolean;
   readonly tab: BookingPaneTab;
   readonly setTab: (tab: BookingPaneTab) => void;
-  /** The booking the pane's Book Appointment tab shows, held while the pane is closed too. */
+  /**
+   * The booking the pane's Book Appointment tab shows, held while the pane is closed too. Held here
+   * rather than in `BookingPane` while the calendar filters still read its facility, visit type and calendars.
+   */
   readonly draft: NewBookingDraft;
   /** The time clicked to open the pane, for the Block Time tab to start on. */
   readonly openedOn: CalendarSelection | undefined;
@@ -29,10 +32,7 @@ export interface BookingPane {
   readonly close: () => void;
   /** Opens the pane, or closes it once the viewer agrees to lose any answers. */
   readonly toggle: () => void;
-  /**
-   * Takes a click on the calendar that the pane on show doesn't take: opens the pane when it is
-   * closed, and picks the offered time holding it on the Book Appointment tab.
-   */
+  /** Takes a click on the calendar that no pane on show takes: opens the pane on it when it is closed. */
   readonly selectInterval: (interval: CalendarSelection) => void;
 }
 
@@ -46,7 +46,7 @@ export interface BookingPane {
 export function useBookingPane(options: BookingPaneOptions): BookingPane {
   const { onOpen } = options;
   const draft = useBookingDraft(options.draft);
-  const { reset: resetDraft, serviceFacility, pickAt } = draft;
+  const { reset: resetDraft, serviceFacility } = draft;
   const [opened, setOpened] = useState(true);
   const [tab, setTab] = useState<BookingPaneTab>('appointment');
   const [openedOn, setOpenedOn] = useState<CalendarSelection>();
@@ -84,11 +84,9 @@ export function useBookingPane(options: BookingPaneOptions): BookingPane {
     (interval: CalendarSelection): void => {
       if (!opened) {
         open(interval);
-      } else if (!interval.allDay) {
-        pickAt(interval.start);
       }
     },
-    [opened, open, pickAt]
+    [opened, open]
   );
 
   return {
