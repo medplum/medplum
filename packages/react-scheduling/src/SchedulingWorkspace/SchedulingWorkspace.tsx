@@ -208,14 +208,16 @@ export interface SchedulingWorkspaceProps {
  *   reschedule it, or to confirm one still pending.
  * - Moves a visit in the booking pane's place: Reschedule opens `ReschedulePane` on the visit, with the
  *   filters closed. Its time search covers the days the calendar shows, paged to today when every one has
- *   passed. Leaving asks first once a new time or provider is picked. Once moved, the visit's details
- *   reopen and the calendar pages to its new day. Deleting the visit closes the pane.
+ *   passed. The visit stays drawn where it is, neither selected nor clickable, while the time picked is drawn
+ *   as a draft, and both are listed over the button that moves it. Leaving asks first once a new time or
+ *   provider is picked. Once moved, the visit's details reopen and the calendar pages to its new day.
+ *   Deleting the visit closes the pane.
  * - Shows blocked time: clicking a Slot opens `SlotDetails` in that same pane, saying
  *   whose time it holds, when, and why, and offering to edit its time and comment or
  *   delete it.
- * - Draws the visit the form would book as a draft appointment, from whenever the form holds
- *   a time until it drops it, and highlights the time being blocked.
- * - While booking, shades where the visit could go, in its visit type's color: the visit type's hours
+ * - Draws the visit the form would book or move to as a draft appointment, from whenever the form
+ *   holds a time until it drops it, and highlights the time being blocked.
+ * - While booking or moving a visit, shades where it could go, in its visit type's color: the visit type's hours
  *   until the form names anyone, then the times its search offers. The offered time under the
  *   pointer, on the shading or among the form's times, is drawn as a fainter draft, and a click on
  *   the shading picks that time, to the minute.
@@ -233,6 +235,7 @@ export interface SchedulingWorkspaceProps {
  *   their calendars. It draws every appointment at that facility, whatever its visit type. A
  *   facility picked in the form becomes the filters' only value, and the form opens on the filters'
  *   facility when they hold exactly one. Until the form has a facility, the filters still decide.
+ *   A reschedule form decides the same way, without writing its facility into the filters.
  * - Keeps an open appointment or blocked time open until it is closed, even once paging,
  *   filtering, or hiding its calendars takes it off the calendar, with a notice saying when the
  *   filters or hidden calendars are why.
@@ -743,7 +746,7 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
           onSelectInterval={selectInterval}
           onSelectAppointment={selectAppointment}
           onSelectSlot={selectSlot}
-          selectedId={mode.kind === 'appointment' || mode.kind === 'reschedule' ? mode.appointment.id : openSlot?.id}
+          selectedId={openAppointment?.id ?? openSlot?.id}
           filtersId={sidebarId}
           filtersOpen={filtersOpen}
           filterCount={filterCount}
