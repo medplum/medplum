@@ -364,7 +364,7 @@ describe('FHIR Repo', () => {
       undefined,
       undefined,
       AuditEventOutcome.Success,
-      { resource }
+      { resources: [resource] }
     );
 
     let auditEvent = await systemRepo.createResource(data);
@@ -535,6 +535,7 @@ describe('FHIR Repo', () => {
       const logger = globalLogger as unknown as { write: (msg: string) => void };
       const writeSpy = vi.spyOn(logger, 'write').mockImplementation(() => undefined);
       const counterSpy = vi.spyOn(otelModule, 'incrementCounter');
+      const histogramSpy = vi.spyOn(otelModule, 'recordHistogramValue');
       const saveSpy = vi.spyOn(
         Repository.prototype as unknown as { updateResourceImpl: (r: Resource) => Promise<Resource> },
         'updateResourceImpl'
@@ -579,12 +580,11 @@ describe('FHIR Repo', () => {
         const deleted = await repo.createResource<Patient>({ resourceType: 'Patient' });
         await repo.deleteResource('Patient', deleted.id);
 
-        const failures = [
-          { reference: `Patient/${randomUUID()}` },
-          ...Array.from({ length: 1000 }, (_, i) => ({ reference: `https://example.com/Patient/${i}` })),
-        ];
+        // More than MAX_AUDIT_EVENT_ENTITIES missing references, so failures span two AuditEvents
+        const failures = Array.from({ length: 1001 }, () => ({ reference: `Patient/${randomUUID()}` }));
         writeSpy.mockClear();
         counterSpy.mockClear();
+        histogramSpy.mockClear();
         saveSpy.mockClear();
         // The conditional reference is resolved by a search, then every reference is read to check it exists
         const refs = [p1, deleted, auditEvent, p2].map((r) => createReference(r));
@@ -593,6 +593,12 @@ describe('FHIR Repo', () => {
             taskReferencing([{ reference: `Practitioner?identifier=${practitionerId}` }, ...refs, ...failures])
           )
         ).rejects.toThrow('Invalid reference');
+
+        // Duration is sampled once per successfully-read resource type, not once per audit chunk
+        const readDurations = histogramSpy.mock.calls
+          .filter((call) => call[0] === 'medplum.fhir.interaction.read' && call[2]?.attributes?.system === false)
+          .map((call) => call[2]?.attributes?.resourceType);
+        expect(readDurations).toContainExactly(['Patient', 'Practitioner', 'AuditEvent']);
 
         // Search AuditEvents include the matches as entity detail
         expect(parseAuditEvents('search').map((e) => e.entity?.[0].detail)).toStrictEqual([
@@ -654,6 +660,7 @@ describe('FHIR Repo', () => {
         getConfig().saveAuditEvents = prevSaveAuditEvents;
         writeSpy.mockRestore();
         counterSpy.mockRestore();
+        histogramSpy.mockRestore();
         saveSpy.mockRestore();
       }
     }));

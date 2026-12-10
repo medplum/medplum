@@ -3,7 +3,6 @@
 import type { ProfileResource, WithId } from '@medplum/core';
 import {
   append,
-  arrayify,
   createReference,
   flatMapFilter,
   getReferenceString,
@@ -206,8 +205,8 @@ export function createAuditEvent(
   outcome: AuditEventOutcome,
   options?: {
     description?: string;
-    /** Resource(s) recorded as `entity[]`; `entityDetail` applies to the first entity. */
-    resource?: Resource | Reference | (Resource | Reference)[];
+    /** Resources recorded as `entity[]`; `entityDetail` applies to the first entity. */
+    resources?: readonly (Resource | Reference)[];
     searchQuery?: string;
     entityDetail?: AuditEventEntityDetail[];
     durationMs?: number;
@@ -222,7 +221,7 @@ export function createAuditEvent(
 ): AuditEvent {
   const config = getConfig();
 
-  let entity = arrayify(options?.resource)?.map((r): AuditEventEntity => ({
+  let entity = options?.resources?.map((r): AuditEventEntity => ({
     what: applyOptionalRedaction(isResource(r) ? createReference(r) : r, project),
   }));
   if (options?.searchQuery) {
