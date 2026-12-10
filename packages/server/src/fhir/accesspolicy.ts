@@ -361,8 +361,13 @@ function operationCriteriaAllowed(resourcePolicy: AccessPolicyResource, operatio
   }
   // An allowlist: every filter must use an allowed parameter, but none is required.
   // Chained and `_has` filters keep their full key as the code, so they never match an allowed parameter.
-  const filters = parseSearchRequest(resourcePolicy.criteria).filters ?? EMPTY;
-  return filters.every((filter) => allowedParams.includes(filter.code));
+  try {
+    const filters = parseSearchRequest(resourcePolicy.criteria).filters ?? EMPTY;
+    return filters.every((filter) => allowedParams.includes(filter.code));
+  } catch {
+    // Criteria that cannot be parsed remove only the operation, not the whole access policy
+    return false;
+  }
 }
 
 /**

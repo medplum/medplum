@@ -2778,6 +2778,7 @@ describe('AccessPolicy', () => {
     ['get-value', 'EncryptedSecret?code:not=test-token', true],
     ['get-value', 'EncryptedSecret?status=active', false],
     ['set-value', 'EncryptedSecret?status=active', false],
+    ['get-value', 'EncryptedSecret?expires=not-a-date', false],
   ])('%s grant with criteria %s (kept: %s)', (operation, criteria, kept) =>
     withTestContext(async () => {
       const policy = await systemRepo.createResource<AccessPolicy>({
