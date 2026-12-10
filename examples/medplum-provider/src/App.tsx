@@ -63,16 +63,27 @@ import { ScheduleSettingsPage } from './pages/schedule/ScheduleSettingsPage';
 import { InternalSchedulingConfigWorkspacePage } from './pages/scheduling/InternalSchedulingConfigWorkspacePage';
 import { InternalSchedulingWorkspacePage } from './pages/scheduling/InternalSchedulingWorkspacePage';
 import { SearchPage } from './pages/SearchPage';
-import { BillingSetupPage } from './pages/settings/BillingSetupPage';
+import {
+  BillingOrganizationsPage,
+  BillingPractitionersPage,
+  BillingSettingsLayout,
+  EnrolledPayersPage,
+  PayerDirectoryPage,
+} from './pages/settings/BillingSettingsPages';
 import { EligibilitySettingsPage } from './pages/settings/EligibilitySettingsPage';
-import { ELIGIBILITY_SETTINGS_URL, getSettingsMenus, getSettingsNavbarPathname } from './pages/settings/settingsMenus';
+import {
+  BILLING_SETTINGS_BASE_URL,
+  ELIGIBILITY_SETTINGS_URL,
+  getSettingsMenus,
+  getSettingsNavbarPathname,
+  SETTINGS_BASE_URL,
+} from './pages/settings/settingsMenus';
 import { SignInPage } from './pages/SignInPage';
 import { SmartHealthLinkImportModal } from './pages/smart/SmartHealthLinkImportModal';
 import { SmartHealthLinkImportPage } from './pages/smart/SmartHealthLinkImportPage';
 import { SmartLogo } from './pages/smart/SmartLogo';
 import { SpacesPage } from './pages/spaces/SpacesPage';
 import { TasksPage } from './pages/tasks/TasksPage';
-import { BILLING_SETTINGS_BASE_URL, SETTINGS_BASE_URL } from './utils/billingSettings';
 
 export function App(): JSX.Element | null {
   const medplum = useMedplum();
@@ -226,7 +237,16 @@ export function App(): JSX.Element | null {
       {profile ? (
         <>
           <Route path={SETTINGS_BASE_URL} element={<ProviderShell settings menus={settingsMenus} {...shellProps} />}>
-            {hasBilling && <Route path={`${BILLING_SETTINGS_BASE_URL}/*`} element={<BillingSetupPage />} />}
+            {hasBilling && (
+              <Route path={BILLING_SETTINGS_BASE_URL} element={<BillingSettingsLayout />}>
+                <Route path="Organizations/:id?" element={<BillingOrganizationsPage />} />
+                <Route path="Practitioners/:id?" element={<BillingPractitionersPage />} />
+                <Route path="Payers/Organization/:id?" element={<EnrolledPayersPage />} />
+                <Route path="Directory" element={<PayerDirectoryPage />} />
+                <Route index element={<Navigate to={`${BILLING_SETTINGS_BASE_URL}/Organizations`} replace />} />
+                <Route path="*" element={<Navigate to={`${BILLING_SETTINGS_BASE_URL}/Organizations`} replace />} />
+              </Route>
+            )}
             <Route path={ELIGIBILITY_SETTINGS_URL} element={<EligibilitySettingsPage />} />
             <Route path=":resourceType/:id" element={<ResourcePage urlPrefix={SETTINGS_BASE_URL} />}>
               <Route path="" element={<ResourceDetailPage />} />

@@ -10,18 +10,10 @@ import {
   IconStethoscope,
   IconUserCircle,
 } from '@tabler/icons-react';
-import type { JSX } from 'react';
-import type { BillingSettingsSection } from '../../utils/billingSettings';
-import { BILLING_SETTINGS_BASE_URL, BILLING_SETTINGS_SECTIONS, SETTINGS_BASE_URL } from '../../utils/billingSettings';
 
+export const SETTINGS_BASE_URL = '/Settings';
 export const ELIGIBILITY_SETTINGS_URL = `${SETTINGS_BASE_URL}/Eligibility`;
-
-const BILLING_SECTION_ICONS: Record<BillingSettingsSection, JSX.Element> = {
-  Organizations: <IconBuildingHospital />,
-  Practitioners: <IconStethoscope />,
-  Payers: <IconBuildingBank />,
-  Directory: <IconBook2 />,
-};
+export const BILLING_SETTINGS_BASE_URL = `${SETTINGS_BASE_URL}/Billing`;
 
 /**
  * The navbar menus of the settings area: a link back to the app, then one group per settings category.
@@ -41,11 +33,24 @@ export function getSettingsMenus(accountUrl: string, hasBilling: boolean): Navba
   if (hasBilling) {
     menus.push({
       title: 'Candid Billing',
-      links: BILLING_SETTINGS_SECTIONS.map((section) => ({
-        icon: BILLING_SECTION_ICONS[section.value],
-        label: section.label,
-        href: `${BILLING_SETTINGS_BASE_URL}/${section.path}`,
-      })),
+      links: [
+        {
+          icon: <IconBuildingHospital />,
+          label: 'Billing Organizations',
+          href: `${BILLING_SETTINGS_BASE_URL}/Organizations`,
+        },
+        {
+          icon: <IconStethoscope />,
+          label: 'Billing Practitioners',
+          href: `${BILLING_SETTINGS_BASE_URL}/Practitioners`,
+        },
+        {
+          icon: <IconBuildingBank />,
+          label: 'Enrolled Payers',
+          href: `${BILLING_SETTINGS_BASE_URL}/Payers/Organization`,
+        },
+        { icon: <IconBook2 />, label: 'Payer Directory', href: `${BILLING_SETTINGS_BASE_URL}/Directory` },
+      ],
     });
   }
   return menus;

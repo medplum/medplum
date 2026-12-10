@@ -17,7 +17,7 @@ import { MedplumProvider } from '@medplum/react';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import userEvent from '@testing-library/user-event';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, Navigate, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { render } from '../../test-utils/render';
 import {
@@ -46,7 +46,13 @@ import {
   CANDID_PRACTITIONER_PROFILE,
   CHC_PAYER_ID_SYSTEM,
 } from '../../utils/candid';
-import { BillingSetupPage } from './BillingSetupPage';
+import {
+  BillingOrganizationsPage,
+  BillingPractitionersPage,
+  BillingSettingsLayout,
+  EnrolledPayersPage,
+  PayerDirectoryPage,
+} from './BillingSettingsPages';
 
 const payersBot: WithId<Bot> = { resourceType: 'Bot', id: 'bot-payers', name: 'Candid Get Payers' };
 const createProviderBot: WithId<Bot> = {
@@ -234,7 +240,7 @@ function searchQueries(searchSpy: ReturnType<typeof vi.spyOn>, identifierSystem:
     .filter((params: URLSearchParams) => (params.get('identifier') ?? '').startsWith(identifierSystem));
 }
 
-describe('BillingSetupPage', () => {
+describe('Billing settings pages', () => {
   let medplum: MockClient;
 
   const mockSearches = (
@@ -341,9 +347,23 @@ describe('BillingSetupPage', () => {
   const setup = (
     tab = 'Organizations'
   ): ReturnType<typeof render> & { router: ReturnType<typeof createMemoryRouter> } => {
-    const router = createMemoryRouter([{ path: '/Settings/Billing/*', element: <BillingSetupPage /> }], {
-      initialEntries: [`/Settings/Billing/${tab}`],
-    });
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/Settings/Billing',
+          element: <BillingSettingsLayout />,
+          children: [
+            { path: 'Organizations/:id?', element: <BillingOrganizationsPage /> },
+            { path: 'Practitioners/:id?', element: <BillingPractitionersPage /> },
+            { path: 'Payers/Organization/:id?', element: <EnrolledPayersPage /> },
+            { path: 'Directory', element: <PayerDirectoryPage /> },
+            { index: true, element: <Navigate to="/Settings/Billing/Organizations" replace /> },
+            { path: '*', element: <Navigate to="/Settings/Billing/Organizations" replace /> },
+          ],
+        },
+      ],
+      { initialEntries: [`/Settings/Billing/${tab}`] }
+    );
     const result = render(
       <MedplumProvider medplum={medplum} navigate={router.navigate}>
         <RouterProvider router={router} />
@@ -376,9 +396,11 @@ describe('BillingSetupPage', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Billing Practitioners' })).toBeInTheDocument();
   });
 
-  test.each(['', 'unknown'])('defaults to organizations for path "%s"', async (path) => {
+  test.each(['', 'unknown'])('redirects path "%s" to organizations', async (path) => {
     mockBots();
-    setup(path);
+    const { router } = setup(path);
+
+    expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations');
 
     expect(screen.getByRole('heading', { level: 1, name: 'Billing Organizations' })).toBeInTheDocument();
     expect(await screen.findByText('No results')).toBeInTheDocument();
@@ -846,7 +868,7 @@ describe('BillingSetupPage', () => {
     const searchSpy = mockSearches({ payers: [importedPayerOrg] });
     mockBots({ payers: true });
 
-    setup('Payers');
+    setup('Payers/Organization');
 
     expect(await screen.findByText('AETNA')).toBeInTheDocument();
     expect(screen.getByText('60054')).toBeInTheDocument();
@@ -859,7 +881,7 @@ describe('BillingSetupPage', () => {
     const user = userEvent.setup();
     mockSearches({ payers: [importedPayerOrg] });
     mockBots({ payers: true });
-    const { router } = setup('Payers');
+    const { router } = setup('Payers/Organization');
 
     await user.click(await screen.findByText('AETNA'));
     const dialog = await screen.findByRole('dialog');
@@ -871,27 +893,24 @@ describe('BillingSetupPage', () => {
     expect(router.state.location.pathname).toBe('/Settings/Billing/Payers/Organization');
   });
 
-  test.each(['Payers/Organization/org-aetna', 'Payers/org-aetna'])(
-    'opens the imported payer from the direct link %s, reading it by ID',
-    async (path) => {
-      mockBots({ payers: true });
-      const readSpy = vi.spyOn(medplum, 'readResource').mockResolvedValue(importedPayerOrg);
+  test('opens the imported payer from a direct link, reading it by ID', async () => {
+    mockBots({ payers: true });
+    const readSpy = vi.spyOn(medplum, 'readResource').mockResolvedValue(importedPayerOrg);
 
-      setup(path);
+    setup('Payers/Organization/org-aetna');
 
-      const dialog = await screen.findByRole('dialog');
-      expect(within(dialog).getByRole('heading', { name: 'AETNA' })).toBeInTheDocument();
-      expect(await within(dialog).findByText(/60054/)).toBeInTheDocument();
-      expect(readSpy).toHaveBeenCalledExactlyOnceWith('Organization', 'org-aetna');
-    }
-  );
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'AETNA' })).toBeInTheDocument();
+    expect(await within(dialog).findByText(/60054/)).toBeInTheDocument();
+    expect(readSpy).toHaveBeenCalledExactlyOnceWith('Organization', 'org-aetna');
+  });
 
   test('opens a details modal when an imported payer is tapped', async () => {
     const user = userEvent.setup();
     mockSearches({ payers: [importedPayerOrg] });
     mockBots({ payers: true });
 
-    setup('Payers');
+    setup('Payers/Organization');
 
     await user.click(await screen.findByText('AETNA'));
 
@@ -1275,7 +1294,7 @@ describe('BillingSetupPage', () => {
       .spyOn(medplum, 'patchResource')
       .mockResolvedValue({ ...importedPayerOrg, name: 'AETNA HEALTH' });
 
-    setup('Payers');
+    setup('Payers/Organization');
 
     await user.click(await screen.findByText('AETNA'));
     mockSearches({ payers: [{ ...importedPayerOrg, name: 'AETNA HEALTH' }] });
@@ -1303,7 +1322,7 @@ describe('BillingSetupPage', () => {
     );
     const patchSpy = vi.spyOn(medplum, 'patchResource').mockResolvedValue({ ...importedPayerOrg, active: false });
 
-    setup('Payers');
+    setup('Payers/Organization');
 
     await user.click(await screen.findByText('AETNA'));
     await user.click(await screen.findByRole('button', { name: /Refresh from directory/ }));
@@ -1319,7 +1338,7 @@ describe('BillingSetupPage', () => {
     mockSearches({ payers: [{ ...importedPayerOrg, active: false }] });
     mockBots({ payers: true });
 
-    setup('Payers');
+    setup('Payers/Organization');
 
     expect(await screen.findByText('Inactive')).toBeInTheDocument();
   });
@@ -1333,7 +1352,7 @@ describe('BillingSetupPage', () => {
     mockSearches({ payers: manyPayers });
     mockBots({ payers: true });
 
-    setup('Payers');
+    setup('Payers/Organization');
 
     expect(await screen.findByText('PAYER 00')).toBeInTheDocument();
     expect(screen.getByText('PAYER 09')).toBeInTheDocument();
