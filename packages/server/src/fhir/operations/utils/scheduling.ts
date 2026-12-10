@@ -778,7 +778,11 @@ function validateSlots(slots: WithPath<Slot>[], parameters: SchedulingParameters
     );
   }
 
-  if (!isAlignedToGrid(new Date(busySlot.start), alignmentFromParameters(parameters))) {
+  // The availability-start grid depends on stored free Slots, so validateAvailability checks it instead
+  if (
+    parameters.alignmentAnchor !== 'availability-start' &&
+    !isAlignedToGrid(new Date(busySlot.start), alignmentFromParameters(parameters))
+  ) {
     throw new OperationOutcomeError(
       badRequest('Slot start time is not aligned to the scheduling grid', getPath(busySlot))
     );
@@ -884,6 +888,21 @@ async function validateAvailability(
   }
 
   const existingSlots = await slotsOverlappingInterval(repo, [schedule], fullInterval);
+  if (parameters.get('alignmentAnchor') === 'availability-start') {
+    const booking = slots.find((slot) => slot.status !== 'busy-unavailable');
+    assert(booking);
+    const alignment = availabilityStartAlignment({
+      parameters,
+      slots: existingSlots,
+      serviceType: healthcareService.type,
+      range: fullInterval,
+    });
+    if (!isAlignedToGrid(new Date(booking.start), alignment)) {
+      throw new OperationOutcomeError(
+        badRequest('Slot start time is not aligned to the scheduling grid', getPath(booking))
+      );
+    }
+  }
   const resolvedAvailability = resolveAvailability(parameters, fullInterval, parameters.get('timezone'));
 
   // Availability only varies by the capacity it is resolved at, and there are at most
