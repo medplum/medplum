@@ -57,7 +57,8 @@ import { MultiCalendar } from '../MultiCalendar/MultiCalendar';
 import { formatZonedTime } from '../timezones';
 import type { CalendarRangeInfo, DateTimeRange } from '../types';
 import { AppointmentDetails } from './AppointmentDetails/AppointmentDetails';
-import { BlockTimeForm } from './BlockTimeForm/BlockTimeForm';
+import { BlockPane } from './BlockPane';
+import { CalendarControlActive, CalendarControlProvider, useCalendarControls } from './CalendarControl';
 import type { CalendarFilterSite } from './CalendarFilters';
 import { CalendarFilters } from './CalendarFilters';
 import type { ServiceTypeLegendItem } from './CalendarLegend';
@@ -232,6 +233,14 @@ export interface SchedulingWorkspaceProps {
  * @returns A React Node with the coordinated Calendars panel + calendar UI in it
  */
 export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Element {
+  return (
+    <CalendarControlProvider>
+      <SchedulingWorkspaceContent {...props} />
+    </CalendarControlProvider>
+  );
+}
+
+function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Element {
   const {
     procedureBinding,
     diagnosisBinding,
@@ -304,6 +313,8 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   });
   const { tab: paneTab, discard, close: closeBooking } = bookingPane;
   const { guard } = discard;
+  // The pane on show controls what the calendar marks, its clicks taking the place of the workspace's.
+  const controls = useCalendarControls();
 
   // Blocking time isn't tied to what the form would book, so on the Block Time tab the filters decide the calendars,
   // and nothing is shaded or previewed.
@@ -716,7 +727,6 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   // closes the others, so this only decides which wins if they ever hold something together.
   const showSlot = openSlot !== undefined && openAppointment === undefined;
   const showBooking = bookingPane.opened && openAppointment === undefined && openSlot === undefined;
-  const blocking = showBooking && paneTab === 'block';
 
   return (
     <div
@@ -797,10 +807,10 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
             </Tooltip>
           }
           loading={candidatesLoading || resourcesLoading || servicesPending}
-          onSelectInterval={offeredTimeHover.selectInterval}
+          onSelectInterval={controls.clicks ?? offeredTimeHover.selectInterval}
           onSelectAppointment={selectAppointment}
           onSelectSlot={selectSlot}
-          selection={(blocking && bookingPane.blockHighlight) || null}
+          selection={controls.highlight ?? null}
           selectedId={openAppointment?.id ?? openSlot?.id}
         />
         <div className={classes.footer}>
@@ -890,13 +900,14 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
               />
             </Tabs.Panel>
             <Tabs.Panel value="block">
-              <BlockTimeForm
-                candidatesByActorType={candidatesByActorType}
-                defaultRange={bookingPane.blockRange}
-                onChangeTime={bookingPane.setBlockHighlight}
-                onDirtyChange={discard.onBlockDirtyChange}
-                onBlocked={finishBlock}
-              />
+              <CalendarControlActive.Provider value={paneTab === 'block'}>
+                <BlockPane
+                  candidatesByActorType={candidatesByActorType}
+                  defaultRange={bookingPane.openedOn}
+                  onDirtyChange={discard.onBlockDirtyChange}
+                  onBlocked={finishBlock}
+                />
+              </CalendarControlActive.Provider>
             </Tabs.Panel>
           </Tabs>
         </SidePane>
