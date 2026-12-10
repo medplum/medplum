@@ -22,6 +22,7 @@ import {
   getOwnTimezone,
   isViewerTimezone,
 } from '../timezones';
+import type { DateTimeRange } from '../types';
 import type { CalendarFilterValues } from './CalendarFilters';
 
 /** The zones the calendars on show are kept in, and whether any of them is unknown. */
@@ -250,4 +251,40 @@ const RESCHEDULABLE_STATUSES: ReadonlySet<Appointment['status']> = new Set(['pen
  */
 export function isReschedulable(appointment: Appointment): boolean {
   return RESCHEDULABLE_STATUSES.has(appointment.status) && !isPastEditWindow(appointment);
+}
+
+/**
+ * The days a form beside the calendar searches: those both drawn and in the view's period. A month view's grid
+ * reaches into the months beside it, and a Weekdays view's period keeps the weekend its grid hides.
+ * @param range - The days the calendar draws.
+ * @param period - The period the calendar shows.
+ * @returns The days in both, `end` exclusive, or undefined until the calendar has said.
+ */
+export function getSearchRange(
+  range: DateTimeRange | undefined,
+  period: DateTimeRange | undefined
+): DateTimeRange | undefined {
+  return (
+    range &&
+    period && {
+      start: new Date(Math.max(range.start.getTime(), period.start.getTime())),
+      end: new Date(Math.min(range.end.getTime(), period.end.getTime())),
+    }
+  );
+}
+
+/**
+ * Names the button paging the calendar on, by how many days it has on show.
+ * @param period - The period on show, `end` exclusive.
+ * @returns The button's label.
+ */
+export function getNextRangeLabel(period: DateTimeRange): string {
+  const days = Math.round((period.end.getTime() - period.start.getTime()) / (24 * 60 * 60 * 1000));
+  if (days <= 1) {
+    return 'Next day';
+  }
+  if (days < 5) {
+    return `Next ${days} days`;
+  }
+  return days <= 7 ? 'Next week' : 'Next month';
 }
