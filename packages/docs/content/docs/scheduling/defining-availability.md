@@ -71,6 +71,7 @@ When using scheduling APIs to interact with multiple `Schedule` resources at onc
 | `alignmentInterval` | [Duration](/docs/api/fhir/datatypes/duration)               | 60 minutes (appointments start on-the-hour) | Start times must align to this interval (e.g., every 15 minutes)                                                                                                        |                                                               | Recommended to prefer setting this on `HealthcareService` |
 | `alignmentOffset`   | [Duration](/docs/api/fhir/datatypes/duration)               | 0 minutes                                   | Shifts allowed start times by this offset (e.g., with a 15-minute alignmentInterval and a 5-minute alignmentOffset, valid starts are :05, :20, :35, :50)                |                                                               | Recommended to prefer setting this on `HealthcareService` |
 | `alignmentTimezone` | Code                                                        | 'Etc/UTC'                                   | Anchors the alignment grid to local midnight of the given timezone, keeping start times stable across DST transitions.                                                  |                                                               | Recommended to prefer setting this on `HealthcareService` |
+| `alignmentAnchor`   | Code                                                        | 'midnight'                                  | Where the alignment grid starts: `midnight`, or `availability-start` to count from the start of availability. See [`alignmentAnchor`](#alignmentanchor).                |                                                               | Recommended to prefer setting this on `HealthcareService` |
 | `service`           | `Reference(HealthcareService)`                              | *none*                                      | Pointer to the `HealthcareService` that these parameters  should override.                                                                                              | Not permitted                                                 | Required; parameters without it are ignored               |
 | `slotCapacity`      | positiveInt                                                 | 1 (no overbooking)                          | Maximum number of appointments that may occupy a time concurrently. A value above 1 enables [overbooking](#overbooking).                                                |                                                               |                                                           |
 | `availability`      | [Nested Extension](#availability-extension)                 | Always available                            | Weekly recurring availability windows. When set, appointments must fit inside these windows.                                                                            | Not permitted (use `HealthcareService.availableTime` instead) |                                                           |
@@ -98,6 +99,7 @@ Medplum Scheduling APIs generate possible appointments by projecting a repeating
 | `alignmentInterval` | How frequently slot start times occur  | 60 minutes |
 | `alignmentOffset`   | Shifts slot start times by this amount | 0 minutes  |
 | `alignmentTimezone` | What timezone the grid is anchored to  | `Etc/UTC`  |
+| `alignmentAnchor`   | Where the grid starts                  | `midnight` |
 
 #### `alignmentInterval`
 
@@ -116,6 +118,45 @@ When clocks change for DST, slots appear to shift by an hour in local time — f
 - `alignmentTimezone` — which timezone's midnight to use as the alignment grid anchor
 
 The rare case in which they differ: a provider whose availability hours and appointment grid are managed in different timezones.
+
+#### `alignmentAnchor`
+
+Sets where the grid starts counting:
+
+- `midnight` (the default) counts from midnight every day.
+- `availability-start` counts from the start of each `availability` entry.
+
+Use `availability-start` when hours don't start on the grid. With 60-minute visits on an hourly grid and hours of 8:30am–12pm and 1pm–3pm:
+
+| `alignmentAnchor`    | Start times offered            |
+| -------------------- | ------------------------------ |
+| `midnight`           | 9:00, 10:00, 11:00, 1:00, 2:00 |
+| `availability-start` | 8:30, 9:30, 10:30, 1:00, 2:00  |
+
+An `alignmentOffset` of 30 minutes would fix the morning, but the afternoon would then offer only 1:30. No single offset fits both, or a Monday starting at 8:30 and a Tuesday starting at 9:00.
+
+```json
+{ "url": "alignmentAnchor", "valueCode": "availability-start" }
+```
+
+With `availability-start`, the grid is placed as follows:
+
+- **Recurring hours.** Each `availability` entry's grid starts at the entry's start. Where entries overlap, including an entry that runs past midnight into the next day's hours, the earlier one keeps its grid until it ends. With 60-minute visits and entries for 9am–1pm and 12:30pm–4pm, visits start at 9:00, 10:00, 11:00, and 12:00, then 1:30 and 2:30. A single 9am–4pm entry would keep one grid all day.
+- **Free Slots.** A `free` Slot that overlaps or touches an entry continues that entry's grid, backward or forward as needed. If it touches two entries, it continues the earlier one. A Slot that touches no entry gets its own grid, starting at the Slot's start. Free Slots never change an entry's grid, and free Slots next to each other don't share one.
+- **Buffers.** Each grid starts `bufferBefore` later, so the buffer fits inside the availability.
+- **Daylight saving time.** Grids count elapsed time, so visits stay evenly spaced on the nights the clocks change. With 45-minute visits from 10:30pm, the night the clocks spring forward offers 1:30 and then 3:15.
+
+Different grids can offer overlapping start times. For example, a free Slot covering the lunch break above continues the morning's grid and offers 12:30, while the afternoon still offers 1:00.
+
+How a lunch break is written matters. A gap between two `availability` entries restarts the grid after lunch. A busy Slot inside one entry keeps the morning's grid running into the afternoon.
+
+Changing availability moves the grid. Appointments booked under the old hours stay where they are, and may leave gaps that no new start time fills.
+
+Current limitations of `availability-start`:
+
+- Requests must name a single `Schedule`; requests naming several are rejected.
+- `alignmentOffset` must be 0, and `alignmentTimezone` is ignored.
+- Round-the-clock availability restarts the grid at each midnight, since each day's hours start their own grid.
 
 ## Actor Level Availability
 
