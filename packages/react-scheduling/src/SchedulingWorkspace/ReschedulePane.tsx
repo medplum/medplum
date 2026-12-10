@@ -55,10 +55,7 @@ export function ReschedulePane(props: ReschedulePaneProps): JSX.Element {
   return (
     <>
       <CalendarPinned appointment={appointment} />
-      {/* Until the draft opens on the visit, the calendar would follow an empty one. */}
-      {draft.resetCount > 0 && (
-        <BookingDraftControls draft={draft} hover={hover} drawn={movingTo} label="Moving to" range={range} />
-      )}
+      <BookingDraftControls draft={draft} hover={hover} drawn={movingTo} label="Moving to" range={range} />
       <PaneHeader title="Reschedule Appointment" closeLabel="Close appointment" onClose={onClose} />
       <div className={classes.paneTabPanel}>
         <AppointmentRescheduleForm

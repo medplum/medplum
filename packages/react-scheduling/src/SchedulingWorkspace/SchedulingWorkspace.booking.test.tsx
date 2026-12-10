@@ -3,6 +3,7 @@
 import type { WithId } from '@medplum/core';
 import {
   getExtensionValue,
+  ReadablePromise,
   SchedulingColorURI,
   SchedulingMedicalNecessityURI,
   toAppointmentSiteReference,
@@ -1210,6 +1211,25 @@ describe('SchedulingWorkspace booking', () => {
       expect(proposedTime()).toBe(OFFERED_9_15);
       expect(screen.getByTestId('proposed-time')).toHaveAttribute('data-label', 'Moving to');
       expect(movingTo()).toHaveTextContent(formatWhen(offered(OFFERED_9_15)) as string);
+    });
+
+    test('Keeps calendar clicks from opening the booking pane while the visit is still being read', async () => {
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+      await settleAutocomplete();
+      fireEvent.click(screen.getAllByRole('button', { name: `click appointment ${moving.id}` })[0]);
+      // Holds the visit type's read, so the draft never opens on the visit.
+      const read = medplum.readReference.bind(medplum);
+      vi.spyOn(medplum, 'readReference').mockImplementation((reference, options) =>
+        reference.reference === `HealthcareService/${UltrasoundImagingService.id}`
+          ? new ReadablePromise(new Promise<never>(() => {}))
+          : read(reference, options)
+      );
+      await openReschedule();
+      expect(screen.getByTestId('shading')).toHaveTextContent('none');
+
+      await clickCalendar();
+      expect(reschedulePane()).toBeInTheDocument();
+      expect(bookingPaneHeading()).not.toBeInTheDocument();
     });
 
     test("Follows the form's facility, leaving the filters' own", async () => {
