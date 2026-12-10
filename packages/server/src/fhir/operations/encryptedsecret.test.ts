@@ -153,6 +153,52 @@ describe('EncryptedSecret $set-value and $get-value', () => {
     expect(stored.encryptedValue).toBeDefined();
   });
 
+  test('set-value and get-value run inside a transaction bundle', async () => {
+    const { accessToken, project } = await createTestProject({
+      withAccessToken: true,
+      accessPolicy: { resource: fullAccess },
+      project: { features: ['transaction-bundles'] },
+    });
+    const secret = await systemRepo.createResource<EncryptedSecret>({
+      resourceType: 'EncryptedSecret',
+      meta: { project: project.id },
+      status: 'active',
+      code: 'test-token',
+    });
+
+    const res = await request(app)
+      .post('/fhir/R4')
+      .auth(accessToken, { type: 'bearer' })
+      .send({
+        resourceType: 'Bundle',
+        type: 'transaction',
+        entry: [
+          {
+            request: { method: 'POST', url: `EncryptedSecret/${secret.id}/$set-value` },
+            resource: { resourceType: 'Parameters', parameter: [{ name: 'value', valueString: 'hunter2' }] },
+          },
+          // A transaction of operations alone cannot be routed (it names no resource types)
+          { request: { method: 'GET', url: `EncryptedSecret/${secret.id}` } },
+        ],
+      } satisfies Bundle);
+    expect(res.status).toBe(200);
+    expect((await getValue(accessToken, secret.id)).body.parameter[0].valueString).toBe('hunter2');
+
+    const getRes = await request(app)
+      .post('/fhir/R4')
+      .auth(accessToken, { type: 'bearer' })
+      .send({
+        resourceType: 'Bundle',
+        type: 'transaction',
+        entry: [
+          { request: { method: 'POST', url: `EncryptedSecret/${secret.id}/$get-value` } },
+          { request: { method: 'GET', url: `EncryptedSecret/${secret.id}` } },
+        ],
+      } satisfies Bundle);
+    expect(getRes.status).toBe(200);
+    expect(getRes.body.entry[0].resource.parameter[0].valueString).toBe('hunter2');
+  });
+
   test('set-value in a transaction bundle rolls back with the bundle', async () => {
     const { accessToken, project } = await createTestProject({
       withAccessToken: true,

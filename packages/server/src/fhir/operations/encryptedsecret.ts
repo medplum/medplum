@@ -13,11 +13,10 @@ import {
   preconditionFailed,
   serverError,
 } from '@medplum/core';
-import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
+import type { FhirRepository, FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import { parseIfMatchHeader } from '@medplum/fhir-router';
 import type { EncryptedSecret, Reference } from '@medplum/fhirtypes';
 import assert from 'node:assert';
-import { getAuthenticatedContext } from '../../context';
 import { AuditEventOutcome } from '../../util/auditevent';
 import type { EncryptionContext } from '../../util/secret-encryption';
 import { isSecretEncryptionConfigured, open, seal } from '../../util/secret-encryption';
@@ -58,13 +57,17 @@ export const getValueOperation = makeOperationDefinition(
  * Requires an access policy entry that names the `set-value` operation; update access alone is not enough.
  * The plaintext is never returned.
  * @param req - The FHIR request.
+ * @param fhirRepo - The repository from the router; inside a transaction bundle, the transaction-scoped one.
  * @returns The updated EncryptedSecret.
  */
-export async function encryptedSecretSetValueHandler(req: FhirRequest): Promise<FhirResponse> {
+export async function encryptedSecretSetValueHandler(
+  req: FhirRequest,
+  fhirRepo: FhirRepository
+): Promise<FhirResponse> {
   if (!isSecretEncryptionConfigured()) {
     return [notConfigured];
   }
-  const { repo } = getAuthenticatedContext();
+  const repo = fhirRepo as Repository;
   const { value } = parseInputParameters<{ value: string }>(setValueOperation, req);
   if (Buffer.byteLength(value, 'utf8') > MAX_VALUE_BYTES) {
     return [badRequest(`Value must be at most ${MAX_VALUE_BYTES} bytes`)];
@@ -92,10 +95,10 @@ export async function encryptedSecretSetValueHandler(req: FhirRequest): Promise<
       { ifMatch: versionId }
     );
   } catch (err) {
-    logSecretEvent(AuditEventOutcome.MinorFailure, secret, 'set-value failed');
+    logSecretEvent(repo, AuditEventOutcome.MinorFailure, secret, 'set-value failed');
     throw err;
   }
-  logSecretEvent(AuditEventOutcome.Success, secret, 'set-value');
+  logSecretEvent(repo, AuditEventOutcome.Success, secret, 'set-value');
   // Return the secret as the caller's own access policy presents it, or without its fields if the caller can't read it
   const updated = repo.canPerformInteraction(AccessPolicyInteraction.READ, secret)
     ? await repo.readResource<EncryptedSecret>('EncryptedSecret', secret.id)
@@ -107,19 +110,23 @@ export async function encryptedSecretSetValueHandler(req: FhirRequest): Promise<
  * Handles EncryptedSecret $get-value: decrypts and returns the current value of the secret.
  * Requires an access policy entry that names the `get-value` operation; read access alone is not enough.
  * @param req - The FHIR request.
+ * @param fhirRepo - The repository from the router; inside a transaction bundle, the transaction-scoped one.
  * @returns Parameters with the plaintext `value`.
  */
-export async function encryptedSecretGetValueHandler(req: FhirRequest): Promise<FhirResponse> {
+export async function encryptedSecretGetValueHandler(
+  req: FhirRequest,
+  fhirRepo: FhirRepository
+): Promise<FhirResponse> {
   if (!isSecretEncryptionConfigured()) {
     return [notConfigured];
   }
-  const { repo } = getAuthenticatedContext();
+  const repo = fhirRepo as Repository;
   using unrestrictedRepo = getUnrestrictedRepo(repo);
   const secret = await readAuthorizedSecret(repo, unrestrictedRepo, 'get-value', req.params.id);
 
   const unavailable = getUnavailableReason(secret);
   if (unavailable) {
-    logSecretEvent(AuditEventOutcome.MinorFailure, secret, `get-value failed: ${unavailable}`);
+    logSecretEvent(repo, AuditEventOutcome.MinorFailure, secret, `get-value failed: ${unavailable}`);
     return [businessRule('unavailable', `Secret value is unavailable: ${unavailable}`)];
   }
 
@@ -128,10 +135,10 @@ export async function encryptedSecretGetValueHandler(req: FhirRequest): Promise<
     value = open(getEncryptionContext(secret), secret.encryptedValue as string);
   } catch (err) {
     // A server-side integrity failure: the reason goes to the audit event, not to the caller
-    logSecretEvent(AuditEventOutcome.SeriousFailure, secret, `get-value failed: ${normalizeErrorString(err)}`);
+    logSecretEvent(repo, AuditEventOutcome.SeriousFailure, secret, `get-value failed: ${normalizeErrorString(err)}`);
     return [serverError(new Error('Unable to decrypt secret value'))];
   }
-  logSecretEvent(AuditEventOutcome.Success, secret, 'get-value');
+  logSecretEvent(repo, AuditEventOutcome.Success, secret, 'get-value');
   return [allOk, buildOutputParameters(getValueOperation, { value })];
 }
 
@@ -169,6 +176,7 @@ async function readAuthorizedSecret(
     return secret;
   }
   logSecretEvent(
+    repo,
     AuditEventOutcome.MinorFailure,
     secret ?? { reference: `EncryptedSecret/${id}` },
     `${operation} denied`
@@ -205,8 +213,13 @@ function getEncryptionContext(secret: WithId<EncryptedSecret>): EncryptionContex
   };
 }
 
-function logSecretEvent(outcome: AuditEventOutcome, secret: EncryptedSecret | Reference, description: string): void {
-  getAuthenticatedContext().repo.logOperationEvent(outcome, secret, {
+function logSecretEvent(
+  repo: Repository,
+  outcome: AuditEventOutcome,
+  secret: EncryptedSecret | Reference,
+  description: string
+): void {
+  repo.logOperationEvent(outcome, secret, {
     description,
     entityDetail: 'code' in secret && secret.code ? [{ type: 'code', valueString: secret.code }] : undefined,
   });
