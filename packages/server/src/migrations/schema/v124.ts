@@ -73,4 +73,4 @@ export async function run(client: PoolClient): Promise<void> {
   PRIMARY KEY ("resourceId", "targetId", code)
 )`);
   await fns.query(client, results, `CREATE INDEX IF NOT EXISTS "EncryptedSecret_Refs_targetId_code_idx" ON "EncryptedSecret_References" ("targetId", "code") INCLUDE ("resourceId")`);
-}
+};
