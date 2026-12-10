@@ -26,7 +26,6 @@ import {
   fhirpathPatchTypedValue,
   forbidden,
   formatSearchQuery,
-  getPrimitiveExtensionKey,
   getStatus,
   gone,
   isGone,
@@ -1164,15 +1163,34 @@ export class Repository extends FhirRepository implements Disposable {
     let updated = await rewriteAttachments(RewriteMode.REFERENCE, this, deepClone(validatedResource));
     updated = await replaceConditionalReferences(this, updated);
 
-    // Server-assigned meta elements replace any client-provided values, including primitive ids and extensions
-    const resultMeta: Meta = { ...updated.meta };
-    for (const name of serverAssignedMetaElements) {
-      deleteElement(resultMeta, name);
+    // Server-assigned meta elements replace any client-provided values, including primitive ids and extensions.
+    // Overwriting rather than deleting keeps meta in V8's fast-property mode; undefined is omitted from JSON.
+    const resultMeta: Meta = {
+      ...updated.meta,
+      versionId: this.generateId(resourceType),
+      lastUpdated: this.getLastUpdated(existing, validatedResource),
+      author: this.getAuthor(),
+      onBehalfOf: this.context.onBehalfOf,
+      deleted: undefined,
+    };
+    // Primitive ids and extensions are rare, so only delete the keys that exist.
+    // Named accesses keep these checks monomorphic.
+    const metaRecord = resultMeta as Record<string, unknown>;
+    if (metaRecord._versionId !== undefined) {
+      delete metaRecord._versionId;
     }
-    resultMeta.versionId = this.generateId(resourceType);
-    resultMeta.lastUpdated = this.getLastUpdated(existing, validatedResource);
-    resultMeta.author = this.getAuthor();
-    resultMeta.onBehalfOf = this.context.onBehalfOf;
+    if (metaRecord._lastUpdated !== undefined) {
+      delete metaRecord._lastUpdated;
+    }
+    if (metaRecord._author !== undefined) {
+      delete metaRecord._author;
+    }
+    if (metaRecord._onBehalfOf !== undefined) {
+      delete metaRecord._onBehalfOf;
+    }
+    if (metaRecord._deleted !== undefined) {
+      delete metaRecord._deleted;
+    }
 
     const result = { ...updated, meta: resultMeta };
 
@@ -1181,7 +1199,10 @@ export class Repository extends FhirRepository implements Disposable {
       if (!isUUID(projectId)) {
         throw new OperationOutcomeError(badRequest('Invalid meta.project'));
       }
-      copyElement(resultMeta, { project: projectId }, 'project');
+      resultMeta.project = projectId;
+      if (metaRecord._project !== undefined) {
+        delete metaRecord._project;
+      }
     }
     const accounts = await this.getAccounts(existing, updated);
     if (accounts) {
@@ -2692,16 +2713,33 @@ export class Repository extends FhirRepository implements Disposable {
     }
     if (!extendedMode && input.meta) {
       const meta = input.meta;
-      // Assigning rather than deleting keeps meta in V8's fast-property mode; undefined is omitted from JSON
-      for (const name of internalMetaElements) {
-        meta[name] = undefined;
-      }
+      // Assigning rather than deleting keeps meta in V8's fast-property mode; undefined is omitted from JSON.
+      // Named stores keep these accesses monomorphic.
+      meta.author = undefined;
+      meta.project = undefined;
+      meta.account = undefined;
+      meta.accounts = undefined;
+      meta.compartment = undefined;
+      meta.deleted = undefined;
       // Primitive ids and extensions are rare, so only delete the keys that exist
       const record = meta as Record<string, unknown>;
-      for (const key of internalMetaExtensionKeys) {
-        if (record[key] !== undefined) {
-          delete record[key];
-        }
+      if (record._author !== undefined) {
+        delete record._author;
+      }
+      if (record._project !== undefined) {
+        delete record._project;
+      }
+      if (record._account !== undefined) {
+        delete record._account;
+      }
+      if (record._accounts !== undefined) {
+        delete record._accounts;
+      }
+      if (record._compartment !== undefined) {
+        delete record._compartment;
+      }
+      if (record._deleted !== undefined) {
+        delete record._deleted;
       }
     }
     return input;
@@ -3460,13 +3498,6 @@ function isRestorableToProject(resource: Resource, projectId: string): boolean {
       return true;
   }
 }
-
-/** Meta elements assigned by the server on every write. */
-const serverAssignedMetaElements = ['versionId', 'lastUpdated', 'author', 'onBehalfOf', 'deleted'] as const;
-
-/** Meta elements removed from resources returned outside of extended mode. */
-const internalMetaElements = ['author', 'project', 'account', 'accounts', 'compartment', 'deleted'] as const;
-const internalMetaExtensionKeys = internalMetaElements.map(getPrimitiveExtensionKey);
 
 const superAdminProjectFields = [
   'active',
