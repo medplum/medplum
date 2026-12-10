@@ -279,6 +279,55 @@ export async function updateEncounterStatus(
   return medplum.patchResource('Encounter', encounter.id, ops);
 }
 
+/** Who added a diagnosis to a visit: on the visit's diagnosis entry, as a Condition can be on many visits. */
+export const ENCOUNTER_DIAGNOSIS_AUTHOR_URL = 'https://medplum.com/fhir/StructureDefinition/encounter-diagnosis-author';
+/** When a diagnosis was added to a visit. */
+export const ENCOUNTER_DIAGNOSIS_ADDED_URL = 'https://medplum.com/fhir/StructureDefinition/encounter-diagnosis-added';
+
+/**
+ * Records who added a diagnosis to the visit, and when.
+ * @param entry - The visit's diagnosis entry.
+ * @param author - Who added it.
+ * @returns The entry with its author; unchanged when there's no author.
+ */
+export function withDiagnosisAuthor(entry: EncounterDiagnosis, author: Reference | undefined): EncounterDiagnosis {
+  if (!author?.reference) {
+    return entry;
+  }
+  return {
+    ...entry,
+    extension: [
+      ...(entry.extension ?? []),
+      { url: ENCOUNTER_DIAGNOSIS_AUTHOR_URL, valueReference: author },
+      { url: ENCOUNTER_DIAGNOSIS_ADDED_URL, valueDateTime: new Date().toISOString() },
+    ],
+  };
+}
+
+/**
+ * Who added a diagnosis to the visit, and when: as the visit records it, else, for diagnoses added before it did,
+ * whoever recorded the Condition.
+ * @param encounter - The visit.
+ * @param condition - The diagnosis's Condition.
+ * @returns The author and the time, when known.
+ */
+export function getDiagnosisAuthor(
+  encounter: Encounter | undefined,
+  condition: Condition | undefined
+): { author?: Reference; added?: string } {
+  const entry = condition?.id
+    ? encounter?.diagnosis?.find((d) => d.condition?.reference === `Condition/${condition.id}`)
+    : undefined;
+  const author = entry?.extension?.find((e) => e.url === ENCOUNTER_DIAGNOSIS_AUTHOR_URL)?.valueReference;
+  if (author) {
+    return { author, added: entry?.extension?.find((e) => e.url === ENCOUNTER_DIAGNOSIS_ADDED_URL)?.valueDateTime };
+  }
+  return {
+    author: condition?.recorder ?? condition?.asserter ?? condition?.meta?.author,
+    added: condition?.recordedDate,
+  };
+}
+
 /**
  * Adds diagnoses to an encounter so they appear in billing. Reuses the patient's
  * existing Condition for each diagnosis code when one exists (creating one otherwise)
@@ -351,10 +400,12 @@ export async function addDiagnosesToEncounter(
           HTTP_HL7_ORG + '/fhir/us/core/StructureDefinition/us-core-condition-problems-health-concerns'
         )
       ));
-    newEntries.push({
-      condition: createReference(condition),
-      rank: existingDiagnosis.length + newEntries.length + 1,
-    });
+    newEntries.push(
+      withDiagnosisAuthor(
+        { condition: createReference(condition), rank: existingDiagnosis.length + newEntries.length + 1 },
+        getProfileReference(medplum)
+      )
+    );
   }
 
   return medplum.patchResource('Encounter', latestEncounter.id, [
@@ -393,4 +444,9 @@ export function encounterUrl(encounter: WithId<Encounter>): string {
 
   // Otherwise, link to the ResourcePage to show basic info
   return `/Encounter/${encounter.id}`;
+}
+
+function getProfileReference(medplum: MedplumClient): Reference | undefined {
+  const profile = medplum.getProfile();
+  return profile ? createReference(profile) : undefined;
 }
