@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ContentType } from '@medplum/core';
 import type { OperationOutcome } from '@medplum/fhirtypes';
+import type { Job } from 'bullmq';
 import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { getConfig, loadTestConfig } from '../../config/loader';
-import { initTestAuth } from '../../test.setup';
+import { initTestAuth, waitForAsyncJob } from '../../test.setup';
+import type { CcdaValidateJobData } from '../../workers/ccda-validate';
+import { execCcdaValidateJob, getCcdaValidateQueue } from '../../workers/ccda-validate';
+import { runJobInAuthenticatedContext } from '../../workers/utils';
 
 const VALID = `<?xml version="1.0" encoding="UTF-8"?>
 <ClinicalDocument xmlns="urn:hl7-org:v3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -64,33 +68,51 @@ describe('$ccda-validate', () => {
     await shutdownApp();
   });
 
-  function validate(document?: string, token = accessToken): request.Test {
+  function validate(document?: string, token = accessToken, prefer = 'respond-async'): request.Test {
     return request(app)
       .post('/fhir/R4/$ccda-validate')
       .set('Authorization', 'Bearer ' + token)
       .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Prefer', prefer)
       .send({
         resourceType: 'Parameters',
         parameter: document === undefined ? [] : [{ name: 'document', valueString: document }],
       });
   }
 
+  // Starts a validation, runs the queued job as the worker would, and returns the OperationOutcome
+  async function validateOnWorker(document: string): Promise<OperationOutcome> {
+    const queue = getCcdaValidateQueue() as any;
+    queue.add.mockClear();
+    const res = await validate(document);
+    expect(res).toHaveStatus(202);
+    const job = { id: 1, data: queue.add.mock.calls[0][1] } as unknown as Job<CcdaValidateJobData>;
+    const { authState, requestId, traceId } = job.data;
+    await runJobInAuthenticatedContext(authState, requestId, traceId, { async: true }, () => execCcdaValidateJob(job));
+    const asyncJob = await waitForAsyncJob(res.headers['content-location'], app, accessToken);
+    return asyncJob.output?.parameter?.find((p) => p.name === 'return')?.resource as OperationOutcome;
+  }
+
   test('Valid document', async () => {
-    const res = await validate(VALID);
-    expect(res).toHaveStatus(200);
-    expect(res.body).toMatchObject({ resourceType: 'OperationOutcome', issue: [{ severity: 'information' }] });
+    const outcome = await validateOnWorker(VALID);
+    expect(outcome).toMatchObject({ resourceType: 'OperationOutcome', issue: [{ severity: 'information' }] });
   });
 
   test('Invalid document', async () => {
-    const res = await validate(VALID.replace('<effectiveTime value="20240101120000-0500"/>', ''));
-    expect(res).toHaveStatus(200);
-    expect((res.body as OperationOutcome).issue).toEqual([
+    const outcome = await validateOnWorker(VALID.replace('<effectiveTime value="20240101120000-0500"/>', ''));
+    expect(outcome.issue).toEqual([
       expect.objectContaining({
         severity: 'error',
         details: { text: 'Missing required property' },
         expression: ['ClinicalDocument.effectiveTime'],
       }),
     ]);
+  });
+
+  test('Requires respond-async', async () => {
+    const res = await validate(VALID, accessToken, '');
+    expect(res).toHaveStatus(400);
+    expect((res.body as OperationOutcome).issue[0].details?.text).toBe('Operation requires "Prefer: respond-async"');
   });
 
   test('Missing document', async () => {
@@ -104,7 +126,7 @@ describe('$ccda-validate', () => {
     try {
       const token = await initTestAuth();
       for (let i = 0; i < 10; i++) {
-        expect(await validate(VALID, token)).toHaveStatus(200);
+        expect(await validate(VALID, token)).toHaveStatus(202);
       }
       expect(await validate(VALID, token)).toHaveStatus(429);
     } finally {
