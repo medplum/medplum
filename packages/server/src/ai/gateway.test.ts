@@ -339,6 +339,33 @@ describe('AI gateway', () => {
     }
   });
 
+  test('Closes the Bedrock stream when a chunk cannot be read', async () => {
+    const encoder = new TextEncoder();
+    let closed = false;
+    bedrock.on(InvokeModelWithResponseStreamCommand).resolves({
+      body: (async function* () {
+        try {
+          yield { chunk: { bytes: encoder.encode(JSON.stringify(streamEvents[0])) } };
+          yield { chunk: { bytes: encoder.encode('not json') } };
+          yield { chunk: { bytes: encoder.encode(JSON.stringify(streamEvents[1])) } };
+        } finally {
+          closed = true;
+        }
+      })() as any,
+      contentType: 'application/json',
+    });
+
+    const res = await request(app)
+      .post('/ai/anthropic/v1/messages')
+      .set('x-api-key', accessToken)
+      .send({ model: MODEL_ID, max_tokens: 100, stream: true, messages: [{ role: 'user', content: 'Hi' }] });
+
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('event: error');
+    expect(res.text).not.toContain('content_block_delta');
+    expect(closed).toBe(true);
+  });
+
   test('Requires authentication', async () => {
     const res = await request(app)
       .post('/ai/anthropic/v1/messages')

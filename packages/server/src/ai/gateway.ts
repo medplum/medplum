@@ -227,28 +227,32 @@ async function sendAnthropic(
   }
 
   const events = (await api.streamMessage(model, params, betas, signal))[Symbol.asyncIterator]();
-  const first = await events.next();
-  if (first.done || (JSON.parse(first.value) as { type?: string }).type !== 'message_start') {
-    await events.return?.();
-    throw new AiUpstreamError(400, NOT_ANTHROPIC_MESSAGES);
-  }
-  startEventStream(res);
-  await writeEvents(
-    res,
-    (async function* () {
-      for (let next: IteratorResult<string> = first; !next.done; next = await events.next()) {
-        const data = next.value;
-        const parsed = JSON.parse(data) as { type: string; message?: unknown };
-        if (parsed.type === 'message_start') {
-          recordAnthropicUsage(usage, parsed.message);
-        } else if (parsed.type === 'message_delta') {
-          recordAnthropicUsage(usage, parsed);
+  try {
+    const first = await events.next();
+    if (first.done || (JSON.parse(first.value) as { type?: string }).type !== 'message_start') {
+      throw new AiUpstreamError(400, NOT_ANTHROPIC_MESSAGES);
+    }
+    startEventStream(res);
+    await writeEvents(
+      res,
+      (async function* () {
+        for (let next: IteratorResult<string> = first; !next.done; next = await events.next()) {
+          const data = next.value;
+          const parsed = JSON.parse(data) as { type: string; message?: unknown };
+          if (parsed.type === 'message_start') {
+            recordAnthropicUsage(usage, parsed.message);
+          } else if (parsed.type === 'message_delta') {
+            recordAnthropicUsage(usage, parsed);
+          }
+          yield { event: parsed.type, data };
         }
-        yield { event: parsed.type, data };
-      }
-    })(),
-    signal
-  );
+      })(),
+      signal
+    );
+  } finally {
+    // Closes the upstream stream when this stops early, so Bedrock stops generating
+    await events.return?.();
+  }
 }
 
 async function sendOpenAi(
