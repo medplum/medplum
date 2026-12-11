@@ -16,16 +16,8 @@ You could schedule this bot to run every day at at a specific time to send remin
 **Configuration:**
 You can do this by adding a schedule to the bot. See [Cron jobs for Bots](https://www.medplum.com/docs/bots/bot-cron-job) for more information. Remember, cron jobs must be turned on in your Medplum project for this to work.
 
-example cronTiming on the Bot resource that runs every day at 7:00AM:
+Example `cronString` on the Bot resource that runs every day at 7:00 AM:
 
 ```json
-"cronTiming": {
-    "repeat": {
-      "period": 1,
-      "periodUnit": "d"
-    },
-    "event": [
-      "2025-04-11T07:00:00.000Z"
-    ]
-  }
+"cronString": "0 7 * * *"
 ```

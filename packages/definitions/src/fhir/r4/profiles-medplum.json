@@ -2535,18 +2535,16 @@
             }
           },
           {
-            "id": "Bot.cron[x]",
-            "path": "Bot.cron[x]",
-            "definition": "A schedule for the bot to be executed. A string schedule is a five-field cron expression; bots run at most once a minute, so a seconds field is not supported.",
+            "id": "Bot.cronString",
+            "path": "Bot.cronString",
+            "definition": "A schedule for the bot to be executed, as a five-field cron expression; bots run at most once a minute, so a seconds field is not supported.",
             "min": 0,
             "max": "1",
             "type": [{
-              "code": "Timing"
-            }, {
               "code": "string"
             }],
             "base": {
-              "path": "Bot.cron[x]",
+              "path": "Bot.cronString",
               "min": 0,
               "max": "1"
             },
@@ -2554,7 +2552,7 @@
               "key": "bot-1",
               "severity": "error",
               "human": "cronString must be a valid five-field cron expression; seconds are not supported",
-              "expression": "ofType(string).all(isValidCron())"
+              "expression": "isValidCron()"
             }]
           },
           {
