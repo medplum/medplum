@@ -112,6 +112,35 @@ describe('buildRangeColumns', () => {
     expect(range.left?.getTime()).toBeLessThan(range.right?.getTime() as number);
   });
 
+  test.each([
+    ['9999-12-31', '[9999-12-31T00:00:00.000Z,10000-01-01T00:00:00.000Z)', '9999-12-31T00:00:00.000Z'],
+    ['9999-12-31T23:00:00-05:00', '[10000-01-01T04:00:00.000Z,10000-01-01T04:00:01.000Z)', '10000-01-01T04:00:00.000Z'],
+    [
+      '0001-01-01T00:00:00+14:00',
+      '[0001-12-31T10:00:00.000Z BC,0001-12-31T10:00:01.000Z BC)',
+      '0001-12-31T10:00:00.000Z BC',
+    ],
+  ])('timestamps outside years 1-9999 use Postgres syntax: %s', (valueDateTime, expectedRange, expectedSort) => {
+    const valueDate = getSearchParameter('Observation', 'value-date');
+    if (!valueDate) {
+      throw new Error('Missing search parameter');
+    }
+    const impl = getSearchParameterImplementation('Observation', valueDate) as RangeColumnSearchParameterImplementation;
+    const resource: Observation = {
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'test' },
+      subject: { reference: `Patient/${randomUUID()}` },
+      valueDateTime,
+    };
+
+    const columns: Record<string, any> = {};
+    buildRangeColumns(valueDate, impl, columns, resource);
+
+    expect(columns.__valueDate).toStrictEqual(expectedRange);
+    expect(columns.__valueDateSort).toStrictEqual(expectedSort);
+  });
+
   test.each<[Period, string | undefined, string | undefined]>([
     [
       { start: '2026-04-04T12:34:56Z', end: '2026-04-18T11:22:33.456Z' },
@@ -432,6 +461,7 @@ describe('buildRangeColumnsSearchFilter', () => {
     [Operator.GREATER_THAN_OR_EQUALS, '2024-02-29T12:34:56Z', ' && $1', ['[2024-02-29T12:34:56.000Z,)']],
     [Operator.STARTS_AFTER, '2026-01-31', ' >> $1', ['[2026-01-31T00:00:00.000Z,2026-02-01T00:00:00.000Z)']],
     [Operator.ENDS_BEFORE, '2024-02-29', ' << $1', ['[2024-02-29T00:00:00.000Z,2024-03-01T00:00:00.000Z)']],
+    [Operator.LESS_THAN_OR_EQUALS, '9999-12-31', ' && $1', ['(,10000-01-01T00:00:00.000Z)']],
     [Operator.MISSING, 'true', `"AllergyIntolerance"."__onset" IS NULL`, []],
     [Operator.MISSING, 'false', `"AllergyIntolerance"."__onset" IS NOT NULL`, []],
     [Operator.PRESENT, 'true', `"AllergyIntolerance"."__onset" IS NOT NULL`, []],
