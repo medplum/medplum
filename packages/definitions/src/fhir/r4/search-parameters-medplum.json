@@ -2203,6 +2203,23 @@
       }
     },
     {
+      "fullUrl": "https://medplum.com/fhir/SearchParameter/Provenance-reason",
+      "resource": {
+        "resourceType": "SearchParameter",
+        "id": "Provenance-reason",
+        "url": "https://medplum.com/fhir/SearchParameter/Provenance-reason",
+        "version": "4.0.1",
+        "name": "reason",
+        "status": "draft",
+        "publisher": "Medplum",
+        "description": "Reason the activity is occurring",
+        "code": "reason",
+        "base": ["Provenance"],
+        "type": "token",
+        "expression": "Provenance.reason"
+      }
+    },
+    {
       "fullUrl": "https://medplum.com/fhir/SearchParameter/DicomStudy-study-instance-uid",
       "resource": {
         "resourceType": "SearchParameter",
