@@ -5,7 +5,7 @@ import { generateHashedSecret, hashSecret, verifySecret } from './secrets';
 describe('Secret hashing', () => {
   test('Hash is versioned and verifies', () => {
     const { secret, hash } = generateHashedSecret(16);
-    expect(hash).toMatch(/^v1:[0-9a-f]{64}$/);
+    expect(hash).toMatch(/^v1:[\w-]{43}$/);
     expect(hash).toBe(hashSecret(secret));
     expect(verifySecret(secret, { hash }, 'test')).toBe(true);
     expect(verifySecret(secret + 'x', { hash }, 'test')).toBe(false);

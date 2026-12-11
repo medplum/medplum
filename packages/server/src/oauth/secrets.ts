@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { incrementCounter } from '../otel/otel';
+import { generateSecret } from './keys';
+import { hashCode, timingSafeEqualStr } from './utils';
 
 const HASH_PREFIX = 'v1:';
 
@@ -27,7 +28,7 @@ export function hashSecret(secret: string): string {
   if (secret.length < MIN_SECRET_LENGTH) {
     throw new Error('Secret is too short to hash');
   }
-  return digest(secret);
+  return HASH_PREFIX + hashCode(secret);
 }
 
 /**
@@ -36,7 +37,7 @@ export function hashSecret(secret: string): string {
  * @returns The plaintext to hand out once, and the hash to store.
  */
 export function generateHashedSecret(size: number): { secret: string; hash: string } {
-  const secret = randomBytes(size).toString('hex');
+  const secret = generateSecret(size);
   return { secret, hash: hashSecret(secret) };
 }
 
@@ -61,21 +62,11 @@ export function verifySecret(
     return false;
   }
   if (stored.hash) {
-    return equals(stored.hash, digest(presented));
+    return timingSafeEqualStr(stored.hash, HASH_PREFIX + hashCode(presented));
   }
-  if (stored.plaintext && equals(stored.plaintext, presented)) {
+  if (stored.plaintext && timingSafeEqualStr(stored.plaintext, presented)) {
     incrementCounter(LEGACY_SECRET_METRIC, { attributes: { kind } });
     return true;
   }
   return false;
-}
-
-function digest(secret: string): string {
-  return HASH_PREFIX + createHash('sha256').update(secret).digest('hex');
-}
-
-function equals(a: string, b: string): boolean {
-  const bufA = Buffer.from(a);
-  const bufB = Buffer.from(b);
-  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
