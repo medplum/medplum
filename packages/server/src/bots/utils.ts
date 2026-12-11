@@ -119,22 +119,26 @@ export function logBotCallerSmartScopes(request: BotExecutionRequest): void {
 }
 
 /**
- * Returns the HTTP request headers to pass to the bot as `event.headers`.
- * By default the caller's Authorization header is removed, since the bot acts with the access token
- * that `executeBot` creates for the `runAs` membership. The server's own login cookies are always removed.
+ * Returns the HTTP request headers to pass to the bot as `event.headers`, without the server's own login cookies.
+ * The caller's Authorization header is removed unless `keepAuthorization` is set, since the bot acts with the
+ * access token that `executeBot` creates for the `runAs` membership.
  * @param req - The HTTP request.
- * @param omit - Lowercase names of the headers to remove.
- * @returns The HTTP request headers without the omitted headers and login cookies.
+ * @param keepAuthorization - True to keep the Authorization header.
+ * @returns The HTTP request headers to pass to the bot.
  */
 export function getBotRequestHeaders(
   req: Request | FhirRequest,
-  omit: string[] = ['authorization']
+  keepAuthorization = false
 ): BotExecutionRequest['headers'] {
-  const headers = Object.fromEntries(
-    Object.entries(req.headers ?? {}).filter(([name]) => name !== 'cookie' && !omit.includes(name))
-  );
-  const cookie = omit.includes('cookie') ? undefined : removeLoginCookies(req.headers?.cookie);
-  return cookie ? { ...headers, cookie } : headers;
+  const { authorization, cookie: _cookie, ...headers } = req.headers ?? {};
+  if (keepAuthorization && authorization) {
+    headers.authorization = authorization;
+  }
+  const otherCookies = removeLoginCookies(req.headers?.cookie);
+  if (otherCookies) {
+    headers.cookie = otherCookies;
+  }
+  return headers;
 }
 
 /**
@@ -159,14 +163,17 @@ export function getBotDefaultHeaders(req: Request | FhirRequest, bot: WithId<Bot
  * Removes the server's own login cookies, named `medplum-<client id>` by `sendLoginCookie`, from a Cookie header.
  * They are only used by the OAuth authorize endpoint, not by bot code.
  * @param cookie - The Cookie header value.
- * @returns The remaining cookies, or undefined if none remain.
+ * @returns The remaining cookies, if any.
  */
 function removeLoginCookies(cookie: string | undefined): string | undefined {
+  if (!cookie?.includes('medplum-')) {
+    return cookie;
+  }
   const kept = cookie
-    ?.split(';')
+    .split(';')
     .map((c) => c.trim())
     .filter((c) => c && !c.startsWith('medplum-'));
-  return kept?.length ? kept.join('; ') : undefined;
+  return kept.length ? kept.join('; ') : undefined;
 }
 
 /**

@@ -58,7 +58,7 @@ export const webhookHandler = async (req: Request, res: Response): Promise<void>
     input,
     contentType: req.header('content-type') as string,
     // Webhook senders authenticate to the bot with their own Authorization header
-    headers: getBotRequestHeaders(req, []),
+    headers: getBotRequestHeaders(req, true),
   });
 
   if (isOperationOutcome(result)) {
