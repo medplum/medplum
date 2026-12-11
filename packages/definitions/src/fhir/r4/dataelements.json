@@ -9399,7 +9399,7 @@
           "type" : [{
             "code" : "string"
           }],
-          "condition" : ["ref-1"],
+          "condition" : ["ref-2", "ref-1"],
           "isModifier" : false,
           "isSummary" : true,
           "mapping" : [{
@@ -9533,6 +9533,7 @@
           "type" : [{
             "code" : "Identifier"
           }],
+          "condition" : ["ref-2"],
           "isModifier" : false,
           "isSummary" : true,
           "mapping" : [{
@@ -9599,6 +9600,7 @@
           "type" : [{
             "code" : "string"
           }],
+          "condition" : ["ref-2"],
           "isModifier" : false,
           "isSummary" : true,
           "mapping" : [{

@@ -53,7 +53,15 @@ describe('FHIRPath functions', () => {
   test('hasValue', () => {
     expect(functions.hasValue(context, [])).toStrictEqual([TYPED_FALSE]);
     expect(functions.hasValue(context, [TYPED_1])).toStrictEqual([TYPED_TRUE]);
-    expect(functions.hasValue(context, [TYPED_1, TYPED_2])).toStrictEqual([TYPED_TRUE]);
+    // Per the FHIR spec, only a single primitive with a value counts
+    expect(functions.hasValue(context, [TYPED_1, TYPED_2])).toStrictEqual([TYPED_FALSE]);
+    expect(functions.hasValue(context, [toTypedValue({ resourceType: 'Patient' })])).toStrictEqual([TYPED_FALSE]);
+
+    const extension = [{ url: 'http://example.com', valueBoolean: true }];
+    expect(
+      functions.hasValue(context, [{ type: 'string', value: Object.assign('apple', { extension }) }])
+    ).toStrictEqual([TYPED_TRUE]);
+    expect(functions.hasValue(context, [{ type: 'string', value: { extension } }])).toStrictEqual([TYPED_FALSE]);
   });
 
   test('exists', () => {
@@ -518,6 +526,18 @@ describe('FHIRPath functions', () => {
     expect(functions.startsWith(context, [TYPED_APPLE], new LiteralAtom(toTypedValue('ple')))).toStrictEqual([
       TYPED_FALSE,
     ]);
+  });
+
+  test('String functions on primitives with extensions', () => {
+    const extension = [{ url: 'http://example.com', valueBoolean: true }];
+    const withValue = Object.assign('apple', { extension });
+    expect(
+      functions.startsWith(context, [{ type: 'string', value: withValue }], new LiteralAtom(toTypedValue('app')))
+    ).toStrictEqual([TYPED_TRUE]);
+    // Extension-only primitive has no value, so string functions yield empty
+    expect(
+      functions.startsWith(context, [{ type: 'string', value: { extension } }], new LiteralAtom(toTypedValue('app')))
+    ).toStrictEqual([]);
   });
 
   test('endsWith', () => {

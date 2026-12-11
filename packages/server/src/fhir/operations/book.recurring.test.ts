@@ -482,7 +482,7 @@ describe('Appointment/$book and $hold with a recurrenceTemplate', () => {
   test.each<{
     refuses: string;
     template?: Extension;
-    sent?: Pick<Appointment, 'identifier' | 'extension' | 'start'>;
+    sent?: Pick<Appointment, 'identifier' | 'extension' | 'start' | 'end'>;
     expression: string | string[];
     message: string;
   }>([
@@ -562,7 +562,7 @@ describe('Appointment/$book and $hold with a recurrenceTemplate', () => {
     },
     {
       refuses: 'no start',
-      sent: { start: undefined },
+      sent: { start: undefined, end: undefined },
       expression: 'Parameters.appointment.start',
       message: 'Times in a recurring series must be instants, with a timezone offset',
     },

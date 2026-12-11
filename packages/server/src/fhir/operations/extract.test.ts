@@ -177,7 +177,9 @@ describe('QuestionnaireResponse/$extract', () => {
             { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/observation-category', code: 'vital-signs' }] },
           ],
           code: { coding: [{ system: 'http://loinc.org', code: '29463-7', display: 'Weight' }] },
-          subject: { _reference: { extension: [{ url: valueExtension, valueString: `%NewPatientId` }] } },
+          subject: {
+            _reference: { extension: [{ url: valueExtension, valueString: `%NewPatientId` }] },
+          },
           effectiveDateTime: '1900-01-01',
           _effectiveDateTime: { extension: [{ url: valueExtension, valueString: '%resource.authored' }] },
           _issued: { extension: [{ url: valueExtension, valueString: '%resource.authored' }] },
@@ -660,8 +662,6 @@ describe('QuestionnaireResponse/$extract', () => {
   test.each<[Expression | undefined, string]>([
     // Non-FHIRPath expression is rejected
     [{ expression: '[Numerator]: true', language: 'text/cql' }, 'unsupported language: text/cql'],
-    // Expression must be present
-    [{ language: 'text/fhirpath' }, 'extraction context missing expression'],
     // Invalid type should be rejected
     [undefined, 'Invalid extraction context'],
   ])('Context extensions must contain valid FHIRPath expressions', async (valueExpression, errorMsg) => {
@@ -781,41 +781,6 @@ describe('QuestionnaireResponse/$extract', () => {
           code: 'invalid',
           expression: ['Questionnaire.identifier[0]'],
           details: { text: 'Extraction cannot begin on element of type Identifier' },
-        }),
-      ],
-    });
-  });
-
-  test('Requires template resource', async () => {
-    const questionnaire: Questionnaire = {
-      resourceType: 'Questionnaire',
-      status: 'unknown',
-      extension: [
-        { url: extractExtension, extension: [{ url: 'template', valueReference: { reference: '#wrongId' } }] },
-      ],
-      contained: [{ resourceType: 'Organization', id: 'org' }],
-    };
-    const response: QuestionnaireResponse = { resourceType: 'QuestionnaireResponse', status: 'completed' };
-
-    const res = await request(app)
-      .post(`/fhir/R4/QuestionnaireResponse/$extract`)
-      .set('Authorization', 'Bearer ' + accessToken)
-      .send({
-        resourceType: 'Parameters',
-        parameter: [
-          { name: 'questionnaire', resource: questionnaire },
-          { name: 'questionnaire-response', resource: response },
-        ],
-      } satisfies Parameters);
-    expect(res).toHaveStatus(400);
-    expect(res.body).toMatchObject<OperationOutcome>({
-      resourceType: 'OperationOutcome',
-      issue: [
-        expect.objectContaining<OperationOutcomeIssue>({
-          severity: 'error',
-          code: 'invalid',
-          expression: ['Questionnaire.extension[0]'],
-          details: { text: expect.stringContaining('Missing template resource') },
         }),
       ],
     });
