@@ -120,18 +120,19 @@ export function logBotCallerSmartScopes(request: BotExecutionRequest): void {
 
 /**
  * Returns the HTTP request headers to pass to the bot as `event.headers`, without the server's own login cookies.
- * The caller's Authorization header is removed unless `keepAuthorization` is set, since the bot acts with the
+ * The caller's Authorization header is removed unless `opts.keepAuthorization` is set, since the bot acts with the
  * access token that `executeBot` creates for the `runAs` membership.
  * @param req - The HTTP request.
- * @param keepAuthorization - True to keep the Authorization header.
+ * @param opts - Optional settings.
+ * @param opts.keepAuthorization - True to keep the Authorization header.
  * @returns The HTTP request headers to pass to the bot.
  */
 export function getBotRequestHeaders(
   req: Request | FhirRequest,
-  keepAuthorization = false
+  opts?: { keepAuthorization?: boolean }
 ): BotExecutionRequest['headers'] {
   const { authorization, cookie: _cookie, ...headers } = req.headers ?? {};
-  if (keepAuthorization && authorization) {
+  if (opts?.keepAuthorization && authorization) {
     headers.authorization = authorization;
   }
   const otherCookies = removeLoginCookies(req.headers?.cookie);
