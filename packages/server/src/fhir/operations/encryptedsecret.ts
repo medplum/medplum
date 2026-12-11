@@ -15,8 +15,9 @@ import {
 } from '@medplum/core';
 import type { FhirRepository, FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import { parseIfMatchHeader } from '@medplum/fhir-router';
-import type { EncryptedSecret, Reference } from '@medplum/fhirtypes';
+import type { EncryptedSecret, OperationOutcome, Reference } from '@medplum/fhirtypes';
 import assert from 'node:assert';
+import { AuthenticatedRequestContext, tryGetRequestContext } from '../../context';
 import { AuditEventOutcome } from '../../util/auditevent';
 import type { EncryptionContext } from '../../util/secret-encryption';
 import { isSecretEncryptionConfigured, open, seal } from '../../util/secret-encryption';
@@ -29,6 +30,9 @@ const MAX_VALUE_BYTES = 64 * 1024;
 // A missing server setting is a 4xx, not a 500
 const notConfigured = badRequest('EncryptedSecret value operations require the encryptedSecretKeys server setting');
 
+// Async jobs store their output, which would persist the plaintext
+const asyncNotAllowed = badRequest('EncryptedSecret value operations cannot run asynchronously');
+
 export const setValueOperation = makeOperationDefinition(
   { scope: 'instance', resource: 'EncryptedSecret' },
   {
@@ -37,7 +41,7 @@ export const setValueOperation = makeOperationDefinition(
     code: 'set-value',
     parameter: [
       { use: 'in', name: 'value', type: 'string', min: 1, max: '1' },
-      { use: 'out', name: 'return', type: 'EncryptedSecret', min: 1, max: '1' },
+      { use: 'out', name: 'return', type: 'EncryptedSecret', min: 0, max: '1' },
     ],
   }
 );
@@ -58,14 +62,15 @@ export const getValueOperation = makeOperationDefinition(
  * The plaintext is never returned.
  * @param req - The FHIR request.
  * @param fhirRepo - The repository from the router; inside a transaction bundle, the transaction-scoped one.
- * @returns The updated EncryptedSecret.
+ * @returns The updated EncryptedSecret, or no output if the caller cannot read it.
  */
 export async function encryptedSecretSetValueHandler(
   req: FhirRequest,
   fhirRepo: FhirRepository
 ): Promise<FhirResponse> {
-  if (!isSecretEncryptionConfigured()) {
-    return [notConfigured];
+  const refused = getRefusedOutcome();
+  if (refused) {
+    return [refused];
   }
   const repo = fhirRepo as Repository;
   const { value } = parseInputParameters<{ value: string }>(setValueOperation, req);
@@ -117,8 +122,9 @@ export async function encryptedSecretGetValueHandler(
   req: FhirRequest,
   fhirRepo: FhirRepository
 ): Promise<FhirResponse> {
-  if (!isSecretEncryptionConfigured()) {
-    return [notConfigured];
+  const refused = getRefusedOutcome();
+  if (refused) {
+    return [refused];
   }
   const repo = fhirRepo as Repository;
   using unrestrictedRepo = getUnrestrictedRepo(repo);
@@ -223,4 +229,15 @@ function logSecretEvent(
     description,
     entityDetail: 'code' in secret && secret.code ? [{ type: 'code', valueString: secret.code }] : undefined,
   });
+}
+
+function getRefusedOutcome(): OperationOutcome | undefined {
+  if (!isSecretEncryptionConfigured()) {
+    return notConfigured;
+  }
+  const ctx = tryGetRequestContext();
+  if (ctx instanceof AuthenticatedRequestContext && ctx.isAsync) {
+    return asyncNotAllowed;
+  }
+  return undefined;
 }

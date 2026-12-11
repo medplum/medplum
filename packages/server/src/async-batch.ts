@@ -39,12 +39,6 @@ export function asyncBatchHandler(
       );
     }
 
-    if (bundle.entry?.some((entry) => isSecretValueOperation(entry.request?.url))) {
-      throw new OperationOutcomeError(
-        badRequest('Secret value operations cannot be executed asynchronously', 'Bundle.entry')
-      );
-    }
-
     const exec = new AsyncJobExecutor(repo);
     await exec.init(`${req.protocol}://${req.get('host') + req.originalUrl}`);
     await exec.run(async (asyncJob) => {
@@ -54,20 +48,4 @@ export function asyncBatchHandler(
     const { baseUrl } = getConfig();
     sendOutcome(res, accepted(exec.getContentLocation(getProjectScopedUrl(req.originalUrl, baseUrl))));
   };
-}
-
-// Async batches store their input and output bundles, which would persist these operations' plaintext values
-const secretValueOperations = ['$get-value', '$set-value'];
-
-function isSecretValueOperation(url: string | undefined): boolean {
-  if (!url) {
-    return false;
-  }
-  let path = url.split('?')[0];
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    // Keep the raw path
-  }
-  return secretValueOperations.some((operation) => path.endsWith('/' + operation));
 }
