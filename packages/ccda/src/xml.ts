@@ -70,7 +70,12 @@ function groupByNamespace(name: string, values: unknown[]): Map<string, unknown[
     const namespace = value && typeof value === 'object' ? (value as Record<string, unknown>)['@_xmlns'] : undefined;
     const prefix = typeof namespace === 'string' ? NAMESPACE_PREFIXES[namespace] : undefined;
     const qualified = prefix && !name.includes(':') ? `${prefix}:${name}` : name;
-    groups.set(qualified, [...(groups.get(qualified) ?? []), value]);
+    const group = groups.get(qualified);
+    if (group) {
+      group.push(value);
+    } else {
+      groups.set(qualified, [value]);
+    }
   }
   return groups;
 }

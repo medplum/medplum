@@ -4,14 +4,7 @@ import type { Immunization, ImmunizationPerformer, Organization, Practitioner } 
 import { mapFhirToCcdaDate } from '../../datetime';
 import { OID_IMMUNIZATION_ACTIVITY, OID_IMMUNIZATION_MEDICATION_INFORMATION } from '../../oids';
 import { IMMUNIZATION_STATUS_MAPPER, mapCodeableConceptToCcdaCode } from '../../systems';
-import type {
-  CcdaAssignedPerson,
-  CcdaCode,
-  CcdaEntry,
-  CcdaId,
-  CcdaPerformer,
-  CcdaSubstanceAdministration,
-} from '../../types';
+import type { CcdaCode, CcdaEntry, CcdaId, CcdaPerformer, CcdaSubstanceAdministration } from '../../types';
 import type { FhirToCcdaConverter } from '../convert';
 import {
   createTextFromExtensions,
@@ -105,12 +98,7 @@ export function mapImmunizationPerformerToCcdaPerformer(
       id: mapIdentifiers(resource.id, resource.identifier) as CcdaId[],
       addr: mapFhirAddressArrayToCcdaAddressArray(practitioner?.address),
       telecom: mapTelecom(resource.telecom),
-      assignedPerson: practitioner
-        ? ({
-            id: mapIdentifiers(practitioner.id, practitioner.identifier) as CcdaId[],
-            name: mapNames(practitioner.name),
-          } as CcdaAssignedPerson)
-        : undefined,
+      assignedPerson: practitioner ? { name: mapNames(practitioner.name) } : undefined,
       representedOrganization: organization
         ? {
             id: mapIdentifiers(organization.id, organization.identifier) as CcdaId[],
