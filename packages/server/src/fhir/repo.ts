@@ -1242,17 +1242,18 @@ export class Repository extends FhirRepository implements Disposable {
     }
 
     // The server follows a ProjectMembership's references (profile, accessPolicy, access.policy) with system access
-    // to build the member's access, so references an admin writes to a membership are always checked.
+    // to build the member's access, so references an admin writes to a membership are always checked, whether or not
+    // the project sets `checkReferencesOnWrite`.
     // On update, only changed top-level fields and array entries are checked: a restricted admin may be unable to
     // read the references already on a membership. Super admins, including system repositories used by invite, are
     // trusted.
-    if (this.context.checkReferencesOnWrite) {
-      await this.preCommit(async () => {
-        await validateResourceReferences(this, result);
-      });
-    } else if (result.resourceType === 'ProjectMembership' && !this.isSuperAdmin()) {
+    if (result.resourceType === 'ProjectMembership' && !this.isSuperAdmin()) {
       await this.preCommit(async () => {
         await validateResourceReferences(this, result, existing);
+      });
+    } else if (this.context.checkReferencesOnWrite) {
+      await this.preCommit(async () => {
+        await validateResourceReferences(this, result);
       });
     }
 

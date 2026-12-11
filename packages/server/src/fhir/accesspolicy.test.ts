@@ -3005,6 +3005,56 @@ describe('AccessPolicy', () => {
       await expect(repo2.updateResource<User>(user)).rejects.toThrow('Forbidden');
     }));
 
+  test('Project admin membership updates check only changed references when project sets checkReferencesOnWrite', () =>
+    withTestContext(async () => {
+      const project = await systemRepo.createResource<Project>({
+        resourceType: 'Project',
+        name: 'Test Project',
+        checkReferencesOnWrite: true,
+      });
+      const otherProject = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Other' });
+      const adminMembership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(project),
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        admin: true,
+      });
+      const repo2 = await getRepoForLogin(
+        {
+          login: { resourceType: 'Login' } as Login,
+          membership: adminMembership,
+          project,
+          userConfig: {} as UserConfiguration,
+        },
+        true
+      );
+
+      const otherPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: otherProject.id },
+      });
+      const membership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(project),
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        access: [{ policy: createReference(otherPolicy) }],
+      });
+
+      // Unreadable profile and access entry are unchanged, so they are not checked
+      const updated = await repo2.updateResource<ProjectMembership>({ ...membership, admin: true });
+      expect(updated.admin).toBe(true);
+
+      // A changed reference is still checked
+      await expect(
+        repo2.updateResource<ProjectMembership>({
+          ...updated,
+          accessPolicy: { reference: 'AccessPolicy/' + randomUUID() },
+        })
+      ).rejects.toThrow('Invalid reference');
+    }));
+
   test('Project admin cannot override synthetic access policy for admin types', () =>
     withTestContext(async () => {
       const { project, login, membership } = await createTestProject({
