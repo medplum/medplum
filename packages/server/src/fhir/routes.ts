@@ -76,6 +76,7 @@ import { patientMatchHandler } from './operations/patientmatch';
 import { patientSummaryHandler } from './operations/patientsummary';
 import { planDefinitionApplyHandler } from './operations/plandefinitionapply';
 import { projectRateLimitsHandler } from './operations/project-rate-limits';
+import { projectSecurityHealthCheckHandler } from './operations/project-security-health-check';
 import { projectArchiveHandler } from './operations/projectarchive';
 import { projectCloneHandler } from './operations/projectclone';
 import { projectInitHandler } from './operations/projectinit';
@@ -259,6 +260,9 @@ function initInternalFhirRouter(): FhirRouter {
 
   // Project $rate-limits
   router.add('GET', '/Project/:id/$rate-limits', projectRateLimitsHandler);
+
+  // Project $security-health-check
+  router.add('POST', '/Project/:id/$security-health-check', projectSecurityHealthCheckHandler);
 
   // Project $init
   router.add('POST', '/Project/$init', projectInitHandler);

@@ -5,6 +5,7 @@ import type { SecretRotation, SecurityCheckInput } from './security-health-check
 import {
   analyzeProjectSecurity,
   getWildcardPolicyIds,
+  listAdmins,
   listClients,
   MAX_FINDINGS_PER_CHECK,
 } from './security-health-check';
@@ -323,6 +324,25 @@ describe('security health check', () => {
     [8, 3, true],
   ])('%i staff with %i admins', (count, adminCount, flagged) => {
     expect(findingCodes(projectInput(staffMembers(count, adminCount)))).toEqual(flagged ? ['staff-admins'] : []);
+  });
+
+  test('admin list', () => {
+    const memberships = [
+      member('b1', 'Bot/b1', { admin: true }),
+      member('s1', 'Practitioner/pr1', { admin: true }),
+      member('s2', 'Practitioner/pr2', { admin: true }),
+      member('s3', 'Practitioner/pr3'),
+    ];
+    const input = {
+      ...projectInput(memberships, [], { resourceType: 'Project', id: 'p1', owner: { reference: 'User/s2' } }),
+      patientAdmins: [member('pt1', 'Patient/pt1', { admin: true })],
+    };
+    expect(listAdmins(input).map((a) => [a.membership.reference, a.owner])).toEqual([
+      ['ProjectMembership/s2', true],
+      ['ProjectMembership/b1', false],
+      ['ProjectMembership/pt1', false],
+      ['ProjectMembership/s1', false],
+    ]);
   });
 
   const lock: Project['setting'] = [{ name: 'allowedPractitionerEmailDomain', valueString: 'example.org' }];
