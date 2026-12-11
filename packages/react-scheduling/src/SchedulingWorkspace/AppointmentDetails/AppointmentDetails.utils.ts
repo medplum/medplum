@@ -49,6 +49,33 @@ export function isEdited(
 }
 
 /**
+ * Carries the fields as edited onto a newer version of the appointment.
+ *
+ * A field left as it was loaded takes the newer version's value, so saving it doesn't undo a
+ * change made elsewhere: notes edited here leave the diagnosis codes someone else changed meanwhile.
+ * A field edited here keeps the edit.
+ *
+ * @param loaded - The appointment as the fields were filled from it.
+ * @param latest - The appointment as it is now stored.
+ * @param values - What the requirement fields hold.
+ * @returns The requirement values to write onto `latest`.
+ */
+export function rebaseRequirementValues(
+  loaded: Appointment,
+  latest: Appointment,
+  values: BookingRequirementValues
+): BookingRequirementValues {
+  const before = readRequirementValues(loaded);
+  const after = readRequirementValues(latest);
+  return {
+    procedure: deepEquals(values.procedure, before.procedure) ? after.procedure : values.procedure,
+    diagnosis: deepEquals(values.diagnosis, before.diagnosis) ? after.diagnosis : values.diagnosis,
+    medicalNecessity:
+      values.medicalNecessity === before.medicalNecessity ? after.medicalNecessity : values.medicalNecessity,
+  };
+}
+
+/**
  * Writes the requirement values onto the appointment.
  *
  * As at booking, a value is recorded only where the visit type asks for it. The visit
