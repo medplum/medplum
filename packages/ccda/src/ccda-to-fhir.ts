@@ -506,12 +506,13 @@ class CcdaToFhirConverter {
     const allergen = this.mapCode(negated ? withoutGenericSubstance(allergenCode) : allergenCode);
 
     // Add allergen reference
-    if (allergen && allergenCode?.originalText?.reference?.['@_value']) {
-      allergen.extension = this.mapTextReference(allergenCode.originalText);
+    const originalText = allergenCode?.originalText;
+    if (allergen && typeof originalText === 'object' && originalText.reference?.['@_value']) {
+      allergen.extension = this.mapTextReference(originalText);
     }
 
     if (negated) {
-      this.mapNegatedAllergen(allergy, observation.value, allergen);
+      this.mapNegatedAllergen(allergy, getObservationValue(observation), allergen);
     } else {
       allergy.code = allergen;
     }
@@ -605,7 +606,7 @@ class CcdaToFhirConverter {
       id: this.mapId(act.id),
       identifier: this.mapIdentifiers(act.id),
       status: PROCEDURE_STATUS_MAPPER.mapCcdaToFhirWithDefault(
-        act.statusCode?.['@_code'] as CcdaProcedure['statusCode']['@_code'],
+        act.statusCode?.['@_code'] as NonNullable<CcdaProcedure['statusCode']>['@_code'],
         'completed'
       ),
       code: this.mapCode(act.code),
