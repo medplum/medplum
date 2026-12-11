@@ -1,6 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { createStructureIssue, OperationOutcomeError, tryGetDataType, validateTypedValue } from '@medplum/core';
+import {
+  createStructureIssue,
+  normalizeErrorString,
+  OperationOutcomeError,
+  tryGetDataType,
+  validateTypedValue,
+} from '@medplum/core';
 import type { OperationOutcomeIssue } from '@medplum/fhirtypes';
 import { XMLValidator } from 'fast-xml-parser';
 import { parseCcdaXml } from './parse';
@@ -34,8 +40,14 @@ export function validateCcda(xml: string): OperationOutcomeIssue[] {
     return [createStructureIssue('ClinicalDocument', `${msg} (line ${line}, column ${col})`)];
   }
 
-  // Keep repeated single elements, so that validation reports them
-  const document = parseCcdaXml(xml, true);
+  let document;
+  try {
+    // Keep repeated single elements, so that validation reports them
+    document = parseCcdaXml(xml, true);
+  } catch (err) {
+    // Parser limits, e.g. "Maximum nested tags exceeded"
+    return [createStructureIssue('ClinicalDocument', normalizeErrorString(err))];
+  }
   if (!document) {
     return [createStructureIssue('ClinicalDocument', 'Root element must be ClinicalDocument')];
   }

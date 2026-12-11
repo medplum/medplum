@@ -56,6 +56,15 @@ describe('validateCcda', () => {
       expect(convertXmlToCcda(xml).recordTarget?.[0].patientRole?.patient?.['sdtc:raceCode']).toHaveLength(1);
     });
 
+    test('Deeply nested XML', () => {
+      const depth = 1000;
+      const xml = R21.replace('<title>', '<title>' + '<b>'.repeat(depth)).replace(
+        '</title>',
+        '</b>'.repeat(depth) + '</title>'
+      );
+      expect(errors(xml)).toEqual(['ClinicalDocument: Maximum nested tags exceeded']);
+    });
+
     test('Not a ClinicalDocument', () => {
       expect(errors('<Patient xmlns="urn:hl7-org:v3"/>')).toEqual([
         'ClinicalDocument: Root element must be ClinicalDocument',
