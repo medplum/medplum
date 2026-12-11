@@ -243,12 +243,20 @@ describe('New project', () => {
     expect(user2_res5.body.entry).toHaveLength(1);
 
     const client = user2_res5.body.entry[0].resource;
+    expect(client.secret).toBeUndefined();
+
+    // The secret is stored as a hash, so rotate to get one
+    const rotateRes = await request(app)
+      .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
+      .set('Authorization', 'Bearer ' + user2_res3.body.access_token)
+      .send({ resourceType: 'Parameters', parameter: [] });
+    expect(rotateRes).toHaveStatus(200);
 
     // Get a token using the client
     const res6 = await request(app).post('/oauth2/token').type('form').send({
       grant_type: 'client_credentials',
       client_id: client.id,
-      client_secret: client.secret,
+      client_secret: rotateRes.body.secret,
     });
     expect(res6).toHaveStatus(200);
     expect(res6.body.error).toBeUndefined();

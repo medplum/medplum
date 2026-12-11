@@ -61976,12 +61976,24 @@
           "$ref": "#/definitions/ClientApplicationSignInForm"
         },
         "secret": {
-          "description": "Client secret string used to verify the identity of a client.",
+          "description": "@deprecated Use secretHash instead. Client secret string used to verify the identity of a client.",
           "$ref": "#/definitions/string"
         },
         "retiringSecret": {
-          "description": "Old version of the client secret that is being rotated out.  Instances of the client using this value should update to use the value in ClientApplication.secret",
+          "description": "@deprecated Use retiringSecretHash instead. Old version of the client secret that is being rotated out.  Instances of the client using this value should update to use the value in ClientApplication.secret",
           "$ref": "#/definitions/string"
+        },
+        "secretHash": {
+          "description": "Hash of the client secret. The plaintext is returned once, when the secret is generated.",
+          "$ref": "#/definitions/string"
+        },
+        "retiringSecretHash": {
+          "description": "Hash of the previous client secret during rotation. It stops working at retiringSecretExpires.",
+          "$ref": "#/definitions/string"
+        },
+        "retiringSecretExpires": {
+          "description": "When the retiring secret stops working.",
+          "$ref": "#/definitions/instant"
         },
         "jwksUri": {
           "description": "Optional JWKS URI for public key verification of JWTs issued by the authorization server (client_secret_jwt).",
@@ -62599,11 +62611,11 @@
           "$ref": "#/definitions/Attachment"
         },
         "cronTiming": {
-          "description": "A schedule for the bot to be executed.",
+          "description": "A schedule for the bot to be executed. A string schedule is a five-field cron expression; bots run at most once a minute, so a seconds field is not supported.",
           "$ref": "#/definitions/Timing"
         },
         "cronString": {
-          "description": "A schedule for the bot to be executed.",
+          "description": "A schedule for the bot to be executed. A string schedule is a five-field cron expression; bots run at most once a minute, so a seconds field is not supported.",
           "$ref": "#/definitions/string"
         },
         "category": {
@@ -65376,7 +65388,9 @@
             "Patient",
             "Practitioner",
             "RelatedPerson",
-            "Admin"
+            "Admin",
+            "Bot",
+            "ClientApplication"
           ]
         },
         "accessPolicy": {
@@ -65911,7 +65925,7 @@
           "type": "array"
         },
         "cronString": {
-          "description": "A schedule for the job to be executed, as a cron expression. An expression that is not a valid five-field cron expression is rejected on write.",
+          "description": "A schedule for the job to be executed, as a five-field cron expression. Jobs run at most once a minute, so a seconds field is not supported. An expression that is not a valid cron expression is rejected on write.",
           "$ref": "#/definitions/string"
         },
         "endTime": {

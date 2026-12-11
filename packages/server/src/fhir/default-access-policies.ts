@@ -20,7 +20,7 @@ export type DefaultAccessPolicyProfileType = ProjectDefaultAccessPolicies['profi
 /** Content of a default access policy, before it is saved to a project. */
 export type DefaultAccessPolicy = Pick<AccessPolicy, 'name' | 'compartment' | 'resource'>;
 
-const CLIENT_SECRET_FIELDS = ['secret', 'retiringSecret'];
+const CLIENT_SECRET_FIELDS = ['secret', 'secretHash', 'retiringSecret', 'retiringSecretHash'];
 
 /** Knowledge, terminology, and conformance resources managed by admins rather than front-line users. */
 // Content such as Bot code lives in Binaries, so replacing one in place would bypass the access rules of the

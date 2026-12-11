@@ -4,6 +4,7 @@ import type { WithId } from '@medplum/core';
 import { MEDPLUM_CLI_CLIENT_ID } from '@medplum/core';
 import type { ClientApplication } from '@medplum/fhirtypes';
 import { getConfig } from '../config/loader';
+import { verifySecret } from './secrets';
 
 /**
  * Standard clients embeded in the Medplum server.
@@ -102,4 +103,38 @@ export function getClientRedirectUris(client: ClientApplication): string[] {
     uris.push(...client.redirectUris);
   }
   return uris;
+}
+
+/** How long a client secret keeps working after it is rotated out. */
+export const RETIRING_SECRET_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Returns true if the client has a secret, hashed or legacy plaintext.
+ * @param client - The client application.
+ * @returns True if the client has a secret.
+ */
+export function hasClientSecret(client: ClientApplication | undefined): boolean {
+  return !!(client?.secretHash || client?.secret);
+}
+
+/**
+ * Checks a presented client secret against the client's current secret and its retiring secret, if that has not
+ * expired. A retiring secret without an expiry predates hashing and works until it is removed.
+ * @param client - The client application.
+ * @param presented - The secret presented by the caller.
+ * @returns True if the secret matches.
+ */
+export function verifyClientSecret(client: ClientApplication, presented: string | undefined): boolean {
+  if (verifySecret(presented, { hash: client.secretHash, plaintext: client.secret }, 'ClientApplication.secret')) {
+    return true;
+  }
+  const expires = client.retiringSecretExpires;
+  if (expires && new Date(expires).getTime() <= Date.now()) {
+    return false;
+  }
+  return verifySecret(
+    presented,
+    { hash: client.retiringSecretHash, plaintext: client.retiringSecret },
+    'ClientApplication.retiringSecret'
+  );
 }

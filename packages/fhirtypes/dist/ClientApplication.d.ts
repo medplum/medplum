@@ -117,16 +117,34 @@ export interface ClientApplication {
   signInForm?: ClientApplicationSignInForm;
 
   /**
-   * Client secret string used to verify the identity of a client.
+   * @deprecated Use secretHash instead. Client secret string used to
+   * verify the identity of a client.
    */
   secret?: string;
 
   /**
-   * Old version of the client secret that is being rotated out.  Instances
-   * of the client using this value should update to use the value in
-   * ClientApplication.secret
+   * @deprecated Use retiringSecretHash instead. Old version of the client
+   * secret that is being rotated out.  Instances of the client using this
+   * value should update to use the value in ClientApplication.secret
    */
   retiringSecret?: string;
+
+  /**
+   * Hash of the client secret. The plaintext is returned once, when the
+   * secret is generated.
+   */
+  secretHash?: string;
+
+  /**
+   * Hash of the previous client secret during rotation. It stops working
+   * at retiringSecretExpires.
+   */
+  retiringSecretHash?: string;
+
+  /**
+   * When the retiring secret stops working.
+   */
+  retiringSecretExpires?: string;
 
   /**
    * Optional JWKS URI for public key verification of JWTs issued by the

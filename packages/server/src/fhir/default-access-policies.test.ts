@@ -122,9 +122,9 @@ describe('Default access policies', () => {
     Patient: {},
     RelatedPerson: {},
     Admin: {},
-    Practitioner: { ClientApplication: ['secret', 'retiringSecret'] },
-    Bot: { ClientApplication: ['secret', 'retiringSecret'] },
-    ClientApplication: { ClientApplication: ['secret', 'retiringSecret'] },
+    Practitioner: { ClientApplication: ['secret', 'secretHash', 'retiringSecret', 'retiringSecretHash'] },
+    Bot: { ClientApplication: ['secret', 'secretHash', 'retiringSecret', 'retiringSecretHash'] },
+    ClientApplication: { ClientApplication: ['secret', 'secretHash', 'retiringSecret', 'retiringSecretHash'] },
   };
 
   test.each(Object.entries(expectedHiddenFields))('%s default hidden fields', (profileType, expected) => {

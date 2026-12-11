@@ -1209,7 +1209,7 @@
           {
             "id" : "ClientApplication.secret",
             "path" : "ClientApplication.secret",
-            "definition" : "Client secret string used to verify the identity of a client.",
+            "definition" : "@deprecated Use secretHash instead. Client secret string used to verify the identity of a client.",
             "min" : 0,
             "max" : "1",
             "type" : [{
@@ -1224,7 +1224,7 @@
           {
             "id" : "ClientApplication.retiringSecret",
             "path" : "ClientApplication.retiringSecret",
-            "definition" : "Old version of the client secret that is being rotated out.  Instances of the client using this value should update to use the value in ClientApplication.secret",
+            "definition" : "@deprecated Use retiringSecretHash instead. Old version of the client secret that is being rotated out.  Instances of the client using this value should update to use the value in ClientApplication.secret",
             "min" : 0,
             "max" : "1",
             "type" : [{
@@ -1232,6 +1232,51 @@
             }],
             "base": {
               "path" : "ClientApplication.retiringSecret",
+              "min" : 0,
+              "max" : "1"
+            }
+          },
+          {
+            "id" : "ClientApplication.secretHash",
+            "path" : "ClientApplication.secretHash",
+            "definition" : "Hash of the client secret. The plaintext is returned once, when the secret is generated.",
+            "min" : 0,
+            "max" : "1",
+            "type" : [{
+              "code" : "string"
+            }],
+            "base" : {
+              "path" : "ClientApplication.secretHash",
+              "min" : 0,
+              "max" : "1"
+            }
+          },
+          {
+            "id" : "ClientApplication.retiringSecretHash",
+            "path" : "ClientApplication.retiringSecretHash",
+            "definition" : "Hash of the previous client secret during rotation. It stops working at retiringSecretExpires.",
+            "min" : 0,
+            "max" : "1",
+            "type" : [{
+              "code" : "string"
+            }],
+            "base" : {
+              "path" : "ClientApplication.retiringSecretHash",
+              "min" : 0,
+              "max" : "1"
+            }
+          },
+          {
+            "id" : "ClientApplication.retiringSecretExpires",
+            "path" : "ClientApplication.retiringSecretExpires",
+            "definition" : "When the retiring secret stops working.",
+            "min" : 0,
+            "max" : "1",
+            "type" : [{
+              "code" : "instant"
+            }],
+            "base" : {
+              "path" : "ClientApplication.retiringSecretExpires",
               "min" : 0,
               "max" : "1"
             }

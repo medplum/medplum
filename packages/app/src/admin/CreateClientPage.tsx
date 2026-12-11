@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Button, Group, List, Stack, Text, TextInput, Title } from '@mantine/core';
+import { Alert, Button, Group, List, Stack, Text, TextInput, Title } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
 import { normalizeErrorString, normalizeOperationOutcome } from '@medplum/core';
 import type { AccessPolicy, ClientApplication, OperationOutcome, Reference } from '@medplum/fhirtypes';
 import { Form, FormSection, getErrorsForInput, MedplumLink, useMedplum } from '@medplum/react';
 import type { JSX } from 'react';
 import { useState } from 'react';
+import { CopyableValue } from '../components/CopyableValue';
 import { getProjectId } from '../utils';
 import { AccessPolicyInput } from './AccessPolicyInput';
 
@@ -82,8 +83,13 @@ export function CreateClientPage(): JSX.Element {
           </Stack>
         )}
         {client && (
-          <div data-testid="success">
+          <Stack data-testid="success">
             <Text>Client created</Text>
+            <Alert color="yellow" title="Copy the client secret now">
+              The secret is shown only once. If you lose it, rotate the secret to get a new one.
+            </Alert>
+            <CopyableValue label="Client ID" value={client.id as string} />
+            <CopyableValue label="Client secret" value={client.secret as string} />
             <List>
               <List.Item>
                 <MedplumLink to={client}>Go to new client</MedplumLink>
@@ -92,7 +98,7 @@ export function CreateClientPage(): JSX.Element {
                 <MedplumLink to="/admin/clients">Back to clients list</MedplumLink>
               </List.Item>
             </List>
-          </div>
+          </Stack>
         )}
       </Form>
     </>
