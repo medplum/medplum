@@ -62598,12 +62598,8 @@
           "description": "Image of the bot.",
           "$ref": "#/definitions/Attachment"
         },
-        "cronTiming": {
-          "description": "A schedule for the bot to be executed. A string schedule is a five-field cron expression; bots run at most once a minute, so a seconds field is not supported. The Timing schedule, cronTiming, is deprecated and will be removed in v6; use cronString instead.",
-          "$ref": "#/definitions/Timing"
-        },
         "cronString": {
-          "description": "A schedule for the bot to be executed. A string schedule is a five-field cron expression; bots run at most once a minute, so a seconds field is not supported. The Timing schedule, cronTiming, is deprecated and will be removed in v6; use cronString instead.",
+          "description": "A schedule for the bot to be executed, as a five-field cron expression; bots run at most once a minute, so a seconds field is not supported.",
           "$ref": "#/definitions/string"
         },
         "category": {

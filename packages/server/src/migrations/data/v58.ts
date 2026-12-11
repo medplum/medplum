@@ -8,10 +8,9 @@ import {
   OperationOutcomeError,
   Operator,
 } from '@medplum/core';
-import type { Bot } from '@medplum/fhirtypes';
+import type { Bot, Timing } from '@medplum/fhirtypes';
 import type { SystemRepository } from '../../fhir/repo';
 import { getLogger } from '../../logger';
-import { convertTimingToCron, daysOfWeekConversion } from '../../workers/cron';
 import { prepareCustomMigrationJobData, runCustomMigration } from '../../workers/post-deploy-migration';
 import type { MigrationActionResult } from '../types';
 import type { CustomPostDeployMigration } from './types';
@@ -23,13 +22,18 @@ export const migration: CustomPostDeployMigration = {
     runCustomMigration(repo, job, jobData, (_client, results) => migrateBotCronTiming(repo, results)),
 };
 
+/** A Bot as stored before v6 removed `Bot.cronTiming`. */
+export type LegacyBot = Bot & { cronTiming?: Timing };
+
+const daysOfWeekConversion = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+
 // Bot.cronTiming is removed in v6 and writes reject new ones, so each remaining one is rewritten to the cronString
 // it already runs on; the schedule is unchanged, so the cron worker leaves its job alone.
 async function migrateBotCronTiming(repo: SystemRepository, results: MigrationActionResult[]): Promise<void> {
   const start = Date.now();
   let migratedCount = 0;
   let failedCount = 0;
-  await repo.processAllResources<Bot>(
+  await repo.processAllResources<LegacyBot>(
     {
       resourceType: 'Bot',
       count: DEFAULT_MAX_SEARCH_COUNT,
@@ -61,11 +65,11 @@ async function migrateBotCronTiming(repo: SystemRepository, results: MigrationAc
   }
 }
 
-// Keeps the schedule getCronStringForBot gives the Bot; a value that never produced one is dropped, since bot-1 rejects it
-function moveCronTimingToCronString(bot: Bot): Bot {
+// Keeps the schedule the cron worker ran the Bot on before v6; a value that never produced one is dropped, since bot-1 rejects it
+function moveCronTimingToCronString(bot: LegacyBot): Bot {
   const converted = bot.cronTiming && convertTimingToCron(bot.cronTiming);
   const scheduled = converted || bot.cronString;
-  const result = { ...bot, cronString: scheduled && isValidCronString(scheduled) ? scheduled : undefined };
+  const result: LegacyBot = { ...bot, cronString: scheduled && isValidCronString(scheduled) ? scheduled : undefined };
   delete result.cronTiming;
 
   if (bot.cronString && bot.cronString !== result.cronString) {
@@ -112,4 +116,47 @@ function isWellFormedTiming(timing: unknown): boolean {
     (dayOfWeek === undefined ||
       (Array.isArray(dayOfWeek) && dayOfWeek.every((day) => Object.hasOwn(daysOfWeekConversion, day))))
   );
+}
+
+/**
+ * Converts a Timing to the cron string the cron worker scheduled it as before v6.
+ * @param timing - The Bot's cronTiming.
+ * @returns The cron string, or undefined if the Timing has no repeat.
+ */
+export function convertTimingToCron(timing: Timing): string | undefined {
+  let minute = '0';
+  let hour = '*';
+  // The timing input doesn't have a feature for this
+  const dayOfMonth = '*';
+  // The timing input doesn't have a feature for this
+  const month = '*';
+  let dayOfWeek = '*';
+
+  if (!timing.repeat) {
+    return undefined;
+  }
+
+  // if period isn't available, we'll have it at 1
+  const repeat = timing.repeat.period ? timing.repeat.period : 1;
+
+  // Keep it a max rate of Once a minute for the time being
+  if (repeat > 24 && repeat < 60) {
+    // If more than once an hour we'll need to add to the rate of every Nth min
+    const timesAnHour = Math.ceil((24 * 60) / repeat);
+    minute = `*/${timesAnHour}`;
+  } else {
+    const timesADay = Math.ceil(24 / repeat);
+    hour = `*/${timesADay}`;
+  }
+
+  // Days of the week
+  const days = timing.repeat.dayOfWeek;
+  if (days) {
+    const daysCronFormat = [];
+    for (const day of days) {
+      daysCronFormat.push(daysOfWeekConversion[day]);
+    }
+    dayOfWeek = daysCronFormat.join(',');
+  }
+  return `${minute} ${hour} ${dayOfMonth} ${month} ${dayOfWeek}`;
 }

@@ -19,7 +19,6 @@ import type {
   Practitioner,
   Project,
   ProjectMembership,
-  Timing,
 } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import { randomUUID } from 'crypto';
@@ -33,9 +32,9 @@ import { getBinaryStorage } from '../storage/loader';
 import type { TestProjectResult } from '../test.setup';
 import { createTestProject, withTestContext } from '../test.setup';
 import type { CronJobData } from './cron';
-import { buildCronJobData, convertTimingToCron, execBot, getCronQueue } from './cron';
+import { buildCronJobData, execBot, getCronQueue } from './cron';
 import { getDispatchQueue } from './dispatch';
-import { findAndExecDispatchJob, writeLegacyBotCronTiming } from './test-utils';
+import { findAndExecDispatchJob } from './test-utils';
 
 describe('Cron Worker', () => {
   let botProject: Project;
@@ -56,26 +55,6 @@ describe('Cron Worker', () => {
   afterAll(async () => {
     await shutdownApp();
   });
-
-  test('Rejects writing the deprecated cronTiming, but saves a stored one unchanged', () =>
-    withTestContext(async () => {
-      const cronTiming: Timing = { repeat: { period: 2, periodUnit: 'd' } };
-      await expect(botRepo.createResource<Bot>({ resourceType: 'Bot', name: 'bot-1', cronTiming })).rejects.toThrow(
-        'Bot.cronTiming is deprecated'
-      );
-
-      const bot = await botRepo.createResource<Bot>({ resourceType: 'Bot', name: 'bot-1' });
-      await expect(botRepo.updateResource<Bot>({ ...bot, cronTiming })).rejects.toThrow('Bot.cronTiming is deprecated');
-
-      // A Bot stored before the deprecation keeps saving until migration v58 moves it onto cronString
-      const legacy = await writeLegacyBotCronTiming(bot, cronTiming);
-      await expect(botRepo.updateResource<Bot>({ ...legacy, description: 'edited' })).resolves.toMatchObject({
-        cronTiming,
-      });
-      await expect(botRepo.updateResource<Bot>({ ...legacy, cronTiming: undefined })).resolves.not.toHaveProperty(
-        'cronTiming'
-      );
-    }));
 
   test('should add a job to the queue when a bot with cronString added', async () => {
     // Add the bot and check that a job was added to the queue.
@@ -1025,58 +1004,4 @@ describe('Cron across linked projects', () => {
       expect(queue.removeJobScheduler).toHaveBeenCalledWith(`Cron/${cron.id}`);
       executeBotSpy.mockRestore();
     }));
-});
-
-describe('convertTimingToCron', () => {
-  test('cron pattern for repeating job 15 times a day', () => {
-    const timing = {
-      repeat: {
-        period: 15,
-      },
-    };
-
-    const expected = '0 */2 * * *';
-
-    const result = convertTimingToCron(timing);
-
-    expect(result).toStrictEqual(expected);
-  });
-
-  test('cron pattern for repeating job 48 times a day', () => {
-    const timing = {
-      repeat: {
-        period: 48,
-      },
-    };
-
-    const expected = '*/30 * * * *';
-
-    const result = convertTimingToCron(timing);
-
-    expect(result).toStrictEqual(expected);
-  });
-
-  test('cron pattern for specific days of the week', () => {
-    const timing = {
-      repeat: {
-        dayOfWeek: ['mon', 'wed', 'fri'] as ('mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun')[],
-      },
-    };
-
-    const expected = '0 */24 * * 1,3,5';
-
-    const result = convertTimingToCron(timing);
-
-    expect(result).toStrictEqual(expected);
-  });
-
-  test('cron pattern for no repeat period or days of the week', () => {
-    const timing = {};
-
-    const expected = undefined;
-
-    const result = convertTimingToCron(timing);
-
-    expect(result).toStrictEqual(expected);
-  });
 });

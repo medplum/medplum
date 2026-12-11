@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readJson } from '@medplum/definitions';
 import type { Bundle, StructureDefinition } from '@medplum/fhirtypes';
-import { getDataType, indexStructureDefinitionBundle } from './types';
+import { getDataType, indexStructureDefinitionBundle, parseStructureDefinition } from './types';
 import { generateTypeScriptDefinition, generateTypeScriptDefinitions } from './typescript';
 
 describe('generateTypeScriptDefinition', () => {
@@ -64,18 +64,50 @@ describe('generateTypeScriptDefinition', () => {
   });
 
   test('Deprecated type of a choice element', () => {
-    indexStructureDefinitionBundle(readJson('fhir/r4/profiles-medplum.json') as Bundle);
-    const result = generateTypeScriptDefinition(getDataType('Bot'), { getValueSetValues: () => [] });
-    expect(result).toMatch(/\* @deprecated\n\s*\*\/\n\s*cronTiming\?: Timing;/);
-    expect(result).not.toMatch(/\* @deprecated\n\s*\*\/\n\s*cronString\?: string;/);
+    const sd: StructureDefinition = {
+      resourceType: 'StructureDefinition',
+      url: 'https://example.com/StructureDefinition/Schedule',
+      name: 'Schedule',
+      status: 'active',
+      kind: 'resource',
+      abstract: false,
+      type: 'Schedule',
+      snapshot: {
+        element: [
+          { id: 'Schedule', path: 'Schedule', min: 0, max: '*' },
+          {
+            id: 'Schedule.run[x]',
+            path: 'Schedule.run[x]',
+            definition: 'When to run.',
+            min: 0,
+            max: '1',
+            type: [
+              {
+                extension: [
+                  {
+                    url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status',
+                    valueCode: 'deprecated',
+                  },
+                ],
+                code: 'Timing',
+              },
+              { code: 'string' },
+            ],
+          },
+        ],
+      },
+    };
+    const schema = parseStructureDefinition(sd);
+    const result = generateTypeScriptDefinition(schema, { getValueSetValues: () => [] });
+    expect(result).toMatch(/\* @deprecated\n\s*\*\/\n\s*runTiming\?: Timing;/);
+    expect(result).not.toMatch(/\* @deprecated\n\s*\*\/\n\s*runString\?: string;/);
 
-    const bot = getDataType('Bot');
-    const cron = { ...bot.elements['cron[x]'], description: '' };
+    const run = { ...schema.elements['run[x]'], description: '' };
     const undocumented = generateTypeScriptDefinition(
-      { ...bot, elements: { ...bot.elements, 'cron[x]': cron } },
+      { ...schema, elements: { ...schema.elements, 'run[x]': run } },
       { getValueSetValues: () => [] }
     );
-    expect(undocumented).toMatch(/\/\*\*\n\s*\* @deprecated\n\s*\*\/\n\s*cronTiming\?: Timing;/);
+    expect(undocumented).toMatch(/\/\*\*\n\s*\* @deprecated\n\s*\*\/\n\s*runTiming\?: Timing;/);
   });
 
   test('No elements', () => {
