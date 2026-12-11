@@ -95,7 +95,7 @@ Where `medplum-postgres-1` can be replaced with the name of your postgres docker
 If you'd prefer to install the dependencies directly, you can find installation instructions for the required services below:
 
 1. [Install PostgreSQL](https://www.postgresql.org/download/) (version 13+ required)
-2. [Install Valkey](https://valkey.io/download/) (or [Redis](https://redis.io/download) version 6+)
+2. [Install Valkey](https://valkey.io/download/) (any version) or [Redis](https://redis.io/download) version 7+
 
 After that, you will have to update the file `packages/server/medplum.config.json`
 
@@ -113,6 +113,18 @@ After that, you will have to update the file `packages/server/medplum.config.jso
     "password": "", // YOUR REDIS PASSWORD
   }
 ```
+
+## IP geolocation data (optional)
+
+The server can enrich logs with the ASN and country of client IP addresses using the free [DB-IP](https://db-ip.com) Lite databases. To enable this locally, download them into `packages/server/geoip`, where the server looks by default.
+
+From your root medplum directory run:
+
+```sh
+./scripts/download-geoip.sh
+```
+
+Without these files, the server runs normally and IP lookups are disabled.
 
 ## Run tests (optional)
 

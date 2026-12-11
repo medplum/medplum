@@ -128,6 +128,57 @@ describe('findTerminologyResource', () => {
       });
     }));
 
+  test('Project preference holds however many resources share the URL', () =>
+    withTestContext(async () => {
+      const url = 'http://example.com/cs-' + randomUUID();
+      const { project: other, repo: otherRepo } = await createTestProject({ withRepo: true });
+      for (let i = 0; i < 30; i++) {
+        await createCodeSystem(otherRepo, { url });
+      }
+
+      // Super Admin searches span all Projects, but unrelated ones must not displace base FHIR resources
+      const { repo: superAdminRepo } = await createTestProject({ withRepo: true, superAdmin: true });
+      const base = await createCodeSystem(getTestProjectSystemRepo(), { meta: { project: r4ProjectId }, url });
+      await expect(findTerminologyResource(superAdminRepo, 'CodeSystem', url)).resolves.toMatchObject({ id: base.id });
+
+      // Must not display resources from the Super Admin's own Project
+      const superAdminOwn = await createCodeSystem(superAdminRepo, { url, content: 'not-present' });
+      await expect(findTerminologyResource(superAdminRepo, 'CodeSystem', url)).resolves.toMatchObject({
+        id: superAdminOwn.id,
+      });
+
+      const { repo } = await createTestProject({ withRepo: true, project: linkTo(other) });
+      const own = await createCodeSystem(repo, { url, content: 'not-present' });
+      await expect(findTerminologyResource(repo, 'CodeSystem', url)).resolves.toMatchObject({ id: own.id });
+      await expect(findTerminologyResource(repo, 'CodeSystem', url, { ownProjectOnly: true })).resolves.toMatchObject({
+        id: own.id,
+      });
+    }));
+
+  test('Super Admin can resolve resources from unrelated Projects', () =>
+    withTestContext(async () => {
+      const url = 'http://example.com/cs-' + randomUUID();
+      const { project: other, repo: otherRepo } = await createTestProject({ withRepo: true });
+      for (let i = 0; i < 30; i++) {
+        await createCodeSystem(otherRepo, { url });
+      }
+
+      const { repo: superAdminRepo } = await createTestProject({ withRepo: true, superAdmin: true });
+      await expect(findTerminologyResource(superAdminRepo, 'CodeSystem', url)).resolves.toMatchObject({
+        meta: { project: other.id },
+      });
+    }));
+
+  test('Selects the version given in a versioned canonical URL', () =>
+    withTestContext(async () => {
+      const url = 'http://example.com/cs-' + randomUUID();
+      const { repo } = await createTestProject({ withRepo: true });
+      const v1 = await createCodeSystem(repo, { url, version: '1.0.0' });
+      await createCodeSystem(repo, { url, version: '2.0.0' });
+
+      await expect(findTerminologyResource(repo, 'CodeSystem', `${url}|1.0.0`)).resolves.toMatchObject({ id: v1.id });
+    }));
+
   test('Removes extended metadata from the resolved resource', () =>
     withTestContext(async () => {
       const url = 'http://example.com/cs-' + randomUUID();

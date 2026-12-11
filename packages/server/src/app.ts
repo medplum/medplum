@@ -40,6 +40,7 @@ import { sendOutcome } from './fhir/outcomes';
 import { fhirRouter } from './fhir/routes';
 import { loadStructureDefinitions } from './fhir/structure';
 import { fhircastSTU2Router, fhircastSTU3Router } from './fhircast/routes';
+import { initGeoIp } from './geoip';
 import { cleanupReservedDatabaseConnections, healthcheckHandler } from './healthcheck';
 import { cleanupHeartbeat, initHeartbeat } from './heartbeat';
 import { hl7BodyParser } from './hl7/parser';
@@ -61,7 +62,7 @@ import { initBinaryStorage } from './storage/loader';
 import { storageRouter } from './storage/routes';
 import { webhookRouter } from './webhook/routes';
 import { wellKnownRouter } from './wellknown';
-import { closeWorkers, initWorkers } from './workers';
+import { closeWorkers, initWorkers, runWorkers } from './workers';
 import { closeWebSockets, initWebSockets } from './ws/routes';
 
 let server: http.Server | undefined = undefined;
@@ -310,6 +311,8 @@ export async function initAppServices(config: ServerConfig): Promise<void> {
   await seedDatabase(config);
   await initKeys(config);
   initBinaryStorage(config.binaryStorage);
+  await initGeoIp(config);
+  runWorkers();
   initHeartbeat(config);
   initOtelHeartbeat();
   initServerRegistryHeartbeatListener();

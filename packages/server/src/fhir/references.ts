@@ -41,13 +41,18 @@ async function validateReferences(
   }
 }
 
-function isCheckableReference(propertyValue: TypedValue | TypedValue[]): boolean {
-  const valueType = Array.isArray(propertyValue) ? propertyValue[0].type : propertyValue.type;
-  return valueType === PropertyType.Reference;
-}
+const skippedReference = /^(?:%|#|https?:)/i;
+function isCheckableReference(propertyValue: TypedValue): boolean {
+  const { type: valueType, value } = propertyValue;
+  if (valueType !== PropertyType.Reference) {
+    return false;
+  }
+  const ref = value as Reference;
+  if (!ref.reference || ref.reference.match(skippedReference)) {
+    return false;
+  }
 
-function shouldValidateReference(ref: Reference): boolean {
-  return Boolean(ref.reference && !ref.reference.startsWith('%') && !ref.reference.startsWith('#'));
+  return true;
 }
 
 class ReferenceCollector implements CrawlerVisitor {
@@ -62,11 +67,7 @@ class ReferenceCollector implements CrawlerVisitor {
   ): void {
     const values = propertyValues.flat();
     for (const propertyValue of values) {
-      if (!isCheckableReference(propertyValue) || parent.type === PropertyType.Meta) {
-        return;
-      }
-
-      if (shouldValidateReference(propertyValue.value)) {
+      if (isCheckableReference(propertyValue) && parent.type !== PropertyType.Meta) {
         this.referencesByPath[path] = append(this.referencesByPath[path], propertyValue);
       }
     }
@@ -117,12 +118,16 @@ export async function validateResourceReferences<T extends Resource>(repo: Repos
   }
 }
 
+function isConditionalReference(reference: Reference | undefined): reference is Reference & { reference: string } {
+  return Boolean(reference?.reference?.includes?.('?'));
+}
+
 async function resolveReplacementReference(
   repo: Repository,
   reference: Reference | undefined,
   path: string
 ): Promise<Reference | undefined> {
-  if (!reference?.reference?.includes?.('?')) {
+  if (!isConditionalReference(reference)) {
     return undefined;
   }
 
@@ -151,12 +156,11 @@ export async function replaceConditionalReferences<T extends Resource>(repo: Rep
     toTypedValue(resource),
     {
       async visitPropertyAsync(parent, key, path, propertyValue, _schema) {
-        if (!isCheckableReference(propertyValue)) {
-          return;
-        }
-
         if (Array.isArray(propertyValue)) {
           for (let i = 0; i < propertyValue.length; i++) {
+            if (!isCheckableReference(propertyValue[i])) {
+              continue;
+            }
             const reference = propertyValue[i].value as Reference;
             const replacement = await resolveReplacementReference(repo, reference, path + '[' + i + ']');
 
@@ -164,7 +168,7 @@ export async function replaceConditionalReferences<T extends Resource>(repo: Rep
               parent.value[key][i] = replacement;
             }
           }
-        } else {
+        } else if (isCheckableReference(propertyValue)) {
           const reference = propertyValue.value as Reference;
           const replacement = await resolveReplacementReference(repo, reference, path);
 
@@ -178,6 +182,28 @@ export async function replaceConditionalReferences<T extends Resource>(repo: Rep
   );
 
   return resource;
+}
+
+/**
+ * Throws if the given resource contains a conditional reference (e.g., `Patient?identifier=123`).
+ * @param resource - The resource to check.
+ */
+export function rejectConditionalReferences(resource: Resource): void {
+  crawlTypedValue(
+    toTypedValue(resource),
+    {
+      visitProperty(_parent, _key, _path, propertyValues, _schema) {
+        for (const propertyValue of propertyValues.flat()) {
+          if (isCheckableReference(propertyValue) && isConditionalReference(propertyValue.value)) {
+            throw new OperationOutcomeError(
+              badRequest(`Conditional reference '${propertyValue.value.reference}' is not allowed`, propertyValue.path)
+            );
+          }
+        }
+      },
+    },
+    { skipMissingProperties: true }
+  );
 }
 
 /**

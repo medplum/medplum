@@ -1,6 +1,6 @@
 {
   "name": "@medplum/core",
-  "version": "5.2.17",
+  "version": "5.2.19",
   "description": "Medplum TS/JS Library",
   "keywords": [
     "medplum",
@@ -57,10 +57,10 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@medplum/definitions": "5.2.17",
-    "@medplum/fhirtypes": "5.2.17",
-    "fast-check": "4.10.2",
-    "@fast-check/vitest": "0.5.0"
+    "@medplum/definitions": "5.2.19",
+    "@medplum/fhirtypes": "5.2.19",
+    "fast-check": "4.11.0",
+    "@fast-check/vitest": "0.6.1"
   },
   "peerDependencies": {
     "pdfmake": "^0.2.5"

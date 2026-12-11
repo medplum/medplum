@@ -1,15 +1,25 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { BackgroundJobInteraction, FhirPathPatch, Filter, Operation, SearchRequest, WithId } from '@medplum/core';
+import type {
+  BackgroundJobInteraction,
+  ElementName,
+  FhirPathPatch,
+  Filter,
+  Operation,
+  SearchRequest,
+  WithId,
+} from '@medplum/core';
 import {
   AccessPolicyInteraction,
   accessPolicySupportsInteraction,
   allOk,
   append,
   badRequest,
+  copyElement,
   deepClone,
   deepEquals,
   DEFAULT_MAX_SEARCH_COUNT,
+  deleteElement,
   EMPTY,
   evalFhirPathTyped,
   extractAccountReferences,
@@ -20,9 +30,11 @@ import {
   gone,
   isGone,
   isNotFound,
+  isObject,
   isResource,
   isResourceType,
   isResourceWithId,
+  isString,
   isUUID,
   normalizeErrorString,
   normalizeOperationOutcome,
@@ -72,6 +84,7 @@ import assert from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { QueryResult, QueryResultRow } from 'pg';
+import { v7 } from 'uuid';
 import { getConfig } from '../config/loader';
 import { syntheticR4Project, systemResourceProjectId } from '../constants';
 import { AuthenticatedRequestContext, tryGetRequestContext } from '../context';
@@ -103,6 +116,7 @@ import {
   UpdateInteraction,
   VreadInteraction,
 } from '../util/auditevent';
+import { LogThrottle } from '../util/logthrottle';
 import { patchObject } from '../util/patch';
 import { addBackgroundJobs } from '../workers';
 import { addSubscriptionJobs } from '../workers/subscription';
@@ -129,13 +143,12 @@ import type {
 import type { ConnectionEntry } from './repository/repository-connections';
 import { RepositoryConnections } from './repository/repository-connections';
 import type { RepositoryContext } from './repository/repository-context';
-import type { CacheEntry } from './repository/resource-cache';
+import type { CacheEntry, ResourceCacheWrite } from './repository/resource-cache';
 import {
-  deleteResourceCacheEntries,
-  deleteResourceCacheEntry,
+  buildResourceCacheDelete,
+  buildResourceCacheSet,
   getResourceCacheEntries,
   getResourceCacheEntry,
-  setResourceCacheEntry,
 } from './repository/resource-cache';
 import type { HistoryRow } from './repository/row-builder';
 import {
@@ -163,6 +176,28 @@ import {
 } from './sharding';
 import type { Expression, PgQueryable } from './sql';
 import { Condition, Constant, DeleteQuery, Disjunction, InsertQuery, SelectQuery } from './sql';
+
+const accountsChangeLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
+
+function hasAccountReferences(meta: Meta | undefined): boolean {
+  return !!(meta?.account || meta?.accounts?.length);
+}
+
+function isAccountReference(value: unknown): value is Reference {
+  return isObject(value) && (value.reference === undefined || typeof value.reference === 'string');
+}
+
+function hasValidAccounts(resource: Resource): boolean {
+  const meta = resource.meta as unknown;
+  if (!isObject(meta)) {
+    return true;
+  }
+  if (meta.account !== undefined && !isAccountReference(meta.account)) {
+    return false;
+  }
+  const accounts = meta.accounts;
+  return accounts === undefined || (Array.isArray(accounts) && accounts.every(isAccountReference));
+}
 
 export interface InteractionOptions {
   verbose?: boolean;
@@ -644,7 +679,7 @@ export class Repository extends FhirRepository implements Disposable {
 
     const resourceWithId = {
       ...resource,
-      id: options?.assignedId && resource.id ? resource.id : this.generateId(),
+      id: options?.assignedId && resource.id ? resource.id : this.generateId(resource.resourceType),
     };
     const startTime = Date.now();
     try {
@@ -665,8 +700,17 @@ export class Repository extends FhirRepository implements Disposable {
     }
   }
 
-  generateId(): string {
-    return randomUUID();
+  /**
+   * Generates a new resource id or versionId.
+   *
+   * AuditEvent gets time-ordered v7 UUIDs: its volume is high and random v4 keys make every
+   * insert miss cache on the id/versionId btree indexes. Its creation time is already public in
+   * `recorded`. Other types keep v4 so ids do not reveal creation time.
+   * @param resourceType - The resource type the id is for.
+   * @returns The new id.
+   */
+  generateId(resourceType: ResourceType): string {
+    return resourceType === 'AuditEvent' ? v7() : randomUUID();
   }
 
   async readResource<T extends Resource>(
@@ -1057,6 +1101,9 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   private checkResourcePermissions<T extends Resource>(resource: T, interaction: AccessPolicyInteraction): WithId<T> {
+    if (!isString(resource.resourceType)) {
+      throw new OperationOutcomeError(badRequest('Invalid resource type'));
+    }
     if (!isResourceWithId(resource)) {
       throw new OperationOutcomeError(badRequest('Missing id'));
     }
@@ -1127,20 +1174,46 @@ export class Repository extends FhirRepository implements Disposable {
     let updated = await rewriteAttachments(RewriteMode.REFERENCE, this, deepClone(validatedResource));
     updated = await replaceConditionalReferences(this, updated);
 
+    // Server-assigned meta elements replace any client-provided values, including primitive ids and extensions.
+    // Overwriting rather than deleting keeps meta in V8's fast-property mode; undefined is omitted from JSON.
     const resultMeta: Meta = {
       ...updated.meta,
-      versionId: this.generateId(),
+      versionId: this.generateId(resourceType),
       lastUpdated: this.getLastUpdated(stored, validatedResource),
       author: this.getAuthor(),
       onBehalfOf: this.context.onBehalfOf,
       deleted: undefined,
     };
+    // Primitive ids and extensions are rare, so only delete the keys that exist.
+    // Named accesses keep these checks monomorphic.
+    const metaRecord = resultMeta as Record<string, unknown>;
+    if (metaRecord._versionId !== undefined) {
+      delete metaRecord._versionId;
+    }
+    if (metaRecord._lastUpdated !== undefined) {
+      delete metaRecord._lastUpdated;
+    }
+    if (metaRecord._author !== undefined) {
+      delete metaRecord._author;
+    }
+    if (metaRecord._onBehalfOf !== undefined) {
+      delete metaRecord._onBehalfOf;
+    }
+    if (metaRecord._deleted !== undefined) {
+      delete metaRecord._deleted;
+    }
 
     const result = { ...updated, meta: resultMeta };
 
     const projectId = this.getProjectId(stored, updated);
     if (projectId) {
+      if (!isUUID(projectId)) {
+        throw new OperationOutcomeError(badRequest('Invalid meta.project'));
+      }
       resultMeta.project = projectId;
+      if (metaRecord._project !== undefined) {
+        delete metaRecord._project;
+      }
     }
     const accounts = await this.getAccounts(stored, updated);
     if (accounts) {
@@ -1150,7 +1223,7 @@ export class Repository extends FhirRepository implements Disposable {
     resultMeta.compartment = this.getCompartments(result);
 
     // Validate resource after all modifications and touchups above are done
-    await validateRepositoryResource(this, result);
+    await validateRepositoryResource(this, result, existing);
     // If this is a Subscription resource we are creating, we want to make sure the user is not over their per-user limit
     if (create && result.resourceType === 'Subscription' && result.channel?.type === 'websocket') {
       const projectId = result.meta?.project;
@@ -1188,6 +1261,8 @@ export class Repository extends FhirRepository implements Disposable {
       // Check after the update
       throw new OperationOutcomeError(forbidden);
     }
+
+    this.logAccountsChange(existing, updated, accounts, result);
 
     await this.handleStorage(result, create);
     await this.postCommit(async () => this.handleBinaryUpdate(existing, result));
@@ -1252,7 +1327,7 @@ export class Repository extends FhirRepository implements Disposable {
     await getBinaryStorage().writeBinary(resource, undefined, resource.contentType, stream);
 
     // Remove the data field from the resource
-    resource.data = undefined;
+    deleteElement(resource, 'data');
   }
 
   /**
@@ -1262,16 +1337,10 @@ export class Repository extends FhirRepository implements Disposable {
    * @param create - Whether the resource is being create, or updated in place.
    */
   private async handleStorage(resource: WithId<Resource>, create: boolean): Promise<void> {
-    if (!this.isCacheOnly(resource)) {
+    if (this.isCacheOnly(resource)) {
+      await this.setCacheEntry(resource, { force: true });
+    } else {
       await this.writeToDatabase(resource, create);
-    }
-
-    // Skip writing AuditEvents to cache, since they are written in high volume but are seldom read by ID
-    if (resource.resourceType !== 'AuditEvent') {
-      await this.setCacheEntry(resource, { force: this.isCacheOnly(resource) });
-    } else if (!create) {
-      // Explicitly remove old AuditEvents from cache on update, to prevent stale reads from cache
-      await this.deleteCacheEntry(resource.resourceType, resource.id);
     }
 
     // Handle special cases for resource caching
@@ -1296,6 +1365,15 @@ export class Repository extends FhirRepository implements Disposable {
         await txRepo.writeResource(resource);
         await txRepo.writeResourceVersion(resource);
         await txRepo.writeLookupTables(resource, create);
+
+        // Queued on the transaction, so it reaches the cache together with its other writes when COMMIT returns
+        // Skip writing AuditEvents to cache, since they are written in high volume but are seldom read by ID
+        if (resource.resourceType !== 'AuditEvent') {
+          await txRepo.setCacheEntry(resource);
+        } else if (!create) {
+          // Explicitly remove old AuditEvents from cache on update, to prevent stale reads from cache
+          await txRepo.deleteCacheEntries(resource.resourceType, [resource.id]);
+        }
       },
       { resourceTypes: resource.resourceType, source: 'repo.writeToDatabase' }
     );
@@ -1567,10 +1645,10 @@ export class Repository extends FhirRepository implements Disposable {
           }
         }
         await txRepo.reindexResources(current);
+        await txRepo.deleteCacheEntries(resourceType, ids);
       },
       { resourceTypes: resourceType, source: 'repo.restoreResourceVersions' }
     );
-    await this.deleteCacheEntries(resourceType, ids);
   }
 
   /**
@@ -1687,7 +1765,9 @@ export class Repository extends FhirRepository implements Disposable {
 
       await preCommitValidation(this, resource, 'delete');
 
-      await this.deleteCacheEntry(resourceType, id);
+      // Also deleted after COMMIT below; deleting first means a cache failure aborts the delete instead of leaving
+      // the resource readable from cache
+      await this.deleteCacheEntries(resourceType, [id]);
 
       // Clean up per-user and project active sets for deleted WebSocket subscriptions
       if (resource.resourceType === 'Subscription' && resource.channel?.type === 'websocket') {
@@ -1726,7 +1806,7 @@ export class Repository extends FhirRepository implements Disposable {
 
             // FHIR logical delete: retain history and append a new deleted version. Instance
             // reads and vread of that version return HTTP 410 Gone; prior versions stay readable.
-            const versionId = txRepo.generateId();
+            const versionId = txRepo.generateId(resourceType);
             const lastUpdated = new Date();
 
             // Main table: empty content with deleted=true so search/read return 410, not 404.
@@ -1757,6 +1837,7 @@ export class Repository extends FhirRepository implements Disposable {
             );
 
             await txRepo.deleteFromLookupTables(resource);
+            await txRepo.deleteCacheEntries(resourceType, [id]);
 
             const durationMs = Date.now() - startTime;
 
@@ -1824,6 +1905,14 @@ export class Repository extends FhirRepository implements Disposable {
             fhirpathPatchTypedValue(toTypedValue(resource), params.operation as FhirPathPatch[]);
           } else {
             return txRepo.removeHiddenFields(resource); // No patch present, return unmodified
+          }
+
+          // The patch itself may have changed resourceType or id
+          if (resource.resourceType !== resourceType) {
+            throw new OperationOutcomeError(badRequest('Patch cannot change resource type'));
+          }
+          if (resource.id !== id) {
+            throw new OperationOutcomeError(badRequest('Patch cannot change resource ID'));
           }
 
           const result = await txRepo.updateResourceImpl(resource, false, options);
@@ -1913,7 +2002,7 @@ export class Repository extends FhirRepository implements Disposable {
           new InsertQuery(
             resourceType + '_History',
             deleteResult.map((res) => {
-              const versionId = txRepo.generateId();
+              const versionId = txRepo.generateId(resourceType);
               return {
                 id: res.id,
                 versionId,
@@ -1933,7 +2022,7 @@ export class Repository extends FhirRepository implements Disposable {
           { source: 'repo.expungeResources.tombstone' }
         );
 
-        await txRepo.postCommit(() => txRepo.deleteCacheEntries(resourceType, deletedIds));
+        await txRepo.deleteCacheEntries(resourceType, deletedIds);
 
         if (collectStorageKeys && historyResult.length > 0) {
           // Deliberately after the transaction commits: deleting stored objects is irreversible, and
@@ -2389,8 +2478,10 @@ export class Repository extends FhirRepository implements Disposable {
     }
 
     if (updated.resourceType === 'Login') {
-      // A Login joins its project once a membership is selected
-      return updated.membership ? resolveId(updated.project) : undefined;
+      // A Login joins its project once a membership is selected.
+      // Logins from before May 2026 can still hold the "Project/new" placeholder after selecting one.
+      const projectId = resolveId(updated.project);
+      return updated.membership && projectId && isUUID(projectId) ? projectId : undefined;
     }
 
     if (this.isSuperAdmin() && SuperAdminProjectIdEditableResourceTypes.includes(updated.resourceType)) {
@@ -2694,12 +2785,34 @@ export class Repository extends FhirRepository implements Disposable {
     }
     if (!extendedMode && input.meta) {
       const meta = input.meta;
+      // Assigning rather than deleting keeps meta in V8's fast-property mode; undefined is omitted from JSON.
+      // Named stores keep these accesses monomorphic.
       meta.author = undefined;
       meta.project = undefined;
       meta.account = undefined;
       meta.accounts = undefined;
       meta.compartment = undefined;
       meta.deleted = undefined;
+      // Primitive ids and extensions are rare, so only delete the keys that exist
+      const record = meta as Record<string, unknown>;
+      if (record._author !== undefined) {
+        delete record._author;
+      }
+      if (record._project !== undefined) {
+        delete record._project;
+      }
+      if (record._account !== undefined) {
+        delete record._account;
+      }
+      if (record._accounts !== undefined) {
+        delete record._accounts;
+      }
+      if (record._compartment !== undefined) {
+        delete record._compartment;
+      }
+      if (record._deleted !== undefined) {
+        delete record._deleted;
+      }
     }
     return input;
   }
@@ -2729,6 +2842,75 @@ export class Repository extends FhirRepository implements Disposable {
     }
   }
 
+  private logAccountsChange(
+    existing: Resource | undefined,
+    updated: Resource,
+    assigned: Reference[] | undefined,
+    result: Resource
+  ): void {
+    if (!hasValidAccounts(updated)) {
+      return;
+    }
+    if (
+      !assigned?.length &&
+      !hasAccountReferences(updated.meta) &&
+      !hasAccountReferences(result.meta) &&
+      !hasAccountReferences(existing?.meta)
+    ) {
+      // Fast path for the common case where no accounts are involved
+      return;
+    }
+
+    const isAdmin = this.isSuperAdmin() || this.isProjectAdmin();
+    if (isAdmin && this.context.extendedMode) {
+      // Admin is allowed to set accounts directly
+      return;
+    }
+
+    const toSet = (refs: Reference[] | undefined): Set<string> =>
+      new Set(refs?.map((r) => r.reference).filter((r): r is string => !!r));
+    const requested = toSet(extractAccountReferences(updated.meta));
+    const stored = toSet(extractAccountReferences(result.meta));
+    const serverAssigned = toSet([...(assigned ?? EMPTY), ...(extractAccountReferences(existing?.meta) ?? EMPTY)]);
+
+    const meta = result.meta;
+    const throttleKey = `${meta?.project}|${result.resourceType}|${meta?.onBehalfOf?.reference ?? meta?.author?.reference}`;
+    const log = (message: string, details: Record<string, unknown>): void => {
+      accountsChangeLogThrottle.maybeLog(`${message}|${throttleKey}`, (suppressed) =>
+        getLogger().warn(message, {
+          projectId: meta?.project,
+          resourceType: result.resourceType,
+          id: result.id,
+          author: meta?.author?.reference,
+          onBehalfOf: meta?.onBehalfOf?.reference,
+          serverAssigned: [...serverAssigned],
+          ...details,
+          suppressed,
+        })
+      );
+    };
+
+    if (!existing && !isAdmin) {
+      const rejected = [...requested].filter((r) => !serverAssigned.has(r));
+      if (rejected.length) {
+        log('Requested account would be rejected on create', {
+          accounts: rejected,
+          stored: rejected.filter((r) => stored.has(r)),
+        });
+      }
+      return;
+    }
+
+    const ignored = [...stored].filter((r) => !serverAssigned.has(r));
+    if (ignored.length) {
+      log('Requested account would be ignored', { interaction: existing ? 'update' : 'create', accounts: ignored });
+    }
+    const retained = [...serverAssigned].filter((r) => !stored.has(r));
+    if (retained.length) {
+      log('Removed account would be retained on update', { accounts: retained });
+    }
+  }
+
   /**
    * Overwrites readonly fields from a resource as defined by the access policy.
    * If no original (i.e., this is the first version), then blank them out.
@@ -2754,15 +2936,12 @@ export class Repository extends FhirRepository implements Disposable {
       fieldsToRestore.push(...policy.hiddenFields);
     }
     for (const field of fieldsToRestore) {
-      removeField(input, field);
-      // only top-level fields can be restored.
-      // choice-of-type fields technically aren't allowed in readonlyFields/hiddenFields,
-      // but that isn't currently enforced at write time, so exclude them here
-      if (original && !field.includes('.') && !field.endsWith('[x]')) {
-        const value = original[field as keyof T];
-        if (value) {
-          input[field as keyof T] = value;
-        }
+      // only top-level fields can be restored
+      if (original && !field.includes('.')) {
+        // Access policy field names are not checked against the resource type
+        copyElement(input, original, field as ElementName<T>);
+      } else {
+        removeField(input, field);
       }
     }
     return original ? fieldsToRestore : EMPTY;
@@ -2891,7 +3070,7 @@ export class Repository extends FhirRepository implements Disposable {
     logAuditEvent(auditEvent);
 
     if (getConfig().saveAuditEvents && isResource(resource) && resource?.resourceType !== 'AuditEvent') {
-      auditEvent.id = this.generateId();
+      auditEvent.id = this.generateId('AuditEvent');
       const profile = this.currentProject()?.defaultProfile?.find((o) => o.resourceType === 'AuditEvent')?.profile;
       if (profile?.length) {
         auditEvent.meta = { ...auditEvent.meta, profile };
@@ -3025,6 +3204,16 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   /**
+   * The connection queues the write until this repository's open transaction commits, or applies it immediately when there is none.
+   * @param write - The cache write.
+   */
+  private async queueCacheWrite(write: ResourceCacheWrite): Promise<void> {
+    this.assertUsable();
+    const { entry, scope } = this.callbackTarget();
+    await entry.connection.queueResourceCacheWrite(scope, write);
+  }
+
+  /**
    * Tries to read a cache entry from Redis by resource type and ID.
    * @param resourceType - The resource type.
    * @param id - The resource ID.
@@ -3038,7 +3227,7 @@ export class Repository extends FhirRepository implements Disposable {
     if (this.inOwnTransaction()) {
       return undefined;
     }
-    this.recordCacheAccess('read', resourceType, 'repo.getCacheEntry');
+    this.recordCacheRead(resourceType, 'repo.getCacheEntry');
     const entry = await getResourceCacheEntry<T>(resourceType, id);
     return this.cacheEntryOnShard(entry);
   }
@@ -3054,7 +3243,7 @@ export class Repository extends FhirRepository implements Disposable {
       return new Array(references.length);
     }
 
-    this.recordCacheAccess('read', getResourceTypesFromReferences(references), 'repo.getCacheEntries');
+    this.recordCacheRead(getResourceTypesFromReferences(references), 'repo.getCacheEntries');
     const entries = await getResourceCacheEntries(references);
     for (let i = 0; i < entries.length; i++) {
       entries[i] = this.cacheEntryOnShard(entries[i]);
@@ -3076,77 +3265,45 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   /**
-   * Writes a cache entry to Redis.
+   * Writes a cache entry to Redis, after COMMIT when in a transaction.
    * @param resource - The resource to cache.
    * @param options - Optional write options.
    * @param options.force - Create the entry even if it does not already exist.
    */
   private async setCacheEntry(resource: WithId<Resource>, options?: { force?: boolean }): Promise<void> {
-    // No cache access allowed mid-transaction
-    if (this.inOwnTransaction()) {
-      const cachedResource = deepClone(resource);
-      await this.postCommit(() => {
-        return this.setCacheEntry(cachedResource, options);
-      });
-      return;
-    }
-
-    this.recordCacheAccess('write', resource.resourceType, 'repo.setCacheEntry');
-    await setResourceCacheEntry(resource, getResourceTypeShardId(this.shardId, resource.resourceType), options);
+    await this.queueCacheWrite(
+      buildResourceCacheSet(resource, getResourceTypeShardId(this.shardId, resource.resourceType), options)
+    );
   }
 
   /**
-   * Deletes a cache entry from Redis.
-   * @param resourceType - The resource type.
-   * @param id - The resource ID.
-   */
-  private async deleteCacheEntry(resourceType: ResourceType, id: string): Promise<void> {
-    // No cache access allowed mid-transaction
-    if (this.inOwnTransaction()) {
-      await this.postCommit(() => this.deleteCacheEntry(resourceType, id));
-      return;
-    }
-
-    this.recordCacheAccess('write', resourceType, 'repo.deleteCacheEntry');
-    await deleteResourceCacheEntry(resourceType, id);
-  }
-
-  /**
-   * Deletes cache entries from Redis.
+   * Deletes cache entries from Redis, after COMMIT when in a transaction.
    * @param resourceType - The resource type.
    * @param ids - The resource IDs.
    */
-  private async deleteCacheEntries(resourceType: ResourceType, ids: string[]): Promise<void> {
-    // No cache access allowed mid-transaction
-    if (this.inOwnTransaction()) {
-      await this.postCommit(() => this.deleteCacheEntries(resourceType, ids));
-      return;
-    }
-
-    this.recordCacheAccess('write', resourceType, 'repo.deleteCacheEntries');
-    await deleteResourceCacheEntries(resourceType, ids);
+  private async deleteCacheEntries(resourceType: ResourceType, ids: readonly string[]): Promise<void> {
+    await this.queueCacheWrite(buildResourceCacheDelete(resourceType, ids));
   }
 
   /**
-   * Records a resource cache access against the shard-boundary inventory.
+   * Records a resource cache read against the shard-boundary inventory. Cache writes are recorded by the
+   * connection that applies them.
    *
-   * Called after each cache method's transaction guard, so it reflects an actual Redis round trip: a
-   * write deferred by an open transaction records later, when its post-commit callback re-enters.
+   * Called after each cache read's transaction guard, so it reflects an actual Redis round trip.
    *
    * Recorded against this repository's own shard rather than routed by the types it touches. A cache
    * access that spans shards is exactly what this inventory exists to surface, so it has to be logged
    * rather than rejected — and `resolveShardId` would throw on it. Revisit once the cache is
    * partitioned alongside the databases and a cache access has a shard of its own to resolve to.
-   * @param operation - Whether the access reads or writes.
-   * @param resourceTypes - The resource types the access touches.
+   * @param resourceTypes - The resource types the read touches.
    * @param source - Short label identifying the call site.
    */
-  private recordCacheAccess(operation: 'read' | 'write', resourceTypes: ResourceTypeInput, source: string): void {
+  private recordCacheRead(resourceTypes: ResourceTypeInput, source: string): void {
     const types = normalizeResourceTypes(resourceTypes);
     if (types.size === 0) {
       return;
     }
-    this.connections.entryFor(this.shardId).connection.recordResourceAccess('cache', operation, types, source);
+    this.connections.entryFor(this.shardId).connection.recordResourceAccess('cache', 'read', types, source);
   }
 
   async ensureInTransaction<TResult>(
@@ -3433,11 +3590,7 @@ const superAdminProjectFields = [
 function replaceSuperAdminProjectFields(project: Project, existing: Project | undefined): Project {
   const result = { ...project };
   for (const field of superAdminProjectFields) {
-    if (existing?.[field] === undefined) {
-      delete result[field];
-    } else {
-      Object.assign(result, { [field]: existing[field] });
-    }
+    copyElement(result, existing, field);
   }
   return result;
 }

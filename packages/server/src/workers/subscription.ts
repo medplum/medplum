@@ -5,7 +5,9 @@ import {
   AccessPolicyInteraction,
   ContentType,
   EMPTY,
+  OperationOutcomeError,
   Operator,
+  append,
   createReference,
   getExtension,
   getExtensionValue,
@@ -24,6 +26,7 @@ import {
 import type {
   Bot,
   ClientApplication,
+  Coding,
   Patient,
   Practitioner,
   Project,
@@ -38,7 +41,7 @@ import type { Job, MinimalJob } from 'bullmq';
 import { Queue, UnrecoverableError, Worker } from 'bullmq';
 import { createHmac } from 'node:crypto';
 import { executeBot } from '../bots/execute';
-import { canProjectReadBot } from '../bots/utils';
+import { canProjectReadBot, getRunAsProject, isBotEnabledForProject } from '../bots/utils';
 import { getConfig } from '../config/loader';
 import type { SubscriptionAutoDisableTrigger } from '../config/types';
 import { WEBSOCKET_SUB_PUBLISH_CHANNEL } from '../constants';
@@ -56,7 +59,6 @@ import type { ActiveSubscriptionEntry } from '../pubsub';
 import { cleanupActiveSubs, getActiveSubscriptions, publish, removeActiveSubscriptions } from '../pubsub';
 import { getCacheRedis } from '../redis';
 import { AuditEventOutcome, createSubscriptionAuditEvent } from '../util/auditevent';
-import { LogThrottle } from '../util/logthrottle';
 import { buildTraceparent } from '../util/tracing';
 import { isAllowedOutboundUrlForQueue, safeFetch } from '../util/url';
 import type { SubEventEntry, SubEventPayload } from '../ws/subscriptions';
@@ -91,10 +93,22 @@ const REQUEST_TIMEOUT = 120_000; // 120 seconds, 2 mins
 const MAX_JOB_ATTEMPTS = 19;
 
 /**
- * The default number of times a job will be attempted.
- * This can be overridden by the subscription-max-attempts extension.
+ * The default number of retries after the first attempt fails (5 attempts in total).
+ * This can be overridden by the subscription-max-attempts extension, which also counts retries.
  */
 const DEFAULT_ATTEMPTS = 4;
+
+/**
+ * The default number of retries for a failed Bot execution when subscription-max-attempts is not specified.
+ * Bot handlers are not guaranteed to be idempotent, so they run once unless retries are opted into.
+ */
+const DEFAULT_BOT_EXECUTION_FAILURE_ATTEMPTS = 0;
+
+/**
+ * Thrown when executeBot returns an unsuccessful result: the handler failed, or the invocation itself failed
+ * (for example, Lambda throttling). Errors thrown before the Bot is invoked use other error types.
+ */
+class BotExecutionFailedError extends OperationOutcomeError {}
 
 /**
  * The maximum number of attempts to get through the preamble (loading subscription and resource).
@@ -454,41 +468,27 @@ export async function addSubscriptionJobs(
   }
 
   if (wsSubEvents.length) {
-    logBinaryDataNotification(
-      resource,
-      'websocket',
-      wsSubEvents.map(([subscriptionId]) => subscriptionId)
-    );
     await publish(
       WEBSOCKET_SUB_PUBLISH_CHANNEL,
-      JSON.stringify({ resource, events: wsSubEvents } satisfies SubEventPayload)
+      JSON.stringify({ resource: removeBinaryData(resource), events: wsSubEvents } satisfies SubEventPayload)
     );
   }
 }
 
-const binaryDataLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
+const SUBSETTED_TAG: Coding = { system: 'http://hl7.org/fhir/v3/ObservationValue', code: 'SUBSETTED' };
 
 /**
- * Logs subscription notifications that include inline `Binary.data`.
- * The content is also available from binary storage, so subscribers should not need it in the notification.
- * @param resource - The resource sent to subscribers.
- * @param channel - The notification channel.
- * @param subscriptionIds - The subscriptions that receive the resource.
+ * Removes inline `Binary.data` from a resource sent to subscribers, and tags it as subsetted.
+ * Subscribers read the content from binary storage instead.
+ * @param resource - The resource to send.
+ * @returns The resource without `Binary.data`.
  */
-function logBinaryDataNotification(resource: Resource, channel: string, subscriptionIds: string[]): void {
+function removeBinaryData<T extends Resource>(resource: T): T {
   if (resource.resourceType !== 'Binary' || resource.data === undefined) {
-    return;
+    return resource;
   }
-  const project = resource.meta?.project;
-  binaryDataLogThrottle.maybeLog([project, channel, ...subscriptionIds].join('|'), (suppressed) => {
-    globalLogger.warn('Subscription notification includes Binary.data', {
-      binary: resource.id,
-      project,
-      channel,
-      subscriptions: subscriptionIds,
-      suppressed,
-    });
-  });
+  const { data: _data, ...rest } = resource;
+  return { ...rest, meta: { ...rest.meta, tag: append(rest.meta?.tag, SUBSETTED_TAG) } } as T;
 }
 
 /**
@@ -772,11 +772,7 @@ async function deliverSubscriptionJob(job: Job<SubscriptionJobData>, summary: Su
       using projectRepo = await getRepoForProject(versionedResource.meta.project);
       rewrittenResource = await rewriteAttachments(RewriteMode.PRESIGNED_URL, projectRepo, versionedResource);
     }
-    logBinaryDataNotification(
-      rewrittenResource,
-      subscription.channel.endpoint?.startsWith('Bot/') ? 'bot' : 'rest-hook',
-      [subscription.id]
-    );
+    rewrittenResource = removeBinaryData(rewrittenResource);
   } catch (err) {
     if (job.attemptsMade < MAX_PREAMBLE_ATTEMPTS) {
       throw err;
@@ -1070,11 +1066,13 @@ async function execBot(
   const body = interaction === 'delete' ? { deletedResource: resource } : resource;
   const headers = buildRestHookHeaders(job, subscription, resource, interaction, JSON.stringify(body));
 
-  await executeBot({
+  const runAsProject = await getRunAsProject(runAs, project);
+
+  const result = await executeBot({
     subscription,
     bot,
     runAs,
-    runAsProject: project,
+    runAsProject,
     requester,
     input: body,
     contentType: ContentType.FHIR_JSON,
@@ -1082,6 +1080,17 @@ async function execBot(
     traceId: ctx.traceId,
     headers,
   });
+
+  // When bots are not enabled on the runAs project, executeBot records an AuditEvent and
+  // returns { success: false, logResult: 'Bots not enabled' }; treat this project configuration
+  // state as a no-op rather than failing or retrying the subscription job.
+  if (!result.success && isBotEnabledForProject(runAsProject)) {
+    // Keep logResult (which may contain PHI) out of the error; it is already on the AuditEvent
+    throw new BotExecutionFailedError({
+      resourceType: 'OperationOutcome',
+      issue: [{ severity: 'error', code: 'processing', details: { text: `Bot execution failed (Bot/${bot.id})` } }],
+    });
+  }
 }
 
 async function catchJobError(
@@ -1093,7 +1102,8 @@ async function catchJobError(
 ): Promise<void> {
   const maxJobAttempts =
     getExtension(subscription, 'https://medplum.com/fhir/StructureDefinition/subscription-max-attempts')
-      ?.valueInteger ?? DEFAULT_ATTEMPTS;
+      ?.valueInteger ??
+    (err instanceof BotExecutionFailedError ? DEFAULT_BOT_EXECUTION_FAILURE_ATTEMPTS : DEFAULT_ATTEMPTS);
 
   if (job.attemptsMade >= maxJobAttempts) {
     // All retries exhausted - record as a final failure for auto-disable tracking
