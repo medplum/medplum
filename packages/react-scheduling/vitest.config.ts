@@ -44,6 +44,7 @@ export default defineConfig({
     maxWorkers: process.env.TEST_MAX_WORKERS ?? '75%',
     globals: true,
     environment: 'jsdom',
+    execArgv: ['--no-experimental-webstorage'],
     environmentOptions: {
       jsdom: {
         /* Base URL for relative links and window.location in component tests. */

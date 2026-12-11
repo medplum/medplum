@@ -22,6 +22,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    execArgv: ['--no-experimental-webstorage'],
     globals: true,
     setupFiles: ['./vitest.setup.ts'],
   },
