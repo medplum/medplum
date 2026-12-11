@@ -74,7 +74,7 @@
     "fast-glob": "3.3.3",
     "iconv-lite": "0.7.3",
     "semver": "7.8.6",
-    "tar": "8.1.2"
+    "tar": "8.1.3"
   },
   "devDependencies": {
     "@medplum/fhirtypes": "5.2.19",
