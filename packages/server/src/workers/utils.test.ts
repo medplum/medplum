@@ -486,6 +486,19 @@ describe('worker utils', () => {
       expect(queue.setGlobalRateLimit).not.toHaveBeenCalled();
     });
 
+    test('removes both limits when config values are null', async () => {
+      const queue = mockQueue();
+
+      await applyGlobalQueueLimits(queue, {
+        globalConcurrency: null,
+        limiter: null,
+      } as unknown as Partial<MedplumBullmqConfig>);
+      expect(queue.removeGlobalConcurrency).toHaveBeenCalledTimes(1);
+      expect(queue.removeGlobalRateLimit).toHaveBeenCalledTimes(1);
+      expect(queue.setGlobalConcurrency).not.toHaveBeenCalled();
+      expect(queue.setGlobalRateLimit).not.toHaveBeenCalled();
+    });
+
     test('rejects when the underlying call fails', async () => {
       const queue = mockQueue();
       vi.mocked(queue.setGlobalRateLimit).mockRejectedValue(new Error('redis down'));

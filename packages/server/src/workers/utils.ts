@@ -354,8 +354,9 @@ export async function applyGlobalQueueLimits(
   queue: Queue,
   config: Partial<MedplumBullmqConfig> | undefined
 ): Promise<void> {
-  const globalConcurrency = config?.globalConcurrency;
-  const limiter = config?.limiter;
+  // Config may come from JSON, where an explicit `null` means "unset", same as `undefined`
+  const globalConcurrency = config?.globalConcurrency ?? undefined;
+  const limiter = config?.limiter ?? undefined;
   validateGlobalQueueLimits(queue.name, globalConcurrency, limiter);
 
   if (globalConcurrency === undefined) {
