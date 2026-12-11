@@ -36,7 +36,10 @@ export const PackageIdentifierSystem = 'https://medplum.com/package';
  */
 export const PackageInstallTagSystem = 'https://medplum.com/package-install';
 
-/** Repeated on a `PackageInstallation`: one `Project.secret` name its config Questionnaire declares. */
+/**
+ * Repeated on a `PackageInstallation`: one `Project.secret` name the package holds, because `$install` wrote it for
+ * the package (or, while an install is in progress, is about to). Its bots see these names and no others.
+ */
 export const PackageInstallationSecretUrl = 'https://medplum.com/fhir/StructureDefinition/packageInstallation-secret';
 
 /** The impl project an installation linked, which ties a bot running from it to the installation. */
@@ -61,9 +64,9 @@ export function isMarkedImplProject(project: Project): boolean {
 }
 
 /**
- * Returns the secret names an installation's config Questionnaire declared.
+ * Returns the secret names an installation holds: those `$install` wrote for the package.
  * @param installation - The installation record.
- * @returns The declared `Project.secret` names.
+ * @returns The `Project.secret` names.
  */
 export function getInstallationSecretNames(installation: PackageInstallation): string[] {
   return (installation.extension ?? [])
@@ -89,12 +92,12 @@ export function searchProjectInstallations(
 }
 
 /**
- * Returns the `Project.secret` names a project's installations of a package declared, found by
+ * Returns the `Project.secret` names a project's installations of a package hold, found by
  * the impl project each installation linked.
  * @param systemRepo - System repository.
  * @param projectId - The installing project.
  * @param implProject - The package's impl project.
- * @returns The declared secret names; empty if the project has no installation linking it.
+ * @returns The secret names; empty if the project has no installation linking it.
  */
 export async function getPackageSecretNames(
   systemRepo: FhirRepository,
@@ -113,11 +116,11 @@ export async function getPackageSecretNames(
 }
 
 /**
- * Returns the `Project.secret` names a project's installations of the given packages declared, found by package id.
+ * Returns the `Project.secret` names a project's installations of the given packages hold, found by package id.
  * @param systemRepo - System repository.
  * @param projectId - The project the installations belong to.
  * @param packageIds - The package ids, as a bot's install tags carry them.
- * @returns The declared secret names; empty if the project has no installation of those packages.
+ * @returns The secret names; empty if the project has no installation of those packages.
  */
 export async function getTaggedPackageSecretNames(
   systemRepo: FhirRepository,

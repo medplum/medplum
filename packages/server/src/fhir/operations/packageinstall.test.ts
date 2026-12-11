@@ -50,6 +50,7 @@ import {
   PackageReleaseSetupBotUrl,
   PackageReleaseTargetUrl,
 } from './packageinstall';
+import { getInstallationSecretNames } from './utils/packages';
 
 class MockBinaryStorage {
   private content: string;
@@ -1391,7 +1392,7 @@ describe('PackageRelease $install', () => {
       expect(secretsWhenRun.WEBHOOK_SECRET).toBe('whsec-hook');
     });
 
-    test('Refuses a second package declaring a secret name another package declared', async () => {
+    test('Refuses a second package setting a secret name another package set', async () => {
       await installWithSettings('34.0.0', { API_KEY: 'sk-first-package', WEBHOOK_SECRET: 'whsec-first' });
 
       // A different package whose config Questionnaire asks for the same names.
@@ -1401,7 +1402,7 @@ describe('PackageRelease $install', () => {
       expect((await projectSecrets()).API_KEY).toBe('sk-first-package');
     });
 
-    test("A package's bots see only the secrets its installation declared", async () => {
+    test("A package's bots see only the secrets its installation set", async () => {
       // Another credential in the project, such as a platform key or another package's.
       await withTestContext(async () => {
         const current = await systemRepo.readResource<Project>('Project', customer.project.id);
@@ -1429,7 +1430,7 @@ describe('PackageRelease $install', () => {
       });
     }
 
-    test('Refuses to declare a secret the project already had', async () => {
+    test('Refuses to set a secret the project already had', async () => {
       // Set by the customer or the platform, not by a package.
       await setProjectSecrets([{ name: 'API_KEY', valueString: 'sk-customer' }]);
 
@@ -1468,6 +1469,54 @@ describe('PackageRelease $install', () => {
       expect(res.status).toBe(409);
       expect(await projectSecrets()).not.toHaveProperty('API_KEY');
       expect(await installationsFor(release)).toHaveLength(0);
+    });
+
+    test('A package does not get a secret it declares but was not given', async () => {
+      // WEBHOOK_SECRET is optional, and this install leaves it out.
+      const { implProject, setupBot } = await publishImplProjectWithSetupBot('test-setup-unset');
+      vi.spyOn(botExecute, 'executeBot').mockResolvedValue({ success: true, logResult: '', returnValue: undefined });
+      const options = { setupBot: 'test-setup-unset', implProject: implProject.id };
+      const release = await installWithSettings('38.0.0', { API_KEY: 'sk-package' }, options);
+
+      // The customer sets the name later, for their own use.
+      await withTestContext(async () => {
+        const current = await systemRepo.readResource<Project>('Project', customer.project.id);
+        await systemRepo.updateResource<Project>({
+          ...current,
+          secret: [...(current.secret ?? []), { name: 'WEBHOOK_SECRET', valueString: 'whsec-customer' }],
+        });
+      });
+      const runAs = { project: createReference(customer.project) } as ProjectMembership;
+      const secrets = await withTestContext(() => getBotSecrets(setupBot, runAs));
+      expect(secrets.API_KEY?.valueString).toBe('sk-package');
+      expect(secrets).not.toHaveProperty('WEBHOOK_SECRET');
+
+      // Nor can a reconfigure take it over.
+      const res = await installRelease(release, { API_KEY: 'sk-package', WEBHOOK_SECRET: 'whsec-package' });
+      expect(res.status).toBe(409);
+      expect(res.body.issue[0].details.text).toContain('WEBHOOK_SECRET is already set');
+      expect((await projectSecrets()).WEBHOOK_SECRET).toBe('whsec-customer');
+    });
+
+    test('A failed install that wrote no secrets holds none', async () => {
+      const bundle: Bundle = {
+        resourceType: 'Bundle',
+        type: 'transaction',
+        entry: [
+          { resource: questionnaireWithSecret(), request: { method: 'POST', url: 'Questionnaire' } },
+          // Invalid, so the install Bundle fails before any secret is written.
+          {
+            resource: { resourceType: 'Patient', birthDate: 'not a date' },
+            request: { method: 'POST', url: 'Patient' },
+          },
+        ],
+      };
+      const release = await publishRelease(bundle, { version: '39.0.0', project: customer.project.id });
+      expect((await installRelease(release, { API_KEY: 'sk-package' })).status).not.toBe(200);
+      const [installation] = await installationsFor(release);
+      expect(installation.status).toBe('error');
+      expect(getInstallationSecretNames(installation)).toStrictEqual([]);
+      expect(await projectSecrets()).not.toHaveProperty('API_KEY');
     });
 
     test('A bot the install wrote sees only the secrets its package declared', async () => {
@@ -2324,6 +2373,25 @@ describe('PackageRelease $install', () => {
       expect(res.status).toBe(400);
       expect(res.body.issue[0].details.text).toContain("beyond this project's default Bot access policy");
       expect(await installationsFor(release)).toHaveLength(0);
+    });
+
+    test('Keeps the compartment and write constraints of the default entry a declared entry falls within', async () => {
+      const compartment = { reference: 'Patient/' + randomUUID() };
+      const writeConstraint = [{ language: 'text/fhirpath' as const, expression: 'status = %before.status' }];
+      await setDefaultBotPolicy([{ resourceType: 'Observation', compartment, writeConstraint }]);
+      const release = await publishRelease(botBundle(false), {
+        project: customer.project.id,
+        ...declaring([{ resourceType: 'Observation', interaction: ['read', 'update'] }]),
+      });
+      expect((await install(release)).status).toBe(200);
+
+      const membership = await botMembership();
+      const policy = await withTestContext(() =>
+        systemRepo.readReference<AccessPolicy>(membership?.accessPolicy as Reference<AccessPolicy>)
+      );
+      expect(policy.resource).toStrictEqual([
+        { resourceType: 'Observation', interaction: ['read', 'update'], compartment, writeConstraint },
+      ]);
     });
 
     test('Removes the membership an earlier install made once the bot runs as its caller', async () => {

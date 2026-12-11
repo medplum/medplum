@@ -250,6 +250,8 @@ export async function packageInstallHandler(
     validateSettings(questionnaire, settings);
   }
   const secretNames = getSecretLinkIds(questionnaire);
+  // The secrets this install writes. A name the package declares but is not given stays out of its reach.
+  const answeredSecretNames = secretNames.filter((name) => settings[name] !== undefined);
   // Over the non-secret answers only: it is stored on the installation and in its AuditEvent.
   const configHash = computeConfigHash(withoutSecretSettings(questionnaire, settings));
 
@@ -258,7 +260,7 @@ export async function packageInstallHandler(
   const implProject = await resolveImplProject(systemRepo, packageRelease);
   const botPolicies = await readBotAccessPolicies(systemRepo, project, packageRelease);
 
-  await assertSecretsUnclaimed(systemRepo, project, packageRef, secretNames);
+  await assertSecretsUnclaimed(systemRepo, project, packageRef, answeredSecretNames);
 
   // Idempotent reconciliation: resolve what (if anything) is already installed.
   // Scoped to this project: the caller's searches also cover linked projects, and
@@ -282,19 +284,20 @@ export async function packageInstallHandler(
   }
   const skipInstallBundle = decision.skipInstallBundle;
 
-  // Mark the record `installing` for the duration of this attempt.
+  // Mark the record `installing` for the duration of this attempt, claiming the secrets it is about to write.
+  const ownedSecretNames = existing ? getInstallationSecretNames(existing) : [];
   let installation = await upsertInstalling(systemRepo, existing, project, packageRelease, membership.profile, {
     configHash,
     packageRef,
     packageId,
-    secretNames,
+    secretNames: [...new Set([...ownedSecretNames, ...answeredSecretNames])],
     implProject,
   });
 
   // Checked again now that this install's claims are recorded. Two packages installing at once can both pass the
-  // check above, but the later of them to get here sees the other's record, so no two go on with the same name.
+  // check above, but each then sees the other's record, so neither goes on with the same name.
   try {
-    assertNoOtherClaims(await searchProjectInstallations(systemRepo, project.id), packageRef, secretNames);
+    assertNoOtherClaims(await searchProjectInstallations(systemRepo, project.id), packageRef, answeredSecretNames);
   } catch (err) {
     await restoreInstallation(systemRepo, installation, existing);
     throw err;
@@ -349,9 +352,12 @@ export async function packageInstallHandler(
   } catch (err) {
     getLogger().error('Package install failed', { err, phase });
     const outcome = normalizeOperationOutcome(err);
-    await systemRepo.updateResource<PackageInstallation>(
-      setErrorState(installation, phase, outcome.issue?.[0]?.details?.text ?? 'Package install failed')
-    );
+    let failed = setErrorState(installation, phase, outcome.issue?.[0]?.details?.text ?? 'Package install failed');
+    if (!secretsWritten) {
+      // This attempt never wrote the secrets it claimed, so the package does not hold them.
+      failed = withSecretNames(failed, ownedSecretNames);
+    }
+    await systemRepo.updateResource<PackageInstallation>(failed);
     await recordInstallAuditEvent(ctx, {
       packageRelease,
       installation,
@@ -1009,7 +1015,8 @@ interface BotAccessPolicyDeclaration {
  *
  * Each policy lists concrete resource types, none of the project's configuration or identity types, and no write
  * access to `Bot`, which would let a bot rewrite other bots. When the project has a default Bot policy, every
- * declared entry must also be within an entry of that policy, and the policy keeps its compartment and IP rules.
+ * declared entry must also be within an entry of that policy, and keeps that entry's compartment and write
+ * constraints; the policy keeps the default's compartment and IP rules.
  * @param systemRepo - System repository.
  * @param project - The installing project.
  * @param packageRelease - The release being installed.
@@ -1054,17 +1061,18 @@ async function readBotAccessPolicies(
   if (defaultRef) {
     const defaultPolicy = await systemRepo.readReference<AccessPolicy>(defaultRef);
     for (const { bot, policy } of declarations) {
-      const broader = policy.resource?.find(
-        (entry) => !defaultPolicy.resource?.some((allowed) => isEntryWithin(entry, allowed))
-      );
-      if (broader) {
-        throw new OperationOutcomeError(
-          badRequest(
-            `The access policy declared for bot ${bot.value} grants ${broader.resourceType} beyond this project's ` +
-              'default Bot access policy'
-          )
-        );
-      }
+      policy.resource = policy.resource?.map((entry) => {
+        const allowed = defaultPolicy.resource?.find((candidate) => isEntryWithin(entry, candidate));
+        if (!allowed) {
+          throw new OperationOutcomeError(
+            badRequest(
+              `The access policy declared for bot ${bot.value} grants ${entry.resourceType} beyond this project's ` +
+                'default Bot access policy'
+            )
+          );
+        }
+        return withEntryLimits(entry, allowed);
+      });
       policy.compartment = defaultPolicy.compartment;
       policy.ipAccessRule = defaultPolicy.ipAccessRule;
     }
@@ -1080,25 +1088,55 @@ function copyPolicyEntry(entry: AccessPolicyResource): AccessPolicyResource {
   return { resourceType, readonly, interaction, criteria, hiddenFields, readonlyFields };
 }
 
-// The interactions a resource policy entry allows, as `buildAccessPolicy` reads it.
+// The interactions a resource policy entry allows, as core's access check reads it: `readonly` counts only when
+// `interaction` is absent, and an empty `interaction` allows nothing.
 function entryInteractions(entry: AccessPolicyResource): string[] {
-  if (entry.interaction?.length) {
+  if (entry.interaction) {
     return entry.interaction;
   }
   return entry.readonly ? [...READ_INTERACTIONS] : [...READ_INTERACTIONS, 'create', 'update', 'delete'];
 }
 
+// The elements of a default policy entry `isEntryWithin` accounts for. An entry with anything else limits access in a
+// way the check does not model, so no declared entry counts as within it.
+const MODELED_ENTRY_FIELDS = new Set([
+  'id',
+  'extension',
+  'resourceType',
+  'readonly',
+  'interaction',
+  'criteria',
+  'hiddenFields',
+  'readonlyFields',
+  'compartment',
+  'writeConstraint',
+]);
+
 // Whether a declared entry allows nothing that `allowed` does not: the same type (or `allowed` covers every type),
 // no other interactions, the same criteria if `allowed` has any, and at least its hidden and read-only fields.
+// `allowed`'s compartment and write constraints are not compared: `withEntryLimits` carries them over.
 function isEntryWithin(entry: AccessPolicyResource, allowed: AccessPolicyResource): boolean {
   const allowedInteractions = entryInteractions(allowed);
   return (
+    Object.keys(allowed).every((key) => MODELED_ENTRY_FIELDS.has(key)) &&
     (allowed.resourceType === entry.resourceType || allowed.resourceType === '*') &&
     entryInteractions(entry).every((i) => allowedInteractions.includes(i)) &&
     (!allowed.criteria || allowed.criteria === entry.criteria) &&
     (allowed.hiddenFields ?? []).every((f) => entry.hiddenFields?.includes(f)) &&
     (allowed.readonlyFields ?? []).every((f) => entry.readonlyFields?.includes(f))
   );
+}
+
+// Returns a declared entry limited to the compartment and write constraints of the default entry it is within.
+function withEntryLimits(entry: AccessPolicyResource, allowed: AccessPolicyResource): AccessPolicyResource {
+  const limited = { ...entry };
+  if (allowed.compartment) {
+    limited.compartment = allowed.compartment;
+  }
+  if (allowed.writeConstraint) {
+    limited.writeConstraint = allowed.writeConstraint;
+  }
+  return limited;
 }
 
 /**
@@ -1200,16 +1238,16 @@ function getSecretLinkIds(questionnaire: Questionnaire | undefined): string[] {
 }
 
 /**
- * Refuses a secret name this package may not declare in the project.
+ * Refuses a secret name this package may not write in the project.
  *
- * A package's bots see the secrets its installation declared, and `$install` writes its answers over them, so a
- * name is the package's only if no other package's installation declared it and it was not already set before this
- * package first declared it. Otherwise a package could read or replace another package's credential, or one the
- * customer or the platform set, such as `OPENAI_API_KEY`.
+ * A package's bots see the secrets `$install` wrote for it, and a later install writes over them, so a name is the
+ * package's only if no other package's installation holds it and it was not already set before this package first
+ * wrote it. Otherwise a package could read or replace another package's credential, or one the customer or the
+ * platform set, such as `OPENAI_API_KEY`.
  * @param systemRepo - System repository.
  * @param project - The installing project.
  * @param packageRef - The package being installed.
- * @param secretNames - The secret names its config Questionnaire declares.
+ * @param secretNames - The secret names this install will write.
  */
 async function assertSecretsUnclaimed(
   systemRepo: FhirRepository,
@@ -1223,24 +1261,24 @@ async function assertSecretsUnclaimed(
   const installations = await searchProjectInstallations(systemRepo, project.id);
   assertNoOtherClaims(installations, packageRef, secretNames);
 
-  const declaredBefore = new Set(
+  const ownedBefore = new Set(
     installations.filter((i) => i.package?.reference === packageRef).flatMap(getInstallationSecretNames)
   );
   const current = await systemRepo.readResource<Project>('Project', project.id);
   const alreadySet = secretNames.filter(
-    (name) => !declaredBefore.has(name) && current.secret?.some((setting) => setting.name === name)
+    (name) => !ownedBefore.has(name) && current.secret?.some((setting) => setting.name === name)
   );
   if (alreadySet.length > 0) {
     throw new OperationOutcomeError(
       conflict(
-        `Secret ${alreadySet.join(', ')} is already set in this project; a package can only declare a secret ` +
+        `Secret ${alreadySet.join(', ')} is already set in this project; a package can only set a secret ` +
           'that does not exist yet'
       )
     );
   }
 }
 
-// Refuses a secret name that another package's installation declared.
+// Refuses a secret name that another package's installation holds.
 function assertNoOtherClaims(installations: PackageInstallation[], packageRef: string, secretNames: string[]): void {
   for (const installation of installations) {
     if (installation.package?.reference === packageRef) {
@@ -1250,7 +1288,7 @@ function assertNoOtherClaims(installations: PackageInstallation[], packageRef: s
     if (claimed.length > 0) {
       throw new OperationOutcomeError(
         conflict(
-          `Secret ${claimed.join(', ')} is already declared by ${installation.package?.reference ?? 'another package'}` +
+          `Secret ${claimed.join(', ')} is already held by ${installation.package?.reference ?? 'another package'}` +
             ' installed in this project; two packages cannot share a secret name'
         )
       );
@@ -1579,7 +1617,7 @@ async function linkImplProject(
  * @param record.configHash - Hash of the non-secret install answers.
  * @param record.packageRef - The package being installed.
  * @param record.packageId - Its package id, which its bots' install tags carry.
- * @param record.secretNames - The secret names the config Questionnaire declares.
+ * @param record.secretNames - The secret names the package holds: those it wrote before, and those this install writes.
  * @param record.implProject - The impl project the install links, if any.
  * @returns The installation record, now `installing`.
  */
@@ -1656,6 +1694,16 @@ async function upsertInstalling(
     throw inProgress;
   }
   return resource;
+}
+
+// Replaces the secret names an installation holds.
+function withSecretNames(
+  installation: WithId<PackageInstallation>,
+  secretNames: string[]
+): WithId<PackageInstallation> {
+  const extension = (installation.extension ?? []).filter((e) => e.url !== PackageInstallationSecretUrl);
+  extension.push(...secretNames.map((name) => ({ url: PackageInstallationSecretUrl, valueString: name })));
+  return { ...installation, extension };
 }
 
 // Records the failed phase + error message so a re-invoke can resume correctly.
