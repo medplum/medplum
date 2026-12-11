@@ -860,8 +860,10 @@ export class Repository extends FhirRepository implements Disposable {
       if (auditEventsRead.length) {
         types.add('AuditEvent');
       }
+      // On a mid-batch throw, only reads 0..i were attempted
+      const readsAttempted = Math.min(i + 1, references.length);
       for (const type of types) {
-        this.recordInteractionDuration(ReadInteraction, type, durationMs / references.length);
+        this.recordInteractionDuration(ReadInteraction, type, durationMs / readsAttempted);
       }
 
       const logReads = (
