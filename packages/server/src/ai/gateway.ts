@@ -19,7 +19,7 @@ import { isSupportedAiCaller } from './access';
 import { getAiProvider } from './provider';
 import type { SseEvent } from './sse';
 import { formatSseEvent, readSseEvents } from './sse';
-import type { AiFormat, AiProvider, AnthropicMessagesApi, OpenAiTransport } from './types';
+import type { AiFormat, AnthropicMessagesApi, OpenAiTransport } from './types';
 import { AiUpstreamError, anthropicErrorType } from './types';
 
 export const AI_GATEWAY_PATHS = ['/ai', '/api/ai', '/projects/:projectId/ai', '/api/projects/:projectId/ai'];
@@ -106,7 +106,7 @@ function gatewayErrorHandler(err: unknown, req: Request, res: Response, next: Ne
 }
 
 /**
- * Rejects callers that may not use AI, and finds the project's AI provider.
+ * Rejects callers that may not use AI.
  * Runs before the body parser, so a rejected request body is never read.
  * @param req - The request.
  * @param res - The response.
@@ -118,18 +118,16 @@ function requireAiAccess(req: Request, res: Response, next: NextFunction): void 
     sendError(res, getFormat(req), 403, 'AI is not enabled for this account');
     return;
   }
-  const provider = getAiProvider(ctx.project);
-  if (!provider) {
-    sendError(res, getFormat(req), 400, 'No AI provider is configured for this project');
-    return;
-  }
-  res.locals.aiProvider = provider;
   next();
 }
 
 async function handleRequest(format: AiFormat, req: Request, res: Response): Promise<void> {
   const ctx = getAuthenticatedContext();
-  const provider = res.locals.aiProvider as AiProvider;
+  const provider = getAiProvider(ctx.project);
+  if (!provider) {
+    sendError(res, format, 400, 'No AI provider is configured for this project');
+    return;
+  }
   const body = req.body as Record<string, unknown> | undefined;
   const model = body?.model;
   if (!body || typeof model !== 'string') {

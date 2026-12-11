@@ -286,6 +286,14 @@ describe('AI gateway', () => {
       { type: 'not_found_error', message: 'Model not available' },
     ],
     [
+      Object.assign(new Error('The security token included in the request is invalid.'), {
+        name: 'UnrecognizedClientException',
+        $metadata: { httpStatusCode: 403 },
+      }),
+      500,
+      { type: 'api_error', message: 'Upstream model error' },
+    ],
+    [
       new Error('Could not load credentials from any providers'),
       500,
       { type: 'api_error', message: 'Upstream model error' },

@@ -62,15 +62,15 @@ export class BedrockProvider implements AiProvider {
         return decodeChunks(output.body);
       },
     };
+    const hostname = `bedrock-runtime.${region}.amazonaws.com`;
+    const signer = new SignatureV4({
+      service: 'bedrock',
+      region,
+      credentials: client.config.credentials,
+      sha256: client.config.sha256,
+    });
     this.openai = {
       post: async (path, body, signal) => {
-        const hostname = `bedrock-runtime.${region}.amazonaws.com`;
-        const signer = new SignatureV4({
-          service: 'bedrock',
-          region,
-          credentials: client.config.credentials,
-          sha256: client.config.sha256,
-        });
         const signed = await signer.sign({
           method: 'POST',
           protocol: 'https:',
@@ -94,20 +94,21 @@ export class BedrockProvider implements AiProvider {
    *
    * Request validation messages describe the request body, so they are returned as is unless they
    * name server-side resources. Every other error gets a generic message; the status identifies the failure.
-   * An upstream 401 means the server's own credentials were rejected, so it is returned as 500 and
-   * flagged as `misconfigured`. An upstream 403 means the server's IAM policy does not allow the model,
-   * so it is returned as 404.
+   * An `AccessDeniedException` means the server's IAM policy does not allow the model, so it is returned
+   * as 404. Any other upstream 401 or 403 means the server's own credentials were rejected (InvokeModel
+   * reports those as 403, such as `UnrecognizedClientException`), so it is returned as 500 and flagged as
+   * `misconfigured`. The OpenAI-format API reports rejected credentials as 401.
    * @param err - The error thrown by the Bedrock SDK, or an error response from the OpenAI-format API.
    * @returns The HTTP status, the message, and whether the server is misconfigured.
    */
   toError(err: unknown): AiProviderError {
     const e = err as { name?: string; $metadata?: { httpStatusCode?: number }; message?: string };
     const upstream = err instanceof AiUpstreamError ? err.status : (e.$metadata?.httpStatusCode ?? 500);
-    if (upstream === 401) {
-      return { status: 500, message: DEFAULT_ERROR_MESSAGE, misconfigured: true };
-    }
-    if (upstream === 403) {
+    if (upstream === 403 && (e.name === 'AccessDeniedException' || err instanceof AiUpstreamError)) {
       return { status: 404, message: 'Model not available', misconfigured: false };
+    }
+    if (upstream === 401 || upstream === 403) {
+      return { status: 500, message: DEFAULT_ERROR_MESSAGE, misconfigured: true };
     }
     const describesRequest = e.name === 'ValidationException' || err instanceof AiUpstreamError;
     const message =
