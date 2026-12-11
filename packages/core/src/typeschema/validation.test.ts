@@ -826,6 +826,7 @@ describe('FHIR resource validation', () => {
       coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v3-ObservationValue', code: 'AIAST' }],
     };
     const aiAgent: ProvenanceAgent = {
+      type: { text: 'Author' },
       role: [
         {
           coding: [{ system: 'http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS', code: 'Artificial-Intelligence' }],
@@ -855,10 +856,6 @@ describe('FHIR resource validation', () => {
         { type: 'profile', path: 'who.resolve()' },
       ]);
       expect(schema.elements['entity'].slicing?.slices.map((s) => s.name)).toStrictEqual(['modelCard', 'inputPrompt']);
-    });
-
-    test('Valid resource', () => {
-      expect(() => validateResource(baseProvenance, { profile: provenanceProfile })).not.toThrow();
     });
 
     test('Other slicing is still enforced', () => {

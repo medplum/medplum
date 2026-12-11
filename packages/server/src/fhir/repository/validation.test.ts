@@ -461,6 +461,28 @@ describe('Repository validation', () => {
         await expect(repo.createResource(withUnreadable)).resolves.toBeTruthy();
       }));
 
+    test.each(['current', 'historical'])('Checks caller access to the %s Device', async (version) =>
+      withTestContext(async () => {
+        const { repo } = await createTestProject({ withRepo: true });
+        const { repo: other } = await createTestProject({ withRepo: true });
+        const profile = await repo.createResource(
+          makeProvenanceProfile('http://hl7.org/fhir/StructureDefinition/Device')
+        );
+        const practitioner = await repo.createResource<Practitioner>({ resourceType: 'Practitioner' });
+        const local = await repo.createResource<Device>({ resourceType: 'Device' });
+        const remote = await other.createResource<Device>({ resourceType: 'Device' });
+        const reference = (device: Device): string =>
+          version === 'current' ? `Device/${device.id}` : `Device/${device.id}/_history/${device.meta?.versionId}`;
+        const write = (device: Device): Promise<Provenance> =>
+          repo.createResource(makeProvenance(profile, { reference: reference(device) }, practitioner));
+
+        await expect(write(local)).resolves.toMatchObject({
+          agent: [expect.anything(), { who: { reference: reference(local) } }],
+        });
+        await expect(write(remote)).rejects.toThrow("Incorrect number of values provided for slice 'device'");
+      })
+    );
+
     test('Target profile not loaded matches nothing', async () =>
       withTestContext(async () => {
         const { repo } = await createTestProject({ withRepo: true });
