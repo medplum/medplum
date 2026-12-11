@@ -23,6 +23,7 @@ import {
   sendBotResponse,
 } from '../../bots/utils';
 import { getAuthenticatedContext, requireNotSuperAdmin } from '../../context';
+import { getRawBody } from '../../response-locals';
 import { searchUnique } from '../searchunique';
 import { sendAsyncResponse } from './utils/asyncjobexecutor';
 
@@ -126,7 +127,7 @@ async function executeOperation(req: Request, res: Response): Promise<OperationO
     entryPoint: 'execute',
     runAsProject: ctx.project,
     requester: ctx.membership.profile,
-    input: req.method === 'POST' ? getBotBodyInput(bot, req.body, res.locals.rawBody) : req.query,
+    input: req.method === 'POST' ? getBotBodyInput(bot, req.body, getRawBody(res)) : req.query,
     contentType: req.header('content-type') as string,
     headers: getBotRequestHeaders(req),
     traceId: ctx.traceId,
