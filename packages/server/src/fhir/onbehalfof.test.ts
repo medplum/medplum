@@ -421,12 +421,9 @@ describe('On Behalf Of', () => {
         name: [{ given: ['Other'], family: 'Patient' }],
       });
 
-      const res1 = await request(app)
-        .put(`/fhir/R4/ProjectMembership/${membership.id}`)
-        .set('Authorization', 'Bearer ' + adminAccount.accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({ ...membership, profile: createReference(otherPatient) });
-      expect(res1).toHaveStatus(200);
+      // Project admins cannot change a membership's profile, so set it with the system repository
+      const projectRepo = await getProjectSystemRepo(adminAccount.project);
+      await projectRepo.updateResource<ProjectMembership>({ ...membership, profile: createReference(otherPatient) });
 
       for (const onBehalfOf of [getReferenceString(membership), getReferenceString(otherPatient)]) {
         const res2 = await request(app)
