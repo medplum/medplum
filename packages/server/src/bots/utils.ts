@@ -130,17 +130,11 @@ export function getBotRequestHeaders(
   req: Request | FhirRequest,
   omit: string[] = ['authorization']
 ): BotExecutionRequest['headers'] {
-  const headers = { ...req.headers };
-  for (const name of omit) {
-    delete headers[name];
-  }
-  const cookie = removeLoginCookies(headers.cookie);
-  if (cookie) {
-    headers.cookie = cookie;
-  } else {
-    delete headers.cookie;
-  }
-  return headers;
+  const headers = Object.fromEntries(
+    Object.entries(req.headers ?? {}).filter(([name]) => name !== 'cookie' && !omit.includes(name))
+  );
+  const cookie = omit.includes('cookie') ? undefined : removeLoginCookies(req.headers?.cookie);
+  return cookie ? { ...headers, cookie } : headers;
 }
 
 /**
@@ -155,11 +149,8 @@ export function getBotRequestHeaders(
 export function getBotDefaultHeaders(req: Request | FhirRequest, bot: WithId<Bot>): Record<string, string> | undefined {
   let defaultHeaders: Record<string, string> | undefined;
   if (bot.runAsUser) {
-    defaultHeaders = {};
     const cookie = removeLoginCookies(req.headers?.cookie);
-    if (cookie) {
-      defaultHeaders.Cookie = cookie;
-    }
+    defaultHeaders = cookie ? { Cookie: cookie } : {};
   }
   return defaultHeaders;
 }
