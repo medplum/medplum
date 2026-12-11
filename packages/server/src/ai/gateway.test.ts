@@ -311,6 +311,34 @@ describe('AI gateway', () => {
     expect(res.body).toStrictEqual({ type: 'error', error });
   });
 
+  test('Rejects a model that does not answer in the Anthropic format', async () => {
+    const completion = JSON.stringify({ object: 'chat.completion', choices: [] });
+    bedrock.on(InvokeModelCommand).resolves({
+      body: { transformToString: () => completion } as any,
+      contentType: 'application/json',
+    });
+    bedrock.on(InvokeModelWithResponseStreamCommand).resolves({
+      body: (async function* () {
+        yield { chunk: { bytes: new TextEncoder().encode(completion) } };
+      })() as any,
+      contentType: 'application/json',
+    });
+    const error = {
+      type: 'error',
+      error: { type: 'invalid_request_error', message: 'The model does not support the Anthropic Messages API' },
+    };
+
+    for (const stream of [false, true]) {
+      const res = await request(app)
+        .post('/ai/anthropic/v1/messages')
+        .set('x-api-key', accessToken)
+        .send({ model: 'us.amazon.ergo-1.0', max_tokens: 100, stream, messages: [{ role: 'user', content: 'Hi' }] });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toStrictEqual(error);
+    }
+  });
+
   test('Requires authentication', async () => {
     const res = await request(app)
       .post('/ai/anthropic/v1/messages')

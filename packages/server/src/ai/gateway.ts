@@ -24,6 +24,8 @@ import { AiUpstreamError, anthropicErrorType } from './types';
 
 export const AI_GATEWAY_PATHS = ['/ai', '/api/ai', '/projects/:projectId/ai', '/api/projects/:projectId/ai'];
 
+const NOT_ANTHROPIC_MESSAGES = 'The model does not support the Anthropic Messages API';
+
 /** The status recorded when the client closes the connection before the response completes. */
 const CLIENT_CLOSED_REQUEST = 499;
 
@@ -212,19 +214,30 @@ async function sendAnthropic(
     .map((b) => b.trim())
     .filter(Boolean);
 
+  // A provider may serve models that answer in another format, so check the response is an Anthropic message
   if (stream !== true) {
     const text = await api.createMessage(model, params, betas, signal);
-    recordAnthropicUsage(usage, JSON.parse(text));
+    const message = JSON.parse(text) as { type?: string };
+    if (message.type !== 'message') {
+      throw new AiUpstreamError(400, NOT_ANTHROPIC_MESSAGES);
+    }
+    recordAnthropicUsage(usage, message);
     res.status(200).type('application/json').send(text);
     return;
   }
 
-  const events = await api.streamMessage(model, params, betas, signal);
+  const events = (await api.streamMessage(model, params, betas, signal))[Symbol.asyncIterator]();
+  const first = await events.next();
+  if (first.done || (JSON.parse(first.value) as { type?: string }).type !== 'message_start') {
+    await events.return?.();
+    throw new AiUpstreamError(400, NOT_ANTHROPIC_MESSAGES);
+  }
   startEventStream(res);
   await writeEvents(
     res,
     (async function* () {
-      for await (const data of events) {
+      for (let next: IteratorResult<string> = first; !next.done; next = await events.next()) {
+        const data = next.value;
         const parsed = JSON.parse(data) as { type: string; message?: unknown };
         if (parsed.type === 'message_start') {
           recordAnthropicUsage(usage, parsed.message);
