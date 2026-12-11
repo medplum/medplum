@@ -40,6 +40,8 @@ import type {
 } from '@medplum/fhirtypes';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import type { MockInstance } from 'vitest';
+import { vi } from 'vitest';
 import { HTTP_HL7_ORG, LOINC, RXNORM, SNOMED, UCUM } from '../constants';
 import { ContentType } from '../contenttype';
 import { generateId } from '../crypto';
@@ -47,8 +49,6 @@ import { OperationOutcomeError, validationError } from '../outcomes';
 import { createReference, deepClone } from '../utils';
 import { indexStructureDefinitionBundle, loadDataType } from './types';
 import { validateResource, validateTypedValue } from './validation';
-import type { MockInstance } from 'vitest';
-import { vi } from 'vitest';
 
 const VALID_BP: Observation = {
   resourceType: 'Observation',
