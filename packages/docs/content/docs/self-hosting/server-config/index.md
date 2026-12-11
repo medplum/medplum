@@ -796,6 +796,12 @@ Optional flag to enable the MCP server beta.
 
 **Default:** `false`
 
+### aiGatewayEnabled
+
+Optional flag to enable the [AI gateway](/docs/ai/ai-gateway). Projects also need the `ai` feature and an AI provider.
+
+**Default:** `false`
+
 ### fission
 
 Optional config for Fission.io bots.
