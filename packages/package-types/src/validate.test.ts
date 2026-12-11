@@ -511,6 +511,13 @@ describe('bot access policies', () => {
       { resource: [{ resourceType: 'Patient', readonly: true, compartment: { reference: 'Patient/1' } } as never] },
       'access-policy-field-unknown',
     ],
+    ['Subscription', { resource: [{ resourceType: 'Subscription' }] }, 'access-policy-refused-type'],
+    [
+      'an empty interaction list',
+      { resource: [{ resourceType: 'Patient', interaction: [] }] },
+      'access-policy-interaction-empty',
+    ],
+    ['an entry without a type', { resource: [{ readonly: true } as never] }, 'access-policy-type-missing'],
   ])('refuses %s', (_, accessPolicy, code) => {
     expect(errorCodes(withWebhookPolicy(accessPolicy))).toEqual([code]);
   });

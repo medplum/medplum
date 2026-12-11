@@ -1,7 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { TARGET_ENVS } from './constants';
-import { PROJECT_ADMIN_RESOURCE_TYPES, PROTECTED_RESOURCE_TYPES } from './reserved-types';
+import {
+  DENIED_INSTALL_RESOURCE_TYPES,
+  PROJECT_ADMIN_RESOURCE_TYPES,
+  PROTECTED_RESOURCE_TYPES,
+} from './reserved-types';
 import type { BotAccessPolicy, BotAccessPolicyResource, ImplBot, PackageManifest } from './types';
 import { getImplBots, hasConsumerArtifacts } from './types';
 
@@ -525,6 +529,7 @@ const POLICY_RESOURCE_FIELDS = new Set([
   'readonlyFields',
 ]);
 const ADMIN_RESOURCE_TYPES = new Set([...PROJECT_ADMIN_RESOURCE_TYPES, ...PROTECTED_RESOURCE_TYPES]);
+const DENIED_INSTALL_TYPES = new Set(DENIED_INSTALL_RESOURCE_TYPES);
 
 /**
  * Checks what can be decided without a server about a consumer bot's
@@ -579,6 +584,10 @@ function checkBotAccessPolicyResource(
   const refuse = (code: string, message: string): void => {
     ctx.issues.push(err(code, `${label} accessPolicy ${message}`, path));
   };
+  if (!type) {
+    refuse('access-policy-type-missing', 'has an entry without a resourceType.');
+    return;
+  }
   for (const key of Object.keys(entry).filter((k) => !POLICY_RESOURCE_FIELDS.has(k))) {
     refuse('access-policy-field-unknown', `entry for ${type} has unsupported field "${key}".`);
   }
@@ -586,6 +595,14 @@ function checkBotAccessPolicyResource(
     refuse('access-policy-wildcard', 'may not use resourceType "*"; list each resource type the bot needs.');
   } else if (ADMIN_RESOURCE_TYPES.has(type)) {
     refuse('access-policy-admin-type', `may not grant ${type}, which only project admins or the system may access.`);
+  } else if (DENIED_INSTALL_TYPES.has(type)) {
+    refuse('access-policy-refused-type', `may not grant ${type}, which $install refuses to grant a package bot.`);
+  }
+  if (entry.interaction?.length === 0) {
+    refuse(
+      'access-policy-interaction-empty',
+      `entry for ${type} has an empty interaction list, which grants nothing; list the interactions, or remove the entry.`
+    );
   }
   for (const interaction of (entry.interaction ?? []).filter((x) => !POLICY_INTERACTIONS.has(x))) {
     refuse('access-policy-interaction-unknown', `entry for ${type} has unknown interaction "${interaction}".`);

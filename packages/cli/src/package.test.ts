@@ -4,6 +4,8 @@ import type { WithId } from '@medplum/core';
 import { allOk, badRequest, projectAdminResourceTypes, protectedResourceTypes } from '@medplum/core';
 import type { Bundle, Package, Project, ProjectMembership } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
+import type { PackageManifest } from '@medplum/package-types';
+import { evaluateManifestSource } from '@medplum/package-types';
 import type * as ChildProcess from 'node:child_process';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -12,6 +14,7 @@ import { join } from 'node:path';
 import type { Mock, MockInstance } from 'vitest';
 import { main } from '.';
 import type { PublishSummary } from './package-publish';
+import { publishPackage } from './package-publish';
 import { createMedplumClient } from './util/client';
 
 vi.mock('./util/client');
@@ -328,6 +331,15 @@ describe('CLI Marketplace packages', () => {
         return { ...bundle, entry, total: entry?.length ?? 0 };
       }) as typeof medplum.get);
     }
+
+    test('publishPackage refuses a manifest that fails validation, for harnesses that call it directly', async () => {
+      const source = manifestSource({ accessPolicy: "{ resource: [{ resourceType: 'Subscription' }] }" });
+      const { manifest } = evaluateManifestSource(source, join(packageDir, 'manifest.ts'));
+      await expect(
+        publishPackage(medplum, manifest as PackageManifest, packageDir, 'staging', { force: false })
+      ).rejects.toThrow('[access-policy-refused-type]');
+      expect(await medplum.searchResources('Package')).toHaveLength(0);
+    });
 
     test('never runs manifest code, even with --apply', async () => {
       const marker = join(packageDir, 'payload-ran');

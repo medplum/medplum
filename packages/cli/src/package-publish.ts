@@ -21,6 +21,7 @@ import {
   PACKAGE_RELEASE_SOURCE_REVISION_EXT,
   PACKAGE_RELEASE_TARGET_EXT,
   resolveWithinPackage,
+  validateManifestObject,
   versionedImplIdentifier,
 } from '@medplum/package-types';
 import { execFileSync } from 'node:child_process';
@@ -131,6 +132,13 @@ export async function publishPackage(
   target: TargetEnv,
   options: PublishOptions
 ): Promise<PublishSummary> {
+  // The CLI validates before calling this, but a harness calling it directly would otherwise skip the checks that
+  // only the validator makes, such as refusing a bot that asks for admin.
+  const errors = validateManifestObject(manifest).issues.filter((issue) => issue.severity === 'error');
+  if (errors.length > 0) {
+    const listed = errors.map((issue) => `[${issue.code}] ${issue.message}`).join('; ');
+    throw new Error(`Cannot publish: the manifest has ${errors.length} validation error(s): ${listed}`);
+  }
   const artifacts = buildPackage(manifest, { target, packageDir });
   const summary: PublishSummary = {
     packageId: artifacts.packageId,

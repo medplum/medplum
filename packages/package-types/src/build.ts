@@ -25,7 +25,7 @@ import {
   packageVersionRef,
   versionedImplIdentifier,
 } from './constants';
-import { PROJECT_ADMIN_RESOURCE_TYPES, PROTECTED_RESOURCE_TYPES } from './reserved-types';
+import { DENIED_INSTALL_RESOURCE_TYPES } from './reserved-types';
 import type { BotAccessPolicy, BotRuntime, Hooks, ImplBot, PackageManifest, TargetEnv } from './types';
 import { getImplBots, hasConsumerArtifacts, implVersioning } from './types';
 
@@ -119,17 +119,9 @@ function authoredInstallMeta(meta: Meta | undefined, packageId: string, version:
   return meta?.profile?.length ? { profile: meta.profile, tag } : { tag };
 }
 
-// Types a data bundle may not install. The `$install` hardening in
-// medplum/medplum#9490 refuses the project-admin and protected types and
-// Subscription. Bots and ClientApplications are refused here too: the manifest's
-// consumer and impl sections build them with the right runtime, identifiers and tags.
-const DATA_BUNDLE_REFUSED_TYPES = new Set([
-  ...PROJECT_ADMIN_RESOURCE_TYPES,
-  ...PROTECTED_RESOURCE_TYPES,
-  'Subscription',
-  'Bot',
-  'ClientApplication',
-]);
+// Types a data bundle may not install: those `$install` refuses, and Bots and ClientApplications, which the
+// manifest's consumer and impl sections build with the right runtime, identifiers and tags.
+const DATA_BUNDLE_REFUSED_TYPES = new Set([...DENIED_INSTALL_RESOURCE_TYPES, 'Bot', 'ClientApplication']);
 
 /**
  * Generates customer-side proxy bot code. The proxy keeps a stable identity
