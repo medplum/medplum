@@ -1704,6 +1704,14 @@ describe('AccessPolicy', () => {
       expect(repo.toCallerView(patient)).toStrictEqual({ resourceType: 'Patient', id: patient.id });
     });
 
+    test('Does not support Binary', () => {
+      const binary: WithId<Binary> = { resourceType: 'Binary', id: randomUUID(), contentType: 'text/plain' };
+      const repo = getRepository({ superAdmin: true, extendedMode: true });
+
+      // @ts-expect-error Binary is excluded by the type signature
+      expect(() => repo.toCallerView(binary)).toThrow('toCallerView does not support Binary');
+    });
+
     test('Returns the full resource to a super admin', () => {
       const patient = makePatient({ meta: {} });
       const repo = getRepository({ superAdmin: true, extendedMode: true });

@@ -2698,10 +2698,16 @@ export class Repository extends FhirRepository implements Disposable {
    * Returns a resource read or written outside this repository, such as by a system repository, as this
    * repository's caller would see it on a read. If the caller cannot read the resource, for example because
    * the write moved it out of their access policy or project, only its type and id are returned.
+   *
+   * Binary is not supported, because reading a Binary also checks its `securityContext`.
    * @param resource - The resource to return to the caller. It is not modified.
    * @returns A copy without the fields hidden from the caller.
    */
-  toCallerView<T extends Resource>(resource: WithId<T>): WithId<T> {
+  toCallerView<T extends Exclude<Resource, Binary>>(resource: WithId<T>): WithId<T> {
+    const resourceType: string = resource.resourceType;
+    if (resourceType === 'Binary') {
+      throw new Error('toCallerView does not support Binary');
+    }
     const readPolicy = this.canPerformInteraction(AccessPolicyInteraction.READ, resource);
     if (!readPolicy) {
       return { resourceType: resource.resourceType, id: resource.id } as WithId<T>;
