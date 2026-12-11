@@ -115,6 +115,8 @@ const skippedConstraintKeys: Record<string, boolean> = {
   'sdf-19': true, // FHIR Specification models only use FHIR defined types
 };
 
+const CONTAINED_PATH_REGEX = /\.contained\[\d+\]$/;
+
 export interface ValidatorOptions {
   profile?: StructureDefinition;
   collect?: {
@@ -138,6 +140,7 @@ class ResourceValidator implements CrawlerVisitor {
   private readonly issues: OperationOutcomeIssue[];
   private readonly root: TypedValue;
   private resourceStack: Resource[];
+  private readonly rootResourceStack: Resource[];
   private readonly schema: InternalTypeSchema;
   private readonly base64BinaryMaxBytes: number;
   private readonly collect: ValidatorOptions['collect'];
@@ -146,8 +149,10 @@ class ResourceValidator implements CrawlerVisitor {
     this.issues = [];
     this.root = typedValue;
     this.resourceStack = [];
+    this.rootResourceStack = [];
     if (isResource(typedValue.value)) {
       this.resourceStack.push(typedValue.value);
+      this.rootResourceStack.push(typedValue.value);
     }
     if (!options?.profile) {
       this.schema = getDataType(typedValue.type);
@@ -186,12 +191,29 @@ class ResourceValidator implements CrawlerVisitor {
     this.checkAdditionalProperties(obj, schema.elements, obj.path);
   }
 
+  onEnterObject(_path: string, obj: TypedValueWithPath, schema: InternalTypeSchema): void {
+    // Constraints defined on the type itself (e.g. `ref-1` and `ref-2` on Reference). The root is checked in `validate()`,
+    // and inner (backbone) types have no `kind`: their constraints are the parent element's, checked in `visitProperty()`.
+    // Log-only for now: violations are reported via `console.warn` but do not fail validation.
+    if (schema.kind && obj.value !== this.root.value) {
+      const issueCount = this.issues.length;
+      this.constraintsCheck(obj, schema);
+      for (const issue of this.issues.splice(issueCount)) {
+        console.warn(`Type constraint violation (log-only): ${issue.details?.text} (${issue.expression?.[0]})`);
+      }
+    }
+  }
+
   onEnterResource(_path: string, obj: TypedValueWithPath): void {
     this.resourceStack.push(obj.value);
+    // A contained resource shares its container's root: local references (`#id`) resolve against the container
+    const isContained = CONTAINED_PATH_REGEX.test(obj.path);
+    this.rootResourceStack.push(isContained ? (this.rootResourceStack.at(-1) ?? obj.value) : obj.value);
   }
 
   onExitResource(): void {
     this.resourceStack.pop();
+    this.rootResourceStack.pop();
   }
 
   visitProperty(
@@ -495,8 +517,9 @@ class ResourceValidator implements CrawlerVisitor {
       variables['%resource'] = toTypedValue(resource);
     }
 
-    if (isResource(this.root.value)) {
-      variables['%rootResource'] = this.root;
+    const rootResource = this.rootResourceStack.at(-1);
+    if (rootResource) {
+      variables['%rootResource'] = toTypedValue(rootResource);
     }
 
     try {

@@ -448,7 +448,8 @@ export function fhirPathEquals(x: TypedValue, y: TypedValue): TypedValue[] {
     return booleanToTypedValue(isQuantityEquivalent(xValue, yValue));
   }
   if (typeof xValue === 'object' && typeof yValue === 'object') {
-    return booleanToTypedValue(deepEquals(x, y));
+    // Identical objects are equal; avoids a deep comparison of large resources (e.g. `%rootResource = %resource`)
+    return booleanToTypedValue((xValue === yValue && x.type === y.type) || deepEquals(x, y));
   }
   return booleanToTypedValue(xValue === yValue);
 }

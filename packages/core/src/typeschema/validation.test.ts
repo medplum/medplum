@@ -40,6 +40,8 @@ import type {
 } from '@medplum/fhirtypes';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import type { MockInstance } from 'vitest';
+import { vi } from 'vitest';
 import { HTTP_HL7_ORG, LOINC, RXNORM, SNOMED, UCUM } from '../constants';
 import { ContentType } from '../contenttype';
 import { generateId } from '../crypto';
@@ -380,8 +382,9 @@ describe('FHIR resource validation', () => {
         },
       ],
     };
+    // The base ContactPoint constraint (cpt-2) also reports the missing system
     expect(() => validateResource(patient, { profile: patientProfile })).toThrow(
-      new OperationOutcomeError(validationError('Missing required property', ['Patient.telecom[0].system']))
+      'Missing required property (Patient.telecom[0].system)'
     );
   });
 
@@ -1073,10 +1076,16 @@ describe('FHIR resource validation', () => {
 
   test('Attachment.data respects base64Binary cap (fail > cap; pass == cap)', () => {
     const cap = 1536; // 1.5 KB
-    const p1: Patient = { resourceType: 'Patient', photo: [{ data: Buffer.alloc(cap + 1).toString('base64') }] };
+    const p1: Patient = {
+      resourceType: 'Patient',
+      photo: [{ contentType: ContentType.TEXT, data: Buffer.alloc(cap + 1).toString('base64') }],
+    };
     expect(() => validateResource(p1, { base64BinaryMaxBytes: cap })).toThrow('base64Binary exceeds 1536 bytes');
 
-    const p2: Patient = { resourceType: 'Patient', photo: [{ data: Buffer.alloc(cap).toString('base64') }] };
+    const p2: Patient = {
+      resourceType: 'Patient',
+      photo: [{ contentType: ContentType.TEXT, data: Buffer.alloc(cap).toString('base64') }],
+    };
     expect(() => validateResource(p2, { base64BinaryMaxBytes: cap })).not.toThrow();
   });
 
@@ -1675,7 +1684,7 @@ describe('FHIR resource validation', () => {
     const docRef: DocumentReference = {
       resourceType: 'DocumentReference',
       status: 'current',
-      content: [{ attachment: { data: 'aGVsbG8gd29ybGQ=' } }],
+      content: [{ attachment: { contentType: ContentType.TEXT, data: 'aGVsbG8gd29ybGQ=' } }],
 
       // Note that "relatesTo.target" must be a Reference to a DocumentReference
       // This reference to a Patient is invalid
@@ -1709,6 +1718,119 @@ describe('FHIR resource validation', () => {
     // Contained references should not generate validation warnings
     const issues = validateResource(observation);
     expect(issues).toHaveLength(0);
+  });
+
+  describe('Type-level constraints on nested values (log-only)', () => {
+    const patientP = { resourceType: 'Patient', id: 'p' } as const;
+    let warn: MockInstance<typeof console.warn>;
+
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    function expectLogged(key: string): void {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`Constraint ${key} not met`));
+    }
+
+    test('ref-1 logs local reference with no matching contained resource', () => {
+      const observation: Observation = {
+        resourceType: 'Observation',
+        status: 'final',
+        code: { text: 'test' },
+        subject: { reference: '#missing' },
+        contained: [patientP],
+      };
+      expect(validateResource(observation)).toHaveLength(0);
+      expectLogged('ref-1');
+    });
+
+    test('ref-1 resolves local reference in contained resource against its container', () => {
+      const container: Observation = {
+        resourceType: 'Observation',
+        status: 'final',
+        code: { text: 'test' },
+        contained: [
+          patientP,
+          { resourceType: 'Observation', id: 'o', status: 'final', code: { text: 'x' }, subject: { reference: '#p' } },
+        ],
+      };
+      expect(validateResource(container)).toHaveLength(0);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    test('ref-1 allows "#" only inside a contained resource', () => {
+      const inContained: Observation = {
+        resourceType: 'Observation',
+        status: 'final',
+        code: { text: 'test' },
+        contained: [
+          { resourceType: 'Observation', id: 'o', status: 'final', code: { text: 'x' }, subject: { reference: '#' } },
+        ],
+      };
+      expect(validateResource(inContained)).toHaveLength(0);
+
+      const topLevel: Observation = {
+        resourceType: 'Observation',
+        status: 'final',
+        code: { text: 'test' },
+        subject: { reference: '#' },
+      };
+      expect(validateResource(topLevel)).toHaveLength(0);
+      expectLogged('ref-1');
+    });
+
+    test('ref-1 resolves local reference in Bundle entry against the entry resource', () => {
+      const bundle = (contained: boolean): Bundle => ({
+        resourceType: 'Bundle',
+        type: 'collection',
+        entry: [
+          {
+            resource: {
+              resourceType: 'Observation',
+              status: 'final',
+              code: { text: 'test' },
+              subject: { reference: '#p' },
+              contained: contained ? [patientP] : undefined,
+            },
+          },
+        ],
+      });
+      expect(validateResource(bundle(true))).toHaveLength(0);
+      expect(warn).not.toHaveBeenCalled();
+      expect(validateResource(bundle(false))).toHaveLength(0);
+      expectLogged('ref-1');
+    });
+
+    test('ref-1 ignores a reference that has only primitive extensions', () => {
+      const observation = {
+        resourceType: 'Observation',
+        status: 'final',
+        code: { text: 'test' },
+        subject: { _reference: { extension: [{ url: 'http://example.com/ext', valueString: 'x' }] } },
+      } as unknown as Observation;
+      expect(validateResource(observation)).toHaveLength(0);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    test('ref-2 logs when none of reference, identifier, display or extension', () => {
+      const withSubject = (subject: Observation['subject']): Observation => ({
+        resourceType: 'Observation',
+        status: 'final',
+        code: { text: 'test' },
+        subject,
+      });
+      expect(validateResource(withSubject({ type: 'Patient' }))).toHaveLength(0);
+      expectLogged('ref-2');
+      expect(validateResource(withSubject({ display: 'Homer' }))).toHaveLength(0);
+      expect(validateResource(withSubject({ identifier: { value: '1' } }))).toHaveLength(0);
+      expect(
+        validateResource(withSubject({ extension: [{ url: 'http://example.com/ext', valueString: 'x' }] }))
+      ).toHaveLength(0);
+    });
   });
 
   test('Conditional reference type check', () => {

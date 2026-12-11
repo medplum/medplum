@@ -266,6 +266,8 @@ describe('Reference checks', () => {
       const patient: Patient = {
         resourceType: 'Patient',
         link: [{ type: 'refer', other: other as PatientLink['other'] }],
+        // Local references must resolve to a contained resource
+        contained: other.reference === '#template' ? [{ resourceType: 'Patient', id: 'template' }] : undefined,
       };
 
       await expect(repo.createResource(patient)).resolves.toBeDefined();
