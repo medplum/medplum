@@ -6,6 +6,7 @@ import { copyFileSync, existsSync } from 'fs';
 import path from 'path';
 import type { UserConfig } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { jsdomExecArgv } from '../../vitest-jsdom';
 
 dns.setDefaultResultOrder('verbatim');
 
@@ -50,6 +51,7 @@ export default defineConfig({
     maxWorkers: process.env.TEST_MAX_WORKERS ?? '75%',
     globals: true,
     environment: 'jsdom',
+    execArgv: jsdomExecArgv,
     setupFiles: './src/test.setup.ts',
     server: {
       deps: {
