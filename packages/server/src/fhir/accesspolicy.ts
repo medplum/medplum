@@ -20,6 +20,7 @@ import type {
   AccessPolicyResource,
   Bot,
   ClientApplication,
+  Expression,
   Project,
   ProjectMembership,
   ProjectMembershipAccess,
@@ -342,7 +343,19 @@ function addDefaultResourceTypes(resourcePolicies: AccessPolicyResource[]): void
   }
 }
 
-// Project admins manage Users and memberships, but cannot create them through the FHIR API
+/**
+ * Returns a write constraint that requires a resource's `project` reference to be exactly the admin's own Project.
+ * @param membership - The project admin's membership.
+ * @returns The write constraint expression.
+ */
+function ownProjectWriteConstraint(membership: ProjectMembership): Expression {
+  return {
+    language: 'text/fhirpath',
+    expression: `project.reference = 'Project/${resolveId(membership.project)}'`,
+  };
+}
+
+// Project admins can read, update, and delete Users and memberships, but cannot create Users through the FHIR API
 const adminNoCreateInteractions: AccessPolicyResource['interaction'] = [
   'read',
   'vread',
@@ -397,11 +410,18 @@ function applyProjectAdminAccessPolicy(
         interaction: ['read', 'vread', 'history', 'search'], // Read-only access to linked projects
       },
       {
-        // Memberships and Users are created through invite and the client and bot endpoints, which check
-        // the principal and credentials
+        // Memberships can be created directly in the admin's own project. Repository enforces reference checks on
+        // these writes regardless of the project's `checkReferencesOnWrite` setting. A separate create entry
+        // without readonlyFields keeps `project` and `user` on create, whether or not the body sets `meta.project`.
         resourceType: 'ProjectMembership',
         criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
-        readonlyFields: ['project', 'user', 'profile'],
+        interaction: ['create'],
+        writeConstraint: [ownProjectWriteConstraint(membership)],
+      },
+      {
+        resourceType: 'ProjectMembership',
+        criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
+        readonlyFields: ['project', 'user'],
         interaction: adminNoCreateInteractions,
       },
       {

@@ -47,7 +47,7 @@ import { initAppServices, shutdownApp } from '../app';
 import { registerNew } from '../auth/register';
 import { loadTestConfig } from '../config/loader';
 import { DatabaseMode, getDatabasePool } from '../database';
-import { globalLogger } from '../logger';
+import { getLogger, globalLogger } from '../logger';
 import { tryLogin } from '../oauth/utils';
 import type { TestProjectOptions } from '../test.setup';
 import { addTestUser, createTestProject, withTestContext } from '../test.setup';
@@ -2848,9 +2848,10 @@ describe('AccessPolicy', () => {
       expect(restored.meta?.project).toBe(testProject.id);
     }));
 
-  test('Project admin cannot create User or ProjectMembership, but can update and delete them', () =>
+  test('Project admin can create ProjectMembership but not User, and can update and delete them', () =>
     withTestContext(async () => {
       const project = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Test Project' });
+      expect(project.checkReferencesOnWrite).toBeUndefined();
       const otherProject = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Other' });
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
@@ -2864,21 +2865,13 @@ describe('AccessPolicy', () => {
         true
       );
 
-      // Users and memberships are created through invite, client, and bot endpoints instead
+      // Users are created through invite, client, and bot endpoints instead
       await expect(
         repo2.createResource<User>({
           resourceType: 'User',
           firstName: 'Own',
           lastName: 'User',
           project: createReference(project),
-        })
-      ).rejects.toThrow('Forbidden');
-      await expect(
-        repo2.createResource<ProjectMembership>({
-          resourceType: 'ProjectMembership',
-          project: createReference(project),
-          user: { reference: 'User/' + randomUUID() },
-          profile: { reference: 'Practitioner/' + randomUUID() },
         })
       ).rejects.toThrow('Forbidden');
 
@@ -2889,29 +2882,122 @@ describe('AccessPolicy', () => {
         project: createReference(project),
         meta: { project: project.id },
       });
-      const member = await systemRepo.createResource<ProjectMembership>({
+      const profile = await systemRepo.createResource<Practitioner>({
+        resourceType: 'Practitioner',
+        meta: { project: project.id },
+      });
+      const newMembership: ProjectMembership = {
         resourceType: 'ProjectMembership',
         project: createReference(project),
         user: createReference(user),
-        profile: { reference: 'Practitioner/' + randomUUID() },
-      });
+        profile: createReference(profile),
+      };
 
-      // Updates still work, with project and profile restored by readonlyFields
+      // A membership can only be created in the admin's own project; the project reference is not readable either
+      await expect(
+        repo2.createResource<ProjectMembership>({ ...newMembership, project: createReference(otherProject) })
+      ).rejects.toThrow('Invalid reference');
+
+      // References are checked even though the project does not set checkReferencesOnWrite
+      await expect(
+        repo2.createResource<ProjectMembership>({
+          ...newMembership,
+          profile: { reference: 'Practitioner/' + randomUUID() },
+        })
+      ).rejects.toThrow('Invalid reference');
+      await expect(
+        repo2.createResource<ProjectMembership>({
+          ...newMembership,
+          accessPolicy: { reference: 'AccessPolicy/' + randomUUID() },
+        })
+      ).rejects.toThrow('Invalid reference');
+
+      // The project reference must be exactly the admin's own project, even when it resolves there
+      await expect(
+        repo2.createResource<ProjectMembership>({
+          ...newMembership,
+          project: { reference: `Project/${project.id}/_history/${project.meta?.versionId}` },
+        })
+      ).rejects.toThrow('Forbidden');
+
+      // Neither a plain create nor one that sets meta.project (as a copy of an extended mode read does) drops the
+      // project or user, or matches an access policy entry with readonly fields
+      const warnSpy = vi.spyOn(getLogger(), 'warn');
+      const member = await repo2.createResource<ProjectMembership>(newMembership);
+      expect(member.project.reference).toBe(getReferenceString(project));
+      expect(member.user.reference).toBe(getReferenceString(user));
+      expect(member.profile).toStrictEqual(createReference(profile));
+      const withMeta = await repo2.createResource<ProjectMembership>({ ...newMembership, meta: { project: project.id } });
+      expect(withMeta.project.reference).toBe(getReferenceString(project));
+      expect(withMeta.user.reference).toBe(getReferenceString(user));
+      expect(warnSpy.mock.calls.filter(([msg]) => msg === 'Access policy field match after metadata')).toHaveLength(0);
+      warnSpy.mockRestore();
+
+      // Updates still work, with project restored by readonlyFields
       const updated = await repo2.updateResource<ProjectMembership>({
         ...member,
         admin: true,
         project: createReference(otherProject),
-        profile: { reference: 'Practitioner/' + randomUUID() },
       });
       expect(updated.admin).toBe(true);
       expect(updated.project.reference).toBe(getReferenceString(project));
-      expect(updated.profile).toStrictEqual(member.profile);
+
+      // Changed references are checked on update, so a profile or policy the admin cannot read is rejected
+      for (const change of [
+        { profile: { reference: 'Practitioner/' + randomUUID() } },
+        { accessPolicy: { reference: 'AccessPolicy/' + randomUUID() } },
+      ]) {
+        await expect(repo2.updateResource<ProjectMembership>({ ...updated, ...change })).rejects.toThrow(
+          'Invalid reference'
+        );
+      }
+      const otherProfile = await systemRepo.createResource<Practitioner>({
+        resourceType: 'Practitioner',
+        meta: { project: project.id },
+      });
+      const reassigned = await repo2.updateResource<ProjectMembership>({
+        ...updated,
+        profile: createReference(otherProfile),
+      });
+      expect(reassigned.profile).toStrictEqual(createReference(otherProfile));
+
+      // Unchanged access entries are not checked again, so an entry the admin cannot read stays while others change
+      const ownPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: project.id },
+      });
+      const otherPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: otherProject.id },
+      });
+      const withAccess = await systemRepo.updateResource<ProjectMembership>({
+        ...reassigned,
+        access: [{ policy: createReference(otherPolicy) }],
+      });
+      const added = await repo2.updateResource<ProjectMembership>({
+        ...withAccess,
+        access: [...(withAccess.access ?? []), { policy: createReference(ownPolicy) }],
+      });
+      expect(added.access?.map((a) => a.policy.reference)).toStrictEqual([
+        getReferenceString(otherPolicy),
+        getReferenceString(ownPolicy),
+      ]);
+      // A new entry is checked, and the error names its position in the full array
+      await expect(
+        repo2.updateResource<ProjectMembership>({
+          ...added,
+          access: [
+            ...(added.access ?? []),
+            { policy: createReference(otherPolicy), parameter: [{ name: 'x', valueString: 'y' }] },
+          ],
+        })
+      ).rejects.toThrow('ProjectMembership.access[2].policy');
       const updatedUser = await repo2.updateResource<User>({ ...user, firstName: 'Changed' });
       expect(updatedUser.firstName).toBe('Changed');
 
       // A PUT over a deleted resource is a create
       await repo2.deleteResource('ProjectMembership', member.id);
-      await expect(repo2.updateResource<ProjectMembership>(member)).rejects.toThrow('Forbidden');
+      await expect(repo2.updateResource<ProjectMembership>(member)).resolves.toMatchObject({ id: member.id });
       await repo2.deleteResource('User', user.id);
       await expect(repo2.updateResource<User>(user)).rejects.toThrow('Forbidden');
     }));

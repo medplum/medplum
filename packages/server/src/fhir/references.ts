@@ -8,6 +8,7 @@ import {
   crawlTypedValueAsync,
   createReference,
   createStructureIssue,
+  deepEquals,
   isResourceType,
   normalizeErrorString,
   OperationOutcomeError,
@@ -89,19 +90,59 @@ export function collectReferences(resource: Resource): Record<string, TypedValue
   return collector.getReferences();
 }
 
-export async function validateResourceReferences<T extends Resource>(repo: Repository, resource: T): Promise<void> {
+/**
+ * Returns true if a reference lies in a top-level element, or an entry of a top-level array, that the existing version
+ * holds unchanged.
+ * @param resource - The resource being written.
+ * @param existing - The current version of the resource.
+ * @param path - The JSON path of the reference, as emitted by the crawler.
+ * @returns True if the element containing the reference is unchanged.
+ */
+function isUnchangedReference(resource: Resource, existing: Resource, path: string): boolean {
+  const match = /^\w+\.(\w+)(?:\[(\d+)\])?/.exec(path);
+  if (!match) {
+    return false;
+  }
+  const [, key, index] = match;
+  const value = (resource as unknown as Record<string, unknown>)[key];
+  const previous = (existing as unknown as Record<string, unknown>)[key];
+  if (index === undefined) {
+    return deepEquals(value, previous);
+  }
+  if (!Array.isArray(value) || !Array.isArray(previous)) {
+    return false;
+  }
+  const element = value[Number(index)];
+  return previous.some((p) => deepEquals(element, p));
+}
+
+/**
+ * Checks that the references in a resource can be read by the repository's user.
+ * @param repo - The repository writing the resource.
+ * @param resource - The resource being written.
+ * @param existing - If set, only references in top-level elements or array entries that differ from this version are
+ * checked.
+ */
+export async function validateResourceReferences<T extends Resource>(
+  repo: Repository,
+  resource: T,
+  existing?: T
+): Promise<void> {
   const references = collectReferences(resource);
   const userReferences: TypedValueWithPath[] = [];
   const systemReferences: TypedValueWithPath[] = [];
   const validateSystemReferences = repo.isSuperAdmin();
 
   for (const path of Object.keys(references)) {
+    const values = existing
+      ? references[path].filter((r) => !isUnchangedReference(resource, existing, r.path))
+      : references[path];
     if (SYSTEM_REFERENCE_PATHS.includes(path)) {
       if (validateSystemReferences) {
-        systemReferences.push(...references[path]);
+        systemReferences.push(...values);
       }
     } else {
-      userReferences.push(...references[path]);
+      userReferences.push(...values);
     }
   }
 

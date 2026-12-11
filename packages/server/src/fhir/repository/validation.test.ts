@@ -8,6 +8,7 @@ import type {
   ElementDefinition,
   Observation,
   Patient,
+  ProjectMembership,
   StructureDefinition,
   ValueSet,
 } from '@medplum/fhirtypes';
@@ -17,7 +18,7 @@ import assert from 'node:assert';
 import { resolve } from 'path';
 import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
-import { createTestProject, withTestContext } from '../../test.setup';
+import { addTestUser, createTestProject, withTestContext } from '../../test.setup';
 import type { Repository } from '../repo';
 import { getProjectSystemRepo } from '../repo';
 
@@ -212,6 +213,55 @@ describe('Repository validation', () => {
         );
       }));
   });
+
+  test('ProjectMembership user must be readable by the author', async () =>
+    withTestContext(async () => {
+      const { project, repo } = await createTestProject({ withRepo: true, membership: { admin: true } });
+      const own = await addTestUser(project, {
+        resourceType: 'Patient',
+        accessPolicy: { resourceType: 'AccessPolicy' },
+      });
+      expect(own.user.project?.reference).toBe(`Project/${project.id}`);
+
+      const { project: otherProject } = await createTestProject();
+      const otherPatient = await addTestUser(otherProject, {
+        resourceType: 'Patient',
+        accessPolicy: { resourceType: 'AccessPolicy' },
+      });
+      expect(otherPatient.user.project?.reference).toBe(`Project/${otherProject.id}`);
+      const otherPractitioner = await addTestUser(otherProject);
+      expect(otherPractitioner.user.project).toBeUndefined();
+
+      const membership = {
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        profile: createReference(own.profile),
+      } satisfies Partial<ProjectMembership>;
+
+      // A project admin cannot name a User of another project, or a server-scoped User, by id
+      for (const user of [otherPatient.user, otherPractitioner.user]) {
+        await expect(
+          repo.createResource<ProjectMembership>({ ...membership, user: createReference(user) })
+        ).rejects.toThrow(`Cannot resolve 'User/${user.id}'`);
+      }
+
+      // A User of the admin's own project is allowed
+      const created = await repo.createResource<ProjectMembership>({ ...membership, user: createReference(own.user) });
+      expect(created.user?.reference).toBe(`User/${own.user.id}`);
+
+      // The system repository, used by invite, is not restricted
+      const systemRepo = await getProjectSystemRepo(project);
+      const invited = await systemRepo.createResource<ProjectMembership>({
+        ...membership,
+        user: createReference(otherPractitioner.user),
+      });
+
+      // The admin cannot read that server-scoped User, but can still update the membership, since its user is unchanged
+      await expect(repo.readResource('User', otherPractitioner.user.id)).rejects.toThrow();
+      const updated = await repo.updateResource<ProjectMembership>({ ...invited, active: false });
+      expect(updated.active).toBe(false);
+      expect(updated.user.reference).toBe(`User/${otherPractitioner.user.id}`);
+    }));
 
   test('DicomInstance raw must be readable by the author', async () =>
     withTestContext(async () => {

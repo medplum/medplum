@@ -24,7 +24,7 @@ Project Admins have the following privileges:
   - [`UserSecurityRequest`](/docs/api/fhir/medplum/usersecurityrequest) - used to [send custom emails](/docs/user-management/custom-emails#password-change-request-bot)
   - [`User`](/docs/api/fhir/medplum/user) - only for [project scoped users](/docs/user-management/project-vs-server-scoped-users#project-scoped-users)
 
-  Project admins can read, update, and delete `ProjectMembership` and `User` resources, but cannot create them through the FHIR API. Use [invite](/docs/user-management#invite-via-api), or the endpoints for creating [Bots](/docs/bots/bot-basics) and [ClientApplications](/docs/auth/client-credentials), instead.
+  Project admins can create, read, update, and delete `ProjectMembership` resources, but only in their own Project. When a Project admin creates a `ProjectMembership`, or adds or changes references in one (such as `user`, `profile`, `accessPolicy`, and `access` policies), those references are checked regardless of the Project's [`checkReferencesOnWrite`](/docs/self-hosting/project-settings) setting, and must resolve to resources the admin can read. References the admin leaves unchanged are not checked again. The `invitedBy` field, absolute URL references, and references to contained resources (`#id`) are not checked. Project admins can read, update, and delete `User` resources, but cannot create them through the FHIR API. Use [invite](/docs/user-management#invite-via-api), or the endpoints for creating [Bots](/docs/bots/bot-basics) and [ClientApplications](/docs/auth/client-credentials), instead.
 
 - **Impersonate users** - Project Admins are allowed to make API calls [on behalf of other users](/docs/auth/on-behalf-of)
 

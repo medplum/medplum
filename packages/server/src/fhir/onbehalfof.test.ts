@@ -421,7 +421,7 @@ describe('On Behalf Of', () => {
         name: [{ given: ['Other'], family: 'Patient' }],
       });
 
-      // Project admins cannot change a membership's profile, so set it with the system repository
+      // Project admins cannot point a membership at a profile in another project, so set it with the system repository
       const projectRepo = await getProjectSystemRepo(adminAccount.project);
       await projectRepo.updateResource<ProjectMembership>({ ...membership, profile: createReference(otherPatient) });
 
