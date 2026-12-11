@@ -462,6 +462,19 @@ describe('Generator', () => {
         }
         expect(schema).not.toContain('"HumanName_projectId_resourceId_idx"');
       });
+
+      test('Address replaces unscoped GIN indexes with project-scoped ones', () => {
+        const schemaBuilder = new FileBuilder();
+        buildSchema(schemaBuilder);
+        const schema = schemaBuilder.toString();
+
+        for (const column of ['address', 'city', 'country', 'postalCode', 'state', 'use']) {
+          expect(schema).not.toContain(`"Address_${column}_idx_tsv"`);
+          expect(schema).toContain(
+            `CREATE INDEX "Address_projectId_${column}_idx_tsv" ON "Address" USING gin ("projectId", `
+          );
+        }
+      });
     });
 
     describe('identity columns', () => {
