@@ -135,13 +135,20 @@ describe('AccessPolicy', () => {
           ],
         },
       });
-      expect(repo.getConfig().accessPolicy?.resource?.slice(0, 7)).toStrictEqual([
+      const secretFields = ['secret', 'secretHash', 'retiringSecret', 'retiringSecretHash', 'retiringSecretExpires'];
+      expect(repo.getConfig().accessPolicy?.resource?.slice(0, 9)).toStrictEqual([
         { resourceType: 'Patient' },
         { resourceType: 'Bot', criteria: 'Bot?name=Readonly', readonlyFields: ['system'] },
         { resourceType: 'Bot', criteria: 'Bot?name=Hidden', hiddenFields: ['system'] },
         { resourceType: 'Bot', criteria: 'Bot?_lastUpdated=gt2000-01-01', readonlyFields: ['system'] },
+        {
+          resourceType: 'ClientApplication',
+          criteria: 'ClientApplication?_lastUpdated=gt2000-01-01',
+          readonlyFields: secretFields,
+        },
         { resourceType: '*', criteria: '*?_lastUpdated=gt2000-01-01' },
         { resourceType: 'Bot', readonlyFields: ['identifier', 'system'] },
+        { resourceType: 'ClientApplication', readonlyFields: ['identifier', ...secretFields] },
         { resourceType: '*', readonlyFields: ['identifier'] },
       ]);
 

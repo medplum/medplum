@@ -135,6 +135,13 @@ class ProjectCloner {
   rewriteIds<T extends Resource>(resource: T): T {
     const resourceObj = JSON.parse(JSON.stringify(resource, (k, v) => this.rewriteKeyReplacer(k, v)));
 
+    if (resourceObj.resourceType === 'ClientApplication') {
+      // A cloned client must not share credentials with its source, so it starts without a secret
+      for (const field of ['secret', 'secretHash', 'retiringSecret', 'retiringSecretHash', 'retiringSecretExpires']) {
+        delete resourceObj[field];
+      }
+    }
+
     if (this.projectName) {
       switch (resource.resourceType) {
         case 'Project':

@@ -10,6 +10,7 @@ import type { SystemRepository } from './fhir/repo';
 import { getShardSystemRepo } from './fhir/repo';
 import { getAllShardsExceptGlobal, GLOBAL_SHARD_ID } from './fhir/sharding';
 import { globalLogger } from './logger';
+import { hashSecret, MIN_SECRET_LENGTH } from './oauth/secrets';
 import { rebuildR4SearchParameters } from './seeds/searchparameters';
 import { rebuildR4StructureDefinitions } from './seeds/structuredefinitions';
 import { rebuildR4ValueSets } from './seeds/valuesets';
@@ -89,13 +90,17 @@ async function createSuperAdmin(systemRepo: SystemRepository, config: ServerConf
       });
 
       if (config.defaultSuperAdminClientId && config.defaultSuperAdminClientSecret) {
-        // Use specified client ID and secret
+        // The one client whose secret is chosen by a person, the server operator, rather than generated.
+        // Checked here rather than at config load, so that existing servers with a shorter value still start.
+        if (config.defaultSuperAdminClientSecret.length < MIN_SECRET_LENGTH) {
+          throw new Error(`defaultSuperAdminClientSecret must be at least ${MIN_SECRET_LENGTH} characters`);
+        }
         const client = await txRepo.updateResource<ClientApplication>({
           meta: { project: superAdminProject.id },
           resourceType: 'ClientApplication',
           id: config.defaultSuperAdminClientId,
           name: 'Default Super Admin Client',
-          secret: config.defaultSuperAdminClientSecret,
+          secretHash: hashSecret(config.defaultSuperAdminClientSecret),
         });
 
         await txRepo.createResource<ProjectMembership>({
