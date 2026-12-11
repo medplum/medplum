@@ -1,7 +1,17 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import type { AccessPolicyResource, EncryptedSecret, Parameters, Project } from '@medplum/fhirtypes';
+import type { FhirRequest } from '@medplum/fhir-router';
+import type {
+  AccessPolicyResource,
+  Bundle,
+  EncryptedSecret,
+  Login,
+  Parameters,
+  Project,
+  ProjectMembership,
+  UserConfiguration,
+} from '@medplum/fhirtypes';
 import express from 'express';
 import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -9,15 +19,17 @@ import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import type { EncryptedSecretKeyConfig } from '../../config/types';
 import type { ServerConfig } from '../../config/utils';
+import { getAuthenticatedContext, runInAuthenticatedContext } from '../../context';
 import { createTestProject } from '../../test.setup';
 import { seal } from '../../util/secret-encryption';
 import type { SystemRepository } from '../repo';
 import { getProjectSystemRepo } from '../repo';
+import { encryptedSecretGetValueHandler, encryptedSecretSetValueHandler } from './encryptedsecret';
 
 const app = express();
 
 const fullAccess: AccessPolicyResource[] = [
-  { resourceType: 'EncryptedSecret', interaction: ['create', 'read', 'update'], operation: ['get-value'] },
+  { resourceType: 'EncryptedSecret', interaction: ['create', 'read', 'update'], operation: ['get-value', 'set-value'] },
 ];
 
 const testKey: EncryptedSecretKeyConfig = { kid: 'test', key: randomBytes(32).toString('base64'), status: 'active' };
@@ -44,8 +56,20 @@ describe('EncryptedSecret $set-value and $get-value', () => {
   async function setup(
     resource: AccessPolicyResource[],
     secret?: Partial<EncryptedSecret>
-  ): Promise<{ accessToken: string; project: WithId<Project>; secret: WithId<EncryptedSecret> }> {
-    const { accessToken, project } = await createTestProject({ withAccessToken: true, accessPolicy: { resource } });
+  ): Promise<{
+    accessToken: string;
+    project: WithId<Project>;
+    membership: WithId<ProjectMembership>;
+    login: WithId<Login>;
+    secret: WithId<EncryptedSecret>;
+  }> {
+    const { accessToken, project, membership, login } = await createTestProject({
+      withAccessToken: true,
+      accessPolicy: { resource },
+    });
+    if (!membership) {
+      throw new Error('Test project has no membership');
+    }
     const created = await systemRepo.createResource<EncryptedSecret>({
       resourceType: 'EncryptedSecret',
       meta: { project: project.id },
@@ -53,7 +77,7 @@ describe('EncryptedSecret $set-value and $get-value', () => {
       code: 'test-token',
       ...secret,
     });
-    return { accessToken, project, secret: created };
+    return { accessToken, project, membership, login, secret: created };
   }
 
   function setValue(accessToken: string, id: string, value: string): request.Test {
@@ -71,12 +95,14 @@ describe('EncryptedSecret $set-value and $get-value', () => {
   }
 
   test('Set and get value', async () => {
-    const { accessToken, secret } = await setup(fullAccess);
+    const { accessToken, membership, secret } = await setup(fullAccess);
 
     const setRes = await setValue(accessToken, secret.id, 'hunter2');
     expect(setRes.status).toBe(200);
     expect(setRes.body.encryptedValue).toBeDefined();
     expect(JSON.stringify(setRes.body)).not.toContain('hunter2');
+    const stored = await systemRepo.readResource<EncryptedSecret>('EncryptedSecret', secret.id);
+    expect(stored.meta?.author?.reference).toBe(membership.profile.reference);
 
     const getRes = await getValue(accessToken, secret.id);
     expect(getRes.status).toBe(200);
@@ -119,6 +145,100 @@ describe('EncryptedSecret $set-value and $get-value', () => {
     ]);
   });
 
+  test('Update access without a set-value grant is 403', async () => {
+    const { accessToken, secret } = await setup([{ resourceType: 'EncryptedSecret', interaction: ['read', 'update'] }]);
+    expect((await setValue(accessToken, secret.id, 'hunter2')).status).toBe(403);
+  });
+
+  test('set-value grant alone sets the value but does not return the resource', async () => {
+    const { accessToken, secret } = await setup([{ resourceType: 'EncryptedSecret', operation: ['set-value'] }]);
+    const res = await setValue(accessToken, secret.id, 'hunter2');
+    expect(res.status).toBe(200);
+    expect(res.body.resourceType).toBe('OperationOutcome');
+    const stored = await systemRepo.readResource<EncryptedSecret>('EncryptedSecret', secret.id);
+    expect(stored.encryptedValue).toBeDefined();
+  });
+
+  test('set-value and get-value run inside a transaction bundle', async () => {
+    const { accessToken, project } = await createTestProject({
+      withAccessToken: true,
+      accessPolicy: { resource: fullAccess },
+      project: { features: ['transaction-bundles'] },
+    });
+    const secret = await systemRepo.createResource<EncryptedSecret>({
+      resourceType: 'EncryptedSecret',
+      meta: { project: project.id },
+      status: 'active',
+      code: 'test-token',
+    });
+
+    const res = await request(app)
+      .post('/fhir/R4')
+      .auth(accessToken, { type: 'bearer' })
+      .send({
+        resourceType: 'Bundle',
+        type: 'transaction',
+        entry: [
+          {
+            request: { method: 'POST', url: `EncryptedSecret/${secret.id}/$set-value` },
+            resource: { resourceType: 'Parameters', parameter: [{ name: 'value', valueString: 'hunter2' }] },
+          },
+          // A transaction of operations alone cannot be routed (it names no resource types)
+          { request: { method: 'GET', url: `EncryptedSecret/${secret.id}` } },
+        ],
+      } satisfies Bundle);
+    expect(res.status).toBe(200);
+    expect((await getValue(accessToken, secret.id)).body.parameter[0].valueString).toBe('hunter2');
+
+    const getRes = await request(app)
+      .post('/fhir/R4')
+      .auth(accessToken, { type: 'bearer' })
+      .send({
+        resourceType: 'Bundle',
+        type: 'transaction',
+        entry: [
+          { request: { method: 'POST', url: `EncryptedSecret/${secret.id}/$get-value` } },
+          { request: { method: 'GET', url: `EncryptedSecret/${secret.id}` } },
+        ],
+      } satisfies Bundle);
+    expect(getRes.status).toBe(200);
+    expect(getRes.body.entry[0].resource.parameter[0].valueString).toBe('hunter2');
+  });
+
+  test('set-value in a transaction bundle rolls back with the bundle', async () => {
+    const { accessToken, project } = await createTestProject({
+      withAccessToken: true,
+      accessPolicy: { resource: fullAccess },
+      project: { features: ['transaction-bundles'] },
+    });
+    const secret = await systemRepo.createResource<EncryptedSecret>({
+      resourceType: 'EncryptedSecret',
+      meta: { project: project.id },
+      status: 'active',
+      code: 'test-token',
+    });
+
+    const res = await request(app)
+      .post('/fhir/R4')
+      .auth(accessToken, { type: 'bearer' })
+      .send({
+        resourceType: 'Bundle',
+        type: 'transaction',
+        entry: [
+          {
+            request: { method: 'POST', url: `EncryptedSecret/${secret.id}/$set-value` },
+            resource: { resourceType: 'Parameters', parameter: [{ name: 'value', valueString: 'hunter2' }] },
+          },
+          // Operations run before reads in a transaction, so this failed read rolls back the $set-value
+          { request: { method: 'GET', url: `EncryptedSecret/${randomUUID()}` } },
+        ],
+      } satisfies Bundle);
+    expect(res.status).not.toBe(200);
+
+    const stored = await systemRepo.readResource<EncryptedSecret>('EncryptedSecret', secret.id);
+    expect(stored.encryptedValue).toBeUndefined();
+  });
+
   test('Value does not decrypt on another secret', async () => {
     const { accessToken, secret } = await setup(fullAccess);
     const setRes = await setValue(accessToken, secret.id, 'hunter2');
@@ -131,6 +251,37 @@ describe('EncryptedSecret $set-value and $get-value', () => {
     const getRes = await getValue(accessToken, other.id);
     expect(getRes.status).toBe(500);
     expect(getRes.body.issue[0].diagnostics).toBe('Error: Unable to decrypt secret value');
+  });
+
+  test('Without encryptedSecretKeys, set-value and get-value are 400', async () => {
+    const { accessToken, secret } = await setup(fullAccess);
+    await setValue(accessToken, secret.id, 'hunter2');
+
+    config.encryptedSecretKeys = undefined;
+    expect((await setValue(accessToken, secret.id, 'hunter3')).status).toBe(400);
+    expect((await getValue(accessToken, secret.id)).status).toBe(400);
+  });
+
+  test('In an async job, set-value and get-value are 400', async () => {
+    const { project, membership, login, secret } = await setup(fullAccess);
+    const outcomes = await runInAuthenticatedContext(
+      { project, membership, login, userConfig: {} as UserConfiguration },
+      undefined,
+      undefined,
+      { async: true },
+      async () => {
+        const repo = getAuthenticatedContext().repo;
+        const req = { params: { id: secret.id }, body: { resourceType: 'Parameters' } } as unknown as FhirRequest;
+        return [
+          (await encryptedSecretSetValueHandler(req, repo))[0],
+          (await encryptedSecretGetValueHandler(req, repo))[0],
+        ];
+      }
+    );
+    expect(outcomes.map((o) => o.issue?.[0]?.details?.text)).toStrictEqual([
+      'EncryptedSecret value operations cannot run asynchronously',
+      'EncryptedSecret value operations cannot run asynchronously',
+    ]);
   });
 
   test('Key rotation: decrypt-only keys still decrypt, removed keys do not', async () => {

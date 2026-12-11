@@ -884,7 +884,7 @@
           {
             "code": "revoked",
             "display": "Revoked",
-            "definition": "The secret has been permanently revoked and its value cleared."
+            "definition": "The secret has been permanently revoked and its value can no longer be read or set."
           }
         ]
       }
