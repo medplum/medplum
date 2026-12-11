@@ -353,7 +353,9 @@ describe('Anonymous webhooks', () => {
 
   test('Bot in linked project that does not export Bot', async () => {
     const { project: botProject } = await createTestProject({ project: { exportedResourceType: ['Patient'] } });
-    const hiddenBot = await (await getProjectSystemRepo(botProject)).createResource<Bot>({
+    const hiddenBot = await (
+      await getProjectSystemRepo(botProject)
+    ).createResource<Bot>({
       resourceType: 'Bot',
       meta: { project: botProject.id },
       name: 'Hidden bot',
