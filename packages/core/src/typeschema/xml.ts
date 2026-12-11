@@ -207,11 +207,20 @@ const XSI_BASE_TYPES: Record<string, string> = Object.create(null);
  * @param sd - The StructureDefinition of the type.
  */
 export function indexXsiType(sd: StructureDefinition): void {
-  XSI_TYPES[getXsiTypeKey(sd.url, sd.name)] = sd.url;
-  if (sd.baseDefinition) {
+  const key = getXsiTypeKey(sd.url, sd.name);
+  if (sd.derivation === 'constraint') {
+    // Constraints (e.g. TN on EN) are indexed as profiles, not data types, so validate them as their base type
+    XSI_TYPES[key] = sd.type;
+    return;
+  }
+  XSI_TYPES[key] = sd.url;
+  // Classes (e.g. CDA Act) derive from the data type ANY, but cannot stand in for data types
+  if (sd.baseDefinition && !getExtension(sd, TYPE_PROFILE_STYLE_URL)) {
     XSI_BASE_TYPES[sd.url] = sd.baseDefinition;
   }
 }
+
+const TYPE_PROFILE_STYLE_URL = 'http://hl7.org/fhir/tools/StructureDefinition/type-profile-style';
 
 function getXsiTypeKey(url: string, name: string): string {
   return url.slice(0, url.lastIndexOf('/') + 1) + name;
