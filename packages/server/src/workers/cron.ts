@@ -12,7 +12,7 @@ import {
   normalizeOperationOutcome,
   resolveId,
 } from '@medplum/core';
-import type { Bot, Cron, Project, ProjectMembership, Resource, ResourceType, Timing } from '@medplum/fhirtypes';
+import type { Bot, Cron, Project, ProjectMembership, Resource, ResourceType } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import { Queue, Worker } from 'bullmq';
 import { executeBot } from '../bots/execute';
@@ -25,8 +25,6 @@ import type { ProjectJobTarget } from './base';
 import { getJobSystemRepo, getProjectJobTarget } from './base';
 import type { WorkerInitializer, WorkerInitializerOptions } from './utils';
 import { defaultQueueOptions, getWorkerBullmqConfig, queueRegistry, trackJobMetrics } from './utils';
-
-const daysOfWeekConversion = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
 // A lone ascending `_lastUpdated` sort opts the reload into cursor pagination, which has no `maxSearchOffset` cap
 const CURSOR_SORT_RULES = [{ code: '_lastUpdated' }];
@@ -229,63 +227,8 @@ function isPastEndTime(cron: Cron): boolean {
   return cron.endTime !== undefined && Date.parse(cron.endTime) <= Date.now();
 }
 
-function getCronStringForBot(bot: Bot | undefined): string | undefined {
-  if (bot?.cronTiming) {
-    const timingStr = convertTimingToCron(bot.cronTiming);
-    if (timingStr) {
-      return timingStr;
-    }
-  }
-
-  if (bot?.cronString && isValidCronString(bot.cronString)) {
-    return bot.cronString;
-  }
-
-  // Otherwise, this is not a valid cron job
-  return undefined;
-}
-
-/**
- * BullMQ repeat option, which conducts the job has a cron-parser's pattern
- * @param timing - The Cron property from the bot, which is a Timing Type.
- * @returns The cron string.
- */
-export function convertTimingToCron(timing: Timing): string | undefined {
-  let minute = '0';
-  let hour = '*';
-  // The timing input doesn't have a feature for this
-  const dayOfMonth = '*';
-  // The timing input doesn't have a feature for this
-  const month = '*';
-  let dayOfWeek = '*';
-
-  if (!timing.repeat) {
-    return undefined;
-  }
-
-  // if period isn't available, we'll have it at 1
-  const repeat = timing.repeat.period ? timing.repeat.period : 1;
-
-  // Keep it a max rate of Once a minute for the time being
-  if (repeat > 24 && repeat < 60) {
-    // If more than once an hour we'll need to add to the rate of every Nth min
-    const timesAnHour = Math.ceil((24 * 60) / repeat);
-    minute = `*/${timesAnHour}`;
-  } else {
-    const timesADay = Math.ceil(24 / repeat);
-    hour = `*/${timesADay}`;
-  }
-
-  // Days of the week
-  const days = timing.repeat.dayOfWeek;
-  if (days) {
-    const daysCronFormat = [];
-    for (const day of days) {
-      daysCronFormat.push(daysOfWeekConversion[day]);
-    }
-    dayOfWeek = daysCronFormat.join(',');
-  }
-  return `${minute} ${hour} ${dayOfMonth} ${month} ${dayOfWeek}`;
+function getCronStringForBot(bot: Bot): string | undefined {
+  return bot.cronString && isValidCronString(bot.cronString) ? bot.cronString : undefined;
 }
 
 /**
@@ -440,7 +383,7 @@ export async function reloadCronBots(shardId: string): Promise<void> {
       { resourceType: 'Bot', count: DEFAULT_MAX_SEARCH_COUNT, sortRules: CURSOR_SORT_RULES },
       async (bot) => {
         // If the bot has a cron, then add a scheduler for it
-        if (bot.cronString || bot.cronTiming) {
+        if (bot.cronString) {
           await reloadCronJob(systemRepo, projects, bot);
         }
       },

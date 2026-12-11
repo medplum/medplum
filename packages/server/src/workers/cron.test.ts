@@ -32,7 +32,7 @@ import { getBinaryStorage } from '../storage/loader';
 import type { TestProjectResult } from '../test.setup';
 import { createTestProject, withTestContext } from '../test.setup';
 import type { CronJobData } from './cron';
-import { buildCronJobData, convertTimingToCron, execBot, getCronQueue } from './cron';
+import { buildCronJobData, execBot, getCronQueue } from './cron';
 import { getDispatchQueue } from './dispatch';
 import { findAndExecDispatchJob } from './test-utils';
 
@@ -54,28 +54,6 @@ describe('Cron Worker', () => {
 
   afterAll(async () => {
     await shutdownApp();
-  });
-
-  test('should add a job to the queue when a bot with cronTiming is created', async () => {
-    // Add the bot and check that a job was added to the queue.
-    const queue = getCronQueue() as any;
-    queue.upsertJobScheduler.mockClear();
-    const bot = await withTestContext(() =>
-      botRepo.createResource<Bot>({
-        resourceType: 'Bot',
-        name: 'bot-1',
-        cronTiming: {
-          repeat: {
-            period: 30,
-            periodUnit: 'd',
-            dayOfWeek: ['mon', 'wed', 'fri'],
-          },
-        },
-      })
-    );
-    expect(bot).toBeDefined();
-    await findAndExecDispatchJob(bot, 'create');
-    expect(queue.upsertJobScheduler).toHaveBeenCalled();
   });
 
   test('should add a job to the queue when a bot with cronString added', async () => {
@@ -126,26 +104,14 @@ describe('Cron Worker', () => {
       const bot = await botRepo.createResource<Bot>({
         resourceType: 'Bot',
         name: 'bot-1',
-        cronTiming: {
-          repeat: {
-            period: 30,
-            periodUnit: 'd',
-            dayOfWeek: ['mon', 'wed', 'fri'],
-          },
-        },
+        cronString: '0 0 * * 1,3,5',
       });
       await findAndExecDispatchJob(bot, 'create');
 
       await botRepo.updateResource({
         resourceType: 'Bot',
         id: bot.id,
-        cronTiming: {
-          repeat: {
-            period: 10,
-            periodUnit: 'd',
-            dayOfWeek: ['mon'],
-          },
-        },
+        cronString: '0 0 * * 1',
       });
 
       expect(bot).toBeDefined();
@@ -169,13 +135,7 @@ describe('Cron Worker', () => {
       await botRepo.updateResource({
         resourceType: 'Bot',
         id: bot.id,
-        cronTiming: {
-          repeat: {
-            period: 10,
-            periodUnit: 'd',
-            dayOfWeek: ['mon'],
-          },
-        },
+        cronString: '0 0 * * 1',
       });
 
       await findAndExecDispatchJob(bot, 'create');
@@ -204,13 +164,7 @@ describe('Cron Worker', () => {
       const bot = await repo.createResource<Bot>({
         resourceType: 'Bot',
         name: 'bot-1',
-        cronTiming: {
-          repeat: {
-            period: 30,
-            periodUnit: 'd',
-            dayOfWeek: ['mon', 'wed', 'fri'],
-          },
-        },
+        cronString: '0 0 * * 1,3,5',
       });
       expect(bot).toBeDefined();
       await findAndExecDispatchJob(bot, 'create');
@@ -225,13 +179,7 @@ describe('Cron Worker', () => {
       const bot = await botRepo.createResource<Bot>({
         resourceType: 'Bot',
         name: 'bot-1',
-        cronTiming: {
-          repeat: {
-            period: 30,
-            periodUnit: 'd',
-            dayOfWeek: ['mon', 'wed', 'fri'],
-          },
-        },
+        cronString: '0 0 * * 1,3,5',
       });
       await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
@@ -1056,58 +1004,4 @@ describe('Cron across linked projects', () => {
       expect(queue.removeJobScheduler).toHaveBeenCalledWith(`Cron/${cron.id}`);
       executeBotSpy.mockRestore();
     }));
-});
-
-describe('convertTimingToCron', () => {
-  test('cron pattern for repeating job 15 times a day', () => {
-    const timing = {
-      repeat: {
-        period: 15,
-      },
-    };
-
-    const expected = '0 */2 * * *';
-
-    const result = convertTimingToCron(timing);
-
-    expect(result).toStrictEqual(expected);
-  });
-
-  test('cron pattern for repeating job 48 times a day', () => {
-    const timing = {
-      repeat: {
-        period: 48,
-      },
-    };
-
-    const expected = '*/30 * * * *';
-
-    const result = convertTimingToCron(timing);
-
-    expect(result).toStrictEqual(expected);
-  });
-
-  test('cron pattern for specific days of the week', () => {
-    const timing = {
-      repeat: {
-        dayOfWeek: ['mon', 'wed', 'fri'] as ('mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun')[],
-      },
-    };
-
-    const expected = '0 */24 * * 1,3,5';
-
-    const result = convertTimingToCron(timing);
-
-    expect(result).toStrictEqual(expected);
-  });
-
-  test('cron pattern for no repeat period or days of the week', () => {
-    const timing = {};
-
-    const expected = undefined;
-
-    const result = convertTimingToCron(timing);
-
-    expect(result).toStrictEqual(expected);
-  });
 });

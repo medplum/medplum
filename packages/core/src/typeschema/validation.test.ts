@@ -1804,9 +1804,6 @@ describe('FHIR resource validation', () => {
     expect(() => validateResource(bot)).not.toThrow();
     expect(() => validateResource({ ...bot, cronString: 'not a cron' })).toThrow('bot-1');
     expect(() => validateResource({ ...bot, cronString: '30 0 0 * * MON-FRI' })).toThrow('bot-1');
-    expect(() =>
-      validateResource({ resourceType: 'Bot', cronTiming: { repeat: { period: 1, periodUnit: 'h' } } })
-    ).not.toThrow();
   });
 
   describe('Value collection', () => {
