@@ -98,6 +98,7 @@ describe('CcdaDisplay', () => {
     await waitFor(() => {
       expect(screen.getByText(/Validation Results:/)).toBeInTheDocument();
       expect(screen.getByText(/2 errors found/)).toBeInTheDocument();
+      expect(screen.getByText(/not C-CDA templates or terminology/)).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: /Download Full Results/i })).toBeInTheDocument();
   });
