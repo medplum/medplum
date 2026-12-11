@@ -1043,7 +1043,7 @@ describe('Appointment/:id/$reschedule', () => {
       {
         code: 'invalid',
         severity: 'error',
-        details: { text: 'Invalid schedule reference' },
+        details: { text: 'Invalid schedule reference; expected Schedule/<id>' },
         expression: ['Parameters.schedule[0]'],
       },
     ]);
@@ -1077,7 +1077,7 @@ describe('Appointment/:id/$reschedule', () => {
       {
         code: 'invalid',
         severity: 'error',
-        details: { text: 'Schedule references must not include a version' },
+        details: { text: 'Invalid schedule reference; expected Schedule/<id>' },
         expression: ['Parameters.schedule[0]'],
       },
     ]);

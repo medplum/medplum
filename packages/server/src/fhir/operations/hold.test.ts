@@ -684,7 +684,7 @@ describe('Appointment/$hold', () => {
       {
         code: 'invalid',
         severity: 'error',
-        details: { text: 'Schedule references must not include a version' },
+        details: { text: 'Invalid schedule reference; expected Schedule/<id>' },
         expression: ['Parameters.appointment.contained[0].schedule'],
       },
     ]);

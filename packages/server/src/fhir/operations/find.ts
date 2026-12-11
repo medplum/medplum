@@ -37,6 +37,7 @@ import {
 import {
   applyExistingSlots,
   assertAllLoaded,
+  assertScheduleReference,
   buildAppointmentSlots,
   getSchedulingParametersGroup,
   intersectIntervals,
@@ -363,17 +364,7 @@ export async function appointmentFindHandler(req: FhirRequest): Promise<FhirResp
   const occurrenceCount = params['occurrence-count'];
 
   const scheduleRefs = arrayify(params.schedule).map((reference) => ({ reference }));
-  const invalidIndex = scheduleRefs.findIndex((ref) => !isReference(ref, 'Schedule'));
-  if (invalidIndex !== -1) {
-    throw new OperationOutcomeError(badRequest('Invalid schedule reference', `Parameters.schedule[${invalidIndex}]`));
-  }
-  // The latest Schedule is always read, and Slots name it without a version
-  const versionedIndex = scheduleRefs.findIndex((ref) => ref.reference.includes('/_history/'));
-  if (versionedIndex !== -1) {
-    throw new OperationOutcomeError(
-      badRequest('Schedule references must not include a version', `Parameters.schedule[${versionedIndex}]`)
-    );
-  }
+  scheduleRefs.forEach((ref, index) => assertScheduleReference(ref, `Parameters.schedule[${index}]`));
 
   let ignoreAppointment: WithPath<Reference<Appointment> & { reference: string }> | undefined;
   const ignoreAppointmentParam = params['ignore-appointment'];

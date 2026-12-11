@@ -9,7 +9,6 @@ import {
   extractServiceTypeReferences,
   getExtension,
   isDefined,
-  isReference,
   MEDPLUM_VERSION,
   OccurrenceChangedExtensionURI,
   OperationOutcomeError,
@@ -29,6 +28,7 @@ import { alignmentFromParameters, isAlignedToGrid } from './utils/alignment';
 import { buildOutputParameters, parseInputParameters } from './utils/parameters';
 import {
   assertAllLoaded,
+  assertScheduleReference,
   buildAppointmentSlots,
   getSchedulingParametersGroup,
   getSlotWriterRepo,
@@ -114,15 +114,7 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
 
   const scheduleRefs: (Reference<Schedule> & { reference: string })[] = [];
   for (const [index, ref] of (arrayify(params.schedule) ?? []).entries()) {
-    if (!isReference<Schedule>(ref, 'Schedule')) {
-      throw new OperationOutcomeError(badRequest('Invalid schedule reference', `Parameters.schedule[${index}]`));
-    }
-    // The latest Schedule is always read, so a version would only defeat the de-duplication below
-    if (ref.reference.includes('/_history/')) {
-      throw new OperationOutcomeError(
-        badRequest('Schedule references must not include a version', `Parameters.schedule[${index}]`)
-      );
-    }
+    assertScheduleReference(ref, `Parameters.schedule[${index}]`);
     scheduleRefs.push(ref);
   }
   // A Schedule named more than once holds its time once, as $book does for repeated

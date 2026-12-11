@@ -844,6 +844,23 @@ async function validateAvailability(
   }
 }
 
+/**
+ * Asserts that a Schedule reference has exactly the form `Schedule/<id>`. The latest Schedule is
+ * always read, and Slots are found by this form of the reference, so anything else (a version, a
+ * trailing segment, a conditional reference) would read a Schedule but miss its Slots.
+ * @param ref - The reference to check.
+ * @param path - The path to report if the reference is invalid.
+ */
+export function assertScheduleReference(
+  ref: Reference | undefined,
+  path: string
+): asserts ref is Reference<Schedule> & { reference: string } {
+  const [type, id, ...rest] = ref?.reference?.split('/') ?? [];
+  if (type !== 'Schedule' || !id || rest.length) {
+    throw new OperationOutcomeError(badRequest('Invalid schedule reference; expected Schedule/<id>', path));
+  }
+}
+
 export async function validateProposedAppointment(
   repo: Repository,
   proposedAppointment: WithPath<Appointment>
@@ -886,13 +903,7 @@ export async function validateProposedAppointment(
   const scheduleRefs = uniqueOn(
     proposedSlots.map((slot) => withPath(slot.schedule, `${getPath(slot)}.schedule`)),
     (ref) => {
-      if (!ref.reference) {
-        throw new OperationOutcomeError(badRequest('Slot missing schedule reference', getPath(ref)));
-      }
-      // The latest Schedule is always read, and later searches find its Slots by its unversioned reference
-      if (ref.reference.includes('/_history/')) {
-        throw new OperationOutcomeError(badRequest('Schedule references must not include a version', getPath(ref)));
-      }
+      assertScheduleReference(ref, getPath(ref));
       return ref.reference;
     }
   );
