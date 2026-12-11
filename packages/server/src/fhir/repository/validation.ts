@@ -4,22 +4,34 @@ import type { TypedValueWithPath, ValidatorOptions } from '@medplum/core';
 import {
   AccessPolicyInteraction,
   badRequest,
+  escapeSearchValue,
+  evalFhirPath,
+  forbidden,
+  getDataType,
+  getProfileDiscriminatorReferencePath,
   getReferenceString,
+  isGone,
+  isNotFound,
+  isReference,
   isResource,
+  isResourceType,
   isValidCronString,
   OperationOutcomeError,
   Operator,
   validateResource,
+  validationRegexes,
 } from '@medplum/core';
 import type {
   CodeableConcept,
   Coding,
   Cron,
   DicomInstance,
+  ElementDefinition,
   OperationOutcomeIssue,
   ProjectMembership,
   Reference,
   Resource,
+  ResourceType,
   StructureDefinition,
   ValueSet,
 } from '@medplum/fhirtypes';
@@ -234,7 +246,8 @@ async function validateProfiles(
   options?: ValidatorOptions
 ): Promise<void> {
   const logger = getLogger();
-  for (const url of profileUrls) {
+  // Validate in declaration order. Profiles share the transaction and terminology collector.
+  await Array.fromAsync(new Set(profileUrls), async (url) => {
     const loadStart = process.hrtime.bigint();
     const profile = await loadProfile(repo, url);
     const loadTime = Number(process.hrtime.bigint() - loadStart);
@@ -243,19 +256,202 @@ async function validateProfiles(
         resource: `${resource.resourceType}/${resource.id}`,
         url,
       });
-      continue;
+      return;
     }
 
+    const referenceProfiles = await getReferenceProfiles(repo, resource, profile);
     const validateStart = process.hrtime.bigint();
-    validateResource(resource, { ...options, profile });
+    validateResource(resource, { ...options, profile, referenceProfiles });
     const validateTime = Number(process.hrtime.bigint() - validateStart);
     logger.debug('Profile loaded', {
       url,
       loadTime,
       validateTime,
     });
+  });
+}
+
+/**
+ * Finds the profiles that resources referenced through profile-discriminated slices conform to,
+ * so the validator can match those slices.
+ * @param repo - The repository to read referenced resources and profiles from.
+ * @param resource - The resource being validated.
+ * @param profile - The profile the resource is validated against.
+ * @returns The conforming profile URLs keyed by reference string, or undefined if the profile has no supported profile discriminators.
+ */
+async function getReferenceProfiles(
+  repo: Repository,
+  resource: Resource,
+  profile: StructureDefinition
+): Promise<Record<string, string[]> | undefined> {
+  const elements = profile.snapshot?.element ?? [];
+  const paths = getReferencePaths(elements);
+  if (!paths.size) {
+    return undefined;
+  }
+  const references = collectReferences(resource, paths);
+  const targets = await resolveTargets(repo, resource, references);
+  const result: Record<string, string[]> = Object.create(null);
+  if (!targets.size) {
+    return result;
+  }
+
+  const urls = getTargetProfileUrls(elements, paths);
+  const checks = await Array.fromAsync(urls, async (url) => ({ url, matches: await loadTargetCheck(repo, url) }));
+  for (const [reference, target] of targets) {
+    result[reference] = checks.filter((check) => check.matches(target)).map((check) => check.url);
+  }
+  return result;
+}
+
+function getReferencePaths(elements: ElementDefinition[]): Set<string> {
+  const paths = new Set<string>();
+  for (const element of elements) {
+    if (!element.path || element.id?.includes(':')) {
+      continue;
+    }
+    for (const discriminator of element.slicing?.discriminator ?? []) {
+      const path = discriminator.type === 'profile' && getProfileDiscriminatorReferencePath(discriminator);
+      if (path) {
+        paths.add(element.path + '.' + path);
+      }
+    }
+  }
+  return paths;
+}
+
+function getTargetProfileUrls(elements: ElementDefinition[], paths: Set<string>): Set<string> {
+  const urls = new Set<string>();
+  for (const element of elements) {
+    if (element.path && element.id?.includes(':') && paths.has(element.path.replace(/\[x\]$/, ''))) {
+      element.type?.forEach((t) => t.targetProfile?.forEach((url) => urls.add(url)));
+    }
+  }
+  return urls;
+}
+
+function collectReferences(resource: Resource, paths: Set<string>): Map<string, Reference> {
+  const references = new Map<string, Reference>();
+  for (const path of paths) {
+    // Element paths start with the resource type, which the FHIRPath expression omits
+    for (const value of evalFhirPath(path.slice(path.indexOf('.') + 1), resource)) {
+      if (isReference(value)) {
+        references.set(value.reference, value);
+      }
+    }
+  }
+
+  return references;
+}
+
+interface HistoricalTarget {
+  reference: string;
+  resourceType: ResourceType;
+  id: string;
+  versionId: string;
+}
+
+async function resolveTargets(
+  repo: Repository,
+  resource: Resource,
+  references: Map<string, Reference>
+): Promise<Map<string, Resource>> {
+  const targets = new Map<string, Resource>();
+  const external: Reference[] = [];
+  const historical: HistoricalTarget[] = [];
+  for (const [reference, value] of references) {
+    if (reference.startsWith('#')) {
+      const contained = 'contained' in resource && resource.contained?.find((c) => c.id === reference.slice(1));
+      if (contained) {
+        targets.set(reference, contained);
+      }
+      continue;
+    }
+    const [resourceType, id, history, versionId, ...rest] = reference.split('/');
+    if (!isResourceType(resourceType) || !validationRegexes.id.test(id ?? '')) {
+      continue;
+    }
+    if (history === undefined) {
+      external.push(value);
+    } else if (history === '_history' && validationRegexes.id.test(versionId ?? '') && rest.length === 0) {
+      historical.push({ reference, resourceType, id, versionId });
+    }
+  }
+
+  // readReferences returns the latest version. Use caller-scoped vread for each distinct pin.
+  await Array.fromAsync(historical, async (pin) => {
+    const target = await readHistoricalTarget(repo, pin);
+    if (target) {
+      targets.set(pin.reference, target);
+    }
+  });
+  if (external.length > 0) {
+    const read = await repo.readReferences(external);
+    external.forEach((value, i) => {
+      const target = read[i];
+      if (!(target instanceof Error)) {
+        targets.set(value.reference as string, target);
+      }
+    });
+  }
+
+  return targets;
+}
+
+async function readHistoricalTarget(repo: Repository, pin: HistoricalTarget): Promise<Resource | undefined> {
+  try {
+    return await repo.readVersion(pin.resourceType, pin.id, pin.versionId);
+  } catch (err) {
+    if (
+      err instanceof OperationOutcomeError &&
+      (isNotFound(err.outcome) || isGone(err.outcome) || err.outcome.id === forbidden.id)
+    ) {
+      return undefined;
+    }
+    throw err;
   }
 }
+
+type TargetCheck = (resource: Resource) => boolean;
+
+async function loadTargetCheck(repo: Repository, url: string): Promise<TargetCheck> {
+  const [canonical, version, extra] = url.split('|');
+  if (version === '' || extra !== undefined) {
+    return () => false;
+  }
+  const baseType = canonical.startsWith(BASE_PROFILE_PREFIX) ? canonical.slice(BASE_PROFILE_PREFIX.length) : undefined;
+  if (baseType === 'Resource' || (baseType && isResourceType(baseType))) {
+    return (resource) =>
+      (version === undefined || version === getDataType(resource.resourceType).version) &&
+      (baseType === 'Resource' || resource.resourceType === baseType);
+  }
+
+  const profile = await loadProfile(repo, url);
+  if (!profile?.snapshot?.element?.length) {
+    getLogger().warn('Unknown target profile referenced by slice', { url });
+    return () => false;
+  }
+  // Core cannot verify another hop without resolving the target's own references.
+  if (profile.snapshot.element.some((element) => element.slicing?.discriminator?.some((d) => d.type === 'profile'))) {
+    getLogger().warn('Nested target profile resolution is unsupported', { url });
+    return () => false;
+  }
+  return (resource) => resource.resourceType === profile.type && conformsToProfile(resource, profile);
+}
+
+function conformsToProfile(resource: Resource, profile: StructureDefinition): boolean {
+  try {
+    validateResource(resource, { profile, base64BinaryMaxBytes: getConfig().base64BinaryMaxBytes });
+    return true;
+  } catch (err) {
+    if (err instanceof OperationOutcomeError) {
+      return false;
+    }
+    throw err;
+  }
+}
+
+const BASE_PROFILE_PREFIX = 'http://hl7.org/fhir/StructureDefinition/';
 
 async function validateTerminology(
   repo: Repository,
@@ -310,17 +506,16 @@ async function validateTerminology(
   }
 }
 
-async function loadProfile(repo: Repository, url: string): Promise<StructureDefinition | undefined> {
-  // Descending version sort approximates version resolution for some cases
-  return repo.searchOne<StructureDefinition>({
+async function loadProfile(repo: Repository, canonical: string): Promise<StructureDefinition | undefined> {
+  const [url, version] = canonical.split('|');
+  const filters = [{ code: 'url', operator: Operator.EQUALS, value: escapeSearchValue(url) }];
+  if (version !== undefined) {
+    filters.push({ code: 'version', operator: Operator.EQUALS, value: escapeSearchValue(version) });
+  }
+  // Descending version sort approximates version resolution for unversioned canonicals.
+  const profile = await repo.searchOne<StructureDefinition>({
     resourceType: 'StructureDefinition',
-    filters: [
-      {
-        code: 'url',
-        operator: Operator.EQUALS,
-        value: url,
-      },
-    ],
+    filters,
     sortRules: [
       {
         code: 'version',
@@ -332,4 +527,5 @@ async function loadProfile(repo: Repository, url: string): Promise<StructureDefi
       },
     ],
   });
+  return version === undefined || profile?.version === version ? profile : undefined;
 }
