@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
+import type { FhirRequest } from '@medplum/fhir-router';
 import type {
   AccessPolicyResource,
   Bundle,
@@ -11,7 +12,6 @@ import type {
   ProjectMembership,
   UserConfiguration,
 } from '@medplum/fhirtypes';
-import type { FhirRequest } from '@medplum/fhir-router';
 import express from 'express';
 import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
