@@ -91,7 +91,6 @@ import {
   searchField,
   setupBookingClient,
   shiftChooseDay,
-  showMoreDays,
   showNextMonth,
 } from '../test-utils/bookingForm';
 import type { ProposalFormTestProps } from '../test-utils/formsWithDraft';
@@ -548,7 +547,7 @@ describe('AppointmentProposalForm', () => {
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
 
       expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
-      // "Show more days" is what asks for the days after; a click asks only for its own.
+      // A click asks only for its own day.
       expect(screen.queryByText(/Tuesday, August 18/)).not.toBeInTheDocument();
       expect(screen.queryByText(/Wednesday, August 19/)).not.toBeInTheDocument();
 
@@ -574,53 +573,7 @@ describe('AppointmentProposalForm', () => {
       expect(Number(params.get('_count'))).toBe(288);
     });
 
-    test('Adds the next two days under the ones already on screen', async () => {
-      setup(medplum);
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await screen.findByText(/Monday, August 17/);
-
-      await showMoreDays();
-
-      expect(await screen.findByText(/Tuesday, August 18/)).toBeInTheDocument();
-      expect(screen.getByText(/Wednesday, August 19/)).toBeInTheDocument();
-      // Appended, not replaced: the days already answered stay on screen.
-      expect(screen.getByText(/Monday, August 17/)).toBeInTheDocument();
-    });
-
-    test('Asks only about the days it is adding', async () => {
-      const get = vi.spyOn(medplum, 'get');
-      setup(medplum);
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await screen.findByText(/Monday, August 17/);
-
-      await showMoreDays();
-
-      // Not the days already answered: re-asking would waste a request per click. It opens
-      // on the midnight the first window closed on, which is the site's rather than the
-      // viewer's: midnight in Eastern time is 04:00 UTC, the clock the runner keeps.
-      expect(lastFindStart(get)).toBe('2026-08-18T04:00:00.000Z');
-      expect(Number(lastFindParams(get)?.get('_count'))).toBe(576);
-    });
-
-    test('Names a day that offers nothing, so nothing is missing but the days nobody asked about', async () => {
-      setup(medplum);
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-
-      // 21st is a Friday; the clinic keeps no hours on the weekend "Show more days" reaches into.
-      await chooseDay('21');
-      await screen.findByText(/Friday, August 21/);
-
-      await showMoreDays();
-
-      expect(await screen.findByText(/Saturday, August 22/)).toBeInTheDocument();
-      expect(screen.getByText(/Sunday, August 23/)).toBeInTheDocument();
-      expect(screen.getAllByText('No times are offered on this day.')).toHaveLength(2);
-    });
-
-    test('Marks the days on show against the calendar, widening the range as it grows', async () => {
+    test('Marks the day on show against the calendar', async () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
@@ -629,16 +582,6 @@ describe('AppointmentProposalForm', () => {
       // Which days the times below belong to is otherwise only in their headings.
       expect(dayCell('17').className).toContain('selected');
       expect(dayCell('18').closest('td')?.className).not.toContain('inRange');
-
-      await showMoreDays();
-
-      await waitFor(() => expect(dayCell('18').closest('td')?.className).toContain('inRange'));
-      expect(dayCell('19').closest('td')?.className).toContain('inRange');
-      expect(dayCell('20').closest('td')?.className).not.toContain('inRange');
-      // "Show more days" widens the range on show, so its new far end is marked
-      // too, the same as the day first picked.
-      expect(dayCell('17').className).toContain('selected');
-      expect(dayCell('19').className).toContain('selected');
     });
 
     test('Nests the day headings under the column heading', async () => {
@@ -648,21 +591,6 @@ describe('AppointmentProposalForm', () => {
 
       expect(screen.getByRole('heading', { level: 5, name: 'Select a time' })).toBeInTheDocument();
       expect(await screen.findByRole('heading', { level: 6, name: /Monday, August 17/ })).toBeInTheDocument();
-    });
-
-    test('Puts the added days away when the named resources change', async () => {
-      setup(medplum);
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await screen.findByText(/Monday, August 17/);
-      await showMoreDays();
-      expect(await screen.findByText(/Wednesday, August 19/)).toBeInTheDocument();
-
-      await chooseActor(/provider/i, 'oka', 'Dr. Tunde Okafor');
-
-      // The times on screen were one provider's alone, not times the pair share.
-      await waitFor(() => expect(screen.queryByText(/Wednesday, August 19/)).not.toBeInTheDocument());
-      expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
     });
   });
 
@@ -758,35 +686,6 @@ describe('AppointmentProposalForm', () => {
       // Caught before the request, not by a refusal coming back.
       expect(await screen.findByText('Choose at most 31 days at a time.')).toBeInTheDocument();
       expect(findRequests(get)).toHaveLength(0);
-    });
-
-    test('Adds days under a stretch that was picked', async () => {
-      setup(medplum);
-      await openFinder();
-      await dragDays('17', '21');
-      await screen.findByText(/Friday, August 21/);
-
-      await showMoreDays();
-
-      expect(await screen.findByText(/Saturday, August 22/)).toBeInTheDocument();
-      expect(screen.getByText(/Sunday, August 23/)).toBeInTheDocument();
-      expect(screen.getByText(/Monday, August 17/)).toBeInTheDocument();
-    });
-
-    test('Puts the added days away back to the stretch that was picked', async () => {
-      setup(medplum);
-      await openFinder();
-      await dragDays('17', '21');
-      await screen.findByText(/Friday, August 21/);
-      await showMoreDays();
-      expect(await screen.findByText(/Sunday, August 23/)).toBeInTheDocument();
-
-      await chooseActor(/provider/i, 'oka', 'Dr. Tunde Okafor');
-
-      // Only what "Show more days" added goes away; the picked stretch stays as the search.
-      await waitFor(() => expect(screen.queryByText(/Sunday, August 23/)).not.toBeInTheDocument());
-      expect(screen.getByText(/Friday, August 21/)).toBeInTheDocument();
-      expect(screen.getByText(/Monday, August 17/)).toBeInTheDocument();
     });
 
     test('Keeps the chosen time when a stretch is picked', async () => {
@@ -2305,14 +2204,13 @@ describe('AppointmentProposalForm', () => {
       });
     }
 
-    test('Offers the host’s page button in place of the month picker and "Show more days"', async () => {
+    test('Offers the host’s page button in place of the month picker', async () => {
       const onNextRange = vi.fn();
       setupOnDays({ start: new Date(2026, 7, 17), end: new Date(2026, 7, 24) }, onNextRange);
 
       fireEvent.click(await screen.findByRole('button', { name: 'Next week' }));
 
       expect(onNextRange).toHaveBeenCalledTimes(1);
-      expect(screen.queryByRole('button', { name: 'Show more days' })).not.toBeInTheDocument();
       expect(screen.queryByText('Times are searched through', { exact: false })).not.toBeInTheDocument();
     });
 
