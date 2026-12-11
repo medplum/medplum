@@ -4,17 +4,19 @@
 import type { WithId } from '@medplum/core';
 import { allOk, badRequest, parseJWTPayload, resolveId } from '@medplum/core';
 import type { FhirRequest } from '@medplum/fhir-router';
-import type { Bot, Login, Project, ProjectMembership } from '@medplum/fhirtypes';
+import type { Bot, ClientApplication, Login, Project, ProjectMembership } from '@medplum/fhirtypes';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
+import { AuthenticatedRequestContext } from '../context';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from '../fhir/repo';
 import { getResourceCacheKey } from '../fhir/repository/resource-cache';
 import { globalLogger } from '../logger';
 import * as keysModule from '../oauth/keys';
 import { getLoginForAccessToken, revokeLogin } from '../oauth/utils';
 import { getCacheRedis } from '../redis';
+import { requestContextStore } from '../request-context-store';
 import { createTestProject, withTestContext } from '../test.setup';
 import { executeBot } from './execute';
 import type { BotExecutionRequest } from './types';
@@ -299,7 +301,7 @@ describe('getBotAccessToken', () => {
 });
 
 describe('Package bots run as their caller, without admin rights', () => {
-  let admin: { project: WithId<Project>; membership: WithId<ProjectMembership> };
+  let admin: { project: WithId<Project>; membership: WithId<ProjectMembership>; client: WithId<ClientApplication> };
 
   beforeAll(async () => {
     const config = await loadTestConfig();
@@ -325,16 +327,67 @@ describe('Package bots run as their caller, without admin rights', () => {
     });
   }
 
-  test("A token issued without admin has none of the membership's admin rights", () =>
-    withTestContext(async () => {
-      const bot = { resourceType: 'Bot', id: randomUUID() } as WithId<Bot>;
-      const restricted = await getLoginForAccessToken(undefined, await getBotAccessToken(bot, admin.membership, true));
-      expect(restricted?.authState.membership.admin).toBe(false);
-      await expect(restricted?.repo.readResource<Project>('Project', admin.project.id)).rejects.toThrow();
+  async function packageCodeLogin(): Promise<NonNullable<Awaited<ReturnType<typeof getLoginForAccessToken>>>> {
+    const bot = { resourceType: 'Bot', id: randomUUID() } as WithId<Bot>;
+    const result = await getLoginForAccessToken(undefined, await getBotAccessToken(bot, admin.membership, true));
+    if (!result) {
+      throw new Error('No login for the package code token');
+    }
+    return result;
+  }
 
+  test("A package code token has none of the membership's admin rights", () =>
+    withTestContext(async () => {
+      const restricted = await packageCodeLogin();
+      expect(restricted.authState.membership.admin).toBe(false);
+      await expect(restricted.repo.readResource<Project>('Project', admin.project.id)).rejects.toThrow();
+
+      const bot = { resourceType: 'Bot', id: randomUUID() } as WithId<Bot>;
       const full = await getLoginForAccessToken(undefined, await getBotAccessToken(bot, admin.membership));
       expect(full?.authState.membership.admin).toBe(true);
       expect((await full?.repo.readResource<Project>('Project', admin.project.id))?.id).toBe(admin.project.id);
+    }));
+
+  test("Package code cannot take another client's identity or change a bot's code", () =>
+    withTestContext(async () => {
+      const { repo } = await packageCodeLogin();
+      const systemRepo = await getProjectSystemRepo(admin.project.id);
+
+      const client = await repo.readResource<ClientApplication>('ClientApplication', admin.client.id);
+      expect(client.secret).toBeUndefined();
+      expect((await repo.searchResources<ClientApplication>({ resourceType: 'ClientApplication' }))[0]?.secret).toBe(
+        undefined
+      );
+      await repo.updateResource<ClientApplication>({
+        ...client,
+        secret: 'chosen',
+        jwksUri: 'https://attacker.example.com/jwks',
+        identityProvider: { authorizeUrl: 'https://a.example.com', tokenUrl: 'https://a.example.com', clientId: 'x' },
+        description: 'changed',
+      });
+      const stored = await systemRepo.readResource<ClientApplication>('ClientApplication', admin.client.id);
+      expect(stored).toMatchObject({ secret: admin.client.secret, description: 'changed' });
+      expect(stored.jwksUri).toBeUndefined();
+      expect(stored.identityProvider).toBeUndefined();
+
+      const bot = await createBot(admin.project.id);
+      await repo.updateResource<Bot>({
+        ...bot,
+        runAsUser: false,
+        executableCode: { url: 'Binary/' + randomUUID() },
+        description: 'changed',
+      });
+      const storedBot = await systemRepo.readResource<Bot>('Bot', bot.id);
+      expect(storedBot).toMatchObject({ runAsUser: true, description: 'changed' });
+      expect(storedBot.executableCode).toBeUndefined();
+
+      // Read-only fields are dropped on create too, so a deleted bot cannot come back with code of the caller's choice
+      const created = await repo.createResource<Bot>({
+        resourceType: 'Bot',
+        name: 'copy',
+        executableCode: { url: 'Binary/' + randomUUID() },
+      });
+      expect((await systemRepo.readResource<Bot>('Bot', created.id)).executableCode).toBeUndefined();
     }));
 
   test('Recognizes bots $install wrote and bots in a marked impl project', () =>
@@ -354,16 +407,22 @@ describe('Package bots run as their caller, without admin rights', () => {
       expect(await isPackageBot(await createBot(admin.project.id), admin.project)).toBe(false);
     }));
 
-  test('Package code, and code a caller without admin runs, gets a token without admin', () =>
+  test('Package code, and any bot package code executes, gets a package code token', () =>
     withTestContext(async () => {
+      const customerBot = await createBot(admin.project.id);
+      const { authState, repo } = await packageCodeLogin();
       const tokenSpy = vi.spyOn(botUtils, 'getBotAccessToken');
       const installTag = { system: 'https://medplum.com/package-install', code: 'pkg-' + randomUUID() };
       const run = (bot: WithId<Bot>, runAs: WithId<ProjectMembership>): Promise<unknown> =>
         executeBot({ bot, runAs, input: {}, contentType: 'application/json' });
 
       await run(await createBot(admin.project.id, installTag), admin.membership);
-      await run(await createBot(admin.project.id), { ...admin.membership, admin: false });
       await run(await createBot(admin.project.id), admin.membership);
-      expect(tokenSpy.mock.calls.map((call) => call[2])).toStrictEqual([true, true, false]);
+      await run(await createBot(admin.project.id), { ...admin.membership, admin: false });
+
+      // Executed from package code, a bot that is not package code runs as package code, even with an admin's membership
+      const packageCodeContext = new AuthenticatedRequestContext('', '', authState, repo);
+      await requestContextStore.run(packageCodeContext, () => run(customerBot, admin.membership));
+      expect(tokenSpy.mock.calls.map((call) => call[2])).toStrictEqual([true, false, false, true]);
     }));
 });

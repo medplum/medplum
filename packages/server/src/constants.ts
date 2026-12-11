@@ -81,9 +81,10 @@ export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 72;
 
 /**
- * Extension on a `Login` whose access never includes project-admin rights, even when its membership is an admin's.
+ * Extension on the `Login` of a bot that runs marketplace package code, or that package code executed.
  *
- * Bot logins for marketplace package code carry it: the code runs as its caller, but is not trusted with the
- * caller's administration of the project.
+ * The code runs as its caller, but is not trusted with the caller's administration of the project: the login never
+ * has project-admin rights, even when its membership is an admin's, and `getAccessPolicyForLogin` keeps it from the
+ * credentials of other clients and the code of other bots, which would let it act as them.
  */
-export const LoginWithoutAdminUrl = 'https://medplum.com/fhir/StructureDefinition/login-without-admin';
+export const LoginPackageCodeUrl = 'https://medplum.com/fhir/StructureDefinition/login-package-code';
