@@ -58,20 +58,30 @@ function sentCommunication(criteria: string): AccessPolicyResource {
   };
 }
 
+function communicationReadonlyFields(writableFields: string[]): string[] {
+  const fields: string[] = [];
+  for (const [field, element] of Object.entries(getDataType('Communication').elements)) {
+    if (field === 'id') {
+      continue;
+    }
+    if (!writableFields.includes(field)) {
+      fields.push(field);
+    }
+    // A primitive's extensions are stored under `_field`, which is not restored with `field`
+    if (isPrimitiveType(element.type[0].code)) {
+      fields.push(`_${field}`);
+    }
+  }
+  return fields;
+}
+
 // A recipient may mark a message read or close a thread, but not undo either
 function receivedCommunication(criteria: string, writableFields: string[]): AccessPolicyResource {
   return {
     resourceType: 'Communication',
     criteria,
     interaction: [...readInteractions, AccessPolicyInteraction.UPDATE],
-    readonlyFields: Object.entries(getDataType('Communication').elements).flatMap(([field, element]) => {
-      if (field === 'id') {
-        return [];
-      }
-      // A primitive's extensions are stored under `_field`, which is not restored with `field`
-      const primitiveExtensions = isPrimitiveType(element.type[0].code) ? [`_${field}`] : [];
-      return writableFields.includes(field) ? primitiveExtensions : [field, ...primitiveExtensions];
-    }),
+    readonlyFields: communicationReadonlyFields(writableFields),
     writeConstraint: [
       // sender is also readonly, but a sender changed on the user's own message makes it fall through to these entries
       fhirPath('(%before.sender.empty() and %after.sender.empty()) or %before.sender = %after.sender'),
