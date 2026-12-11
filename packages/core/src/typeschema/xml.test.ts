@@ -103,6 +103,15 @@ describe('XML logical models', () => {
     expect(validate({ ...OBSERVATION, code: { '@_xsi:type': 'PQ', '@_value': '1' } })).toEqual([
       'Observation.code: Invalid xsi:type "PQ" for this element',
     ]);
+    // A class is not a data type, though both derive from ANY
+    expect(
+      validate({
+        ...OBSERVATION,
+        value: { '@_xsi:type': 'Act', '@_classCode': 'ACT', '@_moodCode': 'EVN', code: { '@_code': 'x' } },
+      })
+    ).toEqual(['Observation.value[0]: Invalid xsi:type "Act" for this element']);
+    // A constraint (TN on EN) is validated as its base type
+    expect(validate({ ...OBSERVATION, value: { '@_xsi:type': 'TN', '#text': 'Acme' } })).toEqual([]);
     // Validated as the specialization: unit is a PQ attribute, not a CD attribute
     expect(validate({ ...OBSERVATION, value: { '@_xsi:type': 'CD', '@_code': 'x', '@_unit': 'mg' } })).toEqual([
       'Observation.value[0].unit: Invalid additional attribute "unit"',
@@ -129,6 +138,12 @@ describe('XML logical models', () => {
     expect(validate({ '@_language': 'en-US' }, 'ST')).toEqual([
       'ST: Constraint text-null not met: xmlText and nullFlavor are mutually exclusive (one must be present)',
     ]);
+    // Constraints on the types of nested objects
+    expect(validate({ ...OBSERVATION, value: { '@_xsi:type': 'ST', '@_language': 'en-US' } })).toEqual([
+      'Observation.value[0]: Constraint text-null not met: xmlText and nullFlavor are mutually exclusive (one must be present)',
+    ]);
+    // XML text is not subject to the 1 MB limit of FHIR strings
+    expect(validate({ '#text': 'x'.repeat(1024 * 1024 + 1) }, 'ST')).toEqual([]);
   });
 
   test('FHIRPath on parsed XML', () => {

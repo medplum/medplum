@@ -120,6 +120,7 @@ const skippedConstraintKeys: Record<string, boolean> = {
   'dom-3': true, // If the resource is contained in another resource, it SHALL be referred to from elsewhere in the resource (requires "descendants()")
   'org-1': true, // The organization SHALL at least have a name or an identifier, and possibly more than one (back compat)
   'sdf-19': true, // FHIR Specification models only use FHIR defined types
+  'ed-base64': true, // CDA base64 content is commonly line-wrapped, which the pattern rejects
 };
 
 export interface ValidatorOptions {
@@ -192,6 +193,10 @@ class ResourceValidator implements CrawlerVisitor {
     // were correctly matched to resource properties as elements are validated above
     if (schema.xmlPropertyNames) {
       this.checkXmlAdditionalProperties(obj, schema, obj.path);
+      // Logical models do not copy type invariants onto elements, so check them on each object of the type
+      if (!schema.parentType && obj.path !== this.schema.path) {
+        this.constraintsCheck(obj, schema);
+      }
     } else {
       this.checkAdditionalProperties(obj, schema.elements, obj.path);
     }
@@ -337,7 +342,7 @@ class ResourceValidator implements CrawlerVisitor {
       error = getXsiTypeError(value.value, element);
     } else if (!element.xmlMarkup) {
       // Text content; markup such as CDA narrative is not validated
-      this.validatePrimitiveType(value);
+      this.validatePrimitiveType(value, true);
     }
     if (error) {
       this.issues.push(createStructureIssue(value.path, error));
@@ -561,7 +566,7 @@ class ResourceValidator implements CrawlerVisitor {
     }
   }
 
-  private validatePrimitiveType(typedValue: TypedValueWithPath): void {
+  private validatePrimitiveType(typedValue: TypedValueWithPath, xmlText = false): void {
     const [primitiveValue, extensionElement] = unpackPrimitiveElement(typedValue);
     const path = typedValue.path;
 
@@ -587,7 +592,7 @@ class ResourceValidator implements CrawlerVisitor {
       if (type === 'base64Binary') {
         this.validateBase64Binary(value as string, path);
       } else if (expectedType === 'string') {
-        this.validateString(value as string, type, path);
+        this.validateString(value as string, type, path, xmlText);
       } else if (expectedType === 'number') {
         this.validateNumber(value as number, type, path);
       }
@@ -624,15 +629,15 @@ class ResourceValidator implements CrawlerVisitor {
     }
   }
 
-  private validateString(str: string, type: string, path: string): void {
+  private validateString(str: string, type: string, path: string, xmlText = false): void {
     if (!str.trim()) {
       this.issues.push(createStructureIssue(path, 'String must contain non-whitespace content'));
       return;
     }
 
-    // FHIR strings have a maximum length of 1 MB
+    // FHIR strings have a maximum length of 1 MB; XML text, e.g. an embedded base64 document, does not
     // @see https://hl7.org/fhir/R4/datatypes.html#string
-    if (str.length > 1024 * 1024) {
+    if (!xmlText && str.length > 1024 * 1024) {
       this.issues.push(createStructureIssue(path, 'String cannot be larger than 1 MB'));
       return;
     }
