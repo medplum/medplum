@@ -593,6 +593,15 @@ describe('SchedulingWorkspace booking', () => {
       expect(typedTimeField()).toHaveValue(formatZonedDateTimeInput(TUESDAY_MORNING, 'America/New_York'));
     });
 
+    test('Warns when the time clicked is not offered', async () => {
+      await openTypedTime('tuesday night');
+      await settleAutocomplete();
+
+      expect(
+        screen.getByText('Not one of the times offered. Booking it overrides the scheduling rules.')
+      ).toBeInTheDocument();
+    });
+
     test('Starts empty for a whole day picked in month view', async () => {
       await openTypedTime('thursday all day');
 
