@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { Button } from '@mantine/core';
-import type { OperationOutcome, Parameters } from '@medplum/fhirtypes';
+import type { AsyncJob, OperationOutcome, Parameters } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
 import type { JSX } from 'react';
 import { useEffect, useRef, useState } from 'react';
@@ -48,7 +48,16 @@ export function CcdaDisplay(props: CcdaDisplayProps): JSX.Element | null {
         resourceType: 'Parameters',
         parameter: [{ name: 'document', valueString: ccdaContent }],
       };
-      setValidationResult(await medplum.post<OperationOutcome>(medplum.fhirUrl('$ccda-validate'), params));
+      // Validation runs on a background worker; wait for the AsyncJob and read its output
+      const job = await medplum.post<AsyncJob>(medplum.fhirUrl('$ccda-validate'), params, undefined, {
+        headers: { Prefer: 'respond-async' },
+        pollStatusOnAccepted: true,
+      });
+      const outcome = job.output?.parameter?.find((p) => p.name === 'return')?.resource as OperationOutcome | undefined;
+      if (!outcome) {
+        throw new Error('C-CDA validation failed');
+      }
+      setValidationResult(outcome);
     } catch (error) {
       setValidationResult(undefined);
       console.error('CCDA validation error:', error);
