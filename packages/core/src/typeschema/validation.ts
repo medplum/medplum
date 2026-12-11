@@ -30,6 +30,13 @@ import type {
   SlicingRules,
 } from './types';
 import { getDataType, isResourceType, parseStructureDefinition } from './types';
+import {
+  describeXmlProperty,
+  getXmlAttributeError,
+  getXsiTypeError,
+  isXmlChildElement,
+  isXmlInfrastructureAttribute,
+} from './xml';
 
 /*
  * This file provides schema validation utilities for FHIR JSON objects.
@@ -113,6 +120,7 @@ const skippedConstraintKeys: Record<string, boolean> = {
   'dom-3': true, // If the resource is contained in another resource, it SHALL be referred to from elsewhere in the resource (requires "descendants()")
   'org-1': true, // The organization SHALL at least have a name or an identifier, and possibly more than one (back compat)
   'sdf-19': true, // FHIR Specification models only use FHIR defined types
+  'ed-base64': true, // CDA base64 content is commonly line-wrapped, which the pattern rejects
 };
 
 export interface ValidatorOptions {
@@ -183,7 +191,15 @@ class ResourceValidator implements CrawlerVisitor {
   onExitObject(_path: string, obj: TypedValueWithPath, schema: InternalTypeSchema): void {
     //@TODO(mattwiller 2023-06-05): Detect extraneous properties in a single pass by keeping track of all keys that
     // were correctly matched to resource properties as elements are validated above
-    this.checkAdditionalProperties(obj, schema.elements, obj.path);
+    if (schema.xmlPropertyNames) {
+      this.checkXmlAdditionalProperties(obj, schema, obj.path);
+      // Logical models do not copy type invariants onto elements, so check them on each object of the type
+      if (!schema.parentType && obj.path !== this.schema.path) {
+        this.constraintsCheck(obj, schema);
+      }
+    } else {
+      this.checkAdditionalProperties(obj, schema.elements, obj.path);
+    }
   }
 
   onEnterResource(_path: string, obj: TypedValueWithPath): void {
@@ -247,7 +263,7 @@ class ResourceValidator implements CrawlerVisitor {
       for (const value of values) {
         this.constraintsCheck(value, element);
         this.referenceTypeCheck(value, element);
-        this.checkPropertyValue(value);
+        this.checkPropertyValue(value, element);
         this.collectValue(value, element);
 
         const sliceName = checkSliceElement(value, element.slicing);
@@ -280,8 +296,10 @@ class ResourceValidator implements CrawlerVisitor {
     return true;
   }
 
-  private checkPropertyValue(value: TypedValueWithPath): void {
-    if (isPrimitiveType(value.type)) {
+  private checkPropertyValue(value: TypedValueWithPath, element: InternalSchemaElement): void {
+    if (element.xmlName !== undefined) {
+      this.checkXmlPropertyValue(value, element);
+    } else if (isPrimitiveType(value.type)) {
       this.validatePrimitiveType(value);
     } else if (isEmpty(value.value)) {
       this.issues.push(createStructureIssue(value.path, `Invalid empty non-primitive value`));
@@ -307,6 +325,42 @@ class ResourceValidator implements CrawlerVisitor {
             }, but found ${sliceCardinality}`
           )
         );
+      }
+    }
+  }
+
+  /**
+   * Checks a property value of an XML logical model, as parsed from XML.
+   * @param value - The property value.
+   * @param element - The element definition.
+   */
+  private checkXmlPropertyValue(value: TypedValueWithPath, element: InternalSchemaElement): void {
+    let error: string | undefined;
+    if (element.xmlAttribute) {
+      error = getXmlAttributeError(value.value, value.type);
+    } else if (isXmlChildElement(element)) {
+      error = getXsiTypeError(value.value, element);
+    } else if (!element.xmlMarkup) {
+      // Text content; markup such as CDA narrative is not validated
+      this.validatePrimitiveType(value, true);
+    }
+    if (error) {
+      this.issues.push(createStructureIssue(value.path, error));
+    }
+  }
+
+  /**
+   * Checks for attributes, elements, and text content that are not in the XML logical model.
+   * @param parent - The parsed XML element.
+   * @param schema - The type schema of the element.
+   * @param path - The path of the element.
+   */
+  private checkXmlAdditionalProperties(parent: TypedValueWithPath, schema: InternalTypeSchema, path: string): void {
+    for (const key of Object.keys(parent.value ?? EMPTY)) {
+      if (!(key in schema.elements) && !isXmlInfrastructureAttribute(key)) {
+        const { kind, name } = describeXmlProperty(key);
+        const message = kind === 'text' ? 'Invalid text content' : `Invalid additional ${kind} "${name}"`;
+        this.issues.push(createStructureIssue(`${path}.${name}`, message));
       }
     }
   }
@@ -512,7 +566,7 @@ class ResourceValidator implements CrawlerVisitor {
     }
   }
 
-  private validatePrimitiveType(typedValue: TypedValueWithPath): void {
+  private validatePrimitiveType(typedValue: TypedValueWithPath, xmlText = false): void {
     const [primitiveValue, extensionElement] = unpackPrimitiveElement(typedValue);
     const path = typedValue.path;
 
@@ -538,7 +592,7 @@ class ResourceValidator implements CrawlerVisitor {
       if (type === 'base64Binary') {
         this.validateBase64Binary(value as string, path);
       } else if (expectedType === 'string') {
-        this.validateString(value as string, type, path);
+        this.validateString(value as string, type, path, xmlText);
       } else if (expectedType === 'number') {
         this.validateNumber(value as number, type, path);
       }
@@ -575,15 +629,15 @@ class ResourceValidator implements CrawlerVisitor {
     }
   }
 
-  private validateString(str: string, type: string, path: string): void {
+  private validateString(str: string, type: string, path: string, xmlText = false): void {
     if (!str.trim()) {
       this.issues.push(createStructureIssue(path, 'String must contain non-whitespace content'));
       return;
     }
 
-    // FHIR strings have a maximum length of 1 MB
+    // FHIR strings have a maximum length of 1 MB; XML text, e.g. an embedded base64 document, does not
     // @see https://hl7.org/fhir/R4/datatypes.html#string
-    if (str.length > 1024 * 1024) {
+    if (!xmlText && str.length > 1024 * 1024) {
       this.issues.push(createStructureIssue(path, 'String cannot be larger than 1 MB'));
       return;
     }
