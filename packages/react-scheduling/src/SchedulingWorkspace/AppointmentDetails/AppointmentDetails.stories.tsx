@@ -7,6 +7,7 @@ import {
   RecurrenceIdExtensionURI,
   SchedulingExternalUrlURI,
   SchedulingMedicalNecessityURI,
+  toAppointmentSiteReference,
   toServiceTypeCodeableConcepts,
 } from '@medplum/core';
 import type { Appointment } from '@medplum/fhirtypes';
@@ -17,10 +18,8 @@ import { APPOINTMENT_CANCELLATION_REASON_CODE_SYSTEM } from '../../constants';
 import {
   withCancelStub,
   withConfirmStub,
-  withFindStub,
   withFixtures,
   withMockedDate,
-  withRescheduleStub,
   withValueSets,
   withValueSetStub,
 } from '../../stories/decorators';
@@ -32,6 +31,7 @@ import {
   DrChenPractitioner,
   ElderJordanPatient,
   InfusionService,
+  MainClinic,
   MilesCooperPatient,
   PatientFixtures,
   PROCEDURE_VALUE_SET,
@@ -74,6 +74,7 @@ const AuthorizedAppointment: WithId<Appointment> = {
   serviceType: [...toServiceTypeCodeableConcepts(InfusionService), { coding: [ProcedureCodes[0]] }],
   reasonCode: [{ coding: [DiagnosisCodes[0]] }],
   extension: [{ url: SchedulingMedicalNecessityURI, valueBoolean: true }],
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
   participant: [
     { status: 'accepted', actor: createReference(ElderJordanPatient) },
     { status: 'accepted', actor: createReference(DrChenPractitioner) },
@@ -119,10 +120,6 @@ export default {
     // Mock out the `$cancel` operation in our MockClient
     withCancelStub(),
     withConfirmStub(),
-    // Rescheduling searches with `$find` and writes with `$reschedule`, neither of
-    // which MockClient answers either.
-    withRescheduleStub(),
-    withFindStub(),
     // We use a ValueSet (`appointment-cancellation-reason`) that is not
     // preloaded in the MockClient, so we set up a value set stub.
     withValueSetStub(),
@@ -144,31 +141,20 @@ export default {
  *   "Back to Appointment Details", under the confirmation, returns to the details without
  *   cancelling anything, and without keeping the reason that was chosen.
  *
- * - Rescheduling: swaps this view for the form that moves the visit, opened on the
- *   visit type and the actors it is held on now — Dr. Rivera, Ultrasound 1 and Exam
- *   Room A, read back off the Slots it holds. Change any of the actors, or none of
- *   them, find a time, and `$reschedule` moves the visit to it. The search ignores this
- *   appointment's own Slots, so the hour it already occupies is offered again: that
- *   is what makes "same time, different room" findable. The visit type is shown but
- *   not editable — a move never changes what a visit is.
- *
- *   The times lie beside that form rather than under it, so this panel widens while the
- *   search is open — `onToggleTimeFinder` is what tells a host when to make the room.
- *   The `SchedulingWorkspace` widens its drawer on the same signal.
+ * - Rescheduling: "Reschedule" calls `onReschedule`, for the host to open the form that moves the
+ *   visit. The `SchedulingWorkspace` opens it in its booking pane's place.
  *
  * @returns The story.
  */
 export const Basic = (): JSX.Element => {
   const [appointment, setAppointment] = useState<WithId<Appointment>>(RiveraImagingAppointment);
-  const [searching, setSearching] = useState(false);
 
   return (
-    <Paper withBorder p="md" maw={searching ? 800 : 460}>
+    <Paper withBorder p="md" maw={460}>
       <AppointmentDetails
         appointment={appointment}
         onCancelled={setAppointment}
-        onRescheduled={(reschedule) => setAppointment(reschedule.appointments[0])}
-        onToggleTimeFinder={setSearching}
+        onReschedule={() => console.info('Reschedule', appointment.id)}
       />
     </Paper>
   );

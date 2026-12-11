@@ -11,9 +11,11 @@ import {
   isResource,
   MEDPLUM_VERSION,
   OccurrenceChangedExtensionURI,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingBookedByOperationURI,
   ServiceTypeReferenceURI,
   setPrimaryProvider,
+  TIME_UNAVAILABLE_CODE,
   toServiceTypeCodeableConcepts,
 } from '@medplum/core';
 import type {
@@ -406,7 +408,14 @@ describe('Appointment/:id/$reschedule', () => {
     expect(response).toHaveStatus(400);
     expect(response.body).toMatchObject({
       resourceType: 'OperationOutcome',
-      issue: [{ details: { text: 'Requested time slot is not available' } }],
+      issue: [
+        {
+          details: {
+            coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
+            text: 'Requested time slot is not available',
+          },
+        },
+      ],
     });
 
     // The transaction rolled back, so the appointment still holds its original slots

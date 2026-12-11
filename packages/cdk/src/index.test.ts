@@ -16,6 +16,13 @@ async function writeConfig(filename: string, config: any): Promise<string> {
   return resolvedPath;
 }
 
+// Clamscan creates its own VPC with an S3 gateway endpoint, so match the BackEnd VPC's by logical ID.
+function backEndS3GatewayEndpoints(template: Template): Record<string, unknown>[] {
+  return Object.entries(template.findResources('AWS::EC2::VPCEndpoint'))
+    .filter(([id]) => id.startsWith('BackEndVPCS3GatewayEndpoint'))
+    .map(([, resource]) => resource.Properties);
+}
+
 describe('Infra', () => {
   const baseConfig = {
     name: 'unittest',
@@ -732,6 +739,58 @@ describe('Infra', () => {
         ],
       },
     });
+  });
+
+  test('S3 gateway endpoint routes only the private subnets when s3GatewayEndpointEnabled', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumS3GatewayEndpointStack',
+      s3GatewayEndpointEnabled: true,
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    const routeTables = backEndS3GatewayEndpoints(template).map((props) =>
+      (props.RouteTableIds as { Ref: string }[]).map((r) => r.Ref)
+    );
+    expect(routeTables).toStrictEqual([
+      [
+        expect.stringMatching(/^BackEndVPCPrivateSubnet1RouteTable/),
+        expect.stringMatching(/^BackEndVPCPrivateSubnet2RouteTable/),
+      ],
+    ]);
+  });
+
+  test('No S3 gateway endpoint by default', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumNoS3GatewayEndpointStack',
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    expect(backEndS3GatewayEndpoints(template)).toHaveLength(0);
+  });
+
+  test('vpcInterfaceEndpoints adds private-DNS endpoints in the private subnets', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumInterfaceEndpointsStack',
+      vpcInterfaceEndpoints: ['logs', 's3tables'],
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    const endpoints = Object.values(
+      template.findResources('AWS::EC2::VPCEndpoint', { Properties: { VpcEndpointType: 'Interface' } })
+    ).map((resource) => resource.Properties);
+    expect(endpoints).toStrictEqual([
+      expect.objectContaining({ ServiceName: 'com.amazonaws.us-east-1.logs', PrivateDnsEnabled: true }),
+      expect.objectContaining({ ServiceName: 'com.amazonaws.us-east-1.s3tables', PrivateDnsEnabled: true }),
+    ]);
+    for (const endpoint of endpoints) {
+      expect((endpoint.SubnetIds as { Ref: string }[]).map((s) => s.Ref)).toStrictEqual([
+        expect.stringMatching(/^BackEndVPCPrivateSubnet1Subnet/),
+        expect.stringMatching(/^BackEndVPCPrivateSubnet2Subnet/),
+      ]);
+    }
   });
 
   test('No storage lifecycle rules without storageBotInputExpirationDays', async () => {

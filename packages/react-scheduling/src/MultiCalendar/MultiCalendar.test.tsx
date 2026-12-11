@@ -14,8 +14,8 @@ import {
 import type { Appointment, Schedule, Slot } from '@medplum/fhirtypes';
 import { DrAliceSmith, DrAliceSmithSchedule, HomerSimpson, MockClient } from '@medplum/mock';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { formatZonedTimeRange } from '../AppointmentFinder/AppointmentFinder.times';
 import { renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
+import { formatZonedTimeRange } from '../timezones';
 import type { MultiCalendarSource } from './MultiCalendar';
 import { MultiCalendar } from './MultiCalendar';
 
@@ -153,7 +153,7 @@ describe('MultiCalendar', () => {
     expect(onSelectAppointment).toHaveBeenCalledWith(expect.objectContaining({ id: 'clickable' }), undefined);
   });
 
-  test('marks the appointments of a draft source, and only those, as drafts', () => {
+  test('marks the appointments of draft and preview sources, each apart from the other', () => {
     const appointment = (id: string, display: string, offsetMinutes: number): Appointment => ({
       resourceType: 'Appointment',
       id,
@@ -165,6 +165,7 @@ describe('MultiCalendar', () => {
     const sources: MultiCalendarSource[] = [
       { appointments: [appointment('stored', 'Homer Simpson', 0)], slots: [] },
       { appointments: [appointment('unsaved', 'Jane Williams', 60)], slots: [], draft: true, label: 'Draft' },
+      { appointments: [appointment('hovered', 'Bart Simpson', 120)], slots: [], preview: true, label: 'Preview' },
     ];
     renderWithMedplum(<MultiCalendar sources={sources} />, medplum);
 
@@ -172,6 +173,9 @@ describe('MultiCalendar', () => {
     // Named by the source's label in place of its patient.
     expect(screen.queryByText(/Jane Williams/)).not.toBeInTheDocument();
     expect(screen.getByText('Draft').closest('.event')).toHaveClass('draft');
+    expect(screen.getByText('Draft').closest('.event')).not.toHaveClass('preview');
+    expect(screen.getByText('Preview').closest('.event')).toHaveClass('preview');
+    expect(screen.getByText('Preview').closest('.event')).not.toHaveClass('draft');
   });
 
   test('names everyone a slot holds time for, and gives its time when its schedule is unknown', async () => {
@@ -366,6 +370,14 @@ describe('MultiCalendar', () => {
     expect(recurring.getByRole('img', { name: 'Recurring' })).toBeInTheDocument();
     const single = within(screen.getByText('Jane Roe').closest('.event') as HTMLElement);
     expect(single.queryByRole('img', { name: 'Recurring' })).not.toBeInTheDocument();
+  });
+
+  test('draws the shading it is given, in its color', () => {
+    const shading = [{ start: baseDate, end: new Date(baseDate.getTime() + 60 * 60 * 1000) }];
+    renderWithMedplum(<MultiCalendar sources={[]} shading={shading} shadingColor="grape" />, medplum);
+    expect(screen.getByTestId('shading').style.getPropertyValue('--shading-color')).toBe(
+      'var(--mantine-color-grape-filled)'
+    );
   });
 
   describe('source color', () => {

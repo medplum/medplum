@@ -1,19 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { MantineColor } from '@mantine/core';
-import {
-  ActionIcon,
-  Alert,
-  Anchor,
-  Box,
-  getThemeColor,
-  Indicator,
-  Tabs,
-  Text,
-  Tooltip,
-  useMantineTheme,
-  VisuallyHidden,
-} from '@mantine/core';
+import { Alert, Anchor, Box, Divider, getThemeColor, Stack, Tabs, Text, useMantineTheme } from '@mantine/core';
 import type { WithId } from '@medplum/core';
 import {
   extractServiceTypeReferences,
@@ -21,39 +9,40 @@ import {
   isDefined,
   isResourceWithId,
   normalizeErrorString,
+  normalizeOperationOutcome,
 } from '@medplum/core';
 import type {
   Appointment,
   Extension,
   HealthcareService,
   Location,
+  OperationOutcome,
   Reference,
   Resource,
   Slot,
 } from '@medplum/fhirtypes';
 import { useMedplum, useResourceModified } from '@medplum/react-hooks';
-import { IconFilter2Search, IconPlus } from '@tabler/icons-react';
 import cx from 'clsx';
 import type { CSSProperties, JSX, ReactNode } from 'react';
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { BookableActorType } from '../actors';
 import { BOOKABLE_ACTOR_TYPES } from '../actors';
 import type { AppointmentBooking } from '../AppointmentFinder/AppointmentBookingForm';
-import { AppointmentBookingForm } from '../AppointmentFinder/AppointmentBookingForm';
 import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
 import { getCandidateDisplay, searchScheduleCandidates } from '../AppointmentFinder/AppointmentFinder.schedules';
 import type { AppointmentWrite } from '../AppointmentFinder/AppointmentFinder.writes';
 import type { AppointmentReschedule } from '../AppointmentFinder/AppointmentRescheduleForm';
 import { filterBookedSlots } from '../CalendarBase/CalendarBase.utils';
-import { fallbackColorIndex, getSchedulingColor, resolveThemeColor } from '../colors';
+import { getServiceColor } from '../colors';
 import { DiscardChangesModal } from '../ConfirmModal/DiscardChangesModal';
 import { useSchedulingResources } from '../hooks/useSchedulingResources';
 import type { CalendarHandle, MultiCalendarSource } from '../MultiCalendar/MultiCalendar';
-import { MultiCalendar } from '../MultiCalendar/MultiCalendar';
-import type { CalendarSelection, DateTimeRange } from '../types';
+import type { CalendarRangeInfo, CalendarSelection, DateTimeRange } from '../types';
 import { AppointmentDetails } from './AppointmentDetails/AppointmentDetails';
-import { BlockTimeForm } from './BlockTimeForm/BlockTimeForm';
-import type { CalendarFilterValues } from './CalendarFilters';
+import { BlockPane } from './BlockPane';
+import { BookingPane } from './BookingPane';
+import { CalendarControlActive, CalendarControlProvider, useCalendarControls } from './CalendarControl';
+import type { CalendarFilterSite } from './CalendarFilters';
 import { CalendarFilters } from './CalendarFilters';
 import type { ServiceTypeLegendItem } from './CalendarLegend';
 import { CalendarLegend } from './CalendarLegend';
@@ -61,31 +50,64 @@ import type { CalendarsPanelItem } from './CalendarsPanel/CalendarsPanel';
 import { CalendarsPanel } from './CalendarsPanel/CalendarsPanel';
 import { CalendarTimezoneNotice } from './CalendarTimezoneNotice';
 import { PaneHeader } from './PaneHeader';
+import { ReschedulePane } from './ReschedulePane';
 import classes from './SchedulingWorkspace.module.css';
 import {
   filterSlotsByDrawnAppointments,
   getCalendarTimezones,
+  getCheckedCandidates,
+  getFormCandidates,
+  getSearchRange,
   groupAppointmentsByService,
   matchesCalendarFilters,
 } from './SchedulingWorkspace.utils';
 import { SlotDetails } from './SlotDetails';
 import { useBookingPaneGuard } from './useBookingPaneGuard';
+import { useCalendarFilters } from './useCalendarFilters';
+import { WorkspaceCalendar } from './WorkspaceCalendar';
 
 type CandidatesByActorType = Readonly<Record<BookableActorType, ScheduleCandidate[]>>;
+
+interface FoundCandidates {
+  /** What was searched for: the service facilities and visit types, as `searchKey` joins them. */
+  readonly searchKey: string;
+  readonly candidates: CandidatesByActorType;
+}
+
 type DeselectedIdsByActorType = Readonly<Record<BookableActorType, ReadonlySet<string>>>;
-type PaneTab = 'appointment' | 'block';
 
 const NO_CANDIDATES: CandidatesByActorType = { Practitioner: [], Location: [], Device: [] };
 
 const NO_SERVICES: ReadonlyMap<string, HealthcareService | undefined> = new Map();
-
-const NO_FILTERS: CalendarFilterValues = {};
 
 const NONE_DESELECTED: DeselectedIdsByActorType = {
   Practitioner: new Set(),
   Location: new Set(),
   Device: new Set(),
 };
+
+type BookingPaneTab = 'appointment' | 'block';
+
+/** What the pane beside the calendar shows. It shows one thing at a time, so opening one closes the others. */
+type PaneMode =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'booking';
+      readonly tab: BookingPaneTab;
+      /** The time clicked to open the pane, for its tabs to start on. */
+      readonly openedOn?: CalendarSelection;
+    }
+  | { readonly kind: 'appointment'; readonly appointment: WithId<Appointment> }
+  /** Moving the appointment, in the booking pane's place. */
+  | { readonly kind: 'reschedule'; readonly appointment: WithId<Appointment> }
+  | {
+      readonly kind: 'slot';
+      readonly slot: WithId<Slot>;
+      /** The Slots of a block just written, one per calendar, the others listed beside `slot`. */
+      readonly newBlockSlots?: readonly WithId<Slot>[];
+    };
+
+const NO_PANE: PaneMode = { kind: 'none' };
 
 const RESOURCE_OPTIONS = {
   // "free" Slots are left out: they are easy to misinterpret as being the _only_
@@ -98,9 +120,9 @@ const RESOURCE_OPTIONS = {
 export interface SchedulingWorkspaceProps {
   readonly className?: string;
   /**
-   * The workspace's background: behind the calendars, the calendar and the pane beside it, and
-   * the drawer the pane widens into. Pass the host page's color to sit the workspace flush on
-   * the page. A theme color such as `gray.0`, or any CSS color. Defaults to the body color.
+   * The workspace's background: behind the calendars, the calendar and the pane beside it. Pass the
+   * host page's color to sit the workspace flush on the page. A theme color such as `gray.0`, or any
+   * CSS color. Defaults to the body color.
    */
   readonly backgroundColor?: MantineColor;
   /** The ValueSet the procedure code field binds to. Defaults to full CPT valueset. */
@@ -151,8 +173,9 @@ export interface SchedulingWorkspaceProps {
   readonly appointmentExtensions?: readonly Extension[];
   /**
    * The site the Service facility filter starts on, e.g. the facility the host launched
-   * scheduling from. The user can still change or clear it. Read once on mount; key
-   * the workspace to start it over on another site.
+   * scheduling from. The user can still change it. Without one, no calendars are shown
+   * until the user chooses a site. Read once on mount; key the workspace to start it
+   * over on another site.
    */
   readonly defaultServiceFacility?: WithId<Location> | (Reference<Location> & { reference: string });
 }
@@ -165,43 +188,72 @@ export interface SchedulingWorkspaceProps {
  *   picked by hashing the HealthcareService's reference. A service type's appointments are
  *   drawn once its HealthcareService has been read, so none is repainted as it arrives;
  *   until then, the Slots they hold show as blocked time. A legend below the calendar keys those colors.
- * - Books from the calendar: clicking open time opens {@link AppointmentBookingForm}
- *   in a pane on the right, with its time search opened on the day that was clicked.
+ * - Books beside the calendar: {@link AppointmentBookingForm} opens in a pane on the right,
+ *   with the filters pane on the left closed; a toggle at each end of the calendar's toolbar
+ *   opens either, and opening one closes the other. The form's time search covers the days the
+ *   calendar shows, and a button under the times pages the calendar on. Clicking the grid
+ *   picks the offered time it falls in, or opens the pane on the time clicked when it is closed.
+ *   Closing the pane asks first when the form holds answers, then clears all but the site.
  *   The form writes the booking and announces what it wrote, which is what puts the
  *   new appointment on the calendar beside it — a host supplies no data for any of it.
  *   What was written is reported through `onBooked`, for a host that wants to say so.
  *   The new appointment then opens in the pane, selected on the calendar, which pages
  *   to its day.
  * - Blocks time from the calendar: the same pane has a Block Time tab, writing a `busy` Slot
- *   over the time on each calendar the user names, reported through `onBlocked`. The new
+ *   over the time clicked or typed on each calendar the user names, reported through `onBlocked`. The new
  *   blocked time then opens in the pane, on a calendar shown where it can, with the other
  *   calendars it blocks listed beside it, and the calendar pages to its day.
  * - Shows what is booked: clicking an appointment opens `AppointmentDetails` in the
  *   same pane the booking form uses, describing the visit and offering to cancel or
  *   reschedule it, or to confirm one still pending.
+ * - Moves a visit in the booking pane's place: Reschedule opens `ReschedulePane` on the visit, with the
+ *   filters closed. Its time search covers the days the calendar shows, paged to today when every one has
+ *   passed. The visit stays drawn where it is, neither selected nor clickable, while the time picked is drawn
+ *   as a draft, and both are listed over the button that moves it. Leaving asks first once a new time or
+ *   provider is picked. Once moved, the visit's details reopen and the calendar pages to its new day.
+ *   Deleting the visit closes the pane.
  * - Shows blocked time: clicking a Slot opens `SlotDetails` in that same pane, saying
  *   whose time it holds, when, and why, and offering to edit its time and comment or
  *   delete it.
- * - Highlights the time clicked, and draws the visit the form would book as a draft
- *   appointment beside it, from whenever the form holds a time until it drops it. The
- *   calendar is never moved to reach either; one off the days on screen is drawn again
- *   on paging back to it.
- * - Filters calendars and what is booked on them: the Service facility and Visit Type filters
- *   narrow the calendars listed to the ones held at that site and offering that service type,
- *   and the appointments drawn to the ones recording that site and naming that service type.
+ * - Draws the visit the form would book or move to as a draft appointment, from whenever the form
+ *   holds a time until it drops it, and highlights the time being blocked.
+ * - While booking or moving a visit, shades where it could go, in its visit type's color: the visit type's hours
+ *   until the form names anyone, then the times its search offers. The offered time under the
+ *   pointer, on the shading or among the form's times, is drawn as a fainter draft, and a click on
+ *   the shading picks that time, to the minute.
+ * - Filters calendars and what is booked on them: a Service facility is required, and nothing
+ *   is listed or searched for until one is chosen. It and the optional Visit Type filter each
+ *   take several values, and narrow the calendars listed to the ones held at any chosen site and
+ *   offering any chosen service type, and the appointments drawn to the ones recording any chosen
+ *   site and naming any chosen service type.
  *   Under either filter, the Slots of an appointment it hides, such as its buffers, are hidden
  *   with it. Blocked time stays on every calendar left listed: Slots record no site, and a
  *   block takes its actor's time whatever the visit type.
+ * - While the booking pane is open on Book Appointment and its form has a service facility, the
+ *   form decides instead, and the filter toggle counts no filters. The calendar shows every calendar
+ *   at the form's service facility that offers its visit type, or once the form names anyone, just
+ *   their calendars. It draws every appointment at that facility, whatever its visit type. A
+ *   facility picked in the form becomes the filters' only value, and the form opens on the filters'
+ *   facility when they hold exactly one. Until the form has a facility, the filters still decide.
+ *   A reschedule form decides the same way, without writing its facility into the filters.
  * - Keeps an open appointment or blocked time open until it is closed, even once paging,
  *   filtering, or hiding its calendars takes it off the calendar, with a notice saying when the
  *   filters or hidden calendars are why.
- * - Can open on a site the host chooses: `defaultServiceFacility` is where the Service facility filter,
- *   and so the booking form, starts.
+ * - Can open on a site the host chooses: `defaultServiceFacility` is where the Service facility filter
+ *   and the booking form start.
  *
  * @param props - Component props
  * @returns A React Node with the coordinated Calendars panel + calendar UI in it
  */
 export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Element {
+  return (
+    <CalendarControlProvider>
+      <SchedulingWorkspaceContent {...props} />
+    </CalendarControlProvider>
+  );
+}
+
+function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Element {
   const {
     procedureBinding,
     diagnosisBinding,
@@ -209,6 +261,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     appointmentCommentMaxLength,
     onBooked,
     onBlocked,
+    onRescheduled,
     appointmentCancellationReasonValueSet,
     canBypassSchedulingRules,
     appointmentExtensions,
@@ -217,60 +270,81 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   const medplum = useMedplum();
   const theme = useMantineTheme();
 
-  const [schedulesLoadingError, setSchedulesLoadingError] = useState<unknown>();
-
-  const [candidatesByActorType, setCandidatesByActorType] = useState<CandidatesByActorType>(NO_CANDIDATES);
-  const [candidatesLoading, setCandidatesLoading] = useState(false);
+  // Each records what was searched for, and counts only while that is still what is chosen.
+  const [runningSearchKey, setRunningSearchKey] = useState<string>();
+  const [failedScheduleSearch, setFailedScheduleSearch] = useState<{
+    searchKey: string;
+    error: OperationOutcome;
+  }>();
+  const [foundCandidates, setFoundCandidates] = useState<FoundCandidates>();
 
   const [deselectedIds, setDeselectedIds] = useState<DeselectedIdsByActorType>(NONE_DESELECTED);
 
-  // Owned by `CalendarFilters`, which reports both whenever either changes. Held here
-  // because they narrow the calendars listed and the appointments drawn, and start the
-  // booking form.
-  const initialFilters: CalendarFilterValues = defaultServiceFacility
-    ? { serviceFacility: defaultServiceFacility }
-    : NO_FILTERS;
-  const [filters, setFilters] = useState<CalendarFilterValues>(initialFilters);
-  const { service: selectedService, serviceFacility: selectedServiceFacility } = filters;
-
   const [range, setRange] = useState<DateTimeRange>();
-
-  // What was selected
-  const [bookingSelection, setBookingSelection] = useState<CalendarSelection>();
-  const [selectedAppointment, setSelectedAppointment] = useState<WithId<Appointment>>();
-  const [selectedSlot, setSelectedSlot] = useState<WithId<Slot>>();
-  // The Slots of a block just written, one per calendar, listed beside whichever is open.
-  const [newBlockSlots, setNewBlockSlots] = useState<readonly WithId<Slot>[]>();
+  const [period, setPeriod] = useState<DateTimeRange>();
+  const changeRange = useCallback((nextRange: DateTimeRange, { period: nextPeriod }: CalendarRangeInfo): void => {
+    setRange(nextRange);
+    setPeriod(nextPeriod);
+  }, []);
 
   const calendarRef = useRef<CalendarHandle>(null);
 
-  const [paneTab, setPaneTab] = useState<PaneTab>('appointment');
-
-  // The visit the booking form would book, drawn on the calendar apart from the click that
-  // opened it, so each has one writer.
-  const [proposal, setProposal] = useState<Appointment>();
-  // What the calendar highlights while blocking: the block form's time, which a click resets.
-  const [blockHighlight, setBlockHighlight] = useState<DateTimeRange>();
-  const [timeFinderOpen, setTimeFinderOpen] = useState(false);
-  const [calendarsOpen, setCalendarsOpen] = useState(true);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const sidebarId = useId();
-  const appliedFiltersId = useId();
-  const [rescheduleFinderOpen, setRescheduleFinderOpen] = useState(false);
+  const bookingPaneId = useId();
+
+  const [mode, setMode] = useState<PaneMode>({ kind: 'booking', tab: 'appointment' });
+  const discard = useBookingPaneGuard();
+  const { guard, reset: resetDiscard } = discard;
+  // Shows `next` in place of what the pane showed, dropping what its forms reported. A form takes the
+  // filters' place too.
+  const showPane = useCallback(
+    (next: PaneMode): void => {
+      if (next.kind === 'booking' || next.kind === 'reschedule') {
+        setFiltersOpen(false);
+      }
+      resetDiscard();
+      setMode(next);
+    },
+    [resetDiscard]
+  );
+  const closePane = useCallback((): void => showPane(NO_PANE), [showPane]);
+  const bookingOpen = mode.kind === 'booking';
+  // The pane on show controls what the calendar marks. The filters its form sets also decide the calendars on show.
+  const { formFilters } = useCalendarControls();
+  const {
+    filters,
+    changeFilters,
+    onlyServiceFacility,
+    pickServiceFacility,
+    calendarFollowsForm,
+    activeFilters,
+    searchedServices,
+  } = useCalendarFilters({ formFilters, defaultServiceFacility });
+  const activeServiceFacilities = activeFilters.serviceFacilities;
+  const serviceFacilitiesKey = getFacilitiesKey(activeServiceFacilities);
+  const searchKey = `${serviceFacilitiesKey}|${(searchedServices ?? []).map(getReferenceString).join(',')}`;
+
+  const candidatesLoading = runningSearchKey === searchKey;
+  const schedulesLoadingError = failedScheduleSearch?.searchKey === searchKey ? failedScheduleSearch.error : undefined;
 
   // Finds all bookable Schedules, with one search per bookable actor type.
   useEffect(() => {
+    if (!activeServiceFacilities?.length) {
+      return undefined;
+    }
     const controller = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional loading flag
-    setCandidatesLoading(true);
+    setRunningSearchKey(searchKey);
     Promise.all(
       BOOKABLE_ACTOR_TYPES.map(async (actorType) => {
         // We search for a large number of schedule candidates here because we
         // do client-side filtering based on locations in the list. Follow up:
         // https://github.com/medplum/medplum/issues/10618
-        const candidates = await searchScheduleCandidates(medplum, selectedService, {
+        const candidates = await searchScheduleCandidates(medplum, searchedServices ?? [], {
           actorType,
           query: '',
-          location: selectedServiceFacility,
+          locations: activeServiceFacilities,
           signal: controller.signal,
           count: 250,
         });
@@ -279,28 +353,41 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     )
       .then((results) => {
         if (!controller.signal.aborted) {
-          setSchedulesLoadingError(undefined);
-          setCandidatesByActorType(Object.fromEntries(results) as CandidatesByActorType);
+          setFailedScheduleSearch(undefined);
+          setFoundCandidates({ searchKey, candidates: Object.fromEntries(results) as CandidatesByActorType });
         }
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
-          setSchedulesLoadingError(err);
+          setFailedScheduleSearch({
+            searchKey,
+            error: normalizeOperationOutcome(err),
+          });
         }
       })
       .finally(() => {
         if (!controller.signal.aborted) {
-          setCandidatesLoading(false);
+          setRunningSearchKey(undefined);
         }
       });
     return () => controller.abort();
-  }, [medplum, selectedService, selectedServiceFacility]);
+  }, [medplum, searchedServices, activeServiceFacilities, searchKey]);
 
-  const activeCandidates = useMemo(() => {
-    return BOOKABLE_ACTOR_TYPES.flatMap((actorType) =>
-      candidatesByActorType[actorType].filter((c) => !deselectedIds[actorType].has(c.schedule.id))
-    );
-  }, [candidatesByActorType, deselectedIds]);
+  // Only what was found for the facilities and visit types chosen now, so none of the last search's
+  // calendars are listed, or searched for Slots, while its replacement runs or once its facilities
+  // are removed.
+  const candidatesByActorType = foundCandidates?.searchKey === searchKey ? foundCandidates.candidates : NO_CANDIDATES;
+
+  const checkedCandidates = useMemo(
+    () => getCheckedCandidates(candidatesByActorType, deselectedIds),
+    [candidatesByActorType, deselectedIds]
+  );
+  const formSelections = formFilters?.selections;
+  const formCandidates = useMemo(
+    () => formSelections && getFormCandidates(candidatesByActorType, formSelections),
+    [candidatesByActorType, formSelections]
+  );
+  const activeCandidates = calendarFollowsForm && formCandidates ? formCandidates : checkedCandidates;
 
   const schedules = useMemo(() => activeCandidates.map((c) => c.schedule), [activeCandidates]);
   const {
@@ -311,15 +398,19 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   } = useSchedulingResources(schedules, range, RESOURCE_OPTIONS);
   const services = useAppointmentServices(appointments);
 
-  const { sources, serviceTypes, servicesPending, shownSlots, isOnShownCalendar } = useMemo(() => {
+  const serviceColor = useCallback(
+    (reference: string): keyof typeof theme.colors =>
+      getServiceColor(
+        theme,
+        reference,
+        services.get(reference) ?? medplum.getCachedReference<HealthcareService>({ reference })
+      ),
+    [theme, services, medplum]
+  );
+
+  const { savedSources, serviceTypes, servicesPending, shownSlots, isOnShownCalendar } = useMemo(() => {
     const isSettled = (reference: string): boolean =>
       services.has(reference) || medplum.getCachedReference({ reference }) !== undefined;
-    // The color the HealthcareService names, or else one picked by its reference, so it holds
-    // whichever days are on show, for everyone, and as other service types come and go.
-    const serviceColor = (reference: string): keyof typeof theme.colors => {
-      const service = services.get(reference) ?? medplum.getCachedReference<HealthcareService>({ reference });
-      return resolveThemeColor(theme, getSchedulingColor(service), fallbackColorIndex(reference));
-    };
     const actorsOnShow = new Set(
       activeCandidates
         .flatMap((candidate) => candidate.schedule.actor.map((actor) => actor.reference))
@@ -331,7 +422,7 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       );
     const appointmentsOnShow = (appointments ?? []).filter(isOnShownCalendar);
     const visibleAppointments = appointmentsOnShow.filter((appointment) =>
-      matchesCalendarFilters(appointment, filters)
+      matchesCalendarFilters(appointment, activeFilters)
     );
     const allGroups = Array.from(groupAppointmentsByService(visibleAppointments));
     // Held back until the service is read, or has failed to be, rather than drawn in one color
@@ -342,12 +433,9 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     // Appointments are drawn by service type rather than on the calendars they are held on,
     // so the Slots they hold have to be cleared here: a source only clears the ones behind
     // its own appointments. A held-back appointment's Slots stay, so its time isn't shown as free.
-    // Under a filter, the Slots of an appointment it hides go with it. Blocked time stays: the
+    // The Slots of an appointment the filters hide go with it. Blocked time stays: the
     // calendars listed are already the ones the filters keep.
-    const shownSlots =
-      filters.service || filters.serviceFacility
-        ? filterSlotsByDrawnAppointments(slots ?? [], appointments ?? [], visibleAppointments)
-        : (slots ?? []);
+    const shownSlots = filterSlotsByDrawnAppointments(slots ?? [], appointments ?? [], visibleAppointments);
     const openSlots = filterBookedSlots(
       shownSlots,
       groups.flatMap(({ group }) => group)
@@ -365,22 +453,6 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       slots: [],
       appointments: group,
     }));
-    // Hidden with the Book Appointment tab, as the selection follows the tab on show. A draft, and
-    // not clickable: there is nothing booked yet to open.
-    const drawnProposal = paneTab === 'appointment' ? proposal : undefined;
-    const proposalReference = extractServiceTypeReferences(drawnProposal?.serviceType)[0]?.reference;
-    const proposalSources = drawnProposal
-      ? [
-          {
-            color: proposalReference ? serviceColor(proposalReference) : 'gray',
-            slots: [],
-            appointments: [drawnProposal],
-            interactive: false,
-            draft: true,
-            label: 'Draft New Appointment',
-          } satisfies MultiCalendarSource,
-        ]
-      : [];
     const legend = groups
       .map(({ reference, group, color }): ServiceTypeLegendItem => ({
         id: reference ?? 'none',
@@ -392,44 +464,55 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       // shows them. The appointments naming no service type go last.
       .sort((a, b) => Number(a.id === 'none') - Number(b.id === 'none') || a.id.localeCompare(b.id));
     return {
-      sources: [...calendarSources, ...serviceSources, ...proposalSources],
+      savedSources: [...calendarSources, ...serviceSources],
       serviceTypes: legend,
       servicesPending: groups.length < allGroups.length,
       shownSlots,
       isOnShownCalendar,
     };
-  }, [activeCandidates, slots, appointments, filters, services, medplum, theme, paneTab, proposal]);
+  }, [activeCandidates, slots, appointments, activeFilters, services, medplum, serviceColor]);
 
   const { timezones, anyUnknown } = useMemo(() => getCalendarTimezones(activeCandidates), [activeCandidates]);
 
-  const startBooking = useCallback((interval: CalendarSelection): void => {
-    setSelectedAppointment(undefined);
-    setSelectedSlot(undefined);
-    setNewBlockSlots(undefined);
-    setBookingSelection(interval);
-    setBlockHighlight(interval);
-  }, []);
+  const toggleFilters = useCallback((): void => {
+    if (filtersOpen) {
+      setFiltersOpen(false);
+    } else if (bookingOpen || mode.kind === 'reschedule') {
+      guard(() => {
+        closePane();
+        setFiltersOpen(true);
+      });
+    } else {
+      setFiltersOpen(true);
+    }
+  }, [filtersOpen, bookingOpen, mode.kind, guard, closePane]);
 
-  const startBookingNow = useCallback((): void => {
-    const durationMinutes = 30;
-    const start = new Date();
-    start.setMinutes(start.getMinutes() < 30 ? 30 : 60, 0, 0);
-    const end = new Date(start.getTime() + durationMinutes * 60 * 1000);
-    setPaneTab('appointment');
-    startBooking({ start, end });
-    calendarRef.current?.gotoDate(start);
-  }, [startBooking]);
+  // Asks first, as opening it takes the place of a reschedule in progress.
+  const openBooking = useCallback(
+    (openedOn?: CalendarSelection): void => guard(() => showPane({ kind: 'booking', tab: 'appointment', openedOn })),
+    [guard, showPane]
+  );
 
-  const discard = useBookingPaneGuard();
-  const { guard, reset: resetDirty } = discard;
+  // Opens the pane, or closes it once the viewer agrees to lose any answers.
+  const toggleBooking = useCallback((): void => {
+    if (bookingOpen) {
+      guard(closePane);
+    } else {
+      openBooking();
+    }
+  }, [bookingOpen, guard, closePane, openBooking]);
 
-  const closeBooking = useCallback((): void => {
-    setBookingSelection(undefined);
-    setProposal(undefined);
-    setBlockHighlight(undefined);
-    setTimeFinderOpen(false);
-    resetDirty();
-  }, [resetDirty]);
+  // Takes a click on the calendar that no pane on show takes: opens the booking pane on it when it is closed.
+  const selectInterval = useCallback(
+    (interval: CalendarSelection): void => {
+      if (!bookingOpen) {
+        openBooking(interval);
+      }
+    },
+    [bookingOpen, openBooking]
+  );
+
+  const goToNextRange = useCallback((): void => calendarRef.current?.next(), []);
 
   // Hides are kept across a service change rather than pruned: a calendar hidden under
   // one service type stays hidden if another offers it again.
@@ -437,34 +520,26 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     setDeselectedIds((prev) => ({ ...prev, [actorType]: toggleId(prev[actorType], id) }));
   }, []);
 
-  // Opens what was blocked and pages to it, so it isn't lost when not drawn: a Slot on a calendar
-  // shown where there is one, with the others listed beside it.
+  // Opens what was blocked and pages to it when it misses the dates on screen, so it isn't lost
+  // when not drawn: a Slot on a calendar shown where there is one, with the others listed beside it.
   const finishBlock = useCallback(
     (slots: WithId<Slot>[]): void | Promise<void> => {
-      closeBooking();
       const shown = new Set(schedules.map(getReferenceString));
       const opened = slots.find((slot) => shown.has(slot.schedule.reference ?? '')) ?? slots[0];
-      setSelectedSlot(opened);
-      setNewBlockSlots(slots);
-      if (opened?.start) {
+      showPane({ kind: 'slot', slot: opened, newBlockSlots: slots });
+      const onScreen =
+        range && Date.parse(opened?.start) < range.end.getTime() && Date.parse(opened?.end) > range.start.getTime();
+      if (opened?.start && !onScreen) {
         calendarRef.current?.gotoDate(new Date(opened.start));
       }
       return onBlocked?.(slots);
     },
-    [closeBooking, onBlocked, schedules]
+    [showPane, onBlocked, schedules, range]
   );
 
   const showAppointment = useCallback(
-    (appointment: WithId<Appointment>): void => {
-      if (appointment.id !== selectedAppointment?.id) {
-        setRescheduleFinderOpen(false);
-      }
-      closeBooking();
-      setSelectedSlot(undefined);
-      setNewBlockSlots(undefined);
-      setSelectedAppointment(appointment);
-    },
-    [closeBooking, selectedAppointment?.id]
+    (appointment: WithId<Appointment>): void => showPane({ kind: 'appointment', appointment }),
+    [showPane]
   );
 
   const selectAppointment = useCallback(
@@ -490,97 +565,114 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
     [showAppointment, onBooked]
   );
 
-  const closeAppointment = useCallback((): void => {
-    setSelectedAppointment(undefined);
-    setRescheduleFinderOpen(false);
-  }, []);
+  // Days wholly gone offer nothing to move to, so the calendar leaves them for today.
+  const startReschedule = useCallback(
+    (appointment: WithId<Appointment>): void => {
+      showPane({ kind: 'reschedule', appointment });
+      const searchRange = getSearchRange(range, period);
+      if (searchRange && searchRange.end.getTime() <= Date.now()) {
+        calendarRef.current?.gotoDate(new Date());
+      }
+    },
+    [showPane, range, period]
+  );
+
+  // Back to the details of the appointment where it now is, with the calendar paged to its day.
+  const finishReschedule = useCallback(
+    (reschedule: AppointmentReschedule): void | Promise<void> => {
+      const [moved] = reschedule.appointments;
+      showAppointment(moved);
+      if (moved.start) {
+        calendarRef.current?.gotoDate(new Date(moved.start));
+      }
+      return onRescheduled?.(reschedule);
+    },
+    [showAppointment, onRescheduled]
+  );
 
   const selectSlot = useCallback(
     (slot: Slot): void => {
       if (isResourceWithId(slot)) {
-        guard(() => {
-          closeBooking();
-          closeAppointment();
-          setSelectedSlot(slot);
-          setNewBlockSlots(undefined);
-        });
+        guard(() => showPane({ kind: 'slot', slot }));
       }
     },
-    [guard, closeBooking, closeAppointment]
+    [guard, showPane]
   );
-
-  const closeSlot = useCallback((): void => {
-    setSelectedSlot(undefined);
-    setNewBlockSlots(undefined);
-  }, []);
 
   // Held apart from the calendar's, like the open appointment, so it closes on being deleted
   // rather than on leaving the calendar.
   useResourceModified('Slot', (event) => {
     const updated = event.resource;
-    if (event.operation === 'delete') {
-      setNewBlockSlots((prev) => prev?.filter((slot) => slot.id !== event.id));
-    } else if (updated) {
-      setNewBlockSlots((prev) => prev?.map((slot) => (slot.id === event.id ? updated : slot)));
-    }
-    if (!selectedSlot || event.id !== selectedSlot.id) {
-      return;
-    }
-    if (event.operation === 'delete') {
-      setSelectedSlot(undefined);
-    } else if (event.resource) {
-      setSelectedSlot(event.resource);
-    }
+    const replace = (slot: WithId<Slot>): WithId<Slot> => (slot.id === event.id && updated ? updated : slot);
+    setMode((prev) => {
+      if (prev.kind !== 'slot') {
+        return prev;
+      }
+      if (event.operation === 'delete') {
+        const newBlockSlots = prev.newBlockSlots?.filter((slot) => slot.id !== event.id);
+        return event.id === prev.slot.id ? NO_PANE : { ...prev, newBlockSlots };
+      }
+      return { ...prev, slot: replace(prev.slot), newBlockSlots: prev.newBlockSlots?.map(replace) };
+    });
   });
 
-  // The open appointment is held apart from the calendar's, so that a visit cancelled from
-  // its pane stays open, showing it cancelled, once the calendar stops loading it.
+  // The appointment open or being moved is held apart from the calendar's, so that a visit cancelled from its pane
+  // stays open, showing it cancelled, once the calendar stops loading it. Its deletion closes the pane.
   useResourceModified('Appointment', (event) => {
-    if (!selectedAppointment || event.id !== selectedAppointment.id) {
+    if (event.operation === 'delete') {
+      if ('appointment' in mode && event.id === mode.appointment.id) {
+        closePane();
+      }
       return;
     }
-    if (event.operation === 'delete') {
-      closeAppointment();
-    } else if (event.resource) {
-      setSelectedAppointment(event.resource);
-    }
+    const updated = event.resource;
+    setMode((prev) =>
+      'appointment' in prev && updated?.id === prev.appointment.id ? { ...prev, appointment: updated } : prev
+    );
   });
 
   // Kept open until closed, even off the calendar, so paging or filtering to find it a new time
   // doesn't lose it. Each copy the calendar loads replaces the one held, so it leaves as last seen,
   // unless it is older: a search sent before an edit can land after it.
-  const loadedAppointment =
-    selectedAppointment &&
-    appointments?.find((a) => a.id === selectedAppointment.id && !isOlder(a, selectedAppointment));
-  if (loadedAppointment && loadedAppointment !== selectedAppointment) {
-    setSelectedAppointment(loadedAppointment);
+  if ('appointment' in mode) {
+    const held = mode.appointment;
+    const loaded = appointments?.find((a) => a.id === held.id && !isOlder(a, held));
+    if (loaded && loaded !== held) {
+      setMode({ ...mode, appointment: loaded });
+    }
   }
-  const openAppointment = loadedAppointment ?? selectedAppointment;
+  const openAppointment = mode.kind === 'appointment' ? mode.appointment : undefined;
 
   // Only the filters and hidden calendars get a notice: a status the calendar doesn't load, such as
-  // cancelled, or a time off screen, already says why it isn't drawn.
+  // cancelled, or a time off screen, already says why it isn't drawn. There is no notice while the
+  // calendars on show are still being searched for, as they are after the booking pane hands the
+  // calendar back.
   let hiddenNotice: string | undefined;
   const statuses: readonly string[] = RESOURCE_OPTIONS.appointmentStatuses;
   if (openAppointment && statuses.includes(openAppointment.status)) {
-    if (!matchesCalendarFilters(openAppointment, filters)) {
+    if (!matchesCalendarFilters(openAppointment, activeFilters)) {
       hiddenNotice = 'The calendar filters hide this appointment.';
-    } else if (!isOnShownCalendar(openAppointment)) {
+    } else if (!candidatesLoading && !isOnShownCalendar(openAppointment)) {
       hiddenNotice = "None of this appointment's calendars are shown.";
     }
   }
 
   // Kept open until closed, as the open appointment is.
-  const loadedSlot = selectedSlot && slots?.find((s) => s.id === selectedSlot.id);
-  const currentSlot = loadedSlot && !isOlder(loadedSlot, selectedSlot) ? loadedSlot : undefined;
-  if (currentSlot && currentSlot !== selectedSlot) {
-    setSelectedSlot(currentSlot);
+  const loadedSlot = mode.kind === 'slot' ? slots?.find((s) => s.id === mode.slot.id) : undefined;
+  if (mode.kind === 'slot' && loadedSlot && loadedSlot !== mode.slot && !isOlder(loadedSlot, mode.slot)) {
+    setMode({ ...mode, slot: loadedSlot });
   }
-  const openSlot = currentSlot ?? selectedSlot;
+  const openSlot = mode.kind === 'slot' ? mode.slot : undefined;
+  const newBlockSlots = mode.kind === 'slot' ? mode.newBlockSlots : undefined;
 
   // The calendar loads only the Slots on calendars shown, so one loaded and not drawn is hidden by
   // the filters. One off screen isn't loaded, and its time already says why.
   let slotNotice: string | undefined;
-  if (openSlot && !schedules.some((schedule) => getReferenceString(schedule) === openSlot.schedule.reference)) {
+  if (
+    openSlot &&
+    !candidatesLoading &&
+    !schedules.some((schedule) => getReferenceString(schedule) === openSlot.schedule.reference)
+  ) {
     slotNotice = "This blocked time's calendar isn't shown.";
   } else if (loadedSlot && !shownSlots.includes(loadedSlot)) {
     slotNotice = 'The calendar filters hide this blocked time.';
@@ -610,20 +702,14 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
   ) as Record<BookableActorType, CalendarsPanelItem[]>;
 
   const displayError = resourcesError ?? schedulesLoadingError;
-  const calendarsLabel = calendarsOpen ? 'Hide Calendar Filters' : 'Show Calendar Filters';
-  const filterCount =
-    (filters.serviceFacility ? 1 : 0) +
-    (filters.service ? 1 : 0) +
-    Object.values(panelItems)
-      .flat()
-      .filter((item) => !item.selected).length;
-  const appliedFiltersLabel = filterCount > 0 ? `${filterCount} Applied` : undefined;
-
-  // The pane beside the calendar shows one thing at a time. Opening any of them already
-  // closes the others, so this only decides which wins if they ever hold something together.
-  const showSlot = openSlot !== undefined && openAppointment === undefined;
-  const showBooking = bookingSelection !== undefined && openAppointment === undefined && openSlot === undefined;
-  const blocking = showBooking && paneTab === 'block';
+  // Not counted: every view has a facility. Nothing counts while the form decides the calendar, as
+  // the filters don't apply then.
+  const filterCount = calendarFollowsForm
+    ? 0
+    : (filters.services?.length ? 1 : 0) +
+      Object.values(panelItems)
+        .flat()
+        .filter((item) => !item.selected).length;
 
   return (
     <div
@@ -635,12 +721,14 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
       }
     >
       {/* Hidden rather than unmounted, so the filter fields and open sections are as they were left. */}
-      <Box id={sidebarId} className={classes.sidebar} display={calendarsOpen ? undefined : 'none'}>
+      <Box id={sidebarId} className={classes.sidebar} display={filtersOpen ? undefined : 'none'}>
+        {/* The filter fields mount only while shown, so they start from what the booking form last set. */}
         <CalendarsPanel
           items={panelItems}
           candidatesLoading={candidatesLoading}
           onToggle={toggleCandidate}
-          filters={<CalendarFilters defaultValue={initialFilters} onChange={setFilters} />}
+          filters={filtersOpen && <CalendarFilters defaultValue={filters} onChange={changeFilters} />}
+          emptyMessage={serviceFacilitiesKey ? undefined : 'Choose a service facility to see its calendars.'}
         />
       </Box>
       <div className={classes.calendar}>
@@ -649,73 +737,42 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
             {normalizeErrorString(displayError)}
           </Alert>
         )}
-        <MultiCalendar
-          ref={calendarRef}
-          className={classes.multiCalendar}
-          sources={sources}
-          onRangeChange={setRange}
-          toolbarStart={
-            <>
-              <Indicator disabled={!appliedFiltersLabel} color="blue" size={8} offset={5}>
-                <Tooltip
-                  label={appliedFiltersLabel ? `${calendarsLabel} · ${appliedFiltersLabel}` : calendarsLabel}
-                  position="bottom"
-                  openDelay={500}
-                >
-                  <ActionIcon
-                    className={classes.calendarsToggle}
-                    variant="default"
-                    size={32}
-                    radius="xl"
-                    c="dimmed"
-                    aria-label={calendarsLabel}
-                    aria-expanded={calendarsOpen}
-                    aria-controls={sidebarId}
-                    aria-describedby={appliedFiltersLabel ? appliedFiltersId : undefined}
-                    onClick={() => setCalendarsOpen((open) => !open)}
-                  >
-                    <IconFilter2Search size={16} />
-                  </ActionIcon>
-                </Tooltip>
-              </Indicator>
-              {appliedFiltersLabel && <VisuallyHidden id={appliedFiltersId}>{appliedFiltersLabel}</VisuallyHidden>}
-            </>
-          }
-          toolbarEnd={
-            <Tooltip label="New appointment" position="bottom" openDelay={500}>
-              <ActionIcon size={32} radius="xl" aria-label="New appointment" onClick={startBookingNow}>
-                <IconPlus size={16} />
-              </ActionIcon>
-            </Tooltip>
-          }
-          loading={resourcesLoading || servicesPending}
-          onSelectInterval={startBooking}
+        <WorkspaceCalendar
+          calendarRef={calendarRef}
+          sources={savedSources}
+          serviceColor={serviceColor}
+          loading={candidatesLoading || resourcesLoading || servicesPending}
+          onRangeChange={changeRange}
+          onSelectInterval={selectInterval}
           onSelectAppointment={selectAppointment}
           onSelectSlot={selectSlot}
-          selection={blocking ? blockHighlight : bookingSelection}
           selectedId={openAppointment?.id ?? openSlot?.id}
+          filtersId={sidebarId}
+          filtersOpen={filtersOpen}
+          filterCount={filterCount}
+          onToggleFilters={toggleFilters}
+          bookingId={bookingOpen ? bookingPaneId : undefined}
+          onToggleBooking={toggleBooking}
         />
         <div className={classes.footer}>
           <CalendarTimezoneNotice timezones={timezones} anyUnknown={anyUnknown} />
           <CalendarLegend className={classes.legend} serviceTypes={serviceTypes} />
         </div>
       </div>
-      {openAppointment && (
-        <SidePane key={openAppointment.id} label="Appointment details" wide={rescheduleFinderOpen}>
-          <PaneHeader title="Appointment Details" closeLabel="Close appointment details" onClose={closeAppointment} />
+      {mode.kind === 'appointment' && (
+        <SidePane key={mode.appointment.id} label="Appointment details">
+          <PaneHeader title="Appointment Details" closeLabel="Close appointment details" onClose={closePane} />
           {hiddenNotice && (
             <Alert color="blue" mb="sm">
               {hiddenNotice}
             </Alert>
           )}
           <AppointmentDetails
-            appointment={openAppointment}
-            canBypassSchedulingRules={canBypassSchedulingRules}
+            appointment={mode.appointment}
             cancellationReasonValueSet={appointmentCancellationReasonValueSet}
             onCancelled={props.onCancelled}
             onConfirmed={props.onConfirmed}
-            onRescheduled={props.onRescheduled}
-            onToggleTimeFinder={setRescheduleFinderOpen}
+            onReschedule={() => startReschedule(mode.appointment)}
             onUpdated={props.onUpdated}
             procedureBinding={procedureBinding}
             diagnosisBinding={diagnosisBinding}
@@ -724,9 +781,24 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
           />
         </SidePane>
       )}
-      {showSlot && (
+      {mode.kind === 'reschedule' && (
+        <SidePane key={mode.appointment.id} label="Reschedule appointment" wide>
+          <ReschedulePane
+            appointment={mode.appointment}
+            canBypassSchedulingRules={canBypassSchedulingRules}
+            range={range}
+            period={period}
+            onNextRange={goToNextRange}
+            onDirtyChange={discard.onBookingDirtyChange}
+            onRescheduled={finishReschedule}
+            onClose={() => guard(closePane)}
+            onBack={() => guard(() => showAppointment(mode.appointment))}
+          />
+        </SidePane>
+      )}
+      {openSlot && (
         <SidePane key={openSlot.id} label="Blocked time details">
-          <PaneHeader title="Blocked Time" closeLabel="Close blocked time details" onClose={closeSlot} />
+          <PaneHeader title="Blocked Time" closeLabel="Close blocked time details" onClose={closePane} />
           {slotNotice && (
             <Alert color="blue" mb="sm">
               {slotNotice}
@@ -738,7 +810,12 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
               {otherBlockSlots.map((slot, index) => (
                 <Fragment key={slot.id}>
                   {index > 0 && ', '}
-                  <Anchor component="button" type="button" size="sm" onClick={() => setSelectedSlot(slot)}>
+                  <Anchor
+                    component="button"
+                    type="button"
+                    size="sm"
+                    onClick={() => showPane({ kind: 'slot', slot, newBlockSlots })}
+                  >
                     {getCalendarName(slot)}
                   </Anchor>
                 </Fragment>
@@ -748,53 +825,52 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
           <SlotDetails slot={openSlot} />
         </SidePane>
       )}
-      {showBooking && (
-        <SidePane label="Book appointment" wide={timeFinderOpen && !blocking}>
+      {mode.kind === 'booking' && (
+        <SidePane id={bookingPaneId} label="Book appointment" wide>
           {/* Both panels stay mounted, so switching tabs loses nothing typed into either. */}
           <Tabs
-            value={paneTab}
-            onChange={(value) => setPaneTab(value as PaneTab)}
+            value={mode.tab}
+            onChange={(value) => setMode({ ...mode, tab: value as BookingPaneTab })}
             variant="pills"
             radius="xl"
             classNames={{ root: classes.paneTabs, tab: classes.paneTab, panel: classes.paneTabPanel }}
           >
-            <PaneHeader
-              title={
-                <Tabs.List>
-                  <Tabs.Tab value="appointment">Book Appointment</Tabs.Tab>
-                  <Tabs.Tab value="block">Block Time</Tabs.Tab>
-                </Tabs.List>
-              }
-              closeLabel="Close booking form"
-              onClose={closeBooking}
-            />
+            <Stack gap="sm" mb="sm">
+              <Tabs.List>
+                <Tabs.Tab value="appointment">Book Appointment</Tabs.Tab>
+                <Tabs.Tab value="block">Block Time</Tabs.Tab>
+              </Tabs.List>
+              <Divider />
+            </Stack>
             <Tabs.Panel value="appointment">
-              <AppointmentBookingForm
-                defaultStart={bookingSelection.start}
-                defaultDateTime={bookingSelection.allDay ? undefined : bookingSelection.start}
-                procedureBinding={procedureBinding}
-                diagnosisBinding={diagnosisBinding}
-                mrnSystem={mrnSystem}
-                commentMaxLength={appointmentCommentMaxLength}
-                canBypassSchedulingRules={canBypassSchedulingRules}
-                appointmentExtensions={appointmentExtensions}
-                allowRecurring
-                onToggleTimeFinder={setTimeFinderOpen}
-                onChangeProposal={setProposal}
-                onDirtyChange={discard.onBookingDirtyChange}
-                onBooked={finishBooking}
-                defaultServiceFacility={selectedServiceFacility}
-                defaultService={selectedService}
-              />
+              <CalendarControlActive.Provider value={mode.tab === 'appointment'}>
+                <BookingPane
+                  defaultServiceFacility={onlyServiceFacility}
+                  openedOn={mode.openedOn}
+                  canBypassSchedulingRules={canBypassSchedulingRules}
+                  onPickServiceFacility={pickServiceFacility}
+                  range={range}
+                  period={period}
+                  onNextRange={goToNextRange}
+                  procedureBinding={procedureBinding}
+                  diagnosisBinding={diagnosisBinding}
+                  mrnSystem={mrnSystem}
+                  commentMaxLength={appointmentCommentMaxLength}
+                  appointmentExtensions={appointmentExtensions}
+                  onDirtyChange={discard.onBookingDirtyChange}
+                  onBooked={finishBooking}
+                />
+              </CalendarControlActive.Provider>
             </Tabs.Panel>
             <Tabs.Panel value="block">
-              <BlockTimeForm
-                candidatesByActorType={candidatesByActorType}
-                defaultRange={bookingSelection}
-                onChangeTime={setBlockHighlight}
-                onDirtyChange={discard.onBlockDirtyChange}
-                onBlocked={finishBlock}
-              />
+              <CalendarControlActive.Provider value={mode.tab === 'block'}>
+                <BlockPane
+                  candidatesByActorType={candidatesByActorType}
+                  defaultRange={mode.openedOn}
+                  onDirtyChange={discard.onBlockDirtyChange}
+                  onBlocked={finishBlock}
+                />
+              </CalendarControlActive.Provider>
             </Tabs.Panel>
           </Tabs>
         </SidePane>
@@ -805,59 +881,25 @@ export function SchedulingWorkspace(props: SchedulingWorkspaceProps): JSX.Elemen
 }
 
 interface SidePaneProps {
+  readonly id?: string;
   /** Names the pane for assistive technology. */
   readonly label: string;
-  /** Whether the pane widens over the calendar, as it does for a time search. */
+  /** Whether the pane is wide enough for a form with its time search beside it. */
   readonly wide?: boolean;
   readonly children: ReactNode;
 }
 
 /**
- * The pane beside the calendar. Widened, it slides out over the calendar like a drawer, and
- * stays wide while it slides back.
+ * The pane beside the calendar.
  * @param props - The React props.
  * @returns The pane.
  */
 function SidePane(props: SidePaneProps): JSX.Element {
-  const { label, wide = false, children } = props;
-  // Out over the calendar from widening until the slide back ends.
-  const [extended, setExtended] = useState(wide);
-  if (wide && !extended) {
-    setExtended(true);
-  }
-  const closing = extended && !wide;
-  const paneRef = useRef<HTMLElement>(null);
-  // Before paint, as the slide back starts then and a reduced-motion one can end a frame later.
-  useLayoutEffect(() => {
-    const pane = paneRef.current;
-    if (!closing || !pane) {
-      return undefined;
-    }
-    // Only the slide back ends it, not an animation inside the pane, nor the slide open it cut
-    // short. A cancelled slide back (the pane hidden, or its animation removed) ends it too, so
-    // the pane can't stay wide. Listened for natively, as React has no `onAnimationCancel`.
-    const settle = (event: AnimationEvent): void => {
-      if (event.animationName === classes.paneSlideOut) {
-        setExtended(false);
-      }
-    };
-    pane.addEventListener('animationend', settle);
-    pane.addEventListener('animationcancel', settle);
-    return () => {
-      pane.removeEventListener('animationend', settle);
-      pane.removeEventListener('animationcancel', settle);
-    };
-  }, [closing]);
+  const { id, label, wide = false, children } = props;
   return (
-    <div className={classes.paneSlot}>
-      <section
-        ref={paneRef}
-        className={cx(classes.pane, { [classes.paneWide]: extended, [classes.paneClosing]: closing })}
-        aria-label={label}
-      >
-        {children}
-      </section>
-    </div>
+    <section id={id} className={cx(classes.pane, { [classes.paneWide]: wide })} aria-label={label}>
+      {children}
+    </section>
   );
 }
 
@@ -908,6 +950,10 @@ function useAppointmentServices(
   }, [medplum, referencesKey]);
 
   return services;
+}
+
+function getFacilitiesKey(serviceFacilities: readonly CalendarFilterSite[] | undefined): string {
+  return (serviceFacilities ?? []).map(getReferenceString).join(',');
 }
 
 // Whether `resource` was last updated before `than`. Either without a time is taken as current.

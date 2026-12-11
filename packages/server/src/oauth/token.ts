@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { JWTPayload, Operation, ProfileResource, WithId } from '@medplum/core';
+import type { JWTPayload, Operation, WithId } from '@medplum/core';
 import {
   ContentType,
   OAuthClientAssertionType,
@@ -9,6 +9,7 @@ import {
   OAuthTokenType,
   OperationOutcomeError,
   Operator,
+  assert,
   badRequest,
   createReference,
   getStatus,
@@ -19,14 +20,7 @@ import {
   parseJWTPayload,
   resolveId,
 } from '@medplum/core';
-import type {
-  ClientApplication,
-  IdentityProvider,
-  Login,
-  ProjectMembership,
-  Reference,
-  User,
-} from '@medplum/fhirtypes';
+import type { ClientApplication, IdentityProvider, Login, ProjectMembership, User } from '@medplum/fhirtypes';
 import type { Request, RequestHandler, Response } from 'express';
 import type { JWTVerifyOptions } from 'jose';
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
@@ -371,7 +365,7 @@ async function handleRefreshToken(req: Request, res: Response): Promise<void> {
   if (login.client) {
     const clientId = resolveId(login.client) ?? '';
     try {
-      client = await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
+      client = await getClientApplication(clientId);
     } catch {
       sendTokenError(res, 'invalid_request', 'Invalid client');
       return;
@@ -969,7 +963,12 @@ async function parseClientAssertion(
 
   const config = getConfig();
   const tokenUrl = getProjectScopedUrl(req.originalUrl, config.baseUrl, config.tokenUrl);
-  const claims = parseJWTPayload(clientAssertion);
+  let claims: JWTPayload;
+  try {
+    claims = parseJWTPayload(clientAssertion);
+  } catch {
+    return { error: 'Invalid client assertion' };
+  }
 
   if (claims.aud !== tokenUrl) {
     return { error: 'Invalid client assertion audience' };
@@ -1122,13 +1121,16 @@ async function sendTokenResponse(
 ): Promise<void> {
   const config = getConfig();
 
-  const systemRepo = getGlobalSystemRepo();
-  const user = await systemRepo.readReference<User>(login.user as Reference<User>);
-  const membership = await systemRepo.readReference<ProjectMembership>(
-    login.membership as Reference<ProjectMembership>
-  );
+  if (!login.membership) {
+    sendTokenError(res, 'invalid_request', 'Invalid profile');
+    return;
+  }
 
-  const tokens = await getAuthTokens(user, login, membership.profile as Reference<ProfileResource>, {
+  const systemRepo = getGlobalSystemRepo();
+  const user = await systemRepo.readReference(login.user);
+  const membership = await systemRepo.readReference(login.membership);
+
+  const tokens = await getAuthTokens(user, login, membership.profile, {
     accessLifetime: client?.accessTokenLifetime,
     refreshLifetime: client?.refreshTokenLifetime,
     issuer: getProjectScopedUrl(req.originalUrl, config.issuer),
@@ -1150,18 +1152,24 @@ async function sendTokenResponse(
     patient = membership.profile.reference.replace('Patient/', '');
   }
 
-  const fhircastProps = {} as FhircastProps;
+  let fhircastProps: FhircastProps | undefined;
   if (login.scope?.includes('fhircast/')) {
-    const userId = resolveId(login.user) as string;
-    let topic: string;
     try {
-      topic = await getTopicForUser(userId);
+      const projectId = resolveId(membership.project);
+      assert(projectId, 'Membership has no project');
+      fhircastProps = {
+        'hub.url': `${config.baseUrl}fhircast/STU3`, // TODO: Figure out how to handle the split between STU2 and STU3...
+        'hub.topic': await getTopicForUser(projectId, user.id),
+      };
     } catch (err: unknown) {
+      // A FHIRcast scope grant must come with the hub URL and topic, so no tokens are issued without them
+      getLogger().error('Failed to get FHIRcast topic for token response', {
+        loginId: login.id,
+        err: normalizeErrorString(err),
+      });
       sendTokenError(res, normalizeErrorString(err));
       return;
     }
-    fhircastProps['hub.url'] = `${config.baseUrl}fhircast/STU3`; // TODO: Figure out how to handle the split between STU2 and STU3...
-    fhircastProps['hub.topic'] = topic;
   }
 
   const { exp, iat } = parseJWTPayload(tokens.accessToken);

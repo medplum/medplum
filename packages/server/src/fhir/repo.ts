@@ -1,15 +1,25 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { BackgroundJobInteraction, FhirPathPatch, Filter, Operation, SearchRequest, WithId } from '@medplum/core';
+import type {
+  BackgroundJobInteraction,
+  ElementName,
+  FhirPathPatch,
+  Filter,
+  Operation,
+  SearchRequest,
+  WithId,
+} from '@medplum/core';
 import {
   AccessPolicyInteraction,
   accessPolicySupportsInteraction,
   allOk,
   append,
   badRequest,
+  copyElement,
   deepClone,
   deepEquals,
   DEFAULT_MAX_SEARCH_COUNT,
+  deleteElement,
   EMPTY,
   evalFhirPathTyped,
   extractAccountReferences,
@@ -25,6 +35,7 @@ import {
   isResource,
   isResourceType,
   isResourceWithId,
+  isString,
   isUUID,
   normalizeErrorString,
   normalizeOperationOutcome,
@@ -74,6 +85,7 @@ import assert from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { QueryResult, QueryResultRow } from 'pg';
+import { v7 } from 'uuid';
 import { getConfig } from '../config/loader';
 import { syntheticR4Project } from '../constants';
 import { AuthenticatedRequestContext, tryGetRequestContext } from '../context';
@@ -658,7 +670,7 @@ export class Repository extends FhirRepository implements Disposable {
 
     const resourceWithId = {
       ...resource,
-      id: options?.assignedId && resource.id ? resource.id : this.generateId(),
+      id: options?.assignedId && resource.id ? resource.id : this.generateId(resource.resourceType),
     };
     const startTime = Date.now();
     try {
@@ -679,8 +691,17 @@ export class Repository extends FhirRepository implements Disposable {
     }
   }
 
-  generateId(): string {
-    return randomUUID();
+  /**
+   * Generates a new resource id or versionId.
+   *
+   * AuditEvent gets time-ordered v7 UUIDs: its volume is high and random v4 keys make every
+   * insert miss cache on the id/versionId btree indexes. Its creation time is already public in
+   * `recorded`. Other types keep v4 so ids do not reveal creation time.
+   * @param resourceType - The resource type the id is for.
+   * @returns The new id.
+   */
+  generateId(resourceType: ResourceType): string {
+    return resourceType === 'AuditEvent' ? v7() : randomUUID();
   }
 
   async readResource<T extends Resource>(
@@ -1071,6 +1092,9 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   private checkResourcePermissions<T extends Resource>(resource: T, interaction: AccessPolicyInteraction): WithId<T> {
+    if (!isString(resource.resourceType)) {
+      throw new OperationOutcomeError(badRequest('Invalid resource type'));
+    }
     if (!isResourceWithId(resource)) {
       throw new OperationOutcomeError(badRequest('Missing id'));
     }
@@ -1139,20 +1163,46 @@ export class Repository extends FhirRepository implements Disposable {
     let updated = await rewriteAttachments(RewriteMode.REFERENCE, this, deepClone(validatedResource));
     updated = await replaceConditionalReferences(this, updated);
 
+    // Server-assigned meta elements replace any client-provided values, including primitive ids and extensions.
+    // Overwriting rather than deleting keeps meta in V8's fast-property mode; undefined is omitted from JSON.
     const resultMeta: Meta = {
       ...updated.meta,
-      versionId: this.generateId(),
+      versionId: this.generateId(resourceType),
       lastUpdated: this.getLastUpdated(existing, validatedResource),
       author: this.getAuthor(),
       onBehalfOf: this.context.onBehalfOf,
       deleted: undefined,
     };
+    // Primitive ids and extensions are rare, so only delete the keys that exist.
+    // Named accesses keep these checks monomorphic.
+    const metaRecord = resultMeta as Record<string, unknown>;
+    if (metaRecord._versionId !== undefined) {
+      delete metaRecord._versionId;
+    }
+    if (metaRecord._lastUpdated !== undefined) {
+      delete metaRecord._lastUpdated;
+    }
+    if (metaRecord._author !== undefined) {
+      delete metaRecord._author;
+    }
+    if (metaRecord._onBehalfOf !== undefined) {
+      delete metaRecord._onBehalfOf;
+    }
+    if (metaRecord._deleted !== undefined) {
+      delete metaRecord._deleted;
+    }
 
     const result = { ...updated, meta: resultMeta };
 
     const projectId = this.getProjectId(existing, updated);
     if (projectId) {
+      if (!isUUID(projectId)) {
+        throw new OperationOutcomeError(badRequest('Invalid meta.project'));
+      }
       resultMeta.project = projectId;
+      if (metaRecord._project !== undefined) {
+        delete metaRecord._project;
+      }
     }
     const accounts = await this.getAccounts(existing, updated);
     if (accounts) {
@@ -1162,7 +1212,7 @@ export class Repository extends FhirRepository implements Disposable {
     resultMeta.compartment = this.getCompartments(result);
 
     // Validate resource after all modifications and touchups above are done
-    await validateRepositoryResource(this, result);
+    await validateRepositoryResource(this, result, existing);
     // If this is a Subscription resource we are creating, we want to make sure the user is not over their per-user limit
     if (create && result.resourceType === 'Subscription' && result.channel?.type === 'websocket') {
       const projectId = result.meta?.project;
@@ -1264,7 +1314,7 @@ export class Repository extends FhirRepository implements Disposable {
     await getBinaryStorage().writeBinary(resource, undefined, resource.contentType, stream);
 
     // Remove the data field from the resource
-    resource.data = undefined;
+    deleteElement(resource, 'data');
   }
 
   /**
@@ -1692,7 +1742,7 @@ export class Repository extends FhirRepository implements Disposable {
 
             // FHIR logical delete: retain history and append a new deleted version. Instance
             // reads and vread of that version return HTTP 410 Gone; prior versions stay readable.
-            const versionId = txRepo.generateId();
+            const versionId = txRepo.generateId(resourceType);
             const lastUpdated = new Date();
 
             // Main table: empty content with deleted=true so search/read return 410, not 404.
@@ -1793,6 +1843,14 @@ export class Repository extends FhirRepository implements Disposable {
             return txRepo.removeHiddenFields(resource); // No patch present, return unmodified
           }
 
+          // The patch itself may have changed resourceType or id
+          if (resource.resourceType !== resourceType) {
+            throw new OperationOutcomeError(badRequest('Patch cannot change resource type'));
+          }
+          if (resource.id !== id) {
+            throw new OperationOutcomeError(badRequest('Patch cannot change resource ID'));
+          }
+
           const result = await txRepo.updateResourceImpl(resource, false, options);
           const durationMs = Date.now() - startTime;
 
@@ -1880,7 +1938,7 @@ export class Repository extends FhirRepository implements Disposable {
           new InsertQuery(
             resourceType + '_History',
             deleteResult.map((res) => {
-              const versionId = txRepo.generateId();
+              const versionId = txRepo.generateId(resourceType);
               return {
                 id: res.id,
                 versionId,
@@ -2355,8 +2413,10 @@ export class Repository extends FhirRepository implements Disposable {
     }
 
     if (updated.resourceType === 'Login') {
-      // A Login joins its project once a membership is selected
-      return updated.membership ? resolveId(updated.project) : undefined;
+      // A Login joins its project once a membership is selected.
+      // Logins from before May 2026 can still hold the "Project/new" placeholder after selecting one.
+      const projectId = resolveId(updated.project);
+      return updated.membership && projectId && isUUID(projectId) ? projectId : undefined;
     }
 
     if (this.isSuperAdmin() && SuperAdminProjectIdEditableResourceTypes.includes(updated.resourceType)) {
@@ -2668,12 +2728,34 @@ export class Repository extends FhirRepository implements Disposable {
     }
     if (!extendedMode && input.meta) {
       const meta = input.meta;
+      // Assigning rather than deleting keeps meta in V8's fast-property mode; undefined is omitted from JSON.
+      // Named stores keep these accesses monomorphic.
       meta.author = undefined;
       meta.project = undefined;
       meta.account = undefined;
       meta.accounts = undefined;
       meta.compartment = undefined;
       meta.deleted = undefined;
+      // Primitive ids and extensions are rare, so only delete the keys that exist
+      const record = meta as Record<string, unknown>;
+      if (record._author !== undefined) {
+        delete record._author;
+      }
+      if (record._project !== undefined) {
+        delete record._project;
+      }
+      if (record._account !== undefined) {
+        delete record._account;
+      }
+      if (record._accounts !== undefined) {
+        delete record._accounts;
+      }
+      if (record._compartment !== undefined) {
+        delete record._compartment;
+      }
+      if (record._deleted !== undefined) {
+        delete record._deleted;
+      }
     }
     return input;
   }
@@ -2797,15 +2879,12 @@ export class Repository extends FhirRepository implements Disposable {
       fieldsToRestore.push(...policy.hiddenFields);
     }
     for (const field of fieldsToRestore) {
-      removeField(input, field);
-      // only top-level fields can be restored.
-      // choice-of-type fields technically aren't allowed in readonlyFields/hiddenFields,
-      // but that isn't currently enforced at write time, so exclude them here
-      if (original && !field.includes('.') && !field.endsWith('[x]')) {
-        const value = original[field as keyof T];
-        if (value) {
-          input[field as keyof T] = value;
-        }
+      // only top-level fields can be restored
+      if (original && !field.includes('.')) {
+        // Access policy field names are not checked against the resource type
+        copyElement(input, original, field as ElementName<T>);
+      } else {
+        removeField(input, field);
       }
     }
     return original ? fieldsToRestore : EMPTY;
@@ -2934,7 +3013,7 @@ export class Repository extends FhirRepository implements Disposable {
     logAuditEvent(auditEvent);
 
     if (getConfig().saveAuditEvents && isResource(resource) && resource?.resourceType !== 'AuditEvent') {
-      auditEvent.id = this.generateId();
+      auditEvent.id = this.generateId('AuditEvent');
       const profile = this.currentProject()?.defaultProfile?.find((o) => o.resourceType === 'AuditEvent')?.profile;
       if (profile?.length) {
         auditEvent.meta = { ...auditEvent.meta, profile };
@@ -3454,11 +3533,7 @@ const superAdminProjectFields = [
 function replaceSuperAdminProjectFields(project: Project, existing: Project | undefined): Project {
   const result = { ...project };
   for (const field of superAdminProjectFields) {
-    if (existing?.[field] === undefined) {
-      delete result[field];
-    } else {
-      Object.assign(result, { [field]: existing[field] });
-    }
+    copyElement(result, existing, field);
   }
   return result;
 }
