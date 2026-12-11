@@ -36,7 +36,11 @@ describe('CcdaDisplay', () => {
 
   beforeEach(() => {
     medplum = new MockClient();
-    postSpy = vi.spyOn(medplum, 'post').mockResolvedValue(VALIDATION_RESULT);
+    postSpy = vi.spyOn(medplum, 'post').mockResolvedValue({
+      resourceType: 'AsyncJob',
+      status: 'completed',
+      output: { resourceType: 'Parameters', parameter: [{ name: 'return', resource: VALIDATION_RESULT }] },
+    });
 
     // Mock global fetch for retrieving CCDA content
     fetchSpy = vi.fn().mockResolvedValue({ ok: true, status: 200, text: () => Promise.resolve(EXAMPLE_CCDA) });
@@ -89,10 +93,12 @@ describe('CcdaDisplay', () => {
     await clickValidate();
 
     expect(fetchSpy).toHaveBeenCalledWith(EXAMPLE_CCDA_URL);
-    expect(postSpy).toHaveBeenCalledWith(medplum.fhirUrl('$ccda-validate'), {
-      resourceType: 'Parameters',
-      parameter: [{ name: 'document', valueString: EXAMPLE_CCDA }],
-    });
+    expect(postSpy).toHaveBeenCalledWith(
+      medplum.fhirUrl('$ccda-validate'),
+      { resourceType: 'Parameters', parameter: [{ name: 'document', valueString: EXAMPLE_CCDA }] },
+      undefined,
+      { headers: { Prefer: 'respond-async' }, pollStatusOnAccepted: true }
+    );
 
     // Warnings are not counted as errors
     await waitFor(() => {
