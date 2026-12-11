@@ -2706,15 +2706,15 @@ export class Repository extends FhirRepository implements Disposable {
   async toCallerView<T extends Resource>(resource: WithId<T>): Promise<WithId<T>> {
     this.assertUsable();
     const readPolicy = this.canPerformInteraction(AccessPolicyInteraction.READ, resource);
-    if (!readPolicy || !(await this.canReadBinarySecurityContext(resource))) {
+    if (!readPolicy || (resource.resourceType === 'Binary' && !(await this.canReadBinarySecurityContext(resource)))) {
       return { resourceType: resource.resourceType, id: resource.id } as WithId<T>;
     }
     return this.removePolicyHiddenFields(deepClone(resource), [readPolicy], this.context.extendedMode);
   }
 
   /**
-   * Checks a Binary's `securityContext` as a read does. Other resource types always pass.
-   * @param resource - The resource to check.
+   * Checks a Binary's `securityContext` as a read does.
+   * @param resource - The Binary to check.
    * @returns False if a read would be rejected because of the `securityContext`.
    */
   private async canReadBinarySecurityContext(resource: Resource): Promise<boolean> {
