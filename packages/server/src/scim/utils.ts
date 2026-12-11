@@ -14,6 +14,7 @@ import { inviteUser } from '../admin/invite';
 import { retireAllSecurityRequests } from '../auth/securityrequest';
 import { revokeUserLogins } from '../auth/setpassword';
 import { getConfig } from '../config/loader';
+import { readResourceInProjects } from '../fhir/accesspolicy';
 import { getDefaultPatientAccessPolicy } from '../fhir/default-access-policies';
 import type { SystemRepository } from '../fhir/repo';
 import { patchObject } from '../util/patch';
@@ -124,12 +125,12 @@ export async function createScimUser(
  * @param id - The user ID.
  * @returns The user.
  */
-export async function readScimUser(systemRepo: SystemRepository, project: Project, id: string): Promise<ScimUser> {
-  const membership = await systemRepo.readResource<ProjectMembership>('ProjectMembership', id);
-  if (membership.project?.reference !== getReferenceString(project)) {
-    throw new OperationOutcomeError(forbidden);
-  }
-
+export async function readScimUser(
+  systemRepo: SystemRepository,
+  project: WithId<Project>,
+  id: string
+): Promise<ScimUser> {
+  const membership = await readResourceInProjects<ProjectMembership>([project], 'ProjectMembership', id);
   const user = await systemRepo.readReference<User>(membership.user as Reference<User>);
   return convertToScimUser(user, membership);
 }
@@ -150,18 +151,12 @@ export async function readScimUser(systemRepo: SystemRepository, project: Projec
  */
 async function readMembershipAndUserForWrite(
   systemRepo: SystemRepository,
-  project: Project,
+  project: WithId<Project>,
   id: string
 ): Promise<{ membership: WithId<ProjectMembership>; user: WithId<User>; userWritable: boolean }> {
-  const projectReference = getReferenceString(project);
-
-  const membership = await systemRepo.readResource<ProjectMembership>('ProjectMembership', id);
-  if (membership.project?.reference !== projectReference) {
-    throw new OperationOutcomeError(forbidden);
-  }
-
+  const membership = await readResourceInProjects<ProjectMembership>([project], 'ProjectMembership', id);
   const user = await systemRepo.readReference<User>(membership.user as Reference<User>);
-  return { membership, user, userWritable: user.project?.reference === projectReference };
+  return { membership, user, userWritable: user.project?.reference === getReferenceString(project) };
 }
 
 /**
@@ -176,7 +171,7 @@ async function readMembershipAndUserForWrite(
  */
 export async function updateScimUser(
   systemRepo: SystemRepository,
-  project: Project,
+  project: WithId<Project>,
   scimUser: ScimUser
 ): Promise<ScimUser> {
   const { membership, user, userWritable } = await readMembershipAndUserForWrite(
@@ -205,7 +200,7 @@ export async function updateScimUser(
  */
 export async function patchScimUser(
   systemRepo: SystemRepository,
-  project: Project,
+  project: WithId<Project>,
   id: string,
   request: ScimPatchRequest
 ): Promise<ScimUser> {
@@ -266,12 +261,12 @@ async function saveScimUser(
  * @param id - The user ID.
  * @returns The user.
  */
-export async function deleteScimUser(systemRepo: SystemRepository, project: Project, id: string): Promise<void> {
-  const membership = await systemRepo.readResource<ProjectMembership>('ProjectMembership', id);
-  if (membership.project?.reference !== getReferenceString(project)) {
-    throw new OperationOutcomeError(forbidden);
-  }
-
+export async function deleteScimUser(
+  systemRepo: SystemRepository,
+  project: WithId<Project>,
+  id: string
+): Promise<void> {
+  await readResourceInProjects([project], 'ProjectMembership', id);
   return systemRepo.deleteResource('ProjectMembership', id);
 }
 

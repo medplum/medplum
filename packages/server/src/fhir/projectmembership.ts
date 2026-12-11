@@ -4,6 +4,8 @@ import type { WithId } from '@medplum/core';
 import {
   AccessPolicyInteraction,
   badRequest,
+  isGone,
+  normalizeOperationOutcome,
   notFound,
   OperationOutcomeError,
   Operator,
@@ -11,7 +13,7 @@ import {
   resolveId,
 } from '@medplum/core';
 import type { Project, ProjectMembership, Reference, Resource, ResourceType } from '@medplum/fhirtypes';
-import { getAllowedProjects, getRepoForProjects } from './accesspolicy';
+import { getAllowedProjects, getRepoForProjects, readReferenceInProjects } from './accesspolicy';
 import type { SystemRepository } from './repo';
 import { getGlobalSystemRepo } from './repo';
 
@@ -85,6 +87,8 @@ export function findProjectMembership(
  * @param options.allowLinkedProjects - Whether the target may belong to a project linked from the membership's project.
  *   Do not set this when the result is written back with a system repository, which would write into the linked project.
  * @returns The referenced resource.
+ * @throws Gone if the resource was deleted within the membership's projects; not found if it is missing,
+ *   outside them, or of a disallowed type.
  */
 export async function readMembershipReference<T extends Resource>(
   systemRepo: SystemRepository,
@@ -103,19 +107,37 @@ export async function readMembershipReference<T extends Resource>(
     throw new OperationOutcomeError(notFound);
   }
 
-  const resource = await systemRepo.readReference<T>(reference);
+  let resource: WithId<T>;
+  try {
+    resource = await systemRepo.readReference<T>(reference);
+  } catch (err) {
+    if (isGone(normalizeOperationOutcome(err))) {
+      // The system repository reports a deleted row of any Project as gone: answer as a scoped repo would.
+      // Never collapse this to not found: `getRepoForLogin` tolerates a profile that is not found and keeps
+      // authenticating, so a profile deleted inside the membership's projects must stay gone.
+      await readReferenceInProjects(await getMembershipProjects(systemRepo, project, options), reference);
+      // Restored between the reads
+    }
+    throw err;
+  }
 
   // Runs on every authenticated request, so skip loading projects in the common case
   if (resource.meta?.project && resource.meta.project === resolveId(project)) {
     return resource;
   }
 
-  const membershipProject = await systemRepo.readReference<Project>(project);
-  const projects = options?.allowLinkedProjects
-    ? await getAllowedProjects(membershipProject, systemRepo)
-    : [membershipProject];
+  const projects = await getMembershipProjects(systemRepo, project, options);
   if (!getRepoForProjects(projects).canPerformInteraction(AccessPolicyInteraction.READ, resource)) {
     throw new OperationOutcomeError(notFound);
   }
   return resource;
+}
+
+async function getMembershipProjects(
+  systemRepo: SystemRepository,
+  project: Reference<Project>,
+  options?: { allowLinkedProjects?: boolean }
+): Promise<WithId<Project>[]> {
+  const membershipProject = await systemRepo.readReference<Project>(project);
+  return options?.allowLinkedProjects ? getAllowedProjects(membershipProject, systemRepo) : [membershipProject];
 }

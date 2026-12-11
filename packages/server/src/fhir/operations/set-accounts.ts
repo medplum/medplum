@@ -11,7 +11,6 @@ import {
   EMPTY,
   forbidden,
   isResourceType,
-  notFound,
   OperationOutcomeError,
   parseSearchRequest,
 } from '@medplum/core';
@@ -147,15 +146,12 @@ export async function setResourceAccounts(
     throw new OperationOutcomeError(forbidden);
   }
 
-  // Use extended mode to read the resource, ensuring we get access to the full `meta.accounts`
+  // Read the target through the user's repository, so another Project's resource is not found, and in full
+  // (extended mode, no hidden-field removal), so the system write keeps fields hidden from the user,
+  // including `meta.accounts`.
   const systemRepo = repo.getSystemRepo();
   const userRepo = repo.withOverrideConfig({ extendedMode: true });
-
-  const target = await systemRepo.readResource(resourceType, id);
-  // Ensure user's repo can read this resource as well
-  if (!userRepo.canPerformInteraction(AccessPolicyInteraction.READ, target)) {
-    throw new OperationOutcomeError(notFound);
-  }
+  const target = await userRepo.readCompleteResource(resourceType, id);
   const accounts = params.accounts;
   const oldAccounts = target.meta?.accounts;
 

@@ -128,12 +128,12 @@ await medplum.post(`fhir/R4/${userReference}/$update-email`, {
 
 ## Error Responses
 
-| Status Code       | Description                                                               |
-| ----------------- | ------------------------------------------------------------------------- |
-| `200 OK`          | Email successfully updated                                                |
-| `400 Bad Request` | Invalid parameters or attempting to update profile for server-scoped user |
-| `403 Forbidden`   | Insufficient permissions or user from different project                   |
-| `404 Not Found`   | User not found                                                            |
+| Status Code       | Description                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| `200 OK`          | Email successfully updated                                                         |
+| `400 Bad Request` | Invalid parameters or attempting to update profile for server-scoped user          |
+| `403 Forbidden`   | Insufficient permissions, or the User is server-scoped and a member of the project |
+| `404 Not Found`   | User not found, deleted, or not in the project                                     |
 
 ## See Also
 

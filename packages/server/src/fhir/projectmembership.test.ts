@@ -80,6 +80,15 @@ describe('readMembershipReference', () => {
       await expect(read(linkedPolicy, true)).resolves.toMatchObject({ id: linkedPolicy.id });
       await expect(read(projectlessPolicy, true)).rejects.toThrow('Not found');
       await expect(read(projectlessClient, true)).rejects.toThrow('Not found');
+
+      // A deleted row is gone inside the membership's projects, and not found outside them
+      await systemRepo.deleteResource('Practitioner', ownProfile.id);
+      await systemRepo.deleteResource('Practitioner', otherProfile.id);
+      await systemRepo.deleteResource('Practitioner', linkedProfile.id);
+      await expect(read(ownProfile)).rejects.toThrow('Gone');
+      await expect(read(otherProfile, true)).rejects.toThrow('Not found');
+      await expect(read(linkedProfile, true)).rejects.toThrow('Gone');
+      await expect(read(linkedProfile)).rejects.toThrow('Not found');
     }));
 
   test('Rejects unexpected resource types', () =>
