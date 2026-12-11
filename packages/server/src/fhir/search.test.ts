@@ -2137,6 +2137,68 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
       expect(searchResult.entry).toHaveLength(1);
     }));
 
+  // https://hl7.org/fhir/R4/search.html#token: "?gender:not=male includes all patients that do not have
+  // gender = male, including patients that do not have a gender at all"
+  test.each(['male', 'male,female'])('Token :not=%s on a scalar column matches missing value', (value) =>
+    withTestContext(async () => {
+      const family = randomUUID();
+      const male = await repo.createResource<Patient>({ resourceType: 'Patient', name: [{ family }], gender: 'male' });
+      const other = await repo.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ family }],
+        gender: 'other',
+      });
+      const missing = await repo.createResource<Patient>({ resourceType: 'Patient', name: [{ family }] });
+
+      const result = await repo.search(parseSearchRequest(`Patient?name=${family}&gender:not=${value}`));
+      expect(bundleContains(result, male)).toBeUndefined();
+      expect(bundleContains(result, other)).toBeDefined();
+      expect(bundleContains(result, missing)).toBeDefined();
+    })
+  );
+
+  // FHIR defines :not only for tokens. Medplum also supports it on references, and array reference columns
+  // already include resources with no value (see 'Reference search patterns'), so scalar columns should match
+  test.each([1, 2])('Reference :not with %i value(s) on a scalar column matches missing value', (count) =>
+    withTestContext(async () => {
+      const code = randomUUID();
+      const encounters = [];
+      for (let i = 0; i < 3; i++) {
+        encounters.push(
+          await repo.createResource<Encounter>({
+            resourceType: 'Encounter',
+            status: 'finished',
+            class: { code: 'AMB' },
+          })
+        );
+      }
+      const observations = [];
+      for (const encounter of encounters) {
+        observations.push(
+          await repo.createResource<Observation>({
+            resourceType: 'Observation',
+            status: 'final',
+            code: { coding: [{ code }] },
+            encounter: createReference(encounter),
+          })
+        );
+      }
+      const missing = await repo.createResource<Observation>({
+        resourceType: 'Observation',
+        status: 'final',
+        code: { coding: [{ code }] },
+      });
+
+      const excluded = encounters.slice(0, count).map(getReferenceString).join(',');
+      const result = await repo.search(parseSearchRequest(`Observation?code=${code}&encounter:not=${excluded}`));
+      for (let i = 0; i < count; i++) {
+        expect(bundleContains(result, observations[i])).toBeUndefined();
+      }
+      expect(bundleContains(result, observations[2])).toBeDefined();
+      expect(bundleContains(result, missing)).toBeDefined();
+    })
+  );
+
   test('_id equals with comma separated values', () =>
     withTestContext(async () => {
       // Create 3 service requests
