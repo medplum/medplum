@@ -203,5 +203,8 @@
   },
   "v57": {
     "serverVersion": "5.2.16"
+  },
+  "v58": {
+    "serverVersion": "5.2.20"
   }
 }
