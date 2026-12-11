@@ -2695,6 +2695,42 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   /**
+   * Returns a resource read or written outside this repository, such as by a system repository, as this
+   * repository's caller would see it on a read. If the caller cannot read the resource, for example because
+   * the write moved it out of their access policy or project, only its type and id are returned.
+   *
+   * As on a read, a Binary is returned only if the caller can also read its `securityContext`.
+   * @param resource - The resource to return to the caller. It is not modified.
+   * @returns A copy without the fields hidden from the caller.
+   */
+  async toCallerView<T extends Resource>(resource: WithId<T>): Promise<WithId<T>> {
+    this.assertUsable();
+    const readPolicy = this.canPerformInteraction(AccessPolicyInteraction.READ, resource);
+    if (!readPolicy || (resource.resourceType === 'Binary' && !(await this.canReadBinarySecurityContext(resource)))) {
+      return { resourceType: resource.resourceType, id: resource.id } as WithId<T>;
+    }
+    return this.removePolicyHiddenFields(deepClone(resource), [readPolicy], this.context.extendedMode);
+  }
+
+  /**
+   * Checks a Binary's `securityContext` as a read does.
+   * @param resource - The Binary to check.
+   * @returns False if a read would be rejected because of the `securityContext`.
+   */
+  private async canReadBinarySecurityContext(resource: Resource): Promise<boolean> {
+    try {
+      await this.authorizeBinarySecurityContext(resource);
+      return true;
+    } catch (err) {
+      // The outcomes of a read that the caller is not allowed to make; others, such as quota errors, are rethrown
+      if (err instanceof OperationOutcomeError && [400, 403, 404, 410].includes(getStatus(err.outcome))) {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Removes the hidden fields of the given access policy entries, and the internal meta fields unless in extended mode.
    * @param input - The input resource.
    * @param policies - The access policy entries whose hidden fields to remove.
