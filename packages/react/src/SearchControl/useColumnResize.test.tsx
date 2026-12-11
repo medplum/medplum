@@ -13,10 +13,7 @@ function Harness(): JSX.Element {
         <tr>
           <th data-testid="header" style={style}>
             Name
-            <div
-              data-testid="column-resize-name"
-              onPointerDown={(e) => startResize('name', e)}
-            />
+            <div data-testid="column-resize-name" onPointerDown={(e) => startResize('name', e)} />
           </th>
         </tr>
       </thead>

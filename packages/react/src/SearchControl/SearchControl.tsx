@@ -437,11 +437,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
       <div className={classes.tableScroll}>
         <Table
           className={classes.table}
-          style={
-            hasResizedColumns
-              ? { tableLayout: 'fixed', width: 'max-content', minWidth: '100%' }
-              : undefined
-          }
+          style={hasResizedColumns ? { tableLayout: 'fixed', width: 'max-content', minWidth: '100%' } : undefined}
         >
           <Table.Thead>
             <Table.Tr>
