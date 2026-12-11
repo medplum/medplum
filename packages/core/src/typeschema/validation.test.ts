@@ -1786,12 +1786,12 @@ describe('FHIR resource validation', () => {
     });
 
     test('ref-1 ignores a reference that has only primitive extensions', () => {
-      const observation: Observation = {
+      const observation = {
         resourceType: 'Observation',
         status: 'final',
         code: { text: 'test' },
         subject: { _reference: { extension: [{ url: 'http://example.com/ext', valueString: 'x' }] } },
-      };
+      } as unknown as Observation;
       expect(validateResource(observation)).toHaveLength(0);
     });
 
