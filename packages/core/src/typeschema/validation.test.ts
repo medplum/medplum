@@ -47,6 +47,8 @@ import { OperationOutcomeError, validationError } from '../outcomes';
 import { createReference, deepClone } from '../utils';
 import { indexStructureDefinitionBundle, loadDataType } from './types';
 import { validateResource, validateTypedValue } from './validation';
+import type { MockInstance } from 'vitest';
+import { vi } from 'vitest';
 
 const VALID_BP: Observation = {
   resourceType: 'Observation',
@@ -1718,10 +1720,23 @@ describe('FHIR resource validation', () => {
     expect(issues).toHaveLength(0);
   });
 
-  describe('Type-level constraints on nested values', () => {
+  describe('Type-level constraints on nested values (log-only)', () => {
     const patientP = { resourceType: 'Patient', id: 'p' } as const;
+    let warn: MockInstance<typeof console.warn>;
 
-    test('ref-1 rejects local reference with no matching contained resource', () => {
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    function expectLogged(key: string): void {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`Constraint ${key} not met`));
+    }
+
+    test('ref-1 logs local reference with no matching contained resource', () => {
       const observation: Observation = {
         resourceType: 'Observation',
         status: 'final',
@@ -1729,7 +1744,8 @@ describe('FHIR resource validation', () => {
         subject: { reference: '#missing' },
         contained: [patientP],
       };
-      expect(() => validateResource(observation)).toThrow('Constraint ref-1 not met');
+      expect(validateResource(observation)).toHaveLength(0);
+      expectLogged('ref-1');
     });
 
     test('ref-1 resolves local reference in contained resource against its container', () => {
@@ -1743,6 +1759,7 @@ describe('FHIR resource validation', () => {
         ],
       };
       expect(validateResource(container)).toHaveLength(0);
+      expect(warn).not.toHaveBeenCalled();
     });
 
     test('ref-1 allows "#" only inside a contained resource', () => {
@@ -1762,7 +1779,8 @@ describe('FHIR resource validation', () => {
         code: { text: 'test' },
         subject: { reference: '#' },
       };
-      expect(() => validateResource(topLevel)).toThrow('Constraint ref-1 not met');
+      expect(validateResource(topLevel)).toHaveLength(0);
+      expectLogged('ref-1');
     });
 
     test('ref-1 resolves local reference in Bundle entry against the entry resource', () => {
@@ -1782,7 +1800,9 @@ describe('FHIR resource validation', () => {
         ],
       });
       expect(validateResource(bundle(true))).toHaveLength(0);
-      expect(() => validateResource(bundle(false))).toThrow('Constraint ref-1 not met');
+      expect(warn).not.toHaveBeenCalled();
+      expect(validateResource(bundle(false))).toHaveLength(0);
+      expectLogged('ref-1');
     });
 
     test('ref-1 ignores a reference that has only primitive extensions', () => {
@@ -1793,16 +1813,18 @@ describe('FHIR resource validation', () => {
         subject: { _reference: { extension: [{ url: 'http://example.com/ext', valueString: 'x' }] } },
       } as unknown as Observation;
       expect(validateResource(observation)).toHaveLength(0);
+      expect(warn).not.toHaveBeenCalled();
     });
 
-    test('ref-2 requires reference, identifier, display or extension', () => {
+    test('ref-2 logs when none of reference, identifier, display or extension', () => {
       const withSubject = (subject: Observation['subject']): Observation => ({
         resourceType: 'Observation',
         status: 'final',
         code: { text: 'test' },
         subject,
       });
-      expect(() => validateResource(withSubject({ type: 'Patient' }))).toThrow('Constraint ref-2 not met');
+      expect(validateResource(withSubject({ type: 'Patient' }))).toHaveLength(0);
+      expectLogged('ref-2');
       expect(validateResource(withSubject({ display: 'Homer' }))).toHaveLength(0);
       expect(validateResource(withSubject({ identifier: { value: '1' } }))).toHaveLength(0);
       expect(

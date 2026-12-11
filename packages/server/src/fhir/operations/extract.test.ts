@@ -662,6 +662,8 @@ describe('QuestionnaireResponse/$extract', () => {
   test.each<[Expression | undefined, string]>([
     // Non-FHIRPath expression is rejected
     [{ expression: '[Numerator]: true', language: 'text/cql' }, 'unsupported language: text/cql'],
+    // Expression must be present
+    [{ language: 'text/fhirpath' }, 'extraction context missing expression'],
     // Invalid type should be rejected
     [undefined, 'Invalid extraction context'],
   ])('Context extensions must contain valid FHIRPath expressions', async (valueExpression, errorMsg) => {
@@ -781,6 +783,41 @@ describe('QuestionnaireResponse/$extract', () => {
           code: 'invalid',
           expression: ['Questionnaire.identifier[0]'],
           details: { text: 'Extraction cannot begin on element of type Identifier' },
+        }),
+      ],
+    });
+  });
+
+  test('Requires template resource', async () => {
+    const questionnaire: Questionnaire = {
+      resourceType: 'Questionnaire',
+      status: 'unknown',
+      extension: [
+        { url: extractExtension, extension: [{ url: 'template', valueReference: { reference: '#wrongId' } }] },
+      ],
+      contained: [{ resourceType: 'Organization', id: 'org' }],
+    };
+    const response: QuestionnaireResponse = { resourceType: 'QuestionnaireResponse', status: 'completed' };
+
+    const res = await request(app)
+      .post(`/fhir/R4/QuestionnaireResponse/$extract`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'questionnaire', resource: questionnaire },
+          { name: 'questionnaire-response', resource: response },
+        ],
+      } satisfies Parameters);
+    expect(res).toHaveStatus(400);
+    expect(res.body).toMatchObject<OperationOutcome>({
+      resourceType: 'OperationOutcome',
+      issue: [
+        expect.objectContaining<OperationOutcomeIssue>({
+          severity: 'error',
+          code: 'invalid',
+          expression: ['Questionnaire.extension[0]'],
+          details: { text: expect.stringContaining('Missing template resource') },
         }),
       ],
     });

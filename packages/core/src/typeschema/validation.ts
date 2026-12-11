@@ -194,8 +194,13 @@ class ResourceValidator implements CrawlerVisitor {
   onEnterObject(_path: string, obj: TypedValueWithPath, schema: InternalTypeSchema): void {
     // Constraints defined on the type itself (e.g. `ref-1` and `ref-2` on Reference). The root is checked in `validate()`,
     // and inner (backbone) types have no `kind`: their constraints are the parent element's, checked in `visitProperty()`.
+    // Log-only for now: violations are reported via `console.warn` but do not fail validation.
     if (schema.kind && obj.value !== this.root.value) {
+      const issueCount = this.issues.length;
       this.constraintsCheck(obj, schema);
+      for (const issue of this.issues.splice(issueCount)) {
+        console.warn(`Type constraint violation (log-only): ${issue.details?.text} (${issue.expression?.[0]})`);
+      }
     }
   }
 
