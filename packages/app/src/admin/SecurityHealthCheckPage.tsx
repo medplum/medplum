@@ -20,9 +20,9 @@ import { IconRefresh, IconShieldCheck } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import type { AdminEntry, ClientEntry, SecurityFinding, SecuritySeverity } from './security/checks';
-import { isAdminFinding, SECRET_MAX_AGE_DAYS, SEVERITY_ORDER } from './security/checks';
-import { useSecurityCheckData } from './security/useSecurityCheckData';
+import type { AdminEntry, ClientEntry, SecurityFinding, SecuritySeverity } from './security/report';
+import { isAdminFinding, SECRET_MAX_AGE_DAYS, SEVERITY_ORDER } from './security/report';
+import { useSecurityHealthCheck } from './security/useSecurityHealthCheck';
 
 const SEVERITY_COLORS: Record<SecuritySeverity, string> = {
   critical: 'red',
@@ -39,7 +39,7 @@ const SEVERITY_LABELS: Record<SecuritySeverity, string> = {
 };
 
 export function SecurityHealthCheckPage(): JSX.Element {
-  const { loading, result, error, reload } = useSecurityCheckData();
+  const { loading, result, error, reload } = useSecurityHealthCheck();
 
   return (
     <Stack>
@@ -57,7 +57,7 @@ export function SecurityHealthCheckPage(): JSX.Element {
           </Button>
           {result && (
             <Text size="xs" c="dimmed">
-              Last checked {formatDateTime(result.checkedAt.toISOString())}. Run again to see changes.
+              Last checked {formatDateTime(result.checkedAt)}. Run again to see changes.
             </Text>
           )}
         </Stack>
