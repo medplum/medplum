@@ -41,6 +41,21 @@ describe('validateCcda', () => {
       ]);
     });
 
+    test('Namespace prefixes', () => {
+      // CDA under a prefix, and sdtc and xsi under other prefixes
+      const xml = R21.replace(/<(\/?)(?![?!])([A-Za-z]+)/g, '<$1cda:$2')
+        .replace('xmlns="urn:hl7-org:v3"', 'xmlns:cda="urn:hl7-org:v3"')
+        .replace('xmlns:sdtc=', 'xmlns:ext=')
+        .replace('<cda:raceCode code="2108-9"', '<ext:raceCode code="2108-9"')
+        .replace(' xmlns="urn:hl7-org:sdtc"', '')
+        .replaceAll('xsi:', 'xs:')
+        .replace('xmlns:xsi=', 'xmlns:xs=');
+      expect(xml).toContain('<cda:ClinicalDocument');
+      expect(xml).toContain('<ext:raceCode');
+      expect(errors(xml)).toEqual([]);
+      expect(convertXmlToCcda(xml).recordTarget?.[0].patientRole?.patient?.['sdtc:raceCode']).toHaveLength(1);
+    });
+
     test('Not a ClinicalDocument', () => {
       expect(errors('<Patient xmlns="urn:hl7-org:v3"/>')).toEqual([
         'ClinicalDocument: Root element must be ClinicalDocument',
