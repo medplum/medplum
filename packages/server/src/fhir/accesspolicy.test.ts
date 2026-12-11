@@ -2927,7 +2927,10 @@ describe('AccessPolicy', () => {
       expect(member.project.reference).toBe(getReferenceString(project));
       expect(member.user.reference).toBe(getReferenceString(user));
       expect(member.profile).toStrictEqual(createReference(profile));
-      const withMeta = await repo2.createResource<ProjectMembership>({ ...newMembership, meta: { project: project.id } });
+      const withMeta = await repo2.createResource<ProjectMembership>({
+        ...newMembership,
+        meta: { project: project.id },
+      });
       expect(withMeta.project.reference).toBe(getReferenceString(project));
       expect(withMeta.user.reference).toBe(getReferenceString(user));
       expect(warnSpy.mock.calls.filter(([msg]) => msg === 'Access policy field match after metadata')).toHaveLength(0);
