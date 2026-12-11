@@ -23,6 +23,7 @@ import {
 import {
   formatZonedDateTimeInput,
   getAppointmentActors,
+  getAppointmentKey,
   getDurationMinutes,
   parseZonedDateTimeInput,
   startOfDay,
@@ -212,6 +213,11 @@ export interface BookingDraft {
   readonly durationResetTo: number | undefined;
   /** What a typed time runs into. */
   readonly conflicts: readonly BookingConflict[];
+  /**
+   * True once the search has answered for a typed time's day without offering it on the
+   * schedules it is held on: booking it overrides the scheduling rules.
+   */
+  readonly unoffered: boolean;
   /** Whether the draft holds answers beyond the ones it opened with. */
   readonly dirty: boolean;
   /** Changes the site, dropping the actors, the chosen time, and a visit type it does not offer. */
@@ -384,6 +390,18 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     occurrenceCount: effectiveOccurrenceCount,
   });
   const { reset: resetDaySearch, refresh: refreshDaySearch, chooseDayRange, timeResultsByDay } = daySearch;
+
+  const offeredByKey = useMemo(
+    () =>
+      new Map(
+        timeResultsByDay.flatMap((day) =>
+          day.groups.flatMap((group) =>
+            group.appointments.map((appointment) => [getAppointmentKey(appointment), appointment] as const)
+          )
+        )
+      ),
+    [timeResultsByDay]
+  );
 
   const offeredAppointmentAt = useCallback(
     (instant: Date): Appointment | undefined => {
@@ -684,6 +702,23 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     };
   }, [medplum, chosen, debouncedChoice, service, manualCandidates, ignoreAppointment]);
 
+  // The search's own answer covers every rule `$book` applies (hours, alignment, length,
+  // buffers, capacity, horizons) without copying one here. It is an answer only once the search
+  // has settled on the typed time's day; elsewhere the Slot lookup above is all there is. Read
+  // from the settled time, like the conflicts, so it doesn't flicker as each keystroke lands.
+  const settled = chosen === debouncedChoice ? debouncedChoice : undefined;
+  const settledStart = settled?.start ? new Date(settled.start) : undefined;
+  const answered =
+    searching &&
+    daySearch.searchedCombinationCount > 0 &&
+    !daySearch.loadingFirstDays &&
+    !daySearch.loadingMoreDays &&
+    !daySearch.findRequestError &&
+    !daySearch.windowError &&
+    settledStart !== undefined &&
+    daySearch.isDayOnShow(settledStart);
+  const unoffered = answered && settled !== undefined && !offeredByKey.has(getAppointmentKey(settled));
+
   // Re-takes everything read once at mount, or a reset draft would stay dirty, propose against
   // the old opening, or search the old days. Stabilized because, besides what never changes, it
   // reads only the host's options, which a host may build anew each render.
@@ -741,6 +776,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       effectiveDurationMinutes,
       durationResetTo,
       conflicts,
+      unoffered,
       dirty,
       setServiceFacility: chooseServiceFacility,
       setService: chooseService,
@@ -783,6 +819,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       effectiveDurationMinutes,
       durationResetTo,
       conflicts,
+      unoffered,
       dirty,
       chooseServiceFacility,
       chooseService,

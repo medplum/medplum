@@ -326,6 +326,17 @@ describe('AppointmentBookingForm', () => {
       expect(executeBatch).toHaveBeenCalledTimes(1);
     });
 
+    test('Says a typed time off the times offered overrides the scheduling rules', async () => {
+      setup(medplum, { canBypassSchedulingRules: true });
+      await fillWithoutTime();
+      await typeTime('2026-08-17T14:07', '45');
+      await settleAutocomplete();
+
+      expect(
+        screen.getByText('Not one of the times offered. Booking it overrides the scheduling rules.')
+      ).toBeInTheDocument();
+    });
+
     test('Still books a searched time through $book', async () => {
       const executeBatch = vi.spyOn(medplum, 'executeBatch');
       const post = vi.spyOn(medplum, 'post');

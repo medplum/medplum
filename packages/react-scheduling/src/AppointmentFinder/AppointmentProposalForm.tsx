@@ -79,6 +79,8 @@ const SEARCH_RANGE_PASSED_BLOCKER: SelectionBlocker = {
 /** Joins names the way a sentence listing all of them would. */
 const listAll = new Intl.ListFormat('en', { type: 'conjunction' });
 
+const UNOFFERED_WARNING = 'Not one of the times offered. Booking it overrides the scheduling rules.';
+
 // `Appointment/$find` searches a weekly series of two to six occurrences.
 const OCCURRENCE_OPTIONS = [
   { value: '1', label: 'Does not repeat' },
@@ -462,6 +464,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
                   onCustomizeDuration: draft.customizeDuration,
                   onResetDuration: draft.resetDuration,
                   conflicts: draft.conflicts,
+                  unoffered: draft.unoffered,
                   onChange: draft.enterManualTime,
                 }
               : undefined
@@ -783,6 +786,8 @@ interface ManualTimeValue extends TypedTime {
   readonly onCustomizeDuration: () => void;
   readonly onResetDuration: () => void;
   readonly conflicts: readonly BookingConflict[];
+  /** True when the search has answered for the time's day without offering it. */
+  readonly unoffered: boolean;
   readonly onChange: (dateTime: string, durationMinutes: number | undefined) => void;
 }
 
@@ -809,6 +814,7 @@ function ManualTime(props: ManualTimeProps): JSX.Element {
     onCustomizeDuration,
     onResetDuration,
     conflicts,
+    unoffered,
     onChange,
     timezone,
     disabled,
@@ -896,6 +902,12 @@ function ManualTime(props: ManualTimeProps): JSX.Element {
             </Tooltip>
           }
         />
+      )}
+
+      {unoffered && (
+        <Text size="xs" c="orange.8">
+          {UNOFFERED_WARNING}
+        </Text>
       )}
 
       {conflicts.map((conflict) => (
