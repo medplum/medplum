@@ -7,22 +7,29 @@ import {
   extractServiceTypeReferences,
   getAppointmentSite,
   getExtensionValue,
+  getReferenceString,
+  MRN_IDENTIFIER_TYPE,
+  OperationOutcomeError,
   REQUIRES_DIAGNOSIS_CODE,
   REQUIRES_MEDICAL_NECESSITY_CODE,
   REQUIRES_PROCEDURE_CODE,
   SCHEDULING_ELIGIBILITY_SYSTEM,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingMedicalNecessityURI,
+  TIME_UNAVAILABLE_CODE,
   toAppointmentSiteReference,
 } from '@medplum/core';
-import type { Appointment, Device, Schedule } from '@medplum/fhirtypes';
+import type { Appointment, Device, Patient, Schedule } from '@medplum/fhirtypes';
 import type { MockClient } from '@medplum/mock';
 import type { JSX } from 'react';
 import { installFindStub } from '../stories/mockFind';
 import { installValueSetStub } from '../stories/mockValueSet';
 import {
   AuthorizationValueSets,
+  buildProposedAppointment,
   DIAGNOSIS_VALUE_SET,
   DiagnosisCodes,
+  DrRiveraPractitioner,
   DrRiveraSchedule,
   ElderJordanPatient,
   ExamRoomASchedule,
@@ -49,6 +56,7 @@ import {
 import {
   addRow,
   bookButton,
+  changeSite,
   chooseActor,
   chooseAuthorizedService,
   chooseDay,
@@ -70,7 +78,6 @@ import {
   field,
   fillAuthorizedBooking,
   fillBooking,
-  finderButton,
   findRequests,
   hasPill,
   isBefore,
@@ -80,7 +87,6 @@ import {
   medicalNecessityBox,
   MONDAY_MORNING,
   openRoleField,
-  openTimeFinder,
   patientDetail,
   searchField,
   setupBookingClient,
@@ -88,10 +94,12 @@ import {
   showMoreDays,
   showNextMonth,
 } from '../test-utils/bookingForm';
+import type { ProposalFormTestProps } from '../test-utils/formsWithDraft';
+import { ProposalFormWithDraft } from '../test-utils/formsWithDraft';
 import { act, fireEvent, renderWithMedplum, screen, waitFor, within } from '../test-utils/render';
 import { createActorRequirement } from './AppointmentFinder.schedules';
-import type { AppointmentProposalFormProps } from './AppointmentProposalForm';
 import { AppointmentProposalForm } from './AppointmentProposalForm';
+import { useBookingDraft } from './useBookingDraft';
 
 /** The timezone the fixtures' visit type is held in, which is not the runner's. */
 const SITE_TIMEZONE = 'America/New_York';
@@ -101,8 +109,10 @@ installAutocompleteTimers();
 /** Stands in for whoever writes the booking. */
 const onSubmit = vi.fn();
 
-function setup(medplum: MockClient, props?: Partial<AppointmentProposalFormProps>): void {
-  const element: JSX.Element = <AppointmentProposalForm onSubmit={onSubmit} {...props} />;
+function setup(medplum: MockClient, props?: Partial<ProposalFormTestProps>): void {
+  const element: JSX.Element = (
+    <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} {...props} />
+  );
   renderWithMedplum(element, medplum);
 }
 
@@ -171,28 +181,25 @@ describe('AppointmentProposalForm', () => {
       expect(field(/provider/i)).toBeInTheDocument();
     });
 
-    test('Offers no search until a provider is named, and says so', async () => {
+    test('Offers no search until a provider, room, or device is named, and says so', async () => {
+      const get = vi.spyOn(medplum, 'get');
       setup(medplum);
       await chooseImagingService();
 
-      // A room alone holds a room but no calendar to book it against.
+      expect(screen.getByText('Choose at least one provider, room, or device first.')).toBeInTheDocument();
+      expect(findRequests(get)).toHaveLength(0);
+
+      // A room holds a schedule of its own, so it is enough to book against.
       await chooseActor(/room/i, 'exam', 'Exam Room A');
 
-      expect(finderButton()).toBeDisabled();
-      expect(screen.getByText('Choose at least one provider first.')).toBeInTheDocument();
-      expect(screen.queryAllByTestId(/^slot-group-/)).toHaveLength(0);
-
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-
-      expect(finderButton()).toBeEnabled();
-      expect(screen.queryByText('Choose at least one provider first.')).not.toBeInTheDocument();
+      expect(await screen.findAllByTestId(/^slot-group-/)).not.toHaveLength(0);
+      expect(screen.queryByText('Choose at least one provider, room, or device first.')).not.toBeInTheDocument();
     });
 
     test('Searches against the provider alone when the room and device are left empty', async () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       const [group] = await screen.findAllByTestId(/^slot-group-/);
       expect(within(group).getByText('Dr. Maya Rivera')).toBeInTheDocument();
@@ -215,7 +222,6 @@ describe('AppointmentProposalForm', () => {
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseActor(/provider/i, 'oka', 'Dr. Tunde Okafor');
-      await openTimeFinder();
 
       // Either of them will do, so each is a `$find` of its own and the times they
       // offer are listed apart rather than intersected. Now that each day gets its
@@ -238,7 +244,6 @@ describe('AppointmentProposalForm', () => {
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await addRow('provider');
       await chooseActor(/^and additional$/i, 'oka', 'Dr. Tunde Okafor');
-      await openTimeFinder();
 
       // One set of actors, not two: a row each is a second provider the visit needs,
       // so `$find` intersects their schedules in a single request.
@@ -255,16 +260,16 @@ describe('AppointmentProposalForm', () => {
       await addRow('provider');
       await chooseActor(/^and additional$/i, 'riv', 'Dr. Maya Rivera');
 
-      // Nobody attends their own appointment twice. The button says the search is
-      // blocked, and the provider rows say which rows blocked it, so the two halves
-      // of the answer sit where each is of use.
+      // Nobody attends their own appointment twice. The time search says it is blocked,
+      // and the provider rows say which rows blocked it, so the two halves of the answer
+      // sit where each is of use.
       expect(screen.getByText('Nobody can fill every row at once.')).toBeInTheDocument();
       const providers = screen.getByRole('group', { name: 'Provider' });
       expect(within(providers).getByRole('alert')).toHaveTextContent('Name someone else in one of them.');
 
       // The rooms and devices were answerable, so nothing is said against them.
       expect(screen.getAllByRole('alert')).toHaveLength(1);
-      expect(screen.getByRole('button', { name: /find a time/i })).toBeDisabled();
+      expect(screen.queryAllByTestId(/^slot-group-/)).toHaveLength(0);
     });
 
     test('Searches a round of the alternatives at a time, and offers the rest', async () => {
@@ -278,7 +283,6 @@ describe('AppointmentProposalForm', () => {
       await chooseActor(/room/i, 'exam room b', 'Exam Room B');
       await chooseActor(/device/i, 'ultrasound 1', 'Ultrasound 1 (Main Campus)');
       await chooseActor(/device/i, 'ultrasound 2', 'Ultrasound 2 (Main Campus)');
-      await openTimeFinder();
 
       expect(await screen.findByText('Showing times for 6 of 8 ways of holding this visit.')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Search more options' })).toBeInTheDocument();
@@ -305,7 +309,6 @@ describe('AppointmentProposalForm', () => {
       await chooseActor(/room/i, 'exam room b', 'Exam Room B');
       await chooseActor(/device/i, 'ultrasound 1', 'Ultrasound 1 (Main Campus)');
       await chooseActor(/device/i, 'ultrasound 2', 'Ultrasound 2 (Main Campus)');
-      await openTimeFinder();
 
       // "None available" would report an answer to a question two of the eight ways
       // of holding this visit have not been asked yet.
@@ -332,7 +335,6 @@ describe('AppointmentProposalForm', () => {
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseActor(/room/i, 'exam', 'Exam Room A');
-      await openTimeFinder();
 
       const [group] = await screen.findAllByTestId(/^slot-group-/);
       expect(within(group).getByText('Dr. Maya Rivera')).toBeInTheDocument();
@@ -341,16 +343,15 @@ describe('AppointmentProposalForm', () => {
       expect(within(group).queryByText(/^Location\//)).not.toBeInTheDocument();
     });
 
-    test('Names them the same way under the chosen time', async () => {
+    test('Names them the same way above the Book button', async () => {
       await medplum.updateResource(withoutActorDisplay(DrRiveraSchedule));
 
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
 
-      expect(chosenTimeField()).toHaveAccessibleDescription('30 min visit · Provider: Dr. Maya Rivera');
+      expect(bookButton()).toHaveAccessibleDescription('Provider: Dr. Maya Rivera');
     });
   });
 
@@ -423,21 +424,24 @@ describe('AppointmentProposalForm', () => {
       // The devices record no location at all.
       expect(await screen.findByText('Ultrasound 1 (Main Campus)')).toBeInTheDocument();
     });
-
-    test('Narrows nothing by location when no site is chosen', async () => {
-      setup(medplum, { defaultService: UltrasoundImagingService });
-      await settleAutocomplete();
-
-      await openRoleField(/room/i);
-
-      expect(await screen.findByText('Exam Room A')).toBeInTheDocument();
-      expect(screen.getByText('Satellite Exam Room')).toBeInTheDocument();
-    });
   });
 
   describe('Choosing where the visit is held', () => {
+    test('Asks for the site before anything else', async () => {
+      setup(medplum, { defaultServiceFacility: undefined });
+      await settleAutocomplete();
+
+      expect(screen.queryByRole('searchbox', { name: /visit type/i })).not.toBeInTheDocument();
+      expect(screen.getByText('Choose a service facility first.')).toBeInTheDocument();
+
+      await chooseSite('Main', 'Uro Associates - Main Clinic');
+
+      expect(field(/visit type/i)).toBeInTheDocument();
+      expect(screen.getByText('Choose a visit type first.')).toBeInTheDocument();
+    });
+
     test('Leaves a room and a bed out of the site field', async () => {
-      setup(medplum);
+      setup(medplum, { defaultServiceFacility: undefined });
 
       // Unscoped: a search that came back with nothing leaves no dropdown to scope to.
       await typeInAutocomplete(field(/service facility/i), 'Exam Room A');
@@ -448,7 +452,7 @@ describe('AppointmentProposalForm', () => {
     });
 
     test('Offers a Location that records no physical type', async () => {
-      setup(medplum);
+      setup(medplum, { defaultServiceFacility: undefined });
 
       const listbox = await searchField(/service facility/i, 'Uro Associates');
 
@@ -458,8 +462,20 @@ describe('AppointmentProposalForm', () => {
       expect(within(listbox).getByText('Uro Associates - Satellite')).toBeInTheDocument();
     });
 
+    test('Leaves out a site that is inactive because it is not live yet', async () => {
+      await medplum.createResource({ resourceType: 'Location', name: 'Uro Associates - North', status: 'inactive' });
+      setup(medplum, { defaultServiceFacility: undefined });
+
+      const listbox = await searchField(/service facility/i, 'Uro Associates');
+
+      // Neither clinic records a status, and both are still offered.
+      expect(within(listbox).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+      expect(within(listbox).getByText('Uro Associates - Satellite')).toBeInTheDocument();
+      expect(within(listbox).queryByText('Uro Associates - North')).not.toBeInTheDocument();
+    });
+
     test('Narrows the visit types to the chosen site', async () => {
-      setup(medplum);
+      setup(medplum, { defaultServiceFacility: undefined });
       await chooseSite('Satellite', 'Uro Associates - Satellite');
 
       await typeInAutocomplete(field(/visit type/i), 'Ultrasound');
@@ -477,26 +493,11 @@ describe('AppointmentProposalForm', () => {
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseActor(/room/i, 'exam', 'Exam Room A');
-      await openTimeFinder();
 
       const groups = await screen.findAllByTestId(/^slot-group-/);
       expect(new Set(groups.map((group) => group.dataset.testid)).size).toBe(1);
       expect(within(groups[0]).getByText('Dr. Maya Rivera')).toBeInTheDocument();
       expect(within(groups[0]).getByText('Exam Room A')).toBeInTheDocument();
-    });
-
-    test('Issues no request until the time search is opened', async () => {
-      const get = vi.spyOn(medplum, 'get');
-      setup(medplum);
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-
-      expect(get.mock.calls.filter(([url]) => String(url).includes('find'))).toHaveLength(0);
-      expect(screen.queryAllByTestId(/^slot-group-/)).toHaveLength(0);
-
-      await openTimeFinder();
-
-      expect((await screen.findAllByTestId(/^slot-group-/)).length).toBeGreaterThan(0);
     });
 
     test('Says so when the search offers nothing', async () => {
@@ -505,7 +506,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       expect(await screen.findByText('No times are available for this selection.')).toBeInTheDocument();
     });
@@ -514,7 +514,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
 
       await chooseDay('18');
@@ -528,7 +527,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       // The calendar hands back local midnight, so picking today must not walk the
       // floor back: `$find` honours whatever `start` it is given, and would answer
@@ -548,7 +546,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
       // "Show more days" is what asks for the days after; a click asks only for its own.
@@ -569,20 +566,18 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       const params = lastFindParams(get) as URLSearchParams;
       // `$find` only offers a time that fits inside the window, so one day is asked about
       // up to the following midnight rather than to the last instant of the day itself.
       expect(new Date(params.get('end') as string).getDate()).toBe(18);
-      expect(Number(params.get('_count'))).toBe(65);
+      expect(Number(params.get('_count'))).toBe(288);
     });
 
     test('Adds the next two days under the ones already on screen', async () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await screen.findByText(/Monday, August 17/);
 
       await showMoreDays();
@@ -598,7 +593,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await screen.findByText(/Monday, August 17/);
 
       await showMoreDays();
@@ -607,14 +601,13 @@ describe('AppointmentProposalForm', () => {
       // on the midnight the first window closed on, which is the site's rather than the
       // viewer's: midnight in Eastern time is 04:00 UTC, the clock the runner keeps.
       expect(lastFindStart(get)).toBe('2026-08-18T04:00:00.000Z');
-      expect(Number(lastFindParams(get)?.get('_count'))).toBe(130);
+      expect(Number(lastFindParams(get)?.get('_count'))).toBe(576);
     });
 
     test('Names a day that offers nothing, so nothing is missing but the days nobody asked about', async () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       // 21st is a Friday; the clinic keeps no hours on the weekend "Show more days" reaches into.
       await chooseDay('21');
@@ -631,7 +624,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await screen.findByText(/Monday, August 17/);
 
       // Which days the times below belong to is otherwise only in their headings.
@@ -649,11 +641,19 @@ describe('AppointmentProposalForm', () => {
       expect(dayCell('19').className).toContain('selected');
     });
 
+    test('Nests the day headings under the column heading', async () => {
+      setup(medplum);
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+
+      expect(screen.getByRole('heading', { level: 5, name: 'Select a time' })).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { level: 6, name: /Monday, August 17/ })).toBeInTheDocument();
+    });
+
     test('Puts the added days away when the named resources change', async () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await screen.findByText(/Monday, August 17/);
       await showMoreDays();
       expect(await screen.findByText(/Wednesday, August 19/)).toBeInTheDocument();
@@ -671,7 +671,6 @@ describe('AppointmentProposalForm', () => {
     async function openFinder(): Promise<void> {
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await screen.findByText(/Monday, August 17/);
     }
 
@@ -700,7 +699,7 @@ describe('AppointmentProposalForm', () => {
       expect(findRequests(get)).toHaveLength(1);
       const params = lastFindParams(get) as URLSearchParams;
       expect(new Date(params.get('end') as string).getDate()).toBe(22);
-      expect(Number(params.get('_count'))).toBe(325);
+      expect(Number(params.get('_count'))).toBe(1000);
     });
 
     test('Marks both ends of a stretch that was picked on purpose', async () => {
@@ -790,16 +789,17 @@ describe('AppointmentProposalForm', () => {
       expect(screen.getByText(/Monday, August 17/)).toBeInTheDocument();
     });
 
-    test('Clears the chosen time when a stretch is picked', async () => {
+    test('Keeps the chosen time when a stretch is picked', async () => {
       setup(medplum);
       await openFinder();
       await chooseFirstOfferedTime();
-      expect(chosenTimeField()).not.toBeNull();
+      const chosen = chosenTimeField()?.value;
+      expect(chosen).toBeDefined();
 
       await dragDays('17', '21');
 
-      // A proposal carries the Slots it was found for, and the search has moved on.
-      expect(chosenTimeField()).toBeNull();
+      // Which days are on show says nothing about the time already chosen.
+      expect(chosenTimeField()).toHaveValue(chosen);
     });
   });
 
@@ -808,7 +808,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       const [group] = await screen.findAllByTestId(/^slot-group-/);
       const [firstTime] = within(group).getAllByRole('button');
@@ -832,7 +831,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
 
       // The last time read before booking says which clock it is on, like the times offered.
@@ -844,7 +842,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       await chooseDay('18');
 
@@ -861,7 +858,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       const label = await chooseFirstOfferedTime();
 
       expect(chosenTimeField()?.value).toContain(label);
@@ -873,33 +869,33 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
 
-      expect(finderButton()).toHaveTextContent('Find a time');
       expect(chosenTimeField()).not.toBeInTheDocument();
       expect(screen.queryByRole('textbox', { name: /date|time/i })).not.toBeInTheDocument();
     });
 
-    test('Shows the time that was picked in a field above the action', async () => {
+    test('Shows the time that was picked in a field', async () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseActor(/room/i, 'exam', 'Exam Room A');
-      await openTimeFinder();
 
       expect(chosenTimeField()).not.toBeInTheDocument();
       const label = await chooseFirstOfferedTime();
 
       const chosen = chosenTimeField() as HTMLInputElement;
       expect(chosen.value).toContain(label);
-      expect(isBefore(chosen, finderButton())).toBe(true);
-      // Off the proposal, so what the field commits to is what `$book` would be handed.
-      expect(chosen).toHaveAccessibleDescription('30 min visit · Provider: Dr. Maya Rivera · Room: Exam Room A');
+      // Off the proposal, so what the form commits to is what `$book` would be handed.
+      expect(chosen).toHaveAccessibleDescription('30 min visit');
+      // A line each, under the action.
+      expect(bookButton()).toHaveAccessibleDescription('Provider: Dr. Maya Rivera Room: Exam Room A');
+      expect(isBefore(bookButton(), screen.getByText(/^Provider:/))).toBe(true);
+      expect(isBefore(screen.getByText(/^Provider:/), screen.getByText(/^Room:/))).toBe(true);
     });
 
     test('Offers no way to type or amend the chosen time', async () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
 
       const shown = (chosenTimeField() as HTMLInputElement).value;
@@ -910,35 +906,38 @@ describe('AppointmentProposalForm', () => {
       expect(chosenTimeField()).toHaveAttribute('readonly');
       expect(chosenTimeField()?.value).toBe(shown);
       expect(screen.getAllByRole('textbox', { name: /date|time/i })).toHaveLength(1);
-      expect(finderButton()).toBeInTheDocument();
     });
 
-    test('Offers to change the time once one is chosen', async () => {
+    test('Keeps the times open on a pick, and flashes the time where it lands', async () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
+      const picked = await chooseFirstOfferedTime();
+
+      const [firstGroup] = screen.getAllByTestId(/^slot-group-/);
+      expect(within(firstGroup).getByRole('button', { name: picked })).toHaveAttribute('data-variant', 'filled');
+      // Once: the browser would replay it each time the field is shown again.
+      const pickedField = chosenTimeField();
+      expect(pickedField?.className).toMatch(/justPicked/);
+      fireEvent.animationEnd(pickedField as HTMLElement, { animationName: 'justPicked' });
+      expect(pickedField?.className).not.toMatch(/justPicked/);
+
+      // Picking again flashes it again, though the field never left the screen.
       await chooseFirstOfferedTime();
-
-      await act(async () => {
-        fireEvent.click(finderButton());
-      });
-      await settleAutocomplete();
-
-      expect(finderButton()).toHaveTextContent('Change time');
-      expect(screen.queryByRole('button', { name: /^find a time$/i })).not.toBeInTheDocument();
+      expect(chosenTimeField()).not.toBe(pickedField);
+      expect(chosenTimeField()?.className).toMatch(/justPicked/);
     });
 
-    test('Clears the chosen time when the day changes', async () => {
+    test('Keeps the chosen time when the day changes', async () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
+      const chosen = chosenTimeField()?.value;
 
       await chooseDay('18');
 
-      expect(chosenTimeField()).not.toBeInTheDocument();
+      expect(chosenTimeField()).toHaveValue(chosen);
     });
   });
 
@@ -947,9 +946,8 @@ describe('AppointmentProposalForm', () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
-      expect(chosenTimeField()).toHaveAccessibleDescription(/Dr. Maya Rivera/);
+      expect(bookButton()).toHaveAccessibleDescription(/Dr. Maya Rivera/);
 
       await removePill('Dr. Maya Rivera');
       await chooseActor(/provider/i, 'oka', 'Dr. Tunde Okafor');
@@ -963,8 +961,8 @@ describe('AppointmentProposalForm', () => {
 
       const chosen = chosenTimeField() as HTMLInputElement;
       expect(chosen.value).toContain(label);
-      expect(chosen).toHaveAccessibleDescription(/Dr. Tunde Okafor/);
-      expect(chosen).not.toHaveAccessibleDescription(/Dr. Maya Rivera/);
+      expect(bookButton()).toHaveAccessibleDescription(/Dr. Tunde Okafor/);
+      expect(bookButton()).not.toHaveAccessibleDescription(/Dr. Maya Rivera/);
     });
 
     test.each([
@@ -977,7 +975,6 @@ describe('AppointmentProposalForm', () => {
       if (_change === 'removed') {
         await chooseActor(/room/i, 'exam', 'Exam Room A');
       }
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       expect(chosenTimeField()).toBeInTheDocument();
 
@@ -988,44 +985,35 @@ describe('AppointmentProposalForm', () => {
       expect(chosenTimeField()).not.toBeInTheDocument();
     });
 
-    test('A resource change leaves the search open and re-runs it', async () => {
-      const onToggleTimeFinder = vi.fn();
-      setup(medplum, { onToggleTimeFinder });
+    test('A resource change re-runs the search', async () => {
+      setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
-      onToggleTimeFinder.mockClear();
 
       await chooseActor(/room/i, 'exam', 'Exam Room A');
 
-      // Closing here would take back the panel width the host just widened, mid-task.
-      expect(finderButton()).toHaveTextContent('Close time finder');
-      expect(onToggleTimeFinder).not.toHaveBeenCalled();
       const [group] = await screen.findAllByTestId(/^slot-group-/);
       expect(within(group).getByText('Dr. Maya Rivera')).toBeInTheDocument();
       expect(within(group).getByText('Exam Room A')).toBeInTheDocument();
     });
 
-    test('Dropping the last provider closes the search, and says so', async () => {
-      const onToggleTimeFinder = vi.fn();
-      setup(medplum, { onToggleTimeFinder });
+    test('Dropping the last provider takes the times away, and says what is needed', async () => {
+      setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await screen.findAllByTestId(/^slot-group-/);
 
       await removePill('Dr. Maya Rivera');
 
       expect(screen.queryAllByTestId(/^slot-group-/)).toHaveLength(0);
-      expect(onToggleTimeFinder).toHaveBeenLastCalledWith(false);
+      expect(screen.getByText('Choose at least one provider, room, or device first.')).toBeInTheDocument();
     });
 
     test('Clears the chosen resources and time when the visit type changes', async () => {
       setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       expect(chosenTimeField()).toBeInTheDocument();
 
@@ -1046,7 +1034,8 @@ describe('AppointmentProposalForm', () => {
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       expect(hasPill('Dr. Maya Rivera')).toBe(true);
 
-      await chooseSite('Main Clinic', 'Uro Associates - Main Clinic');
+      // Taking the pill off is the first half of any change of site.
+      await removePill('Uro Associates - Main Clinic');
 
       expect(hasPill('Dr. Maya Rivera')).toBe(false);
       // The imaging service is held there, so that answer stands.
@@ -1059,27 +1048,27 @@ describe('AppointmentProposalForm', () => {
       expect(hasPill('Bariatric Surgery')).toBe(true);
 
       // Surgery is held at the main clinic only.
-      await chooseSite('Satellite', 'Uro Associates - Satellite');
+      await changeSite('Uro Associates - Main Clinic', 'Satellite', 'Uro Associates - Satellite');
 
       expect(hasPill('Bariatric Surgery')).toBe(false);
     });
 
     test('Keeps a visit type the new site does hold', async () => {
-      setup(medplum, { defaultService: UltrasoundImagingService });
+      setup(medplum, { defaultServiceFacility: SatelliteClinic, defaultService: UltrasoundImagingService });
       await settleAutocomplete();
 
-      await chooseSite('Main Clinic', 'Uro Associates - Main Clinic');
+      await changeSite('Uro Associates - Satellite', 'Main Clinic', 'Uro Associates - Main Clinic');
 
       // The imaging service names the main clinic, so the answer still stands.
       expect(hasPill('Ultrasound Imaging')).toBe(true);
     });
 
     test('Keeps a visit type that names no location when the site changes, and offers it there', async () => {
-      setup(medplum, { defaultService: TelehealthService });
+      setup(medplum, { defaultServiceFacility: SatelliteClinic, defaultService: TelehealthService });
       await settleAutocomplete();
       expect(hasPill('Telehealth Consult')).toBe(true);
 
-      await chooseSite('Main Clinic', 'Uro Associates - Main Clinic');
+      await changeSite('Uro Associates - Satellite', 'Main Clinic', 'Uro Associates - Main Clinic');
 
       // Never tied to a site, so no site invalidates it.
       expect(hasPill('Telehealth Consult')).toBe(true);
@@ -1092,19 +1081,16 @@ describe('AppointmentProposalForm', () => {
       expect(within(listbox).getByText('Telehealth Consult')).toBeInTheDocument();
     });
 
-    test('Collapses the time search when the visit type is cleared, and says so', async () => {
-      const onToggleTimeFinder = vi.fn();
-      setup(medplum, { onToggleTimeFinder });
+    test('Takes the times away when the visit type is cleared, and says so', async () => {
+      setup(medplum);
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await screen.findAllByTestId(/^slot-group-/);
 
       await removePill('Ultrasound Imaging');
 
       expect(screen.queryAllByTestId(/^slot-group-/)).toHaveLength(0);
-      expect(screen.queryByRole('button', { name: /close time finder/i })).not.toBeInTheDocument();
-      expect(onToggleTimeFinder).toHaveBeenLastCalledWith(false);
+      expect(screen.getByText('Choose a visit type first.')).toBeInTheDocument();
     });
 
     test('Reports the visit type as it changes', async () => {
@@ -1131,34 +1117,20 @@ describe('AppointmentProposalForm', () => {
       expect(screen.getByText('Jordan Reyes')).toBeInTheDocument();
     });
 
-    test('Reports the time search opening and closing', async () => {
-      const onToggleTimeFinder = vi.fn();
-      setup(medplum, { onToggleTimeFinder });
-      await chooseImagingService();
-      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      // Mounting is not an open or a close, so the host hears nothing until one.
-      expect(onToggleTimeFinder).not.toHaveBeenCalled();
-
-      await openTimeFinder();
-      expect(onToggleTimeFinder).toHaveBeenLastCalledWith(true);
-
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /close time finder/i }));
-      });
-      expect(onToggleTimeFinder).toHaveBeenLastCalledWith(false);
-    });
-
     test('Reports the proposal as it is chosen, and its drop when the form goes away', async () => {
       const onChangeProposal = vi.fn();
       const { unmount } = renderWithMedplum(
-        <AppointmentProposalForm onSubmit={onSubmit} onChangeProposal={onChangeProposal} />,
+        <ProposalFormWithDraft
+          onSubmit={onSubmit}
+          defaultServiceFacility={MainClinic}
+          onChangeProposal={onChangeProposal}
+        />,
         medplum
       );
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
-      await choosePatient('Jordan', patientDetail(ElderJordanPatient, 'MRN-0041'));
+      await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
       await clickBook();
 
       // Reported to the instant that got booked: a host drawing it is drawing the visit itself.
@@ -1171,44 +1143,49 @@ describe('AppointmentProposalForm', () => {
       expect(onChangeProposal).toHaveBeenLastCalledWith(undefined);
     });
 
-    test('Reports the proposal being dropped when a different day is searched', async () => {
+    test('Reports the proposal being dropped when the actors change', async () => {
       const onChangeProposal = vi.fn();
       setup(medplum, { onChangeProposal });
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       expect(onChangeProposal).toHaveBeenLastCalledWith(expect.objectContaining({ start: expect.any(String) }));
 
-      await chooseDay('18');
+      await chooseActor(/provider/i, 'oka', 'Dr. Tunde Okafor');
 
       expect(onChangeProposal).toHaveBeenLastCalledWith(undefined);
     });
 
-    test('Reports the proposal, and its drop even when the host moved the day', async () => {
+    test('Reports the proposal, and keeps it when the host moves the day', async () => {
       const onChangeProposal = vi.fn();
       const { rerender } = renderWithMedplum(
-        <AppointmentProposalForm onSubmit={onSubmit} onChangeProposal={onChangeProposal} />,
+        <ProposalFormWithDraft
+          onSubmit={onSubmit}
+          defaultServiceFacility={MainClinic}
+          onChangeProposal={onChangeProposal}
+        />,
         medplum
       );
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       expect(onChangeProposal).toHaveBeenLastCalledWith(
         expect.objectContaining({ resourceType: 'Appointment', status: 'proposed', start: expect.any(String) })
       );
 
-      // A drop the host caused is reported too: a host drawing the proposal draws only
+      const proposal = onChangeProposal.mock.lastCall?.[0];
+
+      // Searching another day leaves the time chosen, so a host drawing it keeps drawing
       // what Book would book.
       rerender(
-        <AppointmentProposalForm
+        <ProposalFormWithDraft
           onSubmit={onSubmit}
+          defaultServiceFacility={MainClinic}
           onChangeProposal={onChangeProposal}
           defaultStart={new Date(2026, 8, 2)}
         />
       );
-      expect(onChangeProposal).toHaveBeenLastCalledWith(undefined);
+      expect(onChangeProposal).toHaveBeenLastCalledWith(proposal);
     });
 
     test('Opens the time search on the day the host named', async () => {
@@ -1217,7 +1194,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum, { defaultService: UltrasoundImagingService, defaultStart: new Date(2026, 8, 2, 0, 0, 0) });
       await settleAutocomplete();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       expect(await screen.findByText(/Wednesday, September 2/)).toBeInTheDocument();
     });
@@ -1226,7 +1202,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum, { defaultService: UltrasoundImagingService, defaultStart: new Date(2026, 7, 10, 0, 0, 0) });
       await settleAutocomplete();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       // Floored to now rather than searching from the stale day named.
       expect(await screen.findByText(/Monday, August 17/)).toBeInTheDocument();
@@ -1239,7 +1214,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum, { defaultService: UltrasoundImagingService });
       await settleAutocomplete();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       fireEvent.click(screen.getByRole('button', { name: 'August 2026' }));
       fireEvent.click(screen.getByRole('button', { name: 'Nov' }));
@@ -1251,7 +1225,6 @@ describe('AppointmentProposalForm', () => {
       setup(medplum, { defaultService: UltrasoundImagingService });
       await settleAutocomplete();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
 
       fireEvent.click(screen.getByRole('button', { name: 'August 2026' }));
 
@@ -1260,14 +1233,79 @@ describe('AppointmentProposalForm', () => {
     });
   });
 
-  describe('Identifying the patient', () => {
-    test('Asks for the patient below the action that finds a time', async () => {
-      setup(medplum);
+  describe('Showing the offered times to a host', () => {
+    function offerTimes(): Appointment[] {
+      const times = ['2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z'].map((start) =>
+        buildProposedAppointment({
+          start,
+          durationMinutes: 60,
+          scheduleReferences: [getReferenceString(DrRiveraSchedule)],
+          actorReferences: [getReferenceString(DrRiveraPractitioner)],
+          serviceId: UltrasoundImagingService.id,
+        })
+      );
+      restoreFind();
+      restoreFind = installFindStub(medplum, { appointments: times });
+      return times;
+    }
 
-      // Naming a patient cannot change which times are offered, so asking for one
-      // ahead of the search puts work that cannot affect the result in front of the
-      // one control that can.
-      expect(isBefore(finderButton(), field(/patient/i))).toBe(true);
+    async function searchForRivera(props?: Partial<ProposalFormTestProps>): Promise<HTMLElement[]> {
+      setup(medplum, { defaultService: UltrasoundImagingService, ...props });
+      await settleAutocomplete();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      const [group] = await screen.findAllByTestId(/^slot-group-/);
+      return within(group).getAllByRole('button');
+    }
+
+    test('Reports the time under the pointer or focus, and undefined once it leaves or the times go', async () => {
+      const [early, late] = offerTimes();
+      const onHoverAppointment = vi.fn();
+      const [first, second] = await searchForRivera({ onHoverAppointment });
+
+      fireEvent.mouseEnter(first);
+      expect(onHoverAppointment).toHaveBeenLastCalledWith(early);
+      fireEvent.mouseLeave(first);
+      expect(onHoverAppointment).toHaveBeenLastCalledWith(undefined);
+      fireEvent.focus(second);
+      expect(onHoverAppointment).toHaveBeenLastCalledWith(late);
+      fireEvent.blur(second);
+      expect(onHoverAppointment).toHaveBeenLastCalledWith(undefined);
+
+      // Removed while under the pointer, so it gets no leave.
+      fireEvent.mouseEnter(first);
+      onHoverAppointment.mockClear();
+      await removePill('Dr. Maya Rivera');
+      expect(onHoverAppointment.mock.calls).toEqual([[undefined]]);
+    });
+
+    test('Marks the highlighted time, matched by value', async () => {
+      const [, late] = offerTimes();
+      const [first, second] = await searchForRivera({ highlightedAppointment: { ...late } });
+
+      expect(second).toHaveAttribute('data-variant', 'light');
+      expect(first).toHaveAttribute('data-variant', 'outline');
+    });
+
+    test('Marks the picked time as pressed', async () => {
+      offerTimes();
+      await searchForRivera();
+
+      await chooseSecondOfferedTime();
+
+      const [group] = screen.getAllByTestId(/^slot-group-/);
+      const [first, second] = within(group).getAllByRole('button');
+      expect(second).toHaveAttribute('aria-pressed', 'true');
+      expect(first).toHaveAttribute('aria-pressed', 'false');
+    });
+  });
+
+  describe('Identifying the patient', () => {
+    test('Asks for the patient between the visit type and the provider', async () => {
+      setup(medplum);
+      await settleAutocomplete();
+
+      expect(isBefore(field(/visit type/i), field(/patient/i))).toBe(true);
+      expect(isBefore(field(/patient/i), screen.getByText(/^Provider$/))).toBe(true);
     });
 
     test('Offers patients matching the name typed', async () => {
@@ -1284,7 +1322,7 @@ describe('AppointmentProposalForm', () => {
 
       // The name is on both rows, so the birth date and the medical record
       // number under it are the only things separating them.
-      expect(await screen.findByText(patientDetail(ElderJordanPatient, 'MRN-0041'))).toBeInTheDocument();
+      expect(await screen.findByText(patientDetail(ElderJordanPatient, '100041'))).toBeInTheDocument();
       expect(screen.getByText(patientDetail(YoungerJordanPatient))).toBeInTheDocument();
       expect(screen.getAllByText('Jordan Reyes')).toHaveLength(2);
     });
@@ -1304,7 +1342,87 @@ describe('AppointmentProposalForm', () => {
       setup(medplum, { mrnSystem: MRN_SYSTEM });
       await typeInAutocomplete(field(/patient/i), 'Whitfield');
 
-      expect(await screen.findByText(patientDetail(UntypedMrnPatient, 'MRN-0099'))).toBeInTheDocument();
+      expect(await screen.findByText(patientDetail(UntypedMrnPatient, '100099'))).toBeInTheDocument();
+
+      // Named that way, the number finds Sam too.
+      await typeInAutocomplete(field(/patient/i), '100099');
+      expect(await screen.findByText(patientDetail(UntypedMrnPatient, '100099'))).toBeInTheDocument();
+    });
+
+    test('Finds a patient by medical record number, and only by that number', async () => {
+      setup(medplum);
+      await typeInAutocomplete(field(/patient/i), '100041');
+
+      expect(await screen.findByText(patientDetail(ElderJordanPatient, '100041'))).toBeInTheDocument();
+      expect(screen.queryByText(patientDetail(YoungerJordanPatient))).not.toBeInTheDocument();
+
+      // Sam's identifier is the same shape, but without `mrnSystem` nothing says it
+      // is a medical record number, so matching it would offer a stranger's number.
+      await typeInAutocomplete(field(/patient/i), '100099');
+      expect(await screen.findByText('Nothing found')).toBeInTheDocument();
+      expect(screen.queryByText('Sam Whitfield')).not.toBeInTheDocument();
+    });
+
+    test('Finds a patient by any of their medical record numbers, ahead of those named alike', async () => {
+      // Numbered under the project's own system, and typed as a medical record
+      // number by the outside record they arrived with.
+      await medplum.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ given: ['Pat'], family: 'Quinn' }],
+        birthDate: '1970-08-09',
+        identifier: [
+          { type: { coding: [MRN_IDENTIFIER_TYPE] }, value: 'JOR' },
+          { system: MRN_SYSTEM, value: '100100' },
+        ],
+      });
+      setup(medplum, { mrnSystem: MRN_SYSTEM });
+
+      // The row shows the typed number, but the project's own finds them too.
+      await typeInAutocomplete(field(/patient/i), '100100');
+      expect(await screen.findByText('Pat Quinn')).toBeInTheDocument();
+
+      // All of Pat's other number, and the start of Jordan Reyes's name: the exact
+      // number is the surer match, so it leads.
+      await typeInAutocomplete(field(/patient/i), 'JOR');
+      await screen.findAllByText('Jordan Reyes');
+      const options = screen.getAllByRole('option');
+      expect(options).toHaveLength(3);
+      expect(options[0]).toHaveTextContent('Pat Quinn');
+    });
+
+    const DeceasedPatient: Patient = {
+      resourceType: 'Patient',
+      name: [{ given: ['Lee'], family: 'Whitfield' }],
+      birthDate: '1940-02-03',
+      deceasedDateTime: '2026-07-30T15:45:00.000Z',
+      identifier: [{ type: { coding: [MRN_IDENTIFIER_TYPE] }, value: '100200' }],
+    };
+    const DECEASED_ERROR = "This patient is deceased and can't be booked.";
+
+    test('Offers no patient who has died by name', async () => {
+      await medplum.createResource(DeceasedPatient);
+      setup(medplum);
+
+      await typeInAutocomplete(field(/patient/i), 'Whitfield');
+      expect(await screen.findByText('Sam Whitfield')).toBeInTheDocument();
+      expect(screen.queryByText('Lee Whitfield')).not.toBeInTheDocument();
+    });
+
+    test('Finds a patient who has died by medical record number, but will not book them', async () => {
+      await medplum.createResource(DeceasedPatient);
+      setup(medplum);
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      await chooseFirstOfferedTime();
+
+      await choosePatient('100200', `Deceased · ${patientDetail(DeceasedPatient, '100200')}`);
+      expect(screen.getByText(DECEASED_ERROR)).toBeInTheDocument();
+      expect(bookButton()).toBeDisabled();
+
+      await removePill('Lee Whitfield');
+      expect(screen.queryByText(DECEASED_ERROR)).not.toBeInTheDocument();
+      await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
+      expect(bookButton()).toBeEnabled();
     });
 
     test('Leaves the patient out of the search for times', async () => {
@@ -1319,13 +1437,14 @@ describe('AppointmentProposalForm', () => {
       expect(searched.some((url) => url.includes('Patient'))).toBe(false);
     });
 
-    test('Asks nothing else below the action that finds a time', async () => {
+    test('Asks only the notes below the patient', async () => {
       setup(medplum);
 
-      // The free text about the visit that used to sit here is one of the fields a
-      // practice configures, so the patient is the form's last question.
+      // Anything else the visit needs is one of the fields a practice configures.
       const inputs = [...screen.getAllByRole('searchbox'), ...screen.queryAllByRole('textbox')];
-      expect(inputs.filter((input) => isBefore(finderButton(), input))).toEqual([field(/patient/i)]);
+      expect(inputs.filter((input) => isBefore(field(/patient/i), input))).toEqual([
+        screen.getByRole('textbox', { name: 'Notes' }),
+      ]);
     });
 
     test('Names the patient as a required participant, once', async () => {
@@ -1354,7 +1473,7 @@ describe('AppointmentProposalForm', () => {
     });
 
     test('Records the site chosen in the field, not just one handed in', async () => {
-      setup(medplum);
+      setup(medplum, { defaultServiceFacility: undefined });
       await chooseSite('Main', 'Uro Associates - Main Clinic');
       await fillBooking();
       await clickBook();
@@ -1370,15 +1489,6 @@ describe('AppointmentProposalForm', () => {
 
       const actors = proposedAppointment().participant.map((participant) => participant.actor?.reference);
       expect(actors).not.toContain(`Location/${MainClinic.id}`);
-    });
-
-    test('Books without a site when none was chosen', async () => {
-      // Absent, not `[]`: an empty array reads as a site recorded and then emptied.
-      setup(medplum);
-      await fillBooking();
-      await clickBook();
-
-      expect(proposedAppointment().supportingInformation).toBeUndefined();
     });
 
     test('Hands the proposal it built over, writing and announcing nothing', async () => {
@@ -1422,6 +1532,33 @@ describe('AppointmentProposalForm', () => {
       expect(bookButton()).toBeEnabled();
     });
 
+    test('Records the notes, trimmed, and offers to book again once they change', async () => {
+      setup(medplum);
+      await fillBooking();
+      const notes = screen.getByRole('textbox', { name: 'Notes' });
+      fireEvent.change(notes, { target: { value: ' ' } });
+      await clickBook();
+      expect(proposedAppointment().comment).toBeUndefined();
+      expect(bookButton()).toBeDisabled();
+
+      fireEvent.change(notes, { target: { value: '  Bring prior films  ' } });
+      expect(bookButton()).toBeEnabled();
+      await clickBook();
+      const [proposal] = onSubmit.mock.lastCall as [Appointment];
+      expect(proposal.comment).toBe('Bring prior films');
+    });
+
+    test('Caps the notes at commentMaxLength, counting them as typed', async () => {
+      setup(medplum, { commentMaxLength: 50 });
+      await fillBooking();
+      const notes = screen.getByRole('textbox', { name: 'Notes' });
+      expect(notes).toHaveAttribute('maxlength', '50');
+      expect(screen.getByText('0/50')).toBeInTheDocument();
+
+      fireEvent.change(notes, { target: { value: 'Bring prior films' } });
+      expect(screen.getByText('17/50')).toBeInTheDocument();
+    });
+
     test('Offers to book again once the time changes', async () => {
       setup(medplum);
       await fillBooking();
@@ -1448,13 +1585,64 @@ describe('AppointmentProposalForm', () => {
       expect(screen.getByText('Jordan Reyes')).toBeInTheDocument();
       expect(bookButton()).toBeEnabled();
     });
+
+    function timeRefusal(): OperationOutcomeError {
+      return new OperationOutcomeError({
+        resourceType: 'OperationOutcome',
+        issue: [
+          {
+            severity: 'error',
+            code: 'invalid',
+            details: {
+              coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
+              text: 'Server says no',
+            },
+            diagnostics: '{"blockingSlots":[]}',
+          },
+        ],
+      });
+    }
+
+    test('Asks for another time when the time was refused', async () => {
+      onSubmit.mockRejectedValue(timeRefusal());
+      setup(medplum);
+      await fillBooking();
+      await clickBook();
+
+      expect(await screen.findByText('Server says no')).toBeInTheDocument();
+      expect(screen.getByText('Refresh to see the latest availability, then pick another time.')).toBeInTheDocument();
+      expect(bookButton()).toBeDisabled();
+    });
+
+    test('Refreshing times drops the refused time and searches again, keeping every other answer', async () => {
+      onSubmit.mockRejectedValue(timeRefusal());
+      const get = vi.spyOn(medplum, 'get');
+      setup(medplum);
+      await fillBooking();
+      await clickBook();
+      const searched = findRequests(get).length;
+
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'Refresh times' }));
+      });
+
+      expect(screen.queryByText('Server says no')).not.toBeInTheDocument();
+      expect(chosenTimeField()).toBeNull();
+      expect(screen.getByText('Jordan Reyes')).toBeInTheDocument();
+      expect(findRequests(get).length).toBeGreaterThan(searched);
+      expect(get).toHaveBeenCalledWith(findRequests(get).at(-1), expect.objectContaining({ cache: 'reload' }));
+      expect(bookButton()).toBeDisabled();
+
+      await chooseSecondOfferedTime();
+      expect(bookButton()).toBeEnabled();
+    });
   });
 
   /**
    * A form wired the way a project that imported its code value sets wires one.
    * @param props - Anything to set beyond the two bindings.
    */
-  function setupWithCodeValueSets(props?: Partial<AppointmentProposalFormProps>): void {
+  function setupWithCodeValueSets(props?: Partial<ProposalFormTestProps>): void {
     setup(medplum, { procedureBinding: PROCEDURE_VALUE_SET, diagnosisBinding: DIAGNOSIS_VALUE_SET, ...props });
   }
 
@@ -1472,9 +1660,8 @@ describe('AppointmentProposalForm', () => {
     }));
     setupWithCodeValueSets({ defaultService: { ...InfusionService, eligibility } });
     await chooseActor(/provider/i, 'chen', 'Dr. Wei Chen');
-    await openTimeFinder();
     await chooseFirstOfferedTime();
-    await choosePatient('Jordan', patientDetail(ElderJordanPatient, 'MRN-0041'));
+    await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
   }
 
   describe('Values a designated visit type cannot be booked without', () => {
@@ -1559,9 +1746,8 @@ describe('AppointmentProposalForm', () => {
       expect(screen.queryByRole('checkbox', { name: /medical necessity/i })).not.toBeInTheDocument();
 
       await chooseActor(/provider/i, 'chen', 'Dr. Wei Chen');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
-      await choosePatient('Jordan', patientDetail(ElderJordanPatient, 'MRN-0041'));
+      await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
       expect(bookButton()).toBeDisabled();
 
       await enterCode(/diagnosis code/i, DiagnosisCodes[0]);
@@ -1831,14 +2017,16 @@ describe('AppointmentProposalForm', () => {
 
     test('Stops searching for a series once the field is taken away', async () => {
       const get = vi.spyOn(medplum, 'get');
-      const { rerender } = renderWithMedplum(<AppointmentProposalForm onSubmit={onSubmit} allowRecurring />, medplum);
+      const { rerender } = renderWithMedplum(
+        <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        medplum
+      );
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 3 weeks');
-      await openTimeFinder();
       expect(lastFindParams(get)?.get('occurrence-count')).toBe('3');
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} />);
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await settleAutocomplete();
 
       // A count nobody can see, or change, is not one to keep searching by.
@@ -1850,7 +2038,6 @@ describe('AppointmentProposalForm', () => {
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 3 weeks');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
 
       // The search opens on Monday 17 August, so the series runs on into the next two Mondays.
@@ -1872,22 +2059,23 @@ describe('AppointmentProposalForm', () => {
       setup(medplum, { allowRecurring: true });
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
 
       expect(screen.queryByText(/Also books/)).not.toBeInTheDocument();
     });
 
     test('Drops a series chosen before the field was taken away', async () => {
-      const { rerender } = renderWithMedplum(<AppointmentProposalForm onSubmit={onSubmit} allowRecurring />, medplum);
+      const { rerender } = renderWithMedplum(
+        <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        medplum
+      );
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 2 weeks');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       expect(chosenTimeField()).toBeInTheDocument();
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} />);
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await settleAutocomplete();
 
       // Booked as it stood, it would write a series with no repeat on screen.
@@ -1896,15 +2084,17 @@ describe('AppointmentProposalForm', () => {
     });
 
     test('Drops a single time chosen before the field came back', async () => {
-      const { rerender } = renderWithMedplum(<AppointmentProposalForm onSubmit={onSubmit} allowRecurring />, medplum);
+      const { rerender } = renderWithMedplum(
+        <ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />,
+        medplum
+      );
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 3 weeks');
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} />);
-      await openTimeFinder();
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} />);
       await chooseFirstOfferedTime();
 
-      rerender(<AppointmentProposalForm onSubmit={onSubmit} allowRecurring />);
+      rerender(<ProposalFormWithDraft onSubmit={onSubmit} defaultServiceFacility={MainClinic} allowRecurring />);
       await settleAutocomplete();
 
       // The field says three times again, and a single visit is not what it says.
@@ -1937,8 +2127,8 @@ describe('AppointmentProposalForm', () => {
 
       expect(hasPill(/Rivera/)).toBe(true);
       expect(hasPill(/Exam Room A/)).toBe(true);
-      // Held on somebody already, so the search is offered straight away.
-      expect(finderButton()).toBeEnabled();
+      // Held on somebody already, so the search runs straight away.
+      expect(await screen.findAllByTestId(/^slot-group-/)).not.toHaveLength(0);
     });
 
     test('Shows a visit type it was given rather than offering to change it', async () => {
@@ -1963,9 +2153,24 @@ describe('AppointmentProposalForm', () => {
       // which a booking does for a site that cannot hold it — would put the field back.
       setup(medplum, { mode: 'reschedule', defaultService: UltrasoundImagingService });
       await settleAutocomplete();
-      await chooseSite('Satellite', 'Uro Associates - Satellite');
+      await changeSite('Uro Associates - Main Clinic', 'Satellite', 'Uro Associates - Satellite');
 
       expect(screen.getByRole('textbox', { name: /visit type/i })).toHaveValue('Ultrasound Imaging');
+    });
+
+    test('Asks for a site when the appointment records none', async () => {
+      setup(medplum, {
+        mode: 'reschedule',
+        defaultServiceFacility: undefined,
+        defaultService: UltrasoundImagingService,
+      });
+      await settleAutocomplete();
+
+      expect(screen.getByText('Choose a service facility first.')).toBeInTheDocument();
+
+      await chooseSite('Main', 'Uro Associates - Main Clinic');
+
+      expect(screen.queryByText('Choose a service facility first.')).not.toBeInTheDocument();
     });
 
     test('Asks for no patient, and writes the time as it was offered', async () => {
@@ -1974,10 +2179,10 @@ describe('AppointmentProposalForm', () => {
       setup(medplum, { mode: 'reschedule' });
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
 
       expect(screen.queryByRole('searchbox', { name: /patient/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: 'Notes' })).not.toBeInTheDocument();
       await clickReschedule();
 
       const proposal = proposedAppointment();
@@ -2001,6 +2206,129 @@ describe('AppointmentProposalForm', () => {
       expect(screen.queryByRole('searchbox', { name: /procedure code/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('searchbox', { name: /diagnosis code/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('checkbox', { name: /medical necessity/i })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Showing a draft its host holds', () => {
+    function Host(): JSX.Element {
+      const draft = useBookingDraft({
+        defaultServiceFacility: MainClinic,
+        defaultService: UltrasoundImagingService,
+        defaultSelections: {
+          Practitioner: [createActorRequirement([{ schedule: DrRiveraSchedule, actorResource: undefined }])],
+        },
+      });
+      return (
+        <>
+          <button type="button" onClick={() => draft.pickAt(new Date('2026-08-17T14:45:00.000Z'))}>
+            Pick from the calendar
+          </button>
+          <button type="button" onClick={() => draft.setService(TelehealthService)}>
+            Offer telehealth
+          </button>
+          <button type="button" onClick={() => draft.setServiceFacility(SatelliteClinic)}>
+            Move to the satellite clinic
+          </button>
+          <button type="button" onClick={() => draft.reset()}>
+            Start over
+          </button>
+          <AppointmentProposalForm draft={draft} onSubmit={onSubmit} />
+        </>
+      );
+    }
+
+    async function clickHost(name: string): Promise<void> {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name }));
+      });
+      await settleAutocomplete();
+    }
+
+    test('Shows the site and visit type the host sets', async () => {
+      renderWithMedplum(<Host />, medplum);
+      await settleAutocomplete();
+
+      await clickHost('Offer telehealth');
+      expect(hasPill('Telehealth Consult')).toBe(true);
+      expect(hasPill('Ultrasound Imaging')).toBe(false);
+
+      await clickHost('Move to the satellite clinic');
+      expect(hasPill('Uro Associates - Satellite')).toBe(true);
+    });
+
+    test('Drops its own answers when the host starts over', async () => {
+      renderWithMedplum(<Host />, medplum);
+      await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
+      expect(screen.getByText('Jordan Reyes')).toBeInTheDocument();
+
+      await clickHost('Start over');
+
+      expect(screen.queryByText('Jordan Reyes')).not.toBeInTheDocument();
+    });
+
+    test('Shows a time the host picks as picked, scrolling it into view', async () => {
+      restoreFind();
+      restoreFind = installFindStub(medplum, {
+        appointments: ['2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z'].map((start) =>
+          buildProposedAppointment({
+            start,
+            durationMinutes: 60,
+            scheduleReferences: [getReferenceString(DrRiveraSchedule)],
+            actorReferences: [getReferenceString(DrRiveraPractitioner)],
+            serviceId: UltrasoundImagingService.id,
+          })
+        ),
+      });
+      renderWithMedplum(<Host />, medplum);
+      const [group] = await screen.findAllByTestId(/^slot-group-/);
+      const [, second] = within(group).getAllByRole('button');
+      const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+      scrollIntoView.mockClear();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Pick from the calendar' }));
+      });
+      expect(second).toHaveAttribute('aria-pressed', 'true');
+      expect(scrollIntoView.mock.contexts).toEqual([second]);
+    });
+  });
+
+  describe('Searching the days a host decides', () => {
+    function setupOnDays(searchRange: { start: Date; end: Date }, onClick = vi.fn()): void {
+      setup(medplum, {
+        defaultService: UltrasoundImagingService,
+        defaultSelections: {
+          Practitioner: [createActorRequirement([{ schedule: DrRiveraSchedule, actorResource: undefined }])],
+        },
+        searchRange,
+        nextRange: { label: 'Next week', onClick },
+      });
+    }
+
+    test('Offers the host’s page button in place of the month picker and "Show more days"', async () => {
+      const onNextRange = vi.fn();
+      setupOnDays({ start: new Date(2026, 7, 17), end: new Date(2026, 7, 24) }, onNextRange);
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Next week' }));
+
+      expect(onNextRange).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Show more days' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Times are searched through', { exact: false })).not.toBeInTheDocument();
+    });
+
+    test('Says where the search stops in a range longer than one search answers', async () => {
+      setupOnDays({ start: new Date(2026, 7, 17), end: new Date(2026, 9, 1) });
+
+      expect(await screen.findByText('Times are searched through Wed, Sep 16.')).toBeInTheDocument();
+    });
+
+    test('Says the days have passed, offering the page button', async () => {
+      setupOnDays({ start: new Date(2026, 7, 9), end: new Date(2026, 7, 16) });
+
+      expect(
+        screen.getByText('These days have passed. Move to later days to see available times.')
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Next week' })).toBeInTheDocument();
     });
   });
 });

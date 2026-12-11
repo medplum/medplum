@@ -49,6 +49,10 @@ export interface MedplumSourceInfraConfig {
   storageLoggingPrefix?: ValueOrExternalSecret<string>;
   baseUrl: ValueOrExternalSecret<string>;
   maxAzs: ValueOrExternalSecret<number>;
+  /** Route S3 traffic from private subnets through a VPC gateway endpoint instead of NAT gateways. */
+  s3GatewayEndpointEnabled?: ValueOrExternalSecret<boolean>;
+  /** AWS service names (e.g. `logs`, `s3tables`) to reach from private subnets through VPC interface endpoints with private DNS. */
+  vpcInterfaceEndpoints?: ValueOrExternalSecret<string>[];
   rdsInstances: ValueOrExternalSecret<number>;
   rdsInstanceType: ValueOrExternalSecret<string>;
   rdsInstanceVersion?: ValueOrExternalSecret<string>;
@@ -94,6 +98,8 @@ export interface MedplumSourceInfraConfig {
   loadBalancerLoggingBucket?: ValueOrExternalSecret<string>;
   loadBalancerLoggingPrefix?: ValueOrExternalSecret<string>;
   loadBalancerAlgorithm?: ValueOrExternalSecret<'round_robin' | 'least_outstanding_requests' | 'weighted_random'>;
+  /** ELB security policy for the HTTPS listeners, e.g. `ELBSecurityPolicy-TLS13-1-2-PQ-2025-09`. Defaults to `ELBSecurityPolicy-TLS13-1-2-2021-06`. */
+  loadBalancerSslPolicy?: ValueOrExternalSecret<string>;
   guardDutyMalwareProtectionEnabled?: ValueOrExternalSecret<boolean>;
   /** With guardDutyMalwareProtectionEnabled, scan only via Binary $scan, and only block Binaries with threats found. */
   guardDutyMalwareProtectionOnDemandOnly?: ValueOrExternalSecret<boolean>;
@@ -228,6 +234,10 @@ export interface MedplumInfraConfig {
   mtlsWafIpSetArn?: string;
   baseUrl: string;
   maxAzs: number;
+  /** Route S3 traffic from private subnets through a VPC gateway endpoint instead of NAT gateways. */
+  s3GatewayEndpointEnabled?: boolean;
+  /** AWS service names (e.g. `logs`, `s3tables`) to reach from private subnets through VPC interface endpoints with private DNS. */
+  vpcInterfaceEndpoints?: string[];
   rdsInstances: number;
   rdsInstanceType: string;
   rdsInstanceVersion?: string;
@@ -273,6 +283,8 @@ export interface MedplumInfraConfig {
   loadBalancerLoggingBucket?: string;
   loadBalancerLoggingPrefix?: string;
   loadBalancerAlgorithm?: 'round_robin' | 'least_outstanding_requests' | 'weighted_random';
+  /** ELB security policy for the HTTPS listeners, e.g. `ELBSecurityPolicy-TLS13-1-2-PQ-2025-09`. Defaults to `ELBSecurityPolicy-TLS13-1-2-2021-06`. */
+  loadBalancerSslPolicy?: string;
   guardDutyMalwareProtectionEnabled?: boolean;
   /** With guardDutyMalwareProtectionEnabled, scan only via Binary $scan, and only block Binaries with threats found. */
   guardDutyMalwareProtectionOnDemandOnly?: boolean;

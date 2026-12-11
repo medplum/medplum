@@ -23,6 +23,7 @@ import type {
   AuditEvent,
   Binary,
   BundleEntry,
+  DomainConfiguration,
   Login,
   OperationOutcome,
   Organization,
@@ -63,7 +64,7 @@ import { getRepoForLogin } from './accesspolicy';
 import type { SystemRepository } from './repo';
 import { getShardSystemRepo, Repository } from './repo';
 import { repoAccess } from './repository/access-tracker';
-import { getResourceCacheEntry } from './repository/resource-cache';
+import { buildResourceCacheDelete, getResourceCacheEntry, writeResourceCache } from './repository/resource-cache';
 import { ExpungedHistoryTag } from './repository/row-builder';
 import { PLACEHOLDER_SHARD_ID } from './sharding';
 import { SelectQuery } from './sql';
@@ -89,6 +90,48 @@ describe('FHIR Repo', () => {
     await shutdownApp();
     stdoutSpy.mockRestore();
   });
+
+  test('Reject non-UUID meta.project', () =>
+    withTestContext(async () => {
+      await expect(
+        systemRepo.createResource<Patient>({ resourceType: 'Patient', meta: { project: 'new' } })
+      ).rejects.toThrow('Invalid meta.project');
+    }));
+
+  test('AuditEvent gets v7 id and versionId; other types keep v4', () =>
+    withTestContext(async () => {
+      const uuidVersion = (uuid: string | undefined): string | undefined => uuid?.[14];
+      const auditEvent = await systemRepo.createResource<AuditEvent>({
+        resourceType: 'AuditEvent',
+        type: { code: 'rest' },
+        recorded: new Date().toISOString(),
+        agent: [{ requestor: true }],
+        source: { observer: { display: 'test' } },
+      });
+      expect(uuidVersion(auditEvent.id)).toBe('7');
+      expect(uuidVersion(auditEvent.meta?.versionId)).toBe('7');
+
+      const updated = await systemRepo.updateResource<AuditEvent>({ ...auditEvent, outcome: '0' });
+      expect(updated.meta?.versionId).not.toBe(auditEvent.meta?.versionId);
+      expect(uuidVersion(updated.meta?.versionId)).toBe('7');
+
+      const patient = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      expect(uuidVersion(patient.id)).toBe('4');
+      expect(uuidVersion(patient.meta?.versionId)).toBe('4');
+    }));
+
+  test('Login with membership and Project/new placeholder', () =>
+    withTestContext(async () => {
+      const login = await systemRepo.createResource<Login>({
+        resourceType: 'Login',
+        authMethod: 'password',
+        authTime: new Date().toISOString(),
+        user: { reference: 'User/' + randomUUID() },
+        project: { reference: 'Project/new' },
+        membership: { reference: 'ProjectMembership/' + randomUUID() },
+      });
+      expect(login.meta?.project).toBeUndefined();
+    }));
 
   test('getRepoForLogin', async () => {
     await expect(
@@ -332,6 +375,20 @@ describe('FHIR Repo', () => {
     auditEvent = await systemRepo.readResource('AuditEvent', auditEvent.id);
     expect(updatedEvent.outcomeDesc).toStrictEqual(auditEvent.outcomeDesc);
   });
+
+  test('Does not cache reads from the reader', () =>
+    withTestContext(async () => {
+      const patient = await testProjectRepo.createResource<Patient>({ resourceType: 'Patient' });
+      await writeResourceCache([buildResourceCacheDelete('Patient', [patient.id])]);
+
+      const repo = testProjectRepo.clone();
+      repo.setMode(RepositoryMode.READER);
+      await repo.readResource('Patient', patient.id);
+      await expect(getResourceCacheEntry('Patient', patient.id)).resolves.toBeUndefined();
+
+      await testProjectRepo.readResource('Patient', patient.id);
+      await expect(getResourceCacheEntry('Patient', patient.id)).resolves.toBeDefined();
+    }));
 
   test('Only caches on read when cacheResourcesOnWrite is disabled', async () => {
     const prevCacheResourcesOnWrite = getConfig().cacheResourcesOnWrite;
@@ -595,6 +652,8 @@ describe('FHIR Repo', () => {
         resourceType: 'Patient',
         name: [{ given: ['Update1'], family: 'Update1' }],
       });
+      const upperId = patient1.id.toUpperCase();
+      await systemRepo.updateResource<Patient>({ ...patient1, id: upperId, gender: 'unknown' });
 
       const patient2 = await systemRepo.updateResource<Patient>({
         ...(patient1 as Patient),
@@ -603,6 +662,9 @@ describe('FHIR Repo', () => {
 
       expect(patient2.id).toStrictEqual(patient1.id);
       expect(patient2.meta?.versionId).not.toStrictEqual(patient1.meta?.versionId);
+      await expect(systemRepo.readResource<Patient>('Patient', upperId)).resolves.toMatchObject({
+        meta: { versionId: patient2.meta?.versionId },
+      });
     }));
 
   test('Update patient remove meta.profile', () =>
@@ -792,6 +854,38 @@ describe('FHIR Repo', () => {
       expect((searchResult.entry?.[0]?.resource as Patient)?.name?.[0]?.family).toStrictEqual('Jones');
     }));
 
+  test('Write ignores submitted primitive extensions on server-assigned meta', () =>
+    withTestContext(async () => {
+      const extension = [{ url: 'https://example.com/ext', valueString: 'client' }];
+      const patient = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: {
+          _versionId: { id: 'client-version', extension },
+          _lastUpdated: { extension },
+          _deleted: { extension },
+        },
+      } as Patient);
+
+      const stored = await systemRepo.readResource<Patient>('Patient', patient.id);
+      expect(stored.meta).not.toHaveProperty('_versionId');
+      expect(stored.meta).not.toHaveProperty('_lastUpdated');
+      expect(stored.meta).not.toHaveProperty('_deleted');
+    }));
+
+  test('Write keeps submitted project and its primitive extension when server assigns none', () =>
+    withTestContext(async () => {
+      const projectId = randomUUID();
+      const _project = { extension: [{ url: 'https://example.com/ext', valueString: 'x' }] };
+      const domainConfig = await systemRepo.createResource<DomainConfiguration>({
+        resourceType: 'DomainConfiguration',
+        domain: randomUUID() + '.example.com',
+        meta: { project: projectId, _project },
+      } as DomainConfiguration);
+
+      const stored = await systemRepo.readResource<DomainConfiguration>('DomainConfiguration', domainConfig.id);
+      expect(stored.meta).toMatchObject({ project: projectId, _project });
+    }));
+
   test('Create Patient as ClientApplication with no author', () =>
     withTestContext(async () => {
       const { client, repo } = await createTestProject({ withClient: true, withRepo: true });
@@ -875,6 +969,54 @@ describe('FHIR Repo', () => {
       });
 
       expect(patient.meta?.author?.reference).toStrictEqual(author);
+    }));
+
+  test('Security filters fail closed when no entry grants the interactions', () =>
+    withTestContext(async () => {
+      const { project, repo } = await createTestProject({
+        withRepo: true,
+        accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'Patient', interaction: ['read'] }] },
+      });
+      const patient = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: project.id },
+      });
+
+      const countVisible = async (interactions: AccessPolicyInteraction[]): Promise<number> => {
+        const builder = new SelectQuery('Patient').column('id').where('id', '=', patient.id);
+        repo.addSecurityFilters(builder, 'Patient', interactions);
+        return (await repo.sqlRead(builder, 'Patient', { mode: DatabaseMode.WRITER })).length;
+      };
+
+      expect(await countVisible([AccessPolicyInteraction.READ])).toBe(1);
+      expect(await countVisible([AccessPolicyInteraction.SEARCH])).toBe(0);
+      expect(await countVisible([])).toBe(0);
+    }));
+
+  test('Security filters do not let a readonly entry grant write interactions', () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject();
+      const patient = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: project.id },
+      });
+      // Bypasses getUserConfiguration, which expands readonly into an interaction list for membership entries
+      const repo = new Repository({
+        routing: { kind: 'project-shard', shardId: PLACEHOLDER_SHARD_ID },
+        projects: [project],
+        author: { reference: 'Practitioner/' + randomUUID() },
+        accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'Patient', readonly: true }] },
+      });
+
+      const countVisible = async (interactions: AccessPolicyInteraction[]): Promise<number> => {
+        const builder = new SelectQuery('Patient').column('id').where('id', '=', patient.id);
+        repo.addSecurityFilters(builder, 'Patient', interactions);
+        return (await repo.sqlRead(builder, 'Patient', { mode: DatabaseMode.WRITER })).length;
+      };
+
+      expect(await countVisible([AccessPolicyInteraction.READ])).toBe(1);
+      expect(await countVisible([AccessPolicyInteraction.UPDATE])).toBe(0);
+      expect(await countVisible([AccessPolicyInteraction.DELETE])).toBe(0);
     }));
 
   test('Skip background jobs when configured', () =>
@@ -1164,6 +1306,24 @@ describe('FHIR Repo', () => {
       });
       // Resource should be returned unaltered
       expect(patched.meta?.versionId).toStrictEqual(patient.meta?.versionId);
+    }));
+
+  test('Patch preserves resource type and ID', () =>
+    withTestContext(async () => {
+      const patient = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+
+      await expect(
+        systemRepo.patchResource('Patient', patient.id, [{ op: 'replace', path: '/resourceType', value: ['Patient'] }])
+      ).rejects.toThrow('Patch cannot change resource type');
+      await expect(
+        systemRepo.patchResource('Patient', patient.id, [{ op: 'replace', path: '/id', value: randomUUID() }])
+      ).rejects.toThrow('Patch cannot change resource ID');
+      await expect(
+        systemRepo.updateResource({ ...patient, resourceType: ['Patient'] } as unknown as Patient)
+      ).rejects.toThrow('Invalid resource type');
+
+      const check = await systemRepo.readResource<Patient>('Patient', patient.id);
+      expect(check.meta?.versionId).toStrictEqual(patient.meta?.versionId);
     }));
 
   test('Compartment permissions', () =>

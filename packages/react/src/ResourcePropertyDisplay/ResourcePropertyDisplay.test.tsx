@@ -493,6 +493,23 @@ describe('ResourcePropertyDisplay', () => {
     );
   });
 
+  test('String with extension but no value renders nothing', async () => {
+    console.warn = vi.fn();
+    await setup(
+      <ResourcePropertyDisplay
+        property={{ ...baseProperty, path: 'Coverage.class.value', type: [{ code: 'string' }] }}
+        propertyType={PropertyType.string}
+        value={{
+          extension: [{ url: 'http://hl7.org/fhir/StructureDefinition/data-absent-reason', valueCode: 'unknown' }],
+        }}
+      />
+    );
+    expect(console.warn).toHaveBeenCalledWith(
+      'Non-standard FHIR data or missing primitive value with extension',
+      expect.anything()
+    );
+  });
+
   describe('Secret field functionality', () => {
     test('Renders secret field with masked value by default', async () => {
       await setup(

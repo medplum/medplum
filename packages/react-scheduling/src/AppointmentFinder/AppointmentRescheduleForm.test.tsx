@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ResourceModifiedEvent, WithId } from '@medplum/core';
-import { createReference, setPrimaryProvider, toServiceTypeCodeableConcepts } from '@medplum/core';
+import {
+  createReference,
+  getAppointmentSite,
+  getReferenceString,
+  setPrimaryProvider,
+  toServiceTypeCodeableConcepts,
+} from '@medplum/core';
 import type { Appointment, Parameters, Slot } from '@medplum/fhirtypes';
 import type { MockClient } from '@medplum/mock';
 import type { JSX } from 'react';
@@ -13,6 +19,7 @@ import {
   DrOkaforSchedule,
   DrRiveraSchedule,
   ExamRoomASchedule,
+  MainClinic,
   RiveraImagingAppointment,
   RiveraImagingHeldSlots,
 } from '../stories/scheduling';
@@ -21,16 +28,23 @@ import {
   chooseActor,
   chooseDay,
   chooseFirstOfferedTime,
+  chooseSite,
   chosenTimeField,
+  durationEditorButton,
+  durationField,
   hasPill,
   lastFindParams,
   MONDAY_MORNING,
-  openTimeFinder,
+  openDurationEditor,
   setupBookingClient,
+  typedTimeField,
+  typeDuration,
 } from '../test-utils/bookingForm';
 import { act, fireEvent, renderWithMedplum, screen } from '../test-utils/render';
 import type { AppointmentReschedule, AppointmentRescheduleFormProps } from './AppointmentRescheduleForm';
 import { AppointmentRescheduleForm } from './AppointmentRescheduleForm';
+import type { RescheduleDraftOptions } from './useRescheduleDraft';
+import { useRescheduleDraft } from './useRescheduleDraft';
 import { SchedulingUnvalidatedRescheduleURI } from './writeElevatedReschedule';
 
 installAutocompleteTimers();
@@ -52,6 +66,13 @@ const HELD_SLOTS: WithId<Slot>[] = RiveraImagingHeldSlots.map((slot) => ({
 /** The schedules those times are on, which are the ones a move keeps unless it is told otherwise. */
 const HELD_SCHEDULES = HELD_SLOTS.map((slot) => slot.schedule.reference as string);
 
+/** The same visit, recording no site. */
+const UNSITED_APPOINTMENT: WithId<Appointment> = {
+  ...APPOINTMENT,
+  id: 'appt-unsited',
+  supportingInformation: undefined,
+};
+
 /** Every mount needs one, and it is the only prop a host must supply besides the visit. */
 const onRescheduled = vi.fn();
 
@@ -64,6 +85,20 @@ async function setupRescheduleClient(): Promise<MockClient> {
   return medplum;
 }
 
+type RescheduleFormProps = Omit<AppointmentRescheduleFormProps, 'defaults' | 'draft'> &
+  Pick<RescheduleDraftOptions, 'canBypassSchedulingRules'>;
+
+/**
+ * Mounts the form over the draft `useRescheduleDraft` opens on the visit, as a host does.
+ * @param props - The form's props, and whether a time may be typed.
+ * @returns The form.
+ */
+function RescheduleForm(props: RescheduleFormProps): JSX.Element {
+  const { canBypassSchedulingRules, ...formProps } = props;
+  const reschedule = useRescheduleDraft({ appointment: props.appointment, canBypassSchedulingRules });
+  return <AppointmentRescheduleForm {...formProps} {...reschedule} />;
+}
+
 /**
  * Mounts the form and waits for it to open on what the visit is held on.
  * @param medplum - The client to render against.
@@ -72,11 +107,9 @@ async function setupRescheduleClient(): Promise<MockClient> {
  */
 async function setup(
   medplum: MockClient,
-  props?: Partial<AppointmentRescheduleFormProps>
+  props?: Partial<RescheduleFormProps>
 ): Promise<ReturnType<typeof renderWithMedplum>> {
-  const element: JSX.Element = (
-    <AppointmentRescheduleForm appointment={APPOINTMENT} onRescheduled={onRescheduled} {...props} />
-  );
+  const element: JSX.Element = <RescheduleForm appointment={APPOINTMENT} onRescheduled={onRescheduled} {...props} />;
   const rendered = renderWithMedplum(element, medplum);
   await settleAutocomplete();
   return rendered;
@@ -92,7 +125,6 @@ async function clickReschedule(): Promise<void> {
 
 /** Finds a time and moves the visit to it, keeping everyone it is already held on. */
 async function moveToAnotherTime(): Promise<void> {
-  await openTimeFinder();
   await chooseFirstOfferedTime();
   await clickReschedule();
 }
@@ -150,15 +182,13 @@ describe('AppointmentRescheduleForm', () => {
     }
 
     async function enterTime(): Promise<void> {
-      await openTimeFinder();
-      fireEvent.change(screen.getByLabelText('Date & time'), { target: { value: '2026-08-18T14:07' } });
+      fireEvent.change(typedTimeField(), { target: { value: '2026-08-18T14:07' } });
       await settleAutocomplete();
     }
 
     test('standard users have no manual override', async () => {
       await setup(medplum);
-      await openTimeFinder();
-      expect(screen.queryByText('Or enter a time')).not.toBeInTheDocument();
+      expect(durationEditorButton()).not.toBeInTheDocument();
     });
 
     test('admins still send searched times through $reschedule', async () => {
@@ -178,7 +208,8 @@ describe('AppointmentRescheduleForm', () => {
       const post = vi.spyOn(medplum, 'post');
       await setup(medplum, { appointment: stored, canBypassSchedulingRules: true });
       await enterTime();
-      expect(screen.getByLabelText('Minutes')).toHaveValue('30');
+      await openDurationEditor();
+      expect(durationField()).toHaveValue('30');
       await clickReschedule();
       expect(lastRescheduleParameters(post)).toBeUndefined();
       expect(onRescheduled).toHaveBeenCalledTimes(1);
@@ -199,25 +230,38 @@ describe('AppointmentRescheduleForm', () => {
     test('moves a typed time at a typed length', async () => {
       await setup(medplum, { canBypassSchedulingRules: true });
       await enterTime();
-      fireEvent.change(screen.getByLabelText('Minutes'), { target: { value: '45' } });
+      await typeDuration('45');
       await settleAutocomplete();
       await clickReschedule();
       expect(onRescheduled.mock.calls[0][0].appointments[0].end).toBe('2026-08-18T18:52:00.000Z');
     });
 
+    test('flashes a picked time, but not a time typed over it', async () => {
+      await setup(medplum, { canBypassSchedulingRules: true });
+      await chooseFirstOfferedTime();
+      const field = typedTimeField();
+      expect(field.className).toMatch(/justPicked/);
+      fireEvent.animationEnd(field, { animationName: 'justPicked' });
+
+      // Typing edits the same field, so the cursor stays in it, and nothing flashes.
+      fireEvent.change(field, { target: { value: '2026-08-19T14:07' } });
+      await settleAutocomplete();
+      expect(typedTimeField()).toBe(field);
+      expect(field.className).not.toMatch(/justPicked/);
+    });
+
     test('opens the typed time on the appointment as it stands, proposing nothing until something changes', async () => {
       await setup(medplum, { canBypassSchedulingRules: true });
-      await openTimeFinder();
       // 11:00 in New York is 15:00Z, where the appointment is now.
-      expect(screen.getByLabelText('Date & time')).toHaveValue('2026-08-18T11:00');
-      expect(screen.getByLabelText('Minutes')).toHaveValue('30');
+      expect(typedTimeField()).toHaveValue('2026-08-18T11:00');
+      await openDurationEditor();
+      expect(durationField()).toHaveValue('30');
       expect(screen.getByRole('button', { name: /reschedule appointment/i })).toBeDisabled();
     });
 
     test('changes only the length, keeping the time it opened on', async () => {
       await setup(medplum, { canBypassSchedulingRules: true });
-      await openTimeFinder();
-      fireEvent.change(screen.getByLabelText('Minutes'), { target: { value: '45' } });
+      await typeDuration('45');
       await settleAutocomplete();
       await clickReschedule();
       const [moved] = onRescheduled.mock.calls[0][0].appointments;
@@ -228,7 +272,6 @@ describe('AppointmentRescheduleForm', () => {
       await setup(medplum, { canBypassSchedulingRules: true });
       await removePill(/Exam Room A/);
       await chooseActor(/room/i, 'Exam Room B', 'Exam Room B');
-      await openTimeFinder();
       await clickReschedule();
       const result = onRescheduled.mock.calls[0][0];
       expect([result.appointments[0].start, result.appointments[0].end]).toEqual([
@@ -241,7 +284,6 @@ describe('AppointmentRescheduleForm', () => {
     test('proposes the same time when the move only drops an actor that can no longer be offered', async () => {
       await medplum.updateResource({ ...ExamRoomASchedule, active: false });
       await setup(medplum, { canBypassSchedulingRules: true });
-      await openTimeFinder();
       await clickReschedule();
       const result = onRescheduled.mock.calls[0][0];
       expect(result.appointments[0].start).toBe('2026-08-18T15:00:00.000Z');
@@ -253,14 +295,12 @@ describe('AppointmentRescheduleForm', () => {
     test('keeps a typed time and length when the actors change', async () => {
       await setup(medplum, { canBypassSchedulingRules: true });
       await enterTime();
-      fireEvent.change(screen.getByLabelText('Minutes'), { target: { value: '45' } });
+      await typeDuration('45');
       await settleAutocomplete();
       await removePill(/Exam Room A/);
       await chooseActor(/room/i, 'Exam Room B', 'Exam Room B');
-      expect(screen.getAllByLabelText('Date & time').find((input) => !input.hasAttribute('readonly'))).toHaveValue(
-        '2026-08-18T14:07'
-      );
-      expect(screen.getByLabelText('Minutes')).toHaveValue('45');
+      expect(typedTimeField()).toHaveValue('2026-08-18T14:07');
+      expect(durationField()).toHaveValue('45');
       await clickReschedule();
       const result = onRescheduled.mock.calls[0][0];
       expect([result.appointments[0].start, result.appointments[0].end]).toEqual([
@@ -273,7 +313,6 @@ describe('AppointmentRescheduleForm', () => {
     test('proposes nothing when the move only offers an alternative to an actor it keeps', async () => {
       await setup(medplum, { canBypassSchedulingRules: true });
       await chooseActor(/provider/i, 'oka', 'Dr. Tunde Okafor');
-      await openTimeFinder();
       expect(screen.getByRole('button', { name: /reschedule appointment/i })).toBeDisabled();
     });
 
@@ -287,26 +326,25 @@ describe('AppointmentRescheduleForm', () => {
       expect(schedules).not.toContain(`Schedule/${DrOkaforSchedule.id}`);
     });
 
-    test('asks for a length when the appointment has none, rather than using the configured one', async () => {
-      const stored = await medplum.updateResource({ ...APPOINTMENT, end: undefined });
+    test('resets a changed length to the picked time it was changed from, not the stored one', async () => {
+      const stored = await medplum.updateResource({ ...APPOINTMENT, end: '2026-08-18T15:20:00.000Z' });
       await setup(medplum, { appointment: stored, canBypassSchedulingRules: true });
-      await enterTime();
-      expect(screen.getByLabelText('Minutes')).toHaveValue('');
-      expect(screen.getByRole('button', { name: /reschedule appointment/i })).toBeDisabled();
-      fireEvent.change(screen.getByLabelText('Minutes'), { target: { value: '20' } });
+      await chooseFirstOfferedTime();
+      await typeDuration('45');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Reset to 30 min' }));
+      });
       await settleAutocomplete();
-      expect(screen.getByRole('button', { name: /reschedule appointment/i })).toBeEnabled();
+      await clickReschedule();
+      const [moved] = onRescheduled.mock.calls[0][0].appointments;
+      expect(new Date(moved.end).getTime() - new Date(moved.start).getTime()).toBe(30 * 60_000);
     });
 
     test('clears a manual selection if permission is withdrawn', async () => {
       const rendered = await setup(medplum, { canBypassSchedulingRules: true });
       await enterTime();
       rendered.rerender(
-        <AppointmentRescheduleForm
-          appointment={APPOINTMENT}
-          onRescheduled={onRescheduled}
-          canBypassSchedulingRules={false}
-        />
+        <RescheduleForm appointment={APPOINTMENT} onRescheduled={onRescheduled} canBypassSchedulingRules={false} />
       );
       await settleAutocomplete();
       expect(chosenTimeField()).toBeNull();
@@ -321,25 +359,25 @@ describe('AppointmentRescheduleForm', () => {
       await enterTime();
       await clickReschedule();
       expect(screen.getByText('Write denied')).toBeInTheDocument();
-      expect(screen.getByLabelText('Minutes')).toHaveValue('30');
-      expect(screen.getAllByLabelText('Date & time').find((input) => !input.hasAttribute('readonly'))).toHaveValue(
-        '2026-08-18T14:07'
-      );
+      await openDurationEditor();
+      expect(durationField()).toHaveValue('30');
+      expect(typedTimeField()).toHaveValue('2026-08-18T14:07');
       expect(onRescheduled).not.toHaveBeenCalled();
       expect(events.some((event) => event.resourceType === 'Appointment')).toBe(false);
     });
   });
 
   describe('Opening on the visit as it stands', () => {
-    test('Fills in the visit type and everyone the visit is held on', async () => {
+    test('Fills in the visit type, service facility, and everyone the visit is held on', async () => {
       // Read off the Slots the appointment holds: its participants would not say which
       // of an actor's schedules the visit is on.
       await setup(medplum);
 
       expect(screen.getByRole('textbox', { name: /visit type/i })).toHaveValue('Ultrasound Imaging');
-      expect(hasPill(/Rivera/)).toBe(true);
-      expect(hasPill(/Ultrasound 1/)).toBe(true);
-      expect(hasPill(/Exam Room A/)).toBe(true);
+      expect(hasPill(/Rivera/)).toBe(true); // Practitioner actor
+      expect(hasPill(/Ultrasound 1/)).toBe(true); // Device actor
+      expect(hasPill(/Exam Room A/)).toBe(true); // Location actor
+      expect(hasPill(MainClinic.name as string)).toBe(true); // Service facility
       expect(screen.queryByText(/will be removed/i)).not.toBeInTheDocument();
     });
 
@@ -441,12 +479,14 @@ describe('AppointmentRescheduleForm', () => {
       };
       await medplum.createResource(unreadable);
 
-      await setup(medplum, { appointment: unreadable });
+      await setup(medplum, { appointment: unreadable, children: <button type="button">Back</button> });
 
       expect(screen.getByText(/could not be read, and so it cannot be rescheduled/i)).toBeInTheDocument();
       expect(screen.getByText(/not found/i)).toBeInTheDocument();
       expect(screen.queryByRole('textbox', { name: /visit type/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /reschedule appointment/i })).not.toBeInTheDocument();
+      // The host's way out is still offered, with no form to hold it.
+      expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
     });
   });
 
@@ -457,20 +497,7 @@ describe('AppointmentRescheduleForm', () => {
       const get = vi.spyOn(medplum, 'get');
       await setup(medplum);
 
-      await openTimeFinder();
-
       expect(lastFindParams(get)?.get('ignore-appointment')).toBe(`Appointment/${APPOINTMENT.id}`);
-    });
-
-    test('Tells a host when the search opens, so a narrow one can make room for it', async () => {
-      // The times lie beside the form rather than under it, and a drawer at its own width
-      // is narrower than the two together.
-      const onToggleTimeFinder = vi.fn();
-      await setup(medplum, { onToggleTimeFinder });
-
-      await openTimeFinder();
-
-      expect(onToggleTimeFinder).toHaveBeenLastCalledWith(true);
     });
 
     test('Keeps a time found on another day when a missed visit re-renders', async () => {
@@ -478,13 +505,12 @@ describe('AppointmentRescheduleForm', () => {
       // on every render. Only a change of day should move the search.
       const missed = { ...APPOINTMENT, start: '2026-08-14T15:00:00Z', end: '2026-08-14T15:30:00Z' };
       const rendered = await setup(medplum, { appointment: missed });
-      await openTimeFinder();
       await chooseDay('19');
       await chooseFirstOfferedTime();
       expect(chosenTimeField()).not.toBeNull();
 
       vi.setSystemTime(new Date(MONDAY_MORNING.getTime() + 60 * 60 * 1000));
-      rendered.rerender(<AppointmentRescheduleForm appointment={missed} onRescheduled={onRescheduled} />);
+      rendered.rerender(<RescheduleForm appointment={missed} onRescheduled={onRescheduled} />);
       await settleAutocomplete();
 
       expect(chosenTimeField()).not.toBeNull();
@@ -493,8 +519,6 @@ describe('AppointmentRescheduleForm', () => {
     test('Searches the schedules the visit is held on, until they are changed', async () => {
       const get = vi.spyOn(medplum, 'get');
       await setup(medplum);
-
-      await openTimeFinder();
 
       expect(lastFindParams(get)?.getAll('schedule')).toEqual(expect.arrayContaining(HELD_SCHEDULES));
     });
@@ -553,6 +577,29 @@ describe('AppointmentRescheduleForm', () => {
       const schedules = parameterValues(lastRescheduleParameters(post), 'schedule');
       expect(schedules).toContain('Schedule/schedule-exam-room-b');
       expect(schedules).not.toContain('Schedule/schedule-exam-room-a');
+    });
+
+    test('Moves the visit to a newly chosen service facility before moving its time', async () => {
+      // `$reschedule` keeps whatever site it finds, so the site is written first.
+      const unsited = await medplum.createResource(UNSITED_APPOINTMENT);
+      await setup(medplum, { appointment: unsited });
+      // Edited elsewhere while the form is open: the site is still written, onto the newer version.
+      await medplum.updateResource({ ...unsited, comment: 'Edited elsewhere' });
+      vi.spyOn(medplum, 'updateResource').mockRejectedValueOnce(new Error('Precondition failed'));
+      const post = vi.spyOn(medplum, 'post');
+
+      await chooseSite('Main Clinic', MainClinic.name as string);
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      await moveToAnotherTime();
+
+      expect(screen.getByText('Precondition failed')).toBeInTheDocument();
+      expect(lastRescheduleParameters(post)).toBeUndefined();
+
+      await clickReschedule();
+
+      const [reschedule] = onRescheduled.mock.calls[0] as [AppointmentReschedule];
+      expect(getAppointmentSite(reschedule.appointments[0])?.reference).toBe(getReferenceString(MainClinic));
+      expect(reschedule.appointments[0].comment).toBe('Edited elsewhere');
     });
 
     test('Leaves the visit type on file, and the codes booked with it, alone', async () => {

@@ -24,10 +24,23 @@ export * from './SchedulingConfigWorkspace/SchedulingConfigWorkspace';
 export * from './SchedulingWorkspace/SchedulingWorkspace';
 
 // Hooks that load what the components display
+export type { BookingConflict, ConflictKind } from './AppointmentFinder/findConflicts';
+export * from './AppointmentFinder/useBookingDraft';
+export type { SearchRangeCoverage, UseDaySearchResult } from './AppointmentFinder/useDaySearch';
 export * from './AppointmentFinder/useProposedAppointments';
 export * from './AppointmentFinder/useRescheduleDefaults';
+export * from './AppointmentFinder/useRescheduleDraft';
 export * from './hooks/useSchedulingResources';
 
 // Helpers the components are built on, usable without them
 export * from './actors';
 export * from './availability';
+export {
+  formatDayHeading,
+  formatTimezoneLabel,
+  formatZonedTime,
+  formatZonedTimeRange,
+  getBrowserTimezone,
+  isViewerTimezone,
+} from './timezones';
+export type { FormatZonedTimeOptions } from './timezones';

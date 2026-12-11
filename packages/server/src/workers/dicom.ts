@@ -17,7 +17,6 @@ import { getJobSystemRepo, getProjectJobTarget } from './base';
 import type { WorkerInitializer, WorkerInitializerOptions } from './utils';
 import { defaultQueueOptions, getWorkerBullmqConfig, queueRegistry, trackJobMetrics } from './utils';
 
-// eslint-disable-next-line import/no-named-as-default-member
 const { async, data, utilities } = dcmjs;
 const { AsyncDicomReader } = async;
 const { DicomMetaDictionary } = data;
@@ -83,6 +82,10 @@ export function getDicomQueue(): Queue<DicomJobData> | undefined {
  * @param previousVersion - The previous version of the resource, if available
  */
 export async function addDicomJobs(resource: WithId<DicomInstance>, previousVersion: DicomInstance): Promise<void> {
+  if (!resource.meta?.project) {
+    return;
+  }
+
   if (resource.raw?.reference !== previousVersion?.raw?.reference) {
     const ctx = tryGetRequestContext();
     await addDicomJobData({
@@ -178,7 +181,8 @@ export async function execDicomJob(job: Job<DicomJobData>): Promise<void> {
 
     const transferSyntaxUid = naturalized.TransferSyntaxUID as string | undefined;
     const contentType = getContentTypeForTransferSyntax(transferSyntaxUid);
-    const securityContext = createReference(resource);
+    // The frames are as readable as the file they come from
+    const securityContext = binary.securityContext ?? createReference(resource);
     const binaries: Binary[] = [];
 
     async function processPixelData(pixelData: unknown): Promise<void> {

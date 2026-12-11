@@ -1,8 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { ContentType, OAuthTokenAuthMethod } from '@medplum/core';
-import type { ClientApplication, DomainConfiguration, Project, ProjectMembership, User } from '@medplum/fhirtypes';
+import { ContentType, Logger, OAuthTokenAuthMethod } from '@medplum/core';
+import type {
+  ClientApplication,
+  DomainConfiguration,
+  Login,
+  Project,
+  ProjectMembership,
+  User,
+} from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -13,10 +20,12 @@ import { inviteUser } from '../admin/invite';
 import { initApp, shutdownApp } from '../app';
 import { getConfig, loadTestConfig } from '../config/loader';
 import type { SystemRepository } from '../fhir/repo';
-import { getProjectSystemRepo } from '../fhir/repo';
-import { getUserByEmailWithoutProject } from '../oauth/utils';
+import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
+import { getUserByEmailWithoutProject, hashCode } from '../oauth/utils';
+import { getCacheRedis } from '../redis';
 import { withTestContext } from '../test.setup';
 import { mockFetchJson, mockFetchText } from '../test.setup.fetch';
+import { EXTERNAL_AUTH_STATE_TTL_SECONDS } from './external';
 import { registerNew } from './register';
 
 const fetchMock = vi.spyOn(globalThis, 'fetch');
@@ -38,6 +47,10 @@ let project: WithId<Project>;
 let systemRepo: SystemRepository;
 let defaultClient: ClientApplication;
 let externalAuthClient: ClientApplication;
+// A client in a Project without the legacyExternalAuth system setting
+let otherProject: WithId<Project>;
+let otherClient: ClientApplication;
+const otherEmail = `other-${randomUUID()}@example.com`;
 
 describe('External', () => {
   beforeAll(async () => {
@@ -55,10 +68,13 @@ describe('External', () => {
         remoteAddress: '5.5.5.5',
         userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/107.0.0.0',
       });
-      project = registerResult.project;
       defaultClient = registerResult.client;
 
-      systemRepo = await getProjectSystemRepo(project);
+      systemRepo = await getProjectSystemRepo(registerResult.project);
+      project = await systemRepo.updateResource<Project>({
+        ...registerResult.project,
+        systemSetting: [{ name: 'legacyExternalAuth', valueBoolean: true }],
+      });
 
       // Create a domain configuration with external identity provider
       await systemRepo.createResource<DomainConfiguration>({
@@ -90,6 +106,23 @@ describe('External', () => {
         },
       });
 
+      const otherResult = await registerNew({
+        firstName: 'Other',
+        lastName: 'User',
+        projectName: 'Other External Test Project',
+        email: otherEmail,
+        password: 'password!@#',
+        remoteAddress: '5.5.5.5',
+        userAgent: 'Mozilla/5.0',
+      });
+      otherProject = otherResult.project;
+      otherClient = await createClient(await getProjectSystemRepo(otherProject), {
+        project: otherProject,
+        name: 'Other External Auth Client',
+        redirectUri,
+        identityProvider: { ...identityProvider, identitySource: 'email', identityMappingMode: 'user-email' },
+      });
+
       // Invite user with external ID
       await inviteUser({
         project,
@@ -117,8 +150,25 @@ describe('External', () => {
     expect(res.body.issue[0].details.text).toBe('Missing state');
   });
 
-  test('Invalid JSON state', async () => {
+  test('Repeated state', async () => {
+    const res = await request(app).get('/auth/external?code=xyz&state=a&state=b');
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('Missing state');
+  });
+
+  test('Unknown state', async () => {
     const res = await request(app).get('/auth/external?code=xyz&state=xyz');
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('Invalid state');
+  });
+
+  test('Non-string domain in JSON state', async () => {
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ domain: 1 }),
+    });
+
+    const res = await request(app).get(url);
     expect(res).toHaveStatus(400);
     expect(res.body.issue[0].details.text).toBe('Invalid state');
   });
@@ -254,6 +304,23 @@ describe('External', () => {
     expect(redirect.searchParams.get('login')).toBeTruthy();
   });
 
+  test('DomainConfiguration success with uppercase domain in state', async () => {
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ domain: domain.toUpperCase() }),
+    });
+
+    // Identity provider returns the email in uppercase
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email.toUpperCase())));
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(302);
+
+    const redirect = new URL(res.header.location);
+    expect(redirect.pathname).toStrictEqual('/signin');
+    expect(redirect.searchParams.get('login')).toBeTruthy();
+  });
+
   test('Marks the user email verified', async () => {
     // Invited users start unverified, and external auth is the only login they have
     const verifiedEmail = `verify-${randomUUID()}@${domain}`;
@@ -342,6 +409,29 @@ describe('External', () => {
       expect(redirect.host).toStrictEqual('localhost:3000');
       expect(redirect.pathname).toStrictEqual('/signin');
       expect(redirect.searchParams.get('login')).toBeTruthy();
+    } finally {
+      config.externalAuthProviders = externalAuthProviders;
+    }
+  });
+
+  test('Callback iss parameter must match identity provider issuer', async () => {
+    const issuer = `https://${randomUUID()}.example.com`;
+    const config = getConfig();
+    const externalAuthProviders = config.externalAuthProviders;
+    config.externalAuthProviders = [{ issuer, identityProvider: { ...identityProvider, issuer } }];
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email)));
+
+    try {
+      const callback = (iss: string): Promise<request.Response> =>
+        request(app).get(
+          appendQueryParams('/auth/external', { code: randomUUID(), state: JSON.stringify({ issuer }), iss })
+        );
+
+      const mismatch = await callback('https://evil.example.com');
+      expect(mismatch).toHaveStatus(400);
+      expect(mismatch.body.issue[0].details.text).toBe('Invalid issuer');
+
+      expect(await callback(issuer)).toHaveStatus(302);
     } finally {
       config.externalAuthProviders = externalAuthProviders;
     }
@@ -534,6 +624,132 @@ describe('External', () => {
     const res = await request(app).get(url);
     expect(res).toHaveStatus(400);
     expect(res.body.issue[0].details.text).toBe('Identity provider not found');
+  });
+
+  test('Client callback path success', async () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn');
+    const url = appendQueryParams(`/auth/external/${otherClient.id}`, {
+      code: randomUUID(),
+      state: JSON.stringify({ redirectUri, clientId: otherClient.id }),
+    });
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(otherEmail)));
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(302);
+    expect(new URL(res.header.location).searchParams.get('code')).toBeTruthy();
+
+    // The token request repeats the per-client redirect URI
+    const body = new URLSearchParams(fetchMock.mock.calls[0][1]?.body as string);
+    expect(body.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external/' + otherClient.id);
+    expect(warnSpy).not.toHaveBeenCalledWith(
+      'Client identity provider signed in through the shared external auth callback',
+      expect.anything()
+    );
+    warnSpy.mockRestore();
+  });
+
+  test('Shared callback path logs client identity provider sign-ins', async () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn');
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ redirectUri, clientId: externalAuthClient.id }),
+    });
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email)));
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(302);
+    expect(warnSpy).toHaveBeenCalledWith(
+      'Client identity provider signed in through the shared external auth callback',
+      { clientId: externalAuthClient.id, projectId: project.id }
+    );
+    warnSpy.mockRestore();
+  });
+
+  test('Shared callback path requires the legacyExternalAuth system setting', async () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn');
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ redirectUri, clientId: otherClient.id }),
+    });
+    fetchMock.mockClear();
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe(
+      `Client identity provider must use the per-client callback ${getConfig().baseUrl}auth/external/${otherClient.id}`
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith('Client identity provider refused on the shared external auth callback', {
+      clientId: otherClient.id,
+      projectId: otherProject.id,
+    });
+    warnSpy.mockRestore();
+
+    // A Project admin cannot enable it through Project.setting
+    await withTestContext(async () => {
+      const otherRepo = await getProjectSystemRepo(otherProject);
+      otherProject = await otherRepo.updateResource<Project>({
+        ...otherProject,
+        setting: [{ name: 'legacyExternalAuth', valueBoolean: true }],
+      });
+    });
+    const res2 = await request(app).get(url);
+    expect(res2).toHaveStatus(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await withTestContext(async () => {
+      const otherRepo = await getProjectSystemRepo(otherProject);
+      otherProject = await otherRepo.updateResource<Project>({ ...otherProject, setting: undefined });
+    });
+  });
+
+  test('Shared callback path allows client identity providers without a project', async () => {
+    const projectlessClient = await withTestContext(() =>
+      getGlobalSystemRepo().createResource<ClientApplication>({
+        resourceType: 'ClientApplication',
+        name: 'Projectless External Auth Client',
+        identityProvider,
+      })
+    );
+    expect(projectlessClient.meta?.project).toBeUndefined();
+
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ clientId: projectlessClient.id }),
+    });
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email)));
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(302);
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  test('Client callback path requires the state client', async () => {
+    const url = appendQueryParams(`/auth/external/${externalAuthClient.id}`, {
+      code: randomUUID(),
+      state: JSON.stringify({ redirectUri, clientId: defaultClient.id }),
+    });
+    fetchMock.mockClear();
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('Invalid client');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test('Client callback path does not fall back to other identity providers', async () => {
+    const url = appendQueryParams(`/auth/external/${defaultClient.id}`, {
+      code: randomUUID(),
+      state: JSON.stringify({ domain, redirectUri, clientId: defaultClient.id }),
+    });
+    fetchMock.mockClear();
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('Identity provider not found');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   test('Missing token URL', async () => {
@@ -1017,7 +1233,7 @@ describe('External', () => {
         firstName: 'External',
         lastName: 'Text',
         projectName: 'External Test Project',
-        email,
+        email: `text@${domain}`,
         password: 'password!@#',
         remoteAddress: '5.5.5.5',
         userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/107.0.0.0',
@@ -1058,7 +1274,7 @@ describe('External', () => {
     });
 
     // Now try to login with the external ID
-    const url = appendQueryParams('/auth/external', {
+    const url = appendQueryParams(`/auth/external/${client.id}`, {
       code: randomUUID(),
       state: JSON.stringify({ clientId: client.id, redirectUri }),
     });
@@ -1074,6 +1290,202 @@ describe('External', () => {
     expect(redirect.host).toStrictEqual(domain);
     expect(redirect.pathname).toStrictEqual('/auth/callback');
     expect(redirect.searchParams.get('code')).toBeTruthy();
+  });
+
+  describe('Start', () => {
+    const codeChallenge = 'app-code-challenge';
+    const codeChallengeMethod = 'S256';
+
+    async function start(body: Record<string, unknown>): Promise<request.Response> {
+      return request(app).post('/auth/external/start').type('json').send(body);
+    }
+
+    async function startState(body: Record<string, unknown>): Promise<string> {
+      const res = await start(body);
+      expect(res).toHaveStatus(200);
+      return new URL(res.body.url).searchParams.get('state') as string;
+    }
+
+    const pkce = { codeChallenge, codeChallengeMethod };
+    test.each<[string, () => Record<string, unknown>, string]>([
+      ['missing code challenge', () => ({ clientId: otherClient.id, codeChallengeMethod }), 'Missing code challenge'],
+      [
+        'unsupported code challenge method',
+        () => ({ clientId: otherClient.id, codeChallenge, codeChallengeMethod: 'S512' }),
+        'Invalid code challenge method',
+      ],
+      ['domain without identity provider', () => ({ ...pkce, domain: domain2 }), 'Identity provider not found'],
+      ['non-string field', () => ({ ...pkce, domain, returnTo: ['https://example.com/'] }), 'Invalid value'],
+      ['oversized field', () => ({ ...pkce, domain, nonce: 'x'.repeat(4097) }), 'Invalid value'],
+    ])('Start rejects %s', async (_name, buildBody, message) => {
+      const res = await start(buildBody());
+      expect(res).toHaveStatus(400);
+      expect(res.body.issue[0].details.text).toBe(message);
+    });
+
+    test('Client identity provider round trip', async () => {
+      const res = await start({ clientId: otherClient.id, redirectUri, codeChallenge, codeChallengeMethod });
+      expect(res).toHaveStatus(200);
+
+      const url = new URL(res.body.url);
+      expect(url.origin + url.pathname).toBe(identityProvider.authorizeUrl);
+      expect(url.searchParams.get('client_id')).toBe(identityProvider.clientId);
+      expect(url.searchParams.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external/' + otherClient.id);
+      expect(url.searchParams.get('response_type')).toBe('code');
+      expect(url.searchParams.has('code_challenge')).toBe(false);
+      const state = url.searchParams.get('state') as string;
+      expect(state).toMatch(/^[\w-]{43}$/);
+
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(() => mockFetchJson(buildTokens(otherEmail)));
+      const warnSpy = vi.spyOn(Logger.prototype, 'warn');
+
+      // Login fields in the callback URL are ignored
+      const callbackUrl = appendQueryParams(`/auth/external/${otherClient.id}`, {
+        code: randomUUID(),
+        state,
+        code_challenge: 'other-code-challenge',
+      });
+      const res2 = await request(app).get(callbackUrl);
+      expect(res2).toHaveStatus(302);
+      const redirect = new URL(res2.header.location);
+      expect(redirect.origin + redirect.pathname).toBe(redirectUri);
+      expect(redirect.searchParams.get('code')).toBeTruthy();
+
+      const login = await systemRepo.readResource<Login>('Login', redirect.searchParams.get('login') as string);
+      expect(login.codeChallenge).toBe(codeChallenge);
+      expect(login.codeChallengeMethod).toBe(codeChallengeMethod);
+
+      // No identity provider PKCE configured
+      const tokenBody = new URLSearchParams(fetchMock.mock.calls[0][1]?.body as string);
+      expect(tokenBody.has('code_verifier')).toBe(false);
+      expect(warnSpy).not.toHaveBeenCalledWith('External auth signed in with JSON state', expect.anything());
+      warnSpy.mockRestore();
+
+      // Single use
+      const res3 = await request(app).get(callbackUrl);
+      expect(res3).toHaveStatus(400);
+      expect(res3.body.issue[0].details.text).toBe('Invalid state');
+    });
+
+    test('Identity provider PKCE uses a server-side verifier', async () => {
+      const pkceClient = await createClient(await getProjectSystemRepo(otherProject), {
+        project: otherProject,
+        name: 'PKCE External Auth Client',
+        redirectUri,
+        identityProvider: {
+          ...identityProvider,
+          usePkce: true,
+          identitySource: 'email',
+          identityMappingMode: 'user-email',
+        },
+      });
+
+      const res = await start({ clientId: pkceClient.id, codeChallenge, codeChallengeMethod });
+      expect(res).toHaveStatus(200);
+      const url = new URL(res.body.url);
+      expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(() => mockFetchJson(buildTokens(otherEmail)));
+      const res2 = await request(app).get(
+        appendQueryParams(`/auth/external/${pkceClient.id}`, {
+          code: randomUUID(),
+          state: url.searchParams.get('state') as string,
+        })
+      );
+      expect(res2).toHaveStatus(302);
+
+      const tokenBody = new URLSearchParams(fetchMock.mock.calls[0][1]?.body as string);
+      expect(hashCode(tokenBody.get('code_verifier') as string)).toBe(url.searchParams.get('code_challenge'));
+    });
+
+    test('Domain identity provider round trip', async () => {
+      const res = await start({ domain, codeChallenge, codeChallengeMethod, scope: 'openid' });
+      expect(res).toHaveStatus(200);
+      const url = new URL(res.body.url);
+      expect(url.searchParams.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external');
+      expect(url.searchParams.get('scope')).toBe('openid profile email');
+
+      fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email)));
+      const res2 = await request(app).get(
+        appendQueryParams('/auth/external', { code: randomUUID(), state: url.searchParams.get('state') as string })
+      );
+      expect(res2).toHaveStatus(302);
+      const redirect = new URL(res2.header.location);
+      expect(redirect.pathname).toBe('/signin');
+      expect(redirect.searchParams.get('scope')).toBe('openid');
+      expect(redirect.searchParams.get('code_challenge')).toBe(codeChallenge);
+    });
+
+    test('Project-scoped start and callback use the project-scoped redirect URI', async () => {
+      const scopedPath = `projects/${otherProject.id}/auth/external/${otherClient.id}`;
+      const res = await request(app)
+        .post(`/projects/${otherProject.id}/auth/external/start`)
+        .type('json')
+        .send({ clientId: otherClient.id, redirectUri, codeChallenge, codeChallengeMethod });
+      expect(res).toHaveStatus(200);
+      const url = new URL(res.body.url);
+      expect(url.searchParams.get('redirect_uri')).toBe(getConfig().baseUrl + scopedPath);
+
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(() => mockFetchJson(buildTokens(otherEmail)));
+      const res2 = await request(app).get(
+        appendQueryParams('/' + scopedPath, { code: randomUUID(), state: url.searchParams.get('state') as string })
+      );
+      expect(res2).toHaveStatus(302);
+      const tokenBody = new URLSearchParams(fetchMock.mock.calls[0][1]?.body as string);
+      expect(tokenBody.get('redirect_uri')).toBe(getConfig().baseUrl + scopedPath);
+    });
+
+    test('Plain code challenge is not copied to the sign-in page URL', async () => {
+      const state = await startState({ domain, codeChallenge: randomUUID(), codeChallengeMethod: 'plain' });
+      fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email)));
+      const res = await request(app).get(appendQueryParams('/auth/external', { code: randomUUID(), state }));
+      expect(res).toHaveStatus(302);
+      const redirect = new URL(res.header.location);
+      expect(redirect.searchParams.get('login')).toBeTruthy();
+      expect(redirect.searchParams.has('code_challenge')).toBe(false);
+      expect(redirect.searchParams.has('code_challenge_method')).toBe(false);
+    });
+
+    test('State expires', async () => {
+      const state = await startState({ domain, codeChallenge, codeChallengeMethod });
+      const ttl = await getCacheRedis().ttl('medplum:external-auth-state:' + state);
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(EXTERNAL_AUTH_STATE_TTL_SECONDS);
+    });
+
+    test('Callback path must match the stored path', async () => {
+      fetchMock.mockClear();
+
+      const state = await startState({ clientId: otherClient.id, codeChallenge, codeChallengeMethod });
+      const res = await request(app).get(appendQueryParams('/auth/external', { code: randomUUID(), state }));
+      expect(res).toHaveStatus(400);
+      expect(res.body.issue[0].details.text).toBe('Invalid client');
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    test('JSON state sign-ins are logged', async () => {
+      const warnSpy = vi.spyOn(Logger.prototype, 'warn');
+      fetchMock.mockImplementation(() => mockFetchJson(buildTokens(otherEmail)));
+      const res = await request(app).get(
+        appendQueryParams(`/auth/external/${otherClient.id}`, {
+          code: randomUUID(),
+          state: JSON.stringify({ redirectUri, clientId: otherClient.id }),
+        })
+      );
+      expect(res).toHaveStatus(302);
+      expect(warnSpy).toHaveBeenCalledWith('External auth signed in with JSON state', {
+        clientId: otherClient.id,
+        projectId: otherProject.id,
+        domain: undefined,
+        issuer: undefined,
+        callback: 'per-client',
+      });
+      warnSpy.mockRestore();
+    });
   });
 });
 

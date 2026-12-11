@@ -19,7 +19,8 @@ import { createReference, formatDate, getDisplayString } from '@medplum/core';
 import type { Annotation, QuestionnaireResponse, Reference, Task } from '@medplum/fhirtypes';
 import { Loading, useMedplum, useMedplumProfile, useResource } from '@medplum/react';
 import { IconCheck, IconTrash } from '@tabler/icons-react';
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { SAVE_TIMEOUT_MS } from '../../config/constants';
 import { useDebouncedUpdateResource } from '../../hooks/useDebouncedUpdateResource';
 import { showErrorNotification } from '../../utils/notifications';
@@ -185,7 +186,7 @@ export function TaskInputNote(props: TaskInputNoteProps): React.JSX.Element {
                   </Text>
                   <Card withBorder shadow="sm" p="md">
                     <TaskQuestionnaireForm
-                      key={task.focus.reference}
+                      key={task.id}
                       task={task}
                       onChangeResponse={(response) => saveQuestionnaireResponse(task, response)}
                     />
