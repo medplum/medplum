@@ -109,6 +109,7 @@ import {
   HistoryInteraction,
   isReadOnlyAction,
   logAuditEvent,
+  MAX_AUDIT_EVENT_ENTITIES,
   PatchInteraction,
   ReadInteraction,
   RestfulOperationType,
@@ -678,14 +679,14 @@ export class Repository extends FhirRepository implements Disposable {
       const durationMs = Date.now() - startTime;
 
       await this.postCommit(async () => {
-        this.logEvent(CreateInteraction, AuditEventOutcome.Success, undefined, { resource: result, durationMs });
+        this.logEvent(CreateInteraction, AuditEventOutcome.Success, undefined, { resources: [result], durationMs });
       });
       return result;
     } catch (err) {
       const durationMs = Date.now() - startTime;
       this.logEvent(CreateInteraction, AuditEventOutcome.MinorFailure, err, {
         durationMs,
-        resource: { type: resource.resourceType },
+        resources: [{ type: resource.resourceType }],
       });
       throw err;
     }
@@ -717,12 +718,12 @@ export class Repository extends FhirRepository implements Disposable {
         await this.readResourceImpl<T>(resourceType, id, AccessPolicyInteraction.READ, options)
       );
       const durationMs = Date.now() - startTime;
-      this.logEvent(ReadInteraction, AuditEventOutcome.Success, undefined, { resource: result, durationMs });
+      this.logEvent(ReadInteraction, AuditEventOutcome.Success, undefined, { resources: [result], durationMs });
       return result;
     } catch (err) {
       const durationMs = Date.now() - startTime;
       this.logEvent(ReadInteraction, AuditEventOutcome.MinorFailure, err, {
-        resource: { reference: `${resourceType}/${id}` },
+        resources: [{ reference: `${resourceType}/${id}` }],
         durationMs,
       });
       throw err;
@@ -823,27 +824,63 @@ export class Repository extends FhirRepository implements Disposable {
 
   async readReferences<T extends Resource>(references: readonly Reference<T>[]): Promise<(WithId<T> | Error)[]> {
     await this.recordFhirQuota(references.length * FhirQuotaCost.READ);
+    const startTime = Date.now();
     const cacheEntries = await this.getCacheEntries(references);
-    const result: (WithId<T> | Error)[] = new Array(references.length);
 
-    for (let i = 0; i < result.length; i++) {
-      const startTime = Date.now();
-      const reference = references[i];
-      const cacheEntry = cacheEntries[i];
-      let entryResult = await this.processReadReferenceEntry(reference, cacheEntry);
+    const result: (WithId<T> | Error)[] = new Array(references.length);
+    const succeeded: Resource[] = [];
+    // AuditEvent reads are logged apart from other reads, since AuditEvents about AuditEvents are never saved
+    const auditEventsRead: Resource[] = [];
+    const failed = new Map<string, Reference[]>();
+    let i = 0;
+    try {
+      for (; i < result.length; i++) {
+        let entryResult = await this.processReadReferenceEntry(references[i], cacheEntries[i]);
+        if (entryResult instanceof Error) {
+          const error = normalizeErrorString(entryResult);
+          failed.set(error, append(failed.get(error), references[i]));
+        } else {
+          entryResult = this.removeHiddenFields(entryResult);
+          (entryResult.resourceType === 'AuditEvent' ? auditEventsRead : succeeded).push(entryResult);
+        }
+        result[i] = entryResult as WithId<T> | Error;
+      }
+    } catch (err) {
+      const error = normalizeErrorString(err);
+      failed.set(error, append(failed.get(error), references[i]));
+      throw err;
+    } finally {
       const durationMs = Date.now() - startTime;
 
-      if (entryResult instanceof Error) {
-        const reference = references[i];
-        this.logEvent(ReadInteraction, AuditEventOutcome.MinorFailure, entryResult, {
-          resource: reference,
-          durationMs,
-        });
-      } else {
-        entryResult = this.removeHiddenFields(entryResult);
-        this.logEvent(ReadInteraction, AuditEventOutcome.Success, undefined, { resource: entryResult, durationMs });
+      // Histogram samples are the mean per-read time, one per resource type, so batches don't skew per-read latency
+      const types = new Set<string>();
+      for (const r of succeeded) {
+        types.add(r.resourceType);
       }
-      result[i] = entryResult as WithId<T> | Error;
+      if (auditEventsRead.length) {
+        types.add('AuditEvent');
+      }
+      // On a mid-batch throw, only reads 0..i were attempted
+      const readsAttempted = Math.min(i + 1, references.length);
+      for (const type of types) {
+        this.recordInteractionDuration(ReadInteraction, type, durationMs / readsAttempted);
+      }
+
+      const logReads = (
+        outcome: AuditEventOutcome,
+        error: string | undefined,
+        resources: (Resource | Reference)[]
+      ): void => {
+        for (let j = 0; j < resources.length; j += MAX_AUDIT_EVENT_ENTITIES) {
+          const batch = resources.slice(j, j + MAX_AUDIT_EVENT_ENTITIES);
+          this.logEvent(ReadInteraction, outcome, error, { resources: batch, durationMs, skipDurationMetric: true });
+        }
+      };
+      logReads(AuditEventOutcome.Success, undefined, succeeded);
+      logReads(AuditEventOutcome.Success, undefined, auditEventsRead);
+      for (const [error, resources] of failed) {
+        logReads(AuditEventOutcome.MinorFailure, error, resources);
+      }
     }
 
     return result;
@@ -999,7 +1036,10 @@ export class Repository extends FhirRepository implements Disposable {
       }
 
       const durationMs = Date.now() - startTime;
-      this.logEvent(HistoryInteraction, AuditEventOutcome.Success, undefined, { resource, durationMs });
+      this.logEvent(HistoryInteraction, AuditEventOutcome.Success, undefined, {
+        resources: resource ? [resource] : undefined,
+        durationMs,
+      });
       return {
         resourceType: 'Bundle',
         type: 'history',
@@ -1009,7 +1049,7 @@ export class Repository extends FhirRepository implements Disposable {
     } catch (err) {
       const durationMs = Date.now() - startTime;
       this.logEvent(HistoryInteraction, AuditEventOutcome.MinorFailure, err, {
-        resource: { reference: `${resourceType}/${id}` },
+        resources: [{ reference: `${resourceType}/${id}` }],
         durationMs,
       });
       throw err;
@@ -1056,11 +1096,17 @@ export class Repository extends FhirRepository implements Disposable {
         this.removeHiddenFields(parsed as T, interactionsWithRead.vread)
       )) as WithId<T>;
       const durationMs = Date.now() - startTime;
-      this.logEvent(VreadInteraction, AuditEventOutcome.Success, undefined, { resource: versionReference, durationMs });
+      this.logEvent(VreadInteraction, AuditEventOutcome.Success, undefined, {
+        resources: [versionReference],
+        durationMs,
+      });
       return result;
     } catch (err) {
       const durationMs = Date.now() - startTime;
-      this.logEvent(VreadInteraction, AuditEventOutcome.MinorFailure, err, { resource: versionReference, durationMs });
+      this.logEvent(VreadInteraction, AuditEventOutcome.MinorFailure, err, {
+        resources: [versionReference],
+        durationMs,
+      });
       throw err;
     }
   }
@@ -1081,12 +1127,12 @@ export class Repository extends FhirRepository implements Disposable {
       }
       const durationMs = Date.now() - startTime;
       await this.postCommit(async () => {
-        this.logEvent(UpdateInteraction, AuditEventOutcome.Success, undefined, { resource: result, durationMs });
+        this.logEvent(UpdateInteraction, AuditEventOutcome.Success, undefined, { resources: [result], durationMs });
       });
       return result;
     } catch (err) {
       const durationMs = Date.now() - startTime;
-      this.logEvent(UpdateInteraction, AuditEventOutcome.MinorFailure, err, { resource, durationMs });
+      this.logEvent(UpdateInteraction, AuditEventOutcome.MinorFailure, err, { resources: [resource], durationMs });
       throw err;
     }
   }
@@ -1779,7 +1825,10 @@ export class Repository extends FhirRepository implements Disposable {
 
             // Delete auditing via AuditEvent; FHIR does not require a searchable Provenance per delete.
             await txRepo.postCommit(async () => {
-              txRepo.logEvent(DeleteInteraction, AuditEventOutcome.Success, undefined, { resource, durationMs });
+              txRepo.logEvent(DeleteInteraction, AuditEventOutcome.Success, undefined, {
+                resources: [resource],
+                durationMs,
+              });
             });
           },
           { resourceTypes: resourceType, source: 'repo.deleteResource' }
@@ -1795,7 +1844,7 @@ export class Repository extends FhirRepository implements Disposable {
     } catch (err) {
       const durationMs = Date.now() - startTime;
       this.logEvent(DeleteInteraction, AuditEventOutcome.MinorFailure, err, {
-        resource: { reference: `${resourceType}/${id}` },
+        resources: [{ reference: `${resourceType}/${id}` }],
         durationMs,
       });
       throw err;
@@ -1855,7 +1904,10 @@ export class Repository extends FhirRepository implements Disposable {
           const durationMs = Date.now() - startTime;
 
           await txRepo.postCommit(async () => {
-            txRepo.logEvent(PatchInteraction, AuditEventOutcome.Success, undefined, { resource: result, durationMs });
+            txRepo.logEvent(PatchInteraction, AuditEventOutcome.Success, undefined, {
+              resources: [result],
+              durationMs,
+            });
           });
           return result;
         },
@@ -1864,7 +1916,7 @@ export class Repository extends FhirRepository implements Disposable {
     } catch (err) {
       const durationMs = Date.now() - startTime;
       this.logEvent(PatchInteraction, AuditEventOutcome.MinorFailure, err, {
-        resource: { reference: `${resourceType}/${id}` },
+        resources: [{ reference: `${resourceType}/${id}` }],
         durationMs,
       });
       throw err;
@@ -2923,48 +2975,71 @@ export class Repository extends FhirRepository implements Disposable {
     return !!this.context.projectAdmin;
   }
 
+  private recordInteractionDuration(
+    subtype: AuditEventSubtype,
+    resourceType: string | undefined,
+    durationMs: number
+  ): void {
+    recordHistogramValue('medplum.fhir.interaction.' + subtype.code, durationMs / 1000, {
+      attributes: {
+        system: this.context.author.reference === 'system',
+        resourceType,
+      },
+    });
+  }
+
   /**
    * Logs an AuditEvent for a restful operation.
    * @param subtype - The AuditEvent subtype.
    * @param outcome - The AuditEvent outcome.
    * @param description - The description.  Can be a string, object, or Error.  Will be normalized to a string.
    * @param options -
-   * @param options.resource - Optional resource to associate with the AuditEvent.
+   * @param options.resources - Optional resource(s) to associate with the AuditEvent.
    * @param options.searchRequest - Optional search parameters to associate with the AuditEvent.
    * @param options.entityDetail - Optional tagged value pairs to record as detail on the AuditEvent's entity.
    * @param options.durationMs - Duration of the operation, used for generating metrics.
+   * @param options.skipDurationMetric - Set when the caller records the duration histogram itself.
    */
   private logEvent(
     subtype: AuditEventSubtype,
     outcome: AuditEventOutcome,
     description?: unknown,
     options?: {
-      resource?: Resource | Reference;
+      resources?: readonly (Resource | Reference)[];
       searchRequest?: SearchRequest;
       entityDetail?: AuditEventEntityDetail[];
       durationMs?: number;
+      skipDurationMetric?: boolean;
     }
   ): void {
-    const resource = options?.resource;
+    const resources = options?.resources;
     const isSystem = this.context.author.reference === 'system';
-    const resourceType = isResource(resource) ? resource?.resourceType : undefined;
-
-    if (options?.durationMs !== undefined && outcome === AuditEventOutcome.Success) {
-      const duration = options.durationMs / 1000; // Report duration in whole seconds
-      recordHistogramValue('medplum.fhir.interaction.' + subtype.code, duration, {
-        attributes: {
-          system: isSystem,
-          resourceType,
-        },
-      });
+    const resourceTypeCounts = new Map<string | undefined, number>();
+    for (const r of resources ?? EMPTY) {
+      const type = isResource(r) ? r.resourceType : undefined;
+      resourceTypeCounts.set(type, (resourceTypeCounts.get(type) ?? 0) + 1);
     }
-    incrementCounter(`medplum.fhir.interaction.${subtype.code}.count`, {
-      attributes: {
-        system: isSystem,
-        resourceType: isResource(resource) ? resource?.resourceType : undefined,
-        result: outcome === AuditEventOutcome.Success ? 'success' : 'failure',
-      },
-    });
+    if (resourceTypeCounts.size === 0) {
+      resourceTypeCounts.set(undefined, 1);
+    }
+    const resourceType = resourceTypeCounts.size === 1 ? resourceTypeCounts.keys().next().value : undefined;
+
+    if (options?.durationMs !== undefined && outcome === AuditEventOutcome.Success && !options.skipDurationMetric) {
+      this.recordInteractionDuration(subtype, resourceType, options.durationMs);
+    }
+    for (const [type, count] of resourceTypeCounts) {
+      incrementCounter(
+        `medplum.fhir.interaction.${subtype.code}.count`,
+        {
+          attributes: {
+            system: isSystem,
+            resourceType: type,
+            result: outcome === AuditEventOutcome.Success ? 'success' : 'failure',
+          },
+        },
+        count
+      );
+    }
 
     if (isSystem && (isReadOnlyAction(subtype) || resourceType === 'AuditEvent')) {
       // Don't log system read or audit events
@@ -2988,7 +3063,7 @@ export class Repository extends FhirRepository implements Disposable {
       outcome,
       {
         description: outcomeDesc,
-        resource,
+        resources,
         searchQuery: query,
         entityDetail: options?.entityDetail,
         durationMs: options?.durationMs,
@@ -2997,7 +3072,7 @@ export class Repository extends FhirRepository implements Disposable {
     );
     logAuditEvent(auditEvent);
 
-    if (getConfig().saveAuditEvents && isResource(resource) && resource?.resourceType !== 'AuditEvent') {
+    if (getConfig().saveAuditEvents && resources?.some((r) => isResource(r) && r.resourceType !== 'AuditEvent')) {
       auditEvent.id = this.generateId('AuditEvent');
       const profile = this.currentProject()?.defaultProfile?.find((o) => o.resourceType === 'AuditEvent')?.profile;
       if (profile?.length) {
