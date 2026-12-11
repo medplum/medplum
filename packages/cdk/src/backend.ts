@@ -484,8 +484,7 @@ export class BackEnd extends Construct {
     }
 
     if (config.bedrockEnabled) {
-      // AI providers: invoke any Bedrock model, directly or through cross-region inference profiles.
-      // Which projects use Bedrock is set per project, by the aiProvider system setting.
+      // Every model: which projects may use Bedrock is set per project, by the aiProvider system setting.
       // https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html
       this.taskRolePolicies.addStatements(
         new iam.PolicyStatement({

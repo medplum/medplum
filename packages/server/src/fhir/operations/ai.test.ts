@@ -6,7 +6,7 @@ import express from 'express';
 import type { Response } from 'supertest';
 import request from 'supertest';
 import type { Mock } from 'vitest';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { addTestUser, createTestProject, initTestAuth, withTestContext } from '../../test.setup';
@@ -407,6 +407,9 @@ describe('AI Operation', () => {
   test("Calls the project's Bedrock provider", async () => {
     vi.stubEnv('AWS_ACCESS_KEY_ID', 'AKIDEXAMPLE');
     vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'secret');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     const bedrockToken = await initTestAuth({
       project: { features: ['ai'], systemSetting: [{ name: 'aiProvider', valueString: 'bedrock' }] },
     });
@@ -432,7 +435,6 @@ describe('AI Operation', () => {
     const [url, init] = (global.fetch as Mock).mock.calls[0];
     expect(url).toMatch(/^https:\/\/bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com\/openai\/v1\/chat\/completions$/);
     expect(init.headers.authorization).toMatch(/^AWS4-HMAC-SHA256 /);
-    vi.unstubAllEnvs();
   });
 
   test('Missing model', async () => {

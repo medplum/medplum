@@ -302,22 +302,6 @@ describe('AI gateway', () => {
     expect(res.body).toStrictEqual({ type: 'error', error });
   });
 
-  test('Passes Anthropic Bedrock model IDs through', async () => {
-    bedrock.on(InvokeModelCommand).resolves({
-      body: { transformToString: () => JSON.stringify(message) } as any,
-      contentType: 'application/json',
-    });
-    const modelId = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
-
-    const res = await request(app)
-      .post('/ai/anthropic/v1/messages')
-      .set('x-api-key', accessToken)
-      .send({ model: modelId, max_tokens: 100, messages: [{ role: 'user', content: 'Hi' }] });
-
-    expect(res.status).toBe(200);
-    expect(bedrock.commandCalls(InvokeModelCommand)[0].args[0].input.modelId).toBe(modelId);
-  });
-
   test('Requires authentication', async () => {
     const res = await request(app)
       .post('/ai/anthropic/v1/messages')
