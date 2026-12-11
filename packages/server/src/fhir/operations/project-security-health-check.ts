@@ -3,6 +3,7 @@
 import type { Filter, SearchRequest, WithId } from '@medplum/core';
 import {
   accepted,
+  allOk,
   concatUrls,
   ContentType,
   createReference,
@@ -11,6 +12,7 @@ import {
   formatHumanName,
   getReferenceString,
   isReference,
+  notFound,
   Operator,
   parseSearchRequest,
   resolveId,
@@ -41,6 +43,7 @@ import { hasSmartResourceScopes } from '../../auth/utils';
 import { getConfig } from '../../config/loader';
 import { getAuthenticatedContext } from '../../context';
 import { getBinaryStorage } from '../../storage/loader';
+import { readStreamToString } from '../../util/streams';
 import type { SystemRepository } from '../repo';
 import { getProjectSystemRepo } from '../repo';
 import { makeOperationDefinition } from './definitions';
@@ -59,6 +62,7 @@ import {
 const HISTORY_PAGE_SIZE = 100;
 const MAX_CONCURRENT_READS = 5;
 const PERSON_PROFILE_TYPES = new Set(['Patient', 'Practitioner', 'RelatedPerson']);
+const MAX_REPORTS_SCANNED = 100;
 
 export const SECURITY_REPORT_IDENTIFIER_SYSTEM = 'https://medplum.com/fhir/project-security-health-check-report';
 export const SECURITY_REPORT_TYPE_TEXT = 'Security health check report';
@@ -121,7 +125,7 @@ const operation = makeOperationDefinition(
 /**
  * Handles `POST /Project/:id/$security-health-check`.
  * Starts an AsyncJob that reviews the project's memberships, clients and access policies against recommended
- * security practices and saves the result as a report.
+ * security practices and saves the result as a report, read with `$security-health-check-report`.
  * The job output holds only a reference to the saved DocumentReference, because AsyncJob readers are not limited
  * to project admins.
  * @param req - The FHIR request.
@@ -173,6 +177,26 @@ async function runSecurityHealthCheck(
 }
 
 /**
+ * Handles `GET /Project/:id/$security-health-check-report`.
+ * Returns the last report saved by `$security-health-check`.
+ * @param req - The FHIR request.
+ * @returns The saved report, or not found when the project has none.
+ */
+export async function projectSecurityHealthCheckReportHandler(req: FhirRequest): Promise<FhirResponse> {
+  const ctx = getAuthenticatedContext();
+  if (!canCheckProject(req.params.id)) {
+    return [forbidden];
+  }
+
+  await ctx.fhirRateLimiter?.recordSearch();
+
+  const systemRepo = await getProjectSystemRepo(req.params.id);
+  const project = await systemRepo.readResource<Project>('Project', req.params.id);
+  const saved = await readLatestReport(systemRepo, project);
+  return saved ? [allOk, saved] : [notFound];
+}
+
+/**
  * Returns true if the caller may check the project: a super admin, or an admin of that project.
  * Logins limited by SMART resource scopes are refused, because the report reads beyond those scopes.
  * @param projectId - The project to check.
@@ -190,6 +214,8 @@ function canCheckProject(projectId: string): boolean {
  * Saves a report as a DocumentReference with a JSON attachment, both written by the server.
  * The attachment Binary uses the Project as its security context, so only members who can read the Project can read it.
  * The DocumentReference holds no findings, because its readers are not limited the same way.
+ * `readLatestReport` trusts a report only when the DocumentReference and the Binary were both written by the server,
+ * the Binary uses the Project as its security context, and the attachment still matches its `hash`.
  * @param systemRepo - The system repository.
  * @param project - The checked project.
  * @param report - The operation output.
@@ -235,6 +261,47 @@ async function saveReport(
       },
     ],
   });
+}
+
+/**
+ * Loads the newest report the server saved for the project.
+ * Reports not saved by `saveReport`, or whose attachment no longer matches its hash, are skipped.
+ * @param systemRepo - The system repository.
+ * @param project - The project.
+ * @returns The saved operation output, or undefined when none is found.
+ */
+async function readLatestReport(
+  systemRepo: SystemRepository,
+  project: WithId<Project>
+): Promise<Parameters | undefined> {
+  const bundle = await systemRepo.search<DocumentReference>({
+    resourceType: 'DocumentReference',
+    filters: [
+      { code: '_project', operator: Operator.EQUALS, value: project.id },
+      { code: 'identifier', operator: Operator.EQUALS, value: `${SECURITY_REPORT_IDENTIFIER_SYSTEM}|` },
+    ],
+    sortRules: [{ code: '_lastUpdated', descending: true }],
+    count: MAX_REPORTS_SCANNED,
+  });
+  for (const entry of bundle.entry ?? []) {
+    const doc = entry.resource;
+    const attachment = doc?.content[0]?.attachment;
+    if (doc?.meta?.author?.reference !== 'system' || !attachment?.url?.startsWith('Binary/') || !attachment.hash) {
+      continue;
+    }
+    const binary = await systemRepo.readReference<Binary>({ reference: attachment.url }).catch(() => undefined);
+    if (
+      binary?.meta?.author?.reference !== 'system' ||
+      binary.securityContext?.reference !== getReferenceString(project)
+    ) {
+      continue;
+    }
+    const content = await readStreamToString(await getBinaryStorage().readBinary(binary));
+    if (createHash('sha256').update(content).digest('base64') === attachment.hash) {
+      return JSON.parse(content) as Parameters;
+    }
+  }
+  return undefined;
 }
 
 async function loadSecurityCheckInput(
