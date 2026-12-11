@@ -4,6 +4,8 @@ import { runInLambda } from '../cloud/aws/execute';
 import { runInLambdaStreaming } from '../cloud/aws/executestreaming';
 import { executeFissionBot } from '../cloud/fission/execute';
 import { getConfig } from '../config/loader';
+import { AuthenticatedRequestContext, tryGetRequestContext } from '../context';
+import { isPackageCodeLogin } from '../fhir/accesspolicy';
 import { recordHistogramValue } from '../otel/otel';
 import { AuditEventOutcome, createBotAuditEvent } from '../util/auditevent';
 import type { BotExecutionContext, BotExecutionRequest, BotExecutionResult } from './types';
@@ -12,6 +14,7 @@ import {
   getBotSecrets,
   getRunAsProject,
   isBotEnabledForProject,
+  isPackageBot,
   logBotCallerSmartScopes,
   normalizeBotExecutionResult,
   writeBotInputToStorage,
@@ -43,7 +46,9 @@ export async function executeBot(request: BotExecutionRequest): Promise<BotExecu
     logBotCallerSmartScopes(request);
     const context: BotExecutionContext = {
       ...request,
-      accessToken: await getBotAccessToken(bot, runAs),
+      // Package code runs as its caller, but never with the caller's admin rights. Any bot package code executes
+      // runs as package code too, so it cannot regain those rights through a bot that has them.
+      accessToken: await getBotAccessToken(bot, runAs, isCallerPackageCode() || (await isPackageBot(bot, project))),
       secrets: await getBotSecrets(bot, runAs),
     };
 
@@ -79,4 +84,11 @@ export async function executeBot(request: BotExecutionRequest): Promise<BotExecu
     result.logResult
   );
   return result;
+}
+
+// Whether the request executing the bot comes from package code. Bots run by a subscription or cron job have no
+// such caller: they run their own code as themselves.
+function isCallerPackageCode(): boolean {
+  const ctx = tryGetRequestContext();
+  return ctx instanceof AuthenticatedRequestContext && isPackageCodeLogin(ctx.login);
 }

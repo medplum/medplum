@@ -15,6 +15,8 @@ import type { Request, Response } from 'express';
 import { executeBot } from '../../bots/execute';
 import type { BotExecutionResult } from '../../bots/types';
 import {
+  acceptsEventStream,
+  createBotResponseStream,
   getBotBodyInput,
   getBotDefaultHeaders,
   getBotProjectMembership,
@@ -27,23 +29,6 @@ import { searchUnique } from '../searchunique';
 import { sendAsyncResponse } from './utils/asyncjobexecutor';
 
 export const DEFAULT_VM_CONTEXT_TIMEOUT = 10000;
-
-/**
- * Response headers that describe the connection or where the message ends.
- * These belong to the server: a streaming bot only supplies a body of unknown length.
- * If a bot could declare the end of its own response (i.e., "Content-Length: 0") and keep writing,
- * those bytes would be read as the response to the next request on a connection reused by a reverse proxy.
- */
-const SERVER_CONTROLLED_HEADERS = new Set([
-  'connection',
-  'content-length',
-  'keep-alive',
-  'proxy-connection',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-]);
 
 /**
  * Handles HTTP requests for the execute operation.
@@ -91,29 +76,8 @@ async function executeOperation(req: Request, res: Response): Promise<OperationO
   const bot = await ctx.systemRepo.readResource<Bot>('Bot', userBot.id);
 
   // Check if client accepts streaming and bot supports it
-  const acceptsStreaming = bot.streamingEnabled && req.header('Accept')?.includes('text/event-stream');
-  let responseStream: BotResponseStream | undefined = undefined;
-  if (acceptsStreaming) {
-    // Create a BotResponseStream that wraps the Express response.
-    // Bot must call startStreaming() before write() to commit headers.
-    responseStream = Object.assign(res, {
-      startStreaming: (statusCode: number, headers: Record<string, string>): void => {
-        if (!res.headersSent) {
-          // Only final status codes: a 1xx response is not the end of the HTTP exchange
-          if (!Number.isInteger(statusCode) || statusCode < 200 || statusCode > 599) {
-            throw new OperationOutcomeError(badRequest(`Invalid streaming status code: ${statusCode}`));
-          }
-          res.status(statusCode);
-          for (const [key, value] of Object.entries(headers)) {
-            if (!SERVER_CONTROLLED_HEADERS.has(key.toLowerCase())) {
-              res.setHeader(key, value);
-            }
-          }
-          res.flushHeaders();
-        }
-      },
-    }) as BotResponseStream;
-  }
+  const acceptsStreaming = bot.streamingEnabled && acceptsEventStream(req.headers);
+  const responseStream: BotResponseStream | undefined = acceptsStreaming ? createBotResponseStream(res) : undefined;
 
   // Execute the bot
   // If the request is HTTP POST, then the body is the input

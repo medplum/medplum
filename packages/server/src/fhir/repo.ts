@@ -15,6 +15,7 @@ import {
   allOk,
   append,
   badRequest,
+  catalogResourceTypes,
   copyElement,
   deepClone,
   deepEquals,
@@ -124,6 +125,7 @@ import { addSubscriptionJobs } from '../workers/subscription';
 import { checkWebSocketSubscriptionLimit } from '../ws/subscriptions';
 import { FhirQuotaCost } from './fhirquota';
 import { logAsyncJobAccess } from './operations/utils/asyncjobexecutor';
+import { PackageInstallTagSystem } from './operations/utils/packages';
 import { clamp, makeOperationDefinitionParameter, parseParametersFromDefinitions } from './operations/utils/parameters';
 import { getPatients } from './patient';
 import { preCommitValidation } from './precommit';
@@ -263,8 +265,10 @@ function addSyntheticR4ProjectIfMissing(context: RepositoryContext): void {
  * Returns the project IDs a caller may read for the given resource type.
  *
  * Linked projects are readable when they export the resource type or export nothing. Project admin
- * resource types never cross a link, except `Project` and `AccessPolicy`, so memberships can
- * reference access policies shared by linked projects.
+ * resource types never cross a link, except `Project`; `AccessPolicy`, so memberships can reference
+ * access policies shared by linked projects; and the catalog types `Package` and `PackageRelease`,
+ * which cross only to a project that lists them in `exportedResourceType`. Exporting nothing means
+ * exporting everything, and an ordinary linked project must not become a catalog by accident.
  * @param projects - Projects the caller may access; the first is the caller's own.
  * @param resourceType - The resource type being read.
  * @returns The permitted project IDs, or undefined if all projects are permitted.
@@ -283,15 +287,25 @@ export function getPermittedProjectIds(
   if (
     resourceType !== 'Project' &&
     resourceType !== 'AccessPolicy' &&
-    projectAdminResourceTypes.includes(resourceType)
+    projectAdminResourceTypes.includes(resourceType) &&
+    !catalogResourceTypes.includes(resourceType)
   ) {
     // If the resource type is a project admin resource, only include the current project (the first project)
-    // AccessPolicy is exempt so memberships can reference policies shared by linked projects
+    // AccessPolicy is exempt so memberships can reference policies shared by linked projects.
+    // Catalog resource types (Package, PackageRelease) are exempt so a project admin can browse and
+    // install packages published in a linked catalog project; they are read-only to project admins.
     return projectIds;
   }
 
+  const catalogType = catalogResourceTypes.includes(resourceType);
   for (let i = 1; i < projects.length; i++) {
     const project = projects[i];
+    if (catalogType) {
+      if (project.exportedResourceType?.includes(resourceType as ResourceType)) {
+        projectIds.push(project.id);
+      }
+      continue;
+    }
     if (
       resourceType === 'Project' || // When searching for projects, include all projects
       !project.exportedResourceType?.length || // Include projects that do not specify exported resource types
@@ -1158,6 +1172,7 @@ export class Repository extends FhirRepository implements Disposable {
     }
 
     const restoredFields = this.restoreReadonlyFields(validatedResource, existing);
+    this.keepPackageInstallTags(validatedResource, existing);
     // replaceConditionalReferences rewrites nested references in place, so it needs a resource
     // that shares no structure with validatedResource or the cached existing resource.
     let updated = await rewriteAttachments(RewriteMode.REFERENCE, this, deepClone(validatedResource));
@@ -2873,6 +2888,25 @@ export class Repository extends FhirRepository implements Disposable {
       }
     }
     return original ? fieldsToRestore : EMPTY;
+  }
+
+  /**
+   * Keeps the package install tags of the stored version on an update by anyone other than an admin.
+   * A bot carrying one runs as package code, without its caller's admin rights, so that code must not be able to
+   * lift the restriction by removing the tag from its own bot.
+   * @param input - The resource being written, updated in place.
+   * @param original - The stored version, if any.
+   */
+  private keepPackageInstallTags<T extends Resource>(input: T, original: T | undefined): void {
+    if (!original || this.isSuperAdmin() || this.isProjectAdmin()) {
+      return;
+    }
+    const installTags = original.meta?.tag?.filter((tag) => tag.system === PackageInstallTagSystem);
+    if (!installTags?.length) {
+      return;
+    }
+    const otherTags = (input.meta?.tag ?? []).filter((tag) => tag.system !== PackageInstallTagSystem);
+    input.meta = { ...input.meta, tag: [...otherTags, ...installTags] };
   }
 
   /**

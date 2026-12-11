@@ -338,7 +338,7 @@ describe('useSpacesConversation', () => {
 
       await waitFor(() => expect(result.current.status).toBe('idle'));
       expect(medplum.searchOne).toHaveBeenCalledWith('Bot', {
-        identifier: 'https://www.medplum.com/bots|ai-fhir-request-tools',
+        identifier: 'https://www.medplum.com/bots/spaces|ai-fhir-request-tools',
         _sort: '-_lastUpdated',
       });
       expect(medplum.executeBot).toHaveBeenCalledWith('bot-1', expect.anything());
