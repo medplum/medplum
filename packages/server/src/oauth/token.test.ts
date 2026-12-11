@@ -1195,6 +1195,36 @@ describe('OAuth2 Token', () => {
     expect(res3.body.refresh_token).toBeDefined();
   });
 
+  test('Refresh token success for the Medplum CLI', async () => {
+    const res = await request(app).post('/auth/login').type('json').send({
+      email,
+      password,
+      clientId: 'medplum-cli',
+      redirectUri: 'http://localhost:9615',
+      codeChallenge: 'xyz',
+      codeChallengeMethod: 'plain',
+      scope: 'openid offline_access',
+    });
+    expect(res).toHaveStatus(200);
+
+    const res2 = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: 'authorization_code',
+      client_id: 'medplum-cli',
+      code: res.body.code,
+      code_verifier: 'xyz',
+      redirect_uri: 'http://localhost:9615',
+    });
+    expect(res2).toHaveStatus(200);
+    expect(res2.body.refresh_token).toBeDefined();
+
+    const res3 = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: 'refresh_token',
+      refresh_token: res2.body.refresh_token,
+    });
+    expect(res3).toHaveStatus(200);
+    expect(res3.body.access_token).toBeDefined();
+  });
+
   test('Refresh token failed for no refresh secret', async () => {
     const res = await request(app).post('/auth/login').type('json').send({
       email,

@@ -107,6 +107,7 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'recordCacheRead',
   'assertUsable',
   'authorizeBinarySecurityContext',
+  'canReadBinarySecurityContext',
   'shouldAddBackgroundJobs',
   'redactWriteResult',
 ]);
@@ -229,6 +230,7 @@ const guardedInvocations: MethodInvocation[] = [
     kind: 'method',
     invoke: (repo) => repo.canPerformInteractionById(AccessPolicyInteraction.READ, 'Patient', guardedPatient.id),
   },
+  { name: 'toCallerView', kind: 'method', invoke: (repo) => repo.toCallerView(guardedPatient) },
 
   // Writes
   {
