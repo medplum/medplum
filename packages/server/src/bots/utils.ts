@@ -243,8 +243,8 @@ export function isBotEnabledForProject(project: Project): boolean {
  *
  * A bot is code, not authority, so the bot may live in a linked project. The link is what makes
  * that safe, and it must be checked wherever a bot is resolved on an unscoped system repo from a
- * user-controlled id or reference string (Subscription endpoints, Cron targets, webhook
- * memberships), which would otherwise reach a bot in any project at all.
+ * user-controlled id or reference string (Subscription endpoints, Cron targets), which would otherwise
+ * reach a bot in any project at all.
  * @param project - The project that names the bot.
  * @param bot - The bot to run.
  * @returns True if the bot's project is the given project or a link that exports Bot.

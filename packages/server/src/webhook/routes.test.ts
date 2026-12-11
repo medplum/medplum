@@ -8,6 +8,7 @@ import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
+import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
 import { createTestProject } from '../test.setup';
 
 const cjsCode = `
@@ -186,8 +187,7 @@ describe('Anonymous webhooks', () => {
       .set('Content-Type', ContentType.TEXT)
       .set('x-signature', 'signature')
       .send('input');
-    expect(res).toHaveStatus(403);
-    expect(res.text).toStrictEqual('ProjectMembership must be for a Bot resource');
+    expect(res).toHaveStatus(404);
   });
 
   test('Success with default result', async () => {
@@ -197,6 +197,17 @@ describe('Anonymous webhooks', () => {
       .set('x-signature', 'signature')
       .send('input');
     expect(res).toHaveStatus(200);
+  });
+
+  test('Deleted membership', async () => {
+    const [, membership] = await createWebhookBot('Deleted membership bot', cjsCode);
+    await (await getProjectSystemRepo(project)).deleteResource('ProjectMembership', membership.id);
+    const res = await request(app)
+      .post(`/webhook/${membership.id}`)
+      .set('Content-Type', ContentType.TEXT)
+      .set('x-signature', 'signature')
+      .send('input');
+    expect(res).toHaveStatus(404);
   });
 
   test('Success with OperationOutcome', async () => {
@@ -309,5 +320,64 @@ describe('Anonymous webhooks', () => {
       .send('input');
     expect(res4).toHaveStatus(403);
     expect(res4.text).toStrictEqual('ProjectMembership must have an Access Policy');
+  });
+
+  async function createLinkedBotMembership(
+    botProject: WithId<Project>,
+    linkedBot: WithId<Bot>
+  ): Promise<WithId<ProjectMembership>> {
+    const { project: memberProject, accessPolicy: memberPolicy } = await createTestProject({
+      project: { link: [{ project: createReference(botProject) }] },
+      accessPolicy: { resource: [{ resourceType: '*' }] },
+    });
+    return getGlobalSystemRepo().createResource<ProjectMembership>({
+      resourceType: 'ProjectMembership',
+      project: createReference(memberProject),
+      user: createReference(linkedBot),
+      profile: createReference(linkedBot),
+      accessPolicy: createReference(memberPolicy),
+    });
+  }
+
+  test('Bot in linked project that exports Bot', async () => {
+    const membership = await createLinkedBotMembership(project, bot);
+    const input = { test: 'linked' };
+    const res = await request(app)
+      .post(`/webhook/${membership.id}`)
+      .set('Content-Type', ContentType.JSON)
+      .set('x-signature', 'signature')
+      .send(JSON.stringify(input));
+    expect(res).toHaveStatus(200);
+    expect(res.body).toEqual(input);
+  });
+
+  test('Bot in linked project that does not export Bot', async () => {
+    const { project: botProject } = await createTestProject({ project: { exportedResourceType: ['Patient'] } });
+    const hiddenBot = await (await getProjectSystemRepo(botProject)).createResource<Bot>({
+      resourceType: 'Bot',
+      meta: { project: botProject.id },
+      name: 'Hidden bot',
+      publicWebhook: true,
+    });
+    const membership = await createLinkedBotMembership(botProject, hiddenBot);
+    const res = await request(app)
+      .post(`/webhook/${membership.id}`)
+      .set('Content-Type', ContentType.JSON)
+      .set('x-signature', 'signature')
+      .send(JSON.stringify({ test: 'hidden' }));
+    expect(res).toHaveStatus(404);
+    expect(res.body).not.toEqual({ test: 'hidden' });
+  });
+
+  test('Deleted bot', async () => {
+    const [deletedBot, membership] = await createWebhookBot('Deleted bot', cjsCode);
+    await (await getProjectSystemRepo(project)).deleteResource('Bot', deletedBot.id);
+    const res = await request(app)
+      .post(`/webhook/${membership.id}`)
+      .set('Content-Type', ContentType.JSON)
+      .set('x-signature', 'signature')
+      .send(JSON.stringify({ test: 'deleted' }));
+    expect(res).toHaveStatus(404);
+    expect(res.body).not.toEqual({ test: 'deleted' });
   });
 });

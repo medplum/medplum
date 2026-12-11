@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { getStatus, OperationOutcomeError } from '@medplum/core';
-import type { Bot, Project, ProjectMembership } from '@medplum/fhirtypes';
+import type { Bot, ProjectMembership } from '@medplum/fhirtypes';
 import { json } from 'body-parser';
 import type { ErrorRequestHandler, Response } from 'express';
 import express from 'express';
@@ -10,10 +10,10 @@ import { vi } from 'vitest';
 import * as bots from '../bots/execute';
 import { buildLambdaPayload } from '../cloud/aws/execute';
 import { loadTestConfig } from '../config/loader';
+import * as accesspolicy from '../fhir/accesspolicy';
 import * as repo from '../fhir/repo';
 import { webhookHandler } from './routes';
 
-const project: Project = { resourceType: 'Project', id: 'test-project' };
 const bot: Bot = { resourceType: 'Bot', id: 'test-bot', meta: { project: 'test-project' }, publicWebhook: true };
 const membership: ProjectMembership = {
   resourceType: 'ProjectMembership',
@@ -47,10 +47,10 @@ beforeEach(() => {
   vi.spyOn(repo, 'getGlobalSystemRepo').mockReturnValue({
     readResource: vi.fn().mockResolvedValue(membership),
   } as unknown as repo.SystemRepository);
-  vi.spyOn(repo, 'getProjectSystemRepo').mockResolvedValue({
-    readReference: vi.fn().mockResolvedValue(bot),
-    readResource: vi.fn().mockResolvedValue(project),
-  } as unknown as repo.SystemRepository);
+  vi.spyOn(accesspolicy, 'getRepoForProject').mockResolvedValue({
+    readCompleteResource: vi.fn().mockResolvedValue(bot),
+    [Symbol.dispose]: vi.fn(),
+  } as unknown as repo.Repository);
   vi.spyOn(bots, 'executeBot').mockImplementation(async ({ input }) => ({
     success: true,
     logResult: '',

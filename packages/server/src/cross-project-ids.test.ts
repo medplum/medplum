@@ -6,23 +6,26 @@ import type {
   AccessPolicy,
   Bot,
   ClientApplication,
+  Login,
   Patient,
   Practitioner,
   Project,
   ProjectMembership,
   Resource,
   User,
+  UserSecurityRequest,
 } from '@medplum/fhirtypes';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
+import { vi } from 'vitest';
 import { initApp, shutdownApp } from './app';
 import { loadTestConfig } from './config/loader';
 import type { SystemRepository } from './fhir/repo';
 import { getProjectSystemRepo } from './fhir/repo';
-import { addTestUser, createTestProject, withTestContext } from './test.setup';
+import { addTestUser, createTestProject, setupRecaptchaMock, withTestContext } from './test.setup';
 
-type Attacker = { project: WithId<Project>; accessToken: string; onBehalfOf: string };
+type Attacker = { project: WithId<Project>; accessToken: string; userAccessToken: string; onBehalfOf: string };
 
 type Endpoint = {
   name: string;
@@ -146,6 +149,104 @@ const endpoints: Endpoint[] = [
     send: (agent, id, attacker) =>
       agent.post('/auth/preauthorize').set('X-Medplum-On-Behalf-Of', attacker.onBehalfOf).send({ clientId: id }),
   },
+  {
+    name: '/webhook/:id with another Project Bot',
+    create: (systemRepo, project) =>
+      systemRepo.createResource<Bot>({
+        resourceType: 'Bot',
+        name: 'Victim Bot',
+        publicWebhook: true,
+        meta: { project: project.id },
+      }),
+    send: (agent, id, attacker) =>
+      withTestContext(async () => {
+        const attackerRepo = await getProjectSystemRepo(attacker.project);
+        const policy = await attackerRepo.createResource<AccessPolicy>({
+          resourceType: 'AccessPolicy',
+          meta: { project: attacker.project.id },
+        });
+        const membership = await attackerRepo.createResource<ProjectMembership>({
+          resourceType: 'ProjectMembership',
+          project: createReference(attacker.project),
+          user: { reference: 'Bot/' + id },
+          profile: { reference: 'Bot/' + id },
+          accessPolicy: createReference(policy),
+        });
+        return agent.post(`/webhook/${membership.id}`).set('Content-Type', ContentType.TEXT).send('hello');
+      }),
+  },
+  {
+    name: '/auth/revoke',
+    create: (systemRepo) =>
+      systemRepo.createResource<Login>({
+        resourceType: 'Login',
+        user: { reference: 'User/' + randomUUID() },
+        authMethod: 'password',
+        authTime: new Date().toISOString(),
+      }),
+    send: (agent, id, attacker) =>
+      agent
+        .post('/auth/revoke')
+        .set('Authorization', 'Bearer ' + attacker.userAccessToken)
+        .send({ loginId: id }),
+  },
+  ...(
+    [
+      ['setpassword', 'reset', false],
+      ['setpassword', 'reset', true],
+      ['verifyemail', 'verify-email', false],
+      ['verifyemail', 'invite', false],
+    ] as const
+  ).map(([route, type, used]): Endpoint => ({
+    name: `/auth/${route} with ${used ? 'a used' : 'an unused'} ${type} request and the wrong secret`,
+    create: (systemRepo) =>
+      systemRepo.createResource<UserSecurityRequest>({
+        resourceType: 'UserSecurityRequest',
+        type,
+        used,
+        user: { reference: 'User/' + randomUUID() },
+        secret: randomUUID(),
+      }),
+    send: (agent, id) => agent.post(`/auth/${route}`).send({ id, secret: randomUUID(), password: randomUUID() }),
+    status: 400,
+    text: 'Incorrect secret',
+  })),
+  {
+    name: '/auth/newuser with clientId',
+    create: (systemRepo, project) =>
+      systemRepo.createResource<ClientApplication>({
+        resourceType: 'ClientApplication',
+        secret: randomUUID(),
+        meta: { project: project.id },
+      }),
+    send: (agent, id, attacker) =>
+      agent.post('/auth/newuser').send({
+        firstName: 'Mallory',
+        lastName: 'Test',
+        email: `mallory${randomUUID()}@example.com`,
+        password: 'password!@#',
+        recaptchaToken: 'xyz',
+        clientId: id,
+        projectId: attacker.project.id,
+      }),
+    status: 400,
+    text: 'Invalid client',
+  },
+  {
+    name: '/auth/newuser with projectId',
+    create: (systemRepo) => systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Victim' }),
+    send: (agent, id) =>
+      agent.post('/auth/newuser').send({
+        firstName: 'Mallory',
+        lastName: 'Test',
+        email: `mallory${randomUUID()}@example.com`,
+        password: 'password!@#',
+        recaptchaToken: 'xyz',
+        projectId: id,
+      }),
+    status: 400,
+    text: 'Project does not allow open registration',
+  },
 ];
 
 describe('Resource IDs of other Projects', () => {
@@ -155,8 +256,13 @@ describe('Resource IDs of other Projects', () => {
   beforeAll(async () => {
     await initApp(app, await loadTestConfig());
     const { project, accessToken } = await createTestProject({ withAccessToken: true, membership: { admin: true } });
-    const { profile } = await withTestContext(() => addTestUser(project));
-    attacker = { project, accessToken, onBehalfOf: getReferenceString(profile) };
+    const { profile, accessToken: userAccessToken } = await withTestContext(() => addTestUser(project));
+    attacker = { project, accessToken, userAccessToken, onBehalfOf: getReferenceString(profile) };
+  });
+
+  beforeEach(() => {
+    vi.spyOn(globalThis, 'fetch');
+    setupRecaptchaMock(true);
   });
 
   afterAll(async () => {

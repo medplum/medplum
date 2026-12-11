@@ -37,6 +37,7 @@ import { getGlobalSystemRepo } from '../fhir/repo';
 import { getTopicForUser } from '../fhircast/utils';
 import { getLogger } from '../logger';
 import { LogThrottle } from '../util/logthrottle';
+import { isNotFoundOrGone } from '../util/not-found';
 import { getProjectIdFromUrl, getProjectScopedUrl, safeFetch } from '../util/url';
 import { validateClientCert } from './cert';
 import type { MedplumRefreshTokenClaims } from './keys';
@@ -1054,6 +1055,9 @@ async function parseMtlsClientCertificate(req: Request, encodedHeader: string | 
   try {
     client = await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
   } catch (err) {
+    if (isNotFoundOrGone(err)) {
+      return { error: 'Invalid client' };
+    }
     return { error: `Error reading client: ${normalizeErrorString(err)}` };
   }
 

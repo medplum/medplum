@@ -131,6 +131,20 @@ describe('New user', () => {
     expect(res2).toHaveStatus(200);
     expect(await getUserByEmailWithoutProject(patientEmail)).toBeUndefined();
     expect(await getUserByEmailInProject(patientEmail, project.id)).toBeDefined();
+
+    // An empty projectId also takes the project from clientId
+    const patientEmail2 = `patient${randomUUID()}@example.com`;
+    const res3 = await request(app).post('/auth/newuser').type('json').send({
+      firstName: 'Patient',
+      lastName: 'Two',
+      email: patientEmail2,
+      password: 'password!@#',
+      recaptchaToken: 'xyz',
+      projectId: '',
+      clientId: client.id,
+    });
+    expect(res3).toHaveStatus(200);
+    expect(await getUserByEmailInProject(patientEmail2, project.id)).toBeDefined();
   });
 
   test('Missing recaptcha', async () => {
@@ -624,7 +638,7 @@ describe('New user', () => {
           severity: 'error',
           code: 'invalid',
           details: {
-            text: 'Client and project do not match',
+            text: 'Invalid client',
           },
         },
       ],
@@ -658,7 +672,8 @@ describe('New user', () => {
         password,
         recaptchaToken: 'xyz',
       });
-    expect(res6).toHaveStatus(404);
+    expect(res6).toHaveStatus(400);
+    expect(res6.body.issue[0].details.text).toBe('Invalid client');
     expect(res6.body.login).toBeUndefined();
     expect(res6.body.code).toBeUndefined();
   });

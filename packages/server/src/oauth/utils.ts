@@ -14,6 +14,7 @@ import {
   isJwt,
   isString,
   isUUID,
+  notFound,
   OperationOutcomeError,
   Operator,
   parseJWTPayload,
@@ -64,6 +65,7 @@ import {
   LoginEvent,
   UserAuthenticationEvent,
 } from '../util/auditevent';
+import { isNotFoundOrGone } from '../util/not-found';
 import {
   getNormalizedPath,
   getProjectIdFromUrl,
@@ -157,7 +159,15 @@ export async function getClientApplication(clientId: string): Promise<ClientAppl
     return standardClient;
   }
   const systemRepo = getGlobalSystemRepo();
-  return systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
+  try {
+    return await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
+  } catch (err) {
+    // A deleted client answers like a missing one
+    if (isNotFoundOrGone(err)) {
+      throw new OperationOutcomeError(notFound);
+    }
+    throw err;
+  }
 }
 
 export async function tryLogin(request: LoginRequest): Promise<WithId<Login>> {

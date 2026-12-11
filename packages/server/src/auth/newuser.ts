@@ -12,6 +12,7 @@ import { sendOutcome } from '../fhir/outcomes';
 import { getGlobalSystemRepo } from '../fhir/repo';
 import { globalLogger } from '../logger';
 import { getUserByEmailInProject, getUserByEmailWithoutProject, tryLogin } from '../oauth/utils';
+import { readIfPresent } from '../util/not-found';
 import {
   emailField,
   makeValidationMiddleware,
@@ -50,15 +51,14 @@ export async function newUserHandler(req: Request, res: Response): Promise<void>
   const clientId = req.body.clientId;
   let client: ClientApplication | undefined = undefined;
   if (clientId) {
-    client = await getGlobalSystemRepo().readResource<ClientApplication>('ClientApplication', clientId);
-    if (projectId) {
-      if (client.meta?.project !== projectId) {
-        sendOutcome(res, badRequest('Client and project do not match'));
-        return;
-      }
-    } else {
-      projectId = client.meta?.project;
+    client = await readIfPresent(() =>
+      getGlobalSystemRepo().readResource<ClientApplication>('ClientApplication', clientId)
+    );
+    if (!client || (projectId && client.meta?.project !== projectId)) {
+      sendOutcome(res, badRequest('Invalid client'));
+      return;
     }
+    projectId ||= client.meta?.project;
   }
 
   if (config.newProjectRegistrationEnabled === false && (!projectId || projectId === 'new')) {
@@ -78,16 +78,12 @@ export async function newUserHandler(req: Request, res: Response): Promise<void>
   }
 
   if (projectId && projectId !== 'new') {
-    let project: Project;
-    try {
-      project = await getGlobalSystemRepo().readResource<Project>('Project', projectId);
-    } catch (err) {
-      sendOutcome(res, normalizeOperationOutcome(err));
-      return;
-    }
-    const registrationOutcome = projectRegistrationAllowed(project);
-    if (registrationOutcome) {
-      sendOutcome(res, registrationOutcome);
+    const registrationProjectId = projectId;
+    const project = await readIfPresent(() =>
+      getGlobalSystemRepo().readResource<Project>('Project', registrationProjectId)
+    );
+    if (!project || projectRegistrationAllowed(project)) {
+      sendOutcome(res, badRequest('Project does not allow open registration'));
       return;
     }
   }

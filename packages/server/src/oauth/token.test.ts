@@ -2964,7 +2964,7 @@ describe('OAuth2 Token', () => {
       });
     expect(res).toHaveStatus(400);
     expect(res.body.error).toStrictEqual('invalid_request');
-    expect(res.body.error_description).toBe('Error reading client: Not found');
+    expect(res.body.error_description).toBe('Invalid client');
   });
 
   test('mTLS error missing trust store', async () => {
