@@ -12,6 +12,7 @@ import { registerNew } from '../../auth/register';
 import { loadTestConfig } from '../../config/loader';
 import { addTestUser, setupRecaptchaMock, withTestContext } from '../../test.setup';
 import { getUserFhirQuota } from '../fhirquota';
+import { getProjectSystemRepo } from '../repo';
 
 const fetchMock = vi.spyOn(globalThis, 'fetch');
 const app = express();
@@ -329,14 +330,12 @@ describe('Project $rate-limits operation', () => {
     // Generate activity so quota fields are included in the response
     await request(app).get('/fhir/R4/Patient').set('Authorization', `Bearer ${member.accessToken}`);
 
-    const updateRes = await request(app)
-      .put(`/fhir/R4/ProjectMembership/${memberMembership.id}`)
-      .set('Authorization', `Bearer ${admin.accessToken}`)
-      .send({
-        ...memberMembership,
-        userConfiguration: { reference: `UserConfiguration/${otherConfigRes.body.id}` },
-      });
-    expect(updateRes.status).toBe(200);
+    // The API rejects cross-project references on write, so seed the invalid state directly
+    const systemRepo = await getProjectSystemRepo(admin.project);
+    await systemRepo.updateResource<ProjectMembership>({
+      ...memberMembership,
+      userConfiguration: { reference: `UserConfiguration/${otherConfigRes.body.id}` },
+    });
 
     const res = await request(app)
       .get(`/fhir/R4/Project/${admin.project.id}/$rate-limits?membershipId=${memberMembership.id}`)
