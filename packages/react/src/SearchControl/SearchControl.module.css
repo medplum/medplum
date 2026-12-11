@@ -27,6 +27,65 @@
   height: 43px;
 }
 
+.resizableHeader {
+  position: relative;
+}
+
+/* Hit area along the column's right edge; the visible line is drawn by ::after. */
+.resizeHandle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  width: 9px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+/* Always-visible divider so users can see the columns are resizable. */
+.resizeHandle::after {
+  content: '';
+  position: absolute;
+  top: 25%;
+  right: 0;
+  width: 1px;
+  height: 50%;
+  background-color: light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-3));
+  transition:
+    top 100ms ease,
+    height 100ms ease,
+    width 100ms ease,
+    background-color 100ms ease;
+}
+
+.resizableHeader:hover .resizeHandle::after {
+  background-color: light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-1));
+}
+
+.resizeHandle:hover::after,
+.resizeHandle:focus-visible::after,
+.resizeHandle[data-active]::after {
+  top: 0;
+  width: 3px;
+  height: 100%;
+  background-color: var(--mantine-primary-color-filled);
+}
+
+/* Once columns have fixed widths, truncate header titles instead of overflowing into the next column. */
+.table[data-fixed-layout] .control {
+  max-width: 100%;
+}
+
+.table[data-fixed-layout] .columnTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .toolbar {
   border-bottom: 1px solid light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-4));
 }
