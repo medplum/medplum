@@ -336,33 +336,60 @@ export function trackJobMetrics<TData, TResult, TName extends string>(
 }
 
 /**
- * Applies the configured global concurrency limit to a queue.
+ * Applies the configured global concurrency and rate limits to a queue.
  *
- * Global concurrency is a queue-level property persisted in Redis, so it must be set imperatively
- * rather than through queue/worker constructor options. When `globalConcurrency` is configured, the
- * limit is set; when it is omitted, any previously-set limit is removed so that clearing the config
- * takes effect on the next startup.
+ * Both limits are queue-level properties persisted in Redis and enforced across every worker for the
+ * queue, so they must be set imperatively rather than through queue/worker constructor options. Each
+ * configured limit is set; each omitted limit is removed so that clearing the config takes effect on
+ * the next startup.
  *
- * If the underlying Redis command fails, the error is allowed to propagate: it is unsafe to start
- * the workers without the configured global concurrency applied, so the caller should let startup
- * fail rather than run with the wrong limit.
- * @deprecated `globalConcurrency` is deprecated in favor of `limiter`; remove in Medplum v6.
- * @param queue - The queue to apply the limit to.
+ * The config is validated before anything is written to Redis. If it is invalid, or an underlying
+ * Redis command fails, the error is allowed to propagate: it is unsafe to start the workers without
+ * the configured limits applied, so the caller should let startup fail rather than run with the wrong
+ * limits.
+ * @param queue - The queue to apply the limits to.
  * @param config - The merged BullMQ config for the queue's worker, if any.
  */
-export async function applyGlobalConcurrency(
+export async function applyGlobalQueueLimits(
   queue: Queue,
   config: Partial<MedplumBullmqConfig> | undefined
 ): Promise<void> {
   const globalConcurrency = config?.globalConcurrency;
+  const limiter = config?.limiter;
+  validateGlobalQueueLimits(queue.name, globalConcurrency, limiter);
+
   if (globalConcurrency === undefined) {
     await queue.removeGlobalConcurrency();
   } else {
-    globalLogger.warn('bullmq.globalConcurrency is deprecated and will be removed in Medplum v6; use limiter instead', {
-      queueName: queue.name,
-    });
     await queue.setGlobalConcurrency(globalConcurrency);
   }
+
+  if (limiter === undefined) {
+    await queue.removeGlobalRateLimit();
+  } else {
+    await queue.setGlobalRateLimit(limiter.max, limiter.duration);
+  }
+}
+
+function validateGlobalQueueLimits(
+  queueName: string,
+  globalConcurrency: unknown,
+  limiter: MedplumBullmqConfig['limiter']
+): void {
+  if (globalConcurrency !== undefined && !isPositiveInteger(globalConcurrency)) {
+    throw new Error(
+      `Invalid globalConcurrency for ${queueName}: expected a positive integer, got ${JSON.stringify(globalConcurrency)}`
+    );
+  }
+  if (limiter !== undefined && (!isPositiveInteger(limiter?.max) || !isPositiveInteger(limiter?.duration))) {
+    throw new Error(
+      `Invalid limiter for ${queueName}: expected { max, duration } as positive integers, got ${JSON.stringify(limiter)}`
+    );
+  }
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
 }
 
 export async function moveToDelayedAndThrow(job: Job, reason: string): Promise<never> {
@@ -411,6 +438,9 @@ export function getMedplumBullmqConfig(
  * default queue options (for the shared `connection`), the global `bullmq` server config,
  * worker-specific defaults from code, and the per-worker `workers.bullmq.<workerName>` server
  * config.
+ *
+ * `limiter` is omitted: it is applied to the queue by {@link applyGlobalQueueLimits}, and a worker
+ * `limiter` would override the queue's rate limit `duration` with this server's value.
  * @param config - The server config.
  * @param workerName - The worker to build the config for.
  * @param queueOptions - The queue options for this worker, typically returned by
@@ -426,10 +456,11 @@ export function getWorkerBullmqConfig(
   queueOptions: QueueOptions,
   workerDefaults?: Partial<MedplumBullmqConfig>
 ): WorkerOptions {
+  const { limiter: _limiter, ...bullmqConfig } = getMedplumBullmqConfig(config, workerName, workerDefaults);
   // `queueOptions.defaultJobOptions` field and potentially others is not a valid `WorkerOptions`
   // property. It rides along as an inert excess key on the returned object (harmless, since `Worker`
   // ignores unrecognized options)
-  return { ...queueOptions, ...getMedplumBullmqConfig(config, workerName, workerDefaults), autorun: false };
+  return { ...queueOptions, ...bullmqConfig, autorun: false };
 }
 
 export function getBullmqRedisConnectionOptions(config: ServerConfig): ConnectionOptions {

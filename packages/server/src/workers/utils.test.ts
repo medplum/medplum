@@ -7,14 +7,14 @@ import EventEmitter from 'node:events';
 import type { MockInstance } from 'vitest';
 import { vi } from 'vitest';
 import { loadTestConfig } from '../config/loader';
-import type { WorkerName } from '../config/types';
+import type { MedplumBullmqConfig, WorkerName } from '../config/types';
 import type { ServerConfig } from '../config/utils';
 import { globalLogger } from '../logger';
 import * as otelModule from '../otel/otel';
 import { withTestContext } from '../test.setup';
 import {
   addVerboseQueueLogging,
-  applyGlobalConcurrency,
+  applyGlobalQueueLimits,
   DefaultQueueRegistry,
   getWorkerBullmqConfig,
   isJobSuccessful,
@@ -445,43 +445,73 @@ describe('worker utils', () => {
     });
   });
 
-  describe('applyGlobalConcurrency', () => {
-    test('sets global concurrency when configured', async () => {
-      const setGlobalConcurrency = vi.fn().mockResolvedValue(5);
-      const removeGlobalConcurrency = vi.fn().mockResolvedValue(0);
-      const queue = { name: 'TestQueue', setGlobalConcurrency, removeGlobalConcurrency } as unknown as Queue;
+  describe('applyGlobalQueueLimits', () => {
+    function mockQueue(): Queue {
+      return {
+        name: 'TestQueue',
+        setGlobalConcurrency: vi.fn().mockResolvedValue(0),
+        removeGlobalConcurrency: vi.fn().mockResolvedValue(0),
+        setGlobalRateLimit: vi.fn().mockResolvedValue(0),
+        removeGlobalRateLimit: vi.fn().mockResolvedValue(0),
+      } as unknown as Queue;
+    }
 
-      await applyGlobalConcurrency(queue, { globalConcurrency: 5 });
-      expect(setGlobalConcurrency).toHaveBeenCalledWith(5);
-      expect(removeGlobalConcurrency).not.toHaveBeenCalled();
+    test('sets global concurrency and rate limit when configured', async () => {
+      const queue = mockQueue();
+
+      await applyGlobalQueueLimits(queue, { globalConcurrency: 5, limiter: { max: 600, duration: 60_000 } });
+      expect(queue.setGlobalConcurrency).toHaveBeenCalledWith(5);
+      expect(queue.setGlobalRateLimit).toHaveBeenCalledWith(600, 60_000);
+      expect(queue.removeGlobalConcurrency).not.toHaveBeenCalled();
+      expect(queue.removeGlobalRateLimit).not.toHaveBeenCalled();
     });
 
-    test('removes global concurrency when not configured', async () => {
-      const setGlobalConcurrency = vi.fn().mockResolvedValue(5);
-      const removeGlobalConcurrency = vi.fn().mockResolvedValue(0);
-      const queue = { name: 'TestQueue', setGlobalConcurrency, removeGlobalConcurrency } as unknown as Queue;
+    test('applies each limit independently', async () => {
+      const queue = mockQueue();
 
-      await applyGlobalConcurrency(queue, { concurrency: 10 });
-      expect(removeGlobalConcurrency).toHaveBeenCalledTimes(1);
-      expect(setGlobalConcurrency).not.toHaveBeenCalled();
+      await applyGlobalQueueLimits(queue, { limiter: { max: 10, duration: 1000 } });
+      expect(queue.removeGlobalConcurrency).toHaveBeenCalledTimes(1);
+      expect(queue.setGlobalRateLimit).toHaveBeenCalledWith(10, 1000);
+      expect(queue.setGlobalConcurrency).not.toHaveBeenCalled();
+      expect(queue.removeGlobalRateLimit).not.toHaveBeenCalled();
     });
 
-    test('removes global concurrency when config is undefined', async () => {
-      const setGlobalConcurrency = vi.fn().mockResolvedValue(5);
-      const removeGlobalConcurrency = vi.fn().mockResolvedValue(0);
-      const queue = { name: 'TestQueue', setGlobalConcurrency, removeGlobalConcurrency } as unknown as Queue;
+    test('removes both limits when config is undefined', async () => {
+      const queue = mockQueue();
 
-      await applyGlobalConcurrency(queue, undefined);
-      expect(removeGlobalConcurrency).toHaveBeenCalledTimes(1);
-      expect(setGlobalConcurrency).not.toHaveBeenCalled();
+      await applyGlobalQueueLimits(queue, undefined);
+      expect(queue.removeGlobalConcurrency).toHaveBeenCalledTimes(1);
+      expect(queue.removeGlobalRateLimit).toHaveBeenCalledTimes(1);
+      expect(queue.setGlobalConcurrency).not.toHaveBeenCalled();
+      expect(queue.setGlobalRateLimit).not.toHaveBeenCalled();
     });
 
     test('rejects when the underlying call fails', async () => {
-      const err = new Error('redis down');
-      const setGlobalConcurrency = vi.fn().mockRejectedValue(err);
-      const queue = { name: 'TestQueue', setGlobalConcurrency } as unknown as Queue;
+      const queue = mockQueue();
+      vi.mocked(queue.setGlobalRateLimit).mockRejectedValue(new Error('redis down'));
 
-      await expect(applyGlobalConcurrency(queue, { globalConcurrency: 3 })).rejects.toThrow('redis down');
+      await expect(applyGlobalQueueLimits(queue, { limiter: { max: 1, duration: 1000 } })).rejects.toThrow(
+        'redis down'
+      );
+    });
+
+    test.each([
+      ['missing duration', { limiter: { max: 2 } }],
+      ['zero max', { limiter: { max: 0, duration: 1000 } }],
+      ['fractional duration', { limiter: { max: 2, duration: 1.5 } }],
+      ['string max', { limiter: { max: '2', duration: 1000 } }],
+      ['zero globalConcurrency', { globalConcurrency: 0 }],
+      ['fractional globalConcurrency', { globalConcurrency: 2.5 }],
+    ])('rejects invalid config before touching the queue: %s', async (_label, config) => {
+      const queue = mockQueue();
+
+      await expect(applyGlobalQueueLimits(queue, config as unknown as Partial<MedplumBullmqConfig>)).rejects.toThrow(
+        /Invalid .* for TestQueue/
+      );
+      expect(queue.setGlobalConcurrency).not.toHaveBeenCalled();
+      expect(queue.removeGlobalConcurrency).not.toHaveBeenCalled();
+      expect(queue.setGlobalRateLimit).not.toHaveBeenCalled();
+      expect(queue.removeGlobalRateLimit).not.toHaveBeenCalled();
     });
   });
 
@@ -573,6 +603,20 @@ describe('worker utils', () => {
       } as ServerConfig;
 
       const result = getWorkerBullmqConfig(config, 'download', defaultOptions);
+      expect(result).toStrictEqual({ ...defaultOptions, ...config.bullmq, autorun: false });
+    });
+
+    test('omits limiter, which is applied to the queue instead', () => {
+      const config = {
+        bullmq: { concurrency: 20, removeOnComplete: { count: 1 }, removeOnFail: { count: 1 } },
+        workers: {
+          bullmq: {
+            batch: { limiter: { max: 600, duration: 60_000 } },
+          },
+        },
+      } as ServerConfig;
+
+      const result = getWorkerBullmqConfig(config, 'batch', defaultOptions);
       expect(result).toStrictEqual({ ...defaultOptions, ...config.bullmq, autorun: false });
     });
   });

@@ -17,7 +17,7 @@ import { initReindexWorker } from './reindex';
 import { initSetAccountsWorker } from './set-accounts';
 import { initSubscriptionWorker } from './subscription';
 import type { WorkerInitializer } from './utils';
-import { applyGlobalConcurrency, getMedplumBullmqConfig, queueRegistry } from './utils';
+import { applyGlobalQueueLimits, getMedplumBullmqConfig, queueRegistry } from './utils';
 
 const workerDefs: { name: WorkerName; init: WorkerInitializer }[] = [
   { name: 'dispatch', init: initDispatchWorker },
@@ -48,9 +48,13 @@ export async function initWorkers(config: ServerConfig): Promise<void> {
     // a queue can be disabled, in which case, don't register it
     if (queue) {
       queueRegistry.add(queueName, queue, worker);
-      // Fail startup if the global concurrency limit cannot be applied: it is unsafe to run the
-      // workers without it configured correctly.
-      await applyGlobalConcurrency(queue, getMedplumBullmqConfig(config, name));
+      // A server that does not run this queue's worker must not touch the queue's limits: they are
+      // shared cluster-wide, and an HTTP-only pool without limits configured would otherwise clear
+      // the limits set by the servers that do run the worker. For servers that do, fail startup if the
+      // limits cannot be applied: it is unsafe to run the workers without them configured correctly.
+      if (workerEnabled) {
+        await applyGlobalQueueLimits(queue, getMedplumBullmqConfig(config, name));
+      }
     }
   }
   globalLogger.debug('Workers initialized');
