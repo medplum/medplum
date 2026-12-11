@@ -17,4 +17,4 @@ export async function run(client: PoolClient): Promise<void> {
   await fns.query(client, results, `ALTER TABLE IF EXISTS "Communication" ADD COLUMN IF NOT EXISTS "priorityOrder" INTEGER`);
   await fns.query(client, results, `ALTER TABLE IF EXISTS "Communication" ADD COLUMN IF NOT EXISTS "priority" TEXT`);
   await fns.query(client, results, `ALTER TABLE IF EXISTS "ProjectMembership" ADD COLUMN IF NOT EXISTS "active" BOOLEAN`);
-}
+};

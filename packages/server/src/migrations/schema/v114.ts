@@ -15,4 +15,4 @@ export async function run(client: PoolClient): Promise<void> {
   // Hand-added: medplum_unaccent() below depends on this extension. Mirrors the btree_gist line in v111.ts
   await fns.query(client, results, `CREATE EXTENSION IF NOT EXISTS unaccent`);
   await fns.query(client, results, MedplumUnaccentFn.createQuery);
-}
+};

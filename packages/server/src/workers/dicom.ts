@@ -17,7 +17,6 @@ import { getJobSystemRepo, getProjectJobTarget } from './base';
 import type { WorkerInitializer, WorkerInitializerOptions } from './utils';
 import { defaultQueueOptions, getWorkerBullmqConfig, queueRegistry, trackJobMetrics } from './utils';
 
-// eslint-disable-next-line import/no-named-as-default-member
 const { async, data, utilities } = dcmjs;
 const { AsyncDicomReader } = async;
 const { DicomMetaDictionary } = data;

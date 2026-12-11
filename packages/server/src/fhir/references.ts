@@ -118,12 +118,16 @@ export async function validateResourceReferences<T extends Resource>(repo: Repos
   }
 }
 
+function isConditionalReference(reference: Reference | undefined): reference is Reference & { reference: string } {
+  return Boolean(reference?.reference?.includes?.('?'));
+}
+
 async function resolveReplacementReference(
   repo: Repository,
   reference: Reference | undefined,
   path: string
 ): Promise<Reference | undefined> {
-  if (!reference?.reference?.includes?.('?')) {
+  if (!isConditionalReference(reference)) {
     return undefined;
   }
 
@@ -178,6 +182,28 @@ export async function replaceConditionalReferences<T extends Resource>(repo: Rep
   );
 
   return resource;
+}
+
+/**
+ * Throws if the given resource contains a conditional reference (e.g., `Patient?identifier=123`).
+ * @param resource - The resource to check.
+ */
+export function rejectConditionalReferences(resource: Resource): void {
+  crawlTypedValue(
+    toTypedValue(resource),
+    {
+      visitProperty(_parent, _key, _path, propertyValues, _schema) {
+        for (const propertyValue of propertyValues.flat()) {
+          if (isCheckableReference(propertyValue) && isConditionalReference(propertyValue.value)) {
+            throw new OperationOutcomeError(
+              badRequest(`Conditional reference '${propertyValue.value.reference}' is not allowed`, propertyValue.path)
+            );
+          }
+        }
+      },
+    },
+    { skipMissingProperties: true }
+  );
 }
 
 /**

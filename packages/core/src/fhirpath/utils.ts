@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Coding, Extension, Period, Quantity } from '@medplum/fhirtypes';
+import { getPrimitiveExtensionKey } from '../element-keys';
 import type { TypedValue } from '../types';
 import { PropertyType, getElementDefinition, isResource } from '../types';
 import type { InternalSchemaElement } from '../typeschema/types';
@@ -229,7 +230,9 @@ function buildElementPropertyKeys(element: InternalSchemaElement): ElementProper
   const firstType = element.type[0].code;
   const lastPathSegment = element.path.substring(element.path.lastIndexOf('.') + 1);
   if (!lastPathSegment.endsWith('[x]')) {
-    return { single: { type: firstType, name: lastPathSegment, extName: '_' + lastPathSegment } };
+    return {
+      single: { type: firstType, name: lastPathSegment, extName: getPrimitiveExtensionKey(lastPathSegment) },
+    };
   }
   const baseName = lastPathSegment.slice(0, -3);
   const candidates: ElementPropertyKey[] = [];
@@ -238,7 +241,7 @@ function buildElementPropertyKeys(element: InternalSchemaElement): ElementProper
     const name = baseName + capitalize(code);
     if (!byName.has(name)) {
       const type = code === 'Element' || code === 'BackboneElement' ? firstType : code;
-      const key = { type, name, extName: '_' + name };
+      const key = { type, name, extName: getPrimitiveExtensionKey(name) };
       candidates.push(key);
       byName.set(name, key);
       byName.set(key.extName, key);

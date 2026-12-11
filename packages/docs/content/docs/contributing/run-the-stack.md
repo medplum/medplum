@@ -114,6 +114,18 @@ After that, you will have to update the file `packages/server/medplum.config.jso
   }
 ```
 
+## IP geolocation data (optional)
+
+The server can enrich logs with the ASN and country of client IP addresses using the free [DB-IP](https://db-ip.com) Lite databases. To enable this locally, download them into `packages/server/geoip`, where the server looks by default.
+
+From your root medplum directory run:
+
+```sh
+./scripts/download-geoip.sh
+```
+
+Without these files, the server runs normally and IP lookups are disabled.
+
 ## Run tests (optional)
 
 Use Turborepo to run all tests across all packages.
