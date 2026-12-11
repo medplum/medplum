@@ -24,7 +24,7 @@ import { loadTestConfig } from '../../config/loader';
 import { getAuthTokens, tryLogin } from '../../oauth/utils';
 import { createTestProject, getSuperAdminTestProject, withTestContext } from '../../test.setup';
 import type { Repository } from '../repo';
-import { getProjectSystemRepo, getGlobalSystemRepo } from '../repo';
+import { getGlobalSystemRepo, getProjectSystemRepo } from '../repo';
 
 describe('User/$update-email', () => {
   const app = express();
