@@ -115,6 +115,16 @@ const skippedConstraintKeys: Record<string, boolean> = {
   'sdf-19': true, // FHIR Specification models only use FHIR defined types
 };
 
+/**
+ * Workarounds for known bugs in published FHIR invariant expressions that
+ * external profile snapshots carry verbatim (mirrors HL7's FHIRPathExpressionFixer).
+ */
+const fixedConstraintExpressions: Record<string, string> = {
+  // ref-1 (R4/R4B): evaluates to empty when Reference.reference is absent (e.g., identifier-only references)
+  "reference.startsWith('#').not() or (reference.substring(1).trace('url') in %rootResource.contained.id.trace('ids'))":
+    "reference.exists() implies (reference.startsWith('#').not() or (reference.substring(1).trace('url') in %rootResource.contained.id.trace('ids')))",
+};
+
 export interface ValidatorOptions {
   profile?: StructureDefinition;
   collect?: {
@@ -500,7 +510,8 @@ class ResourceValidator implements CrawlerVisitor {
     }
 
     try {
-      const evalValues = evalFhirPathTyped(constraint.expression, [value], variables, fhirPathCache);
+      const expression = fixedConstraintExpressions[constraint.expression] ?? constraint.expression;
+      const evalValues = evalFhirPathTyped(expression, [value], variables, fhirPathCache);
       return evalValues.length === 1 && evalValues[0].value === true;
     } catch (e: any) {
       this.issues.push(

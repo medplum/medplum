@@ -23,6 +23,7 @@ import type {
   HumanName,
   ImplementationGuide,
   Media,
+  MedicationDispense,
   MedicationRequest,
   Observation,
   ObservationComponent,
@@ -2130,6 +2131,84 @@ describe('FHIR resource validation', () => {
           ['User.email'],
           'invariant',
           '{"fhirpath":"$this = $this.lower()"}'
+        )
+      )
+    );
+  });
+
+  test('Reference constraint: ref-1', () => {
+    const original = resourcesBundle.entry?.find((e) => e.resource?.id === 'MedicationDispense')
+      ?.resource as StructureDefinition;
+    expect(original).toBeDefined();
+
+    const profile = deepClone(original);
+    const authorizingPrescriptionElement = (profile.snapshot as StructureDefinitionSnapshot).element?.find(
+      (e) => e.id === 'MedicationDispense.authorizingPrescription'
+    ) as ElementDefinition;
+    authorizingPrescriptionElement.constraint = [
+      ...(authorizingPrescriptionElement.constraint ?? []),
+      {
+        key: 'ref-1',
+        severity: 'error',
+        human: 'SHALL have a contained resource if a local reference is provided',
+        expression:
+          "reference.startsWith('#').not() or (reference.substring(1).trace('url') in %rootResource.contained.id.trace('ids'))",
+      },
+    ];
+
+    // Logical (identifier-only) Reference without `reference` should pass
+    const logicalRef: MedicationDispense = {
+      resourceType: 'MedicationDispense',
+      status: 'unknown',
+      medicationReference: { reference: 'Medication/123' },
+      authorizingPrescription: [
+        { type: 'MedicationRequest', identifier: { system: 'http://example.com/rx', value: 'MA-1' } },
+      ],
+    };
+    expect(() => validateResource(logicalRef, { profile })).not.toThrow();
+
+    // Non-local literal Reference should pass
+    const literalRef: MedicationDispense = {
+      resourceType: 'MedicationDispense',
+      status: 'unknown',
+      medicationReference: { reference: 'Medication/123' },
+      authorizingPrescription: [{ reference: 'MedicationRequest/123' }],
+    };
+    expect(() => validateResource(literalRef, { profile })).not.toThrow();
+
+    // Local Reference with matching contained resource should pass
+    const validContainedRef: MedicationDispense = {
+      resourceType: 'MedicationDispense',
+      status: 'unknown',
+      contained: [
+        {
+          resourceType: 'MedicationRequest',
+          id: 'rx-1',
+          status: 'active',
+          intent: 'order',
+          medicationReference: { reference: 'Medication/123' },
+          subject: { reference: 'Patient/123' },
+        },
+      ],
+      medicationReference: { reference: 'Medication/123' },
+      authorizingPrescription: [{ reference: '#rx-1' }],
+    };
+    expect(() => validateResource(validContainedRef, { profile })).not.toThrow();
+
+    // Local Reference without matching contained resource should fail
+    const missingContainedRef: MedicationDispense = {
+      resourceType: 'MedicationDispense',
+      status: 'unknown',
+      medicationReference: { reference: 'Medication/123' },
+      authorizingPrescription: [{ reference: '#missing' }],
+    };
+    expect(() => validateResource(missingContainedRef, { profile })).toThrow(
+      new OperationOutcomeError(
+        validationError(
+          'Constraint ref-1 not met: SHALL have a contained resource if a local reference is provided',
+          ['MedicationDispense.authorizingPrescription[0]'],
+          'invariant',
+          '{"fhirpath":"reference.startsWith(\'#\').not() or (reference.substring(1).trace(\'url\') in %rootResource.contained.id.trace(\'ids\'))"}'
         )
       )
     );
