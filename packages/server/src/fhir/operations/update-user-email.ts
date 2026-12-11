@@ -97,7 +97,7 @@ export async function updateUserEmailOperation(req: FhirRequest): Promise<FhirRe
   const id = req.params.id;
 
   const user = await updateUser(id, params, project);
-  return [allOk, repo.toCallerView(user)];
+  return [allOk, await repo.toCallerView(user)];
 }
 
 async function updateUser(userId: string, params: InputParams, project: WithId<Project>): Promise<WithId<User>> {

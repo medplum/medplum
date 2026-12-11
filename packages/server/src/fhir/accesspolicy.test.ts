@@ -9,8 +9,10 @@ import {
   getReferenceString,
   LOINC,
   normalizeErrorString,
+  OperationOutcomeError,
   Operator,
   parseSearchRequest,
+  tooManyRequests,
 } from '@medplum/core';
 import type {
   AccessPolicy,
@@ -1670,12 +1672,12 @@ describe('AccessPolicy', () => {
       };
     }
 
-    test('Removes hidden fields and meta fields without modifying the input', () => {
+    test('Removes hidden fields and meta fields without modifying the input', async () => {
       const patient = makePatient();
       const original = deepClone(patient);
       const repo = getRepository({ projects: [testProject], accessPolicy });
 
-      const view = repo.toCallerView(patient);
+      const view = await repo.toCallerView(patient);
       expect(view.id).toStrictEqual(patient.id);
       expect(view.gender).toStrictEqual('female');
       expect(view.birthDate).toBeUndefined();
@@ -1684,11 +1686,11 @@ describe('AccessPolicy', () => {
       expect(patient).toStrictEqual(original);
     });
 
-    test('Keeps meta fields in extended mode', () => {
+    test('Keeps meta fields in extended mode', async () => {
       const patient = makePatient();
       const repo = getRepository({ projects: [testProject], accessPolicy, extendedMode: true });
 
-      const view = repo.toCallerView(patient);
+      const view = await repo.toCallerView(patient);
       expect(view.birthDate).toBeUndefined();
       expect(view.meta).toStrictEqual(patient.meta);
     });
@@ -1697,26 +1699,18 @@ describe('AccessPolicy', () => {
       ['outside the access policy', { gender: 'male' }],
       ['in another project', { meta: { project: randomUUID() } }],
       ['without a project', { meta: {} }],
-    ])('Returns only the type and id of a resource %s', (_, overrides) => {
+    ])('Returns only the type and id of a resource %s', async (_, overrides) => {
       const patient = makePatient(overrides);
       const repo = getRepository({ projects: [testProject], accessPolicy });
 
-      expect(repo.toCallerView(patient)).toStrictEqual({ resourceType: 'Patient', id: patient.id });
+      expect(await repo.toCallerView(patient)).toStrictEqual({ resourceType: 'Patient', id: patient.id });
     });
 
-    test('Does not support Binary', () => {
-      const binary: WithId<Binary> = { resourceType: 'Binary', id: randomUUID(), contentType: 'text/plain' };
-      const repo = getRepository({ superAdmin: true, extendedMode: true });
-
-      // @ts-expect-error Binary is excluded by the type signature
-      expect(() => repo.toCallerView(binary)).toThrow('toCallerView does not support Binary');
-    });
-
-    test('Returns the full resource to a super admin', () => {
+    test('Returns the full resource to a super admin', async () => {
       const patient = makePatient({ meta: {} });
       const repo = getRepository({ superAdmin: true, extendedMode: true });
 
-      const view = repo.toCallerView(patient);
+      const view = await repo.toCallerView(patient);
       expect(view).toStrictEqual(patient);
       expect(view).not.toBe(patient);
     });
@@ -1749,7 +1743,7 @@ describe('AccessPolicy', () => {
           });
 
         for (const client of [await createClient(project.id), await createClient(exportingProject.id)]) {
-          const view = repo.toCallerView(client);
+          const view = await repo.toCallerView(client);
           expect(view.name).toStrictEqual('Test Client');
           expect(view.secret).toBeUndefined();
           expect(view).toStrictEqual(await repo.readResource<ClientApplication>('ClientApplication', client.id));
@@ -1757,8 +1751,81 @@ describe('AccessPolicy', () => {
 
         const unexported = await createClient(nonExportingProject.id);
         await expect(repo.readResource('ClientApplication', unexported.id)).rejects.toThrow('Not found');
-        expect(repo.toCallerView(unexported)).toStrictEqual({ resourceType: 'ClientApplication', id: unexported.id });
+        expect(await repo.toCallerView(unexported)).toStrictEqual({
+          resourceType: 'ClientApplication',
+          id: unexported.id,
+        });
       }));
+
+    test('Checks the security context of a Binary as a read does', () =>
+      withTestContext(async () => {
+        const { project, repo } = await createTestProject({
+          withRepo: true,
+          accessPolicy: {
+            resourceType: 'AccessPolicy',
+            resource: [{ resourceType: 'Binary' }, { resourceType: 'Patient', criteria: 'Patient?gender=female' }],
+          },
+        });
+
+        const createPatient = (gender: Patient['gender']): Promise<WithId<Patient>> =>
+          systemRepo.createResource<Patient>({ resourceType: 'Patient', meta: { project: project.id }, gender });
+        const createBinary = (securityContext?: Binary['securityContext']): Promise<WithId<Binary>> =>
+          systemRepo.createResource<Binary>({
+            resourceType: 'Binary',
+            meta: { project: project.id },
+            contentType: 'text/plain',
+            securityContext,
+          });
+
+        const readablePatient = await createPatient('female');
+        const unreadablePatient = await createPatient('male');
+        const deletedPatient = await createPatient('female');
+        const organization = await systemRepo.createResource<Organization>({
+          resourceType: 'Organization',
+          meta: { project: project.id },
+          name: 'Test Organization',
+        });
+
+        const readable = [await createBinary(), await createBinary(createReference(readablePatient))];
+        const unreadable = [
+          await createBinary(createReference(unreadablePatient)),
+          await createBinary(createReference(deletedPatient)),
+          await createBinary(createReference(organization)),
+        ];
+        await systemRepo.deleteResource('Patient', deletedPatient.id);
+
+        for (const binary of readable) {
+          expect(await repo.toCallerView(binary)).toStrictEqual(await repo.readResource<Binary>('Binary', binary.id));
+        }
+        for (const binary of unreadable) {
+          await expect(repo.readResource('Binary', binary.id)).rejects.toThrow();
+          expect(await repo.toCallerView(binary)).toStrictEqual({ resourceType: 'Binary', id: binary.id });
+        }
+
+        // Not storable, since a write rejects it, but toCallerView accepts any resource
+        const binaryContext = { ...readable[0], securityContext: { reference: `Binary/${readable[0].id}` } };
+        expect(await repo.toCallerView(binaryContext)).toStrictEqual({ resourceType: 'Binary', id: readable[0].id });
+      }));
+
+    test('Rethrows Binary security context errors other than a denied read', async () => {
+      const binary: WithId<Binary> = {
+        resourceType: 'Binary',
+        id: randomUUID(),
+        meta: { project: testProject.id },
+        contentType: 'text/plain',
+        securityContext: { reference: `Patient/${randomUUID()}` },
+      };
+      const repo = getRepository({ projects: [testProject] });
+      const readSpy = vi
+        .spyOn(Repository.prototype, 'readReference')
+        .mockRejectedValueOnce(new OperationOutcomeError(tooManyRequests));
+      try {
+        await expect(repo.toCallerView(binary)).rejects.toThrow(OperationOutcomeError);
+        expect(readSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        readSpy.mockRestore();
+      }
+    });
   });
 
   test('Hidden fields include primitive extensions', () =>

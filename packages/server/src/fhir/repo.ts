@@ -2699,20 +2699,35 @@ export class Repository extends FhirRepository implements Disposable {
    * repository's caller would see it on a read. If the caller cannot read the resource, for example because
    * the write moved it out of their access policy or project, only its type and id are returned.
    *
-   * Binary is not supported, because reading a Binary also checks its `securityContext`.
+   * As on a read, a Binary is returned only if the caller can also read its `securityContext`.
    * @param resource - The resource to return to the caller. It is not modified.
    * @returns A copy without the fields hidden from the caller.
    */
-  toCallerView<T extends Exclude<Resource, Binary>>(resource: WithId<T>): WithId<T> {
-    const resourceType: string = resource.resourceType;
-    if (resourceType === 'Binary') {
-      throw new Error('toCallerView does not support Binary');
-    }
+  async toCallerView<T extends Resource>(resource: WithId<T>): Promise<WithId<T>> {
+    this.assertUsable();
     const readPolicy = this.canPerformInteraction(AccessPolicyInteraction.READ, resource);
-    if (!readPolicy) {
+    if (!readPolicy || !(await this.canReadBinarySecurityContext(resource))) {
       return { resourceType: resource.resourceType, id: resource.id } as WithId<T>;
     }
     return this.removePolicyHiddenFields(deepClone(resource), [readPolicy], this.context.extendedMode);
+  }
+
+  /**
+   * Checks a Binary's `securityContext` as a read does. Other resource types always pass.
+   * @param resource - The resource to check.
+   * @returns False if a read would be rejected because of the `securityContext`.
+   */
+  private async canReadBinarySecurityContext(resource: Resource): Promise<boolean> {
+    try {
+      await this.authorizeBinarySecurityContext(resource);
+      return true;
+    } catch (err) {
+      // The outcomes of a read that the caller is not allowed to make; others, such as quota errors, are rethrown
+      if (err instanceof OperationOutcomeError && [400, 403, 404, 410].includes(getStatus(err.outcome))) {
+        return false;
+      }
+      throw err;
+    }
   }
 
   /**
