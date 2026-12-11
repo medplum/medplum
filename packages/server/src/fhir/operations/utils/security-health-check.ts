@@ -85,6 +85,18 @@ export interface SecurityCheckInput {
 }
 
 /**
+ * A membership with project admin privileges.
+ */
+export interface AdminEntry {
+  readonly membership: Reference<ProjectMembership>;
+  readonly profile: Reference;
+  readonly name: string;
+  readonly owner: boolean;
+  readonly active: boolean;
+  readonly accessPolicy: Reference<AccessPolicy>[];
+}
+
+/**
  * Security posture of one client application membership.
  * - `hasPolicy` is false when the membership has no access policy.
  * - `policiesResolved` is false when an assigned policy could not be read.
@@ -105,6 +117,31 @@ export interface ClientEntry {
   readonly canWriteBots: boolean;
   readonly secretAgeDays?: number;
   readonly secretAgeIsLowerBound: boolean;
+}
+
+/**
+ * Lists every membership with project admin privileges, including users, bots and clients.
+ * @param input - The project resources to analyze.
+ * @returns Admin memberships, owner first, then by profile type and name.
+ */
+export function listAdmins(input: SecurityCheckInput): AdminEntry[] {
+  const owner = input.project.owner?.reference;
+  return [...input.memberships, ...input.patientAdmins]
+    .filter((m) => m.admin)
+    .map((membership) => ({
+      membership: createReference(membership),
+      profile: membership.profile,
+      name: getMembershipName(membership, input.names),
+      owner: !!owner && owner === membership.user.reference,
+      active: membership.active !== false,
+      accessPolicy: getPolicyReferences(membership),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.owner) - Number(a.owner) ||
+        (getProfileType(a.profile) ?? '').localeCompare(getProfileType(b.profile) ?? '') ||
+        a.name.localeCompare(b.name)
+    );
 }
 
 /**
