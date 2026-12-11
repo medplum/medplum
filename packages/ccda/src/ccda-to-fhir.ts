@@ -133,6 +133,9 @@ import type {
 } from './types';
 import { convertToCompactXml } from './xml';
 
+// The five OMB race categories; US Core requires these in ombCategory and excludes them from detailed
+const OMB_RACE_CATEGORIES = new Set(['1002-5', '2028-9', '2054-5', '2076-8', '2106-3']);
+
 export interface CcdaToFhirOptions {
   ignoreUnsupportedSections?: boolean;
 }
@@ -189,13 +192,13 @@ class CcdaToFhirConverter {
   private createPatient(patientRole: CcdaPatientRole): Patient {
     const patient = patientRole.patient;
     const extensions: Extension[] = [];
-    // raceCode holds the OMB category; additional races go in sdtc:raceCode
+    // raceCode holds the first race; sdtc:raceCode holds additional races, which may be OMB categories too
     const race: Extension[] = [];
-    if (patient?.raceCode) {
-      race.push({ url: 'ombCategory', valueCoding: this.mapCodeToCoding(patient.raceCode) });
-    }
-    for (const detailed of patient?.['sdtc:raceCode'] ?? EMPTY) {
-      race.push({ url: 'detailed', valueCoding: this.mapCodeToCoding(detailed) });
+    for (const raceCode of [patient?.raceCode, ...(patient?.['sdtc:raceCode'] ?? EMPTY)]) {
+      if (raceCode) {
+        const url = OMB_RACE_CATEGORIES.has(raceCode['@_code'] ?? '') ? 'ombCategory' : 'detailed';
+        race.push({ url, valueCoding: this.mapCodeToCoding(raceCode) });
+      }
     }
     if (race.length > 0) {
       extensions.push({ url: US_CORE_RACE_URL, extension: race });
@@ -356,6 +359,9 @@ class CcdaToFhirConverter {
 
     for (const component of components) {
       const section = component.section;
+      if (!section) {
+        continue;
+      }
       const resources = this.processSection(section);
       sections.push({
         title: nodeToString(section.title),
@@ -605,10 +611,7 @@ class CcdaToFhirConverter {
       resourceType: 'Procedure',
       id: this.mapId(act.id),
       identifier: this.mapIdentifiers(act.id),
-      status: PROCEDURE_STATUS_MAPPER.mapCcdaToFhirWithDefault(
-        act.statusCode?.['@_code'] as NonNullable<CcdaProcedure['statusCode']>['@_code'],
-        'completed'
-      ),
+      status: PROCEDURE_STATUS_MAPPER.mapCcdaToFhirWithDefault(act.statusCode?.['@_code'], 'completed'),
       code: this.mapCode(act.code),
       subject: createReference(this.patient as Patient),
       performedDateTime: mapCcdaToFhirDateTime(act.effectiveTime?.['@_value']),
