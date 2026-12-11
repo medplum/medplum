@@ -14,8 +14,11 @@ import type {
   ServiceRequest,
   Task,
 } from '@medplum/fhirtypes';
+import { evalFhirPathTyped } from '../fhirpath/parse';
+import { toTypedValue } from '../fhirpath/utils';
 import { indexSearchParameter, indexSearchParameterBundle } from '../types';
 import { indexStructureDefinitionBundle } from '../typeschema/types';
+import { getSearchParameterDetails } from './details';
 import { matchesSearchRequest } from './match';
 import type { SearchRequest } from './search';
 import { Operator, parseSearchRequest } from './search';
@@ -1160,8 +1163,19 @@ describe('Search matching', () => {
 
     indexSearchParameter(searchParam);
     expect(matchesSearchRequest(patient, search)).toBe(true);
+    // Populates the cached search parameter details for the original expression
+    const details1 = getSearchParameterDetails('Patient', searchParam);
+    expect(evalFhirPathTyped(details1.parsedExpression, [toTypedValue(patient)]).map((v) => v.value)).toStrictEqual([
+      'female',
+    ]);
 
-    indexSearchParameter({ ...searchParam, expression: 'Patient.birthDate' });
+    const updated: SearchParameter = { ...searchParam, expression: 'Patient.birthDate' };
+    indexSearchParameter(updated);
     expect(matchesSearchRequest(patient, search)).toBe(false);
+    // Stale details would still evaluate the original expression
+    const details2 = getSearchParameterDetails('Patient', updated);
+    expect(evalFhirPathTyped(details2.parsedExpression, [toTypedValue(patient)]).map((v) => v.value)).toStrictEqual([
+      '2000-01-01',
+    ]);
   });
 });

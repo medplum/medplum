@@ -434,14 +434,7 @@ export function getElementDefinitionFromElements(
   propertyName: string
 ): InternalSchemaElement | undefined {
   // Always try to match the exact property name first
-  return elements[propertyName] ?? findChoiceOfTypeElement(elements, propertyName);
-}
-
-function findChoiceOfTypeElement(
-  elements: InternalTypeSchema['elements'],
-  propertyName: string
-): InternalSchemaElement | undefined {
-  const simpleMatch = elements[propertyName + '[x]'];
+  const simpleMatch = elements[propertyName] ?? elements[propertyName + '[x]'];
   if (simpleMatch) {
     return simpleMatch;
   }
