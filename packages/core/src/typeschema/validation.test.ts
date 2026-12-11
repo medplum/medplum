@@ -903,6 +903,95 @@ describe('FHIR resource validation', () => {
       }
     });
 
+    test('Enforces the matched agent fields and nested role slice', () => {
+      const options = { profile: provenanceProfile, referenceProfiles: { 'Device/example-ai': [aiDeviceProfile] } };
+      for (const override of [
+        { type: undefined },
+        { role: undefined },
+        { role: [{ text: 'other' }] },
+        { role: [...(aiAgent.role ?? []), ...(aiAgent.role ?? [])] },
+      ]) {
+        expect(() => validateResource({ ...baseProvenance, agent: [{ ...aiAgent, ...override }] }, options)).toThrow(
+          /AIrole|Missing required property/
+        );
+      }
+    });
+
+    test('A pinned target requires the exact version', () => {
+      const profile = deepClone(provenanceProfile);
+      const who = profile.snapshot?.element?.find((e) => e.id === 'Provenance.agent:AIagent.who');
+      if (who?.type?.[0]) {
+        who.type[0].targetProfile = [aiDeviceProfile + '|1.0'];
+      }
+      const validate = (url: string): void => {
+        validateResource(baseProvenance, { profile, referenceProfiles: { 'Device/example-ai': [url] } });
+      };
+      expect(() => validate(aiDeviceProfile + '|1.0')).not.toThrow();
+      expect(() => validate(aiDeviceProfile + '|1.0.1')).toThrow(/AIagent/);
+      expect(() => validate(aiDeviceProfile)).toThrow(/AIagent/);
+    });
+
+    test('Closed slicing rejects an unmatched extra agent even when AIagent is satisfied', () => {
+      const profile = deepClone(provenanceProfile);
+      const agent = profile.snapshot?.element?.find((e) => e.id === 'Provenance.agent');
+      if (agent?.slicing) {
+        agent.slicing.rules = 'closed';
+      }
+      const resource = { ...baseProvenance, agent: [aiAgent, ...humanProvenance.agent] };
+      const referenceProfiles = { 'Device/example-ai': [aiDeviceProfile] };
+      expect(() => validateResource(resource, { profile: provenanceProfile, referenceProfiles })).not.toThrow();
+      expect(() => validateResource(resource, { profile, referenceProfiles })).toThrow(/closed slicing/);
+    });
+
+    test('Checks ordered slices and openAtEnd independently', () => {
+      const profile = deepClone(provenanceProfile);
+      const agent = profile.snapshot?.element?.find((e) => e.id === 'Provenance.agent');
+      const human = { ...humanProvenance.agent[0], type: { text: 'Author' } };
+      const validate = (agents: ProvenanceAgent[], referenceProfiles: Record<string, string[]>): void => {
+        validateResource({ ...baseProvenance, agent: agents }, { profile, referenceProfiles });
+      };
+      const aiOnly = { 'Device/example-ai': [aiDeviceProfile] };
+      const both = {
+        ...aiOnly,
+        'Practitioner/example-clinician': ['http://hl7.org/fhir/StructureDefinition/Practitioner'],
+      };
+      if (agent?.slicing) {
+        agent.slicing.ordered = true;
+        expect(() => validate([human, aiAgent], both)).toThrow(/out of order/);
+        expect(() => validate([aiAgent, human], both)).not.toThrow();
+        agent.slicing.ordered = false;
+        agent.slicing.rules = 'openAtEnd';
+      }
+      expect(() => validate([human, aiAgent], both)).not.toThrow();
+      expect(() => validate([human, aiAgent], aiOnly)).toThrow(/must follow/);
+      expect(() => validate([aiAgent, human], aiOnly)).not.toThrow();
+    });
+
+    test('A required slice is enforced even when the optional parent is absent', () => {
+      const profile = deepClone(provenanceProfile);
+      const modelCard = profile.snapshot?.element?.find((e) => e.id === 'Provenance.entity:modelCard');
+      if (modelCard) {
+        modelCard.min = 1;
+      }
+      const options = { profile, referenceProfiles: { 'Device/example-ai': [aiDeviceProfile] } };
+      expect(() => validateResource({ ...baseProvenance, entity: undefined }, options)).toThrow(/modelCard/);
+    });
+
+    test('Enforces fixed values only on matching entries', () => {
+      const options = {
+        profile: provenanceProfile,
+        referenceProfiles: {
+          'Device/example-ai': [aiDeviceProfile],
+          'DocumentReference/example-input': ['http://hl7.org/fhir/uv/aitransparency/StructureDefinition/AI-ModelCard'],
+        },
+      };
+      const resource: Provenance = {
+        ...baseProvenance,
+        entity: [{ role: 'removal', what: { reference: 'DocumentReference/example-input' } }],
+      };
+      expect(() => validateResource(resource, options)).toThrow(/expected pattern/);
+    });
+
     test('Profile discriminator without a field path is not enforced', () => {
       // Require a modelCard entity, but slice entity on a path the validator cannot resolve
       const sd = deepClone(provenanceProfile);

@@ -451,14 +451,125 @@ describe('Repository validation', () => {
         ).resolves.toBeTruthy();
 
         // References that cannot be read match no slice and do not fail the write
-        for (const reference of [`Device/${typed.id}/nonsense`, `Device/${typed.id}/_history/not@a-version`]) {
-          await expect(repo.createResource(makeProvenance(profile, { reference }, practitioner))).rejects.toThrow(
-            "Incorrect number of values provided for slice 'device'"
-          );
-        }
+        await Array.fromAsync(
+          [`Device/${typed.id}/nonsense`, `Device/${typed.id}/_history/not@a-version`],
+          async (reference) => {
+            await expect(repo.createResource(makeProvenance(profile, { reference }, practitioner))).rejects.toThrow(
+              "Incorrect number of values provided for slice 'device'"
+            );
+          }
+        );
         const withUnreadable = makeProvenance(profile, createReference(typed), practitioner);
         withUnreadable.agent.push({ who: { reference: 'ExternalType/123' } });
         await expect(repo.createResource(withUnreadable)).resolves.toBeTruthy();
+      }));
+
+    test('Checks the pinned resource and profile versions independently', async () =>
+      withTestContext(async () => {
+        const { repo } = await createTestProject({ withRepo: true });
+        const base = getBaseProfile('Device');
+        const url = 'urn:uuid:' + randomUUID();
+        await Array.fromAsync(['1.0', '2.0'], async (version) => {
+          await repo.createResource<StructureDefinition>({
+            ...base,
+            id: undefined,
+            url,
+            version,
+            name: 'VersionedDevice',
+            derivation: 'constraint',
+            baseDefinition: base.url,
+            snapshot: {
+              element: (base.snapshot?.element ?? []).map((e) =>
+                e.path === 'Device.type' && version === '1.0' ? { ...e, min: 1 } : e
+              ),
+            },
+          });
+        });
+        const profile = await repo.createResource(makeProvenanceProfile(url + '|1.0'));
+        const practitioner = await repo.createResource<Practitioner>({ resourceType: 'Practitioner' });
+        const old = await repo.createResource<Device>({ resourceType: 'Device' });
+        const typed = await repo.updateResource<Device>({ ...old, type: { text: 'AI' } });
+        const write = (version: string, target = profile): Promise<Provenance> =>
+          repo.createResource(
+            makeProvenance(target, { reference: 'Device/' + old.id + '/_history/' + version }, practitioner)
+          );
+        const missing = "Incorrect number of values provided for slice 'device'";
+        await expect(write(old.meta?.versionId as string)).rejects.toThrow(missing);
+        await expect(write(randomUUID())).rejects.toThrow(missing);
+        await expect(write(typed.meta?.versionId as string)).resolves.toBeTruthy();
+        await repo.updateResource<Device>({ ...typed, type: undefined });
+        await expect(write(typed.meta?.versionId as string)).resolves.toBeTruthy();
+        const newer = await repo.createResource(makeProvenanceProfile(url + '|2.0'));
+        await expect(write(old.meta?.versionId as string, newer)).resolves.toBeTruthy();
+        const unknown = await repo.createResource(makeProvenanceProfile(url + '|3.0'));
+        await expect(write(typed.meta?.versionId as string, unknown)).rejects.toThrow(missing);
+      }));
+
+    test('Checks the FHIR version on a base target profile', async () =>
+      withTestContext(async () => {
+        const { repo } = await createTestProject({ withRepo: true });
+        const profile = await repo.createResource(
+          makeProvenanceProfile('http://hl7.org/fhir/StructureDefinition/Device|4.0.1')
+        );
+        const practitioner = await repo.createResource<Practitioner>({ resourceType: 'Practitioner' });
+        const local = await repo.createResource<Device>({ resourceType: 'Device' });
+        await expect(
+          repo.createResource(makeProvenance(profile, createReference(local), practitioner))
+        ).resolves.toBeTruthy();
+        const wrongVersion = await repo.createResource(
+          makeProvenanceProfile('http://hl7.org/fhir/StructureDefinition/Device|5.0.0')
+        );
+        await expect(
+          repo.createResource(makeProvenance(wrongVersion, createReference(local), practitioner))
+        ).rejects.toThrow("Incorrect number of values provided for slice 'device'");
+      }));
+
+    test('Does not claim conformance when the target itself requires another profile lookup', async () =>
+      withTestContext(async () => {
+        const { repo } = await createTestProject({ withRepo: true });
+        const base = getBaseProfile('Practitioner');
+        const target = await repo.createResource<StructureDefinition>({
+          ...base,
+          id: undefined,
+          url: 'urn:uuid:' + randomUUID(),
+          name: 'QualifiedPractitioner',
+          derivation: 'constraint',
+          baseDefinition: base.url,
+          snapshot: {
+            element: [
+              ...(base.snapshot?.element ?? []).map((e): ElementDefinition =>
+                e.path === 'Practitioner.qualification'
+                  ? { ...e, slicing: { discriminator: [{ type: 'profile', path: 'issuer.resolve()' }], rules: 'open' } }
+                  : e
+              ),
+              {
+                id: 'Practitioner.qualification:issued',
+                path: 'Practitioner.qualification',
+                sliceName: 'issued',
+                definition: 'Issued qualification',
+                base: { path: 'Practitioner.qualification', min: 0, max: '*' },
+                min: 1,
+                max: '*',
+                type: [{ code: 'BackboneElement' }],
+              },
+              {
+                id: 'Practitioner.qualification:issued.issuer',
+                path: 'Practitioner.qualification.issuer',
+                definition: 'Issuing organization',
+                base: { path: 'Practitioner.qualification.issuer', min: 0, max: '1' },
+                min: 1,
+                max: '1',
+                type: [{ code: 'Reference', targetProfile: ['http://hl7.org/fhir/StructureDefinition/Organization'] }],
+              },
+            ],
+          },
+        });
+        const profile = await repo.createResource(makeProvenanceProfile(target.url));
+        const practitioner = await repo.createResource<Practitioner>({ resourceType: 'Practitioner' });
+        const device = await repo.createResource<Device>({ resourceType: 'Device' });
+        await expect(
+          repo.createResource(makeProvenance(profile, createReference(device), practitioner))
+        ).rejects.toThrow("Incorrect number of values provided for slice 'device'");
       }));
 
     test.each(['current', 'historical'])('Checks caller access to the %s Device', async (version) =>

@@ -240,19 +240,6 @@ interface BackboneContext {
 }
 
 /**
- * Returns true if the element belongs to a slice other than a slice of the sliced element itself,
- * such as Provenance.agent:AIagent.role:AIrole (a slice within a slice) or Provenance.agent.extension:source
- * (a slice of a child element) while Provenance.agent is sliced.
- * @param element - The element definition.
- * @param slicingPath - The path of the sliced element.
- * @returns True if the element is part of another slicing.
- */
-function isOtherSliceElement(element: ElementDefinition, slicingPath: string): boolean {
-  const id = element.id ?? '';
-  return id.includes(':') && (!id.startsWith(slicingPath + ':') || id.split(':').length > 2);
-}
-
-/**
  * @experimental
  */
 class StructureDefinitionParser {
@@ -301,9 +288,10 @@ class StructureDefinitionParser {
     while (element) {
       if (
         this.slicingContext?.field.discriminator.some((d) => d.type === 'profile') &&
-        isOtherSliceElement(element, this.slicingContext.path)
+        element.id?.includes(':') &&
+        !element.id.startsWith(this.slicingContext.path + ':')
       ) {
-        // Other slicings inside a profile-discriminated slicing would be mistaken for its slices, so skip them
+        // A slice of a base child (e.g. agent.extension:source) is not an agent slice.
       } else if (element.sliceName) {
         // Start of slice: this ElementDefinition defines the top-level element of a slice value
         this.parseSliceStart(element);
@@ -314,36 +302,7 @@ class StructureDefinitionParser {
           this.slicingContext.current.elements[path] = this.parseElementDefinition(element);
         }
       } else {
-        // Normal field definition
-        const field = this.parseElementDefinition(element);
-        this.checkFieldEnter(element, field);
-
-        // Record field in schema
-        let parentContext: BackboneContext | undefined = this.backboneContext;
-        while (parentContext) {
-          if (element.path?.startsWith(parentContext.path + '.')) {
-            parentContext.type.elements[elementPath(element, parentContext.path)] = field;
-            break;
-          }
-          parentContext = parentContext.parent;
-        }
-
-        if (!parentContext) {
-          // Within R4 StructureDefinitions, there are 2 cases where StructureDefinition.name !== ElementDefinition.path.
-          // For SimpleQuantity and MoneyQuantity, the names are the names, but the root ElementDefinition.path is Quantity.
-          // We need to use StructureDefinition.name for the type name, and ElementDefinition.path for the path.
-          const path = elementPath(element, this.root.path);
-          if (element.isSummary) {
-            this.resourceSchema.summaryProperties?.add(path.replace('[x]', ''));
-          }
-          if (field.min > 0) {
-            this.resourceSchema.mandatoryProperties?.add(path.replace('[x]', ''));
-          }
-          this.resourceSchema.elements[path] = field;
-        }
-
-        // Clean up contextual book-keeping
-        this.checkFieldExit(element);
+        this.parseField(element);
       }
 
       element = this.next();
@@ -356,6 +315,39 @@ class StructureDefinitionParser {
     }
 
     return this.resourceSchema;
+  }
+
+  private parseField(element: ElementDefinition): void {
+    // Normal field definition
+    const field = this.parseElementDefinition(element);
+    this.checkFieldEnter(element, field);
+
+    // Record field in schema
+    let parentContext: BackboneContext | undefined = this.backboneContext;
+    while (parentContext) {
+      if (element.path?.startsWith(parentContext.path + '.')) {
+        parentContext.type.elements[elementPath(element, parentContext.path)] = field;
+        break;
+      }
+      parentContext = parentContext.parent;
+    }
+
+    if (!parentContext) {
+      // Within R4 StructureDefinitions, there are 2 cases where StructureDefinition.name !== ElementDefinition.path.
+      // For SimpleQuantity and MoneyQuantity, the names are the names, but the root ElementDefinition.path is Quantity.
+      // We need to use StructureDefinition.name for the type name, and ElementDefinition.path for the path.
+      const path = elementPath(element, this.root.path);
+      if (element.isSummary) {
+        this.resourceSchema.summaryProperties?.add(path.replace('[x]', ''));
+      }
+      if (field.min > 0) {
+        this.resourceSchema.mandatoryProperties?.add(path.replace('[x]', ''));
+      }
+      this.resourceSchema.elements[path] = field;
+    }
+
+    // Clean up contextual book-keeping
+    this.checkFieldExit(element);
   }
 
   private checkFieldEnter(element: ElementDefinition, field: InternalSchemaElement): void {
@@ -402,7 +394,12 @@ class StructureDefinitionParser {
       // Extensions are always sliced by URL; don't start slicing context if no slices follow
       return;
     }
-    field.slicing = {
+    field.slicing = this.parseSlicing(element);
+    this.slicingContext = { field: field.slicing, path: element.path ?? '' };
+  }
+
+  private parseSlicing(element: ElementDefinition): SlicingRules {
+    return {
       discriminator: (element.slicing?.discriminator ?? []).map((d) => {
         if (d.type !== 'value' && d.type !== 'pattern' && d.type !== 'type' && d.type !== 'profile') {
           throw new Error(`Unsupported slicing discriminator type: ${d.type}`);
@@ -416,7 +413,6 @@ class StructureDefinitionParser {
       ordered: element.slicing?.ordered ?? false,
       rule: element.slicing?.rules,
     };
-    this.slicingContext = { field: field.slicing, path: element.path ?? '' };
   }
 
   private checkFieldExit(element: ElementDefinition | undefined = undefined): void {
@@ -491,13 +487,40 @@ class StructureDefinitionParser {
       throw new Error(`Invalid slice start before discriminator: ${element.sliceName} (${element.id})`);
     }
 
-    this.slicingContext.current = {
+    const slice = this.parseSlice(element);
+    this.slicingContext.current = slice;
+    this.slicingContext.field.slices.push(slice);
+    if (this.slicingContext.field.discriminator.some((d) => d.type === 'profile')) {
+      this.parseSliceChildren(element, slice);
+    }
+  }
+
+  private parseSlice(element: ElementDefinition): SliceDefinition {
+    return {
       ...this.parseElementDefinition(element),
       name: element.sliceName ?? '',
       definition: element.definition,
       elements: {},
     };
-    this.slicingContext.field.slices.push(this.slicingContext.current);
+  }
+
+  // Snapshot descendants are contiguous. Use the full ID to distinguish nested slices from siblings.
+  private parseSliceChildren(parent: ElementDefinition, slice: SliceDefinition): void {
+    while (parent.id && this.peek()?.id?.startsWith(parent.id + '.')) {
+      const child = this.next() as ElementDefinition;
+      const key = elementPath(child, parent.path);
+      if (child.sliceName) {
+        const nested = this.parseSlice(child);
+        slice.elements[key]?.slicing?.slices.push(nested);
+        this.parseSliceChildren(child, nested);
+      } else {
+        const field = this.parseElementDefinition(child);
+        if (child.slicing && this.peek()?.id?.startsWith(child.id + ':')) {
+          field.slicing = this.parseSlicing(child);
+        }
+        slice.elements[key] = field;
+      }
+    }
   }
 
   private parseElementDefinitionType(ed: ElementDefinition): ElementType[] {

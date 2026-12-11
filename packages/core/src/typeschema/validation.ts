@@ -212,64 +212,132 @@ class ResourceValidator implements CrawlerVisitor {
       throw new Error(`Missing element validation schema for ${key}`);
     }
 
+    this.validateProperty(element, propertyValues, path, false);
+  }
+
+  private validateProperty(
+    element: InternalSchemaElement,
+    propertyValues: (TypedValueWithPath | TypedValueWithPath[])[],
+    path: string,
+    inSlice: boolean
+  ): void {
+    const slicing = element.slicing;
+    const profileSlice = slicing?.discriminator.some((d) => d.type === 'profile') ?? false;
+    // Clients without resolved targets cannot determine membership or enforce slice counts.
+    const enforce =
+      !profileSlice ||
+      (this.referenceProfiles &&
+        slicing?.discriminator.every((d) => d.type !== 'profile' || getProfileDiscriminatorReferencePath(d)));
     for (const value of propertyValues) {
-      if (!this.checkPresence(value, element, path)) {
-        return;
+      const values = this.validateValues(value, element, path, inSlice);
+      if (slicing && enforce && (values || ((profileSlice || inSlice) && element.min === 0))) {
+        this.validateSliceGroup(values ?? [], slicing, path, profileSlice || inSlice);
       }
-      // Check cardinality
-      let values: TypedValueWithPath[];
-      if (element.isArray) {
-        if (!Array.isArray(value)) {
-          this.issues.push(createStructureIssue(path, 'Expected array of values for property'));
-          return;
-        }
-        values = value;
-      } else {
-        if (Array.isArray(value)) {
-          this.issues.push(createStructureIssue(path, 'Expected single value for property'));
-          return;
-        }
-        values = [value];
-      }
+    }
+  }
 
-      if (values.length < element.min || values.length > element.max) {
-        this.issues.push(
-          createStructureIssue(
-            element.path,
-            `Invalid number of values: expected ${element.min}..${
-              Number.isFinite(element.max) ? element.max : '*'
-            }, but found ${values.length}`
-          )
-        );
-      }
-
-      if (!matchesSpecifiedValue(value, element)) {
-        this.issues.push(createStructureIssue(path, 'Value did not match expected pattern'));
-      }
-
-      const sliceCounts: Record<string, number> | undefined = element.slicing
-        ? Object.fromEntries(element.slicing.slices.map((s) => [s.name, 0]))
-        : undefined;
-      for (const value of values) {
-        this.constraintsCheck(value, element);
-        this.referenceTypeCheck(value, element);
-        this.checkPropertyValue(value);
-        this.collectValue(value, element);
-
-        const sliceName = checkSliceElement(value, element.slicing, this.referenceProfiles);
-        if (sliceName && sliceCounts) {
-          sliceCounts[sliceName] += 1;
-        }
-      }
-
-      if (
-        !element.slicing?.discriminator.some(
-          (d) => d.type === 'profile' && (!this.referenceProfiles || !getProfileDiscriminatorReferencePath(d))
+  private validateValues(
+    value: TypedValueWithPath | TypedValueWithPath[],
+    element: InternalSchemaElement,
+    path: string,
+    inSlice: boolean
+  ): TypedValueWithPath[] | undefined {
+    if (!this.checkPresence(value, element, path)) {
+      return undefined;
+    }
+    if (!!element.isArray !== Array.isArray(value)) {
+      this.issues.push(
+        createStructureIssue(
+          path,
+          element.isArray ? 'Expected array of values for property' : 'Expected single value for property'
         )
-      ) {
-        // Profile discriminators need the referenced resources' profiles, so without them slice cardinality is not enforced
-        this.validateSlices(element.slicing?.slices, sliceCounts, path);
+      );
+      return undefined;
+    }
+    const values = Array.isArray(value) ? value : [value];
+    if (values.length < element.min || values.length > element.max) {
+      this.issues.push(
+        createStructureIssue(
+          element.path,
+          `Invalid number of values: expected ${element.min}..${
+            Number.isFinite(element.max) ? element.max : '*'
+          }, but found ${values.length}`
+        )
+      );
+    }
+
+    if (!matchesSpecifiedValue(value, element)) {
+      this.issues.push(createStructureIssue(path, 'Value did not match expected pattern'));
+    }
+
+    for (const item of values) {
+      this.constraintsCheck(item, element);
+      // The base field already checked these values and collected their terminology tokens.
+      if (!inSlice) {
+        this.referenceTypeCheck(item, element);
+        this.checkPropertyValue(item);
+        this.collectValue(item, element);
       }
+    }
+    return values;
+  }
+
+  private validateSliceGroup(
+    values: TypedValueWithPath[],
+    slicing: SlicingRules,
+    path: string,
+    validateContents: boolean
+  ): void {
+    const counts: Record<string, number> = Object.create(null);
+    let lastSliceIndex = -1;
+    let unmatched = false;
+    for (const value of values) {
+      const slice = checkSliceElement(value, slicing, this.referenceProfiles);
+      if (!slice) {
+        unmatched = true;
+        if (validateContents && slicing.rule === 'closed') {
+          this.issues.push(createStructureIssue(value.path, 'Value does not match any slice in closed slicing'));
+        }
+        continue;
+      }
+      counts[slice.name] = (counts[slice.name] ?? 0) + 1;
+      if (!validateContents) {
+        continue;
+      }
+      lastSliceIndex = this.checkSliceOrder(value.path, slicing, slice, lastSliceIndex, unmatched);
+      this.validateSliceContents(value, slice);
+    }
+    this.validateSlices(slicing.slices, counts, path);
+  }
+
+  private checkSliceOrder(
+    path: string,
+    slicing: SlicingRules,
+    slice: SliceDefinition,
+    previous: number,
+    unmatched: boolean
+  ): number {
+    if (unmatched && slicing.rule === 'openAtEnd') {
+      this.issues.push(createStructureIssue(path, 'Unmatched values must follow all named slices'));
+    }
+    if (!slicing.ordered) {
+      return previous;
+    }
+    const index = slicing.slices.indexOf(slice);
+    if (index < previous) {
+      this.issues.push(createStructureIssue(path, 'Slice out of order'));
+    }
+    return index;
+  }
+
+  private validateSliceContents(value: TypedValueWithPath, slice: SliceDefinition): void {
+    if (!matchesSpecifiedValue(value, slice)) {
+      this.issues.push(createStructureIssue(value.path, 'Value did not match expected pattern'));
+    }
+    this.constraintsCheck(value, slice);
+    for (const [key, field] of Object.entries(slice.elements)) {
+      const children = getNestedProperty(value, key, { withPath: true });
+      this.validateProperty(field, children, value.path + '.' + key, true);
     }
   }
 
@@ -301,16 +369,9 @@ class ResourceValidator implements CrawlerVisitor {
     }
   }
 
-  private validateSlices(
-    slices: SliceDefinition[] | undefined,
-    counts: Record<string, number> | undefined,
-    path: string
-  ): void {
-    if (!slices || !counts) {
-      return;
-    }
+  private validateSlices(slices: SliceDefinition[], counts: Record<string, number>, path: string): void {
     for (const slice of slices) {
-      const sliceCardinality = counts[slice.name];
+      const sliceCardinality = counts[slice.name] ?? 0;
       if (sliceCardinality < slice.min || sliceCardinality > slice.max) {
         this.issues.push(
           createStructureIssue(
@@ -786,7 +847,7 @@ function checkSliceElement(
   value: TypedValue,
   slicingRules: SlicingRules | undefined,
   referenceProfiles?: Record<string, string[]>
-): string | undefined {
+): SliceDefinition | undefined {
   for (const slice of slicingRules?.slices ?? EMPTY) {
     if (
       slicingRules?.discriminator?.every((discriminator) =>
@@ -797,7 +858,7 @@ function checkSliceElement(
             )
       )
     ) {
-      return slice.name;
+      return slice;
     }
   }
   return undefined;
@@ -820,9 +881,7 @@ function matchProfileDiscriminant(
 ): boolean {
   const path = getProfileDiscriminatorReferencePath(discriminator);
   const targetProfiles = path
-    ? (slice.elements[path] ?? slice.elements[`${path}[x]`])?.type
-        ?.flatMap((t) => t.targetProfile ?? [])
-        .map(stripVersion)
+    ? (slice.elements[path] ?? slice.elements[`${path}[x]`])?.type?.flatMap((t) => t.targetProfile ?? [])
     : [];
   if (!path || !referenceProfiles || !targetProfiles?.length) {
     return false;
@@ -834,7 +893,9 @@ function matchProfileDiscriminant(
       return (
         isReference(reference) &&
         Object.hasOwn(referenceProfiles, reference.reference) &&
-        referenceProfiles[reference.reference].some((url) => targetProfiles.includes(stripVersion(url)))
+        referenceProfiles[reference.reference].some(
+          (url) => targetProfiles.includes(url) || targetProfiles.includes(url.split('|')[0])
+        )
       );
     });
 }
@@ -846,10 +907,6 @@ function matchProfileDiscriminant(
  */
 export function getProfileDiscriminatorReferencePath(discriminator: SliceDiscriminator): string | undefined {
   return /^([A-Za-z]\w*(?:\.[A-Za-z]\w*)*)\.resolve\(\)$/.exec(discriminator.path)?.[1];
-}
-
-function stripVersion(url: string): string {
-  return url.split('|')[0];
 }
 
 function unpackPrimitiveElement(v: TypedValue): [TypedValue | undefined, TypedValue | undefined] {
