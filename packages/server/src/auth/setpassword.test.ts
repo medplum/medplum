@@ -17,7 +17,7 @@ import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../app';
 import { getConfig, loadTestConfig } from '../config/loader';
 import { USER_SECURITY_REQUEST_EXPIRATION_MS } from '../constants';
-import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from '../fhir/repo';
+import { getGlobalSystemRepo, Repository } from '../fhir/repo';
 import { minCursorBasedSearchPageSize } from '../fhir/search';
 import { generateSecret } from '../oauth/keys';
 import { setLoginScope, tryLogin, verifyMfaToken } from '../oauth/utils';
@@ -141,7 +141,7 @@ describe('Set Password', () => {
   test('UserSecurityRequest', async () => {
     const email = `george${randomUUID()}@example.com`;
 
-    const { user, project } = await withTestContext(() =>
+    const { user } = await withTestContext(() =>
       registerNew({
         projectName: 'Set Password Project',
         firstName: 'George',
@@ -152,13 +152,10 @@ describe('Set Password', () => {
       })
     );
 
-    const systemRepo = await getProjectSystemRepo(project);
+    const systemRepo = getGlobalSystemRepo();
     const usr = await withTestContext(async () =>
       systemRepo.createResource<UserSecurityRequest>({
         resourceType: 'UserSecurityRequest',
-        meta: {
-          project: project.id,
-        },
         type: 'reset',
         user: createReference(user),
         secret: generateSecret(16),
@@ -183,7 +180,7 @@ describe('Set Password', () => {
 
   test('Setting a password retires earlier links', async () => {
     const email = `george${randomUUID()}@example.com`;
-    const { user, project } = await withTestContext(() =>
+    const { user } = await withTestContext(() =>
       registerNew({
         projectName: 'Set Password Project',
         firstName: 'George',
@@ -194,12 +191,11 @@ describe('Set Password', () => {
       })
     );
 
-    const systemRepo = await getProjectSystemRepo(project);
+    const systemRepo = getGlobalSystemRepo();
     const createRequest = (type: UserSecurityRequest['type']): Promise<UserSecurityRequest> =>
       withTestContext(() =>
         systemRepo.createResource<UserSecurityRequest>({
           resourceType: 'UserSecurityRequest',
-          meta: { project: project.id },
           type,
           user: createReference(user),
           secret: generateSecret(16),
@@ -231,7 +227,7 @@ describe('Set Password', () => {
 
   test('Setting a password without a link retires earlier links', async () => {
     const email = `george${randomUUID()}@example.com`;
-    const { user, project } = await withTestContext(() =>
+    const { user } = await withTestContext(() =>
       registerNew({
         projectName: 'Set Password Project',
         firstName: 'George',
@@ -242,11 +238,10 @@ describe('Set Password', () => {
       })
     );
 
-    const systemRepo = await getProjectSystemRepo(project);
+    const systemRepo = getGlobalSystemRepo();
     const invite = await withTestContext(() =>
       systemRepo.createResource<UserSecurityRequest>({
         resourceType: 'UserSecurityRequest',
-        meta: { project: project.id },
         type: 'invite',
         user: createReference(user),
         secret: generateSecret(16),
@@ -443,7 +438,7 @@ describe('Set Password', () => {
   test('Expired UserSecurityRequest', async () => {
     const email = `george${randomUUID()}@example.com`;
 
-    const { user, project } = await withTestContext(() =>
+    const { user } = await withTestContext(() =>
       registerNew({
         projectName: 'Set Password Project',
         firstName: 'George',
@@ -454,11 +449,10 @@ describe('Set Password', () => {
       })
     );
 
-    const systemRepo = await getProjectSystemRepo(project);
+    const systemRepo = getGlobalSystemRepo();
     const usr = await withTestContext(async () =>
       systemRepo.createResource<UserSecurityRequest>({
         resourceType: 'UserSecurityRequest',
-        meta: { project: project.id },
         type: 'reset',
         user: createReference(user),
         secret: generateSecret(16),
@@ -486,7 +480,7 @@ describe('Set Password', () => {
   test('UserSecurityRequest without expiresAt expires from lastUpdated', async () => {
     const email = `george${randomUUID()}@example.com`;
 
-    const { user, project } = await withTestContext(() =>
+    const { user } = await withTestContext(() =>
       registerNew({
         projectName: 'Set Password Project',
         firstName: 'George',
@@ -498,12 +492,11 @@ describe('Set Password', () => {
     );
 
     // Predates the expiresAt field, so it falls back to lastUpdated plus the reset window
-    const systemRepo = await getProjectSystemRepo(project);
+    const systemRepo = getGlobalSystemRepo();
     const usr = await withTestContext(async () =>
       systemRepo.createResource<UserSecurityRequest>({
         resourceType: 'UserSecurityRequest',
         meta: {
-          project: project.id,
           lastUpdated: new Date(Date.now() - USER_SECURITY_REQUEST_EXPIRATION_MS.reset - 60_000).toISOString(),
         },
         type: 'reset',
@@ -525,7 +518,7 @@ describe('Set Password', () => {
   test('UserSecurityRequest cannot be used twice', async () => {
     const email = `george${randomUUID()}@example.com`;
 
-    const { user, project } = await withTestContext(() =>
+    const { user } = await withTestContext(() =>
       registerNew({
         projectName: 'Set Password Project',
         firstName: 'George',
@@ -536,11 +529,10 @@ describe('Set Password', () => {
       })
     );
 
-    const systemRepo = await getProjectSystemRepo(project);
+    const systemRepo = getGlobalSystemRepo();
     const usr = await withTestContext(async () =>
       systemRepo.createResource<UserSecurityRequest>({
         resourceType: 'UserSecurityRequest',
-        meta: { project: project.id },
         type: 'reset',
         user: createReference(user),
         secret: generateSecret(16),
@@ -567,7 +559,7 @@ describe('Set Password', () => {
   test('Breached password does not consume the UserSecurityRequest', async () => {
     const email = `george${randomUUID()}@example.com`;
 
-    const { user, project } = await withTestContext(() =>
+    const { user } = await withTestContext(() =>
       registerNew({
         projectName: 'Set Password Project',
         firstName: 'George',
@@ -578,11 +570,10 @@ describe('Set Password', () => {
       })
     );
 
-    const systemRepo = await getProjectSystemRepo(project);
+    const systemRepo = getGlobalSystemRepo();
     const usr = await withTestContext(async () =>
       systemRepo.createResource<UserSecurityRequest>({
         resourceType: 'UserSecurityRequest',
-        meta: { project: project.id },
         type: 'reset',
         user: createReference(user),
         secret: generateSecret(16),
@@ -611,7 +602,7 @@ describe('Set Password', () => {
   test('Failure to apply the password does not consume the UserSecurityRequest', async () => {
     const email = `george${randomUUID()}@example.com`;
 
-    const { user, project } = await withTestContext(() =>
+    const { user } = await withTestContext(() =>
       registerNew({
         projectName: 'Set Password Project',
         firstName: 'George',
@@ -622,11 +613,10 @@ describe('Set Password', () => {
       })
     );
 
-    const systemRepo = await getProjectSystemRepo(project);
+    const systemRepo = getGlobalSystemRepo();
     const usr = await withTestContext(async () =>
       systemRepo.createResource<UserSecurityRequest>({
         resourceType: 'UserSecurityRequest',
-        meta: { project: project.id },
         type: 'reset',
         user: createReference(user),
         secret: generateSecret(16),
@@ -675,7 +665,7 @@ describe('Set Password', () => {
   test('UserSecurityRequest invalid type', async () => {
     const email = `george${randomUUID()}@example.com`;
 
-    const { user, project } = await withTestContext(() =>
+    const { user } = await withTestContext(() =>
       registerNew({
         projectName: 'Set Password Project',
         firstName: 'George',
@@ -686,13 +676,10 @@ describe('Set Password', () => {
       })
     );
 
-    const systemRepo = await getProjectSystemRepo(project);
+    const systemRepo = getGlobalSystemRepo();
     const usr = await withTestContext(async () =>
       systemRepo.createResource<UserSecurityRequest>({
         resourceType: 'UserSecurityRequest',
-        meta: {
-          project: project.id,
-        },
         type: 'verify-email', // Invalid type
         user: createReference(user),
         secret: generateSecret(16),
@@ -709,7 +696,7 @@ describe('Set Password', () => {
 
   test('External auth', async () => {
     const domain = randomUUID() + '.example.com';
-    const { user, project } = await withTestContext(() =>
+    const { user } = await withTestContext(() =>
       registerNew({
         projectName: 'Set Password Project',
         firstName: 'George',
@@ -720,7 +707,7 @@ describe('Set Password', () => {
       })
     );
 
-    const systemRepo = await getProjectSystemRepo(project);
+    const systemRepo = getGlobalSystemRepo();
     const usr = await withTestContext(async () => {
       await getGlobalSystemRepo().createResource<DomainConfiguration>({
         resourceType: 'DomainConfiguration',
@@ -735,7 +722,6 @@ describe('Set Password', () => {
       });
       return systemRepo.createResource<UserSecurityRequest>({
         resourceType: 'UserSecurityRequest',
-        meta: { project: project.id },
         type: 'invite',
         user: createReference(user),
         secret: generateSecret(16),
@@ -751,6 +737,48 @@ describe('Set Password', () => {
     expect(res.body.issue[0].details.text).toBe(
       'Cannot set password for external auth. Contact your system administrator.'
     );
+  });
+
+  test('Request filed under a Project that does not own the User', async () => {
+    const email = `george${randomUUID()}@example.com`;
+    const { user, project } = await withTestContext(() =>
+      registerNew({
+        projectName: 'Set Password Project',
+        firstName: 'George',
+        lastName: 'Washington',
+        email,
+        password: 'password!@#',
+        scope: 'openid profile email',
+      })
+    );
+    expect(user.project).toBeUndefined();
+
+    const usr = await withTestContext(() =>
+      getGlobalSystemRepo().createResource<UserSecurityRequest>({
+        resourceType: 'UserSecurityRequest',
+        meta: { project: project.id },
+        type: 'reset',
+        user: createReference(user),
+        secret: generateSecret(16),
+      })
+    );
+
+    const res = await request(app).post('/auth/setpassword').type('json').send({
+      id: usr.id,
+      secret: usr.secret,
+      password: 'my-new-password',
+    });
+    expect(res).toHaveStatus(400);
+    expect(res.body).toMatchObject(badRequest('Invalid request'));
+
+    const stored = await getGlobalSystemRepo().readResource<UserSecurityRequest>('UserSecurityRequest', usr.id);
+    expect(stored.used).toBeFalsy();
+    const login = await request(app).post('/auth/login').type('json').send({
+      email,
+      password: 'password!@#',
+      scope: 'openid',
+    });
+    expect(login).toHaveStatus(200);
   });
 
   test('Wrong secret', async () => {

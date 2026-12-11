@@ -3,15 +3,19 @@
 import type { WithId } from '@medplum/core';
 import {
   badRequest,
+  conflict,
+  createReference,
   getReferenceString,
   getStatus,
   isOperationOutcome,
   OperationOutcomeError,
   Operator,
+  resolveId,
 } from '@medplum/core';
 import type { User, UserSecurityRequest } from '@medplum/fhirtypes';
 import { USER_SECURITY_REQUEST_EXPIRATION_MS } from '../constants';
 import type { SystemRepository } from '../fhir/repo';
+import { generateSecret } from '../oauth/keys';
 
 /**
  * Returns how long a request of the given type stays valid, in milliseconds.
@@ -30,6 +34,50 @@ function getExpirationMs(type: UserSecurityRequest['type']): number {
  */
 export function getSecurityRequestExpiration(type: UserSecurityRequest['type']): string {
   return new Date(Date.now() + getExpirationMs(type)).toISOString();
+}
+
+/**
+ * Creates a security request for the user, after superseding the user's prior requests of the same type.
+ *
+ * The request is created from the User as stored, in a serializable transaction like the ones that
+ * change the User's owner or email address and retire the User's open requests. It is refused with a
+ * conflict if the stored owner or address differs from the caller's copy, as the request would then be
+ * filed under, or mailed to, something that no longer belongs to the User. It is filed under the
+ * Project that owns the User.
+ * @param systemRepo - The system repository to use.
+ * @param user - The user to create the request for, as read by the caller.
+ * @param type - The type of request to create.
+ * @param redirectUri - Optional URI for redirection to the client application.
+ * @returns The created request, which holds the secret for the link.
+ */
+export async function createSecurityRequest(
+  systemRepo: SystemRepository,
+  user: WithId<User>,
+  type: UserSecurityRequest['type'],
+  redirectUri?: string
+): Promise<WithId<UserSecurityRequest>> {
+  // Invalidate any prior requests of this type, so that only the newest link works. Outside the transaction,
+  // whose reads would otherwise cover other users' requests and conflict with their concurrent requests.
+  await supersedePriorSecurityRequests(systemRepo, user, type);
+
+  return systemRepo.withTransaction(
+    async (txRepo) => {
+      const storedUser = await txRepo.readResource<User>('User', user.id);
+      if (storedUser.project?.reference !== user.project?.reference || storedUser.email !== user.email) {
+        throw new OperationOutcomeError(conflict('User changed'));
+      }
+      return txRepo.createResource<UserSecurityRequest>({
+        resourceType: 'UserSecurityRequest',
+        meta: { project: resolveId(storedUser.project) },
+        type,
+        user: createReference(storedUser),
+        secret: generateSecret(16),
+        expiresAt: getSecurityRequestExpiration(type),
+        redirectUri,
+      });
+    },
+    { resourceTypes: ['User', 'UserSecurityRequest'], source: 'createSecurityRequest', serializable: true }
+  );
 }
 
 /**

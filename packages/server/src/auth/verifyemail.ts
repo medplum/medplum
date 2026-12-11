@@ -1,21 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { allOk, badRequest, createReference, redirectOk, resolveId } from '@medplum/core';
+import { allOk, badRequest, redirectOk, resolveId } from '@medplum/core';
 import type { User, UserSecurityRequest } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { sendOutcome } from '../fhir/outcomes';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo } from '../fhir/repo';
-import { generateSecret } from '../oauth/keys';
 import { timingSafeEqualStr } from '../oauth/utils';
 import { makeValidationMiddleware, stringField } from '../util/validator';
-import {
-  consumeSecurityRequest,
-  getSecurityRequestExpiration,
-  isSecurityRequestExpired,
-  supersedePriorSecurityRequests,
-} from './securityrequest';
+import { consumeSecurityRequest, createSecurityRequest, isSecurityRequestExpired } from './securityrequest';
 
 export const verifyEmailValidator = makeValidationMiddleware([
   stringField('id', 'Invalid request ID').isUUID(),
@@ -71,6 +65,9 @@ export async function verifyEmailHandler(req: Request, res: Response): Promise<v
 /**
  * Creates a "verify email" request for the user.
  * Returns the created UserSecurityRequest, which contains the secret that should be sent in the verification email.
+ *
+ * The request is refused with a conflict if the User's owner or address changed since the caller read
+ * it. See createSecurityRequest.
  * @param systemRepo - The system repository to use for creating the request.
  * @param user - The user to create the request for.
  * @param redirectUri - Optional URI for redirection to the client application.
@@ -81,17 +78,5 @@ export async function verifyEmail(
   user: WithId<User>,
   redirectUri?: string
 ): Promise<WithId<UserSecurityRequest>> {
-  // Invalidate any prior verification requests, so that only the newest link works
-  await supersedePriorSecurityRequests(systemRepo, user, 'verify-email');
-
-  // Create the email verification request
-  return systemRepo.createResource<UserSecurityRequest>({
-    resourceType: 'UserSecurityRequest',
-    meta: { project: resolveId(user.project) },
-    type: 'verify-email',
-    user: createReference(user),
-    secret: generateSecret(16),
-    expiresAt: getSecurityRequestExpiration('verify-email'),
-    redirectUri,
-  });
+  return createSecurityRequest(systemRepo, user, 'verify-email', redirectUri);
 }

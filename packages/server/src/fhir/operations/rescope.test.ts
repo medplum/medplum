@@ -8,10 +8,12 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { inviteUser } from '../../admin/invite';
 import { initApp, shutdownApp } from '../../app';
+import { resetPassword } from '../../auth/resetpassword';
 import { loadTestConfig } from '../../config/loader';
 import { getAuthTokens, tryLogin } from '../../oauth/utils';
 import { createTestProject, getSuperAdminAccessToken } from '../../test.setup';
-import { getGlobalSystemRepo } from '../repo';
+import { mockFetchJson } from '../../test.setup.fetch';
+import { getGlobalSystemRepo, Repository } from '../repo';
 
 describe('User/$rescope', () => {
   const app = express();
@@ -154,6 +156,91 @@ describe('User/$rescope', () => {
 
     const after = await searchRequests();
     expect(after.every((r) => r.used)).toBe(true);
+  });
+
+  describe('Password links and rescope to server', () => {
+    async function rescopeToServer(user: WithId<User>): Promise<void> {
+      const res = await request(app)
+        .post(`/fhir/R4/User/${user.id}/$rescope`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'Parameters',
+          parameter: [{ name: 'scope', valueCode: 'server' }],
+        } satisfies Parameters);
+      expect(res).toHaveStatus(200);
+    }
+
+    async function expectNoOpenLinks(user: WithId<User>): Promise<void> {
+      const requests = await getGlobalSystemRepo().searchResources<UserSecurityRequest>({
+        resourceType: 'UserSecurityRequest',
+        filters: [{ code: 'user', operator: Operator.EQUALS, value: 'User/' + user.id }],
+      });
+      expect(requests.every((r) => r.used)).toBe(true);
+    }
+
+    test('No link from a copy of the User read before the rescope', async () => {
+      const user = await invitedUser('project');
+      await rescopeToServer(user);
+
+      // This copy still names the Project as the owner
+      await expect(resetPassword(getGlobalSystemRepo(), user, 'reset')).rejects.toThrow('User changed');
+      await expectNoOpenLinks(user);
+    });
+
+    test('Public reset route answers as for an unknown address', async () => {
+      const user = await invitedUser('project');
+      await rescopeToServer(user);
+
+      // The route's lookup returns the copy read before the rescope
+      const searchOneSpy = vi.spyOn(Repository.prototype, 'searchOne').mockResolvedValueOnce(user);
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => mockFetchJson({ success: true }));
+      try {
+        const res = await request(app)
+          .post('/auth/resetpassword')
+          .type('json')
+          .send({ email: user.email, projectId: project.id, recaptchaToken: 'xyz', sendEmail: false });
+        expect(res).toHaveStatus(200);
+        expect(searchOneSpy).toHaveBeenCalled();
+      } finally {
+        searchOneSpy.mockRestore();
+        fetchSpy.mockRestore();
+      }
+      await expectNoOpenLinks(user);
+    });
+
+    test('Concurrent rescope and admin reset', async () => {
+      const systemRepo = getGlobalSystemRepo();
+
+      // The two requests run concurrently, so a single round does not always interleave them
+      for (let i = 0; i < 5; i++) {
+        const user = await invitedUser('project');
+        const membership = await systemRepo.searchOne<ProjectMembership>({
+          resourceType: 'ProjectMembership',
+          filters: [{ code: 'user', operator: Operator.EQUALS, value: 'User/' + user.id }],
+        });
+        expect(membership).toBeDefined();
+
+        const [rescopeRes, resetRes] = await Promise.all([
+          request(app)
+            .post(`/fhir/R4/User/${user.id}/$rescope`)
+            .set('Authorization', 'Bearer ' + accessToken)
+            .set('Content-Type', ContentType.FHIR_JSON)
+            .send({
+              resourceType: 'Parameters',
+              parameter: [{ name: 'scope', valueCode: 'server' }],
+            } satisfies Parameters),
+          request(app)
+            .post(`/admin/projects/${project.id}/members/${membership?.id}/resetpassword`)
+            .set('Authorization', 'Bearer ' + accessToken)
+            .send(),
+        ]);
+        expect(rescopeRes).toHaveStatus(200);
+        // Either the link was issued first and retired by the rescope, or it was refused
+        expect([200, 403, 409]).toContain(resetRes.status);
+        await expectNoOpenLinks(user);
+      }
+    });
   });
 
   test('Rescope to server fails when a server-scoped User has the same email', async () => {
