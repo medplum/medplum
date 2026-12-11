@@ -11,6 +11,7 @@ import type { OperationOutcomeIssue } from '@medplum/fhirtypes';
 import { XMLValidator } from 'fast-xml-parser';
 import { parseCcdaXml } from './parse';
 
+const MAX_ISSUES = 100;
 const CLINICAL_DOCUMENT = 'http://hl7.org/cda/stds/core/StructureDefinition/ClinicalDocument';
 
 /**
@@ -52,12 +53,24 @@ export function validateCcda(xml: string): OperationOutcomeIssue[] {
     return [createStructureIssue('ClinicalDocument', 'Root element must be ClinicalDocument')];
   }
 
+  let issues: OperationOutcomeIssue[];
   try {
-    return validateTypedValue({ type: CLINICAL_DOCUMENT, value: document });
+    issues = validateTypedValue({ type: CLINICAL_DOCUMENT, value: document });
   } catch (err) {
-    if (err instanceof OperationOutcomeError) {
-      return err.outcome.issue;
+    if (!(err instanceof OperationOutcomeError)) {
+      throw err;
     }
-    throw err;
+    issues = err.outcome.issue;
   }
+
+  // A small invalid document can produce many issues; the first ones are enough to act on
+  if (issues.length > MAX_ISSUES) {
+    issues = issues.slice(0, MAX_ISSUES);
+    issues.push({
+      severity: 'information',
+      code: 'too-costly',
+      details: { text: `Stopped after ${MAX_ISSUES} issues` },
+    });
+  }
+  return issues;
 }

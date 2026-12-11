@@ -65,6 +65,13 @@ describe('validateCcda', () => {
       expect(errors(xml)).toEqual(['ClinicalDocument: Maximum nested tags exceeded']);
     });
 
+    test('Too many issues', () => {
+      const unknown = Array.from({ length: 150 }, (_, i) => `<unknown${i}/>`).join('');
+      const issues = validateCcda(R21.replace('</recordTarget>', unknown + '</recordTarget>'));
+      expect(issues).toHaveLength(101);
+      expect(issues[100]).toMatchObject({ severity: 'information', details: { text: 'Stopped after 100 issues' } });
+    });
+
     test('Not a ClinicalDocument', () => {
       expect(errors('<Patient xmlns="urn:hl7-org:v3"/>')).toEqual([
         'ClinicalDocument: Root element must be ClinicalDocument',
