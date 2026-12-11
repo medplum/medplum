@@ -40,8 +40,8 @@ export interface WorkspaceCalendarProps {
 
 /**
  * The workspace's calendar, with toggles for the filters sidebar and the booking pane at either end of
- * its toolbar. Draws what the pane on show controls: its drafts, shading and highlight, its clicks taking
- * the place of `onSelectInterval`.
+ * its toolbar. Draws what the pane on show controls: its drafts, shading, highlight and pinned appointment,
+ * its clicks taking the place of `onSelectInterval`.
  * @param props - The React props.
  * @returns The calendar.
  */
@@ -50,19 +50,34 @@ export function WorkspaceCalendar(props: WorkspaceCalendarProps): JSX.Element {
   const appliedFiltersId = useId();
   const controls = useCalendarControls();
 
+  // Drawn from the copy pinned, in place of any loaded, so it stays where it is whatever calendars are on show.
+  const { pinned, drafts } = controls;
+  const savedSources = useMemo(
+    () =>
+      pinned
+        ? [
+            ...sources.map((source) => ({
+              ...source,
+              appointments: source.appointments.filter((appointment) => appointment.id !== pinned.id),
+            })),
+            getUnclickableSource(pinned, serviceColor),
+          ]
+        : sources,
+    [sources, pinned, serviceColor]
+  );
   // Kept apart from the saved sources, so moving the pointer doesn't filter and group them again. Not clickable:
   // there is nothing booked yet to open.
-  const { drafts } = controls;
   const allSources = useMemo(
     () => [
-      ...sources,
-      ...(drafts ?? []).map(({ appointment, label, preview }): MultiCalendarSource => {
-        const reference = extractServiceTypeReferences(appointment.serviceType)[0]?.reference;
-        const color = reference ? serviceColor(reference) : 'gray';
-        return { color, slots: [], appointments: [appointment], interactive: false, label, draft: true, preview };
-      }),
+      ...savedSources,
+      ...(drafts ?? []).map(({ appointment, label, preview }): MultiCalendarSource => ({
+        ...getUnclickableSource(appointment, serviceColor),
+        label,
+        draft: true,
+        preview,
+      })),
     ],
-    [sources, drafts, serviceColor]
+    [savedSources, drafts, serviceColor]
   );
 
   const bookingOpen = bookingId !== undefined;
@@ -131,4 +146,19 @@ export function WorkspaceCalendar(props: WorkspaceCalendarProps): JSX.Element {
       selectedId={props.selectedId}
     />
   );
+}
+
+/**
+ * Draws one appointment apart from the calendars on show, in its visit type's color, not clickable.
+ * @param appointment - The appointment.
+ * @param serviceColor - The color a visit type's appointments are drawn in, by its reference.
+ * @returns The source.
+ */
+function getUnclickableSource(
+  appointment: Appointment,
+  serviceColor: (reference: string) => keyof MantineThemeColors
+): MultiCalendarSource {
+  const reference = extractServiceTypeReferences(appointment.serviceType)[0]?.reference;
+  const color = reference ? serviceColor(reference) : 'gray';
+  return { color, slots: [], appointments: [appointment], interactive: false };
 }
