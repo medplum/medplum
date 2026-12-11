@@ -454,7 +454,7 @@ const fhirPathParserBuilder = initFhirPathParserBuilder()
  * @returns The AST representing the document.
  */
 export function parseMappingLanguage(input: string): StructureMap {
-  const parser = fhirPathParserBuilder.construct(tokenize(input));
+  const parser = fhirPathParserBuilder.construct(tokenize(input), input);
   parser.removeComments();
   return new StructureMapParser(parser).parse();
 }

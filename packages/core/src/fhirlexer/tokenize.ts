@@ -6,9 +6,11 @@ export interface Marker {
   column: number;
 }
 
-export interface Token extends Marker {
+export interface Token {
   id: string;
   value: string;
+  /** Offset of the token in the input. Line and column are computed on demand by {@link getMarker}. */
+  index: number;
 }
 
 const STANDARD_UNITS = [
@@ -50,6 +52,45 @@ const ESCAPE_MAP: Record<string, string> = {
   '\\': '\\',
 };
 
+// Character classes for ASCII codes, so scan loops test a bitmask instead of calling a predicate per character
+const DIGIT = 1;
+const SYMBOL = 2; // Default symbol characters: `[$\w%]`
+const DATE = 4;
+const TIME = 8;
+const CHAR_CLASS = new Uint8Array(128);
+for (let c = 0; c < 128; c++) {
+  let flags = 0;
+  if (isDigit(c)) {
+    flags |= DIGIT | DATE | TIME;
+  }
+  if (isWordChar(c) || c === 36 || c === 37) {
+    flags |= SYMBOL;
+  }
+  if (c === 45) {
+    flags |= DATE; // -
+  }
+  if (c === 58) {
+    flags |= TIME; // :
+  }
+  CHAR_CLASS[c] = flags;
+}
+
+const EMPTY_OPERATORS: string[] = [];
+/** Operators by the char code of their first character, cached per operator list. */
+const OPERATOR_INDEXES = new WeakMap<string[], (string[] | undefined)[]>();
+
+function getOperatorIndex(operators: string[]): (string[] | undefined)[] {
+  let index = OPERATOR_INDEXES.get(operators);
+  if (!index) {
+    index = [];
+    for (const op of operators) {
+      (index[op.charCodeAt(0)] ??= []).push(op);
+    }
+    OPERATOR_INDEXES.set(operators, index);
+  }
+  return index;
+}
+
 export interface TokenizerOptions {
   dateTimeLiterals?: boolean;
   symbolRegex?: RegExp;
@@ -58,7 +99,7 @@ export interface TokenizerOptions {
 export class Tokenizer {
   private readonly str: string;
   private readonly keywords: string[];
-  private readonly operators: string[];
+  private readonly operatorIndex: (string[] | undefined)[];
   private readonly dateTimeLiterals: boolean;
   private readonly symbolRegex: RegExp | undefined;
   private readonly result: Token[] = [];
@@ -67,7 +108,7 @@ export class Tokenizer {
   constructor(str: string, keywords: string[], operators: string[], options?: TokenizerOptions) {
     this.str = str;
     this.keywords = keywords;
-    this.operators = operators;
+    this.operatorIndex = getOperatorIndex(operators);
     this.dateTimeLiterals = !!options?.dateTimeLiterals;
     this.symbolRegex = options?.symbolRegex;
   }
@@ -79,13 +120,12 @@ export class Tokenizer {
         this.result.push(token);
       }
     }
-    setLineNumbers(this.str, this.result);
     return this.result;
   }
 
   private consumeToken(): Token | undefined {
     const str = this.str;
-    while (this.index < str.length && isWhitespace(str.codePointAt(this.index) ?? -1)) {
+    while (this.index < str.length && isWhitespace(str.charCodeAt(this.index))) {
       this.index++;
     }
 
@@ -118,7 +158,7 @@ export class Tokenizer {
       return this.consumeDateTime(start);
     }
 
-    const code = str.codePointAt(start) ?? -1;
+    const code = str.charCodeAt(start);
     if (isDigit(code)) {
       return this.consumeNumber(start);
     }
@@ -128,7 +168,7 @@ export class Tokenizer {
     }
 
     if (c === '$' || c === '%') {
-      if (isWordChar(next.codePointAt(0) ?? -1)) {
+      if (isWordChar(next.charCodeAt(0))) {
         return this.consumeSymbol(start);
       }
       if (next === "'" || next === '"' || next === '`') {
@@ -185,7 +225,7 @@ export class Tokenizer {
 
   private consumeDateTime(tokenStart: number): Token {
     const start = this.index;
-    this.consumeWhile(isDateChar);
+    this.consumeWhile(DATE);
 
     let foundTime = false;
     let foundTimeZone = false;
@@ -193,11 +233,11 @@ export class Tokenizer {
     if (this.curr() === 'T') {
       foundTime = true;
       this.index++;
-      this.consumeWhile(isTimeChar);
+      this.consumeWhile(TIME);
 
-      if (this.curr() === '.' && isDigit(this.str.codePointAt(this.index + 1) ?? -1)) {
+      if (this.curr() === '.' && isDigit(this.str.charCodeAt(this.index + 1))) {
         this.index++;
-        this.consumeWhile(isDigit);
+        this.consumeWhile(DIGIT);
       }
 
       if (this.curr() === 'Z') {
@@ -206,7 +246,7 @@ export class Tokenizer {
       } else if (this.curr() === '+' || this.curr() === '-') {
         foundTimeZone = true;
         this.index++;
-        this.consumeWhile(isTimeChar);
+        this.consumeWhile(TIME);
       }
     }
 
@@ -230,11 +270,11 @@ export class Tokenizer {
 
   private consumeNumber(start: number): Token {
     let id = 'Number';
-    this.consumeWhile(isDigit);
+    this.consumeWhile(DIGIT);
 
-    if (this.curr() === '.' && isDigit(this.str.codePointAt(this.index + 1) ?? -1)) {
+    if (this.curr() === '.' && isDigit(this.str.charCodeAt(this.index + 1))) {
       this.index++;
-      this.consumeWhile(isDigit);
+      this.consumeWhile(DIGIT);
     }
 
     const terminal = this.curr();
@@ -254,7 +294,7 @@ export class Tokenizer {
         id = 'Quantity';
         this.consumeToken();
       }
-    } else if (isWordStartChar(this.str.codePointAt(this.index) ?? -1)) {
+    } else if (isWordStartChar(this.str.charCodeAt(this.index))) {
       // This cannot be a number, fall back to parsing as string
       return this.consumeUnquotedString(start);
     }
@@ -304,12 +344,12 @@ export class Tokenizer {
         this.index++;
       }
     } else {
-      this.consumeWhile(isSymbolChar);
+      this.consumeWhile(SYMBOL);
     }
   }
 
   private consumeOperator(start: number): Token {
-    for (const op of this.operators) {
+    for (const op of this.operatorIndex[this.str.charCodeAt(start)] ?? EMPTY_OPERATORS) {
       if (this.str.startsWith(op, start)) {
         this.index += op.length;
         return buildToken(op, op, start);
@@ -319,11 +359,17 @@ export class Tokenizer {
     return buildToken(c, c, start);
   }
 
-  private consumeWhile(condition: (code: number) => boolean): void {
+  private consumeWhile(mask: number): void {
     const str = this.str;
-    while (this.index < str.length && condition(str.codePointAt(this.index) ?? -1)) {
-      this.index++;
+    let i = this.index;
+    while (i < str.length) {
+      const code = str.charCodeAt(i);
+      if (code >= 128 || (CHAR_CLASS[code] & mask) === 0) {
+        break;
+      }
+      i++;
     }
+    this.index = i;
   }
 
   private curr(): string | undefined {
@@ -336,30 +382,25 @@ export class Tokenizer {
 }
 
 function buildToken(id: string, value: string, index: number): Token {
-  return { id, value, index, line: 1, column: index };
+  return { id, value, index };
 }
 
 /**
- * Sets the line and column of each token; tokens are built as if the input is a single line.
+ * Returns the line (1-based) and column (0-based) of an offset in the input.
  * @param str - The input string.
- * @param tokens - The tokens, in input order.
+ * @param index - The offset, such as a token's index.
+ * @returns The marker for the offset.
  */
-function setLineNumbers(str: string, tokens: Token[]): void {
-  let newline = str.indexOf('\n');
-  if (newline === -1) {
-    return;
-  }
+export function getMarker(str: string, index: number): Marker {
   let line = 1;
   let lineStart = 0;
-  for (const token of tokens) {
-    while (newline !== -1 && newline < token.index) {
-      line++;
-      lineStart = newline + 1;
-      newline = str.indexOf('\n', lineStart);
-    }
-    token.line = line;
-    token.column = token.index - lineStart;
+  let newline = str.indexOf('\n');
+  while (newline !== -1 && newline < index) {
+    line++;
+    lineStart = newline + 1;
+    newline = str.indexOf('\n', lineStart);
   }
+  return { index, line, column: index - lineStart };
 }
 
 function isDigit(code: number): boolean {
@@ -380,25 +421,12 @@ function isWordChar(code: number): boolean {
   return isDigit(code) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
 }
 
-// Default symbol characters: `[$\w%]`
-function isSymbolChar(code: number): boolean {
-  return isWordChar(code) || code === 36 || code === 37;
-}
-
-function isDateChar(code: number): boolean {
-  return isDigit(code) || code === 45; // -
-}
-
-function isTimeChar(code: number): boolean {
-  return isDigit(code) || code === 58; // :
-}
-
 // Same as the regex `\s`
 function isWhitespace(code: number): boolean {
   if (code < 128) {
     return code === 32 || (code >= 9 && code <= 13);
   }
-  return /\s/.test(String.fromCodePoint(code));
+  return /\s/.test(String.fromCharCode(code));
 }
 
 function isUnitToken(token: Token | undefined): boolean {

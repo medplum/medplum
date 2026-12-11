@@ -4,7 +4,8 @@ import { readJson } from '@medplum/definitions';
 import type { Bundle, BundleEntry, Encounter, Observation, Patient, SearchParameter } from '@medplum/fhirtypes';
 import { PropertyType } from '../types';
 import { indexStructureDefinitionBundle } from '../typeschema/types';
-import { evalFhirPath, evalFhirPathTyped, parseFhirPath } from './parse';
+import { evalFhirPath, evalFhirPathTyped, initFhirPathParserBuilder, parseFhirPath } from './parse';
+import { tokenize } from './tokenize';
 import { toTypedValue } from './utils';
 
 describe('FHIRPath parser', () => {
@@ -39,6 +40,12 @@ describe('FHIRPath parser', () => {
 
   test('Parser throws on unexpected symbol', () => {
     expect(() => parseFhirPath('*')).toThrow('Parse error at "*" (line 1, column 0). No matching prefix parselet.');
+    expect(() => parseFhirPath('a +\n  *')).toThrow(
+      'Parse error at "*" (line 2, column 2). No matching prefix parselet.'
+    );
+    expect(() => initFhirPathParserBuilder().construct(tokenize('a +\n  *')).consumeAndParse()).toThrow(
+      'Parse error at "*" (line 1, column 6). No matching prefix parselet.'
+    );
   });
 
   test('Parser throws on missing tokens', () => {
