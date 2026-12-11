@@ -1255,9 +1255,10 @@ export class Repository extends FhirRepository implements Disposable {
       this.logPostMetadataFieldMatch(updated, result);
     }
 
-    // With no current version (a PUT over a deleted resource, or an upsert over a missing id), the write is a create
+    // With no current version (a PUT over a deleted resource or upsert), the write is a create.
+    // Write constraints compare against the last version, including a deleted version being restored.
     const writeInteraction = existing ? interaction : AccessPolicyInteraction.CREATE;
-    if (!this.isResourceWriteable(existing, result, writeInteraction)) {
+    if (!this.isResourceWriteable(stored.previous, result, writeInteraction)) {
       // Check after the update
       throw new OperationOutcomeError(forbidden);
     }

@@ -2659,6 +2659,37 @@ describe('AccessPolicy', () => {
     })
   );
 
+  test('Write constraints compare a restore against the deleted version', () =>
+    withTestContext(async () => {
+      const deleted = await systemRepo.createResource<Communication>({
+        resourceType: 'Communication',
+        status: 'completed',
+        meta: { project: testProject.id },
+      });
+      await systemRepo.deleteResource('Communication', deleted.id);
+      const repo = getRepository({
+        projects: [testProject],
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [
+            {
+              resourceType: 'Communication',
+              writeConstraint: [
+                { language: 'text/fhirpath', expression: `%before.empty() or %before.status != 'completed'` },
+              ],
+            },
+          ],
+        },
+      });
+
+      await expect(repo.updateResource<Communication>({ ...deleted, status: 'completed' })).rejects.toThrow(
+        'Forbidden'
+      );
+      await expect(repo.updateResource<Communication>({ ...deleted, status: 'in-progress' })).rejects.toThrow(
+        'Forbidden'
+      );
+    }));
+
   test('PUT over a deleted resource cannot move it to another project', () =>
     withTestContext(async () => {
       const { project: linkedProject, repo: linkedRepo } = await createTestProject({ withRepo: true });
