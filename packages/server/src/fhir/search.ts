@@ -45,6 +45,7 @@ import type { Repository } from './repo';
 import { repoAccess } from './repository/access-tracker';
 import { parseHistoryContent } from './repository/row-builder';
 import { getFullUrl } from './response';
+import { flagBinaryUrlFree } from './rewrite';
 import type { ColumnSearchParameterImplementation } from './searchparameter';
 import { getSearchParameterImplementation, SearchStrategies } from './searchparameter';
 import type { Expression, Operator as SQL } from './sql';
@@ -224,6 +225,7 @@ export async function searchByReferenceImpl<T extends Resource>(
   }
   for (const row of rows) {
     const resource = JSON.parse(row.content) as WithId<T>;
+    flagBinaryUrlFree(row.content, resource);
     removeResourceFields(resource, repo, searchRequest);
     // "ref" is the index into `referenceValues` assigned in the loop above
     results[referenceValues[row.ref]].push(resource);
@@ -374,6 +376,7 @@ async function getSearchEntries<T extends Resource>(
   for (let i = 0; i < rowCount; i++) {
     const row = rows[i];
     const parsed = parseHistoryContent(row.content);
+    flagBinaryUrlFree(row.content, parsed);
     if (!parsed.meta?.deleted) {
       resources.push(parsed as WithId<T>);
     } else {

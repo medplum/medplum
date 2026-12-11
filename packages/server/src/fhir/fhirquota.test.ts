@@ -1,19 +1,22 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { createReference, sleep } from '@medplum/core';
+import { createReference, Logger, sleep } from '@medplum/core';
 import type { Bundle, ProjectMembership, UserConfiguration } from '@medplum/fhirtypes';
 import type { Express } from 'express';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
+import { RateLimiterRedis } from 'rate-limiter-flexible';
 import request from 'supertest';
+import { vi } from 'vitest';
 import { inviteUser } from '../admin/invite';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
+import type { AuthState } from '../oauth/middleware';
 import { getRateLimitRedis } from '../redis';
 import type { TestRedisConfig } from '../test.setup';
 import { createTestProject, deleteRedisKeys } from '../test.setup';
-import { getActiveRateLimitKey } from './fhirquota';
+import { FhirRateLimiter, getActiveRateLimitKey } from './fhirquota';
 
 describe('FHIR Rate Limits', () => {
   let app: Express;
@@ -91,7 +94,8 @@ describe('FHIR Rate Limits', () => {
   });
 
   test('Allows batch under limit', async () => {
-    config.defaultFhirQuota = 1;
+    // The batch's single search costs exactly the quota
+    config.defaultFhirQuota = 20;
     await initApp(app, config);
     ({ accessToken } = await createTestProject({ withAccessToken: true }));
 
@@ -106,7 +110,7 @@ describe('FHIR Rate Limits', () => {
     expect(res).toHaveStatus(200);
   });
 
-  test('Blocks oversized transaction bundle', async () => {
+  test('Rejects transaction bundle costing more than the limit as non-retryable', async () => {
     config.defaultFhirQuota = 1;
     await initApp(app, config);
 
@@ -123,7 +127,146 @@ describe('FHIR Rate Limits', () => {
         type: 'transaction',
         entry: [{ request: { method: 'GET', url: 'Patient' } }, { request: { method: 'GET', url: 'Practitioner' } }],
       } satisfies Bundle);
-    expect(res).toHaveStatus(429);
+    expect(res).toHaveStatus(400);
+    expect(res.body.extension).not.toContainEqual(
+      expect.objectContaining({ url: 'https://medplum.com/fhir/StructureDefinition/rate-limit-reset' })
+    );
+
+    // Nothing was charged, so a request within the limit still succeeds
+    const res2 = await request(app)
+      .get('/fhir/R4/Patient/' + randomUUID())
+      .auth(accessToken, { type: 'bearer' })
+      .send();
+    expect(res2).toHaveStatus(404);
+  });
+
+  test('Refunds quota of batch entries that fail', async () => {
+    config.defaultFhirQuota = 200;
+    await initApp(app, config);
+    ({ accessToken } = await createTestProject({ withAccessToken: true }));
+
+    // The PATCH is charged as a write up front, but fails without one
+    const res = await request(app)
+      .post('/fhir/R4/')
+      .auth(accessToken, { type: 'bearer' })
+      .send({
+        resourceType: 'Bundle',
+        type: 'batch',
+        entry: [{ request: { method: 'PATCH', url: 'Patient/' + randomUUID() } }],
+      } satisfies Bundle);
+    expect(res).toHaveStatus(200);
+    expect(res.body.entry[0].response.status).toMatch(/^400/);
+    expect(res.get('ratelimit')).toMatch(/^"fhirInteractions";r=200;t=\d+$/);
+  });
+
+  test('Refunds unprocessed entries of rolled back transaction', async () => {
+    config.defaultFhirQuota = 300;
+    await initApp(app, config);
+    ({ accessToken } = await createTestProject({
+      withAccessToken: true,
+      project: { features: ['transaction-bundles'] },
+    }));
+
+    // The invalid create fails after charging its write, and the search never runs
+    const res = await request(app)
+      .post('/fhir/R4/')
+      .auth(accessToken, { type: 'bearer' })
+      .send({
+        resourceType: 'Bundle',
+        type: 'transaction',
+        entry: [
+          { request: { method: 'POST', url: 'Patient' }, resource: { resourceType: 'Patient', birthDate: 'invalid' } },
+          { request: { method: 'GET', url: 'Patient' } },
+        ],
+      } satisfies Bundle);
+    expect(res).toHaveStatus(400);
+    expect(res.get('ratelimit')).toMatch(/^"fhirInteractions";r=200;t=\d+$/);
+  });
+
+  test('Refunds transaction rejected in preprocessing', async () => {
+    config.defaultFhirQuota = 300;
+    await initApp(app, config);
+    ({ accessToken } = await createTestProject({
+      withAccessToken: true,
+      project: { features: ['transaction-bundles'] },
+    }));
+
+    const id = randomUUID();
+    const res = await request(app)
+      .post('/fhir/R4/')
+      .auth(accessToken, { type: 'bearer' })
+      .send({
+        resourceType: 'Bundle',
+        type: 'transaction',
+        entry: [
+          { request: { method: 'PUT', url: 'Patient/' + id }, resource: { resourceType: 'Patient', id } },
+          { request: { method: 'PUT', url: 'Patient/' + id }, resource: { resourceType: 'Patient', id } },
+        ],
+      } satisfies Bundle);
+    expect(res).toHaveStatus(400);
+    expect(res.get('ratelimit')).toMatch(/^"fhirInteractions";r=300;t=\d+$/);
+  });
+
+  test('Rejects batch exceeding remaining quota without charging or blocking', async () => {
+    config.defaultFhirQuota = 100;
+    await initApp(app, config);
+    ({ accessToken } = await createTestProject({ withAccessToken: true }));
+
+    const res = await request(app).get('/fhir/R4/Patient').auth(accessToken, { type: 'bearer' }).send();
+    expect(res).toHaveStatus(200);
+    expect(res.get('ratelimit')).toMatch(/^"fhirInteractions";r=80;t=\d+$/);
+
+    const res2 = await request(app)
+      .post('/fhir/R4/')
+      .auth(accessToken, { type: 'bearer' })
+      .send({
+        resourceType: 'Bundle',
+        type: 'batch',
+        entry: [{ request: { method: 'POST', url: 'Patient' }, resource: { resourceType: 'Patient' } }],
+      } satisfies Bundle);
+    expect(res2).toHaveStatus(429);
+    expect(res2.get('ratelimit')).toMatch(/^"fhirInteractions";r=80;t=\d+$/);
+    expect(res2.body.extension).toContainEqual(
+      expect.objectContaining({ url: 'https://medplum.com/fhir/StructureDefinition/rate-limit-reset' })
+    );
+
+    // A smaller request still fits in the quota
+    const res3 = await request(app).get('/fhir/R4/Patient').auth(accessToken, { type: 'bearer' }).send();
+    expect(res3).toHaveStatus(200);
+    expect(res3.get('ratelimit')).toMatch(/^"fhirInteractions";r=60;t=\d+$/);
+  });
+
+  test('Refunds user quota when batch exceeds remaining project quota', async () => {
+    config.defaultFhirQuota = 200;
+    await initApp(app, config);
+    ({ accessToken } = await createTestProject({
+      withAccessToken: true,
+      project: { systemSetting: [{ name: 'totalFhirQuota', valueInteger: 150 }] },
+    }));
+
+    const res = await request(app).get('/fhir/R4/Patient').auth(accessToken, { type: 'bearer' }).send();
+    expect(res).toHaveStatus(200);
+    expect(res.get('ratelimit')).toMatch(/^"fhirInteractions";r=130;t=\d+$/);
+
+    // 140 points fit in the user's remaining 180, but not in the project's remaining 130
+    const res2 = await request(app)
+      .post('/fhir/R4/')
+      .auth(accessToken, { type: 'bearer' })
+      .send({
+        resourceType: 'Bundle',
+        type: 'batch',
+        entry: [
+          { request: { method: 'POST', url: 'Patient' }, resource: { resourceType: 'Patient' } },
+          { request: { method: 'GET', url: 'Patient' } },
+          { request: { method: 'GET', url: 'Observation' } },
+        ],
+      } satisfies Bundle);
+    expect(res2).toHaveStatus(429);
+
+    // Both limiters were refunded: the user has 160 left, and the project 110
+    const res3 = await request(app).get('/fhir/R4/Patient').auth(accessToken, { type: 'bearer' }).send();
+    expect(res3).toHaveStatus(200);
+    expect(res3.get('ratelimit')).toMatch(/^"fhirInteractions";r=110;t=\d+$/);
   });
 
   test('Reports multiple, in-progress rate limits', async () => {
@@ -345,5 +488,115 @@ describe('FHIR Rate Limits', () => {
     const activeKey = getActiveRateLimitKey(project.id);
     const members = await redis.zrevrange(activeKey, 0, -1);
     expect(members).toContain(membership.id);
+  });
+
+  describe('Prepaid balance', () => {
+    const logger = new Logger(() => undefined);
+
+    function createLimiter(
+      userLimit: number,
+      projectLimit: number
+    ): { limiter: FhirRateLimiter; getCounters: () => Promise<(string | null)[]> } {
+      const membershipId = randomUUID();
+      // The limiter only reads the membership and project IDs
+      const authState = { membership: { id: membershipId }, project: { id: randomUUID() } } as unknown as AuthState;
+      const limiter = new FhirRateLimiter(getRateLimitRedis(), authState, userLimit, projectLimit, logger);
+      const redis = getRateLimitRedis();
+      const getCounters = async (): Promise<(string | null)[]> => [
+        await redis.get(limiter.getMembershipKey(membershipId)),
+        await redis.get(limiter.getProjectKey()),
+      ];
+      return { limiter, getCounters };
+    }
+
+    beforeEach(async () => {
+      await initApp(app, config);
+    });
+
+    test('Refunds unused balance however the callback exits', async () => {
+      const { limiter, getCounters } = createLimiter(1000, 1000);
+
+      await limiter.withPrepaid(100, () => limiter.consume(20));
+      expect(await getCounters()).toStrictEqual(['20', '20']);
+
+      await expect(
+        limiter.withPrepaid(100, async () => {
+          await limiter.consume(30);
+          throw new Error('Rolled back');
+        })
+      ).rejects.toThrow('Rolled back');
+      expect(await getCounters()).toStrictEqual(['50', '50']);
+      expect(limiter.unitsConsumed).toBe(50);
+    });
+
+    test('Rejects nested scope, and refunds the enclosing one', async () => {
+      const { limiter, getCounters } = createLimiter(1000, 1000);
+
+      await expect(limiter.withPrepaid(100, () => limiter.withPrepaid(50, async () => undefined))).rejects.toThrow(
+        'cannot be nested'
+      );
+      expect(await getCounters()).toStrictEqual(['0', '0']);
+    });
+
+    test('Rejects scope overlapping a pending charge', async () => {
+      const { limiter, getCounters } = createLimiter(1000, 1000);
+
+      const callback = vi.fn();
+      const [first, second] = await Promise.allSettled([
+        limiter.withPrepaid(100, async () => undefined),
+        limiter.withPrepaid(50, callback),
+      ]);
+      expect(first.status).toBe('fulfilled');
+      expect(second).toMatchObject({
+        status: 'rejected',
+        reason: new Error('Prepaid FHIR quota scopes cannot be nested'),
+      });
+      expect(callback).not.toHaveBeenCalled();
+      expect(await getCounters()).toStrictEqual(['0', '0']);
+    });
+
+    test('Refunds remaining counters when one refund fails', async () => {
+      const { limiter, getCounters } = createLimiter(1000, 1000);
+
+      // The user counter is refunded first
+      const reward = vi.spyOn(RateLimiterRedis.prototype, 'reward').mockRejectedValueOnce(new Error('Redis down'));
+      try {
+        await limiter.withPrepaid(100, () => limiter.consume(20));
+      } finally {
+        reward.mockRestore();
+      }
+      expect(await getCounters()).toStrictEqual(['100', '20']);
+    });
+
+    test('Rejects charge exceeding remaining user quota without charging the project or blocking', async () => {
+      const { limiter, getCounters } = createLimiter(100, 1000);
+      await limiter.consume(30);
+
+      const callback = vi.fn();
+      await expect(limiter.withPrepaid(100, callback)).rejects.toThrow('Too Many Requests');
+      expect(callback).not.toHaveBeenCalled();
+      expect(await getCounters()).toStrictEqual(['30', '30']);
+      expect(limiter.unitsConsumed).toBe(30);
+
+      // Not blocked: the remaining quota is still available
+      await limiter.consume(70);
+      expect(await getCounters()).toStrictEqual(['100', '100']);
+    });
+
+    test('Does not refund close to the window end', async () => {
+      const { limiter, getCounters } = createLimiter(1000, 1000);
+
+      const now = Date.now();
+      const dateNow = vi.spyOn(Date, 'now');
+      try {
+        await limiter.withPrepaid(100, async () => {
+          // The window is still open, but closes within the refund margin
+          dateNow.mockReturnValue(now + 59_500);
+        });
+      } finally {
+        dateNow.mockRestore();
+      }
+      expect(await getCounters()).toStrictEqual(['100', '100']);
+    });
   });
 });

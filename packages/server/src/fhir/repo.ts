@@ -122,6 +122,7 @@ import { patchObject } from '../util/patch';
 import { addBackgroundJobs } from '../workers';
 import { addSubscriptionJobs } from '../workers/subscription';
 import { checkWebSocketSubscriptionLimit } from '../ws/subscriptions';
+import type { FhirRateLimiter } from './fhirquota';
 import { FhirQuotaCost } from './fhirquota';
 import { logAsyncJobAccess } from './operations/utils/asyncjobexecutor';
 import { clamp, makeOperationDefinitionParameter, parseParametersFromDefinitions } from './operations/utils/parameters';
@@ -536,12 +537,28 @@ export class Repository extends FhirRepository implements Disposable {
 
   async recordFhirQuota(points: number): Promise<void> {
     this.assertUsable();
+    await this.fhirRateLimiter()?.consume(points);
+  }
+
+  /**
+   * Charges the FHIR quota once up front, then runs the callback with those points as a balance
+   * that the FHIR interactions it performs (e.g. the entries of a batch Bundle) draw from
+   * before charging the quota again.
+   * @param points - The quota points to charge.
+   * @param callback - The work covered by the charge.
+   * @returns The callback result.
+   */
+  async withPrepaidFhirQuota<T>(points: number, callback: () => Promise<T>): Promise<T> {
+    this.assertUsable();
+    const limiter = this.fhirRateLimiter();
+    return limiter ? limiter.withPrepaid(points, callback) : callback();
+  }
+
+  private fhirRateLimiter(): FhirRateLimiter | undefined {
     const ctx = tryGetRequestContext();
-    const limiter =
-      this.isSuperAdmin() || (ctx instanceof AuthenticatedRequestContext && ctx.isAsync)
-        ? undefined
-        : ctx?.fhirRateLimiter;
-    await limiter?.consume(points);
+    return this.isSuperAdmin() || (ctx instanceof AuthenticatedRequestContext && ctx.isAsync)
+      ? undefined
+      : ctx?.fhirRateLimiter;
   }
 
   /**
@@ -1251,7 +1268,9 @@ export class Repository extends FhirRepository implements Disposable {
 
     this.logAccountsChange(existing, updated, accounts, result);
 
-    await this.handleStorage(result, create);
+    // Serialize once: the resource row, history row, and cache entry all share this string
+    const content = stringify(result);
+    await this.handleStorage(result, content, create);
     await this.postCommit(async () => this.handleBinaryUpdate(existing, result));
     if (this.shouldAddBackgroundJobs(result)) {
       await this.postCommit(async () => {
@@ -1321,13 +1340,14 @@ export class Repository extends FhirRepository implements Disposable {
    * Handles persisting data to at-rest storage: cache and/or database.
    * This method handles all the special cases for storage, including cache invalidation.
    * @param resource - The resource to store.
+   * @param content - The resource serialized with `stringify()`.
    * @param create - Whether the resource is being create, or updated in place.
    */
-  private async handleStorage(resource: WithId<Resource>, create: boolean): Promise<void> {
+  private async handleStorage(resource: WithId<Resource>, content: string, create: boolean): Promise<void> {
     if (this.isCacheOnly(resource)) {
-      await this.setCacheEntry(resource, { force: true });
+      await this.setCacheEntry(resource, { force: true, content });
     } else {
-      await this.writeToDatabase(resource, create);
+      await this.writeToDatabase(resource, content, create);
     }
 
     // Handle special cases for resource caching
@@ -1344,19 +1364,24 @@ export class Repository extends FhirRepository implements Disposable {
    * Writes the resource to the database.
    * This is a single atomic operation inside of a transaction.
    * @param resource - The resource to write to the database.
+   * @param content - The resource serialized with `stringify()`.
    * @param create - If true, then the resource is being created.
    */
-  private async writeToDatabase<T extends WithId<Resource>>(resource: T, create: boolean): Promise<void> {
+  private async writeToDatabase<T extends WithId<Resource>>(
+    resource: T,
+    content: string,
+    create: boolean
+  ): Promise<void> {
     await this.ensureInTransaction(
       async (txRepo) => {
-        await txRepo.writeResource(resource);
-        await txRepo.writeResourceVersion(resource);
+        await txRepo.writeResource(resource, content);
+        await txRepo.writeResourceVersion(resource, content);
         await txRepo.writeLookupTables(resource, create);
 
         // Queued on the transaction, so it reaches the cache together with its other writes when COMMIT returns
         // Skip writing AuditEvents to cache, since they are written in high volume but are seldom read by ID
         if (resource.resourceType !== 'AuditEvent') {
-          await txRepo.setCacheEntry(resource);
+          await txRepo.setCacheEntry(resource, { content });
         } else if (!create) {
           // Explicitly remove old AuditEvents from cache on update, to prevent stale reads from cache
           await txRepo.deleteCacheEntries(resource.resourceType, [resource.id]);
@@ -2230,9 +2255,10 @@ export class Repository extends FhirRepository implements Disposable {
    * This builds all search parameter columns.
    * This does *not* write the version to the history table.
    * @param resource - The resource.
+   * @param content - The resource serialized with `stringify()`.
    */
-  protected async writeResource(resource: Resource): Promise<void> {
-    const row = buildResourceRow(resource, Repository.VERSION);
+  protected async writeResource(resource: Resource, content: string): Promise<void> {
+    const row = buildResourceRow(resource, Repository.VERSION, content);
     await this.sqlWrite(new InsertQuery(resource.resourceType, [row]).mergeOnConflict(), resource.resourceType, {
       source: 'repo.writeResource',
     });
@@ -2258,11 +2284,11 @@ export class Repository extends FhirRepository implements Disposable {
   /**
    * Writes a version of the resource to the resource history table.
    * @param resource - The resource.
+   * @param content - The resource serialized with `stringify()`.
    */
-  protected async writeResourceVersion(resource: Resource): Promise<void> {
+  protected async writeResourceVersion(resource: Resource, content: string): Promise<void> {
     const resourceType = resource.resourceType;
     const meta = resource.meta as Meta;
-    const content = stringify(resource);
 
     await this.sqlWrite(
       new InsertQuery(resourceType + '_History', [
@@ -3197,8 +3223,12 @@ export class Repository extends FhirRepository implements Disposable {
    * @param resource - The resource to cache.
    * @param options - Optional write options.
    * @param options.force - Create the entry even if it does not already exist.
+   * @param options.content - The resource already serialized with `stringify()`, to avoid serializing it again.
    */
-  private async setCacheEntry(resource: WithId<Resource>, options?: { force?: boolean }): Promise<void> {
+  private async setCacheEntry(
+    resource: WithId<Resource>,
+    options?: { force?: boolean; content?: string }
+  ): Promise<void> {
     await this.queueCacheWrite(
       buildResourceCacheSet(resource, getResourceTypeShardId(this.shardId, resource.resourceType), options)
     );
