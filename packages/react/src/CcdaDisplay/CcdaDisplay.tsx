@@ -102,6 +102,9 @@ export function CcdaDisplay(props: CcdaDisplayProps): JSX.Element | null {
           <>
             <div style={{ marginLeft: '15px' }}>
               <strong>Validation Results:</strong> {getErrorCount()} errors found
+              <div style={{ fontSize: 'small' }}>
+                Checks CDA structure and data types only, not C-CDA templates or terminology
+              </div>
             </div>
 
             <Button
