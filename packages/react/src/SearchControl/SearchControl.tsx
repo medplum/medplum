@@ -35,7 +35,7 @@ import {
   IconTableExport,
   IconTrash,
 } from '@tabler/icons-react';
-import type { JSX, KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import type { JSX, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { Container } from '../Container/Container';
 import { Modal } from '../Modal/Modal';
@@ -52,6 +52,7 @@ import { getPaginationControlProps } from '../utils/pagination';
 import classes from './SearchControl.module.css';
 import { getFieldDefinitions } from './SearchControlField';
 import { addFilter, buildFieldNameString, DEFAULT_SORT_RULES, getOpString, renderValue, setPage } from './SearchUtils';
+import { useColumnResize } from './useColumnResize';
 
 export class SearchChangeEvent extends Event {
   readonly definition: SearchRequest;
@@ -156,6 +157,8 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
     filterDialogVisible: false,
   });
   const [activeRowId, setActiveRowId] = useState<string>();
+  const { widths: columnWidths, startResize, getColumnStyle } = useColumnResize();
+  const hasResizedColumns = Object.keys(columnWidths).length > 0;
 
   const total = memoizedSearch.total ?? 'accurate';
 
@@ -432,7 +435,10 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
         </Group>
       )}
       <div className={classes.tableScroll}>
-        <Table className={classes.table}>
+        <Table
+          className={classes.table}
+          style={hasResizedColumns ? { tableLayout: 'fixed', width: 'max-content', minWidth: '100%' } : undefined}
+        >
           <Table.Thead>
             <Table.Tr>
               {checkboxColumn && (
@@ -458,7 +464,12 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                 const sortCode = field.searchParams?.[0]?.code;
                 const sortRule = sortCode ? memoizedSearch.sortRules?.find((r) => r.code === sortCode) : undefined;
                 return (
-                  <Table.Th key={field.name} aria-sort={sortRule && (sortRule.descending ? 'descending' : 'ascending')}>
+                  <Table.Th
+                    key={field.name}
+                    className={classes.resizableHeader}
+                    style={getColumnStyle(field.name)}
+                    aria-sort={sortRule && (sortRule.descending ? 'descending' : 'ascending')}
+                  >
                     {field.searchParams ? (
                       <Menu shadow="md" radius="md" position="bottom-start">
                         <Menu.Target>
@@ -494,12 +505,14 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                         {buildFieldNameString(field.name)}
                       </ColumnTitle>
                     )}
+                    <ColumnResizeHandle columnKey={field.name} onResizeStart={startResize} />
                   </Table.Th>
                 );
               })}
               {props.additionalColumns?.map((col) => (
-                <Table.Th key={col.name}>
+                <Table.Th key={col.name} className={classes.resizableHeader} style={getColumnStyle(col.name)}>
                   <ColumnTitle className={classes.staticColumnTitle}>{col.name}</ColumnTitle>
+                  <ColumnResizeHandle columnKey={col.name} onResizeStart={startResize} />
                 </Table.Th>
               ))}
             </Table.Tr>
@@ -507,7 +520,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
               <Table.Tr>
                 {checkboxColumn && <Table.Th />}
                 {fields.map((field) => (
-                  <Table.Th key={field.name}>
+                  <Table.Th key={field.name} style={getColumnStyle(field.name)}>
                     {field.searchParams && (
                       <FilterDescription
                         resourceType={resourceType}
@@ -518,7 +531,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                   </Table.Th>
                 ))}
                 {props.additionalColumns?.map((col) => (
-                  <Table.Th key={col.name} />
+                  <Table.Th key={col.name} style={getColumnStyle(col.name)} />
                 ))}
               </Table.Tr>
             )}
@@ -561,10 +574,14 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                       </Table.Td>
                     )}
                     {fields.map((field) => (
-                      <Table.Td key={field.name}>{renderValue(resource, field)}</Table.Td>
+                      <Table.Td key={field.name} style={getColumnStyle(field.name)}>
+                        {renderValue(resource, field)}
+                      </Table.Td>
                     ))}
                     {props.additionalColumns?.map((col) => (
-                      <Table.Td key={col.name}>{col.renderCell(resource)}</Table.Td>
+                      <Table.Td key={col.name} style={getColumnStyle(col.name)}>
+                        {col.renderCell(resource)}
+                      </Table.Td>
                     ))}
                   </Table.Tr>
                 )
@@ -650,6 +667,20 @@ function ColumnTitle(props: { readonly children: ReactNode; readonly className?:
     <Text className={`${classes.mutedText} ${props.className ?? ''}`} size="xs" fw={500} lh="sm">
       {props.children}
     </Text>
+  );
+}
+
+function ColumnResizeHandle(props: {
+  readonly columnKey: string;
+  readonly onResizeStart: (columnKey: string, e: PointerEvent) => void;
+}): JSX.Element {
+  return (
+    <div
+      className={classes.resizeHandle}
+      data-testid={`column-resize-${props.columnKey}`}
+      aria-hidden
+      onPointerDown={(e) => props.onResizeStart(props.columnKey, e)}
+    />
   );
 }
 

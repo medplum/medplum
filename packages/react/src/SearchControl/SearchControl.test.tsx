@@ -1217,4 +1217,24 @@ describe('SearchControl', () => {
       expect(screen.getByTestId('count-display').textContent).toBe('200,001-200,020 of 403,091');
     });
   });
+
+  test('Renders column resize handles', async () => {
+    await setup({
+      search: {
+        resourceType: 'Patient',
+        fields: ['id', 'name'],
+      },
+      additionalColumns: [
+        {
+          name: 'Custom',
+          renderCell: () => 'x',
+        },
+      ],
+    });
+
+    expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
+    expect(screen.getByTestId('column-resize-id')).toBeInTheDocument();
+    expect(screen.getByTestId('column-resize-name')).toBeInTheDocument();
+    expect(screen.getByTestId('column-resize-Custom')).toBeInTheDocument();
+  });
 });
