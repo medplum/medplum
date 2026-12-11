@@ -5,7 +5,7 @@ import type { OperationOutcome } from '@medplum/fhirtypes';
 import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
-import { loadTestConfig } from '../../config/loader';
+import { getConfig, loadTestConfig } from '../../config/loader';
 import { initTestAuth } from '../../test.setup';
 
 const VALID = `<?xml version="1.0" encoding="UTF-8"?>
@@ -64,10 +64,10 @@ describe('$ccda-validate', () => {
     await shutdownApp();
   });
 
-  function validate(document?: string): request.Test {
+  function validate(document?: string, token = accessToken): request.Test {
     return request(app)
       .post('/fhir/R4/$ccda-validate')
-      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Authorization', 'Bearer ' + token)
       .set('Content-Type', ContentType.FHIR_JSON)
       .send({
         resourceType: 'Parameters',
@@ -96,5 +96,19 @@ describe('$ccda-validate', () => {
   test('Missing document', async () => {
     const res = await validate();
     expect(res).toHaveStatus(400);
+  });
+
+  test('Rate limit', async () => {
+    const config = getConfig();
+    config.rateLimitsEnabled = true;
+    try {
+      const token = await initTestAuth();
+      for (let i = 0; i < 10; i++) {
+        expect(await validate(VALID, token)).toHaveStatus(200);
+      }
+      expect(await validate(VALID, token)).toHaveStatus(429);
+    } finally {
+      config.rateLimitsEnabled = false;
+    }
   });
 });
