@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { createReference } from '@medplum/core';
+import { ContentType, createReference } from '@medplum/core';
 import type {
   AccessPolicy,
   AsyncJob,
@@ -15,18 +15,20 @@ import type {
   ProjectMembership,
   User,
 } from '@medplum/fhirtypes';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import express from 'express';
+import { Readable } from 'node:stream';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { getBinaryStorage } from '../../storage/loader';
 import { addTestUser, createTestProject, waitForAsyncJob, withTestContext } from '../../test.setup';
-import { readStreamToString } from '../../util/streams';
 import { getProjectSystemRepo } from '../repo';
 import { SECURITY_REPORT_IDENTIFIER_SYSTEM } from './project-security-health-check';
 
 const app = express();
+
+const EMPTY_REPORT: Parameters = { resourceType: 'Parameters', parameter: [] };
 
 function getPart(param: ParametersParameter, name: string): ParametersParameter | undefined {
   return param.part?.find((p) => p.name === name);
@@ -51,13 +53,10 @@ async function runCheck(projectId: string, accessToken: string): Promise<AsyncJo
   return waitForAsyncJob(res.headers['content-location'], app, accessToken);
 }
 
-async function readSavedReport(projectId: string, job: AsyncJob): Promise<Parameters> {
-  const reference = job.output?.parameter?.find((p) => p.name === 'report')?.valueReference?.reference;
-  const systemRepo = await getProjectSystemRepo(projectId);
-  const doc = await systemRepo.readReference<DocumentReference>({ reference });
-  expect(doc.identifier?.[0].system).toBe(SECURITY_REPORT_IDENTIFIER_SYSTEM);
-  const binary = await systemRepo.readReference<Binary>({ reference: doc.content[0].attachment.url });
-  return JSON.parse(await readStreamToString(await getBinaryStorage().readBinary(binary))) as Parameters;
+async function getReport(projectId: string, accessToken: string): Promise<request.Response> {
+  return request(app)
+    .get(`/fhir/R4/Project/${projectId}/$security-health-check-report`)
+    .set('Authorization', `Bearer ${accessToken}`);
 }
 
 describe('Project $security-health-check', () => {
@@ -152,7 +151,9 @@ describe('Project $security-health-check', () => {
   test('Reports findings, admins and clients', async () => {
     const job = await runCheck(project.id, adminToken);
     expect(job.status).toBe('completed');
-    const body = await readSavedReport(project.id, job);
+    const res = await getReport(project.id, adminToken);
+    expect(res.status).toBe(200);
+    const body = res.body as Parameters;
 
     const findings = getFindings(body);
     expect(findings).toEqual(
@@ -196,12 +197,100 @@ describe('Project $security-health-check', () => {
     expect(getPart(clients[0], 'secretAgeDays')?.valueInteger).toBe(0);
   });
 
+  test('Returns the last saved report', async () => {
+    const other = await withTestContext(() =>
+      createTestProject({ withAccessToken: true, membership: { admin: true } })
+    );
+    const auth = `Bearer ${other.accessToken}`;
+    const binary = await request(app)
+      .post('/fhir/R4/Binary')
+      .set('Authorization', auth)
+      .set('Content-Type', ContentType.JSON)
+      .send(JSON.stringify(EMPTY_REPORT));
+    expect(binary.status).toBe(201);
+    const doc = await request(app)
+      .post('/fhir/R4/DocumentReference')
+      .set('Authorization', auth)
+      .send({
+        resourceType: 'DocumentReference',
+        status: 'current',
+        identifier: [{ system: SECURITY_REPORT_IDENTIFIER_SYSTEM, value: randomUUID() }],
+        content: [
+          {
+            attachment: {
+              contentType: ContentType.JSON,
+              url: `Binary/${(binary.body as Binary).id}`,
+              hash: createHash('sha256').update(JSON.stringify(EMPTY_REPORT)).digest('base64'),
+            },
+          },
+        ],
+      } satisfies DocumentReference);
+    expect(doc.status).toBe(201);
+    expect((await getReport(other.project.id, other.accessToken)).status).toBe(404);
+
+    const job = await runCheck(other.project.id, other.accessToken);
+    const docRef = job.output?.parameter?.find((p) => p.name === 'report')?.valueReference?.reference;
+    expect(job.output?.parameter).toHaveLength(1);
+    const saved = await getReport(other.project.id, other.accessToken);
+    expect(saved.status).toBe(200);
+    expect((saved.body as Parameters).parameter?.find((p) => p.name === 'checkedAt')).toBeDefined();
+
+    const systemRepo = await getProjectSystemRepo(other.project);
+    const savedDoc = await systemRepo.readReference<DocumentReference>({ reference: docRef });
+    expect(savedDoc.identifier?.[0].system).toBe(SECURITY_REPORT_IDENTIFIER_SYSTEM);
+    const changed = await request(app)
+      .put(`/fhir/R4/${savedDoc.content[0].attachment.url}`)
+      .set('Authorization', auth)
+      .set('Content-Type', ContentType.JSON)
+      .send(JSON.stringify(EMPTY_REPORT));
+    expect(changed.status).toBe(200);
+    expect((await getReport(other.project.id, other.accessToken)).status).toBe(404);
+  });
+
+  test('Report requires a Binary saved for the project', async () => {
+    const other = await withTestContext(() =>
+      createTestProject({ withAccessToken: true, membership: { admin: true } })
+    );
+    const systemRepo = await getProjectSystemRepo(other.project);
+    const content = JSON.stringify(EMPTY_REPORT);
+    const doc = await systemRepo.createResource<DocumentReference>({
+      resourceType: 'DocumentReference',
+      meta: { project: other.project.id },
+      status: 'current',
+      identifier: [{ system: SECURITY_REPORT_IDENTIFIER_SYSTEM, value: randomUUID() }],
+      content: [
+        {
+          attachment: {
+            contentType: ContentType.JSON,
+            url: 'https://example.com/report.json',
+            hash: createHash('sha256').update(content).digest('base64'),
+          },
+        },
+      ],
+    });
+    const binary = await systemRepo.createResource<Binary>({
+      resourceType: 'Binary',
+      meta: { project: other.project.id },
+      contentType: ContentType.JSON,
+      securityContext: createReference(doc),
+    });
+    await getBinaryStorage().writeBinary(binary, 'report.json', ContentType.JSON, Readable.from(content));
+    await systemRepo.patchResource('DocumentReference', doc.id, [
+      { op: 'replace', path: '/content/0/attachment/url', value: `Binary/${binary.id}` },
+      { op: 'replace', path: '/meta/author', value: { reference: 'system' } },
+    ]);
+
+    const res = await getReport(other.project.id, other.accessToken);
+    expect(res.status).toBe(404);
+  });
+
   test('Forbidden for non-admins', async () => {
     const { accessToken } = await withTestContext(() => addTestUser(project));
     const res = await request(app)
       .post(`/fhir/R4/Project/${project.id}/$security-health-check`)
       .set('Authorization', `Bearer ${accessToken}`);
     expect(res.status).toBe(403);
+    expect((await getReport(project.id, accessToken)).status).toBe(403);
   });
 
   test('Forbidden for admins with SMART resource scopes', async () => {
