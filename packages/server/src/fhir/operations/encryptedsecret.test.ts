@@ -5,10 +5,13 @@ import type {
   AccessPolicyResource,
   Bundle,
   EncryptedSecret,
+  Login,
   Parameters,
   Project,
   ProjectMembership,
+  UserConfiguration,
 } from '@medplum/fhirtypes';
+import type { FhirRequest } from '@medplum/fhir-router';
 import express from 'express';
 import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -16,10 +19,12 @@ import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import type { EncryptedSecretKeyConfig } from '../../config/types';
 import type { ServerConfig } from '../../config/utils';
+import { getAuthenticatedContext, runInAuthenticatedContext } from '../../context';
 import { createTestProject } from '../../test.setup';
 import { seal } from '../../util/secret-encryption';
 import type { SystemRepository } from '../repo';
 import { getProjectSystemRepo } from '../repo';
+import { encryptedSecretGetValueHandler, encryptedSecretSetValueHandler } from './encryptedsecret';
 
 const app = express();
 
@@ -55,9 +60,10 @@ describe('EncryptedSecret $set-value and $get-value', () => {
     accessToken: string;
     project: WithId<Project>;
     membership: WithId<ProjectMembership>;
+    login: WithId<Login>;
     secret: WithId<EncryptedSecret>;
   }> {
-    const { accessToken, project, membership } = await createTestProject({
+    const { accessToken, project, membership, login } = await createTestProject({
       withAccessToken: true,
       accessPolicy: { resource },
     });
@@ -71,7 +77,7 @@ describe('EncryptedSecret $set-value and $get-value', () => {
       code: 'test-token',
       ...secret,
     });
-    return { accessToken, project, membership, secret: created };
+    return { accessToken, project, membership, login, secret: created };
   }
 
   function setValue(accessToken: string, id: string, value: string): request.Test {
@@ -254,6 +260,28 @@ describe('EncryptedSecret $set-value and $get-value', () => {
     config.encryptedSecretKeys = undefined;
     expect((await setValue(accessToken, secret.id, 'hunter3')).status).toBe(400);
     expect((await getValue(accessToken, secret.id)).status).toBe(400);
+  });
+
+  test('In an async job, set-value and get-value are 400', async () => {
+    const { project, membership, login, secret } = await setup(fullAccess);
+    const outcomes = await runInAuthenticatedContext(
+      { project, membership, login, userConfig: {} as UserConfiguration },
+      undefined,
+      undefined,
+      { async: true },
+      async () => {
+        const repo = getAuthenticatedContext().repo;
+        const req = { params: { id: secret.id }, body: { resourceType: 'Parameters' } } as unknown as FhirRequest;
+        return [
+          (await encryptedSecretSetValueHandler(req, repo))[0],
+          (await encryptedSecretGetValueHandler(req, repo))[0],
+        ];
+      }
+    );
+    expect(outcomes.map((o) => o.issue?.[0]?.details?.text)).toStrictEqual([
+      'EncryptedSecret value operations cannot run asynchronously',
+      'EncryptedSecret value operations cannot run asynchronously',
+    ]);
   });
 
   test('Key rotation: decrypt-only keys still decrypt, removed keys do not', async () => {
