@@ -25,6 +25,7 @@ import type { ServerConfig } from '../config/utils';
 import { AUTH_CODE_EXPIRATION_MS } from '../constants';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from '../fhir/repo';
+import { getCacheRedis } from '../redis';
 import {
   addTestUser,
   createTestProject,
@@ -34,7 +35,7 @@ import {
 } from '../test.setup';
 import { mockFetchJson, mockFetchStatus, mockFetchText } from '../test.setup.fetch';
 import { validateClientCert } from './cert';
-import { generateSecret, verifyJwt } from './keys';
+import { generateRefreshToken, generateSecret, verifyJwt } from './keys';
 import { hashCode } from './utils';
 
 const {
@@ -2782,6 +2783,91 @@ describe('OAuth2 Token', () => {
     expect(res.body.access_token).toBeDefined();
     expect(res.body['hub.topic']).not.toBeDefined();
     expect(res.body['hub.url']).not.toBeDefined();
+  });
+
+  test('FHIRcast topic failure returns no tokens', async () => {
+    const multiSpy = vi.spyOn(getCacheRedis(), 'multi').mockImplementationOnce(() => {
+      throw new Error('Redis unavailable');
+    });
+    let res: request.Response;
+    try {
+      res = await request(app).post('/oauth2/token').type('form').send({
+        grant_type: 'client_credentials',
+        client_id: client.id,
+        client_secret: client.secret,
+        scope: 'openid fhircast/Patient-open.read',
+      });
+    } finally {
+      multiSpy.mockRestore();
+    }
+    expect(res).toHaveStatus(400);
+    expect(res.body.error).toBe('Redis unavailable');
+    expect(res.body.access_token).toBeUndefined();
+  });
+
+  test('Refresh token for a login without a membership', async () => {
+    const refreshSecret = generateSecret(32);
+    const login = await systemRepo.createResource<Login>({
+      resourceType: 'Login',
+      user: adminMembership.user,
+      authMethod: 'password',
+      authTime: new Date().toISOString(),
+      granted: true,
+      refreshSecret,
+    });
+    const refreshToken = await generateRefreshToken({ login_id: login.id, refresh_secret: refreshSecret });
+
+    const res = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    });
+    expect(res).toHaveStatus(400);
+    expect(res.body.error).toBe('invalid_request');
+    expect(res.body.error_description).toBe('Invalid profile');
+  });
+
+  test('FHIRcast topic is per project for a server-scoped user', async () => {
+    const userEmail = `fhircast-${randomUUID()}@example.com`;
+    const userPassword = randomUUID();
+    const { project: project1 } = await createTestProject();
+    const { project: project2 } = await createTestProject();
+    for (const p of [project1, project2]) {
+      await inviteUser({
+        project: p,
+        resourceType: 'Practitioner',
+        firstName: 'FHIRcast',
+        lastName: 'User',
+        email: userEmail,
+        password: userPassword,
+        sendEmail: false,
+      });
+    }
+
+    const getTopic = async (projectId: string): Promise<string> => {
+      const res = await request(app).post('/auth/login').type('json').send({
+        email: userEmail,
+        password: userPassword,
+        projectId,
+        codeChallenge: 'xyz',
+        codeChallengeMethod: 'plain',
+        scope: 'openid fhircast/Patient-open.read',
+      });
+      expect(res).toHaveStatus(200);
+
+      const res2 = await request(app).post('/oauth2/token').type('form').send({
+        grant_type: 'authorization_code',
+        code: res.body.code,
+        code_verifier: 'xyz',
+      });
+      expect(res2).toHaveStatus(200);
+      expect(res2.body.project.reference).toBe(`Project/${projectId}`);
+      expect(res2.body['hub.topic']).toBeDefined();
+      return res2.body['hub.topic'];
+    };
+
+    const topic1 = await getTopic(project1.id);
+    expect(await getTopic(project2.id)).not.toBe(topic1);
+    expect(await getTopic(project1.id)).toBe(topic1);
   });
 
   test('Refresh tokens disabled for super admins', async () => {

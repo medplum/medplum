@@ -24,8 +24,6 @@ import { Fragment, useCallback, useState } from 'react';
 import { getNonPatientActors, getPatientParticipant } from '../../actors';
 import type { AppointmentWrite } from '../../AppointmentFinder/AppointmentFinder.writes';
 import { readAppointmentWrite } from '../../AppointmentFinder/AppointmentFinder.writes';
-import type { AppointmentReschedule } from '../../AppointmentFinder/AppointmentRescheduleForm';
-import { AppointmentRescheduleForm } from '../../AppointmentFinder/AppointmentRescheduleForm';
 import { AppointmentStatusBadge } from '../../AppointmentStatusBadge';
 import { AppointmentPatientName } from '../../CalendarBase/AppointmentPatientName';
 import { APPOINTMENT_CANCELLATION_REASON_VALUE_SET } from '../../constants';
@@ -51,34 +49,12 @@ export interface AppointmentCancelFormProps {
 }
 
 export interface AppointmentDetailsProps {
-  /**
-   * Allows users to override scheduling rules when rescheduling or reassigning
-   * an appointment, including its length. The host controls access.
-   */
-  readonly canBypassSchedulingRules?: boolean;
   readonly appointment: WithId<Appointment>;
   readonly onCancelled?: (appointment: WithId<Appointment>) => void | Promise<void>;
   /** Called with what `$confirm` wrote: the appointment, now `booked`, and the Slots it holds. */
   readonly onConfirmed?: (confirmation: AppointmentWrite) => void | Promise<void>;
-  /**
-   * Called with what a move wrote, after the view has gone back to the details.
-   *
-   * The appointment shown is the one the host handed over, so a host keeping this
-   * mounted hands over the moved one — from its own data, or from this callback.
-   */
-  readonly onRescheduled?: (reschedule: AppointmentReschedule) => void | Promise<void>;
-  /**
-   * Called when the reschedule form's time search opens or closes, including when
-   * picking an offered time closes it.
-   *
-   * The times render beside that form rather than under it, so a host showing this in a
-   * drawer or a panel has to widen it to fit them — under the width they need they wrap,
-   * and the times land below the form instead.
-   *
-   * Leaving the reschedule view reports the search closed whether or not it was open:
-   * the form goes with the view, and so does the room it asked for.
-   */
-  readonly onToggleTimeFinder?: (open: boolean) => void;
+  /** Called when Reschedule is pressed, for the host to open the form that moves the visit. Without it, none is offered. */
+  readonly onReschedule?: () => void;
   /** Overrides the value set the cancellation reason is coded against. */
   readonly cancellationReasonValueSet?: string;
   /** The ValueSet the procedure code field binds to. Defaults to the full CPT value set. */
@@ -178,8 +154,8 @@ export function AppointmentCancelForm(props: AppointmentCancelFormProps): JSX.El
 /**
  * Shows a detail view of a single appointment
  *
- * Has sub-views for rescheduling and cancelling the appointment. One past its edit window
- * (see `isPastEditWindow`) is shown read-only, though a view already open can still finish.
+ * Has a sub-view for cancelling the appointment. One past its edit window (see
+ * `isPastEditWindow`) is shown read-only, though a cancellation already open can still finish.
  *
  * @param props - The React props
  * @param props.appointment - The Appointment resource to detail
@@ -187,14 +163,12 @@ export function AppointmentCancelForm(props: AppointmentCancelFormProps): JSX.El
  * in place of the default binding
  * @param props.onCancelled - A callback that can be invoked after a successful $cancel
  * @param props.onConfirmed - A callback that can be invoked after a successful $confirm
- * @param props.onRescheduled - A callback that can be invoked after a successful $reschedule
+ * @param props.onReschedule - A callback that can be invoked when Reschedule is pressed
  * @param props.onUpdated - A callback that can be invoked after the editable details are saved
  * @param props.procedureBinding - The value set the procedure code field binds to
  * @param props.diagnosisBinding - The value set the diagnosis code field binds to
  * @param props.mrnSystem - The system a project issues medical record numbers under
  * @param props.commentMaxLength - The most characters the notes may be edited to hold
- * @param props.onToggleTimeFinder - A callback told when the reschedule form's time search
- * opens or closes, for a host that has to widen to fit it
  * @returns The details component
  */
 export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element {
@@ -202,8 +176,7 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
     appointment,
     onCancelled,
     onConfirmed,
-    onToggleTimeFinder,
-    onRescheduled,
+    onReschedule,
     onUpdated,
     procedureBinding,
     diagnosisBinding,
@@ -214,7 +187,6 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
   const patientResource = useResource(patient);
   const [editing, setEditing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const [rescheduling, setRescheduling] = useState(false);
   const medplum = useMedplum();
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<unknown>();
@@ -261,19 +233,6 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
       setConfirming(false);
     }
   }, [appointment.id, medplum, onConfirmed]);
-
-  function stopRescheduling(): void {
-    setRescheduling(false);
-    // The form is going, and with it any times it had open beside itself.
-    onToggleTimeFinder?.(false);
-  }
-
-  function finishRescheduling(reschedule: AppointmentReschedule): void | Promise<void> {
-    // Back to the details, which are read off the appointment the host hands over: the
-    // one just written, once whatever is watching the appointment has caught up.
-    stopRescheduling();
-    return onRescheduled?.(reschedule);
-  }
 
   const cancelable = isCancelable(appointment);
   const locked = isPastEditWindow(appointment);
@@ -340,24 +299,6 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
     );
   }
 
-  if (rescheduling) {
-    return (
-      <Stack gap="sm" className={`${classes.details} ${classes.rescheduling}`}>
-        <Title order={5}>Reschedule appointment</Title>
-        <AppointmentRescheduleForm
-          appointment={appointment}
-          onToggleTimeFinder={onToggleTimeFinder}
-          onRescheduled={finishRescheduling}
-          canBypassSchedulingRules={props.canBypassSchedulingRules}
-        >
-          <Button variant="default" onClick={stopRescheduling}>
-            Back to Appointment Details
-          </Button>
-        </AppointmentRescheduleForm>
-      </Stack>
-    );
-  }
-
   // What can be done to the visit sits at the foot of the pane.
   return (
     <Stack gap="sm" className={classes.details}>
@@ -417,11 +358,11 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
               <Button variant="outline" onClick={() => setEditing(true)}>
                 Edit
               </Button>
-              {reschedulable && (
+              {reschedulable && onReschedule && (
                 <Button
                   variant="outline"
                   leftSection={<IconCalendarEvent size={16} stroke={1.8} />}
-                  onClick={() => setRescheduling(true)}
+                  onClick={onReschedule}
                 >
                   Reschedule
                 </Button>

@@ -63,6 +63,15 @@ export function isSchedulingRequirement(value: string | undefined): value is Sch
   return SCHEDULING_REQUIREMENT_CODES.includes(value as SchedulingRequirement);
 }
 
+/**
+ * Code system for why `$book`, `$hold`, or `$reschedule` refused a requested time, recorded on
+ * `OperationOutcome.issue.details.coding`.
+ */
+export const SCHEDULING_UNAVAILABLE_REASON_SYSTEM = 'https://medplum.com/fhir/CodeSystem/scheduling-unavailable-reason';
+
+/** The requested time is taken, blocked off, or outside the schedule's available hours. */
+export const TIME_UNAVAILABLE_CODE = 'time-unavailable';
+
 /** Extension on an Appointment recording that medical necessity was confirmed when it was booked. */
 export const SchedulingMedicalNecessityURI = 'https://medplum.com/fhir/StructureDefinition/SchedulingMedicalNecessity';
 

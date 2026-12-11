@@ -54,19 +54,50 @@ export interface AppointmentServiceSelectProps {
  * @returns The service field.
  */
 export function AppointmentServiceSelect(props: AppointmentServiceSelectProps): JSX.Element {
-  const {
-    serviceFacility,
-    defaultValue,
-    onChange,
-    label = 'Visit type',
-    placeholder = 'Search visit types',
-    required,
-    error,
-    disabled,
-  } = props;
-  const medplum = useMedplum();
+  const { serviceFacility, defaultValue, onChange, label = 'Visit type', placeholder = 'Search visit types' } = props;
+  const handleChange = useCallback((services: WithId<HealthcareService>[]) => onChange(services[0]), [onChange]);
 
-  const serviceFacilityReference = serviceFacility && getReferenceString(serviceFacility);
+  return (
+    <AppointmentServiceMultiSelect
+      label={label}
+      placeholder={placeholder}
+      required={props.required}
+      error={props.error}
+      disabled={props.disabled}
+      maxValues={1}
+      defaultValue={defaultValue && [defaultValue]}
+      serviceFacilities={serviceFacility && [serviceFacility]}
+      onChange={handleChange}
+    />
+  );
+}
+
+export interface AppointmentServiceMultiSelectProps {
+  /** Read once, at mount. */
+  readonly defaultValue?: readonly WithId<HealthcareService>[];
+  readonly onChange: (services: WithId<HealthcareService>[]) => void;
+  /** The chosen sites, which narrow the services on offer to the ones held at any of them. */
+  readonly serviceFacilities?: readonly (WithId<Location> | Reference<Location>)[];
+  readonly label?: string;
+  readonly placeholder?: string;
+  readonly required?: boolean;
+  readonly error?: string;
+  readonly disabled?: boolean;
+  readonly maxValues?: number;
+}
+
+/**
+ * Chooses any number of visit types. Offers what {@link AppointmentServiceSelect} offers.
+ *
+ * @param props - The React props.
+ * @returns The field.
+ */
+export function AppointmentServiceMultiSelect(props: AppointmentServiceMultiSelectProps): JSX.Element {
+  const { serviceFacilities, defaultValue, onChange, label = 'Visit types' } = props;
+  const medplum = useMedplum();
+  // Comma-separated, which a `location` search reads as any of them. A string, so a new array of
+  // the same sites keeps the catalog already read.
+  const serviceFacilityReference = serviceFacilities?.map(getReferenceString).join(',') || undefined;
 
   // Resolves to undefined when the read failed, leaving search to the server.
   const readCatalogRef = useRef<() => Promise<ServiceSearchResult | undefined>>(undefined);
@@ -111,22 +142,20 @@ export function AppointmentServiceSelect(props: AppointmentServiceSelectProps): 
     [medplum, serviceFacilityReference]
   );
 
-  const handleChange = useCallback((services: WithId<HealthcareService>[]) => onChange(services[0]), [onChange]);
-
   return (
     <AsyncAutocomplete<WithId<HealthcareService>>
-      name="service"
+      name="services"
       label={label}
-      placeholder={placeholder}
-      required={required}
-      maxValues={1}
-      error={error}
-      disabled={disabled}
-      defaultValue={defaultValue}
+      placeholder={props.placeholder}
+      required={props.required}
+      error={props.error}
+      disabled={props.disabled}
+      maxValues={props.maxValues}
+      defaultValue={defaultValue && [...defaultValue]}
       toOption={toOption}
       loadOptions={loadOptions}
       itemComponent={ServiceItem}
-      onChange={handleChange}
+      onChange={onChange}
     />
   );
 }
@@ -190,7 +219,14 @@ function toOption(service: WithId<HealthcareService>): AsyncAutocompleteOption<W
  * @returns The row.
  */
 function ServiceItem(props: Readonly<AsyncAutocompleteOption<WithId<HealthcareService>>>): JSX.Element {
-  return <AppointmentOptionRow label={props.label} detail={formatServiceDetail(props.resource)} />;
+  return (
+    <AppointmentOptionRow
+      label={props.label}
+      detail={formatServiceDetail(props.resource)}
+      // Undefined rather than false, so rows not chosen keep no room for the check.
+      active={props.active || undefined}
+    />
+  );
 }
 
 function formatServiceDetail(service: WithId<HealthcareService>): string | undefined {

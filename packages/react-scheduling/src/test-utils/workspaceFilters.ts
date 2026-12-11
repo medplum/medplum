@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { pillRemoveButton } from './asyncAutocomplete';
-import { screen, userEvent, within } from './render';
+import { fireEvent, screen, userEvent, within } from './render';
 
 /**
  * Picks an option from one of the two filter typeaheads, as a user does: click the field,
@@ -10,7 +10,7 @@ import { screen, userEvent, within } from './render';
  * Real timers throughout — the workspace's own fetches settle on them, and the field's
  * debounce is short enough for `findBy` to outwait.
  *
- * @param placeholder - The field's placeholder, which is what it reads as when unfiltered.
+ * @param placeholder - The field's placeholder, which says whether it holds anything yet.
  * @param option - The option's label.
  */
 export async function chooseFilter(placeholder: string, option: string | RegExp): Promise<void> {
@@ -31,8 +31,8 @@ export async function clearFilter(name: string): Promise<void> {
 }
 
 /**
- * Moves the Service Facility filter to another site. Holding one value hides its search
- * box, so the pill comes off first, as it does for a user.
+ * Moves the Service Facility filter from the one site it holds to another. The pill comes
+ * off first: choosing the other site with it still on would add to it.
  *
  * @param from - The site the filter is on.
  * @param to - The site to move it to.
@@ -40,4 +40,9 @@ export async function clearFilter(name: string): Promise<void> {
 export async function changeFilterSite(from: string, to: string): Promise<void> {
   await clearFilter(from);
   await chooseFilter('Choose a service facility', to);
+}
+
+/** Opens the filters pane, which starts closed. */
+export function openFilters(): void {
+  fireEvent.click(screen.getByRole('button', { name: 'Show Calendar Filters' }));
 }

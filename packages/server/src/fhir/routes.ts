@@ -537,6 +537,10 @@ protectedRoutes.use('{*splat}', async function routeFhirRequest(req: Request, re
       graphqlMaxSearches: ctx.project.systemSetting?.find((s) => s.name === 'graphqlMaxSearches')?.valueInteger,
       readonlyBatchOnReader: ctx.project.systemSetting?.find((s) => s.name === 'readonlyBatchOnReader')?.valueBoolean,
       searchOnReader: ctx.project.systemSetting?.find((s) => s.name === 'searchOnReader')?.valueBoolean,
+      searchOnReaderResourceTypes: ctx.project.systemSetting
+        ?.find((s) => s.name === 'searchOnReaderResourceTypes')
+        ?.valueString?.split(',')
+        .map((t) => t.trim()),
       transactions: ctx.project.features?.includes('transaction-bundles'),
     },
   };
