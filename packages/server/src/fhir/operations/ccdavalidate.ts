@@ -1,26 +1,27 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { validateCcda } from '@medplum/ccda';
 import {
-  allOk,
+  accepted,
+  badRequest,
+  concatUrls,
   deepClone,
-  indexStructureDefinitionBundle,
   OperationOutcomeError,
   setRateLimitReset,
   tooManyRequests,
 } from '@medplum/core';
-import { readJson } from '@medplum/definitions';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
-import type { OperationOutcome } from '@medplum/fhirtypes';
 import type { RateLimiterRes } from 'rate-limiter-flexible';
 import { RateLimiterRedis } from 'rate-limiter-flexible';
 import { getConfig } from '../../config/loader';
 import { getAuthenticatedContext } from '../../context';
 import { getRateLimitRedis } from '../../redis';
+import { getAsyncJobTracking } from '../../workers/base';
+import { addCcdaValidateJobData } from '../../workers/ccda-validate';
 import { makeOperationDefinition } from './definitions';
+import { AsyncJobExecutor } from './utils/asyncjobexecutor';
 import { parseInputParameters } from './utils/parameters';
 
-// Validation runs synchronously on the event loop, and is rarely needed, so it has its own strict limit
+// Validation is rarely needed and costly, so it has its own strict limit
 const VALIDATIONS_PER_USER_PER_HOUR = 10;
 
 export const ccdaValidateOperation = makeOperationDefinition(
@@ -42,26 +43,33 @@ interface CcdaValidateParameters {
 
 /**
  * Handles the system-level $ccda-validate operation, which validates C-CDA XML with `validateCcda`.
+ *
+ * C-CDA documents are routinely large, so validation always runs on a background worker:
+ * the operation requires `Prefer: respond-async`, and the AsyncJob output holds the OperationOutcome.
  * @param req - The FHIR request.
- * @returns The FHIR response, an OperationOutcome with the validation issues.
+ * @returns The FHIR response, the location of the AsyncJob.
  */
 export async function ccdaValidateHandler(req: FhirRequest): Promise<FhirResponse> {
+  if (req.headers?.['prefer'] !== 'respond-async') {
+    return [badRequest('Operation requires "Prefer: respond-async"')];
+  }
   const params = parseInputParameters<CcdaValidateParameters>(ccdaValidateOperation, req);
   await consumeRateLimit();
-  loadCdaDefinitions();
-  const issues = validateCcda(params.document);
-  const outcome: OperationOutcome = { resourceType: 'OperationOutcome', issue: issues.length ? issues : allOk.issue };
-  return [allOk, outcome];
-}
 
-let cdaDefinitionsLoaded = false;
-
-// The CDA logical model is loaded on first use, since most servers never validate C-CDA
-function loadCdaDefinitions(): void {
-  if (!cdaDefinitionsLoaded) {
-    indexStructureDefinitionBundle(readJson('fhir/cda/hl7.cda.uv.core-2.0.0-sd.json'));
-    cdaDefinitionsLoaded = true;
-  }
+  const { repo, authState, requestId, traceId } = getAuthenticatedContext();
+  const { baseUrl } = getConfig();
+  const exec = new AsyncJobExecutor(repo);
+  const asyncJob = await exec.init(concatUrls(baseUrl, 'fhir/R4/$ccda-validate'));
+  await exec.run(async () => {
+    await addCcdaValidateJobData({
+      tracking: getAsyncJobTracking(asyncJob),
+      document: params.document,
+      authState,
+      requestId,
+      traceId,
+    });
+  });
+  return [accepted(exec.getContentLocation(baseUrl))];
 }
 
 async function consumeRateLimit(): Promise<void> {

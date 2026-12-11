@@ -7,6 +7,7 @@ import type { ServerConfig } from '../config/utils';
 import { getLogger, globalLogger } from '../logger';
 import { initBatchWorker } from './batch';
 import { initBulkExportWorker } from './bulk-export';
+import { initCcdaValidateWorker } from './ccda-validate';
 import { initCronWorker } from './cron';
 import { initDicomWorker } from './dicom';
 import { addDispatchJobs, initDispatchWorker } from './dispatch';
@@ -31,6 +32,7 @@ const workerDefs: { name: WorkerName; init: WorkerInitializer }[] = [
   { name: 'set-accounts', init: initSetAccountsWorker },
   { name: 'lambda-cleaner', init: initLambdaCleanerWorker },
   { name: 'dicom', init: initDicomWorker },
+  { name: 'ccda-validate', init: initCcdaValidateWorker },
 ];
 
 /**
