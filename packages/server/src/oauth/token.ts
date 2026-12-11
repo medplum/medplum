@@ -57,7 +57,6 @@ import {
   verifyMultipleMatchingException,
 } from './utils';
 
-
 type TokenEndpointAuthMethod =
   'private_key_jwt' | 'client_secret_basic' | 'tls_client_auth' | 'client_secret_post' | 'none';
 type ClientIdAndSecret = {
