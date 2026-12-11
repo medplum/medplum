@@ -86,15 +86,13 @@ async function setup(
     project: { reference: 'Project/p123' },
   });
   const get = medplum.get.bind(medplum);
-  vi.spyOn(medplum, 'get').mockImplementation(((url: string | URL, options) => {
+  vi.spyOn(medplum, 'get').mockImplementation((url: string | URL, options) => {
     if (!url.toString().includes('$security-health-check-report')) {
       return get(url, options);
     }
     const report = reports.shift();
-    return new ReadablePromise(
-      report ? Promise.resolve(report) : Promise.reject(new OperationOutcomeError(notFound))
-    );
-  }));
+    return new ReadablePromise(report ? Promise.resolve(report) : Promise.reject(new OperationOutcomeError(notFound)));
+  });
   const startAsyncRequest = vi
     .spyOn(medplum, 'startAsyncRequest')
     .mockImplementation(async () => ({ resourceType: 'AsyncJob', status: jobStatuses.shift() ?? 'completed' }));
