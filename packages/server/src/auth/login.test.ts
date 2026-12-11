@@ -3,7 +3,7 @@
 import { SendEmailCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import type { WithId } from '@medplum/core';
 import { createReference, LOINC } from '@medplum/core';
-import type { ClientApplication, DomainConfiguration, Project } from '@medplum/fhirtypes';
+import type { ClientApplication, DomainConfiguration, Project, SmartAppLaunch } from '@medplum/fhirtypes';
 import type { AwsClientStub } from 'aws-sdk-client-mock';
 import { mockClient } from 'aws-sdk-client-mock';
 import { randomUUID } from 'crypto';
@@ -186,6 +186,49 @@ describe('Login', () => {
     });
     expect(res).toHaveStatus(400);
     expect(res.body.issue[0].details.text).toBe('Invalid projectId');
+  });
+
+  test('Malformed launch', async () => {
+    const res = await request(app).post('/auth/login').type('json').send({
+      clientId: client.id,
+      launch: 'x',
+      email,
+      password,
+      scope: 'openid',
+    });
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('Invalid launch');
+  });
+
+  test('Launch not found', async () => {
+    const res = await request(app).post('/auth/login').type('json').send({
+      clientId: client.id,
+      launch: randomUUID(),
+      email,
+      password,
+      scope: 'openid',
+    });
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('Invalid launch');
+  });
+
+  test('Deleted launch', async () => {
+    const projectRepo = repo.getSystemRepo();
+    const launch = await projectRepo.createResource<SmartAppLaunch>({
+      resourceType: 'SmartAppLaunch',
+      meta: { project: project.id },
+    });
+    await projectRepo.deleteResource('SmartAppLaunch', launch.id);
+
+    const res = await request(app).post('/auth/login').type('json').send({
+      clientId: client.id,
+      launch: launch.id,
+      email,
+      password,
+      scope: 'openid',
+    });
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('Invalid launch');
   });
 
   test('Success with custom client', async () => {
