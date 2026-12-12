@@ -631,11 +631,11 @@ describe('Infra', () => {
     await unlink(filename);
   });
 
-  test('AI gateway grants the server Bedrock invoke permissions', async () => {
+  test('Bedrock grants the server invoke permissions', async () => {
     const sourceConfig = {
       ...baseConfig,
-      stackName: 'MedplumAiGatewayStack',
-      aiGatewayBedrockEnabled: true,
+      stackName: 'MedplumBedrockStack',
+      bedrockEnabled: true,
     } as unknown as MedplumSourceInfraConfig;
     const config = await normalizeInfraConfig(sourceConfig);
     const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
@@ -648,7 +648,10 @@ describe('Infra', () => {
             Statement: Match.arrayWith([
               Match.objectLike({
                 Action: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-                Resource: Match.arrayWith([Match.stringLikeRegexp('inference-profile/\\*\\.anthropic\\.\\*$')]),
+                Resource: [
+                  Match.stringLikeRegexp('foundation-model/\\*$'),
+                  Match.stringLikeRegexp('inference-profile/\\*$'),
+                ],
               }),
             ]),
           }),
