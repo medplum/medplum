@@ -17,6 +17,40 @@ export type ExternalSecret<T extends ExternalSecretPrimitive = ExternalSecretPri
 export type ValueOrExternalSecret<T extends ExternalSecretPrimitive> = T | ExternalSecret<T>;
 export type StringMap = { [key: string]: string };
 
+export interface MedplumSourceFargateAutoScalingConfig {
+  minCapacity: ValueOrExternalSecret<number>;
+  maxCapacity: ValueOrExternalSecret<number>;
+  targetUtilizationPercent?: ValueOrExternalSecret<number>;
+  scaleInCooldown?: ValueOrExternalSecret<number>;
+  scaleOutCooldown?: ValueOrExternalSecret<number>;
+  schedules?: {
+    id: ValueOrExternalSecret<string>;
+    schedule: ValueOrExternalSecret<string>;
+    timeZone?: ValueOrExternalSecret<string>;
+    minCapacity?: ValueOrExternalSecret<number>;
+    maxCapacity?: ValueOrExternalSecret<number>;
+  }[];
+}
+
+export interface MedplumFargateAutoScalingConfig {
+  minCapacity: number;
+  maxCapacity: number;
+  /** Target average CPU utilization. If omitted, no CPU scaling policy is created. */
+  targetUtilizationPercent?: number;
+  scaleInCooldown?: number;
+  scaleOutCooldown?: number;
+  /** Scheduled actions that set the min and/or max capacity at a given time. */
+  schedules?: {
+    id: string;
+    /** Application Auto Scaling schedule expression, e.g. `cron(0 7 ? * MON-FRI *)`. */
+    schedule: string;
+    /** IANA time zone for the schedule, e.g. `America/New_York`. Defaults to UTC. */
+    timeZone?: string;
+    minCapacity?: number;
+    maxCapacity?: number;
+  }[];
+}
+
 export interface MedplumSourceInfraConfig {
   name: ValueOrExternalSecret<string>;
   stackName: ValueOrExternalSecret<string>;
@@ -136,13 +170,7 @@ export interface MedplumSourceInfraConfig {
     snsTopicArn?: ValueOrExternalSecret<string>;
     snsTopicName?: ValueOrExternalSecret<string>;
   };
-  fargateAutoScaling?: {
-    minCapacity: ValueOrExternalSecret<number>;
-    maxCapacity: ValueOrExternalSecret<number>;
-    targetUtilizationPercent: ValueOrExternalSecret<number>;
-    scaleInCooldown: ValueOrExternalSecret<number>;
-    scaleOutCooldown: ValueOrExternalSecret<number>;
-  };
+  fargateAutoScaling?: MedplumSourceFargateAutoScalingConfig;
   environment?: StringMap;
   workers?: {
     enabled?: string[];
@@ -159,13 +187,7 @@ export interface MedplumSourceInfraConfig {
       enabled?: string[];
       bullmq?: Record<string, unknown>;
     };
-    fargateAutoScaling?: {
-      minCapacity: ValueOrExternalSecret<number>;
-      maxCapacity: ValueOrExternalSecret<number>;
-      targetUtilizationPercent: ValueOrExternalSecret<number>;
-      scaleInCooldown: ValueOrExternalSecret<number>;
-      scaleOutCooldown: ValueOrExternalSecret<number>;
-    };
+    fargateAutoScaling?: MedplumSourceFargateAutoScalingConfig;
     additionalContainers?: {
       name: ValueOrExternalSecret<string>;
       image: ValueOrExternalSecret<string>;
@@ -322,13 +344,7 @@ export interface MedplumInfraConfig {
     snsTopicArn?: string;
     snsTopicName?: string;
   };
-  fargateAutoScaling?: {
-    minCapacity: number;
-    maxCapacity: number;
-    targetUtilizationPercent: number;
-    scaleInCooldown: number;
-    scaleOutCooldown: number;
-  };
+  fargateAutoScaling?: MedplumFargateAutoScalingConfig;
   environment?: StringMap;
   workers?: {
     enabled?: string[];
@@ -345,13 +361,7 @@ export interface MedplumInfraConfig {
       enabled?: string[];
       bullmq?: Record<string, unknown>;
     };
-    fargateAutoScaling?: {
-      minCapacity: number;
-      maxCapacity: number;
-      targetUtilizationPercent: number;
-      scaleInCooldown: number;
-      scaleOutCooldown: number;
-    };
+    fargateAutoScaling?: MedplumFargateAutoScalingConfig;
     additionalContainers?: {
       name: string;
       image: string;

@@ -235,28 +235,58 @@ Optional Route 53 Hosted Zone name for DNS entries. By default, the CDK will use
 
 ### fargateAutoScaling
 
-**Fargate** is an AWS serverless compute engine for containers, meaning you don't have to manage any underlying infrastructure
+Optional auto-scaling for the server's Fargate tasks. The same setting is also available on each entry in `workerServices`.
 
-Example:
+When `fargateAutoScaling` is set, Application Auto Scaling manages the task count, and `desiredServerCount` (or a worker service's `desiredCount`) is not written to the CloudFormation template. This prevents deploys from resetting a scaled service back to its configured count. When the service is first created, ECS starts 1 task and auto-scaling raises it to `minCapacity`.
+
+Two kinds of scaling are available, and you can use either or both:
+
+- **CPU target tracking** (`targetUtilizationPercent`) adds or removes tasks to keep average CPU near the target.
+- **Scheduled actions** (`schedules`) set the minimum and/or maximum task count at specific times. They're a good fit for predictable traffic, such as business-hours peaks.
+
+Example: a fixed 8 tasks on weekdays and 3 tasks overnight and on weekends, with no metric-based scaling:
 
 ```ts
 fargateAutoScaling: {
-  minCapacity: 1,
+  minCapacity: 3,
+  maxCapacity: 8,
+  schedules: [
+    { id: 'WeekdayUp', schedule: 'cron(0 7 ? * MON-FRI *)', timeZone: 'America/New_York', minCapacity: 8, maxCapacity: 8 },
+    { id: 'WeekdayDown', schedule: 'cron(0 22 ? * MON-FRI *)', timeZone: 'America/New_York', minCapacity: 3, maxCapacity: 3 },
+  ],
+}
+```
+
+Example: CPU target tracking only:
+
+```ts
+fargateAutoScaling: {
+  minCapacity: 2,
   maxCapacity: 10,
-  targetUtilizationPercent: 50,
-  scaleInCooldown: 60,
+  targetUtilizationPercent: 20,
+  scaleInCooldown: 300,
   scaleOutCooldown: 60,
 }
 ```
 
 **Fargate Auto Scaling**
-| Option                   | Description                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| minCapacity              | The minimum number of tasks that will be run at all times. This ensures that there are always some tasks running, even if the target utilization is not being met.                                                                                                                                                                                                                                                                |
-| maxCapacity              | The maximum number of tasks that can be run simultaneously. This limits the number of tasks that can be scaled up to meet demand.                                                                                                                                                                                                                                                                                                  |
-| targetUtilizationPercent | The target value for the average CPU utilization of the tasks, in percentage. When setting up autoscaling, you define a target utilization percentage, and AWS adjusts the number of tasks to maintain this target. For example, if you set a target CPU utilization of 70%, AWS will scale up tasks when the CPU usage is above 70% and scale down when it's below that threshold.                                                 |
-| scaleInCooldown          | The amount of time, in seconds, after a scale in event that scaling activities are ignored. This is so you don't see a low CPU spike and then immediately scale in again. This cooldown period helps to ensure that your application remains stable and doesn't experience frequent fluctuations in task counts. It gives the system time to stabilize before any further scaling actions are taken.                               |
-| scaleOutCooldown         | The amount of time, in seconds, after a scale out event that scaling activities are ignored. This is so you don't see a high CPU spike and then immediately scale out again. This cooldown period helps to ensure that your application remains stable and doesn't experience frequent fluctuations in task counts. It gives the system time to stabilize before any further scaling actions are taken.                              |
+
+| Option                   | Description                                                                                                                                                                                                      |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| minCapacity              | The minimum number of tasks. Must not exceed `maxCapacity`.                                                                                                                                                      |
+| maxCapacity              | The maximum number of tasks.                                                                                                                                                                                     |
+| targetUtilizationPercent | Optional target for average CPU utilization, as a percentage. If omitted, no CPU scaling policy is created. At least one of `targetUtilizationPercent` or `schedules` is required.                               |
+| scaleInCooldown          | Optional time, in seconds, to wait after a CPU-driven scale-in before scaling in again.                                                                                                                          |
+| scaleOutCooldown         | Optional time, in seconds, to wait after a CPU-driven scale-out before scaling out again.                                                                                                                        |
+| schedules                | Optional list of scheduled actions. Each has a unique `id`, a `schedule` expression (`cron(...)`, `rate(...)`, or `at(...)`), an optional IANA `timeZone` (default UTC), and `minCapacity` and/or `maxCapacity`. |
+
+Things to keep in mind:
+
+- A scheduled action replaces the service's min and max until the next action runs. If the new minimum is above the current task count, ECS adds tasks; if the new maximum is below it, ECS removes tasks. Use `minCapacity` equal to `maxCapacity` for a fixed count.
+- Changing the top-level `minCapacity` or `maxCapacity` and deploying applies those values right away, until the next scheduled action runs.
+- The Medplum server runs one Node.js process per task, and that process mostly uses a single CPU core. On a task with several vCPUs, average CPU rarely goes far above `100 / vCPUs` percent even when the server is fully loaded. Set `targetUtilizationPercent` with this in mind (for example, around 15–20% on a 4 vCPU task).
+- Each task opens its own database connection pool. Make sure `maxCapacity` times the per-task pool size fits within your database's connection limit.
+- Removing a task closes its WebSocket connections (for example, Medplum Agents and subscriptions). Clients reconnect, but you may prefer to scale in at quiet times or in smaller steps.
 
 ## Task Size
 
