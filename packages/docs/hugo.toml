@@ -129,12 +129,6 @@ capitalizeListTitles = false
   source = "static"
   target = "static"
 
-# Mermaid's code-split ESM build, loaded by assets/js/components/mermaid.mjs only on pages with diagrams
-[[module.mounts]]
-  source = "../../node_modules/mermaid/dist"
-  target = "static/js/mermaid"
-  files = ["mermaid.esm.min.mjs", "chunks/mermaid.esm.min/**"]
-
-# Lets js.Build resolve bare imports (swup, mermaid) from the hoisted node_modules
+# Lets js.Build resolve bare imports (swup) from the hoisted node_modules
 [security.node.permissions]
   allowRead = ['.', '../../node_modules']
