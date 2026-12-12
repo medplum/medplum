@@ -7,7 +7,7 @@ import type { TypedValue } from '../types';
 import { PropertyType } from '../types';
 import { indexStructureDefinitionBundle } from '../typeschema/types';
 import { evalFhirPath, evalFhirPathTyped } from './parse';
-import { toTypedValue } from './utils';
+import { MAX_CREATED_STRING_LENGTH, toTypedValue } from './utils';
 
 const observation = {
   resourceType: 'Observation',
@@ -3817,6 +3817,96 @@ describe('FHIRPath Test Suite', () => {
       const criteria = '%previous.name.where( ($this in %current.name).not() ).exists()';
       const variables = { '%previous': toTypedValue(previous), '%current': toTypedValue(current) };
       expect(evalFhirPathTyped(criteria, [], variables)).toStrictEqual([toTypedValue(result)]);
+    });
+  });
+
+  describe('Resource limits', () => {
+    const tooLong = 'Created strings exceed the maximum total length';
+    // Each select doubles the string, so a short expression would otherwise create gigabytes
+    const doubling = (n: number): string => "'aaaaaaaaaa'" + '.select($this + $this)'.repeat(n);
+    const withString = (expression: string, str: string): unknown[] =>
+      evalFhirPath(expression, {}, { '%s': toTypedValue(str) });
+
+    test('Created string limit', () => {
+      expect(evalFhirPath(doubling(10), {})).toHaveLength(1);
+      expect(() => evalFhirPath(doubling(30), {})).toThrow(tooLong);
+      expect(() => evalFhirPath(doubling(30).replaceAll('+', '&'), {})).toThrow(tooLong);
+    });
+
+    test('Strings from the input are not limited', () => {
+      const data = 'A'.repeat(MAX_CREATED_STRING_LENGTH + 1);
+      for (const expression of [
+        "(%s + '')",
+        "(%s & '')",
+        '%s.select($this)',
+        "%s.replace('Z', 'Y')",
+        "%s.join(',')",
+        '%s.toString()',
+      ]) {
+        expect(withString(`${expression}.length()`, data)).toStrictEqual([data.length]);
+      }
+      const bundle: Bundle = {
+        resourceType: 'Bundle',
+        type: 'collection',
+        entry: Array.from({ length: 20 }, () => ({
+          resource: { resourceType: 'Patient', text: { status: 'generated', div: data.slice(0, 1_000_000) } },
+        })),
+      };
+      expect(evalFhirPath('Bundle.entry.select(resource.text.div).count()', bundle)).toStrictEqual([20]);
+      // Building on them creates new strings
+      expect(() => withString("%s & 'x'", data)).toThrow(tooLong);
+      expect(() => withString("%s.replace('A', 'B')", data)).toThrow(tooLong);
+    });
+
+    test('Replace cannot expand past the limit', () => {
+      const str = 'a'.repeat(1_000_000);
+      const long = 'x'.repeat(10);
+      expect(() => withString(`%s.replace('', '${long}')`, str)).toThrow(tooLong);
+      expect(() => withString(`%s.replaceMatches('a', '${long}x')`, str)).toThrow(tooLong);
+      expect(() => withString("%s.replaceMatches('', '$\\'')", str.slice(0, 5000))).toThrow(tooLong);
+      expect(withString("%s.replace('b', 'xx').length()", str)).toStrictEqual([str.length]);
+      // Literal `$` and `$$` do not expand
+      expect(withString("%s.replace('a', '$').length()", str)).toStrictEqual([str.length]);
+      expect(withString("%s.replace('a', '$$').length()", str)).toStrictEqual([str.length]);
+    });
+
+    test('Replace bounds groups in lookarounds', () => {
+      // Each group extends to the end of the string, so the result grows with the square of its length
+      const str = 'a'.repeat(5000);
+      expect(() => withString("%s.replaceMatches('(?=(a*))', '$1')", str)).toThrow(tooLong);
+      expect(() => withString("%s.replaceMatches('(?<=(a*))', '$1')", str)).toThrow(tooLong);
+      // eslint-disable-next-line no-template-curly-in-string
+      expect(() => withString("%s.replaceMatches('a(?=(?<r>a*))', '${r}')", str)).toThrow(tooLong);
+      expect(withString("%s.replaceMatches('(?=(a))', '$1').length()", str)).toStrictEqual([2 * str.length]);
+    });
+
+    test('Join respects string limit', () => {
+      const str = 'a'.repeat(4_000_000);
+      expect(() => withString("(%s | %s.replace('a', 'b')).join('')", str)).toThrow(tooLong);
+    });
+
+    test('Collection size limit', () => {
+      const big = `'a'${'.select($this & $this)'.repeat(16)}`; // 65536 chars
+      expect(evalFhirPath(`${big}.toChars().count()`, {})).toStrictEqual([65536]);
+      expect(() => evalFhirPath(`${big}.toChars().combine(${big}.toChars())`, {})).toThrow(
+        'Collection size exceeds the maximum'
+      );
+      expect(() => evalFhirPath(`${big}.toChars().select($this.combine($this))`, {})).toThrow(
+        'Collection size exceeds the maximum'
+      );
+      expect(() => evalFhirPath(`${big}.toChars() | ${big}.replace('a', 'b').toChars()`, {})).toThrow(
+        'Collection size exceeds the maximum'
+      );
+      expect(() => evalFhirPath(`${big}.toChars().union(${big}.replace('a', 'b').toChars())`, {})).toThrow(
+        'Collection size exceeds the maximum'
+      );
+    });
+
+    test('Select counts created strings, not ones from the input', () => {
+      const small = `'a'${'.select($this & $this)'.repeat(16)}`; // 65536 chars
+      const str = 'a'.repeat(1_000_000);
+      expect(withString(`${small}.toChars().select(%s).count()`, str)).toStrictEqual([65536]);
+      expect(() => withString(`${small}.toChars().select(%s.replace('a', 'b'))`, str)).toThrow(tooLong);
     });
   });
 });

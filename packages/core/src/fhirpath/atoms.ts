@@ -9,7 +9,9 @@ import { withPath } from '../typeschema/crawler';
 import { isResourceType } from '../typeschema/types';
 import { functions, getTypeName } from './functions';
 import {
+  addStringLength,
   booleanToTypedValue,
+  checkCollectionSize,
   fhirPathArrayEquals,
   fhirPathArrayEquivalent,
   fhirPathArrayNotEquals,
@@ -214,6 +216,12 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
     const leftNumber = isQuantity(leftValue) ? leftValue.value : leftValue;
     const rightNumber = isQuantity(rightValue) ? rightValue.value : rightValue;
     const result = this.impl(leftNumber, rightNumber);
+    // `impl` is typed for numbers, but `+` also concatenates strings. Concatenation builds a rope without copying,
+    // so it can be recorded after building. A result equal to an operand (adding an empty string) is passed through.
+    const concatenated: unknown = result;
+    if (typeof concatenated === 'string' && concatenated !== leftNumber && concatenated !== rightNumber) {
+      addStringLength(context, concatenated.length);
+    }
     if (typeof result === 'boolean') {
       return booleanToTypedValue(result);
     } else if (isQuantity(leftValue)) {
@@ -241,6 +249,9 @@ export class ConcatAtom extends InfixOperatorAtom {
       throw new Error(`Expected string operand for &, but got ${right.type}`);
     }
 
+    if (left.value && right.value) {
+      addStringLength(context, left.value.length + right.value.length);
+    }
     return [{ type: PropertyType.string, value: left.value + right.value }];
   }
 }
@@ -294,6 +305,7 @@ export class UnionAtom extends InfixOperatorAtom {
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
     const leftResult = this.left.eval(context, input);
     const rightResult = this.right.eval(context, input);
+    checkCollectionSize(leftResult.length + rightResult.length);
     return removeDuplicates([...leftResult, ...rightResult]);
   }
 }

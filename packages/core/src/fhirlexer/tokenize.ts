@@ -83,6 +83,28 @@ export class Tokenizer {
     return this.result;
   }
 
+  /**
+   * Returns true if the next token is a quantity unit: a string, or a standard calendar duration unit.
+   *
+   * Only strings and symbols are examined, which never consume a number. Peeking with `consumeToken`
+   * would recurse through `consumeNumber` for every number in a run like "1 1 1 1 ...".
+   * @returns True if the next token is a unit.
+   */
+  private peekUnit(): boolean {
+    const saved = this.index;
+    this.consumeWhile(isWhitespace);
+    const start = this.index;
+    const c = this.curr();
+    let token: Token | undefined;
+    if (c === "'" || c === '"' || c === '`') {
+      token = buildToken(c === '`' ? 'Symbol' : 'String', this.consumeString(c), start);
+    } else if (c && isWordChar(c.codePointAt(0) ?? -1)) {
+      token = this.consumeSymbol(start);
+    }
+    this.index = saved;
+    return isUnitToken(token);
+  }
+
   private consumeToken(): Token | undefined {
     const str = this.str;
     while (this.index < str.length && isWhitespace(str.codePointAt(this.index) ?? -1)) {
@@ -250,7 +272,7 @@ export class Tokenizer {
       // remainder to be parsed as separate tokens.
       return this.consumeUnquotedString(start);
     } else if (terminal === ' ') {
-      if (isUnitToken(this.peekToken())) {
+      if (this.peekUnit()) {
         id = 'Quantity';
         this.consumeToken();
       }
@@ -260,13 +282,6 @@ export class Tokenizer {
     }
 
     return buildToken(id, this.str.substring(start, this.index), start);
-  }
-
-  private peekToken(): Token | undefined {
-    const index = this.index;
-    const token = this.consumeToken();
-    this.index = index;
-    return token;
   }
 
   /**
