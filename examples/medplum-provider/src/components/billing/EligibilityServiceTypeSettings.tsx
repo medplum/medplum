@@ -15,7 +15,7 @@ import {
   ELIGIBILITY_SERVICE_TYPES_VALUESET_URL,
   fetchX12ServiceTypes,
   formatServiceTypeLabel,
-  getEligibilityServiceTypes,
+  getSavedEligibilityServiceTypes,
   pickServiceTypes,
 } from '../../utils/eligibility';
 import { showErrorNotification, showSuccessNotification } from '../../utils/notifications';
@@ -31,9 +31,10 @@ function sameCodes(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
- * The Billing Settings Eligibility tab: picks the X12 service types every eligibility check asks the payer about.
- * The picker offers every service type in the shared CodeSystem, loaded from the server, and starts from what the
- * practice saved, or Health Benefit Plan Coverage alone before anything was saved. A saved service type the
+ * The Eligibility settings: picks the X12 service types every eligibility check asks the payer about. The picker
+ * offers every service type in the shared CodeSystem, loaded from the server, and starts from what the practice
+ * saved, or Health Benefit Plan Coverage alone before anything was saved. It can be cleared and saved empty, which
+ * leaves checks asking about Health Benefit Plan Coverage alone. A saved service type the
  * CodeSystem no longer lists stays offered so its pick keeps a label. Save writes the project-wide ValueSet the
  * eligibility modals read: a conditional create keyed on its canonical URL, so two first saves never make two
  * ValueSets, followed by a patch of its service types when one already existed. While the saved ValueSet cannot be
@@ -73,9 +74,10 @@ export function EligibilityServiceTypeSettings(): JSX.Element {
     if (loaded.loading || loaded.error) {
       return;
     }
+    const saved = loaded.valueSet ? getSavedEligibilityServiceTypes(loaded.valueSet) : loaded.serviceTypes;
     setValueSet(loaded.valueSet);
-    setSavedServiceTypes(loaded.serviceTypes);
-    setSelected(loaded.serviceTypes.map((serviceType) => serviceType.code));
+    setSavedServiceTypes(saved);
+    setSelected(saved.map((serviceType) => serviceType.code));
   }, [loaded.loading, loaded.error, loaded.valueSet, loaded.serviceTypes]);
 
   const serviceTypes = useMemo(() => {
@@ -97,27 +99,32 @@ export function EligibilityServiceTypeSettings(): JSX.Element {
     try {
       const picked = pickServiceTypes(serviceTypes, selected);
       const pickedCodes = picked.map((serviceType) => serviceType.code);
-      const patch = buildEligibilityServiceTypesPatch(picked);
+      const patchServiceTypes = async (current: WithId<ValueSet>): Promise<WithId<ValueSet>> => {
+        const patch = buildEligibilityServiceTypesPatch(current, picked);
+        return patch.length ? medplum.patchResource('ValueSet', current.id, patch) : current;
+      };
       let result: WithId<ValueSet>;
       if (valueSet) {
-        result = await medplum.patchResource('ValueSet', valueSet.id, patch);
+        result = await patchServiceTypes(valueSet);
       } else {
         result = await medplum.createResourceIfNoneExist(
           buildEligibilityServiceTypesValueSet(picked),
           `url=${ELIGIBILITY_SERVICE_TYPES_VALUESET_URL}`
         );
-        const existingCodes = getEligibilityServiceTypes(result).map((serviceType) => serviceType.code);
+        const existingCodes = getSavedEligibilityServiceTypes(result).map((serviceType) => serviceType.code);
         if (!sameCodes(existingCodes, pickedCodes)) {
-          result = await medplum.patchResource('ValueSet', result.id, patch);
+          result = await patchServiceTypes(result);
         }
       }
-      const saved = getEligibilityServiceTypes(result);
+      const saved = getSavedEligibilityServiceTypes(result);
       setValueSet(result);
       setSavedServiceTypes(saved);
       setSelected(saved.map((serviceType) => serviceType.code));
       showSuccessNotification({
         title: 'Eligibility service types saved',
-        message: `Eligibility checks now ask about ${saved.length} service ${saved.length === 1 ? 'type' : 'types'}.`,
+        message: saved.length
+          ? `Eligibility checks now ask about ${saved.length} service ${saved.length === 1 ? 'type' : 'types'}.`
+          : 'Eligibility checks now ask about Health Benefit Plan Coverage (30) alone.',
       });
     } finally {
       setSaving(false);
@@ -127,8 +134,6 @@ export function EligibilityServiceTypeSettings(): JSX.Element {
   let pickerError: string | undefined;
   if (loaded.error) {
     pickerError = `Could not load the saved service types: ${normalizeErrorString(loaded.error)}`;
-  } else if (selected.length === 0) {
-    pickerError = 'Pick at least one service type';
   }
 
   let nothingFoundMessage = 'Loading service types...';
@@ -142,8 +147,8 @@ export function EligibilityServiceTypeSettings(): JSX.Element {
     <Stack gap="md">
       <Text size="sm" c="dimmed">
         Every eligibility check asks the payer about these X12 service types. Health Benefit Plan Coverage (30) is the
-        general inquiry every payer answers; add the service types your practice bills for to get benefits specific to
-        them.
+        general inquiry every payer answers, and the one asked about when none are picked; add the service types your
+        practice bills for to get benefits specific to them.
       </Text>
       <MultiSelect
         label="Service types"
@@ -152,6 +157,7 @@ export function EligibilityServiceTypeSettings(): JSX.Element {
         value={selected}
         onChange={setSelected}
         searchable
+        clearable
         hidePickedOptions
         nothingFoundMessage={nothingFoundMessage}
         maxDropdownHeight={280}
@@ -159,11 +165,7 @@ export function EligibilityServiceTypeSettings(): JSX.Element {
         error={pickerError}
       />
       <Group justify="flex-end">
-        <Button
-          loading={saving}
-          disabled={!dirty || selected.length === 0}
-          onClick={() => handleSave().catch(showErrorNotification)}
-        >
+        <Button loading={saving} disabled={!dirty} onClick={() => handleSave().catch(showErrorNotification)}>
           Save
         </Button>
       </Group>

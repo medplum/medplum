@@ -27,7 +27,6 @@ import type {
 } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import type { RenderResult } from '@testing-library/react';
-import type { JSX } from 'react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { APPOINTMENT_CANCELLATION_REASON_CODE_SYSTEM } from '../../constants';
 import { installCancelStub } from '../../stories/mockCancel';
@@ -196,7 +195,10 @@ beforeEach(async () => {
 });
 
 function renderDetails(appointment: WithId<Appointment>, onCancelled?: (a: WithId<Appointment>) => void): RenderResult {
-  return renderWithMedplum(<AppointmentDetails appointment={appointment} onCancelled={onCancelled} />, medplum);
+  return renderWithMedplum(
+    <AppointmentDetails appointment={appointment} onCancelled={onCancelled} onReschedule={vi.fn()} />,
+    medplum
+  );
 }
 
 /**
@@ -666,11 +668,21 @@ describe('AppointmentDetails', () => {
     }
   );
 
-  test('offers to reschedule a visit $reschedule would accept', async () => {
-    renderDetails(BOOKED_APPOINTMENT);
+  test('asks the host to reschedule a visit $reschedule would accept', async () => {
+    const onReschedule = vi.fn();
+    renderWithMedplum(<AppointmentDetails appointment={BOOKED_APPOINTMENT} onReschedule={onReschedule} />, medplum);
     await screen.findByText('Miles Cooper');
 
-    expect(rescheduleButton()).toBeInTheDocument();
+    await userEvent.click(rescheduleButton() as HTMLElement);
+
+    expect(onReschedule).toHaveBeenCalledTimes(1);
+  });
+
+  test('offers no reschedule to a host that gives no way to open one', async () => {
+    renderWithMedplum(<AppointmentDetails appointment={BOOKED_APPOINTMENT} />, medplum);
+    await screen.findByText('Miles Cooper');
+
+    expect(rescheduleButton()).not.toBeInTheDocument();
   });
 
   test('offers no reschedule for a visit $reschedule would refuse', async () => {
@@ -678,36 +690,6 @@ describe('AppointmentDetails', () => {
     await screen.findByText('Miles Cooper');
 
     expect(rescheduleButton()).not.toBeInTheDocument();
-  });
-
-  test('tells a host when the reschedule form opens and closes, so it can make room for the times', async () => {
-    const onToggleRescheduling = vi.fn();
-    renderWithMedplum(
-      <AppointmentDetails appointment={BOOKED_APPOINTMENT} onToggleRescheduling={onToggleRescheduling} />,
-      medplum
-    );
-
-    await userEvent.click(rescheduleButton() as HTMLElement);
-    await userEvent.click(await screen.findByRole('button', { name: 'Back to Appointment Details' }));
-
-    expect(onToggleRescheduling.mock.calls).toEqual([[true], [false]]);
-  });
-
-  test('swaps the details for the form that moves the visit, and back again', async () => {
-    // The two are one view: the same visit, described and then moved. A host showing
-    // this in a panel of its own titles it for the details, so the form says what it is.
-    renderDetails(BOOKED_APPOINTMENT);
-
-    await userEvent.click(rescheduleButton() as HTMLElement);
-
-    expect(screen.getByRole('heading', { name: 'Reschedule appointment' })).toBeInTheDocument();
-    expect(await screen.findByRole('textbox', { name: /visit type/i })).toHaveValue('Ultrasound Imaging');
-    expect(cancelButton()).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('button', { name: 'Back to Appointment Details' }));
-
-    expect(screen.getByText('Bring prior films')).toBeInTheDocument();
-    expect(cancelButton()).toBeInTheDocument();
   });
 });
 
@@ -726,17 +708,6 @@ describe('AppointmentDetails more than 12 hours after it ended', () => {
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(rescheduleButton()).not.toBeInTheDocument();
     expect(cancelButton()).not.toBeInTheDocument();
-  });
-
-  test('lets a reschedule opened before the cutoff finish', async () => {
-    const details = (): JSX.Element => <AppointmentDetails appointment={BOOKED_APPOINTMENT} />;
-    const { rerender } = renderWithMedplum(details(), medplum);
-    await userEvent.click(rescheduleButton() as HTMLElement);
-
-    vi.setSystemTime(LATER);
-    rerender(details());
-
-    expect(screen.getByRole('heading', { name: 'Reschedule appointment' })).toBeInTheDocument();
   });
 });
 

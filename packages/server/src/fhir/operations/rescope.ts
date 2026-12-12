@@ -6,6 +6,7 @@ import {
   allOk,
   badRequest,
   createReference,
+  deleteElement,
   escapeSearchValue,
   forbidden,
   getReferenceString,
@@ -89,7 +90,7 @@ export async function userRescopeOperation(req: FhirRequest): Promise<FhirRespon
     updated = await rescopeUserToServer(ctx, user);
   }
 
-  return [allOk, updated];
+  return [allOk, await ctx.repo.toCallerView(updated)];
 }
 
 async function isCallerAllowedToRescopeUser(
@@ -224,7 +225,9 @@ async function rescopeUserToServer(ctx: AuthenticatedRequestContext, user: WithI
       await retireAllSecurityRequests(txRepo, rereadUser);
 
       delete rereadUser.project;
-      delete rereadUser.meta?.project;
+      if (rereadUser.meta) {
+        deleteElement(rereadUser.meta, 'project');
+      }
 
       return txRepo.updateResource(rereadUser);
     },

@@ -1,6 +1,6 @@
 {
   "name": "root",
-  "version": "5.2.18",
+  "version": "5.2.19",
   "private": true,
   "workspaces": [
     "packages/*",
@@ -46,9 +46,7 @@
     "@types/node": "22.20.7",
     "@vitejs/plugin-react": "6.3.1",
     "@vitest/coverage-v8": "4.1.12",
-    "cross-env": "10.1.0",
     "esbuild": "0.28.2",
-    "formidable": "3.5.4",
     "jsdom": "29.1.1",
     "npm-check-updates": "22.2.9",
     "prettier": "3.10.2",

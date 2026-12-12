@@ -45,6 +45,7 @@ import type {
 } from '@medplum/fhirtypes';
 import { getConfig } from '../../config/loader';
 import { getAuthenticatedContext } from '../../context';
+import { rejectConditionalReferences } from '../references';
 import type { Repository } from '../repo';
 import { getOperationDefinition } from './definitions';
 import { parseInputParameters } from './utils/parameters';
@@ -531,6 +532,8 @@ export function applyDynamicValues(
     const result = evalFhirPathTyped(expression, [toTypedValue(target)], variables);
     setValueAtPath(target, resourceType, dv.path, result);
   }
+
+  rejectConditionalReferences(target as unknown as Resource);
 }
 
 function setValueAtPath(
