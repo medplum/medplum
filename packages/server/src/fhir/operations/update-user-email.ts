@@ -99,7 +99,9 @@ export async function updateUserEmailOperation(req: FhirRequest): Promise<FhirRe
   const id = req.params.id;
 
   const user = await updateUser(id, params, project);
-  return [allOk, await repo.toCallerView(user)];
+  // Older Users lack `meta.project`, which the caller's view filters on; ownership was established by `user.project`
+  const owned = user.project?.reference === getReferenceString(project) && !user.meta?.project;
+  return [allOk, await repo.toCallerView(owned ? { ...user, meta: { ...user.meta, project: project.id } } : user)];
 }
 
 async function updateUser(userId: string, params: InputParams, project: WithId<Project>): Promise<WithId<User>> {
