@@ -75,13 +75,14 @@ function extractDateTimeParameter(
       return formatRange(range);
     });
     columns[impl.rangeColumnName] = `{${values.join(',')}}`;
-    columns[impl.sortColumnName] = lowest?.toISOString();
+    columns[impl.sortColumnName] = lowest && formatTimestamp(lowest);
     columns[impl.columnName] = typedValues.map((t) => t.value);
   } else {
     const range = buildDateTimeRange(typedValues[0]);
     if (range) {
       columns[impl.rangeColumnName] = formatRange(range);
-      columns[impl.sortColumnName] = range.left?.toISOString() ?? range.right?.toISOString();
+      const bound = range.left ?? range.right;
+      columns[impl.sortColumnName] = bound && formatTimestamp(bound);
       columns[impl.columnName] = typedValues[0].value;
     }
   }
@@ -172,8 +173,30 @@ function formatRange(r: Interval<any>): string {
   return `${r.lInc ? '[' : '('}${formatEndpoint(r.left)},${formatEndpoint(r.right)}${r.rInc ? ']' : ')'}`;
 }
 
-function formatEndpoint(e: any): string {
-  return e?.toISOString?.() ?? e?.toString?.() ?? '';
+function formatEndpoint(e: number | Date | undefined): string {
+  if (e instanceof Date) {
+    return formatTimestamp(e);
+  }
+  return e?.toString() ?? '';
+}
+
+/**
+ * Formats a Date for Postgres. Outside years 0000–9999, `toISOString` uses the extended year format
+ * (`+010000-…`, `-000001-…`), which Postgres misreads as a time zone offset. Postgres also has no year 0,
+ * so years before 1 AD use the `BC` suffix.
+ * @param d - The date to format.
+ * @returns The timestamp string accepted by Postgres.
+ */
+function formatTimestamp(d: Date): string {
+  const iso = d.toISOString();
+  const year = d.getUTCFullYear();
+  if (year > 9999) {
+    return iso.replace(/^\+0*/, '');
+  }
+  if (year < 1) {
+    return String(1 - year).padStart(4, '0') + iso.substring(iso.indexOf('-', 1)) + ' BC';
+  }
+  return iso;
 }
 
 function extractNumberParameter(
