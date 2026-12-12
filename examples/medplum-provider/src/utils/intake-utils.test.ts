@@ -25,6 +25,7 @@ import {
   addPharmacy,
   convertDateToDateTime,
   findQuestionnaireItem,
+  getCoverageDetails,
   getGroupRepeatedAnswers,
   getHumanName,
   getPatientAddress,
@@ -531,7 +532,7 @@ describe('intake utils', () => {
         'relationship-to-subscriber': { valueCoding: { code: 'self' } },
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(upsertSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -775,7 +776,7 @@ describe('intake utils', () => {
         } as any,
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -794,7 +795,7 @@ describe('intake utils', () => {
         'relationship-to-subscriber': { valueCoding: { code: 'self', system: 'http://example.com' } },
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).not.toHaveBeenCalled();
       expect(upsertSpy).toHaveBeenCalled();
@@ -809,7 +810,7 @@ describe('intake utils', () => {
         'relationship-to-subscriber': { valueCoding: { code: 'other', system: 'http://example.com' } },
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).not.toHaveBeenCalled();
       expect(upsertSpy).toHaveBeenCalled();
@@ -824,7 +825,7 @@ describe('intake utils', () => {
         'relationship-to-subscriber': { valueCoding: { code: 'injured', system: 'http://example.com' } },
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).not.toHaveBeenCalled();
       expect(upsertSpy).toHaveBeenCalled();
@@ -839,7 +840,7 @@ describe('intake utils', () => {
         'relationship-to-subscriber': { valueCoding: { system: 'http://example.com' } },
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).not.toHaveBeenCalled();
       expect(upsertSpy).toHaveBeenCalled();
@@ -854,7 +855,7 @@ describe('intake utils', () => {
         'relationship-to-subscriber': { valueCoding: { code: 'child', system: 'http://example.com' } },
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).not.toHaveBeenCalled();
       expect(upsertSpy).toHaveBeenCalled();
@@ -875,7 +876,7 @@ describe('intake utils', () => {
         } as any,
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -900,7 +901,7 @@ describe('intake utils', () => {
         } as any,
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -930,7 +931,7 @@ describe('intake utils', () => {
         } as any,
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -958,7 +959,7 @@ describe('intake utils', () => {
         } as any,
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -986,7 +987,7 @@ describe('intake utils', () => {
         } as any,
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1007,7 +1008,7 @@ describe('intake utils', () => {
         'related-person': {},
       };
 
-      await addCoverage(medplum, patient, answers);
+      await addCoverage(medplum, patient, getCoverageDetails(answers));
 
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1152,19 +1153,13 @@ describe('intake utils', () => {
       expect(getGroupRepeatedAnswers(questionnaire, response, 'coverage-information')).toEqual([]);
     });
 
-    test('addCoverage throws OperationOutcomeError when required coverage answers are missing', async () => {
-      const createSpy = vi.spyOn(medplum, 'createResource');
-      const upsertSpy = vi.spyOn(medplum, 'upsertResource');
-
-      await expect(
-        addCoverage(medplum, patient, {
+    test('getCoverageDetails rejects incomplete coverage answers', () => {
+      expect(() =>
+        getCoverageDetails({
           'insurance-provider': { valueReference: { reference: 'Organization/org-1' } },
           'subscriber-id': { valueString: 'sub-1' },
         })
-      ).rejects.toThrow(OperationOutcomeError);
-
-      expect(createSpy).not.toHaveBeenCalled();
-      expect(upsertSpy).not.toHaveBeenCalled();
+      ).toThrow(OperationOutcomeError);
     });
   });
 });

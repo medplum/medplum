@@ -3,6 +3,7 @@
 import type { Questionnaire, QuestionnaireResponse, QuestionnaireResponseItemAnswer } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import type * as IntakeUtils from './intake-utils';
 
 const mockAnswers = {
   'first-name': { valueString: 'Jamie' },
@@ -29,6 +30,29 @@ const mockAnswers = {
   'acknowledgement-for-advance-directives-date': { valueDate: '2024-01-04' },
   'preferred-pharmacy-reference': { valueReference: { reference: 'Organization/pharmacy-1' } },
 } satisfies Record<string, QuestionnaireResponseItemAnswer>;
+
+const questionnaire: Questionnaire = {
+  resourceType: 'Questionnaire',
+  status: 'active',
+  item: [
+    {
+      linkId: 'coverage-information',
+      type: 'group',
+      repeats: true,
+      item: [
+        { linkId: 'insurance-provider', type: 'reference' },
+        { linkId: 'subscriber-id', type: 'string' },
+        { linkId: 'relationship-to-subscriber', type: 'choice' },
+      ],
+    },
+    { linkId: 'allergies', type: 'group', item: [{ linkId: 'allergy-substance', type: 'choice' }] },
+  ],
+};
+
+const coverage = {
+  'insurance-provider': { valueReference: { reference: 'Organization/org-1' } },
+  'relationship-to-subscriber': { valueCoding: { code: 'self' } },
+};
 
 const mockIntakeUtils = vi.hoisted(() => ({
   addAllergy: vi.fn(),
@@ -64,23 +88,6 @@ const mockIntakeUtils = vi.hoisted(() => ({
     ethnicity: 'ethnicity-url',
     veteran: 'veteran-url',
   },
-  getGroupRepeatedAnswers: vi.fn(
-    (_: unknown, __: unknown, groupId: string): Record<string, QuestionnaireResponseItemAnswer>[] => {
-      if (groupId === 'coverage-information') {
-        return [
-          {
-            'insurance-provider': { valueReference: { reference: 'Organization/org-1' } },
-            'subscriber-id': { valueString: 'sub-1' },
-            'relationship-to-subscriber': { valueCoding: { code: 'self' } },
-          },
-        ];
-      }
-      if (groupId === 'allergies') {
-        return [{ 'allergy-substance': { valueCoding: { code: 'peanut' } } }];
-      }
-      return [];
-    }
-  ),
   getHumanName: vi.fn(() => ({ given: ['Jamie'], family: 'Doe' })),
   getPatientAddress: vi.fn(() => ({ line: ['1 Main St'] })),
   observationCategoryMapping: {
@@ -102,7 +109,10 @@ const mockIntakeUtils = vi.hoisted(() => ({
   upsertObservation: vi.fn(),
 }));
 
-vi.mock('./intake-utils', () => mockIntakeUtils);
+vi.mock('./intake-utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof IntakeUtils>()),
+  ...mockIntakeUtils,
+}));
 
 import { onboardPatient } from './intake-form';
 
@@ -122,8 +132,14 @@ describe('onboardPatient', () => {
       return resource;
     });
 
-    const questionnaire = { resourceType: 'Questionnaire' } as Questionnaire;
     const response = buildResponseFromAnswers(mockAnswers);
+    response.item?.push(
+      {
+        linkId: 'coverage-information',
+        item: buildResponseFromAnswers({ ...coverage, 'subscriber-id': { valueString: 'sub-1' } }).item,
+      },
+      { linkId: 'allergies', item: [{ linkId: 'allergy-substance', answer: [{ valueCoding: { code: 'peanut' } }] }] }
+    );
 
     const patient = await onboardPatient(medplum, questionnaire, response);
 
@@ -137,7 +153,11 @@ describe('onboardPatient', () => {
       'ombCategory'
     );
     expect(mockIntakeUtils.addLanguage).toHaveBeenCalledTimes(2);
-    expect(mockIntakeUtils.addCoverage).toHaveBeenCalledWith(medplum, patient, expect.any(Object));
+    expect(mockIntakeUtils.addCoverage).toHaveBeenCalledWith(medplum, patient, {
+      payor: { reference: 'Organization/org-1' },
+      subscriberId: 'sub-1',
+      relationshipToSubscriber: { code: 'self' },
+    });
     expect(mockIntakeUtils.addAllergy).toHaveBeenCalled();
     expect(mockIntakeUtils.addConsent).toHaveBeenCalled();
     expect(mockIntakeUtils.addPharmacy).toHaveBeenCalled();
@@ -145,17 +165,56 @@ describe('onboardPatient', () => {
 
   test('does not create resources when generated Patient contains an invalid birth date', async () => {
     const createSpy = vi.spyOn(medplum, 'createResource');
-    const questionnaire = { resourceType: 'Questionnaire' } as Questionnaire;
     const response = buildResponseFromAnswers({ ...mockAnswers, dob: { valueDate: 'invalid-date' } });
 
     await expect(onboardPatient(medplum, questionnaire, response)).rejects.toThrow('Patient.birthDate');
     expect(createSpy).not.toHaveBeenCalled();
   });
 
+  test('checks every coverage group before writing any resources', async () => {
+    const createSpy = vi.spyOn(medplum, 'createResource');
+    const upsertSpy = vi.spyOn(medplum, 'upsertResource');
+    const response = buildResponseFromAnswers(mockAnswers);
+    response.item?.push(
+      {
+        linkId: 'coverage-information',
+        item: buildResponseFromAnswers({ ...coverage, 'subscriber-id': { valueString: 'sub-1' } }).item,
+      },
+      { linkId: 'coverage-information', item: buildResponseFromAnswers(coverage).item }
+    );
+    await expect(onboardPatient(medplum, questionnaire, response)).rejects.toThrow('Coverage requires');
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(upsertSpy).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    'estimated-delivery-date',
+    'consent-for-treatment-date',
+    'agreement-to-pay-for-treatment-date',
+    'notice-of-privacy-practices-date',
+    'acknowledgement-for-advance-directives-date',
+  ])('does not write resources if conversion of %s fails', async (linkId) => {
+    const createSpy = vi.spyOn(medplum, 'createResource');
+    const upsertSpy = vi.spyOn(medplum, 'upsertResource');
+    const response = buildResponseFromAnswers({ ...mockAnswers, [linkId]: { valueDate: '2024-06-01' } });
+    await mockIntakeUtils.convertDateToDateTime.withImplementation(
+      (date) => {
+        if (date === '2024-06-01') {
+          throw new Error('Invalid date value');
+        }
+        return date;
+      },
+      async () => {
+        await expect(onboardPatient(medplum, questionnaire, response)).rejects.toThrow('Invalid date value');
+      }
+    );
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(upsertSpy).not.toHaveBeenCalled();
+  });
+
   test('does not create patient when QuestionnaireResponse contains an empty non-primitive answer', async () => {
     const createSpy = vi.spyOn(medplum, 'createResource');
 
-    const questionnaire = { resourceType: 'Questionnaire' } as Questionnaire;
     const baseResponse = buildResponseFromAnswers(mockAnswers);
     const invalidResponse: QuestionnaireResponse = {
       ...baseResponse,
