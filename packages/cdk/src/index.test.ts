@@ -631,6 +631,35 @@ describe('Infra', () => {
     await unlink(filename);
   });
 
+  test('Bedrock grants the server invoke permissions', async () => {
+    const sourceConfig = {
+      ...baseConfig,
+      stackName: 'MedplumBedrockStack',
+      bedrockEnabled: true,
+    } as unknown as MedplumSourceInfraConfig;
+    const config = await normalizeInfraConfig(sourceConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    template.hasResourceProperties('AWS::IAM::Role', {
+      Description: 'Medplum Server Task Execution Role',
+      Policies: Match.arrayWith([
+        Match.objectLike({
+          PolicyDocument: Match.objectLike({
+            Statement: Match.arrayWith([
+              Match.objectLike({
+                Action: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+                Resource: [
+                  Match.stringLikeRegexp('foundation-model/\\*$'),
+                  Match.stringLikeRegexp('inference-profile/\\*$'),
+                ],
+              }),
+            ]),
+          }),
+        }),
+      ]),
+    });
+  });
+
   test.each([false, true])('GuardDuty (on-demand only %s) grants the server scan permissions', async (onDemandOnly) => {
     const sourceConfig = {
       ...baseConfig,

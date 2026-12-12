@@ -186,6 +186,9 @@ export interface MedplumServerConfig {
   /** Optional flag to enable the MCP server beta */
   mcpEnabled?: boolean;
 
+  /** Optional flag to enable the AI gateway */
+  aiGatewayEnabled?: boolean;
+
   /** Optional config for Fission.io bots */
   fission?: MedplumFissionConfig;
 
