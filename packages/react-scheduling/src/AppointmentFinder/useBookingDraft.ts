@@ -705,18 +705,10 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   // has loaded the typed time's day; elsewhere the Slot lookup above is all there is. Checks the
   // time once typing pauses, like the conflicts, so it doesn't flicker as each keystroke lands.
   const manualTimeToCheck = chosen === debouncedChoice ? debouncedChoice : undefined;
-  const manualTimeToCheckStart = manualTimeToCheck?.start ? new Date(manualTimeToCheck.start) : undefined;
-  const offeredTimesLoaded =
-    searching &&
-    daySearch.searchedCombinationCount > 0 &&
-    !daySearch.loadingFirstDays &&
-    !daySearch.loadingMoreDays &&
-    !daySearch.findRequestError &&
-    !daySearch.windowError &&
-    manualTimeToCheckStart !== undefined &&
-    daySearch.isDayOnShow(manualTimeToCheckStart);
   const manualTimeNotOffered =
-    offeredTimesLoaded && manualTimeToCheck !== undefined && !offeredTimeKeys.has(getAppointmentKey(manualTimeToCheck));
+    manualTimeToCheck?.start !== undefined &&
+    hasLoadedDay(daySearch, new Date(manualTimeToCheck.start)) &&
+    !offeredTimeKeys.has(getAppointmentKey(manualTimeToCheck));
 
   // Re-takes everything read once at mount, or a reset draft would stay dirty, propose against
   // the old opening, or search the old days. Stabilized because, besides what never changes, it
@@ -832,6 +824,24 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       resetDuration,
       reset,
     ]
+  );
+}
+
+/**
+ * Whether the search has finished for the day an instant falls on, so its offered times can be
+ * trusted: at least one combination searched, nothing still loading, and no error.
+ * @param search - The day search.
+ * @param instant - Any instant on the day.
+ * @returns True once that day's offered times are in.
+ */
+function hasLoadedDay(search: UseDaySearchResult, instant: Date): boolean {
+  return (
+    search.searchedCombinationCount > 0 &&
+    !search.loadingFirstDays &&
+    !search.loadingMoreDays &&
+    !search.findRequestError &&
+    !search.windowError &&
+    search.isDayOnShow(instant)
   );
 }
 
