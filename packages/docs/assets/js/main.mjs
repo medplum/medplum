@@ -120,7 +120,7 @@ document.body.addEventListener('click', (e) => {
     }
   }
 
-  // As in Docusaurus, a category label without a page (a <span>, so no href) toggles like the caret; one with a page
+  // A category label without a page (a <span>, so no href) toggles like the caret; one with a page
   // expands on the way there, and toggles once you're on it
   if (target.matches('.sidebar-category-link')) {
     const category = target.closest('.sidebar-category');
@@ -155,7 +155,7 @@ export const swup = new Swup({
   // link to the current page a new visit instead of a scroll (production URLs have no trailing slash).
   // The comparison hub accepts legacy group queries and handles its own segment history.
   resolveUrl: (url) => url.replace(/(.)\/(?=[?#]|$)/, '$1').replace(/^\/compare\?.*/, '/compare'),
-  // Fetch a page when its link is hovered or touched, so the click renders from swup's cache (as Docusaurus does)
+  // Fetch a page when its link is hovered or touched, so the click renders from swup's cache
   plugins: [new SwupPreloadPlugin()],
 });
 

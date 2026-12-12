@@ -1,4 +1,4 @@
-{{- /* Post authors from data/authors.json (the Docusaurus blog/authors.yml); front matter is a key or a list of keys */ -}}
+{{- /* Post authors from data/authors.json; front matter is a key or a list of keys */ -}}
 {{- with .Params.authors -}}
   {{- $keys := cond (reflect.IsSlice .) . (slice .) -}}
   <div class="blog-authors">

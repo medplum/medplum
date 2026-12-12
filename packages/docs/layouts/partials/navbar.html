@@ -6,11 +6,11 @@
   <button type="button" class="navbar-toggle" aria-label="Toggle navigation bar" aria-expanded="false">{{ partial "icon" "outline/menu-2" }}</button>
   <div class="navbar-left">
     <a class="navbar-link navbar-logo-link" href="/"> {{ partial "logo" (dict "width" "120" "height" "26" "class" "navbar-logo-image") }} </a>
-    {{- /* As in Docusaurus, a link is active on its own path and everything under it. main.mjs re-applies this after Swup navigations. */ -}}
+    {{- /* A link is active on its own path and everything under it. main.mjs re-applies this after Swup navigations. */ -}}
     {{- range $links }}
     {{- $active := hasPrefix $path .href }}
     <a class="navbar-link{{ if $active }} active{{ end }}" href="{{ .href }}" data-active-base="{{ .href }}"{{ if $active }} aria-current="page"{{ end }}>{{ .label }}</a>
-    {{- /* Fallback lvl0 for Algolia's default Docusaurus crawler template (see sidebar.html) */}}
+    {{- /* Fallback lvl0 for the Algolia crawler (see sidebar.html) */}}
     {{- if $active }}<span class="navbar__item navbar__link--active" style="display: none">{{ .label }}</span>{{ end }}
     {{- end }}
   </div>

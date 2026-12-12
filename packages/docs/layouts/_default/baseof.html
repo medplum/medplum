@@ -6,7 +6,7 @@
     {{ $headJs := resources.Get "js/head.mjs" | js.Build | minify | fingerprint }}
     <script src="{{ $headJs.RelPermalink }}" integrity="{{ $headJs.Data.Integrity }}"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    {{- /* "Medplum" alone on the home page, as on Docusaurus */}}
+    {{- /* "Medplum" alone on the home page */}}
     <title>{{ if .IsHome }}{{ site.Title }}{{ else }}{{ block "title" . }}{{ .Title }}{{ end }} | {{ site.Title }}{{ end }}</title>
     <meta property="og:title" content="{{ if .IsHome }}{{ site.Title }}{{ else }}{{ template "title" . }} | {{ site.Title }}{{ end }}" data-page-meta />
     {{ partial "head-meta.html" . }}
@@ -45,11 +45,11 @@
         </aside>
         <main id="swup">
           {{ block "page" . }}
-            {{- /* Markdown pages outside the docs and blog (Docusaurus src/pages: /security, /careers, /products/bots, ...) */}}
+            {{- /* Markdown pages outside the docs and blog (/security, /careers, /products/bots, ...) */}}
             {{- $mdPage := and (in (slice "page" "section") .Kind) (not .Params.standalone) (not (in (slice "docs" "blog") .Section)) (ne .Path "/search") }}
             <div class="main-container container{{ if .Params.standalone }} main-container-standalone{{ end }}{{ if $mdPage }} main-container-page{{ end }}">
               <div class="row">
-                {{- /* As on Docusaurus, blog pages other than the archive get a "Recent posts" sidebar */}}
+                {{- /* Blog pages other than the archive get a "Recent posts" sidebar */}}
                 {{- if and (or (eq .Section "blog") (eq .Type "blog_tags")) (ne .Layout "archive") }}
                   {{ partial "blog/sidebar.html" . }}
                 {{- end }}
@@ -70,7 +70,7 @@
                       {{ $toc | replaceRE `id="TableOfContents"` `class="toc-mobile-nav"` | safeHTML }}
                     </details>
                   {{ end }}
-                  {{- /* <article> holds the title and content, which Algolia's default Docusaurus crawler template indexes */}}
+                  {{- /* <article> holds the title and content, which the Algolia crawler indexes */}}
                   <article>{{ block "main" . }}{{ end }}</article>
                   {{ partial "doc-footer" . }}
                 </div>

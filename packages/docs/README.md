@@ -20,7 +20,7 @@ npm run dev
 
 This starts Hugo's development server at http://localhost:1313, which rebuilds and reloads the page as you edit. A full build takes about 5 seconds.
 
-To check a page as it will be deployed (minified, with production settings), use `npm run preview` instead. Google Analytics is left out of both.
+To check a page as it will be deployed (minified, with production settings), use `npm run preview` instead.
 
 ## Build
 
@@ -43,7 +43,7 @@ This builds the site into `public/`. From the repository root, `npm run build:do
 | `data/`    | Data for templates: the docs sidebar (`sidebar.yml`), blog authors (`authors.json`), pricing (`pricing.yaml`) |
 | `layouts/` | Templates: page layouts, partials, shortcodes, and render hooks (`_markup/`) for headings, images, and code |
 | `static/`  | Files served as-is: images, downloads, `opensearch.xml`                                                     |
-| `scripts/` | The Decision Guide download generator, and the temporary Docusaurus converter (see below)                  |
+| `scripts/` | Build helpers: Decision Guide downloads, tenancy diagrams, Mermaid rendering, and provider label checks   |
 
 ## Content from the rest of the repo
 

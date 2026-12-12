@@ -1,6 +1,6 @@
 {{ define "main" }}
   <h1>{{ .Title }}</h1>
-  {{- /* Years newest first, posts within a year oldest first: Docusaurus's post order, reversed within each year.
+  {{- /* Years newest first, posts within a year oldest first.
     Grouped by hand rather than with GroupByDate, which re-sorts posts that share a date. */ -}}
   {{- $years := slice -}}
   {{- $byYear := dict -}}
