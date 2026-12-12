@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { showNotification } from '@mantine/notifications';
 import { SchedulingColorURI } from '@medplum/core';
-import type { Appointment } from '@medplum/fhirtypes';
+import type { Appointment, HealthcareService } from '@medplum/fhirtypes';
 import type { Meta } from '@storybook/react';
 import { IconCalendarCancel, IconCalendarCheck, IconCalendarEvent } from '@tabler/icons-react';
 import type { JSX } from 'react';
@@ -51,14 +51,22 @@ const ELSEWHERE_FIXTURES = [
 
 /**
  * The same clinic, moved onto whatever clock the reader is on, with Telehealth Consult naming the
- * color it is drawn in.
+ * color it is drawn in and its weekday hours, 8:00 to 18:00. The hours are wider than the 9:00 to 17:00
+ * the `$find` stub offers times in, so the shading visibly narrows once someone is named.
  */
 const LOCAL_FIXTURES = inViewerTimezone(ELSEWHERE_FIXTURES).map((resource) =>
   resource.resourceType === 'HealthcareService' && resource.id === TelehealthService.id
-    ? {
+    ? ({
         ...resource,
         extension: [...(resource.extension ?? []), { url: SchedulingColorURI, valueString: 'grape' }],
-      }
+        availableTime: [
+          {
+            daysOfWeek: ['mon', 'tue', 'wed', 'thu', 'fri'],
+            availableStartTime: '08:00:00',
+            availableEndTime: '18:00:00',
+          },
+        ],
+      } satisfies HealthcareService)
     : resource
 );
 
@@ -99,6 +107,14 @@ export default {
  *
  * Picking a time draws the visit it would book as a draft, hatched and outlined.
  *
+ * While booking, the calendar shades where the visit could go, in its visit type's color. Choose
+ * **Telehealth Consult**: its hours, 8:00 to 18:00 on weekdays from "now" on, are shaded. Name
+ * Dr. Olivia Brown and the shading narrows to the times the search offers, 9:00 to 17:00. Move the pointer
+ * across the shading: the time under it is drawn as a fainter, dashed draft, and its button lights up among
+ * the form's times. Telehealth visits run 20 minutes, so 9:20 and 9:40 start inside a grid row; clicking
+ * the shading picks the time at the pointer's minute. Hovering a time in the form's list previews it on the
+ * calendar too. Ultrasound Imaging sets no hours, so it shades nothing until someone is named.
+ *
  * Clicking a booked appointment instead — the Tuesday and Wednesday imaging visits, or
  * anything booked from the form — opens its details in the same pane the booking form
  * uses, closing the form; closing the details closes the pane, and clicking open time or the
@@ -117,12 +133,11 @@ export default {
  * attestation, so its details offer all three for editing beside the patient. Booking
  * **Infusion Therapy** from the form asks for the same three.
  *
- * The same pane offers to move the visit. "Reschedule" swaps the details for the form
- * that finds it another time, opened on the visit type and the actors it is held on —
- * for Tuesday's imaging visit, Dr. Rivera, Ultrasound 1 and Exam Room A. Swap the room
- * and its own hour is offered again, since the search is told to ignore
- * the visit being moved. Move it and the pane goes back to the details, with the event
- * redrawn at its new time behind them.
+ * The details offer to move the visit. "Reschedule" opens the form that finds it another time in
+ * the booking pane's place, on the visit type and the actors it is held on — for Tuesday's
+ * imaging visit, Dr. Rivera, Ultrasound 1 and Exam Room A. Swap the room and its own hour is
+ * offered again, since the search is told to ignore the visit being moved. Move it and the
+ * details reopen, with the calendar on its new day.
  *
  * Blocked time opens in that pane too: click Exam Room A's "Blocked" block on Thursday to
  * see whose time it holds, when, and why. "Edit" moves it or changes its notes, and

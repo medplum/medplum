@@ -32,6 +32,17 @@ describe('Tokenizer', () => {
     ]);
   });
 
+  test('Token positions', () => {
+    expect(tokenize("a = 'x'\n  .b\n\n1 days")).toMatchObject([
+      { value: 'a', index: 0, line: 1, column: 0 },
+      { value: '=', index: 2, line: 1, column: 2 },
+      { value: 'x', index: 4, line: 1, column: 4 },
+      { value: '.', index: 10, line: 2, column: 2 },
+      { value: 'b', index: 11, line: 2, column: 3 },
+      { id: 'Quantity', value: '1 days', index: 14, line: 4, column: 0 },
+    ]);
+  });
+
   test('Simple string matching', () => {
     const matches = tokenize('  (  + ) /   ( *  ');
     expect(matches).toMatchObject([

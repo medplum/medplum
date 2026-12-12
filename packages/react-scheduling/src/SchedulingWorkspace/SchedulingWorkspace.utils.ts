@@ -11,7 +11,11 @@ import {
   TimezoneExtensionURI,
 } from '@medplum/core';
 import type { Appointment, Extension, Slot } from '@medplum/fhirtypes';
-import type { ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
+import type { BookableActorType } from '../actors';
+import { BOOKABLE_ACTOR_TYPES, getNonPatientActors } from '../actors';
+import type { ActorSelections, ScheduleCandidate } from '../AppointmentFinder/AppointmentFinder.schedules';
+import { getSelectedCandidates } from '../AppointmentFinder/AppointmentFinder.schedules';
+import { getActorsKey } from '../AppointmentFinder/AppointmentFinder.times';
 import {
   formatDayHeading,
   formatZonedTime,
@@ -19,6 +23,7 @@ import {
   getOwnTimezone,
   isViewerTimezone,
 } from '../timezones';
+import type { DateTimeRange } from '../types';
 import type { CalendarFilterValues } from './CalendarFilters';
 
 /** The zones the calendars on show are kept in, and whether any of them is unknown. */
@@ -84,6 +89,39 @@ export function groupAppointmentsByService(
     groups.set(reference, group);
   }
   return groups;
+}
+
+/**
+ * Lists the calendars the Calendars checklist leaves ticked.
+ * @param candidatesByActorType - The calendars found, by actor type.
+ * @param deselectedIds - The ids of the Schedules unticked, by actor type.
+ * @returns The ticked calendars.
+ */
+export function getCheckedCandidates(
+  candidatesByActorType: Readonly<Record<BookableActorType, readonly ScheduleCandidate[]>>,
+  deselectedIds: Readonly<Record<BookableActorType, ReadonlySet<string>>>
+): ScheduleCandidate[] {
+  return BOOKABLE_ACTOR_TYPES.flatMap((actorType) =>
+    candidatesByActorType[actorType].filter((c) => !deselectedIds[actorType].has(c.schedule.id))
+  );
+}
+
+/**
+ * Lists the calendars the booking form decides on: the ones it names, or every calendar found
+ * while it names nobody. A calendar named in several rows is listed once.
+ * @param candidatesByActorType - The calendars found for the form's service facility and visit type.
+ * @param selections - Who the form names.
+ * @returns The calendars to show.
+ */
+export function getFormCandidates(
+  candidatesByActorType: Readonly<Record<BookableActorType, readonly ScheduleCandidate[]>>,
+  selections: ActorSelections
+): ScheduleCandidate[] {
+  const named = new Map(getSelectedCandidates(selections).map((c) => [c.schedule.id, c]));
+  if (named.size > 0) {
+    return [...named.values()];
+  }
+  return BOOKABLE_ACTOR_TYPES.flatMap((actorType) => candidatesByActorType[actorType]);
 }
 
 /**
@@ -170,6 +208,23 @@ export function formatWhen(period: {
   return `${startDay} · ${formatZonedTimeRange(start, end, timezone)}`;
 }
 
+/**
+ * Whether a proposed time would leave an appointment where it is: the same start and end, held on the
+ * same actors, its patients aside.
+ * @param appointment - The appointment being moved.
+ * @param proposal - Where a form would move it to.
+ * @returns True when the move would change nothing.
+ */
+export function isSamePlacement(appointment: Appointment, proposal: Appointment): boolean {
+  const sameInstant = (left: string | undefined, right: string | undefined): boolean =>
+    left !== undefined && right !== undefined && new Date(left).getTime() === new Date(right).getTime();
+  return (
+    sameInstant(appointment.start, proposal.start) &&
+    sameInstant(appointment.end, proposal.end) &&
+    getActorsKey(getNonPatientActors(appointment)) === getActorsKey(getNonPatientActors(proposal))
+  );
+}
+
 /** How many hours after an appointment ends it can still be changed. */
 export const EDIT_WINDOW_HOURS = 12;
 
@@ -214,4 +269,40 @@ const RESCHEDULABLE_STATUSES: ReadonlySet<Appointment['status']> = new Set(['pen
  */
 export function isReschedulable(appointment: Appointment): boolean {
   return RESCHEDULABLE_STATUSES.has(appointment.status) && !isPastEditWindow(appointment);
+}
+
+/**
+ * The days a form beside the calendar searches: those both drawn and in the view's period. A month view's grid
+ * reaches into the months beside it, and a Weekdays view's period keeps the weekend its grid hides.
+ * @param range - The days the calendar draws.
+ * @param period - The period the calendar shows.
+ * @returns The days in both, `end` exclusive, or undefined until the calendar has said.
+ */
+export function getSearchRange(
+  range: DateTimeRange | undefined,
+  period: DateTimeRange | undefined
+): DateTimeRange | undefined {
+  return (
+    range &&
+    period && {
+      start: new Date(Math.max(range.start.getTime(), period.start.getTime())),
+      end: new Date(Math.min(range.end.getTime(), period.end.getTime())),
+    }
+  );
+}
+
+/**
+ * Names the button paging the calendar on, by how many days it has on show.
+ * @param period - The period on show, `end` exclusive.
+ * @returns The button's label.
+ */
+export function getNextRangeLabel(period: DateTimeRange): string {
+  const days = Math.round((period.end.getTime() - period.start.getTime()) / (24 * 60 * 60 * 1000));
+  if (days <= 1) {
+    return 'Next day';
+  }
+  if (days < 5) {
+    return `Next ${days} days`;
+  }
+  return days <= 7 ? 'Next week' : 'Next month';
 }

@@ -3,6 +3,8 @@
 import type { WithId } from '@medplum/core';
 import {
   getExtensionValue,
+  ReadablePromise,
+  SchedulingColorURI,
   SchedulingMedicalNecessityURI,
   toAppointmentSiteReference,
   toServiceTypeCodeableConcepts,
@@ -14,12 +16,15 @@ import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import type { MockInstance } from 'vitest';
 import type { AppointmentBooking } from '../AppointmentFinder/AppointmentBookingForm';
 import { addDays, formatZonedDateTimeInput } from '../AppointmentFinder/AppointmentFinder.times';
+import type { AppointmentReschedule } from '../AppointmentFinder/AppointmentRescheduleForm';
 import type { CalendarHandle } from '../MultiCalendar/MultiCalendar';
 import { installBookStub } from '../stories/mockBook';
 import { installFindStub } from '../stories/mockFind';
+import { installRescheduleStub } from '../stories/mockReschedule';
 import { installValueSetStub } from '../stories/mockValueSet';
 import {
   AuthorizationValueSets,
+  buildProposedAppointment,
   DIAGNOSIS_VALUE_SET,
   DiagnosisCodes,
   ElderJordanPatient,
@@ -31,15 +36,18 @@ import {
   RiveraImagingAppointment,
   RiveraImagingHeldSlots,
   SatelliteClinic,
+  UltrasoundImagingService,
 } from '../stories/scheduling';
 import { installAutocompleteTimers, removePill, settleAutocomplete } from '../test-utils/asyncAutocomplete';
 import {
   addRow,
   chooseActor,
+  chooseFirstOfferedTime,
   chooseImagingService,
   choosePatient,
   chooseRepeat,
   chooseSecondOfferedTime,
+  chooseSite,
   clickBook,
   codePill,
   durationEditorButton,
@@ -48,6 +56,7 @@ import {
   fillAuthorizedBooking,
   fillBooking,
   hasPill,
+  isBefore,
   lastFindEnd,
   lastFindParams,
   lastFindStart,
@@ -57,7 +66,9 @@ import {
   typedTimeField,
 } from '../test-utils/bookingForm';
 import { act, fireEvent, renderWithMedplum, screen, within } from '../test-utils/render';
+import { formatZonedTime } from '../timezones';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
+import { formatWhen } from './SchedulingWorkspace.utils';
 
 // A separate file from SchedulingWorkspace.test.tsx, whose own fixtures block installs
 // sinon's fake timers: these tests drive autocompletes, which need vitest's.
@@ -113,6 +124,18 @@ const CLICK_TARGETS = {
 
 type ClickTarget = keyof typeof CLICK_TARGETS;
 
+// Times offered on Tuesday morning at the site, overlapping, so a grid row holds more than one of them.
+const OFFERED_9_00 = '2026-08-18T13:00:00.000Z';
+const OFFERED_9_15 = '2026-08-18T13:15:00.000Z';
+const OFFERED_11_00 = '2026-08-18T15:00:00.000Z';
+
+/** Where the stubbed pointer rests on the shading: past 9:15, in the 9:00 row. */
+const SHADING_POINTER = '2026-08-18T13:20:00.000Z';
+const SHADING_SELECTIONS = {
+  'click shading row': { start: OFFERED_9_00, end: '2026-08-18T13:30:00.000Z' },
+  'drag over shading': { start: OFFERED_9_00, end: '2026-08-18T15:30:00.000Z' },
+};
+
 /*
  * FullCalendar's selection is pointer-driven and needs real layout to hit-test against,
  * which jsdom has none of. So the calendar is stood up as two buttons that report a click
@@ -124,12 +147,17 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
   MultiCalendar: forwardRef(function MultiCalendar(
     props: {
       sources?: {
+        schedule?: { id?: string };
         appointments: Appointment[];
         slots?: Slot[];
         interactive?: boolean;
         draft?: boolean;
+        preview?: boolean;
         label?: string;
       }[];
+      shading?: readonly { start: Date; end: Date }[];
+      shadingColor?: string;
+      onHoverShading?: (instant: Date | undefined) => void;
       onSelectInterval?: (interval: { start: Date; end: Date; allDay?: boolean }) => void;
       onSelectAppointment?: (appointment: Appointment) => void;
       onSelectSlot?: (slot: Slot) => void;
@@ -183,6 +211,23 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
             click {name}
           </button>
         ))}
+        {/* Stand in for the pointer moving onto the shading, then clicking the grid row under it or dragging from it. */}
+        <button type="button" onClick={() => props.onHoverShading?.(new Date(SHADING_POINTER))}>
+          hover shading
+        </button>
+        {Object.entries(SHADING_SELECTIONS).map(([name, selection]) => (
+          <button
+            key={name}
+            type="button"
+            onClick={() => props.onSelectInterval?.({ start: new Date(selection.start), end: new Date(selection.end) })}
+          >
+            {name}
+          </button>
+        ))}
+        {/* Stands in for the shading the real grid draws behind the events. */}
+        <div data-testid="shading" data-color={props.shadingColor}>
+          {props.shading?.map((range) => `${range.start.toISOString()}/${range.end.toISOString()}`).join(',') || 'none'}
+        </div>
         {(props.sources ?? [])
           .filter((source) => source.interactive !== false)
           .flatMap((source) => source.appointments)
@@ -198,29 +243,47 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
               click slot {slot.id}
             </button>
           ))}
+        {/* Stands in for the columns the real grid draws, one per calendar. */}
+        <div data-testid="calendars">
+          {(props.sources ?? [])
+            .map((source) => source.schedule?.id)
+            .filter(Boolean)
+            .join(',')}
+        </div>
         {/* Stands in for the highlight the real grid draws over the interval it is given. */}
         <div data-testid="marked-time">{props.selection ? props.selection.start.toISOString() : 'none'}</div>
         <div data-testid="selected-id">{props.selectedId ?? 'none'}</div>
         {/* Stands in for the real grid paging to the day it is given. */}
         <div data-testid="paged-to">{pagedTo?.toISOString() ?? 'none'}</div>
-        {/* Stands in for the events the real grid draws for appointments not yet booked. */}
-        <div
-          data-testid="proposed-time"
-          data-label={(props.sources ?? [])
-            .filter((source) => source.draft)
-            .map((source) => source.label)
-            .join(',')}
-        >
-          {(props.sources ?? [])
-            .filter((source) => source.draft)
-            .flatMap((source) => source.appointments)
-            .map((appointment) => new Date(appointment.start as string).toISOString())
-            .join(',') || 'none'}
-        </div>
+        {/* Stand in for the events the real grid draws for appointments not yet booked. */}
+        <DraftTimes
+          testId="proposed-time"
+          sources={(props.sources ?? []).filter((source) => source.draft && !source.preview)}
+        />
+        <DraftTimes testId="previewed-time" sources={(props.sources ?? []).filter((source) => source.preview)} />
+        {/* Stands in for the saved appointments the real grid draws but won't open, such as one being moved. */}
+        <DraftTimes
+          testId="unclickable-time"
+          sources={(props.sources ?? []).filter((source) => source.interactive === false && !source.draft)}
+        />
       </div>
     );
   }),
 }));
+
+function DraftTimes(props: {
+  readonly testId: string;
+  readonly sources: { appointments: Appointment[]; label?: string }[];
+}): JSX.Element {
+  return (
+    <div data-testid={props.testId} data-label={props.sources.map((source) => source.label).join(',')}>
+      {props.sources
+        .flatMap((source) => source.appointments)
+        .map((appointment) => new Date(appointment.start as string).toISOString())
+        .join(',') || 'none'}
+    </div>
+  );
+}
 
 /**
  * Clicks open time on the calendar, the way a user opens the booking form.
@@ -302,6 +365,14 @@ function markedTime(): string {
  */
 function proposedTime(): string {
   return screen.getByTestId('proposed-time').textContent ?? '';
+}
+
+/**
+ * The calendars drawn.
+ * @returns Their Schedules' ids, in the order they are drawn.
+ */
+function calendars(): string[] {
+  return (screen.getByTestId('calendars').textContent ?? '').split(',').filter(Boolean);
 }
 
 describe('SchedulingWorkspace booking', () => {
@@ -581,6 +652,119 @@ describe('SchedulingWorkspace booking', () => {
     });
   });
 
+  describe('Shading where the visit could go', () => {
+    beforeEach(async () => {
+      await medplum.updateResource({
+        ...UltrasoundImagingService,
+        availableTime: [
+          {
+            daysOfWeek: ['mon', 'tue', 'wed', 'thu', 'fri'],
+            availableStartTime: '09:00:00',
+            availableEndTime: '12:00:00',
+          },
+        ],
+        extension: [...(UltrasoundImagingService.extension ?? []), { url: SchedulingColorURI, valueString: 'grape' }],
+      });
+      restoreFind();
+      restoreFind = installFindStub(medplum, {
+        appointments: [OFFERED_9_00, OFFERED_9_15, OFFERED_11_00].map((start) =>
+          buildProposedAppointment({
+            start,
+            scheduleReferences: ['Schedule/schedule-dr-rivera'],
+            actorReferences: ['Practitioner/dr-rivera'],
+            serviceId: UltrasoundImagingService.id,
+          })
+        ),
+      });
+    });
+
+    function shading(): string {
+      return screen.getByTestId('shading').textContent ?? '';
+    }
+
+    function previewedTime(): string {
+      return screen.getByTestId('previewed-time').textContent ?? '';
+    }
+
+    function timeButton(label: RegExp): HTMLElement {
+      return screen.getByRole('button', { name: label });
+    }
+
+    test("Shades the visit type's hours until someone is named, then the times offered", async () => {
+      setup();
+      expect(shading()).toBe('none');
+
+      await chooseImagingService();
+      expect(shading()).toBe(
+        ['17', '18', '19', '20', '21']
+          .map((day) => `2026-08-${day}T13:00:00.000Z/2026-08-${day}T16:00:00.000Z`)
+          .join(',')
+      );
+      expect(screen.getByTestId('shading')).toHaveAttribute('data-color', 'grape');
+
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      expect(shading()).toBe(`${OFFERED_9_00}/2026-08-18T13:45:00.000Z,${OFFERED_11_00}/2026-08-18T15:30:00.000Z`);
+
+      fireEvent.click(screen.getByRole('button', { name: 'hover shading' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      expect(shading()).toBe('none');
+      expect(previewedTime()).toBe('none');
+
+      // The pointer left the shading to change tabs, so nothing is under it on coming back.
+      fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
+      expect(previewedTime()).toBe('none');
+    });
+
+    test('Previews the offered time under the pointer, and a click there, not a drag, picks it to the minute', async () => {
+      setup();
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+
+      fireEvent.click(screen.getByRole('button', { name: 'hover shading' }));
+      expect(previewedTime()).toBe(OFFERED_9_15);
+      expect(timeButton(/^9:15/)).toHaveAttribute('data-variant', 'light');
+
+      // Both start at 9:00, which is offered too.
+      fireEvent.click(screen.getByRole('button', { name: 'drag over shading' }));
+      expect(proposedTime()).toBe(OFFERED_9_00);
+      fireEvent.click(screen.getByRole('button', { name: 'click shading row' }));
+      expect(proposedTime()).toBe(OFFERED_9_15);
+      expect(previewedTime()).toBe('none');
+    });
+
+    test('Previews a time hovered in the form beside the one picked', async () => {
+      setup();
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      await chooseFirstOfferedTime();
+
+      fireEvent.mouseEnter(timeButton(/^9:15/));
+      expect(previewedTime()).toBe(OFFERED_9_15);
+      expect(proposedTime()).toBe(OFFERED_9_00);
+      expect(screen.getByTestId('previewed-time')).toHaveAttribute(
+        'data-label',
+        `${formatZonedTime(new Date(OFFERED_9_15))} · Proposed`
+      );
+
+      fireEvent.mouseLeave(timeButton(/^9:15/));
+      expect(previewedTime()).toBe('none');
+    });
+
+    test('Drops a time hovered in the form once the Block Time tab hides it', async () => {
+      setup();
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      fireEvent.mouseEnter(timeButton(/^9:15/));
+      expect(previewedTime()).toBe(OFFERED_9_15);
+
+      // Changing tabs moves the pointer off the time without the form seeing it leave.
+      fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      expect(previewedTime()).toBe('none');
+      fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
+      expect(previewedTime()).toBe('none');
+    });
+  });
+
   describe('Visit types that require information supporting prior authorization', () => {
     test('Will not book one until its codes are given', async () => {
       const post = vi.spyOn(medplum, 'post');
@@ -734,6 +918,454 @@ describe('SchedulingWorkspace booking', () => {
 
       expect(bookingPaneHeading()).toBeInTheDocument();
       expect(detailsPane()).not.toBeInTheDocument();
+    });
+  });
+
+  describe('The calendar following the booking form', () => {
+    test("Shows the calendars found for the form's visit type, then only the ones it names", async () => {
+      setup();
+      await chooseImagingService();
+      expect(calendars()).toStrictEqual([
+        'schedule-dr-rivera',
+        'schedule-dr-okafor',
+        'schedule-exam-room-a',
+        'schedule-exam-room-b',
+        'schedule-ultrasound-1',
+        'schedule-ultrasound-2',
+      ]);
+
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      await chooseActor(/room/i, 'exam', 'Exam Room A');
+
+      expect(calendars()).toStrictEqual(['schedule-dr-rivera', 'schedule-exam-room-a']);
+    });
+
+    test("Drops the last visit type's calendars once the form's visit type changes", async () => {
+      setup();
+      await settleAutocomplete();
+      expect(calendars()).not.toStrictEqual([]);
+
+      const search = medplum.search.bind(medplum);
+      vi.spyOn(medplum, 'search').mockImplementation(((resourceType, query, options) =>
+        resourceType === 'Schedule'
+          ? Promise.reject(new Error('Schedules unavailable'))
+          : search(resourceType, query, options)) as typeof medplum.search);
+      await chooseImagingService();
+
+      expect(calendars()).toStrictEqual([]);
+    });
+
+    test('Leaves the Block Time tab to the filters, keeping the booking answers', async () => {
+      setup();
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      expect(calendars()).toStrictEqual(['schedule-dr-rivera']);
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      });
+      await settleAutocomplete();
+      expect(calendars()).toContain('schedule-dr-okafor');
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
+      });
+      await settleAutocomplete();
+      expect(calendars()).toStrictEqual(['schedule-dr-rivera']);
+    });
+
+    test('Ignores the Calendars checklist until details replace the booking pane', async () => {
+      await medplum.createResource(BOOKED_VISIT);
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      fireEvent.click(await screen.findByRole('button', { name: /Dr. Maya Rivera/, pressed: true }));
+      expect(calendars()).not.toContain('schedule-dr-rivera');
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      expect(calendars()).toContain('schedule-dr-rivera');
+
+      await clickBookedVisit();
+      expect(calendars()).not.toContain('schedule-dr-rivera');
+      expect(
+        within(detailsPane() as HTMLElement).getByText("None of this appointment's calendars are shown.")
+      ).toBeInTheDocument();
+    });
+
+    test("Draws the appointments at the form's site whatever their visit type", async () => {
+      await medplum.createResource({ ...BOOKED_VISIT, serviceType: [{ text: 'Telehealth Consult' }] });
+      setup();
+      await chooseImagingService();
+
+      expect(screen.getByRole('button', { name: `click appointment ${BOOKED_VISIT.id}` })).toBeInTheDocument();
+    });
+
+    test("Keeps the filters' calendars until the form has a facility, then makes it the filters' only value", async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      await chooseSite('sat', 'Uro Associates - Satellite');
+      await chooseImagingService();
+      const filtered = calendars();
+      expect(filtered).not.toStrictEqual([]);
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      let pane = screen.getByRole('region', { name: 'Book appointment' });
+      expect(within(pane).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+      expect(calendars()).toStrictEqual(filtered);
+
+      await chooseSite('sat', 'Uro Associates - Satellite');
+      expect(calendars()).toContain('schedule-satellite-room');
+      expect(calendars()).not.toContain('schedule-exam-room-a');
+
+      toggle('Show Calendar Filters');
+      await answer('Discard changes');
+      const filters = screen.getByRole('group', { name: 'Filter calendars' });
+      expect(within(filters).getByText('Uro Associates - Satellite')).toBeInTheDocument();
+      expect(within(filters).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+      expect(within(filters).queryByText('Ultrasound Imaging')).not.toBeInTheDocument();
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      pane = screen.getByRole('region', { name: 'Book appointment' });
+      expect(within(pane).getByText('Uro Associates - Satellite')).toBeInTheDocument();
+    });
+
+    test("Leaves the filters and their calendars as they were once the form's facility is cleared", async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      await chooseImagingService();
+      const filtered = calendars();
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      await removePill('Uro Associates - Main Clinic');
+      expect(calendars()).toStrictEqual(filtered);
+
+      toggle('Show Calendar Filters');
+      await answer('Discard changes');
+      const filters = screen.getByRole('group', { name: 'Filter calendars' });
+      expect(within(filters).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+      expect(within(filters).getByText('Ultrasound Imaging')).toBeInTheDocument();
+    });
+
+    test('Opens the form with no facility when the filters hold none', async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      await removePill('Uro Associates - Main Clinic');
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      const pane = screen.getByRole('region', { name: 'Book appointment' });
+      expect(within(pane).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+      expect(within(pane).getByText('Choose a service facility first.')).toBeInTheDocument();
+    });
+
+    test('Counts no filters on the toggle while the form decides the calendar', async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      fireEvent.click(await screen.findByRole('button', { name: /Dr. Maya Rivera/, pressed: true }));
+      const filtersToggle = (): HTMLElement => screen.getByRole('button', { name: /Calendar Filters/ });
+      expect(filtersToggle()).toHaveAccessibleDescription('1 Applied');
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      expect(filtersToggle()).not.toHaveAccessibleDescription();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      });
+      expect(filtersToggle()).toHaveAccessibleDescription('1 Applied');
+    });
+
+    test('Searches no calendars again when the pane hands back the same facility and visit type', async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      await chooseImagingService();
+      toggle('Show Booking');
+      await settleAutocomplete();
+      await chooseImagingService();
+
+      const search = vi.spyOn(medplum, 'search');
+      toggle('Hide Booking');
+      await answer('Discard changes');
+      await settleAutocomplete();
+
+      expect(search.mock.calls.filter(([resourceType]) => resourceType === 'Schedule')).toStrictEqual([]);
+    });
+  });
+
+  describe("Rescheduling in the booking pane's place", () => {
+    const HELD_SCHEDULES = ['schedule-dr-rivera', 'schedule-ultrasound-1', 'schedule-exam-room-a'];
+    const offered = (start: string): Appointment =>
+      buildProposedAppointment({
+        start,
+        scheduleReferences: HELD_SCHEDULES.map((id) => `Schedule/${id}`),
+        actorReferences: ['Practitioner/dr-rivera', 'Device/ultrasound-1', 'Location/exam-room-a'],
+        serviceId: UltrasoundImagingService.id,
+      });
+    let moving: WithId<Appointment>;
+
+    beforeEach(async () => {
+      for (const slot of RiveraImagingHeldSlots) {
+        await medplum.updateResource(slot);
+      }
+      moving = await medplum.updateResource({
+        ...RiveraImagingAppointment,
+        start: BOOKED_VISIT.start,
+        end: BOOKED_VISIT.end,
+      });
+      await medplum.createResource(BOOKED_VISIT);
+      restoreFind();
+      restoreFind = installFindStub(medplum, {
+        appointments: [OFFERED_9_00, OFFERED_9_15, OFFERED_11_00].map(offered),
+      });
+      return installRescheduleStub(medplum);
+    });
+
+    function reschedulePane(): HTMLElement | null {
+      return screen.queryByRole('region', { name: 'Reschedule appointment' });
+    }
+
+    /**
+     * Where the summary over the submit button says the visit moves to.
+     * @returns The line under its "Moving to" label.
+     */
+    function movingTo(): Element | null {
+      return within(reschedulePane() as HTMLElement).getByText('Moving to').nextElementSibling;
+    }
+
+    async function openReschedule(): Promise<void> {
+      fireEvent.click(screen.getByRole('button', { name: 'Reschedule' }));
+      await settleAutocomplete();
+    }
+
+    async function startReschedule(onRescheduled?: (reschedule: AppointmentReschedule) => void): Promise<void> {
+      renderWithMedplum(
+        <SchedulingWorkspace defaultServiceFacility={MainClinic} onRescheduled={onRescheduled} />,
+        medplum
+      );
+      await settleAutocomplete();
+      // The visit is on several calendars, so the stand-in grid draws it once per calendar.
+      fireEvent.click(screen.getAllByRole('button', { name: `click appointment ${moving.id}` })[0]);
+      await openReschedule();
+    }
+
+    async function closeReschedulePane(): Promise<void> {
+      await act(async () => {
+        fireEvent.click(within(reschedulePane() as HTMLElement).getByRole('button', { name: 'Close appointment' }));
+      });
+    }
+
+    test("Opens in the booking pane's place, closing the filters and the details", async () => {
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+      await settleAutocomplete();
+      fireEvent.click(screen.getAllByRole('button', { name: `click appointment ${moving.id}` })[0]);
+      toggle('Show Calendar Filters');
+      await openReschedule();
+
+      expect(detailsPane()).not.toBeInTheDocument();
+      expect(bookingPaneHeading()).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show Calendar Filters' })).toHaveAttribute('aria-expanded', 'false');
+      const pane = within(reschedulePane() as HTMLElement);
+      expect(pane.getByRole('heading', { name: 'Reschedule Appointment' })).toBeInTheDocument();
+    });
+
+    test('Keeps the visit drawn where it is, neither selected nor clickable', async () => {
+      await startReschedule();
+
+      expect(screen.getByTestId('unclickable-time').textContent).toBe(BOOKED_VISIT.start);
+      expect(screen.getByTestId('selected-id')).toHaveTextContent('none');
+      expect(screen.queryByRole('button', { name: `click appointment ${moving.id}` })).not.toBeInTheDocument();
+    });
+
+    test('Lists where the visit moves from and to over the button that moves it', async () => {
+      await startReschedule();
+      const pane = within(reschedulePane() as HTMLElement);
+      expect(pane.getByText('Moving from').nextElementSibling).toHaveTextContent(formatWhen(moving) as string);
+      expect(movingTo()).toHaveTextContent('Pick a time');
+      const submit = pane.getByRole('button', { name: 'Reschedule appointment' });
+      expect(isBefore(pane.getByText('Moving to'), submit)).toBe(true);
+
+      await chooseFirstOfferedTime();
+      expect(movingTo()).toHaveTextContent(formatWhen(offered(OFFERED_9_00)) as string);
+    });
+
+    test('Picks a time from the shading, drawn and listed as where the visit moves to', async () => {
+      await startReschedule();
+      expect(screen.getByTestId('shading')).not.toHaveTextContent('none');
+
+      fireEvent.click(screen.getByRole('button', { name: 'hover shading' }));
+      fireEvent.click(screen.getByRole('button', { name: 'click shading row' }));
+
+      expect(proposedTime()).toBe(OFFERED_9_15);
+      expect(screen.getByTestId('proposed-time')).toHaveAttribute('data-label', 'Moving to');
+      expect(movingTo()).toHaveTextContent(formatWhen(offered(OFFERED_9_15)) as string);
+    });
+
+    test('Keeps calendar clicks from opening the booking pane while the visit is still being read', async () => {
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+      await settleAutocomplete();
+      fireEvent.click(screen.getAllByRole('button', { name: `click appointment ${moving.id}` })[0]);
+      // Holds the visit type's read, so the draft never opens on the visit.
+      const read = medplum.readReference.bind(medplum);
+      vi.spyOn(medplum, 'readReference').mockImplementation((reference, options) =>
+        reference.reference === `HealthcareService/${UltrasoundImagingService.id}`
+          ? new ReadablePromise(new Promise<never>(() => {}))
+          : read(reference, options)
+      );
+      await openReschedule();
+      expect(screen.getByTestId('shading')).toHaveTextContent('none');
+
+      await clickCalendar();
+      expect(reschedulePane()).toBeInTheDocument();
+      expect(bookingPaneHeading()).not.toBeInTheDocument();
+    });
+
+    test("Follows the form's facility, leaving the filters' own", async () => {
+      await startReschedule();
+      expect(calendars()).toStrictEqual(['schedule-dr-rivera', 'schedule-exam-room-a', 'schedule-ultrasound-1']);
+
+      await removePill('Uro Associates - Main Clinic');
+      await chooseSite('sat', 'Uro Associates - Satellite');
+      expect(calendars()).toStrictEqual([
+        'schedule-dr-rivera',
+        'schedule-dr-okafor',
+        'schedule-satellite-room',
+        'schedule-ultrasound-1',
+        'schedule-ultrasound-2',
+      ]);
+
+      await closeReschedulePane();
+      await answer('Discard changes');
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      const filters = screen.getByRole('group', { name: 'Filter calendars' });
+      expect(within(filters).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+      expect(within(filters).queryByText('Uro Associates - Satellite')).not.toBeInTheDocument();
+    });
+
+    test('Leaves without asking until a new time is picked', async () => {
+      await startReschedule();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Back to Appointment Details' }));
+      });
+      expect(discardDialog()).not.toBeInTheDocument();
+      expect(detailsPane()).toBeInTheDocument();
+
+      await openReschedule();
+      await closeReschedulePane();
+      expect(discardDialog()).not.toBeInTheDocument();
+      expect(reschedulePane()).not.toBeInTheDocument();
+      expect(detailsPane()).not.toBeInTheDocument();
+    });
+
+    test('Asks before a picked time is lost to closing, another appointment or the booking pane', async () => {
+      await startReschedule();
+      await chooseFirstOfferedTime();
+
+      await closeReschedulePane();
+      await answer('Keep editing');
+      expect(reschedulePane()).toBeInTheDocument();
+
+      await clickBookedVisit();
+      await answer('Keep editing');
+      expect(reschedulePane()).toBeInTheDocument();
+
+      toggle('Show Booking');
+      await answer('Keep editing');
+      expect(reschedulePane()).toBeInTheDocument();
+      expect(bookingPaneHeading()).not.toBeInTheDocument();
+
+      toggle('Show Booking');
+      await answer('Discard changes');
+      expect(reschedulePane()).not.toBeInTheDocument();
+      expect(bookingPaneHeading()).toBeInTheDocument();
+    });
+
+    test("Reopens the moved visit's details on its new day, and reports the move", async () => {
+      const onRescheduled = vi.fn();
+      await startReschedule(onRescheduled);
+      await chooseFirstOfferedTime();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Reschedule appointment' }));
+      });
+      await settleAutocomplete();
+
+      expect(onRescheduled).toHaveBeenCalledTimes(1);
+      const [moved] = (onRescheduled.mock.calls[0][0] as AppointmentReschedule).appointments;
+      expect(moved.id).toBe(moving.id);
+      expect(moved.start).toBe(OFFERED_9_00);
+      expect(reschedulePane()).not.toBeInTheDocument();
+      expect(detailsPane()).toBeInTheDocument();
+      expect(screen.getByTestId('selected-id')).toHaveTextContent(moving.id);
+      expect(screen.getByTestId('paged-to')).toHaveTextContent(OFFERED_9_00);
+    });
+
+    test('Searches the days the calendar shows, and pages them with the button under the times', async () => {
+      const get = vi.spyOn(medplum, 'get');
+      await startReschedule();
+      // From today, as `$find` treats the start as a floor, to the end of the week on show.
+      expect(findDays(get)).toStrictEqual(['2026-08-17', '2026-08-21']);
+
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'Next week' }));
+      });
+      expect(findDays(get)).toStrictEqual(['2026-08-23', '2026-08-28']);
+    });
+
+    test('Pages a calendar showing only days gone by to today', async () => {
+      // The week on show ends on Friday, and the visit late that day is still open to changes after midnight.
+      moving = await medplum.updateResource({
+        ...moving,
+        start: new Date(2026, 7, 21, 18, 0).toISOString(),
+        end: new Date(2026, 7, 21, 18, 30).toISOString(),
+      });
+      vi.setSystemTime(new Date(2026, 7, 22, 2, 0));
+      await startReschedule();
+
+      expect(new Date(screen.getByTestId('paged-to').textContent ?? '').toDateString()).toBe('Sat Aug 22 2026');
+    });
+
+    test('Stays open on a newer copy of the visit, keeping the time picked', async () => {
+      const onRescheduled = vi.fn();
+      await startReschedule(onRescheduled);
+      await chooseFirstOfferedTime();
+      await act(async () => {
+        moving = await medplum.updateResource({ ...moving, comment: 'Bring prior imaging' });
+      });
+      await settleAutocomplete();
+      expect(reschedulePane()).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Reschedule appointment' }));
+      });
+      await settleAutocomplete();
+      const [moved] = (onRescheduled.mock.calls[0][0] as AppointmentReschedule).appointments;
+      expect(moved.start).toBe(OFFERED_9_00);
+    });
+
+    test('Closes once the visit is deleted, forgetting the time picked', async () => {
+      await startReschedule();
+      await chooseFirstOfferedTime();
+      await act(async () => {
+        await medplum.deleteResource('Appointment', moving.id);
+      });
+      expect(reschedulePane()).not.toBeInTheDocument();
+
+      await clickCalendar();
+      expect(discardDialog()).not.toBeInTheDocument();
+      expect(bookingPaneHeading()).toBeInTheDocument();
     });
   });
 

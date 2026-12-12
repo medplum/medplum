@@ -9,6 +9,7 @@ import {
   filterSlotsByDrawnAppointments,
   formatWhen,
   getCalendarTimezones,
+  getFormCandidates,
   isPastEditWindow,
 } from './SchedulingWorkspace.utils';
 
@@ -153,5 +154,24 @@ describe('filterSlotsByDrawnAppointments', () => {
       drawnVisit,
       drawnBuffer,
     ]);
+  });
+});
+
+describe('getFormCandidates', () => {
+  const rivera: ScheduleCandidate = { schedule: SCHEDULE, actorResource: undefined };
+  const room: ScheduleCandidate = {
+    schedule: { resourceType: 'Schedule', id: 'exam-room-a-schedule', actor: [{ reference: 'Location/exam-room-a' }] },
+    actorResource: undefined,
+  };
+  const found = { Practitioner: [rivera], Location: [room], Device: [] };
+
+  test('Lists a calendar named in several rows once', () => {
+    const selections = {
+      Practitioner: [
+        { id: 'first', candidates: [rivera] },
+        { id: 'second', candidates: [rivera] },
+      ],
+    };
+    expect(getFormCandidates(found, selections)).toStrictEqual([rivera]);
   });
 });

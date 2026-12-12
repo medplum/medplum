@@ -5,8 +5,8 @@ import type { Atom, AtomContext } from '../fhirlexer/parse';
 import { InfixOperatorAtom, PrefixOperatorAtom } from '../fhirlexer/parse';
 import type { TypedValue } from '../types';
 import { isResource, PropertyType } from '../types';
-import type { TypedValueWithPath } from '../typeschema/crawler';
-import { getTypedPropertyValueWithPath } from '../typeschema/crawler';
+import { withPath } from '../typeschema/crawler';
+import { isResourceType } from '../typeschema/types';
 import { functions, getTypeName } from './functions';
 import {
   addStringLength,
@@ -18,6 +18,7 @@ import {
   fhirPathEquals,
   fhirPathIs,
   fhirPathNot,
+  getTypedPropertyValue,
   isQuantity,
   removeDuplicates,
   singleton,
@@ -35,15 +36,19 @@ export class FhirPathAtom implements Atom {
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
     try {
-      if (input.length > 0) {
-        const result = [];
-        for (const e of input) {
-          result.push(this.child.eval({ parent: context, variables: { $this: e } }, [e]));
-        }
-        return result.flat();
-      } else {
-        return this.child.eval(context, []);
+      if (input.length === 1) {
+        return this.child.eval({ parent: context, variables: { $this: input[0] } }, input);
       }
+      if (input.length > 1) {
+        const result: TypedValue[] = [];
+        for (const e of input) {
+          for (const value of this.child.eval({ parent: context, variables: { $this: e } }, [e])) {
+            result.push(value);
+          }
+        }
+        return result;
+      }
+      return this.child.eval(context, []);
     } catch (error) {
       throw new Error(`FhirPathError on "${this.original}": ${error}`, { cause: error });
     }
@@ -76,9 +81,13 @@ export class LiteralAtom implements Atom {
 
 export class SymbolAtom implements Atom {
   readonly name: string;
+  /** Capitalized names may be resource types, e.g. "Patient" in "Patient.name" */
+  private readonly capitalized: boolean;
 
   constructor(name: string) {
     this.name = name;
+    const firstChar = name.codePointAt(0) ?? -1;
+    this.capitalized = firstChar >= 65 && firstChar <= 90; // 'A' to 'Z'
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
@@ -92,7 +101,20 @@ export class SymbolAtom implements Atom {
     if (this.name.startsWith('%')) {
       throw new Error(`Undefined variable ${this.name}`);
     }
-    return input.flatMap((e) => this.evalValue(e)).filter((e) => e?.value !== undefined) as TypedValue[];
+    const result: TypedValue[] = [];
+    for (const e of input) {
+      const value = this.evalValue(e);
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item.value !== undefined) {
+            result.push(item);
+          }
+        }
+      } else if (value?.value !== undefined) {
+        result.push(value);
+      }
+    }
+    return result;
   }
 
   private getVariable(context: AtomContext): TypedValue | undefined {
@@ -108,19 +130,27 @@ export class SymbolAtom implements Atom {
     return undefined;
   }
 
-  private evalValue(typedValue: TypedValue): TypedValue[] | TypedValue | undefined {
+  private evalValue(
+    typedValue: TypedValue & { path?: string }
+  ): TypedValue[] | (TypedValue & { path?: string }) | undefined {
     const input = typedValue.value;
     if (!input || typeof input !== 'object') {
       return undefined;
     }
 
     if (isResource(input, this.name as ResourceType)) {
-      if (!('path' in typedValue)) {
-        (typedValue as TypedValueWithPath).path = input.resourceType;
-      }
-      return typedValue;
+      // Copy rather than mutate the caller's value, so its paths don't depend on earlier evaluations
+      return 'path' in typedValue ? typedValue : { type: typedValue.type, value: input, path: input.resourceType };
     }
-    return getTypedPropertyValueWithPath(typedValue, this.name);
+    if (this.capitalized && isResourceType(this.name)) {
+      // A resource type other than the input's, e.g. "Practitioner" in "Patient.name | Practitioner.name"
+      return undefined;
+    }
+    const propertyValue = getTypedPropertyValue(typedValue, this.name);
+    if (propertyValue === undefined) {
+      return undefined;
+    }
+    return withPath(propertyValue, typedValue.path, this.name);
   }
 
   toString(): string {

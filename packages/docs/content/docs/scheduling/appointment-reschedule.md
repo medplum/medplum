@@ -239,7 +239,7 @@ One naming more than one is rejected for the mirror-image reason — there is no
 
 The [`@medplum/react-scheduling`](https://www.npmjs.com/package/@medplum/react-scheduling) library provides an `AppointmentRescheduleForm` component that drives this whole flow. Given an Appointment, it reads back the visit type it is on file for and the Schedules its Slots are held on, shows the visit type fixed and the actors as editable selections, searches with `$find` — passing `ignore-appointment` so the visit does not block its own move — and posts `$reschedule` for the time chosen. It announces the Appointment, the released Slots and the new ones, so a calendar rendered beside it refreshes without the host fetching anything.
 
-The `AppointmentDetails` view mounts it behind a **Reschedule** button, which is how the `SchedulingWorkspace` offers rescheduling from the calendar.
+The `SchedulingWorkspace` offers rescheduling from the calendar: the **Reschedule** button in `AppointmentDetails` opens it in the booking pane's place. `AppointmentDetails` shows that button only when it is given `onReschedule`, for the host to open the form.
 
 ## Related
 

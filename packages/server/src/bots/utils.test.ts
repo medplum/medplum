@@ -20,6 +20,7 @@ import type { BotExecutionRequest } from './types';
 import {
   clearBotAccessTokenCache,
   getBotAccessToken,
+  getBotDefaultHeaders,
   getBotRequestHeaders,
   getJsFileExtension,
   logBotCallerSmartScopes,
@@ -74,6 +75,55 @@ describe('getBotRequestHeaders', () => {
   test('returns empty headers when the request has none', () => {
     const req = { method: 'POST', url: '/', pathname: '/', params: {}, query: {}, body: {} } as FhirRequest;
     expect(getBotRequestHeaders(req)).toStrictEqual({});
+  });
+
+  test('removes login cookies and keeps other cookies', () => {
+    const req = {
+      method: 'POST',
+      url: '/',
+      pathname: '/',
+      params: {},
+      query: {},
+      body: {},
+      headers: { 'x-test': 'test', cookie: 'medplum-123=abc;session=def; medplum-456=ghi' },
+    } as FhirRequest;
+    expect(getBotRequestHeaders(req)).toStrictEqual({ 'x-test': 'test', cookie: 'session=def' });
+
+    req.headers = { cookie: 'medplum-123=abc' };
+    expect(getBotRequestHeaders(req)).toStrictEqual({});
+  });
+});
+
+describe('getBotDefaultHeaders', () => {
+  const bot = { resourceType: 'Bot', id: randomUUID(), runAsUser: true } as WithId<Bot>;
+
+  test('removes login cookies and keeps other cookies', () => {
+    const req = {
+      method: 'POST',
+      url: '/',
+      pathname: '/',
+      params: {},
+      query: {},
+      body: {},
+      headers: { cookie: 'medplum-123=abc; session=def' },
+    } as FhirRequest;
+    expect(getBotDefaultHeaders(req, bot)).toStrictEqual({ Cookie: 'session=def' });
+
+    req.headers = { cookie: 'medplum-123=abc' };
+    expect(getBotDefaultHeaders(req, bot)).toStrictEqual({});
+  });
+
+  test('returns undefined unless the bot runs as the user', () => {
+    const req = {
+      method: 'POST',
+      url: '/',
+      pathname: '/',
+      params: {},
+      query: {},
+      body: {},
+      headers: { cookie: 'session=def' },
+    } as FhirRequest;
+    expect(getBotDefaultHeaders(req, { ...bot, runAsUser: false })).toBeUndefined();
   });
 });
 
