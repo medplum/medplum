@@ -253,4 +253,18 @@ describe('SchedulingWorkspace blocking', () => {
     expect(markedTime()).toBe(`${TUESDAY_NOON.start.toISOString()}/${TUESDAY_NOON.end.toISOString()}`);
     expect(screen.getByRole('button', { name: 'Block Time on 1 Calendar' })).toBeEnabled();
   });
+
+  test('Starts Block Time on the time clicked to open the pane', async () => {
+    renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Hide Booking' }));
+    });
+    expect(pane()).not.toBeInTheDocument();
+
+    await dragCalendar();
+    await chooseTab('Block Time');
+    expect(screen.getByLabelText(/^Start/)).toHaveValue('2026-08-18T12:00');
+    expect(screen.getByLabelText(/^End/)).toHaveValue('2026-08-18T13:00');
+    expect(markedTime()).toBe(`${TUESDAY_NOON.start.toISOString()}/${TUESDAY_NOON.end.toISOString()}`);
+  });
 });

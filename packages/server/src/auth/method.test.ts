@@ -90,6 +90,7 @@ describe('Method', () => {
       .type('json')
       .send({ email: 'alice@' + domain.toUpperCase() });
     expect(res1).toHaveStatus(200);
+    expect(res1.body.domain).toBe(domain);
   });
 
   test('Domain config quoted local part', async () => {

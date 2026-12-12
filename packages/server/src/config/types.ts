@@ -16,6 +16,8 @@ export interface MedplumServerConfig {
   appBaseUrl: string;
   logLevel?: string;
   binaryStorage?: string;
+  /** Directory containing the GeoIP `asn.mmdb` and `country.mmdb` databases. Defaults to `packages/server/geoip`. */
+  geoipDir?: string;
   storageBaseUrl: string;
   signingKey?: string;
   signingKeyId?: string;
@@ -120,7 +122,7 @@ export interface MedplumServerConfig {
   defaultFhirQuota?: number;
   /**
    * @deprecated Ignored. Async work no longer consumes FHIR quota or self-throttles; limit async load with
-   * `workers.bullmq.<workerName>.limiter` instead.
+   * `workers.bullmq.<workerName>.limiter` or `workers.bullmq.<workerName>.globalConcurrency` instead.
    */
   asyncDelayScaling?: number;
   /** Optional config for global default for `maxUserWebSocketSubscriptions`; overridable by Project setting: `maxUserWebSocketSubscriptions` */
@@ -416,14 +418,14 @@ export interface MedplumBullmqConfig {
    * Maximum number of jobs processed simultaneously across all workers for a queue (cluster-wide).
    * Unlike `concurrency` (which is per-worker), this limit is enforced globally via Redis.
    * When omitted, any previously-set global concurrency limit is removed.
-   * @deprecated Use `limiter` instead. Will be removed in Medplum v6.
    * @see {@link https://docs.bullmq.io/guide/queues/global-concurrency}
    */
   globalConcurrency?: number;
   /**
-   * Rate limit for a queue: at most `max` jobs are started per `duration` milliseconds.
-   * Unlike `concurrency` (which is per-worker), the limit is enforced across all workers for the queue via Redis.
-   * @see {@link https://docs.bullmq.io/guide/rate-limiting}
+   * Rate limit for a queue: at most `max` jobs are started per `duration` milliseconds (cluster-wide).
+   * Unlike `concurrency` (which is per-worker), this limit is enforced globally via Redis.
+   * When omitted, any previously-set global rate limit is removed.
+   * @see {@link https://docs.bullmq.io/guide/queues/global-rate-limit}
    */
   limiter?: RateLimiterOptions;
   /**

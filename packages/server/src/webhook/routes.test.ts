@@ -160,6 +160,22 @@ describe('Anonymous webhooks', () => {
     expect(JSON.parse(res.text)).toEqual({ input: { value: '1.00' } });
   });
 
+  test('Request headers passed to bot without login cookies', async () => {
+    const code = 'exports.handler = async (medplum, event) => event.headers;';
+    const [, membership] = await createWebhookBot('Headers bot', code);
+    const res = await request(app)
+      .post(`/webhook/${membership.id}`)
+      .set('Content-Type', ContentType.JSON)
+      .set('Authorization', 'Bearer webhook-secret')
+      .set('Cookie', 'medplum-123=abc; session=def; medplum-456=ghi')
+      .set('X-Test', 'test')
+      .send({});
+    expect(res).toHaveStatus(200);
+    expect(res.body['x-test']).toBe('test');
+    expect(res.body.authorization).toBe('Bearer webhook-secret');
+    expect(res.body.cookie).toBe('session=def');
+  });
+
   test('Authenticated execute parses the body by default (rawBody not set)', async () => {
     const res = await request(app)
       .post(`/fhir/R4/Bot/${bot.id}/$execute`)

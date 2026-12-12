@@ -15,7 +15,7 @@ Medplum Provider can submit professional claims directly to [Candid Health](http
 <br/>
 
 {{< info title="Prerequisites" >}}
-The Candid Health integration is an enterprise feature. Please [contact the Medplum team](mailto:hello@medplum.com) to have it enabled in your project. Once enabled, the `billing` feature on your [Project](/docs/access/projects#settings) turns on the **Billing Settings** page in Medplum Provider.
+The Candid Health integration is an enterprise feature. Please [contact the Medplum team](mailto:hello@medplum.com) to have it enabled in your project. Once enabled, the `billing` feature on your [Project](/docs/access/projects#settings) adds a **Candid Billing** section to the Settings navbar in Medplum Provider.
 
 You should also be familiar with [Visits](./visits) and [Care Templates](./visits#setting-up-care-templates-via-medplum-app), since Charge Items on a Visit are what populate the claim.
 {{< /info >}}
@@ -32,7 +32,7 @@ Under the hood, the app calls the `$candid-submit-claim` operation described in 
 
 ## Billing Setup
 
-Open **Settings → Billing Settings** (`/Settings/Billing`) in Medplum Provider. The page has four tabs:
+In Medplum Provider, open the user menu and choose **Settings**. The **Candid Billing** section of the Settings navbar has four pages:
 
 - **Billing Organizations**: the entities that bill payers. Each needs an NPI, a Tax ID (EIN), and a complete address. Saving an organization here also registers it with Candid as an organization provider. Payer contracts are still set up in the Candid portal; open an organization to see which contracts are active.
 - **Billing Practitioners**: the practitioners who render services. Each needs an NPI and a NUCC taxonomy code. Saving a practitioner registers them with Candid and links them as a rendering provider on the billing organization's contracts.
@@ -43,7 +43,7 @@ Open **Settings → Billing Settings** (`/Settings/Billing`) in Medplum Provider
 
 Before a claim can be submitted, the patient needs an insurance [Coverage](/docs/api/fhir/resources/coverage) that points to one of your enrolled payers and carries the member (subscriber) ID. Add coverage from the patient's profile in Medplum Provider, or import it with the rest of your [patient data](./getting-started#importing-data).
 
-You can also run an eligibility check against the coverage from the patient's Coverage page. See [Eligibility Check](/docs/integration/candid/eligibility-check) for what the check returns.
+You can also run an eligibility check against the coverage from the patient's Coverage page. The check asks the payer about the service types picked on **Settings → Eligibility → Service Types** (`/Settings/Eligibility`), or Health Benefit Plan Coverage alone when none are picked. See [Eligibility Check](/docs/integration/candid/eligibility-check) for what the check returns.
 
 ## Submitting a Claim
 
