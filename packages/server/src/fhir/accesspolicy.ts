@@ -344,17 +344,46 @@ function addDefaultResourceTypes(resourcePolicies: AccessPolicyResource[]): void
 }
 
 /**
- * Returns a write constraint that requires a new resource's `project` element, if present, to be the admin's own Project.
- * Updates are covered by `readonlyFields`, which restores `project` from the previous version.
+ * Returns a write constraint that requires a resource's `project` reference to be exactly the admin's own Project.
  * @param membership - The project admin's membership.
  * @returns The write constraint expression.
  */
 function ownProjectWriteConstraint(membership: ProjectMembership): Expression {
   return {
     language: 'text/fhirpath',
-    expression: `%before.exists() or project.empty() or project.reference = 'Project/${resolveId(membership.project)}'`,
+    expression: `project.reference = 'Project/${resolveId(membership.project)}'`,
   };
 }
+
+/**
+ * Write constraints for ProjectMembership writes by project admins:
+ * - `project` must match the resource's `meta.project`, so a membership cannot claim membership in another project.
+ * - Bot and ClientApplication memberships must have `user` equal to `profile`, as created by the bot and client
+ *   endpoints. Otherwise the membership could grant a Bot or ClientApplication identity to a different User.
+ * @returns The write constraint expressions.
+ */
+function membershipWriteConstraints(): Expression[] {
+  return [
+    {
+      language: 'text/fhirpath',
+      expression: `project.reference = 'Project/' + meta.project`,
+    },
+    {
+      language: 'text/fhirpath',
+      expression: `profile.where(reference.startsWith('Bot/') or reference.startsWith('ClientApplication/')).all(reference = %after.user.reference)`,
+    },
+  ];
+}
+
+// Project admins can read, update, and delete Users and memberships, but cannot create Users through the FHIR API
+const adminNoCreateInteractions: AccessPolicyResource['interaction'] = [
+  'read',
+  'vread',
+  'update',
+  'delete',
+  'history',
+  'search',
+];
 
 /**
  * Updates the access policy to include project admin rules.
@@ -401,10 +430,20 @@ function applyProjectAdminAccessPolicy(
         interaction: ['read', 'vread', 'history', 'search'], // Read-only access to linked projects
       },
       {
+        // Memberships can be created directly in the admin's own project. Repository enforces reference checks on
+        // these writes regardless of the project's `checkReferencesOnWrite` setting. A separate create entry
+        // without readonlyFields keeps `project` and `user` on create, whether or not the body sets `meta.project`.
+        resourceType: 'ProjectMembership',
+        criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
+        interaction: ['create'],
+        writeConstraint: [ownProjectWriteConstraint(membership), ...membershipWriteConstraints()],
+      },
+      {
         resourceType: 'ProjectMembership',
         criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
         readonlyFields: ['project', 'user'],
-        writeConstraint: [ownProjectWriteConstraint(membership)],
+        interaction: adminNoCreateInteractions,
+        writeConstraint: membershipWriteConstraints(),
       },
       {
         resourceType: 'UserSecurityRequest',
@@ -416,7 +455,7 @@ function applyProjectAdminAccessPolicy(
         criteria: `User?_project=${resolveId(membership.project)}`,
         hiddenFields: ['passwordHash', 'mfaSecret'],
         readonlyFields: ['email', 'emailVerified', 'mfaEnrolled', 'project'],
-        writeConstraint: [ownProjectWriteConstraint(membership)],
+        interaction: adminNoCreateInteractions,
       },
       {
         resourceType: 'Cron',
