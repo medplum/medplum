@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { BotResponseStream } from '@medplum/core';
 import {
   allOk,
   badRequest,
@@ -13,6 +14,7 @@ import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { Bot, OperationDefinition, Reference, ResourceType } from '@medplum/fhirtypes';
 import { executeBot } from '../../bots/execute';
 import {
+  acceptsEventStream,
   getBotBodyInput,
   getBotDefaultHeaders,
   getBotProjectMembership,
@@ -25,10 +27,21 @@ import type { Repository } from '../repo';
 import { searchUnique } from '../searchunique';
 import { buildOutputParameters } from './utils/parameters';
 
+/**
+ * Dispatches a `$<code>` request to the Bot named by a matching `OperationDefinition`.
+ * @param req - The FHIR request.
+ * @param repo - The caller's repository.
+ * @param rawBody - The unparsed JSON body, for a bot with `rawBody` set.
+ * @param responseStream - Response stream to hand a streaming bot, when the transport can supply one.
+ * @returns The FHIR response, or undefined if no custom operation matches. When a
+ * streaming bot commits the response itself, the transport must check whether the
+ * response was already sent rather than writing the returned outcome.
+ */
 export async function tryCustomOperation(
   req: FhirRequest,
   repo: Repository,
-  rawBody?: Buffer
+  rawBody?: Buffer,
+  responseStream?: BotResponseStream
 ): Promise<FhirResponse | undefined> {
   // Parse the URL to find the operation code
   const parts = req.url.split('/');
@@ -113,6 +126,7 @@ export async function tryCustomOperation(
     headers: getBotRequestHeaders(req),
     traceId: ctx.traceId,
     defaultHeaders: getBotDefaultHeaders(req, bot),
+    responseStream: bot.streamingEnabled && acceptsEventStream(req.headers) ? responseStream : undefined,
   });
 
   if (isOperationOutcome(result)) {

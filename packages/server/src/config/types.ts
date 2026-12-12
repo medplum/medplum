@@ -75,6 +75,11 @@ export interface MedplumServerConfig {
   botLambdaLayerName: string;
   /** Write each bot invocation's input to binary storage (e.g. S3) for debugging and analytics. Default is `true`. */
   storeBotInput?: boolean;
+  /**
+   * The marketplace release target this server installs (`staging` or `production`, as `medplum package publish`
+   * records it on each `PackageRelease`). When set, `$install` refuses a release built for another target.
+   */
+  packageReleaseTarget?: string;
   logRequests?: boolean;
   logAuditEvents?: boolean;
   saveAuditEvents?: boolean;

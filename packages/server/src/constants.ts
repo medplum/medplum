@@ -79,3 +79,12 @@ export const MIN_PASSWORD_LENGTH = 8;
  * than silent, and to bound work on the hashing path.
  */
 export const MAX_PASSWORD_LENGTH = 72;
+
+/**
+ * Extension on the `Login` of a bot that runs marketplace package code, or that package code executed.
+ *
+ * The code runs as its caller, but is not trusted with the caller's administration of the project: the login never
+ * has project-admin rights, even when its membership is an admin's, and `getAccessPolicyForLogin` keeps it from the
+ * credentials of other clients and the code of other bots, which would let it act as them.
+ */
+export const LoginPackageCodeUrl = 'https://medplum.com/fhir/StructureDefinition/login-package-code';

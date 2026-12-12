@@ -5,6 +5,7 @@ import {
   badRequest,
   createReference,
   EMPTY,
+  getExtensionValue,
   getReferenceString,
   isNotFound,
   isResource,
@@ -21,11 +22,13 @@ import type {
   Bot,
   ClientApplication,
   Expression,
+  Login,
   Project,
   ProjectMembership,
   ProjectMembershipAccess,
   Reference,
 } from '@medplum/fhirtypes';
+import { LoginPackageCodeUrl } from '../constants';
 import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
 import { membershipProfileTypes, readMembershipReference } from './projectmembership';
@@ -199,7 +202,20 @@ export async function getAccessPolicyForLogin(authState: AuthState): Promise<Acc
     accessPolicy = applyBotSystemReadonly(accessPolicy);
   }
 
+  if (isPackageCodeLogin(login)) {
+    accessPolicy = applyPackageCodeRestrictions(accessPolicy);
+  }
+
   return accessPolicy;
+}
+
+/**
+ * Returns whether a login runs marketplace package code, or code that package code executed.
+ * @param login - The login.
+ * @returns True if the login carries the package code marker.
+ */
+export function isPackageCodeLogin(login: Login): boolean {
+  return getExtensionValue(login, LoginPackageCodeUrl) === true;
 }
 
 /**
@@ -475,6 +491,74 @@ function applyBotSystemReadonly(accessPolicy: PopulatedAccessPolicy): PopulatedA
     return [r];
   });
   return accessPolicy;
+}
+
+/**
+ * Fields package code may not read or change, whatever its caller may do. A client's secrets and the fields that
+ * decide who can sign in as it would let package code take the client's identity, and a bot's code fields would let
+ * it run its own code as that bot. Either can be an admin's, which package code is not trusted with.
+ */
+const packageCodeRestrictions: Record<string, Pick<AccessPolicyResource, 'hiddenFields' | 'readonlyFields'>> = {
+  ClientApplication: {
+    hiddenFields: ['secret', 'retiringSecret'],
+    readonlyFields: [
+      'status',
+      'jwksUri',
+      'redirectUri',
+      'redirectUris',
+      'launchUri',
+      'pkceOptional',
+      'identityProvider',
+      'allowedOrigin',
+      'grantType',
+      'responseType',
+      'certificateTrustStore',
+    ],
+  },
+  Bot: {
+    readonlyFields: ['runtimeVersion', 'runAsUser', 'sourceCode', 'executableCode', 'code'],
+  },
+};
+
+/**
+ * Applies `packageCodeRestrictions` to every entry that can match a restricted type. As in `applyBotSystemReadonly`,
+ * the first matching entry applies, so a wildcard grant gets a restricted entry for each type ahead of it. Read-only
+ * fields are also dropped on create, so package code cannot replace a resource with one carrying its own values.
+ * @param accessPolicy - The access policy.
+ * @returns The access policy with the restrictions applied.
+ */
+function applyPackageCodeRestrictions(accessPolicy: PopulatedAccessPolicy): PopulatedAccessPolicy {
+  accessPolicy.resource = accessPolicy.resource.flatMap((r) => {
+    const restriction = packageCodeRestrictions[r.resourceType];
+    if (restriction) {
+      return [withRestriction(r, restriction)];
+    }
+    if (r.resourceType === '*') {
+      const typed = Object.entries(packageCodeRestrictions).map(([resourceType, typeRestriction]) => {
+        const entry: AccessPolicyResource = { ...r, resourceType };
+        if (r.criteria) {
+          entry.criteria = r.criteria.replace(/^\*\?/, `${resourceType}?`);
+        }
+        return withRestriction(entry, typeRestriction);
+      });
+      return [...typed, r];
+    }
+    return [r];
+  });
+  return accessPolicy;
+}
+
+function withRestriction(
+  entry: AccessPolicyResource,
+  restriction: Pick<AccessPolicyResource, 'hiddenFields' | 'readonlyFields'>
+): AccessPolicyResource {
+  const hiddenFields = [...new Set([...(entry.hiddenFields ?? []), ...(restriction.hiddenFields ?? [])])];
+  const readonlyFields = [...new Set([...(entry.readonlyFields ?? []), ...(restriction.readonlyFields ?? [])])];
+  return {
+    ...entry,
+    hiddenFields: hiddenFields.length ? hiddenFields : undefined,
+    readonlyFields: readonlyFields.length ? readonlyFields : undefined,
+  };
 }
 
 function withReadonlyField(entry: AccessPolicyResource, field: string): AccessPolicyResource {
