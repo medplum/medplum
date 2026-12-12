@@ -200,6 +200,222 @@ describe('AccessPolicy', () => {
     })
   );
 
+  test.each<[string, TestProjectOptions]>([
+    ['without an access policy', {}],
+    ['with a wildcard access policy', { accessPolicy: { resource: [{ resourceType: '*' }] } }],
+    [
+      'with an explicit SmartAppLaunch access policy',
+      { accessPolicy: { resource: [{ resourceType: 'SmartAppLaunch' }] } },
+    ],
+    [
+      'with explicit SmartAppLaunch update and delete interactions',
+      {
+        accessPolicy: {
+          resource: [{ resourceType: 'SmartAppLaunch', interaction: ['create', 'read', 'search', 'update', 'delete'] }],
+        },
+      },
+    ],
+    ['as a project admin', { membership: { admin: true } }],
+  ])('Only super admins can update or delete SmartAppLaunch %s', (_, options) =>
+    withTestContext(async () => {
+      const { project, repo } = await createTestProject({ ...options, withRepo: true });
+      const projectSystemRepo = await getProjectSystemRepo(project);
+      const patientA = await projectSystemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const patientB = await projectSystemRepo.createResource<Patient>({ resourceType: 'Patient' });
+
+      const launch = await repo.createResource<SmartAppLaunch>({
+        resourceType: 'SmartAppLaunch',
+        patient: createReference(patientA),
+      });
+      const read = await repo.readResource<SmartAppLaunch>('SmartAppLaunch', launch.id);
+      expect(read.patient?.reference).toBe(`Patient/${patientA.id}`);
+      const searched = await repo.search<SmartAppLaunch>({
+        resourceType: 'SmartAppLaunch',
+        filters: [{ code: '_id', operator: Operator.EQUALS, value: launch.id }],
+      });
+      expect(searched.entry?.map((e) => e.resource?.id)).toStrictEqual([launch.id]);
+
+      await expect(
+        repo.updateResource<SmartAppLaunch>({ ...launch, patient: createReference(patientB) })
+      ).rejects.toThrow('Forbidden');
+      await expect(
+        repo.patchResource('SmartAppLaunch', launch.id, [
+          { op: 'replace', path: '/patient', value: createReference(patientB) },
+        ])
+      ).rejects.toThrow('Forbidden');
+      await expect(repo.deleteResource('SmartAppLaunch', launch.id)).rejects.toThrow('Forbidden');
+
+      // System repository and super-admin login repositories can still update and delete
+      const updatedBySystem = await projectSystemRepo.updateResource<SmartAppLaunch>({
+        ...launch,
+        patient: createReference(patientB),
+      });
+      expect(updatedBySystem.patient?.reference).toBe(`Patient/${patientB.id}`);
+
+      const {
+        project: superAdminProject,
+        membership: superAdminMembership,
+        login: superAdminLogin,
+      } = await createTestProject({ superAdmin: true, withClient: true, withAccessToken: true });
+      const superAdminRepo = await getRepoForLogin({
+        login: superAdminLogin,
+        project: superAdminProject,
+        membership: superAdminMembership,
+        userConfig: { resourceType: 'UserConfiguration' },
+      });
+      const updatedBySuperAdmin = await superAdminRepo.updateResource<SmartAppLaunch>({
+        ...updatedBySystem,
+        patient: createReference(patientA),
+      });
+      expect(updatedBySuperAdmin.patient?.reference).toBe(`Patient/${patientA.id}`);
+      await expect(superAdminRepo.deleteResource('SmartAppLaunch', launch.id)).resolves.toBeUndefined();
+    })
+  );
+
+  test('Super admin with restricted wildcard policy keeps restrictions on SmartAppLaunch', () =>
+    withTestContext(async () => {
+      const {
+        project: superAdminProject,
+        membership: superAdminMembership,
+        login: superAdminLogin,
+      } = await createTestProject({
+        superAdmin: true,
+        withClient: true,
+        withAccessToken: true,
+        accessPolicy: { resource: [{ resourceType: '*', interaction: ['read', 'update'] }] },
+      });
+      const superAdminSystemRepo = await getProjectSystemRepo(superAdminProject);
+      const patientA = await superAdminSystemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: superAdminProject.id },
+      });
+      const patientB = await superAdminSystemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: superAdminProject.id },
+      });
+      const seeded = await superAdminSystemRepo.createResource<SmartAppLaunch>({
+        resourceType: 'SmartAppLaunch',
+        meta: { project: superAdminProject.id },
+        patient: createReference(patientA),
+      });
+
+      const superAdminRepo = await getRepoForLogin({
+        login: superAdminLogin,
+        project: superAdminProject,
+        membership: superAdminMembership,
+        userConfig: { resourceType: 'UserConfiguration' },
+      });
+
+      const updated = await superAdminRepo.updateResource<SmartAppLaunch>({
+        ...seeded,
+        patient: createReference(patientB),
+      });
+      expect(updated.patient?.reference).toBe(`Patient/${patientB.id}`);
+
+      await expect(superAdminRepo.createResource<SmartAppLaunch>({ resourceType: 'SmartAppLaunch' })).rejects.toThrow(
+        'Forbidden'
+      );
+      await expect(superAdminRepo.deleteResource('SmartAppLaunch', seeded.id)).rejects.toThrow('Forbidden');
+    }));
+
+  test.each<[string, string, Partial<AccessPolicy> | undefined]>([
+    ['explicit SmartAppLaunch scope without access policy', 'openid user/SmartAppLaunch.cruds', undefined],
+    ['wildcard scope without access policy', 'openid user/*.cruds', undefined],
+    [
+      'wildcard scope with wildcard criteria',
+      'openid user/*.cruds',
+      { resource: [{ resourceType: '*', criteria: '*?_lastUpdated=gt2000-01-01' }] },
+    ],
+  ])('Only super admins can update or delete SmartAppLaunch with SMART scopes (%s)', (_, scope, accessPolicy) =>
+    withTestContext(async () => {
+      const { project, membership, login } = await createTestProject({
+        accessPolicy,
+        withClient: true,
+        withAccessToken: true,
+      });
+      const projectSystemRepo = await getProjectSystemRepo(project);
+      const patientA = await projectSystemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const patientB = await projectSystemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const repo = await getRepoForLogin({
+        login: { ...login, scope },
+        project,
+        membership,
+        userConfig: { resourceType: 'UserConfiguration' },
+      });
+
+      const launch = await repo.createResource<SmartAppLaunch>({
+        resourceType: 'SmartAppLaunch',
+        patient: createReference(patientA),
+      });
+      await expect(repo.readResource<SmartAppLaunch>('SmartAppLaunch', launch.id)).resolves.toBeDefined();
+      await expect(repo.search<SmartAppLaunch>({ resourceType: 'SmartAppLaunch' })).resolves.toBeDefined();
+      await expect(
+        repo.updateResource<SmartAppLaunch>({ ...launch, patient: createReference(patientB) })
+      ).rejects.toThrow('Forbidden');
+      await expect(
+        repo.patchResource('SmartAppLaunch', launch.id, [
+          { op: 'replace', path: '/patient', value: createReference(patientB) },
+        ])
+      ).rejects.toThrow('Forbidden');
+      await expect(repo.deleteResource('SmartAppLaunch', launch.id)).rejects.toThrow('Forbidden');
+    })
+  );
+
+  test('SmartAppLaunch update-only and readonly access policies stay restricted', () =>
+    withTestContext(async () => {
+      const { project, repo: writeOnlyRepo } = await createTestProject({
+        withRepo: true,
+        accessPolicy: {
+          resource: [{ resourceType: 'SmartAppLaunch', interaction: ['update', 'delete'] }],
+        },
+      });
+      const projectSystemRepo = await getProjectSystemRepo(project);
+      const patient = await projectSystemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: project.id },
+      });
+      const seeded = await projectSystemRepo.createResource<SmartAppLaunch>({
+        resourceType: 'SmartAppLaunch',
+        meta: { project: project.id },
+        patient: createReference(patient),
+      });
+
+      await expect(writeOnlyRepo.createResource<SmartAppLaunch>({ resourceType: 'SmartAppLaunch' })).rejects.toThrow(
+        'Forbidden'
+      );
+      await expect(writeOnlyRepo.readResource<SmartAppLaunch>('SmartAppLaunch', seeded.id)).rejects.toThrow(
+        'Forbidden'
+      );
+      await expect(writeOnlyRepo.updateResource<SmartAppLaunch>({ ...seeded })).rejects.toThrow('Forbidden');
+      await expect(writeOnlyRepo.deleteResource('SmartAppLaunch', seeded.id)).rejects.toThrow('Forbidden');
+
+      const { project: readonlyProject, repo: readonlyRepo } = await createTestProject({
+        withRepo: true,
+        accessPolicy: {
+          resource: [{ resourceType: 'SmartAppLaunch', readonly: true }],
+        },
+      });
+      const readonlySystemRepo = await getProjectSystemRepo(readonlyProject);
+      const readonlyPatient = await readonlySystemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: readonlyProject.id },
+      });
+      const readonlySeeded = await readonlySystemRepo.createResource<SmartAppLaunch>({
+        resourceType: 'SmartAppLaunch',
+        meta: { project: readonlyProject.id },
+        patient: createReference(readonlyPatient),
+      });
+      await expect(
+        readonlyRepo.readResource<SmartAppLaunch>('SmartAppLaunch', readonlySeeded.id)
+      ).resolves.toBeDefined();
+      await expect(readonlyRepo.search<SmartAppLaunch>({ resourceType: 'SmartAppLaunch' })).resolves.toBeDefined();
+      await expect(readonlyRepo.createResource<SmartAppLaunch>({ resourceType: 'SmartAppLaunch' })).rejects.toThrow(
+        'Forbidden'
+      );
+      await expect(readonlyRepo.updateResource<SmartAppLaunch>({ ...readonlySeeded })).rejects.toThrow('Forbidden');
+      await expect(readonlyRepo.deleteResource('SmartAppLaunch', readonlySeeded.id)).rejects.toThrow('Forbidden');
+    }));
+
   test('Access policy restricting read', () =>
     withTestContext(async () => {
       const patient = await systemRepo.createResource<Patient>({
