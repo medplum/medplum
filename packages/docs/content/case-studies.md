@@ -34,7 +34,7 @@ Reliable and transparent [integrations](/docs/integration) are built on Medplum.
 {{< /feature-grid >}}
 {{< /section >}}
 
-{{< jumbotron video="https://www.youtube-nocookie.com/embed/H2fJVYG8LvQ?si=KIVtT_e-1WE2zzjs" >}}
+{{< jumbotron video="https://www.youtube-nocookie.com/embed/H2fJVYG8LvQ" >}}
 
 # Summer Health
 
