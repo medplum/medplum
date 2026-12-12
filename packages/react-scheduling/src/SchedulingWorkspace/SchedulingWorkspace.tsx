@@ -57,6 +57,7 @@ import {
   getCalendarTimezones,
   getCheckedCandidates,
   getFormCandidates,
+  getSearchRange,
   groupAppointmentsByService,
   matchesCalendarFilters,
 } from './SchedulingWorkspace.utils';
@@ -206,14 +207,17 @@ export interface SchedulingWorkspaceProps {
  *   same pane the booking form uses, describing the visit and offering to cancel or
  *   reschedule it, or to confirm one still pending.
  * - Moves a visit in the booking pane's place: Reschedule opens `ReschedulePane` on the visit, with the
- *   filters closed. Leaving asks first once a new time or provider is picked. Once moved, the visit's
- *   details reopen and the calendar pages to its new day.
+ *   filters closed. Its time search covers the days the calendar shows, paged to today when every one has
+ *   passed. The visit stays drawn where it is, neither selected nor clickable, while the time picked is drawn
+ *   as a draft, and both are listed over the button that moves it. Leaving asks first once a new time or
+ *   provider is picked. Once moved, the visit's details reopen and the calendar pages to its new day.
+ *   Deleting the visit closes the pane.
  * - Shows blocked time: clicking a Slot opens `SlotDetails` in that same pane, saying
  *   whose time it holds, when, and why, and offering to edit its time and comment or
  *   delete it.
- * - Draws the visit the form would book as a draft appointment, from whenever the form holds
- *   a time until it drops it, and highlights the time being blocked.
- * - While booking, shades where the visit could go, in its visit type's color: the visit type's hours
+ * - Draws the visit the form would book or move to as a draft appointment, from whenever the form
+ *   holds a time until it drops it, and highlights the time being blocked.
+ * - While booking or moving a visit, shades where it could go, in its visit type's color: the visit type's hours
  *   until the form names anyone, then the times its search offers. The offered time under the
  *   pointer, on the shading or among the form's times, is drawn as a fainter draft, and a click on
  *   the shading picks that time, to the minute.
@@ -231,6 +235,7 @@ export interface SchedulingWorkspaceProps {
  *   their calendars. It draws every appointment at that facility, whatever its visit type. A
  *   facility picked in the form becomes the filters' only value, and the form opens on the filters'
  *   facility when they hold exactly one. Until the form has a facility, the filters still decide.
+ *   A reschedule form decides the same way, without writing its facility into the filters.
  * - Keeps an open appointment or blocked time open until it is closed, even once paging,
  *   filtering, or hiding its calendars takes it off the calendar, with a notice saying when the
  *   filters or hidden calendars are why.
@@ -560,6 +565,18 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
     [showAppointment, onBooked]
   );
 
+  // Days wholly gone offer nothing to move to, so the calendar leaves them for today.
+  const startReschedule = useCallback(
+    (appointment: WithId<Appointment>): void => {
+      showPane({ kind: 'reschedule', appointment });
+      const searchRange = getSearchRange(range, period);
+      if (searchRange && searchRange.end.getTime() <= Date.now()) {
+        calendarRef.current?.gotoDate(new Date());
+      }
+    },
+    [showPane, range, period]
+  );
+
   // Back to the details of the appointment where it now is, with the calendar paged to its day.
   const finishReschedule = useCallback(
     (reschedule: AppointmentReschedule): void | Promise<void> => {
@@ -599,24 +616,25 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
     });
   });
 
-  // The open appointment is held apart from the calendar's, so that a visit cancelled from
-  // its pane stays open, showing it cancelled, once the calendar stops loading it.
+  // The appointment open or being moved is held apart from the calendar's, so that a visit cancelled from its pane
+  // stays open, showing it cancelled, once the calendar stops loading it. Its deletion closes the pane.
   useResourceModified('Appointment', (event) => {
-    setMode((prev) => {
-      if (prev.kind !== 'appointment' || event.id !== prev.appointment.id) {
-        return prev;
+    if (event.operation === 'delete') {
+      if ('appointment' in mode && event.id === mode.appointment.id) {
+        closePane();
       }
-      if (event.operation === 'delete') {
-        return NO_PANE;
-      }
-      return event.resource ? { ...prev, appointment: event.resource } : prev;
-    });
+      return;
+    }
+    const updated = event.resource;
+    setMode((prev) =>
+      'appointment' in prev && updated?.id === prev.appointment.id ? { ...prev, appointment: updated } : prev
+    );
   });
 
   // Kept open until closed, even off the calendar, so paging or filtering to find it a new time
   // doesn't lose it. Each copy the calendar loads replaces the one held, so it leaves as last seen,
   // unless it is older: a search sent before an edit can land after it.
-  if (mode.kind === 'appointment') {
+  if ('appointment' in mode) {
     const held = mode.appointment;
     const loaded = appointments?.find((a) => a.id === held.id && !isOlder(a, held));
     if (loaded && loaded !== held) {
@@ -728,7 +746,7 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
           onSelectInterval={selectInterval}
           onSelectAppointment={selectAppointment}
           onSelectSlot={selectSlot}
-          selectedId={mode.kind === 'appointment' || mode.kind === 'reschedule' ? mode.appointment.id : openSlot?.id}
+          selectedId={openAppointment?.id ?? openSlot?.id}
           filtersId={sidebarId}
           filtersOpen={filtersOpen}
           filterCount={filterCount}
@@ -754,7 +772,7 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
             cancellationReasonValueSet={appointmentCancellationReasonValueSet}
             onCancelled={props.onCancelled}
             onConfirmed={props.onConfirmed}
-            onReschedule={() => showPane({ kind: 'reschedule', appointment: mode.appointment })}
+            onReschedule={() => startReschedule(mode.appointment)}
             onUpdated={props.onUpdated}
             procedureBinding={procedureBinding}
             diagnosisBinding={diagnosisBinding}
@@ -768,6 +786,9 @@ function SchedulingWorkspaceContent(props: SchedulingWorkspaceProps): JSX.Elemen
           <ReschedulePane
             appointment={mode.appointment}
             canBypassSchedulingRules={canBypassSchedulingRules}
+            range={range}
+            period={period}
+            onNextRange={goToNextRange}
             onDirtyChange={discard.onBookingDirtyChange}
             onRescheduled={finishReschedule}
             onClose={() => guard(closePane)}

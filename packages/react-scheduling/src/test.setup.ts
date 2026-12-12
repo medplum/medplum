@@ -59,9 +59,3 @@ window.AnimationEvent = AnimationEvent;
 // moves the active option.
 // See: https://github.com/jsdom/jsdom/issues/1695#issuecomment-449931788
 Element.prototype.scrollIntoView = vi.fn();
-
-// MockClient resolves `_sort` and search filters against the global search
-// parameter registry, so it has to be indexed before any search runs.
-for (const filename of SEARCH_PARAMETER_BUNDLE_FILES) {
-  indexSearchParameterBundle(readJson(filename) as Bundle<SearchParameter>);
-}

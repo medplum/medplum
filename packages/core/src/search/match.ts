@@ -3,11 +3,12 @@
 import type { Period, Resource, SearchParameter } from '@medplum/fhirtypes';
 import { LRUCache } from '../cache';
 import type { FhirPathAtom } from '../fhirpath/atoms';
-import { evalFhirPathTyped } from '../fhirpath/parse';
+import { evalFhirPathTyped, parseFhirPath } from '../fhirpath/parse';
 import { toPeriod, toTypedValue } from '../fhirpath/utils';
 import type { TypedValue } from '../types';
 import { globalSchema } from '../types';
 import { EMPTY } from '../utils';
+import { getParsedExpressionForResourceType } from './details';
 import type { SearchableToken } from './ir';
 import {
   convertToSearchableDates,
@@ -36,7 +37,26 @@ export function matchesSearchRequest(resource: Resource, searchRequest: SearchRe
   return true;
 }
 
-const searchExprCache = new LRUCache<FhirPathAtom>(1000);
+// Two level cache, because building a combined "type + expression" key on every lookup is about 10× slower
+const searchExprCache = new LRUCache<Map<string, FhirPathAtom>>(1000);
+
+function getSearchExpression(resourceType: string, searchParam: SearchParameter): FhirPathAtom {
+  const expression = searchParam.expression as string;
+  let byType = searchExprCache.get(expression);
+  if (!byType) {
+    byType = new Map();
+    searchExprCache.set(expression, byType);
+  }
+  let ast = byType.get(resourceType);
+  if (!ast) {
+    ast =
+      searchParam.type === 'composite'
+        ? parseFhirPath(expression)
+        : getParsedExpressionForResourceType(resourceType, expression);
+    byType.set(resourceType, ast);
+  }
+  return ast;
+}
 
 /**
  * Determines if the resource matches the search filter.
@@ -50,12 +70,9 @@ function matchesSearchFilter(resource: Resource, searchRequest: SearchRequest, f
   if (!searchParam) {
     return false;
   }
-  const typedValues = evalFhirPathTyped(
-    searchParam.expression as string,
-    [toTypedValue(resource)],
-    undefined,
-    searchExprCache
-  );
+  const typedValues = evalFhirPathTyped(getSearchExpression(searchRequest.resourceType, searchParam), [
+    toTypedValue(resource),
+  ]);
   if (filter.operator === Operator.MISSING || filter.operator === Operator.PRESENT) {
     return matchesMissingOrPresent(typedValues, filter);
   }

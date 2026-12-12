@@ -73,6 +73,27 @@ describe('Workers', () => {
     }
   );
 
+  test('Only applies queue limits for enabled workers', async () => {
+    const config = await loadTestConfig();
+    config.workers = { enabled: ['download'] };
+    initRedis(config);
+    await initDatabase(config);
+    await seedDatabase(config);
+    initBinaryStorage('file:binary');
+    await initWorkers(config);
+
+    // Enabled worker: limits are applied (here, cleared since none are configured)
+    expect(queueRegistry.get('DownloadQueue')?.removeGlobalRateLimit).toHaveBeenCalledTimes(1);
+    expect(queueRegistry.get('DownloadQueue')?.removeGlobalConcurrency).toHaveBeenCalledTimes(1);
+    // Disabled worker: the queue's cluster-wide limits are left untouched
+    expect(queueRegistry.get('SubscriptionQueue')?.removeGlobalRateLimit).not.toHaveBeenCalled();
+    expect(queueRegistry.get('SubscriptionQueue')?.removeGlobalConcurrency).not.toHaveBeenCalled();
+
+    await closeWorkers();
+    await closeDatabase();
+    await closeRedis();
+  });
+
   describe('addBackgroundJobs', () => {
     afterEach(() => {
       vi.restoreAllMocks();

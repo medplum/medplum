@@ -116,6 +116,16 @@ describe('resolveAvailability', () => {
       // Mon Dec 1, 3:20pm ET - Tue Dec 2, 1:20am ET
       { start: new Date('2025-12-01T20:20:00.000Z'), end: new Date('2025-12-02T06:20:00.000Z') },
     ]);
+
+    // A range starting after midnight still includes the hours carried over from Monday
+    const tuesday = {
+      start: new Date('2025-12-02T00:00:00.000-05:00'),
+      end: new Date('2025-12-03T00:00:00.000-05:00'),
+    };
+    expect(resolveAvailability(schedulingParameters, tuesday, 'America/New_York')).toEqual([
+      // Tue Dec 2, 12am ET - 1:20am ET
+      { start: new Date('2025-12-02T05:00:00.000Z'), end: new Date('2025-12-02T06:20:00.000Z') },
+    ]);
   });
 
   test('all day availability', () => {

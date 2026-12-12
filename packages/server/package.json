@@ -1,6 +1,6 @@
 {
   "name": "@medplum/server",
-  "version": "5.2.18",
+  "version": "5.2.19",
   "description": "Medplum Server",
   "homepage": "https://www.medplum.com/",
   "bugs": {
@@ -48,11 +48,11 @@
     "@google-cloud/secret-manager": "8.0.0",
     "@google-cloud/storage": "9.0.0",
     "@kubernetes/client-node": "2.0.2",
-    "@medplum/bot-layer": "5.2.18",
-    "@medplum/ccda": "5.2.18",
-    "@medplum/core": "5.2.18",
-    "@medplum/definitions": "5.2.18",
-    "@medplum/fhir-router": "5.2.18",
+    "@medplum/bot-layer": "5.2.19",
+    "@medplum/ccda": "5.2.19",
+    "@medplum/core": "5.2.19",
+    "@medplum/definitions": "5.2.19",
+    "@medplum/fhir-router": "5.2.19",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/core": "3.1.2",
@@ -108,7 +108,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@medplum/fhirtypes": "5.2.18",
+    "@medplum/fhirtypes": "5.2.19",
     "@types/bcrypt": "6.0.0",
     "@types/body-parser": "2.2.0",
     "@types/bytes": "3.1.7",

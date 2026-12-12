@@ -140,7 +140,9 @@ export function resolveAvailability(
   interval: Interval,
   timeZone: string
 ): Interval[] {
-  return eachDayOfInterval(interval, timeZone).flatMap((dayStart) => {
+  // Start a day early to include hours running past midnight into the interval
+  const days = eachDayOfInterval({ start: addMinutes(interval.start, -24 * 60), end: interval.end }, timeZone);
+  return days.flatMap((dayStart) => {
     const dayOfWeek = dayNames[dayStart.dayOfWeek];
     return schedulingParameters
       .get('availability')
