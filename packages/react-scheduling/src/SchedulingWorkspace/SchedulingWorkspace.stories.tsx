@@ -213,6 +213,16 @@ FromADifferentTimezone.decorators = [withFixtures(ELSEWHERE_FIXTURES)];
  * Close the booking pane with its toolbar toggle and click open time: **Date & Time** starts
  * out on the time clicked, unless that time has passed or a whole day was picked in month view.
  *
+ * To see a time the search doesn't offer: choose **Ultrasound Imaging** and **Dr. Maya Rivera**,
+ * then type a time on a day whose times are listed that isn't one of them, such as one after her
+ * last time that day, or 9:07 when they fall on the half hour. A line appears under the fields:
+ *
+ * > Not one of the times offered. Booking it overrides the scheduling rules.
+ *
+ * It shows only for days the search has loaded; on others, only the clashes below are checked.
+ * This story's search doesn't account for booked visits, so the clash below is still listed as
+ * offered and shows only its own line.
+ *
  * To see a clash: find Dr. Maya Rivera's booked imaging visit for Miles Cooper on the Tuesday.
  * In the booking form, choose **Ultrasound Imaging** and **Dr. Maya Rivera**, then type that Tuesday and *the time
  * the visit on the calendar starts* into **Date & Time** — read it off the event rather
