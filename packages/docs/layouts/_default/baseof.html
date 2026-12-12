@@ -2,16 +2,15 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    {{- /* Theme, Kapa, and Google Analytics setup that must run before the page renders (see assets/js/head.mjs) */}}
-    {{- $gaId := cond (and hugo.IsProduction (not hugo.IsServer)) "G-SHW0ZNT27G" "" }}
-    {{ $headJs := resources.Get "js/head.mjs" | js.Build (dict "params" (dict "gaId" $gaId)) | minify | fingerprint }}
+    {{- /* Theme and Kapa setup that must run before the page renders (see assets/js/head.mjs) */}}
+    {{ $headJs := resources.Get "js/head.mjs" | js.Build | minify | fingerprint }}
     <script src="{{ $headJs.RelPermalink }}" integrity="{{ $headJs.Data.Integrity }}"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     {{- /* "Medplum" alone on the home page, as on Docusaurus */}}
     <title>{{ if .IsHome }}{{ site.Title }}{{ else }}{{ block "title" . }}{{ .Title }}{{ end }} | {{ site.Title }}{{ end }}</title>
     <meta property="og:title" content="{{ if .IsHome }}{{ site.Title }}{{ else }}{{ template "title" . }} | {{ site.Title }}{{ end }}" data-page-meta />
     {{ partial "head-meta.html" . }}
-    {{ partial "head-tags.html" (dict "page" . "gaId" $gaId) }}
+    {{ partial "head-tags.html" . }}
     {{ $js := resources.Get "js/main.mjs" | js.Build | minify | fingerprint }}
     <script src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}" defer></script>
     {{- /* Loaded by assets/js/components/search.mjs when search is first opened */}}
