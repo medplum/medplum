@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { isOperationOutcome, resolveId, singularize } from '@medplum/core';
-import type { Bot, Project, ProjectMembership, Reference } from '@medplum/fhirtypes';
+import type { WithId } from '@medplum/core';
+import { isOperationOutcome, notFound, resolveId, singularize } from '@medplum/core';
+import type { Bot, ProjectMembership } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
 import { executeBot } from '../bots/execute';
-import { canProjectReadBot, getBotBodyInput, getBotRequestHeaders, sendBotResponse } from '../bots/utils';
+import { getBotBodyInput, getBotRequestHeaders, sendBotResponse } from '../bots/utils';
+import { getRepoForProject } from '../fhir/accesspolicy';
 import { sendOutcome } from '../fhir/outcomes';
-import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
+import { getGlobalSystemRepo } from '../fhir/repo';
+import { isNotFoundOrGone } from '../util/not-found';
 
 /**
  * Handles HTTP requests for anonymous webhooks.
@@ -15,29 +18,16 @@ import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
  * @param res - The response object
  */
 export const webhookHandler = async (req: Request, res: Response): Promise<void> => {
-  const globalSystemRepo = getGlobalSystemRepo();
-  const membershipId = singularize(req.params.id) ?? '';
-  const runAs = await globalSystemRepo.readResource<ProjectMembership>('ProjectMembership', membershipId);
-
-  // The ProjectMembership must be for a Bot resource
-  if (!runAs.profile.reference?.startsWith('Bot/')) {
-    res.status(403).send('ProjectMembership must be for a Bot resource');
+  const target = await getWebhookTarget(singularize(req.params.id) ?? '');
+  if (!target) {
+    sendOutcome(res, notFound);
     return;
   }
+  const { runAs, bot } = target;
 
   // The ProjectMembership must have an Access Policy
   if (!runAs.access && !runAs.accessPolicy) {
     res.status(403).send('ProjectMembership must have an Access Policy');
-    return;
-  }
-
-  const systemRepo = await getProjectSystemRepo(runAs.project);
-  const bot = await systemRepo.readReference<Bot>(runAs.profile as Reference<Bot>);
-
-  // The Bot must be readable from the ProjectMembership's project
-  const project = await systemRepo.readResource<Project>('Project', resolveId(runAs.project) as string);
-  if (!(await canProjectReadBot(project, bot))) {
-    res.status(403).send('Bot is not accessible from the ProjectMembership project');
     return;
   }
 
@@ -71,3 +61,31 @@ export const webhookHandler = async (req: Request, res: Response): Promise<void>
 
 export const webhookRouter = Router();
 webhookRouter.post('/:id', webhookHandler);
+
+/**
+ * Resolves the Bot membership and Bot for a webhook URL.
+ *
+ * One answer for a missing, deleted, or non-Bot membership and for a Bot the membership's project cannot read,
+ * so the unauthenticated endpoint does not reveal the state of resources in other projects. The configuration 403s
+ * are only reached by the holder of a Bot membership's webhook URL.
+ * @param membershipId - The ProjectMembership ID from the URL.
+ * @returns The membership and its Bot, or undefined if there is no usable target.
+ */
+async function getWebhookTarget(
+  membershipId: string
+): Promise<{ runAs: WithId<ProjectMembership>; bot: WithId<Bot> } | undefined> {
+  try {
+    const runAs = await getGlobalSystemRepo().readResource<ProjectMembership>('ProjectMembership', membershipId);
+    if (!runAs.profile?.reference?.startsWith('Bot/')) {
+      return undefined;
+    }
+    using projectRepo = await getRepoForProject(resolveId(runAs.project) as string);
+    const bot = await projectRepo.readCompleteResource<Bot>('Bot', resolveId(runAs.profile) as string);
+    return { runAs, bot };
+  } catch (err) {
+    if (isNotFoundOrGone(err)) {
+      return undefined;
+    }
+    throw err;
+  }
+}

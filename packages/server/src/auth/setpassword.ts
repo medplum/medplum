@@ -19,6 +19,7 @@ import { getGlobalSystemRepo } from '../fhir/repo';
 import { minCursorBasedSearchPageSize } from '../fhir/search';
 import { getLogger } from '../logger';
 import { timingSafeEqualStr } from '../oauth/utils';
+import { readIfPresent } from '../util/not-found';
 import { makeValidationMiddleware, passwordField, stringField } from '../util/validator';
 import { hasExternalAuth } from './method';
 import { consumeSecurityRequest, isSecurityRequestExpired, retirePasswordSecurityRequests } from './securityrequest';
@@ -33,7 +34,14 @@ export const setPasswordValidator = makeValidationMiddleware([
 export async function setPasswordHandler(req: Request, res: Response): Promise<void> {
   const systemRepo = getGlobalSystemRepo();
 
-  const securityRequest = await systemRepo.readResource<UserSecurityRequest>('UserSecurityRequest', req.body.id);
+  const securityRequest = await readIfPresent(() =>
+    systemRepo.readResource<UserSecurityRequest>('UserSecurityRequest', req.body.id)
+  );
+
+  if (!securityRequest || !timingSafeEqualStr(securityRequest.secret, req.body.secret)) {
+    sendOutcome(res, badRequest('Incorrect secret'));
+    return;
+  }
 
   if (securityRequest.used) {
     sendOutcome(res, badRequest('Already used'));
@@ -47,11 +55,6 @@ export async function setPasswordHandler(req: Request, res: Response): Promise<v
 
   if (isSecurityRequestExpired(securityRequest)) {
     sendOutcome(res, badRequest('Expired'));
-    return;
-  }
-
-  if (!timingSafeEqualStr(securityRequest.secret, req.body.secret)) {
-    sendOutcome(res, badRequest('Incorrect secret'));
     return;
   }
 

@@ -5,6 +5,7 @@ import { ContentType, createReference, Operator } from '@medplum/core';
 import type {
   AccessPolicy,
   Login,
+  Practitioner,
   Project,
   ProjectMembership,
   Reference,
@@ -330,11 +331,44 @@ describe('SCIM Routes', () => {
         name: { givenName: 'Bob', familyName: 'Jones' },
         emails: [{ value: `attacker${randomUUID()}@example.com` }],
       });
-    expect(updateResponse).toHaveStatus(403);
+    expect(updateResponse).toHaveStatus(404);
 
     const bobUser = await getGlobalSystemRepo().readResource<User>('User', bobPatient.user.id);
     expect(bobUser.email).toBe(bobPatient.user.email);
   });
+
+  test('Updates a project-scoped User without meta.project', () =>
+    withTestContext(async () => {
+      const user = await systemRepo.createResource<User>({
+        resourceType: 'User',
+        firstName: 'Legacy',
+        lastName: 'User',
+        email: `legacy${randomUUID()}@example.com`,
+        project: createReference(project),
+      });
+      expect(user.meta?.project).toBeUndefined();
+      const profile = await systemRepo.createResource<Practitioner>({
+        resourceType: 'Practitioner',
+        meta: { project: project.id },
+      });
+      const membership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: createReference(user),
+        profile: createReference(profile),
+      });
+
+      const res = await request(app)
+        .patch(`/scim/v2/Users/${membership.id}`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.SCIM_JSON)
+        .send({
+          schemas: ['urn:ietf:params:scim:api:messages:2.0:PatchOp'],
+          Operations: [{ op: 'replace', value: { name: { givenName: 'Changed', familyName: 'User' } } }],
+        });
+      expect(res).toHaveStatus(200);
+      expect((await systemRepo.readResource<User>('User', user.id)).firstName).toBe('Changed');
+    }));
 
   test('Deactivate server-scoped user', async () => {
     // Bob registers his own project, which creates a server-scoped (global) User

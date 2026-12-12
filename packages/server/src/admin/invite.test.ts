@@ -1555,7 +1555,7 @@ describe('Admin Invite', () => {
     expect(res).toHaveStatus(400);
     expect(res.body.issue).toBeDefined();
     expect(normalizeErrorString(res.body)).toContain('Access policy');
-    expect(normalizeErrorString(res.body)).toContain('does not belong to this project');
+    expect(normalizeErrorString(res.body)).toContain('does not exist');
 
     const res2 = await request(app)
       .post('/admin/projects/' + bobRegistration.project.id + '/invite')
@@ -1570,7 +1570,7 @@ describe('Admin Invite', () => {
       });
 
     expect(res2).toHaveStatus(400);
-    expect(normalizeErrorString(res2.body)).toContain('does not belong to this project');
+    expect(normalizeErrorString(res2.body)).toContain('does not exist');
   });
 
   test('Invite with access policy from linked project', async () => {
@@ -1605,7 +1605,7 @@ describe('Admin Invite', () => {
     expect(await invite(accessPolicy)).toHaveStatus(200);
     const res = await invite(projectlessPolicy);
     expect(res).toHaveStatus(400);
-    expect(normalizeErrorString(res.body)).toContain('does not belong to this project');
+    expect(normalizeErrorString(res.body)).toContain('does not exist');
   });
 
   test('Invite without access policy (backwards compatibility)', async () => {
@@ -2225,7 +2225,7 @@ describe('Admin Invite', () => {
           sendEmail: false,
           patient: createReference(otherPatient),
         })
-      ).rejects.toThrow('Patient does not belong to project');
+      ).rejects.toThrow('does not exist');
     }));
 
   test('Invite Practitioner without patient does not error', () =>

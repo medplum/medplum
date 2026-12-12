@@ -729,6 +729,40 @@ export class Repository extends FhirRepository implements Disposable {
     }
   }
 
+  /**
+   * Reads the complete stored resource through this repository's project and access-policy filters.
+   *
+   * A resource outside this repository's scope is not found, whether it is live, deleted, or unknown.
+   * One deleted inside scope is gone. Throws forbidden when the resource is readable but the interaction
+   * is not permitted.
+   *
+   * Hidden fields are kept. The result is for server-side checks and system writes, and MUST NOT be
+   * returned to the user.
+   *
+   * Charges no FHIR quota and logs no read AuditEvent. It is an authorization lookup, and the write
+   * that follows is recorded.
+   * @param resourceType - The resource type.
+   * @param id - The resource ID.
+   * @param interaction - The interaction the caller intends to perform; defaults to read.
+   * @returns The complete resource.
+   */
+  async readCompleteResource<T extends Resource>(
+    resourceType: T['resourceType'],
+    id: string,
+    interaction: AccessPolicyInteraction = AccessPolicyInteraction.READ
+  ): Promise<WithId<T>> {
+    this.assertUsable();
+    const resource = await this.readResourceImpl<T>(resourceType, id, interaction);
+    const permitted =
+      interaction === AccessPolicyInteraction.UPDATE
+        ? this.canUpdateExisting(resource)
+        : Boolean(this.canPerformInteraction(interaction, resource));
+    if (!permitted) {
+      throw new OperationOutcomeError(interaction === AccessPolicyInteraction.READ ? notFound : forbidden);
+    }
+    return resource;
+  }
+
   private async readResourceImpl<T extends Resource>(
     resourceType: T['resourceType'],
     id: string,
@@ -2551,8 +2585,8 @@ export class Repository extends FhirRepository implements Disposable {
    * Determines if the current user can actually perform some interaction on the specified resource.
    * This is a more in-depth check, e.g. after building the candidate result of a write operation.
    * The resource MUST be complete: a stored version or a write candidate. Copies returned by `readResource()`
-   * or search may lack hidden fields and `meta.project`, which changes the result; for those, use
-   * `canPerformInteractionById()` instead.
+   * or search may lack hidden fields and `meta.project`, which changes the result; for those, read with
+   * `readCompleteResource()` or use `canPerformInteractionById()` instead.
    * @param interaction - The interaction to be performed.
    * @param resource - The complete resource.
    * @returns The access policy permitting the interaction, or undefined if not permitted.
@@ -2594,10 +2628,9 @@ export class Repository extends FhirRepository implements Disposable {
     resourceType: ResourceType,
     id: string
   ): Promise<boolean> {
-    this.assertUsable();
-    let resource: WithId<Resource>;
     try {
-      resource = await this.readResourceImpl(resourceType, id, interaction);
+      await this.readCompleteResource(resourceType, id, interaction);
+      return true;
     } catch (err) {
       const outcome = normalizeOperationOutcome(err);
       if (isNotFound(outcome) || isGone(outcome) || outcome.id === forbidden.id) {
@@ -2605,10 +2638,6 @@ export class Repository extends FhirRepository implements Disposable {
       }
       throw err;
     }
-    if (interaction === AccessPolicyInteraction.UPDATE) {
-      return this.canUpdateExisting(resource);
-    }
-    return Boolean(this.canPerformInteraction(interaction, resource));
   }
 
   /**
@@ -3427,6 +3456,11 @@ SystemRepository getters in order of preference:
 
 You'll also notice getShardSystemRepo(), but there's very little reason this one should be needed right now. It's
 mostly intended for system-level, super-admin triggered operations against a particular DB.
+
+A system repository has no project filter, so it reports a deleted row of any Project as gone. Never read a
+caller-supplied id or reference with it until the caller's access is established. Read through the caller's
+repository with `readCompleteResource()` first, or with `readResourceInProjects()` when only the authorizing
+Project is known.
 */
 
 /**
