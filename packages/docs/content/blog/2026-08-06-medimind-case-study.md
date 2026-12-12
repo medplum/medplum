@@ -13,7 +13,7 @@ blog_tags: [case-study, ai, self-hosting, integration, migration]
 <!--more-->
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/v7lRW_ZYDmc" title="MediMind / Medplum Case Study" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/v7lRW_ZYDmc" title="MediMind / Medplum Case Study" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 ## The bet

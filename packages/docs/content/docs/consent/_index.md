@@ -9,7 +9,7 @@ keywords: [Consent, Signature, QuestionnaireResponse, e-signature, consent captu
 Medplum captures consents and signatures as structured, versioned FHIR data rather than as opaque PDFs. The [`Consent`](/docs/api/fhir/resources/consent) resource is the primitive: it records what a patient agreed to, when they agreed, which policy governed the agreement, and — because every write is versioned — who recorded it and what changed afterward.
 
 <div class="responsive-iframe-wrapper">
-  <iframe width="560" height="315" src="https://www.youtube.com/embed/9Ck2FEa4ALg"
+  <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/9Ck2FEa4ALg"
     title="YouTube video player" frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
     referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
