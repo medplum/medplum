@@ -23,6 +23,7 @@ import { findRequests, MONDAY_MORNING, setupBookingClient } from '../test-utils/
 import { act } from '../test-utils/render';
 import type { ActorSelections } from './AppointmentFinder.schedules';
 import { createActorRequirement } from './AppointmentFinder.schedules';
+import { formatZonedDateTimeInput } from './AppointmentFinder.times';
 import type { BookingDraft, BookingDraftOptions } from './useBookingDraft';
 import { useBookingDraft } from './useBookingDraft';
 
@@ -134,6 +135,52 @@ describe('useBookingDraft', () => {
       });
       expect(picked).toBe(false);
       expect(result.current.picked?.start).toBe('2026-08-17T14:30:00.000Z');
+    });
+  });
+
+  describe('manualTimeNotOffered', () => {
+    const BYPASSING: BookingDraftOptions = { ...OPENS_ON_RIVERA, canBypassSchedulingRules: true };
+
+    async function enterManualTime(result: { current: BookingDraft }, iso: string, minutes: number): Promise<void> {
+      act(() => {
+        result.current.enterManualTime(formatZonedDateTimeInput(new Date(iso), 'America/New_York'), minutes);
+      });
+      await settleAutocomplete();
+    }
+
+    test('Flags a typed time the search does not offer on a day it answered', async () => {
+      offer(offered('2026-08-17T14:00:00.000Z', 30));
+      const { result } = await renderDraft(BYPASSING);
+
+      await enterManualTime(result, '2026-08-17T14:07:00.000Z', 30);
+      expect(result.current.manualTimeNotOffered).toBe(true);
+
+      await enterManualTime(result, '2026-08-17T14:00:00.000Z', 30);
+      expect(result.current.manualTimeNotOffered).toBe(false);
+    });
+
+    test('Flags an offered start at another length', async () => {
+      offer(offered('2026-08-17T14:00:00.000Z', 30));
+      const { result } = await renderDraft(BYPASSING);
+
+      await enterManualTime(result, '2026-08-17T14:00:00.000Z', 45);
+      expect(result.current.manualTimeNotOffered).toBe(true);
+    });
+
+    test('Says nothing about a day the search has not answered', async () => {
+      offer(offered('2026-08-17T14:00:00.000Z', 30));
+      const { result } = await renderDraft(BYPASSING);
+
+      await enterManualTime(result, '2026-08-18T14:07:00.000Z', 30);
+      expect(result.current.manualTimeNotOffered).toBe(false);
+    });
+
+    test('Counts only times offered on the schedules it is held on', async () => {
+      offer(offered('2026-08-17T14:00:00.000Z', 30, 'Practitioner/dr-okafor'));
+      const { result } = await renderDraft(BYPASSING);
+
+      await enterManualTime(result, '2026-08-17T14:00:00.000Z', 30);
+      expect(result.current.manualTimeNotOffered).toBe(true);
     });
   });
 
