@@ -4,30 +4,38 @@ title: AI Gateway
 weight: 70
 ---
 
-The Medplum AI gateway exposes Claude through the standard Anthropic Messages API. Clients authenticate with a Medplum access token, and Medplum forwards each request to Anthropic models on AWS Bedrock. Because the gateway speaks the standard API, the Anthropic SDKs and agents that accept a custom base URL work without changes, and no model provider credentials leave the Medplum server.
+The Medplum AI gateway exposes your project's AI provider through the standard Anthropic Messages and OpenAI Chat Completions APIs. Clients authenticate with a Medplum access token, and Medplum forwards each request to the project's provider unchanged. Because the gateway speaks the standard APIs, the Anthropic and OpenAI SDKs and agents that accept a custom base URL work without changes, and no model provider credentials leave the Medplum server.
 
-## Endpoint
+## Endpoints
 
-```
-POST https://api.medplum.com/ai/anthropic/v1/messages
-```
+| API                     | Endpoint                              | Base URL for SDKs and agents           |
+| ----------------------- | ------------------------------------- | -------------------------------------- |
+| Anthropic Messages      | `POST /ai/anthropic/v1/messages`      | `https://api.medplum.com/ai/anthropic` |
+| OpenAI Chat Completions | `POST /ai/openai/v1/chat/completions` | `https://api.medplum.com/ai/openai/v1` |
 
-Set your client's base URL to `https://api.medplum.com/ai/anthropic` and use a Medplum access token as the API key. The token can be sent as `x-api-key` (the Anthropic SDK default) or as `Authorization: Bearer`.
+Use a Medplum access token as the API key. The token can be sent as `x-api-key` (the Anthropic SDK default) or as `Authorization: Bearer` (the OpenAI SDK default).
 
-The request and response bodies are those of the [Anthropic Messages API](https://docs.claude.com/en/api/messages), including streaming with server-sent events and tool use. Errors use the Anthropic error shape.
+The request and response bodies are those of the [Anthropic Messages API](https://docs.claude.com/en/api/messages) and the [OpenAI Chat Completions API](https://platform.openai.com/docs/api-reference/chat), including streaming with server-sent events and tool use. Errors use each API's error shape. Other paths under `/ai/anthropic` and `/ai/openai` return 404.
 
 ## Requirements
 
 - The gateway is for server-side and agent clients. It does not allow cross-origin requests, so it cannot be called from a browser.
-- The project must have the `ai-gateway` feature enabled.
+- The project must have the `ai` feature enabled.
 - Patient and RelatedPerson logins, and logins limited by SMART resource scopes, are not allowed.
-- The `model` is an Anthropic model ID on Bedrock, such as `us.anthropic.claude-sonnet-4-5-20250929-v1:0`. See [Choosing a model](#choosing-a-model).
+- The project's AI provider must serve the API you call. See [Choosing a provider](#choosing-a-provider).
 
-## Choosing a model
+## Choosing a provider
 
-Clients choose the model with the `model` field. Send any Anthropic model or cross-region inference profile ID available on Bedrock (`anthropic.claude-…`, or with a `us.`, `eu.`, `apac.` or `global.` prefix). Other models are rejected.
+Each project has one AI provider, used by both the gateway and the [`$ai` operation](/docs/ai/ai-operation).
 
-The server calls Bedrock in its own AWS region, so use a prefix that matches it: `us.` for US regions, `eu.` for EU regions, or `global.` for any region.
+| Provider                       | Configuration                                                                                                                  | APIs served                                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Your own OpenAI-compatible API | Project secret `OPENAI_API_KEY`, and optionally `LLM_BASE_URL` (for example, a LiteLLM proxy)                                  | OpenAI Chat Completions                                                                                           |
+| AWS Bedrock                    | A Super Admin sets the `aiProvider` [system setting](/docs/self-hosting/project-settings#project-system-settings) to `bedrock` | Anthropic Messages for Anthropic models, and OpenAI Chat Completions for the models Bedrock serves in that format |
+
+The gateway does not translate between APIs. A request to an API that the project's provider does not serve returns 400.
+
+With Bedrock, the `model` is a Bedrock model or inference profile ID, such as `us.anthropic.claude-sonnet-5-5` or `openai.gpt-oss-120b-1:0`. Bedrock decides which models serve which API: Anthropic models serve the Anthropic Messages API but not OpenAI Chat Completions. See the [Bedrock API compatibility table](https://docs.aws.amazon.com/bedrock/latest/userguide/models-api-compatibility.html). The server calls Bedrock in its own AWS region, so use an inference profile prefix that matches it: `us.` for US regions, `eu.` for EU regions, or `global.` for any region.
 
 ## Examples
 
@@ -38,31 +46,51 @@ import Anthropic from '@anthropic-ai/sdk';
 
 const anthropic = new Anthropic({
   baseURL: 'https://api.medplum.com/ai/anthropic',
-  apiKey: medplum.getAccessToken(),
+  apiKey: process.env.MEDPLUM_ACCESS_TOKEN,
 });
 
 const message = await anthropic.messages.create({
-  model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+  model: 'us.anthropic.claude-sonnet-5-5',
   max_tokens: 1024,
+  messages: [{ role: 'user', content: 'Summarize this patient note: ...' }],
+});
+```
+
+### OpenAI SDK
+
+```ts
+import OpenAI from 'openai';
+
+const openai = new OpenAI({
+  baseURL: 'https://api.medplum.com/ai/openai/v1',
+  apiKey: process.env.MEDPLUM_ACCESS_TOKEN,
+});
+
+const completion = await openai.chat.completions.create({
+  model: 'gpt-5.4',
   messages: [{ role: 'user', content: 'Summarize this patient note: ...' }],
 });
 ```
 
 ### Coding agents
 
-Agents that read the Anthropic base URL from the environment can use the gateway directly:
+Agents that read the Anthropic base URL from the environment can use the gateway directly when the project's provider serves the Anthropic Messages API:
 
 ```bash
 export ANTHROPIC_BASE_URL=https://api.medplum.com/ai/anthropic
 export ANTHROPIC_AUTH_TOKEN=<medplum access token>
-export ANTHROPIC_MODEL=us.anthropic.claude-sonnet-4-5-20250929-v1:0
-export ANTHROPIC_DEFAULT_HAIKU_MODEL=us.anthropic.claude-haiku-4-5-20251001-v1:0
+export ANTHROPIC_MODEL=us.anthropic.claude-sonnet-5-5
+export ANTHROPIC_DEFAULT_HAIKU_MODEL=us.anthropic.claude-haiku-5-5
 ```
 
-Set the small model too: agents use it for background tasks, and without it they request a model name the gateway does not accept.
+Set the small model too: agents use it for background tasks, and without it they request a model name the provider does not accept.
+
+## Usage logging
+
+Every request is logged with its token usage and recorded as an `AuditEvent`. Streamed OpenAI Chat Completions responses report usage only when the request sets `stream_options.include_usage`.
 
 ## Self-hosting
 
-The gateway is off by default. Enable it on the server with the `aiGatewayEnabled` server setting, and per project with the `ai-gateway` project feature. The server calls Bedrock in `awsRegion`, and request bodies may be up to 20 MB.
+The gateway is off by default. Enable it on the server with the `aiGatewayEnabled` server setting.
 
-The server uses its own AWS credentials. Grant its role `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`. With the Medplum CDK, set `aiGatewayBedrockEnabled: true` in the infra config.
+The server calls Bedrock in `awsRegion` with its own AWS credentials. Grant its role `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the models you want projects to use: the IAM policy decides which models are available, and a model it does not allow returns 404. With the Medplum CDK, set `bedrockEnabled: true` in the infra config to grant these on all Bedrock models. To limit which models projects can use, and what they can spend, grant the role only those models instead. Request bodies may be up to 20 MB.

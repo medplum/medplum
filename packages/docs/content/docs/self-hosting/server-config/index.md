@@ -798,7 +798,7 @@ Optional flag to enable the MCP server beta.
 
 ### aiGatewayEnabled
 
-Optional flag to enable the [AI gateway](/docs/ai/ai-gateway), which serves Anthropic models on AWS Bedrock. Projects also need the `ai-gateway` feature.
+Optional flag to enable the [AI gateway](/docs/ai/ai-gateway). Projects also need the `ai` feature and an AI provider.
 
 **Default:** `false`
 
