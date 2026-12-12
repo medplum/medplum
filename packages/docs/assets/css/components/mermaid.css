@@ -14,3 +14,8 @@
 [data-theme='dark'] .mermaid-dark {
   display: block;
 }
+
+/* The site enables Poppins stylistic sets on every element. Arial has its own ss02/ss04 with different glyphs. */
+.mermaid-diagram * {
+  font-feature-settings: normal;
+}
