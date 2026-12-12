@@ -9,7 +9,7 @@
     },
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["build/**", "dist/**", ".next/**", "!.next/cache/**"],
+      "outputs": ["build/**", "dist/**", ".next/**", "!.next/cache/**", "assets/mermaid/**"],
       "env": [
         "MEDPLUM_BASE_URL",
         "MEDPLUM_CLIENT_ID",

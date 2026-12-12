@@ -1,0 +1,16 @@
+.mermaid-diagram {
+  margin: 1.5rem 0;
+  overflow-x: auto;
+}
+
+.mermaid-dark {
+  display: none;
+}
+
+[data-theme='dark'] .mermaid-light {
+  display: none;
+}
+
+[data-theme='dark'] .mermaid-dark {
+  display: block;
+}
