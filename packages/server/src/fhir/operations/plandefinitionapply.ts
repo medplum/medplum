@@ -14,6 +14,7 @@ import {
   getExtension,
   getReferenceString,
   isReference,
+  normalizeErrorString,
   OperationOutcomeError,
   Operator,
   toTypedValue,
@@ -103,27 +104,37 @@ export async function planDefinitionApplyHandler(req: FhirRequest): Promise<Fhir
   const subject = await ctx.repo.readReference<Patient>({ reference: params.subject[0] });
   const subjectRef = createReference(subject);
 
-  let encounterRef: Reference<Encounter> | undefined = undefined;
-  if (params.encounter) {
-    const encounter = await ctx.repo.readReference<Encounter>({ reference: params.encounter });
-    encounterRef = createReference(encounter);
-  }
+  const encounter = params.encounter
+    ? await ctx.repo.readReference<Encounter>({ reference: params.encounter })
+    : undefined;
+  const encounterRef = encounter ? createReference(encounter) : undefined;
 
-  let practitionerRef: Reference<Practitioner> | undefined = undefined;
-  if (params.practitioner) {
-    const practitioner = await ctx.repo.readReference<Practitioner>({ reference: params.practitioner });
-    practitionerRef = createReference(practitioner);
-  }
+  const practitioner = params.practitioner
+    ? await ctx.repo.readReference<Practitioner>({ reference: params.practitioner })
+    : undefined;
+  const practitionerRef = practitioner ? createReference(practitioner) : undefined;
 
-  let organizationRef: Reference<Organization> | undefined = undefined;
-  if (params.organization) {
-    const organization = await ctx.repo.readReference<Organization>({ reference: params.organization });
-    organizationRef = createReference(organization);
-  }
+  const organization = params.organization
+    ? await ctx.repo.readReference<Organization>({ reference: params.organization })
+    : undefined;
+  const organizationRef = organization ? createReference(organization) : undefined;
+
+  const subjectValue = toTypedValue(subject);
+  const conditionVariables = {
+    '%subject': subjectValue,
+    '%patient': subjectValue,
+    // The evaluator supports exists()/empty() for omitted parameters but counts them as one item.
+    '%encounter': toTypedValue(encounter),
+    '%practitioner': toTypedValue(practitioner),
+    '%organization': toTypedValue(organization),
+  };
 
   const carePlan = await ctx.repo.withTransaction(async (txRepo) => {
     const actions: RequestGroupAction[] = [];
     for (const action of planDefinition.action ?? EMPTY) {
+      if (!isActionApplicable(action, subjectValue, conditionVariables)) {
+        continue;
+      }
       actions.push(
         await createAction(
           txRepo,
@@ -147,7 +158,7 @@ export async function planDefinitionApplyHandler(req: FhirRequest): Promise<Fhir
       subject: subjectRef,
       status: 'active',
       intent: 'order',
-      action: actions,
+      action: actions.length > 0 ? actions : undefined,
       encounter: encounterRef,
     });
 
@@ -165,6 +176,56 @@ export async function planDefinitionApplyHandler(req: FhirRequest): Promise<Fhir
   }, APPLY_TRANSACTION_OPTIONS);
 
   return [allOk, carePlan];
+}
+
+/**
+ * Checks whether all `applicability` conditions on a PlanDefinition action evaluate to true.
+ * Non-applicability conditions (such as `start` or `stop`) are ignored at `$apply` time.
+ * @param action - The PlanDefinition action.
+ * @param subject - The typed subject resource.
+ * @param variables - The context resources exposed to FHIRPath.
+ * @returns True if the action is applicable; false otherwise.
+ */
+function isActionApplicable(
+  action: PlanDefinitionAction,
+  subject: TypedValue,
+  variables: Record<string, TypedValue>
+): boolean {
+  for (const condition of action.condition ?? EMPTY) {
+    if (condition.kind !== 'applicability') {
+      continue;
+    }
+    const language = condition.expression?.language;
+    if (language && language !== 'text/fhirpath') {
+      throw new OperationOutcomeError(
+        badRequest(`PlanDefinition.action.condition expression uses unsupported language: ${language}`)
+      );
+    }
+    const expression = condition.expression?.expression;
+    if (!expression) {
+      continue;
+    }
+    let result: TypedValue[];
+    try {
+      result = evalFhirPathTyped(expression, [subject], variables);
+    } catch (err) {
+      throw new OperationOutcomeError(
+        badRequest(`Invalid PlanDefinition.action.condition expression "${expression}": ${normalizeErrorString(err)}`)
+      );
+    }
+    if (result.length === 0) {
+      return false;
+    }
+    if (result.length !== 1 || typeof result[0].value !== 'boolean') {
+      throw new OperationOutcomeError(
+        badRequest(`PlanDefinition.action.condition expression "${expression}" must return a single Boolean`)
+      );
+    }
+    if (!result[0].value) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
