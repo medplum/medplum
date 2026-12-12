@@ -6,7 +6,7 @@ import type { Bot, ProjectMembership } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
 import { executeBot } from '../bots/execute';
-import { getBotBodyInput, sendBotResponse } from '../bots/utils';
+import { getBotBodyInput, getBotRequestHeaders, sendBotResponse } from '../bots/utils';
 import { getRepoForProject } from '../fhir/accesspolicy';
 import { sendOutcome } from '../fhir/outcomes';
 import { getGlobalSystemRepo } from '../fhir/repo';
@@ -37,8 +37,6 @@ export const webhookHandler = async (req: Request, res: Response): Promise<void>
     return;
   }
 
-  const headers = req.headers as Record<string, string>;
-
   // Execute the bot
   // If the request is HTTP POST, then the body is the input
   // If the request is HTTP GET, then the query string is the input
@@ -49,7 +47,8 @@ export const webhookHandler = async (req: Request, res: Response): Promise<void>
     runAs,
     input,
     contentType: req.header('content-type') as string,
-    headers,
+    // Webhook senders authenticate to the bot with their own Authorization header
+    headers: getBotRequestHeaders(req, { keepAuthorization: true }),
   });
 
   if (isOperationOutcome(result)) {
