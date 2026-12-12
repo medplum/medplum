@@ -2964,6 +2964,25 @@ describe('AccessPolicy', () => {
       });
       expect(reassigned.profile).toStrictEqual(createReference(otherProfile));
 
+      // Bot and ClientApplication memberships must have user equal to profile
+      const bot = await systemRepo.createResource<Bot>({ resourceType: 'Bot', meta: { project: project.id } });
+      const botMembership: ProjectMembership = {
+        ...newMembership,
+        user: createReference(bot),
+        profile: createReference(bot),
+      };
+      await expect(
+        repo2.createResource<ProjectMembership>({ ...botMembership, user: createReference(user) })
+      ).rejects.toThrow('Forbidden');
+      const botMember = await repo2.createResource<ProjectMembership>(botMembership);
+      expect(botMember.user).toStrictEqual(createReference(bot));
+      await expect(
+        repo2.updateResource<ProjectMembership>({ ...reassigned, profile: createReference(bot) })
+      ).rejects.toThrow('Forbidden');
+      await expect(repo2.updateResource<ProjectMembership>({ ...botMember, admin: true })).resolves.toMatchObject({
+        admin: true,
+      });
+
       // Unchanged access entries are not checked again, so an entry the admin cannot read stays while others change
       const ownPolicy = await systemRepo.createResource<AccessPolicy>({
         resourceType: 'AccessPolicy',

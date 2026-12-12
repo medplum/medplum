@@ -355,6 +355,26 @@ function ownProjectWriteConstraint(membership: ProjectMembership): Expression {
   };
 }
 
+/**
+ * Write constraints for ProjectMembership writes by project admins:
+ * - `project` must match the resource's `meta.project`, so a membership cannot claim membership in another project.
+ * - Bot and ClientApplication memberships must have `user` equal to `profile`, as created by the bot and client
+ *   endpoints. Otherwise the membership could grant a Bot or ClientApplication identity to a different User.
+ * @returns The write constraint expressions.
+ */
+function membershipWriteConstraints(): Expression[] {
+  return [
+    {
+      language: 'text/fhirpath',
+      expression: `project.reference = 'Project/' + meta.project`,
+    },
+    {
+      language: 'text/fhirpath',
+      expression: `profile.where(reference.startsWith('Bot/') or reference.startsWith('ClientApplication/')).all(reference = %after.user.reference)`,
+    },
+  ];
+}
+
 // Project admins can read, update, and delete Users and memberships, but cannot create Users through the FHIR API
 const adminNoCreateInteractions: AccessPolicyResource['interaction'] = [
   'read',
@@ -416,13 +436,14 @@ function applyProjectAdminAccessPolicy(
         resourceType: 'ProjectMembership',
         criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
         interaction: ['create'],
-        writeConstraint: [ownProjectWriteConstraint(membership)],
+        writeConstraint: [ownProjectWriteConstraint(membership), ...membershipWriteConstraints()],
       },
       {
         resourceType: 'ProjectMembership',
         criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
         readonlyFields: ['project', 'user'],
         interaction: adminNoCreateInteractions,
+        writeConstraint: membershipWriteConstraints(),
       },
       {
         resourceType: 'UserSecurityRequest',
