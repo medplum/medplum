@@ -30,7 +30,7 @@ _Lamina: Linkedin for Healthcare AI Agents_
   <iframe
     width="560"
     height="315"
-    src="https://www.youtube.com/embed/Mw8AnRAy0R8?si=YRxOhpYPg7YUNJNO"
+    src="https://www.youtube-nocookie.com/embed/Mw8AnRAy0R8"
     title="Hackathon First Place Demo"
     frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -46,7 +46,7 @@ _CareLoop: Pre-Visit Voice AI Agent for Chronic Care_
   <iframe
     width="560"
     height="315"
-    src="https://www.youtube.com/watch?v=M-HoV_RH2Rs"
+    src="https://www.youtube-nocookie.com/embed/M-HoV_RH2Rs"
     title="Hackathon Second Place Demo"
     frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -62,7 +62,7 @@ _LinkaChart Action Plan_
   <iframe
     width="560"
     height="315"
-    src="https://www.youtube.com/embed/_btPDAmhypg?si=nMB29Y5SsWfDdIbW"
+    src="https://www.youtube-nocookie.com/embed/_btPDAmhypg"
     title="Hackathon Third Place Demo"
     frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -78,7 +78,7 @@ _MedTrace AI — From patient conversation to the right care, at the right cost_
   <iframe
     width="560"
     height="315"
-    src="https://www.youtube.com/embed/A15wWTqn194?si=CB8Sw9QtTp5kxplZ"
+    src="https://www.youtube-nocookie.com/embed/A15wWTqn194"
     title="Hackathon People's Choice Demo"
     frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"

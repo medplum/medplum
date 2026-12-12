@@ -181,7 +181,7 @@ Orbit, a custom EHR that puts every prescription, note, message, lab, and smart 
 
 <div class="responsive-iframe-wrapper">
   <iframe
-    src="https://www.youtube.com/embed/oyQv7C-tZZw"
+    src="https://www.youtube-nocookie.com/embed/oyQv7C-tZZw"
     title="Everself: Orbit custom EHR demo"
     frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -195,7 +195,7 @@ Revenue capture for clinics and hospitals: an ambient scribe drafts the clinical
 
 <div class="responsive-iframe-wrapper">
   <iframe
-    src="https://www.youtube.com/embed/7kwnQfhglM0"
+    src="https://www.youtube-nocookie.com/embed/7kwnQfhglM0"
     title="Medplum + Sandy Health integration demo"
     frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -209,7 +209,7 @@ Actionable genomics for clinicians: a patient's whole genome fused with a lifeti
 
 <div class="responsive-iframe-wrapper">
   <iframe
-    src="https://www.youtube.com/embed/nC96NbgYFS8"
+    src="https://www.youtube-nocookie.com/embed/nC96NbgYFS8"
     title="Profile Health: Actionable Genomics for Clinicians"
     frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -223,7 +223,7 @@ A modern laboratory information system (LIS) for pathology labs, built on Medplu
 
 <div class="responsive-iframe-wrapper">
   <iframe
-    src="https://www.youtube.com/embed/Aw4DXDQQ2Uw"
+    src="https://www.youtube-nocookie.com/embed/Aw4DXDQQ2Uw"
     title="Pelairo LIS built on Medplum"
     frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -237,7 +237,7 @@ AI Concierge, an AI assistant built on Medplum.
 
 <div class="responsive-iframe-wrapper">
   <iframe
-    src="https://www.youtube.com/embed/p1f8BVgtJ40"
+    src="https://www.youtube-nocookie.com/embed/p1f8BVgtJ40"
     title="Medplum AI Concierge"
     frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -251,7 +251,7 @@ Panels, a work surface where care teams define a patient population, configure h
 
 <div class="responsive-iframe-wrapper">
   <iframe
-    src="https://www.youtube.com/embed/pH7ME9FRPLY"
+    src="https://www.youtube-nocookie.com/embed/pH7ME9FRPLY"
     title="Awell Panels - Patient worklists that update themselves"
     frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
