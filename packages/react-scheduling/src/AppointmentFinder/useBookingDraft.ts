@@ -214,10 +214,10 @@ export interface BookingDraft {
   /** What a typed time runs into. */
   readonly conflicts: readonly BookingConflict[];
   /**
-   * True once the search has answered for a typed time's day without offering it on the
-   * schedules it is held on: booking it overrides the scheduling rules.
+   * True when the manually entered time isn't one of the offered times, so booking it overrides
+   * the scheduling rules. False until the search has loaded the time's day.
    */
-  readonly unoffered: boolean;
+  readonly manualTimeNotOffered: boolean;
   /** Whether the draft holds answers beyond the ones it opened with. */
   readonly dirty: boolean;
   /** Changes the site, dropping the actors, the chosen time, and a visit type it does not offer. */
@@ -391,13 +391,11 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   });
   const { reset: resetDaySearch, refresh: refreshDaySearch, chooseDayRange, timeResultsByDay } = daySearch;
 
-  const offeredByKey = useMemo(
+  const offeredTimeKeys = useMemo(
     () =>
-      new Map(
+      new Set(
         timeResultsByDay.flatMap((day) =>
-          day.groups.flatMap((group) =>
-            group.appointments.map((appointment) => [getAppointmentKey(appointment), appointment] as const)
-          )
+          day.groups.flatMap((group) => group.appointments.map((appointment) => getAppointmentKey(appointment)))
         )
       ),
     [timeResultsByDay]
@@ -704,20 +702,21 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
 
   // The search's own answer covers every rule `$book` applies (hours, alignment, length,
   // buffers, capacity, horizons) without copying one here. It is an answer only once the search
-  // has settled on the typed time's day; elsewhere the Slot lookup above is all there is. Read
-  // from the settled time, like the conflicts, so it doesn't flicker as each keystroke lands.
-  const settled = chosen === debouncedChoice ? debouncedChoice : undefined;
-  const settledStart = settled?.start ? new Date(settled.start) : undefined;
-  const answered =
+  // has loaded the typed time's day; elsewhere the Slot lookup above is all there is. Checks the
+  // time once typing pauses, like the conflicts, so it doesn't flicker as each keystroke lands.
+  const manualTimeToCheck = chosen === debouncedChoice ? debouncedChoice : undefined;
+  const manualTimeToCheckStart = manualTimeToCheck?.start ? new Date(manualTimeToCheck.start) : undefined;
+  const offeredTimesLoaded =
     searching &&
     daySearch.searchedCombinationCount > 0 &&
     !daySearch.loadingFirstDays &&
     !daySearch.loadingMoreDays &&
     !daySearch.findRequestError &&
     !daySearch.windowError &&
-    settledStart !== undefined &&
-    daySearch.isDayOnShow(settledStart);
-  const unoffered = answered && settled !== undefined && !offeredByKey.has(getAppointmentKey(settled));
+    manualTimeToCheckStart !== undefined &&
+    daySearch.isDayOnShow(manualTimeToCheckStart);
+  const manualTimeNotOffered =
+    offeredTimesLoaded && manualTimeToCheck !== undefined && !offeredTimeKeys.has(getAppointmentKey(manualTimeToCheck));
 
   // Re-takes everything read once at mount, or a reset draft would stay dirty, propose against
   // the old opening, or search the old days. Stabilized because, besides what never changes, it
@@ -776,7 +775,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       effectiveDurationMinutes,
       durationResetTo,
       conflicts,
-      unoffered,
+      manualTimeNotOffered,
       dirty,
       setServiceFacility: chooseServiceFacility,
       setService: chooseService,
@@ -819,7 +818,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       effectiveDurationMinutes,
       durationResetTo,
       conflicts,
-      unoffered,
+      manualTimeNotOffered,
       dirty,
       chooseServiceFacility,
       chooseService,

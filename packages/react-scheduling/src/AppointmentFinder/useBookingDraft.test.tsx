@@ -138,7 +138,7 @@ describe('useBookingDraft', () => {
     });
   });
 
-  describe('unoffered', () => {
+  describe('manualTimeNotOffered', () => {
     const BYPASSING: BookingDraftOptions = { ...OPENS_ON_RIVERA, canBypassSchedulingRules: true };
 
     async function enterManualTime(result: { current: BookingDraft }, iso: string, minutes: number): Promise<void> {
@@ -153,10 +153,10 @@ describe('useBookingDraft', () => {
       const { result } = await renderDraft(BYPASSING);
 
       await enterManualTime(result, '2026-08-17T14:07:00.000Z', 30);
-      expect(result.current.unoffered).toBe(true);
+      expect(result.current.manualTimeNotOffered).toBe(true);
 
       await enterManualTime(result, '2026-08-17T14:00:00.000Z', 30);
-      expect(result.current.unoffered).toBe(false);
+      expect(result.current.manualTimeNotOffered).toBe(false);
     });
 
     test('Flags an offered start at another length', async () => {
@@ -164,7 +164,7 @@ describe('useBookingDraft', () => {
       const { result } = await renderDraft(BYPASSING);
 
       await enterManualTime(result, '2026-08-17T14:00:00.000Z', 45);
-      expect(result.current.unoffered).toBe(true);
+      expect(result.current.manualTimeNotOffered).toBe(true);
     });
 
     test('Says nothing about a day the search has not answered', async () => {
@@ -172,7 +172,7 @@ describe('useBookingDraft', () => {
       const { result } = await renderDraft(BYPASSING);
 
       await enterManualTime(result, '2026-08-18T14:07:00.000Z', 30);
-      expect(result.current.unoffered).toBe(false);
+      expect(result.current.manualTimeNotOffered).toBe(false);
     });
 
     test('Counts only times offered on the schedules it is held on', async () => {
@@ -180,7 +180,7 @@ describe('useBookingDraft', () => {
       const { result } = await renderDraft(BYPASSING);
 
       await enterManualTime(result, '2026-08-17T14:00:00.000Z', 30);
-      expect(result.current.unoffered).toBe(true);
+      expect(result.current.manualTimeNotOffered).toBe(true);
     });
   });
 
