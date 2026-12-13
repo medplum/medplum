@@ -1,4 +1,4 @@
-{{- /* The blog's Atom feed at /blog/atom.xml: the 20 newest posts, in the format of Docusaurus's feed */ -}}
+{{- /* The blog's Atom feed at /blog/atom.xml: the 20 newest posts */ -}}
 {{- $posts := first 20 (partial "blog/sort-posts.html" .Pages) -}}
 {{- $base := strings.TrimSuffix "/" site.BaseURL -}}
 {{- printf `<?xml version="1.0" encoding="utf-8"?>` | safeHTML }}

@@ -478,13 +478,11 @@ export type FetchLike = (url: string, options?: any) => Promise<any>;
  */
 export type ResourceArray<T extends Resource = Resource> = T[] & { bundle: Bundle<T> };
 
-export interface CreatePdfFunction {
-  (
-    docDefinition: TDocumentDefinitions,
-    tableLayouts?: Record<string, CustomTableLayout>,
-    fonts?: TFontDictionary
-  ): Promise<any>;
-}
+export type CreatePdfFunction = (
+  docDefinition: TDocumentDefinitions,
+  tableLayouts?: Record<string, CustomTableLayout>,
+  fonts?: TFontDictionary
+) => Promise<any>;
 
 export interface BaseLoginRequest {
   readonly projectId?: string;

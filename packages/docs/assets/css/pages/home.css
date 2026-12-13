@@ -7,7 +7,7 @@
   --layout-padding: 2rem;
   --layout-padding-md: 1.5rem;
   --layout-padding-sm: 1rem;
-  /* The gutter for the current viewport, resolved from the three widths above (as in Docusaurus custom.css) */
+  /* The gutter for the current viewport, resolved from the three widths above */
   --layout-gutter: var(--layout-padding);
 
   --landing-font-display: 'Poppins', sans-serif;
@@ -50,8 +50,7 @@ body[data-page] main#swup {
   max-width: 100%;
 }
 
-/* As in Docusaurus, the home and products pages fix the navbar over the hero, transparent at the
-   top of the page, gaining its background once scrolled (main.mjs). Solutions keeps the normal navbar. */
+/* The home and products pages fix the navbar over the hero, transparent at the top of the page, gaining its background once scrolled (main.mjs). Solutions keeps the normal navbar. */
 body[data-page='home'] .navbar,
 body[data-page='products'] .navbar {
   position: fixed;
