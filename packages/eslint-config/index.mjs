@@ -22,6 +22,15 @@ const medplumPlugin = {
   },
 };
 
+// A later config block's options for a rule replace an earlier one's rather than merging. Every block
+// that sets no-restricted-imports on server files must include this pattern, and one that sets
+// no-restricted-syntax there must repeat the Response.locals selectors below.
+const SET_RESPONSE_REQUEST_CONTEXT_PATTERN = {
+  regex: '(^|/)response-locals$',
+  importNames: ['setResponseRequestContext'],
+  message: 'Only attachRequestContext sets the response request context',
+};
+
 /**
  * Core config applies to all source files.
  * TypeScript-specific rules are in the tsConfig below.
@@ -310,6 +319,14 @@ export const medplumEslintConfig = [
     },
   },
   {
+    // attachRequestContext is the one place a request's context is set on its response.
+    files: ['packages/server/src/**/*.ts'],
+    ignores: ['packages/server/src/context.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [SET_RESPONSE_REQUEST_CONTEXT_PATTERN] }],
+    },
+  },
+  {
     // Workers act as a job's user only via runJobInAuthenticatedContext. runInAuthenticatedContext
     // alone would retry a job whose auth state was revoked instead of failing it; the other imports
     // skip the revocation check entirely.
@@ -335,7 +352,26 @@ export const medplumEslintConfig = [
               importNames: ['requestContextStore'],
               message: 'Use runJobInAuthenticatedContext or tryRunInRequestContext',
             },
+            SET_RESPONSE_REQUEST_CONTEXT_PATTERN,
           ],
+        },
+      ],
+    },
+  },
+  {
+    // Response.locals is untyped, so each key is read and written only through typed accessors.
+    files: ['packages/server/src/**/*.ts'],
+    ignores: ['packages/server/src/response-locals.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "MemberExpression[property.name='locals'], MemberExpression[property.value='locals']",
+          message: 'Use the accessors in packages/server/src/response-locals.ts',
+        },
+        {
+          selector: "ObjectPattern > Property[key.name='locals']",
+          message: 'Use the accessors in packages/server/src/response-locals.ts',
         },
       ],
     },
