@@ -59,8 +59,8 @@
   --highlighted-code-line-bg: rgba(72, 77, 91, 0.2);
 
   --ifm-footer-background-color: black;
-  --ifm-footer-color: var(--oc-gray-7);
-  --ifm-footer-title-color: var(--oc-gray-7);
+  --ifm-footer-color: var(--oc-gray-6);
+  --ifm-footer-title-color: var(--oc-gray-6);
   --ifm-footer-link-color: var(--oc-gray-0);
   --ifm-footer-link-hover-color: var(--oc-grape-6);
   --ifm-footer-padding-vertical: 80px;
@@ -288,6 +288,19 @@ body:has(.main-container-standalone, .main-container-page) .footer {
 img {
   max-width: 100%;
   height: auto;
+}
+
+/* Visually hidden text that screen readers still announce */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 h1,
