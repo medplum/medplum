@@ -13,7 +13,7 @@ The Medplum AI gateway exposes your project's AI provider through the standard A
 | Anthropic Messages      | `POST /ai/anthropic/v1/messages`      | `https://api.medplum.com/ai/anthropic` |
 | OpenAI Chat Completions | `POST /ai/openai/v1/chat/completions` | `https://api.medplum.com/ai/openai/v1` |
 
-Use a Medplum access token as the API key. The token can be sent as `x-api-key` (the Anthropic SDK default) or as `Authorization: Bearer` (the OpenAI SDK default).
+Authenticate with a Medplum access token sent as `Authorization: Bearer`. With the Anthropic SDK, pass the token as `authToken`, not `apiKey`.
 
 The request and response bodies are those of the [Anthropic Messages API](https://docs.claude.com/en/api/messages) and the [OpenAI Chat Completions API](https://platform.openai.com/docs/api-reference/chat), including streaming with server-sent events and tool use. Errors use each API's error shape. Other paths under `/ai/anthropic` and `/ai/openai` return 404.
 
@@ -46,7 +46,7 @@ import Anthropic from '@anthropic-ai/sdk';
 
 const anthropic = new Anthropic({
   baseURL: 'https://api.medplum.com/ai/anthropic',
-  apiKey: process.env.MEDPLUM_ACCESS_TOKEN,
+  authToken: process.env.MEDPLUM_ACCESS_TOKEN,
 });
 
 const message = await anthropic.messages.create({

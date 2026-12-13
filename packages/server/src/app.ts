@@ -18,7 +18,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { adminRouter } from './admin/routes';
-import { AI_GATEWAY_PATHS, apiKeyAsBearer, createAiGatewayRouter } from './ai/gateway';
+import { AI_GATEWAY_PATHS, createAiGatewayRouter } from './ai/gateway';
 import { asyncBatchHandler } from './async-batch';
 import { authRouter } from './auth/routes';
 import { cdsRouter } from './cds/routes';
@@ -214,9 +214,6 @@ export async function initApp(app: Express, config: ServerConfig): Promise<http.
 
   if (config.logRequests) {
     app.use(loggingMiddleware);
-  }
-  if (config.aiGatewayEnabled) {
-    app.use(AI_GATEWAY_PATHS, apiKeyAsBearer);
   }
   app.use(attachRequestContext);
 

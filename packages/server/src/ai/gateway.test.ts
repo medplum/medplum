@@ -76,7 +76,7 @@ describe('AI gateway', () => {
 
     const res = await request(app)
       .post('/ai/anthropic/v1/messages')
-      .set('x-api-key', accessToken)
+      .set('Authorization', 'Bearer ' + accessToken)
       .set('anthropic-version', '2023-06-01')
       .set('anthropic-beta', 'context-1m-2025-08-07, interleaved-thinking-2025-05-14')
       .send({ model: MODEL_ID, max_tokens: 100, messages: [{ role: 'user', content: 'Hi' }] });
@@ -232,7 +232,7 @@ describe('AI gateway', () => {
   test('Rejects a project path for another project', async () => {
     const res = await request(app)
       .post(`/projects/${randomUUID()}/ai/anthropic/v1/messages`)
-      .set('x-api-key', accessToken)
+      .set('Authorization', 'Bearer ' + accessToken)
       .send({ model: MODEL_ID, max_tokens: 100, messages: [{ role: 'user', content: 'Hi' }] });
 
     expect(res.status).toBe(401);
@@ -243,7 +243,7 @@ describe('AI gateway', () => {
   test('Rejects a request body over the size limit', async () => {
     const res = await request(app)
       .post('/ai/anthropic/v1/messages')
-      .set('x-api-key', accessToken)
+      .set('Authorization', 'Bearer ' + accessToken)
       .send({ model: MODEL_ID, max_tokens: 100, messages: [{ role: 'user', content: 'a'.repeat(21 * 1024 * 1024) }] });
 
     expect(res.status).toBe(413);
@@ -304,7 +304,7 @@ describe('AI gateway', () => {
 
     const res = await request(app)
       .post('/ai/anthropic/v1/messages')
-      .set('x-api-key', accessToken)
+      .set('Authorization', 'Bearer ' + accessToken)
       .send({ model: MODEL_ID, max_tokens: 100, messages: [{ role: 'user', content: 'Hi' }] });
 
     expect(res.status).toBe(status);
@@ -331,7 +331,7 @@ describe('AI gateway', () => {
     for (const stream of [false, true]) {
       const res = await request(app)
         .post('/ai/anthropic/v1/messages')
-        .set('x-api-key', accessToken)
+        .set('Authorization', 'Bearer ' + accessToken)
         .send({ model: 'us.amazon.ergo-1.0', max_tokens: 100, stream, messages: [{ role: 'user', content: 'Hi' }] });
 
       expect(res.status).toBe(400);
@@ -357,7 +357,7 @@ describe('AI gateway', () => {
 
     const res = await request(app)
       .post('/ai/anthropic/v1/messages')
-      .set('x-api-key', accessToken)
+      .set('Authorization', 'Bearer ' + accessToken)
       .send({ model: MODEL_ID, max_tokens: 100, stream: true, messages: [{ role: 'user', content: 'Hi' }] });
 
     expect(res.status).toBe(200);
@@ -378,7 +378,7 @@ describe('AI gateway', () => {
   test('Returns body parsing errors in the Anthropic error shape', async () => {
     const res = await request(app)
       .post('/ai/anthropic/v1/messages')
-      .set('x-api-key', accessToken)
+      .set('Authorization', 'Bearer ' + accessToken)
       .set('Content-Type', 'application/json')
       .send('{ not json');
 
@@ -394,7 +394,7 @@ describe('AI gateway', () => {
 
     const res = await request(app)
       .post('/ai/anthropic/v1/messages')
-      .set('x-api-key', noAi.accessToken)
+      .set('Authorization', 'Bearer ' + noAi.accessToken)
       .set('Content-Type', 'application/json')
       .send('{ not json');
 
@@ -421,7 +421,7 @@ describe('AI gateway', () => {
     const callAi = (token: string): Promise<request.Response> =>
       request(app)
         .post('/ai/anthropic/v1/messages')
-        .set('x-api-key', token)
+        .set('Authorization', 'Bearer ' + token)
         .send({ model: MODEL_ID, max_tokens: 100, messages: [{ role: 'user', content: 'Hi' }] });
 
     expect((await callAi(practitioner.accessToken)).status).toBe(200);
@@ -582,7 +582,7 @@ describe('AI gateway', () => {
     test("Rejects a format the project's provider does not support", async () => {
       const res = await request(app)
         .post('/ai/anthropic/v1/messages')
-        .set('x-api-key', openAiToken)
+        .set('Authorization', 'Bearer ' + openAiToken)
         .send({ model: MODEL_ID, max_tokens: 100, messages: [{ role: 'user', content: 'Hi' }] });
 
       expect(res.status).toBe(400);
@@ -622,7 +622,7 @@ describe('AI gateway', () => {
 
     const countTokens = await request(app)
       .post('/ai/anthropic/v1/messages/count_tokens')
-      .set('x-api-key', accessToken)
+      .set('Authorization', 'Bearer ' + accessToken)
       .send({ model: MODEL_ID, messages: [] });
     expect(countTokens.status).toBe(404);
     expect(countTokens.body).toStrictEqual({ type: 'error', error: { type: 'not_found_error', message: 'Not found' } });

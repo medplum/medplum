@@ -38,21 +38,6 @@ interface Usage {
 }
 
 /**
- * Lets clients that send their Medplum access token as `x-api-key`, the Anthropic SDK default,
- * authenticate like a Bearer token. Must run before the request context is attached.
- * @param req - The incoming request.
- * @param _res - The response.
- * @param next - The next handler.
- */
-export function apiKeyAsBearer(req: Request, _res: Response, next: NextFunction): void {
-  const apiKey = req.headers['x-api-key'];
-  if (!req.headers.authorization && typeof apiKey === 'string' && apiKey) {
-    req.headers.authorization = `Bearer ${apiKey}`;
-  }
-  next();
-}
-
-/**
  * Creates the AI gateway router, which serves the Anthropic Messages and OpenAI Chat Completions APIs
  * with the project's AI provider.
  * @returns The router.
