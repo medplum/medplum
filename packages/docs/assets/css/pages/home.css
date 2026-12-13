@@ -607,12 +607,16 @@ body[data-page] .footer {
 /* Logo scroller */
 
 .landing-logos-title {
-  color: var(--oc-gray-4);
+  color: var(--oc-gray-7);
   text-align: center;
   font-weight: 700;
   font-size: 1.125rem;
   line-height: 1.75rem;
   margin: 0;
+}
+
+[data-theme='dark'] .landing-logos-title {
+  color: var(--oc-gray-4);
 }
 
 .landing-logo-scroller {
@@ -1181,7 +1185,7 @@ body[data-page] .footer {
   font-size: 4.5em;
   font-weight: 700;
   line-height: 1;
-  color: var(--oc-indigo-3);
+  color: var(--oc-indigo-5);
   margin-bottom: 0.5rem;
   letter-spacing: -0.05em;
   font-variant-numeric: tabular-nums;
@@ -1323,7 +1327,7 @@ body[data-page] .footer {
   font-family: system-ui;
   font-feature-settings: normal;
   font-weight: 500;
-  color: var(--oc-gray-6);
+  color: var(--oc-gray-7);
   text-align: center;
 }
 
@@ -1486,7 +1490,7 @@ body[data-page] .footer {
   font-family: system-ui;
   font-feature-settings: normal;
   font-weight: 500;
-  color: var(--oc-gray-6);
+  color: var(--oc-gray-7);
   text-wrap-style: balance;
 }
 

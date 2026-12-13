@@ -14,12 +14,12 @@
         </div>
         <div class="landing-hero-image-container">
           {{ with $d.hero.image }}
-            <img class="landing-hero-image" src="{{ .src }}" alt="{{ .alt }}" width="{{ .width }}" height="{{ .height }}" fetchpriority="high" />
+            <img class="landing-hero-image" src="{{ .src }}" srcset="{{ .srcset }}" sizes="{{ .sizes }}" alt="{{ .alt }}" width="{{ .width }}" height="{{ .height }}" fetchpriority="high" />
           {{ end }}
         </div>
       </div>
 
-      <h3 class="landing-logos-title">{{ $d.logosTitle }}</h3>
+      <p class="landing-logos-title">{{ $d.logosTitle }}</p>
       {{ partial "landing/logo-scroller" (dict "logos" $d.logos) }}
 
       {{ partial "landing/section-header" $d.platform }}
@@ -48,7 +48,7 @@
                     <span>{{ . }}</span>
                   </div>
                 {{ end }}
-                <a href="{{ $s.link }}" class="solution-accordion-learn-more">Learn More {{ partial "icon" "outline/chevron-right" }}</a>
+                <a href="{{ $s.link }}" class="solution-accordion-learn-more">Learn More<span class="sr-only"> about {{ $s.title }}</span> {{ partial "icon" "outline/chevron-right" }}</a>
               </div>
               <div class="solution-accordion-image">
                 <img src="{{ $s.image }}" alt="" loading="lazy" {{ with $s.imageClass }}class="solution-accordion-img-{{ . }}"{{ end }} />
