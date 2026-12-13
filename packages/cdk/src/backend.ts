@@ -486,6 +486,7 @@ export class BackEnd extends Construct {
     if (config.bedrockEnabled) {
       // Every model: which projects may use Bedrock is set per project, by the aiProvider system setting.
       // https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html
+      // The OpenAI-format Responses API also checks InvokeModel on a Bedrock project, such as project/default.
       this.taskRolePolicies.addStatements(
         new iam.PolicyStatement({
           effect: iam.Effect.ALLOW,
@@ -493,6 +494,7 @@ export class BackEnd extends Construct {
           resources: [
             'arn:aws:bedrock:*::foundation-model/*',
             `arn:aws:bedrock:*:${accountNumber}:inference-profile/*`,
+            `arn:aws:bedrock:*:${accountNumber}:project/*`,
           ],
         })
       );

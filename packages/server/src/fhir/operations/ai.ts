@@ -213,7 +213,14 @@ export async function aiOperation(
   try {
     return buildParametersResponse(await callOpenAi(context));
   } catch (error) {
-    return [badRequest('Failed to call AI API: ' + provider.toError(error).message)];
+    const providerError = provider.toError(error);
+    const details = { model: context.model, status: providerError.status, error };
+    if (providerError.misconfigured) {
+      getLogger().error('AI request failed', details);
+    } else {
+      getLogger().warn('AI request failed', details);
+    }
+    return [badRequest('Failed to call AI API: ' + providerError.message)];
   }
 }
 

@@ -651,6 +651,7 @@ describe('Infra', () => {
                 Resource: [
                   Match.stringLikeRegexp('foundation-model/\\*$'),
                   Match.stringLikeRegexp('inference-profile/\\*$'),
+                  Match.stringLikeRegexp('project/\\*$'),
                 ],
               }),
             ]),
