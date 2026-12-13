@@ -101,7 +101,7 @@ function standardHeaders(_req: Request, res: Response, next: NextFunction): void
   // Disable browser features
   res.set(
     'Permissions-Policy',
-    'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()'
+    'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()'
   );
 
   // Never send the Referer header
