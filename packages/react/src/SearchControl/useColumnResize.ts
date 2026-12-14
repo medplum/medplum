@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const MIN_COLUMN_WIDTH = 60;
@@ -17,12 +17,19 @@ export interface ColumnResize {
   readonly activeKey: string | undefined;
   /** Inline style for the table: fixed layout once every rendered column has a width, else undefined. */
   readonly tableStyle: CSSProperties | undefined;
-  /** Starts a drag resize for the named column from a pointer event on its handle. */
-  readonly startResize: (columnKey: string, e: ReactPointerEvent) => void;
-  /** Resizes the named column with the left/right arrow keys on its handle. */
-  readonly onHandleKeyDown: (columnKey: string, e: ReactKeyboardEvent) => void;
+  /** Event handlers to spread onto the named column's resize handle. */
+  readonly getHandleProps: (columnKey: string) => ColumnResizeHandleProps;
   /** Inline style for a cell in the named column, else undefined. */
   readonly getColumnStyle: (columnKey: string) => CSSProperties | undefined;
+}
+
+export interface ColumnResizeHandleProps {
+  readonly onPointerDown: (e: PointerEvent<HTMLElement>) => void;
+  readonly onPointerMove: (e: PointerEvent<HTMLElement>) => void;
+  readonly onPointerUp: () => void;
+  readonly onPointerCancel: () => void;
+  readonly onLostPointerCapture: () => void;
+  readonly onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
 }
 
 /**
@@ -30,6 +37,7 @@ export interface ColumnResize {
  *
  * On the first resize, every header cell in the row that carries {@link COLUMN_KEY_ATTRIBUTE} is
  * measured and frozen, so the table can switch to fixed layout without other columns jumping.
+ * Dragging captures the pointer on the handle, so it keeps receiving moves anywhere on the page.
  * Widths for keys no longer in `columnKeys` are dropped. If a column appears that has no width,
  * the table falls back to auto layout until the next resize freezes it.
  * @param columnKeys - Keys of the columns currently rendered, in order.
@@ -110,18 +118,15 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
   }, [flushPendingWidth]);
 
   const onPointerMove = useCallback(
-    (e: PointerEvent) => {
+    (e: PointerEvent<HTMLElement>) => {
       const drag = dragRef.current;
       if (!drag) {
         return;
       }
-      if (e.buttons === 0) {
-        // The pointerup was swallowed (e.g. by a context menu); don't keep resizing with no button held.
-        endDrag();
-        return;
-      }
-      const next = clampWidth(drag.startWidth + (e.clientX - drag.startX));
-      pendingRef.current = { columnKey: drag.columnKey, width: next };
+      pendingRef.current = {
+        columnKey: drag.columnKey,
+        width: clampWidth(drag.startWidth + (e.clientX - drag.startX)),
+      };
       if (rafRef.current !== undefined) {
         cancelAnimationFrame(rafRef.current);
       }
@@ -134,40 +139,35 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
         }
       });
     },
-    [applyWidth, endDrag]
+    [applyWidth]
   );
 
+  // Only needed if the component unmounts mid-drag: restore the page and drop any queued frame.
   useEffect(() => {
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', endDrag);
-    window.addEventListener('pointercancel', endDrag);
     return () => {
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', endDrag);
-      window.removeEventListener('pointercancel', endDrag);
       if (rafRef.current !== undefined) {
         cancelAnimationFrame(rafRef.current);
-        rafRef.current = undefined;
       }
-      pendingRef.current = undefined;
       if (dragRef.current) {
-        dragRef.current = undefined;
         const saved = savedBodyStyleRef.current;
-        savedBodyStyleRef.current = undefined;
         document.body.style.cursor = saved?.cursor ?? '';
         document.body.style.userSelect = saved?.userSelect ?? '';
       }
     };
-  }, [onPointerMove, endDrag]);
+  }, []);
 
   const startResize = useCallback(
-    (columnKey: string, e: ReactPointerEvent) => {
+    (columnKey: string, e: PointerEvent<HTMLElement>) => {
       if (e.button !== 0) {
         return;
       }
       e.preventDefault();
       e.stopPropagation();
-      const startWidth = freezeWidths(e.currentTarget, columnKey);
+      const handle = e.currentTarget;
+      if ('setPointerCapture' in handle) {
+        handle.setPointerCapture(e.pointerId);
+      }
+      const startWidth = freezeWidths(handle, columnKey);
       dragRef.current = { columnKey, startX: e.clientX, startWidth };
       setActiveKey(columnKey);
       savedBodyStyleRef.current ??= {
@@ -181,7 +181,7 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
   );
 
   const onHandleKeyDown = useCallback(
-    (columnKey: string, e: ReactKeyboardEvent) => {
+    (columnKey: string, e: KeyboardEvent<HTMLElement>) => {
       let delta: number;
       if (e.key === 'ArrowLeft') {
         delta = -KEYBOARD_RESIZE_STEP;
@@ -196,6 +196,19 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
       applyWidth(columnKey, clampWidth(current + delta));
     },
     [freezeWidths, applyWidth]
+  );
+
+  const getHandleProps = useCallback(
+    (columnKey: string): ColumnResizeHandleProps => ({
+      onPointerDown: (e) => startResize(columnKey, e),
+      onPointerMove,
+      onPointerUp: endDrag,
+      onPointerCancel: endDrag,
+      // Fires whenever capture ends, including when the browser swallows the pointerup.
+      onLostPointerCapture: endDrag,
+      onKeyDown: (e) => onHandleKeyDown(columnKey, e),
+    }),
+    [startResize, onPointerMove, endDrag, onHandleKeyDown]
   );
 
   const getColumnStyle = useCallback(
@@ -221,7 +234,7 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
     tableStyle = { tableLayout: 'fixed', width: columnKeys.reduce((sum, k) => sum + widths[k], 0) };
   }
 
-  return { widths, activeKey, tableStyle, startResize, onHandleKeyDown, getColumnStyle };
+  return { widths, activeKey, tableStyle, getHandleProps, getColumnStyle };
 }
 
 function clampWidth(width: number): number {

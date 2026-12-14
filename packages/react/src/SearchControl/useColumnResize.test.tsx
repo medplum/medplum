@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen } from '../test-utils/render';
 import { useColumnResize } from './useColumnResize';
 
 function Harness(props: { readonly columns: string[] }): JSX.Element {
-  const { getColumnStyle, startResize, onHandleKeyDown, tableStyle } = useColumnResize(props.columns);
+  const { getColumnStyle, getHandleProps, tableStyle } = useColumnResize(props.columns);
   return (
     <table data-testid="table" style={tableStyle}>
       <thead>
@@ -13,11 +13,7 @@ function Harness(props: { readonly columns: string[] }): JSX.Element {
           {props.columns.map((key) => (
             <th key={key} data-testid={`header-${key}`} data-column-key={key} style={getColumnStyle(key)}>
               {key}
-              <div
-                data-testid={`handle-${key}`}
-                onPointerDown={(e) => startResize(key, e)}
-                onKeyDown={(e) => onHandleKeyDown(key, e)}
-              />
+              <div data-testid={`handle-${key}`} {...getHandleProps(key)} />
             </th>
           ))}
         </tr>
@@ -41,14 +37,15 @@ function mockWidth(el: HTMLElement, width: number): void {
 }
 
 async function drag(key: string, from: number, to: number): Promise<void> {
+  const handle = screen.getByTestId(`handle-${key}`);
   await act(async () => {
-    fireEvent.pointerDown(screen.getByTestId(`handle-${key}`), { clientX: from, button: 0 });
+    fireEvent.pointerDown(handle, { clientX: from, button: 0 });
   });
   await act(async () => {
-    fireEvent.pointerMove(window, { clientX: to, buttons: 1 });
+    fireEvent.pointerMove(handle, { clientX: to });
   });
   await act(async () => {
-    fireEvent.pointerUp(window);
+    fireEvent.pointerUp(handle);
   });
 }
 
@@ -76,7 +73,22 @@ describe('useColumnResize', () => {
     expect(screen.getByTestId('header-a')).toHaveStyle({ width: '60px' });
   });
 
-  test('Ignores non-primary buttons and stops when no button is held', async () => {
+  test('Captures the pointer on the handle', async () => {
+    const setPointerCapture = vi.fn();
+    HTMLElement.prototype.setPointerCapture = setPointerCapture;
+    try {
+      render(<Harness columns={['a']} />);
+      mockWidth(screen.getByTestId('header-a'), 100);
+      await act(async () => {
+        fireEvent.pointerDown(screen.getByTestId('handle-a'), { clientX: 100, button: 0, pointerId: 7 });
+      });
+      expect(setPointerCapture).toHaveBeenCalledWith(7);
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).setPointerCapture;
+    }
+  });
+
+  test('Ignores non-primary buttons and stops when pointer capture is lost', async () => {
     render(<Harness columns={['a']} />);
     const header = screen.getByTestId('header-a');
     mockWidth(header, 100);
@@ -84,7 +96,7 @@ describe('useColumnResize', () => {
 
     await act(async () => {
       fireEvent.pointerDown(handle, { clientX: 100, button: 2 });
-      fireEvent.pointerMove(window, { clientX: 200, buttons: 2 });
+      fireEvent.pointerMove(handle, { clientX: 200 });
     });
     expect(header.style.width).toBe('');
     expect(document.body.style.cursor).toBe('');
@@ -93,8 +105,10 @@ describe('useColumnResize', () => {
       fireEvent.pointerDown(handle, { clientX: 100, button: 0 });
     });
     await act(async () => {
-      // pointerup was swallowed; a move with no buttons ends the drag
-      fireEvent.pointerMove(window, { clientX: 300, buttons: 0 });
+      fireEvent.lostPointerCapture(handle);
+    });
+    await act(async () => {
+      fireEvent.pointerMove(handle, { clientX: 300 });
     });
     expect(header).toHaveStyle({ width: '100px' });
     expect(document.body.style.cursor).toBe('');
@@ -112,7 +126,7 @@ describe('useColumnResize', () => {
       expect(document.body.style.cursor).toBe('col-resize');
 
       await act(async () => {
-        fireEvent.pointerUp(window);
+        fireEvent.pointerUp(screen.getByTestId('handle-a'));
       });
       expect(document.body.style.cursor).toBe('wait');
     } finally {
@@ -169,9 +183,10 @@ describe('useColumnResize', () => {
         fireEvent.pointerDown(screen.getByTestId('handle-a'), { clientX: 120, button: 0 });
       });
       await act(async () => {
-        fireEvent.pointerMove(window, { clientX: 140, buttons: 1 });
-        fireEvent.pointerMove(window, { clientX: 160, buttons: 1 });
-        fireEvent.pointerMove(window, { clientX: 180, buttons: 1 });
+        const handle = screen.getByTestId('handle-a');
+        fireEvent.pointerMove(handle, { clientX: 140 });
+        fireEvent.pointerMove(handle, { clientX: 160 });
+        fireEvent.pointerMove(handle, { clientX: 180 });
       });
 
       expect(header).not.toHaveStyle({ width: '180px' });

@@ -35,7 +35,7 @@ import {
   IconTableExport,
   IconTrash,
 } from '@tabler/icons-react';
-import type { JSX, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
+import type { JSX, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Container } from '../Container/Container';
 import { Modal } from '../Modal/Modal';
@@ -52,6 +52,7 @@ import { getPaginationControlProps } from '../utils/pagination';
 import classes from './SearchControl.module.css';
 import { getFieldDefinitions } from './SearchControlField';
 import { addFilter, buildFieldNameString, DEFAULT_SORT_RULES, getOpString, renderValue, setPage } from './SearchUtils';
+import type { ColumnResizeHandleProps } from './useColumnResize';
 import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, useColumnResize } from './useColumnResize';
 
 export class SearchChangeEvent extends Event {
@@ -164,14 +165,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
     ...fields.map((field) => fieldColumnKey(field.name)),
     ...(props.additionalColumns ?? []).map((col) => extraColumnKey(col.name)),
   ];
-  const {
-    widths: columnWidths,
-    activeKey,
-    tableStyle,
-    startResize,
-    onHandleKeyDown,
-    getColumnStyle,
-  } = useColumnResize(columnKeys);
+  const { widths: columnWidths, activeKey, tableStyle, getHandleProps, getColumnStyle } = useColumnResize(columnKeys);
 
   const total = memoizedSearch.total ?? 'accurate';
 
@@ -521,8 +515,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                       label={buildFieldNameString(field.name)}
                       width={columnWidths[fieldColumnKey(field.name)]}
                       active={activeKey === fieldColumnKey(field.name)}
-                      onResizeStart={startResize}
-                      onKeyDown={onHandleKeyDown}
+                      handleProps={getHandleProps(fieldColumnKey(field.name))}
                     />
                   </Table.Th>
                 );
@@ -540,8 +533,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                     label={col.name}
                     width={columnWidths[extraColumnKey(col.name)]}
                     active={activeKey === extraColumnKey(col.name)}
-                    onResizeStart={startResize}
-                    onKeyDown={onHandleKeyDown}
+                    handleProps={getHandleProps(extraColumnKey(col.name))}
                   />
                 </Table.Th>
               ))}
@@ -717,8 +709,7 @@ function ColumnResizeHandle(props: {
   /** Width the user has set for the column, if any. */
   readonly width: number | undefined;
   readonly active: boolean;
-  readonly onResizeStart: (columnKey: string, e: PointerEvent) => void;
-  readonly onKeyDown: (columnKey: string, e: KeyboardEvent) => void;
+  readonly handleProps: ColumnResizeHandleProps;
 }): JSX.Element {
   // A focusable separator needs aria-valuenow, so track the header's rendered width until the user sets one.
   const ref = useRef<HTMLDivElement>(null);
@@ -750,8 +741,7 @@ function ColumnResizeHandle(props: {
       aria-valuemax={MAX_COLUMN_WIDTH}
       title="Drag to resize column"
       tabIndex={0}
-      onPointerDown={(e) => props.onResizeStart(props.columnKey, e)}
-      onKeyDown={(e) => props.onKeyDown(props.columnKey, e)}
+      {...props.handleProps}
     />
   );
 }
