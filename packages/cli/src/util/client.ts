@@ -10,10 +10,7 @@ export const CLI_USER_AGENT = `medplum-cli/${MEDPLUM_VERSION}`;
 
 export type CliClientOptions = MedplumClientOptions & { profile?: string; authType?: string };
 
-export async function createMedplumClient(
-  options: CliClientOptions,
-  setupCredentials = true
-): Promise<MedplumClient> {
+export async function createMedplumClient(options: CliClientOptions, setupCredentials = true): Promise<MedplumClient> {
   const profileName = getProfileName(options);
 
   const storage = new FileSystemStorage(profileName);
@@ -84,10 +81,7 @@ export async function createMedplumClient(
 function getClientValues(options: CliClientOptions, profile: Profile | undefined): CliClientOptions {
   const [explicitProfile, implicitProfile] = options.profile ? [profile, undefined] : [undefined, profile];
   const get = (key: keyof Profile & keyof CliClientOptions, envName?: string): string | undefined =>
-    options[key] ??
-    explicitProfile?.[key] ??
-    (envName ? process.env[envName] : undefined) ??
-    implicitProfile?.[key];
+    options[key] ?? explicitProfile?.[key] ?? (envName ? process.env[envName] : undefined) ?? implicitProfile?.[key];
 
   return {
     baseUrl: get('baseUrl', 'MEDPLUM_BASE_URL') ?? 'https://api.medplum.com/',
