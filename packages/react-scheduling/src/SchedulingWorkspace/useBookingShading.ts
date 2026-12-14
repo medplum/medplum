@@ -44,8 +44,7 @@ export function useBookingShading(options: BookingShadingOptions): BookingShadin
 
   const shading = useMemo(
     () =>
-      offeredDays &&
-      getBookingShading(offeredDays.flatMap((day) => day.groups.flatMap((group) => group.appointments))),
+      offeredDays && getBookingShading(offeredDays.flatMap((day) => day.groups.flatMap((group) => group.appointments))),
     [offeredDays]
   );
 
