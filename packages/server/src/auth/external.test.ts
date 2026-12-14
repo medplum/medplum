@@ -229,6 +229,24 @@ describe('External', () => {
     expect(res.body.issue[0].details.text).toBe('External token does not contain email address');
   });
 
+  test('Unverified email', async () => {
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ domain }),
+    });
+
+    fetchMock.mockImplementation(() =>
+      mockFetchJson({
+        id_token:
+          'header.' + Buffer.from(JSON.stringify({ email, email_verified: false })).toString('base64') + '.signature',
+      })
+    );
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('External identity provider reported unverified email address');
+  });
+
   test('Email does not match domain', async () => {
     // Build the external callback URL with the known domain
     const url = appendQueryParams('/auth/external', {

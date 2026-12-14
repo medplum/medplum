@@ -48,7 +48,6 @@ import {
   getClientApplicationMembership,
   getExternalUserInfo,
   hashCode,
-  isExternalEmailUnverified,
   revokeLogin,
   timingSafeEqualStr,
   tryLogin,
@@ -607,14 +606,6 @@ export async function exchangeExternalAuthToken(
   const identity = await tryResolveExternalLoginIdentity(res, idp, userInfo);
   if (!identity) {
     return;
-  }
-
-  if (identity.email && isExternalEmailUnverified(userInfo)) {
-    getLogger().warn('External identity provider reported unverified email', {
-      clientId,
-      projectId,
-      userInfoMode: idp.userInfoMode,
-    });
   }
 
   const login = await tryLogin({
