@@ -1446,7 +1446,7 @@ describe('Billing settings pages', () => {
       setup('Practitioners/prac-smith');
 
       const dialog = await screen.findByRole('dialog');
-      expect(within(dialog).getByLabelText(/NPI/)).toHaveValue('1234567893');
+      expect(await within(dialog).findByLabelText(/NPI/)).toHaveValue('1234567893');
       expect(await within(dialog).findByText('Test Medical Practice LLC')).toBeInTheDocument();
       expect(readSpy).toHaveBeenCalledExactlyOnceWith('Practitioner', 'prac-smith');
       expect(medplum.searchResources).toHaveBeenCalledWith(

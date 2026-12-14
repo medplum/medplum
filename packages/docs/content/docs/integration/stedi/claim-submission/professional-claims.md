@@ -42,23 +42,23 @@ This separates the billing relationship (`Claim.provider`) from the clinical rel
 
 ```mermaid
 flowchart TD
-    Claim["<div style='text-align: center;'><strong>Claim</strong></div><u>item</u>: service lines<br><u>diagnosis</u>: ICD-10"]
+    Claim["<strong>Claim</strong><br/><u>item</u>: service lines<br><u>diagnosis</u>: ICD-10"]
 
-    Patient["<div style='text-align: center;'><strong>Patient</strong></div><u>name</u>, <u>birthDate</u>, <u>gender</u><br><u>address</u>"]
+    Patient["<strong>Patient</strong><br/><u>name</u>, <u>birthDate</u>, <u>gender</u><br><u>address</u>"]
 
-    BillingOrg["<div style='text-align: center;'><strong>Organization (Billing)</strong></div><u>name</u>, <u>identifier</u>: EIN<br><u>identifier</u>: NPI<br><u>telecom</u>: phone, <u>address</u>"]
+    BillingOrg["<strong>Organization (Billing)</strong><br/><u>name</u>, <u>identifier</u>: EIN<br><u>identifier</u>: NPI<br><u>telecom</u>: phone, <u>address</u>"]
 
-    Rendering["<div style='text-align: center;'><strong>Practitioner</strong> (rendering)</div><em>careTeam role: primary</em><br><u>identifier</u>: NPI<br><u>qualification</u>: taxonomy"]
+    Rendering["<strong>Practitioner</strong> (rendering)<br/><em>careTeam role: primary</em><br><u>identifier</u>: NPI<br><u>qualification</u>: taxonomy"]
 
-    Supervising["<div style='text-align: center;'><strong>Practitioner</strong> (supervising)</div><em>careTeam role: supervisor (optional)</em><br><u>identifier</u>: NPI"]
+    Supervising["<strong>Practitioner</strong> (supervising)<br/><em>careTeam role: supervisor (optional)</em><br><u>identifier</u>: NPI"]
 
-    Coverage["<div style='text-align: center;'><strong>Coverage</strong></div><u>subscriberId</u>, <u>relationship</u>"]
+    Coverage["<strong>Coverage</strong><br/><u>subscriberId</u>, <u>relationship</u>"]
 
-    Subscriber["<div style='text-align: center;'><strong>Patient (Subscriber)</strong></div><u>name</u>, <u>birthDate</u>, <u>gender</u>"]
+    Subscriber["<strong>Patient (Subscriber)</strong><br/><u>name</u>, <u>birthDate</u>, <u>gender</u>"]
 
-    PayerOrg["<div style='text-align: center;'><strong>Organization (Payer)</strong></div><u>name</u><br><u>identifier</u>: Stedi payer ID"]
+    PayerOrg["<strong>Organization (Payer)</strong><br/><u>name</u><br><u>identifier</u>: Stedi payer ID"]
 
-    Encounter["<div style='text-align: center;'><strong>Encounter</strong></div><u>period.start</u>"]
+    Encounter["<strong>Encounter</strong><br/><u>period.start</u>"]
 
     Claim -->|patient| Patient
     Claim -->|provider| BillingOrg
@@ -550,15 +550,15 @@ On success, the operation **returns the created `ClaimResponse`** resource. The 
 
 ```mermaid
 flowchart TD
-    Claim["<div style='text-align: center;'><strong>Claim</strong></div><u>status</u>: active<br><u>identifier</u>: stedi/claims = correlationId"]
+    Claim["<strong>Claim</strong><br/><u>status</u>: active<br><u>identifier</u>: stedi/claims = correlationId"]
 
-    ClaimResponse["<div style='text-align: center;'><strong>ClaimResponse</strong> (submission)</div><u>status</u>: active &middot; <u>outcome</u>: complete<br><u>identifier</u>: stedi/claims = correlationId<br><u>disposition</u>, <u>total</u>, <u>created</u>"]
+    ClaimResponse["<strong>ClaimResponse</strong> (submission)<br/><u>status</u>: active &middot; <u>outcome</u>: complete<br><u>identifier</u>: stedi/claims = correlationId<br><u>disposition</u>, <u>total</u>, <u>created</u>"]
 
-    Patient["<div style='text-align: center;'><strong>Patient</strong></div>"]
+    Patient["<strong>Patient</strong>"]
 
-    PayerOrg["<div style='text-align: center;'><strong>Organization (Payer)</strong></div>"]
+    PayerOrg["<strong>Organization (Payer)</strong>"]
 
-    Reports["<div style='text-align: center;'><strong>DocumentReference</strong> (277CA / 835 reports)</div><em>stored later by the claim-response flow</em>"]
+    Reports["<strong>DocumentReference</strong> (277CA / 835 reports)<br/><em>stored later by the claim-response flow</em>"]
 
     ClaimResponse -->|request| Claim
     ClaimResponse -->|patient| Patient

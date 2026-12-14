@@ -119,20 +119,33 @@ export function logBotCallerSmartScopes(request: BotExecutionRequest): void {
 }
 
 /**
- * Returns the HTTP request headers to pass to the bot as `event.headers`.
- * The bot acts with the access token that `executeBot` creates for the `runAs` membership,
- * so the caller's own Authorization header is removed.
+ * Returns the HTTP request headers to pass to the bot as `event.headers`, without the server's own login cookies.
+ * The caller's Authorization header is removed unless `opts.keepAuthorization` is set, since the bot acts with the
+ * access token that `executeBot` creates for the `runAs` membership.
  * @param req - The HTTP request.
- * @returns The HTTP request headers without the Authorization header.
+ * @param opts - Optional settings.
+ * @param opts.keepAuthorization - True to keep the Authorization header.
+ * @returns The HTTP request headers to pass to the bot.
  */
-export function getBotRequestHeaders(req: Request | FhirRequest): BotExecutionRequest['headers'] {
-  const { authorization: _authorization, ...headers } = req.headers ?? {};
+export function getBotRequestHeaders(
+  req: Request | FhirRequest,
+  opts?: { keepAuthorization?: boolean }
+): BotExecutionRequest['headers'] {
+  const { authorization, cookie: _cookie, ...headers } = req.headers ?? {};
+  if (opts?.keepAuthorization && authorization) {
+    headers.authorization = authorization;
+  }
+  const otherCookies = removeLoginCookies(req.headers?.cookie);
+  if (otherCookies) {
+    headers.cookie = otherCookies;
+  }
   return headers;
 }
 
 /**
  * Returns the default headers to add to the MedplumClient.
- * If the bot is configured to run as the user, then include the HTTP cookies from the request.
+ * If the bot is configured to run as the user, then include the HTTP cookies from the request,
+ * without the server's own login cookies.
  * Otherwise, no default headers are added.
  * @param req - The HTTP request.
  * @param bot - The bot resource.
@@ -141,11 +154,27 @@ export function getBotRequestHeaders(req: Request | FhirRequest): BotExecutionRe
 export function getBotDefaultHeaders(req: Request | FhirRequest, bot: WithId<Bot>): Record<string, string> | undefined {
   let defaultHeaders: Record<string, string> | undefined;
   if (bot.runAsUser) {
-    defaultHeaders = {
-      Cookie: req.headers?.cookie as string,
-    };
+    const cookie = removeLoginCookies(req.headers?.cookie);
+    defaultHeaders = cookie ? { Cookie: cookie } : {};
   }
   return defaultHeaders;
+}
+
+/**
+ * Removes the server's own login cookies, named `medplum-<client id>` by `sendLoginCookie`, from a Cookie header.
+ * They are only used by the OAuth authorize endpoint, not by bot code.
+ * @param cookie - The Cookie header value.
+ * @returns The remaining cookies, if any.
+ */
+function removeLoginCookies(cookie: string | undefined): string | undefined {
+  if (!cookie?.includes('medplum-')) {
+    return cookie;
+  }
+  const kept = cookie
+    .split(';')
+    .map((c) => c.trim())
+    .filter((c) => c && !c.startsWith('medplum-'));
+  return kept.length ? kept.join('; ') : undefined;
 }
 
 /**
