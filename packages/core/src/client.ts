@@ -3304,7 +3304,11 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
           resolve(result.profile);
           this.dispatchEvent({ type: 'profileRefreshed' });
         })
-        .catch(reject);
+        .catch((err) => {
+          this.profilePromise = undefined;
+          this.dispatchEvent({ type: 'change' });
+          reject(err);
+        });
     });
 
     this.dispatchEvent({ type: 'profileRefreshing' });
