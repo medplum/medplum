@@ -5,9 +5,10 @@ import type { Bot, Project, ProjectMembership, Reference } from '@medplum/fhirty
 import type { Request, Response } from 'express';
 import { Router } from 'express';
 import { executeBot } from '../bots/execute';
-import { canProjectReadBot, getBotBodyInput, sendBotResponse } from '../bots/utils';
+import { canProjectReadBot, getBotBodyInput, getBotRequestHeaders, sendBotResponse } from '../bots/utils';
 import { sendOutcome } from '../fhir/outcomes';
 import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
+import { getRawBody } from '../response-locals';
 
 /**
  * Handles HTTP requests for anonymous webhooks.
@@ -47,19 +48,18 @@ export const webhookHandler = async (req: Request, res: Response): Promise<void>
     return;
   }
 
-  const headers = req.headers as Record<string, string>;
-
   // Execute the bot
   // If the request is HTTP POST, then the body is the input
   // If the request is HTTP GET, then the query string is the input
-  const input = req.method === 'POST' ? getBotBodyInput(bot, req.body, res.locals.rawBody) : req.query;
+  const input = req.method === 'POST' ? getBotBodyInput(bot, req.body, getRawBody(res)) : req.query;
 
   const result = await executeBot({
     bot,
     runAs,
     input,
     contentType: req.header('content-type') as string,
-    headers,
+    // Webhook senders authenticate to the bot with their own Authorization header
+    headers: getBotRequestHeaders(req, { keepAuthorization: true }),
   });
 
   if (isOperationOutcome(result)) {

@@ -1,6 +1,6 @@
 {
   "name": "medplum-token-exchange-demo",
-  "version": "5.2.19",
+  "version": "5.2.20",
   "description": "Medplum Token Exchange Demo",
   "license": "Apache-2.0",
   "author": "Medplum <hello@medplum.com>",
@@ -19,9 +19,9 @@
     "trailingComma": "es5"
   },
   "devDependencies": {
-    "@medplum/core": "5.2.19",
-    "@medplum/eslint-config": "5.2.19",
-    "@types/node": "22.20.7",
+    "@medplum/core": "5.2.20",
+    "@medplum/eslint-config": "5.2.20",
+    "@types/node": "22.20.8",
     "tsx": "4.23.15",
     "typescript": "6.0.3"
   },

@@ -7,7 +7,7 @@ weight: 4510
 Medplum Provider can submit professional claims directly to [Candid Health](https://www.candidhealth.com) from a Visit's "Details & Billing" tab. Candid forwards the claim to the payer and reports its status back into Medplum. This video walks through the complete workflow, from billing setup to a submitted claim:
 
 <div class="responsive-iframe-wrapper">
-  <iframe width="560" height="315" src="https://www.youtube.com/embed/nG03K6Ps_mE"
+  <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/nG03K6Ps_mE"
     title="YouTube video player" frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
     referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>

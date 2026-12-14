@@ -15,7 +15,7 @@ blog_tags: [case-study, communications, scheduling, ai]
 To run that program, Everself built **Orbit**, a custom EHR on Medplum. The name captures the design philosophy: the care team orbits around the patient, who is the central focus of everything the system does.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/oyQv7C-tZZw?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/oyQv7C-tZZw?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ## Problem

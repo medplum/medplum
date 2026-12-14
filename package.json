@@ -1,6 +1,6 @@
 {
   "name": "root",
-  "version": "5.2.19",
+  "version": "5.2.20",
   "private": true,
   "workspaces": [
     "packages/*",
@@ -40,10 +40,10 @@
     }
   },
   "devDependencies": {
-    "@microsoft/api-documenter": "7.30.21",
-    "@microsoft/api-extractor": "7.60.2",
+    "@microsoft/api-documenter": "7.30.22",
+    "@microsoft/api-extractor": "7.61.0",
     "@types/jsdom": "30.0.0",
-    "@types/node": "22.20.7",
+    "@types/node": "22.20.8",
     "@vitejs/plugin-react": "6.3.1",
     "@vitest/coverage-v8": "4.1.12",
     "esbuild": "0.28.2",
@@ -55,12 +55,12 @@
     "shx": "0.4.0",
     "sort-package-json": "4.1.0",
     "source-map-explorer": "2.5.3",
-    "storybook": "11.0.2",
+    "storybook": "11.0.4",
     "tslib": "2.9.1",
     "tsx": "4.23.15",
-    "turbo": "2.11.13",
+    "turbo": "2.11.14",
     "typescript": "6.0.3",
-    "vite": "8.4.1",
+    "vite": "8.4.2",
     "vitest": "4.1.12",
     "vitest-websocket-mock": "0.5.0"
   },
