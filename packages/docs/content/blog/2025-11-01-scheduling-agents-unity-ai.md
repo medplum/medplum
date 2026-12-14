@@ -7,7 +7,7 @@ blog_tags: [community]
 ---
 
 <div class="responsive-iframe-wrapper">
-  <iframe width="560" height="315" src="https://www.youtube.com/embed/pbiJRr1GxDo" title="Scheduling Agents for Healthcare Operations: A Deep Dive with Unity AI" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+  <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/pbiJRr1GxDo" title="Scheduling Agents for Healthcare Operations: A Deep Dive with Unity AI" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 *Slideshow: [View Presentation](https://drive.google.com/file/d/1t4h8IthpimQlayRz6j5lyOuuMpYFHT0b/view?usp=sharing)*
@@ -25,7 +25,7 @@ This is a transcript summary of the October 2025 webinar with Medplum and Unity 
 **Cody:** Healthcare operations are fundamentally about **the coordination of scarce resources**—staff, equipment time, and physical space. While clinical algorithms for treatment are well-established, the logistics of getting the right patient to the right place at the right time remains a massive challenge.
 
 <div class="responsive-iframe-wrapper">
-  <iframe width="560" height="315" src="https://www.youtube.com/embed/pbiJRr1GxDo?start=740" title="Complex Scheduling Solutions" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+  <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/pbiJRr1GxDo?start=740" title="Complex Scheduling Solutions" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 **Cody:** Currently, this coordination is driven by **human-to-human negotiation**. A scheduler might make ten phone calls to confirm a single appointment. If a patient doesn't pick up, that scheduler rarely has the time to immediately find a backfill. The result is unused capacity, lost revenue for the clinic, and, most importantly, delayed care for patients.
@@ -35,7 +35,7 @@ This is a transcript summary of the October 2025 webinar with Medplum and Unity 
 ## The Role of Data Standardization (FHIR)
 
 <div class="responsive-iframe-wrapper">
-  <iframe width="560" height="315" src="https://www.youtube.com/embed/pbiJRr1GxDo?start=430" title="Data Standardization in Healthcare" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+  <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/pbiJRr1GxDo?start=430" title="Data Standardization in Healthcare" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 **Cody:** Automation requires **a high-fidelity representation of reality**. Dr. Herbert Simon once said that decision-makers can "satisfice" by finding optimum solutions for a simplified world or satisfactory solutions for a more realistic world. `FHIR` allows us to find solutions for the realistic world because it lets us model complex relationships without oversimplifying.
@@ -47,7 +47,7 @@ This is a transcript summary of the October 2025 webinar with Medplum and Unity 
 ## Architecture: Systems of Action
 
 <div class="responsive-iframe-wrapper">
-  <iframe width="560" height="315" src="https://www.youtube.com/embed/pbiJRr1GxDo?start=900" title="Technical Architecture & Tools" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+  <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/pbiJRr1GxDo?start=900" title="Technical Architecture & Tools" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 **Cody:** We use Medplum not just as a data store, but as a foundation for **a "system of action."** We model a confirmation request as a `FHIR` `Bundle` containing the `Appointment`, `Patient`, and `Organization`.
@@ -59,7 +59,7 @@ This is a transcript summary of the October 2025 webinar with Medplum and Unity 
 ## The Future: The Distributed EHR
 
 <div class="responsive-iframe-wrapper">
-  <iframe width="560" height="315" src="https://www.youtube.com/embed/pbiJRr1GxDo?start=1150" title="Future of EHRs & Scheduling" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+  <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/pbiJRr1GxDo?start=1150" title="Future of EHRs & Scheduling" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 **Cody:** Historically, EHRs were monolithic systems like Magic MUMPS. If you needed a specific feature, you hoped your vendor built it. Today, we are moving toward composability. I see a future of **"Distributed EHRs,"** where Medplum acts as a headless backend allowing specialized vertical applications—like Unity AI for scheduling—to sit on top of a shared data layer.
@@ -69,7 +69,7 @@ This is a transcript summary of the October 2025 webinar with Medplum and Unity 
 ## Community Q&A Highlights
 
 <div class="responsive-iframe-wrapper">
-  <iframe width="560" height="315" src="https://www.youtube.com/embed/pbiJRr1GxDo?start=1920" title="Q&A Session" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+  <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/pbiJRr1GxDo?start=1920" title="Q&A Session" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 **Cody:** During the Q&A, we discussed how referrals are handled. In our system, referrals are modeled as a `ServiceRequest`. We pick up that request and generate the downstream communication workflows to ensure the patient is scheduled, **closing the loop between providers**.

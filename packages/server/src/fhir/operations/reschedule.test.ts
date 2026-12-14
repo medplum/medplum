@@ -11,9 +11,11 @@ import {
   isResource,
   MEDPLUM_VERSION,
   OccurrenceChangedExtensionURI,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingBookedByOperationURI,
   ServiceTypeReferenceURI,
   setPrimaryProvider,
+  TIME_UNAVAILABLE_CODE,
   toServiceTypeCodeableConcepts,
 } from '@medplum/core';
 import type {
@@ -406,7 +408,14 @@ describe('Appointment/:id/$reschedule', () => {
     expect(response).toHaveStatus(400);
     expect(response.body).toMatchObject({
       resourceType: 'OperationOutcome',
-      issue: [{ details: { text: 'Requested time slot is not available' } }],
+      issue: [
+        {
+          details: {
+            coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
+            text: 'Requested time slot is not available',
+          },
+        },
+      ],
     });
 
     // The transaction rolled back, so the appointment still holds its original slots
@@ -1034,7 +1043,41 @@ describe('Appointment/:id/$reschedule', () => {
       {
         code: 'invalid',
         severity: 'error',
-        details: { text: 'Invalid schedule reference' },
+        details: { text: 'Invalid schedule reference; expected Schedule/<id>' },
+        expression: ['Parameters.schedule[0]'],
+      },
+    ]);
+  });
+
+  test('rejects a schedule reference that names a version', async () => {
+    const practitionerSchedule = await makeSchedule(practitioner);
+    const start = '2026-04-16T16:00:00.000Z'; // Thu 11am EST
+    const end = '2026-04-16T17:00:00.000Z';
+
+    const booked = await book(makeProposal({ start, end, schedules: [practitionerSchedule] }));
+
+    const response = await request
+      .post(`/fhir/R4/Appointment/${booked.id}/$reschedule`)
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'start', valueDateTime: '2026-04-16T18:00:00.000Z' },
+          {
+            name: 'schedule',
+            valueReference: {
+              reference: `Schedule/${practitionerSchedule.id}/_history/${practitionerSchedule.meta?.versionId}`,
+            },
+          },
+        ],
+      });
+
+    expect(response).toHaveStatus(400);
+    expect(response.body).toHaveProperty('issue', [
+      {
+        code: 'invalid',
+        severity: 'error',
+        details: { text: 'Invalid schedule reference; expected Schedule/<id>' },
         expression: ['Parameters.schedule[0]'],
       },
     ]);

@@ -15,7 +15,7 @@ Consider this common Medplum architectural pattern:
 
 ![On-Behalf-Of](on-behalf-of.webp)
 
-Your backend authenticates the person using your application's login system, resolves the corresponding Medplum membership, and attaches that context to outgoing Medplum requests. Derive the delegation header from the verified identity and authorized application context.
+Your backend authenticates the person using your application's login system, resolves the corresponding Medplum membership, and attaches that context to outgoing Medplum requests. Derive the delegation header from the verified identity and authorized application context. See [Server-to-Server Communication](/docs/auth/server-to-server-communication) for recommended practices.
 
 {{< warning title="Use On-Behalf-Of for FHIR API requests" >}}
 The safest use of On-Behalf-Of is for FHIR API requests under `/fhir/R4/`, where the delegated membership's access policy controls the response. Endpoints outside the FHIR API, such as `/auth/`, `/oauth2/`, `/admin/`, and `/scim/`, manage sessions, credentials, accounts, and project settings. They do not all handle delegation the same way. If your backend sends delegated requests to these endpoints, test each one with each type of delegated membership you use, and confirm the behavior before you release. See [Security Considerations](#security-considerations).
@@ -43,6 +43,26 @@ Include the header on every delegated request. Medplum resolves the delegation c
 Without the header, Medplum uses the application's own access. A valid header for a different user can delegate to that user. Reject requests with missing or inconsistent user context before calling Medplum, and do not forward an arbitrary delegation header supplied by the caller.
 
 Treat a rejected delegation request as a failure; do not retry it without the header. Keep privileged application operations separate from handlers serving user requests.
+
+### Lock down the application credential
+
+The On-Behalf-Of model is designed to use individual users' `ProjectMembership`s while authenticating through a single machine-to-machine user. We recommend configuring the `ClientApplication` used for server-to-server communication with a "least permissive" AccessPolicy, including IP access rules:
+
+```json
+{
+  "resourceType": "AccessPolicy",
+  "name": "On-Behalf-Of backend",
+  "resource": [],
+  "ipAccessRule": [
+    { "name": "Backend egress", "value": "203.0.113.10", "action": "allow" },
+    { "name": "Block everything else", "value": "*", "action": "block" }
+  ]
+}
+```
+
+- Delegated requests use only the delegated membership's access policy, so this policy doesn't limit what users can do.
+- Requests without the header can't read or write clinical data.
+- [IP Access Rules](/docs/access/ip-access-rules) are checked on every `client_credentials` token request and every Basic auth request.
 
 ### Live updates
 

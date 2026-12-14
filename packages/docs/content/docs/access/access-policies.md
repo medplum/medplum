@@ -576,7 +576,9 @@ Limit that user with resource `criteria` and a parameter on their [`ProjectMembe
 }
 ```
 
-The default Patient and RelatedPerson policies follow this shape for the clinical resource types in the FHIR Patient compartment. `Patient` is matched by id. `Communication` is matched on `sender` and `recipient`, because those are the references that place it in the FHIR Patient compartment. The other clinical types are matched with `_compartment=%patient`, as `Observation` and `Condition` are above.
+The default Patient and RelatedPerson policies follow this shape for the clinical resource types in the FHIR Patient compartment. `Patient` is matched by id. `Communication` is matched on `sender` and `recipient`, with the limits described below. The other clinical types are matched with `_compartment=%patient`, as `Observation` and `Condition` are above.
+
+On a `Communication` the patient received, they can only set `received` and move `status` to `completed`, which marks a message read or closes a thread. On a thread they received, the `sent` time can also be set to any time that is not in the future, so inboxes can track new replies, and `extension` can be updated, so per-participant read state can be recorded on the thread. Changes to other fields of a received `Communication` are not saved. A caregiver sends messages as their own `RelatedPerson` and must name the patient on each one. They can read messages the patient sent, but can change them only as a recipient would, and only when the patient is also a recipient. Messages sent by either one cannot name any other Patient.
 
 `RelatedPerson` records are read-only in both policies, so a patient or caregiver cannot add a contact or change which Patient one points at. The one exception is that a caregiver can update their own `RelatedPerson` profile, as long as its `patient` stays the same.
 
@@ -712,7 +714,7 @@ When you [invite a user](/docs/app/invite) without specifying an access policy, 
 
 {{< note title="Deploying Bots with a ClientApplication" >}}
 
-Because the `ClientApplication` default makes `Bot` read-only, a client with that policy cannot save or deploy Bots, for example with `medplum bot save` or `medplum bot deploy` (`Bot/$deploy` returns `403 Forbidden`). This applies to the default client of new projects. To deploy Bots from the CLI or a CI/CD pipeline, use a ClientApplication whose access policy grants write access to `Bot`.
+The `ClientApplication` default access policy makes `Bot` read-only, so clients with that policy, including the default client in new projects, cannot save or deploy Bots. Saving requires write access to `Bot`. The `$deploy` operation additionally requires project-administrator or super-administrator status. For CLI or CI/CD deployments, set `admin: true` on the deployment client's `ProjectMembership` and assign it an `AccessPolicy` that grants write access to `Bot`.
 
 {{< /note >}}
 

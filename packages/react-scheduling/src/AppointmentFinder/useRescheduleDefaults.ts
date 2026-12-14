@@ -174,7 +174,9 @@ async function loadDefaults(
   ]);
 
   const actors = await loadActors(medplum, schedules, signal);
-  const candidates = schedules.map((schedule) => toScheduleCandidate(schedule, service, actors)).filter(isDefined);
+  const candidates = schedules
+    .map((schedule) => toScheduleCandidate(schedule, service ? [service] : [], actors))
+    .filter(isDefined);
   // A move marks the first provider row primary, so the current primary opens there.
   const isPrimary = (candidate: ScheduleCandidate): boolean =>
     !!primaryReference && getCandidateActor(candidate).reference === primaryReference;

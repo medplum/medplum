@@ -15,9 +15,11 @@ import type {
 import type { Job } from 'bullmq';
 import express from 'express';
 import request from 'supertest';
+import type { MockInstance } from 'vitest';
 import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
-import { loadTestConfig } from '../../config/loader';
+import { getConfig, loadTestConfig } from '../../config/loader';
+import { DatabaseMode, getDatabasePool } from '../../database';
 import type { FileSystemStorage } from '../../storage/filesystem';
 import { getBinaryStorage } from '../../storage/loader';
 import {
@@ -34,6 +36,23 @@ import { getTestProjectSystemRepo } from '../repository/test-utils';
 import type { ExportParameters } from './export';
 import { exportResources, exportResourceType, parseExportParameters } from './export';
 import { BulkExporter } from './utils/bulkexporter';
+
+function spyOnDatabasePools(shardId: string): {
+  readerSpy: MockInstance;
+  writerSpy: MockInstance;
+  restore: () => void;
+} {
+  const readerSpy = vi.spyOn(getDatabasePool(DatabaseMode.READER, shardId), 'query');
+  const writerSpy = vi.spyOn(getDatabasePool(DatabaseMode.WRITER, shardId), 'query');
+  return {
+    readerSpy,
+    writerSpy,
+    restore: () => {
+      readerSpy.mockRestore();
+      writerSpy.mockRestore();
+    },
+  };
+}
 
 describe('Export', () => {
   const app = express();
@@ -614,5 +633,83 @@ describe('Export', () => {
     const patient = await repo.createResource<Patient>({ resourceType: 'Patient', active: true });
     await repo.deleteResource('Patient', patient.id);
     expect(await exportPatientsSince(accessToken, since, extra)).not.toHaveProperty('deleted');
+  });
+
+  test('transactionTime bounds the export to resources modified before it', async () =>
+    withTestContext(async () => {
+      const since = new Date().toISOString();
+      const before = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const exporter = new BulkExporter(systemRepo);
+      await exporter.start('http://example.com');
+
+      await sleep(5);
+      const after = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      await exportResourceType(exporter, 'Patient', 1000, since);
+      await sleep(5);
+      const updated = await systemRepo.updateResource<Patient>({ ...before, active: true });
+
+      const { project } = await createTestProject();
+      const job = await exporter.close(project);
+
+      const binary = await systemRepo.readResource<Binary>('Binary', exporter.writers.Patient.binary.id);
+      const content = await streamToString(await getBinaryStorage().readBinary(binary));
+      const ids = content
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line).id);
+      expect(ids).toContain(before.id);
+      expect(ids).not.toContain(after.id);
+
+      assert(job.transactionTime);
+      expect(job.transactionTime).toBe(exporter.transactionTime);
+      expect(Date.parse(job.transactionTime)).toBeLessThan(Date.parse(after.meta?.lastUpdated as string));
+      expect(Date.parse(job.transactionTime)).toBeLessThan(Date.parse(updated.meta?.lastUpdated as string));
+    }));
+
+  test('transactionTime subtracts the configured margin', async () =>
+    withTestContext(async () => {
+      const config = getConfig();
+      const original = config.bulkExportTransactionTimeMarginMs;
+      config.bulkExportTransactionTimeMarginMs = 60_000;
+      try {
+        const t0 = Date.now();
+        const exporter = new BulkExporter(systemRepo);
+        const t1 = Date.now();
+        const time = Date.parse(exporter.transactionTime);
+        expect(time).toBeGreaterThanOrEqual(t0 - 60_000);
+        expect(time).toBeLessThanOrEqual(t1 - 60_000);
+      } finally {
+        config.bulkExportTransactionTimeMarginMs = original;
+      }
+    }));
+
+  test('System export searches run on the reader pool', async () => {
+    const { accessToken, repo } = await createTestProject({
+      withAccessToken: true,
+      withRepo: true,
+      membership: { admin: true },
+    });
+    await repo.createResource<Patient>({ resourceType: 'Patient' });
+
+    const { readerSpy, writerSpy, restore } = spyOnDatabasePools(repo.shardId);
+    try {
+      const initRes = await request(app)
+        .get('/fhir/R4/$export?_type=Patient')
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(initRes).toHaveStatus(202);
+      await waitForAsyncJob(initRes.headers['content-location'], app, accessToken);
+      const statusRes = await request(app)
+        .get(new URL(initRes.headers['content-location']).pathname)
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(statusRes).toHaveStatus(200);
+      expect((statusRes.body.output as BulkDataExportOutput[]).map((o) => o.type)).toContain('Patient');
+
+      const selectsFrom = (spy: MockInstance): boolean =>
+        spy.mock.calls.some(([sql]) => typeof sql === 'string' && sql.includes('FROM "Patient"'));
+      expect(selectsFrom(readerSpy)).toBe(true);
+      expect(selectsFrom(writerSpy)).toBe(false);
+    } finally {
+      restore();
+    }
   });
 });

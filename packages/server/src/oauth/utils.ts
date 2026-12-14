@@ -810,9 +810,9 @@ export async function setLoginScope(systemRepo: SystemRepository, login: Login, 
 }
 
 export async function getAuthTokens(
-  user: WithId<User | ClientApplication>,
+  user: WithId<User | ClientApplication | Bot>,
   login: WithId<Login>,
-  profile: Reference<ProfileResource>,
+  profile: ProjectMembership['profile'],
   options?: {
     accessLifetime?: string;
     refreshLifetime?: string;

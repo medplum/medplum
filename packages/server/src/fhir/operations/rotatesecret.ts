@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { allOk, badRequest, forbidden, OperationOutcomeError } from '@medplum/core';
+import { AccessPolicyInteraction, allOk, badRequest, forbidden, notFound, OperationOutcomeError } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { ClientApplication } from '@medplum/fhirtypes';
 import { getAuthenticatedContext } from '../../context';
@@ -54,6 +54,13 @@ export async function rotateSecretHandler(req: FhirRequest): Promise<FhirRespons
   const clientApp = await systemRepo.withTransaction(
     async (txRepo) => {
       let clientApp = await txRepo.readResource<ClientApplication>('ClientApplication', req.params.id);
+      // The system repo is not limited to any Project: ensure the user's repo can read and update this client as well
+      if (!ctx.repo.canPerformInteraction(AccessPolicyInteraction.READ, clientApp)) {
+        throw new OperationOutcomeError(notFound);
+      }
+      if (!ctx.repo.canPerformInteraction(AccessPolicyInteraction.UPDATE, clientApp)) {
+        throw new OperationOutcomeError(forbidden);
+      }
       if (params.secret && params.secret === clientApp.secret) {
         clientApp = await txRepo.updateResource({
           ...clientApp,
@@ -74,5 +81,6 @@ export async function rotateSecretHandler(req: FhirRequest): Promise<FhirRespons
     { resourceTypes: 'ClientApplication', source: 'rotateSecretHandler' }
   );
 
-  return [allOk, buildOutputParameters(operation, clientApp)];
+  // The client was written by the system repo, so apply the caller's access policy before returning it
+  return [allOk, buildOutputParameters(operation, ctx.repo.removeHiddenFields(clientApp))];
 }

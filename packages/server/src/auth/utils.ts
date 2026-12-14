@@ -350,7 +350,7 @@ export async function clearMfaEmailCode(login: WithId<Login>): Promise<void> {
  * @param login - The login to attach the hashed code to.
  * @param user - The user to email.
  * @param project - The project the user is logging in to, if known. Supplies the
- * app name in the message and any project-level SMTP configuration.
+ * app name in the message, and the project-level SMTP configuration if the user is scoped to that project.
  */
 export async function sendMfaEmailCode(
   login: WithId<Login>,
@@ -384,7 +384,8 @@ export async function sendMfaEmailCode(
         '',
       ].join('\n'),
     },
-    project
+    // Like other account emails, use the project's relay only for a user scoped to that project
+    project && user.project?.reference === getReferenceString(project) ? project : undefined
   );
 }
 

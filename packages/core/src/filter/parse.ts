@@ -106,7 +106,7 @@ const fhirPathParserBuilder = initFhirPathParserBuilder();
  * @returns The AST representing the filters.
  */
 export function parseFilterParameter(input: string): FhirFilterExpression {
-  const parser = fhirPathParserBuilder.construct(tokenize(input));
+  const parser = fhirPathParserBuilder.construct(tokenize(input), input);
   parser.removeComments();
   const result = new FilterParameterParser(parser).parse();
   const extra = parser.peek();

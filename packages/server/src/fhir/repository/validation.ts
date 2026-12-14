@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { TypedValueWithPath, ValidatorOptions } from '@medplum/core';
 import {
+  AccessPolicyInteraction,
   badRequest,
   getReferenceString,
   isResource,
@@ -14,6 +15,7 @@ import type {
   CodeableConcept,
   Coding,
   Cron,
+  DicomInstance,
   OperationOutcomeIssue,
   ProjectMembership,
   Reference,
@@ -51,6 +53,10 @@ export async function validateRepositoryResource(
 
   if (resource.resourceType === 'ProjectMembership') {
     await validateProjectMembershipUser(repo, resource, existing as ProjectMembership | undefined);
+  }
+
+  if (resource.resourceType === 'DicomInstance') {
+    await validateDicomInstanceRaw(repo, resource, existing as DicomInstance | undefined);
   }
 
   if (repo.getConfig().strictMode) {
@@ -110,6 +116,43 @@ async function validateCronReferences(repo: Repository, cron: Cron): Promise<voi
       const { reference, path } = checks[i];
       throw new OperationOutcomeError(badRequest(`Cannot resolve '${reference.reference}'`, path));
     }
+  }
+}
+
+/**
+ * Rejects a `DicomInstance` whose `raw` file the author cannot read.
+ *
+ * The DICOM worker reads `raw` with the access of the instance's project rather than the author's, and
+ * stores the extracted frames for readers of the instance.
+ * @param repo - The repository writing the DicomInstance, carrying the author's access.
+ * @param instance - The DicomInstance being written.
+ * @param existing - On update, the stored version of the DicomInstance.
+ */
+async function validateDicomInstanceRaw(
+  repo: Repository,
+  instance: DicomInstance,
+  existing: DicomInstance | undefined
+): Promise<void> {
+  const reference = instance.raw;
+  if (repo.isSuperAdmin() || !reference?.reference || reference.reference === existing?.raw?.reference) {
+    return;
+  }
+
+  const binaryId = reference.reference.startsWith('Binary/') ? reference.reference.slice('Binary/'.length) : undefined;
+  if (binaryId && (await repo.canPerformInteractionById(AccessPolicyInteraction.READ, 'Binary', binaryId))) {
+    return;
+  }
+
+  // STOW-RS stores the file with a security context naming the instance before the instance exists, so the
+  // check above fails on create. A file of the same project bound to this instance is as readable as the
+  // instance itself once written.
+  const [binary] = await repo.getSystemRepo().readReferences([reference]);
+  if (
+    !isResource(binary, 'Binary') ||
+    binary.meta?.project !== instance.meta?.project ||
+    binary.securityContext?.reference !== getReferenceString(instance)
+  ) {
+    throw new OperationOutcomeError(badRequest(`Cannot resolve '${reference.reference}'`, 'DicomInstance.raw'));
   }
 }
 

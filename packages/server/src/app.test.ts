@@ -3,9 +3,10 @@
 import { badRequest, ContentType, getReferenceString, unsupportedMediaType } from '@medplum/core';
 import type { OperationOutcome, Patient } from '@medplum/fhirtypes';
 import express, { json } from 'express';
+import { setImmediate } from 'node:timers/promises';
 import request from 'supertest';
 import type { Mock, MockInstance } from 'vitest';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import { inviteUser } from './admin/invite';
 import { initApp, JSON_TYPE, shutdownApp } from './app';
 import { getConfig, loadTestConfig } from './config/loader';
@@ -14,6 +15,7 @@ import { getProjectSystemRepo } from './fhir/repo';
 import { GLOBAL_SHARD_ID } from './fhir/sharding';
 import { globalLogger } from './logger';
 import { generateAccessToken } from './oauth/keys';
+import * as oauthMiddleware from './oauth/middleware';
 import { getRateLimitRedis } from './redis';
 import type { TestRedisConfig } from './test.setup';
 import { createTestProject, deleteRedisKeys, getSuperAdminAccessToken, initTestAuth } from './test.setup';
@@ -313,6 +315,53 @@ describe('App', () => {
       expect(logObj).toMatchObject({ method: 'POST', path: '/fhir/R4/Patient', status: 400 });
     });
 
+    test('Logs caller identity when the client disconnects', async () => {
+      app.get('/test/hang', () => undefined);
+      const { accessToken, project, membership } = await createTestProject({ withAccessToken: true, withClient: true });
+      (process.stdout.write as Mock).mockClear();
+
+      await expect(
+        request(app)
+          .get('/test/hang')
+          .set('Authorization', 'Bearer ' + accessToken)
+          .timeout(100)
+      ).rejects.toThrow('Timeout');
+
+      const logObj = await vi.waitFor(() => {
+        const line = stdOutSpy.mock.calls.find((call) => call[0].includes('Request served'));
+        expect(line).toBeDefined();
+        return JSON.parse(line?.[0]);
+      });
+      expect(logObj).toMatchObject({
+        path: '/test/hang',
+        status: 408,
+        requestId: expect.any(String),
+        projectId: project.id,
+        profile: membership.profile.reference,
+      });
+    });
+
+    test('Logs request ID when the client disconnects during authentication', async () => {
+      const auth = Promise.withResolvers<undefined>();
+      const authSpy = vi.spyOn(oauthMiddleware, 'authenticateTokenImpl').mockReturnValue(auth.promise);
+      onTestFinished(() => authSpy.mockRestore());
+
+      await expect(request(app).get('/').set('X-Medplum-Log-Tag', 'my-end-user-1234').timeout(100)).rejects.toThrow(
+        'Timeout'
+      );
+
+      const logObj = await vi.waitFor(() => {
+        const line = stdOutSpy.mock.calls.find((call) => call[0].includes('Request served'));
+        expect(line).toBeDefined();
+        return JSON.parse(line?.[0]);
+      });
+      expect(logObj).toMatchObject({ status: 408, requestId: expect.any(String), logTag: 'my-end-user-1234' });
+
+      // Settle authentication so the request finishes before the app shuts down
+      auth.reject(new Error('Test authentication failure'));
+      await setImmediate();
+    });
+
     test('Logs authentication error', async () => {
       const { accessToken, membership, project } = await createTestProject({ withAccessToken: true, withClient: true });
 
@@ -414,7 +463,7 @@ describe('App', () => {
       const logLines = stdOutSpy.mock.calls.filter((call) => call[0].includes('Request served'));
       expect(logLines).toHaveLength(1);
       const logObj = JSON.parse(logLines[0][0]);
-      expect(logObj).toMatchObject({ status: 400 });
+      expect(logObj).toMatchObject({ status: 400, requestId: res.headers['x-request-id'] });
       expect(logObj.logTag).toBeUndefined();
     });
 

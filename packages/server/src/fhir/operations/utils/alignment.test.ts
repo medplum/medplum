@@ -386,6 +386,34 @@ describe('findAlignedSlotTimes', () => {
     ]);
   });
 
+  test('DST: finds wall-clock grid times on days the clocks change', () => {
+    const find = (interval: number, start: string, end: string): string[] => {
+      const alignment = { interval, offset: 0, timezone: 'America/New_York' };
+      const slots = findAlignedSlotTimes(
+        { start: new Date(start), end: new Date(end) },
+        { alignment, durationMinutes: 30 }
+      );
+      expect(slots.every((slot) => isAlignedToGrid(slot.start, alignment))).toBe(true);
+      return slots.map((slot) => slot.start.toISOString());
+    };
+
+    // Springing forward skips 2am, so the 120-minute grid resumes at 4am rather than 3am
+    expect(find(120, '2026-03-08T05:00:00Z', '2026-03-08T12:00:00Z')).toEqual([
+      '2026-03-08T05:00:00.000Z', // 12am EST
+      '2026-03-08T08:00:00.000Z', // 4am EDT
+      '2026-03-08T10:00:00.000Z', // 6am EDT
+    ]);
+
+    // Falling back repeats 1am–2am, so 1:30 happens twice and 3am still follows
+    expect(find(90, '2026-11-01T04:00:00Z', '2026-11-01T11:00:00Z')).toEqual([
+      '2026-11-01T04:00:00.000Z', // 12am EDT
+      '2026-11-01T05:30:00.000Z', // 1:30am EDT
+      '2026-11-01T06:30:00.000Z', // 1:30am EST
+      '2026-11-01T08:00:00.000Z', // 3am EST
+      '2026-11-01T09:30:00.000Z', // 4:30am EST
+    ]);
+  });
+
   test('errors when alignment is zero', () => {
     expect(() => {
       findAlignedSlotTimes(

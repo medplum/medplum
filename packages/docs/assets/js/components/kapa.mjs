@@ -1,4 +1,4 @@
-// Kapa AI widget integration, ported from the Docusaurus src/theme/Root.tsx.
+// Kapa AI widget integration.
 // The widget script and the window.Kapa call queue are in layouts/partials/head-tags.html.
 
 /** Host element the Kapa widget bundle appends to <body>. Its shadow root holds the whole UI. */

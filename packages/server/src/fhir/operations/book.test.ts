@@ -7,9 +7,11 @@ import {
   isDefined,
   MEDPLUM_VERSION,
   parseSearchRequest,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingBookedByOperationURI,
   SchedulingParametersURI,
   SchedulingSlotCapacityURI,
+  TIME_UNAVAILABLE_CODE,
   TimezoneExtensionURI,
   toServiceTypeCodeableConcepts,
 } from '@medplum/core';
@@ -772,7 +774,16 @@ describe('Appointment/$book', () => {
 
     expect(response.body).toMatchObject({
       resourceType: 'OperationOutcome',
-      issue: [{ severity: 'error', code: 'invalid', details: { text: 'Requested time slot is not available' } }],
+      issue: [
+        {
+          severity: 'error',
+          code: 'invalid',
+          details: {
+            coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
+            text: 'Requested time slot is not available',
+          },
+        },
+      ],
     });
     expect(response).toHaveStatus(400);
 

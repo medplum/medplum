@@ -9,6 +9,7 @@ import { withPath } from '../../../util/withpath';
 import { Repository } from '../../repo';
 import {
   applyExistingSlots,
+  assertScheduleReference,
   getSlotWriterRepo,
   intersectIntervals,
   intervalsExceedingCapacity,
@@ -115,6 +116,16 @@ describe('resolveAvailability', () => {
     expect(resolveAvailability(schedulingParameters, range, 'America/New_York')).toEqual([
       // Mon Dec 1, 3:20pm ET - Tue Dec 2, 1:20am ET
       { start: new Date('2025-12-01T20:20:00.000Z'), end: new Date('2025-12-02T06:20:00.000Z') },
+    ]);
+
+    // A range starting after midnight still includes the hours carried over from Monday
+    const tuesday = {
+      start: new Date('2025-12-02T00:00:00.000-05:00'),
+      end: new Date('2025-12-03T00:00:00.000-05:00'),
+    };
+    expect(resolveAvailability(schedulingParameters, tuesday, 'America/New_York')).toEqual([
+      // Tue Dec 2, 12am ET - 1:20am ET
+      { start: new Date('2025-12-02T05:00:00.000Z'), end: new Date('2025-12-02T06:20:00.000Z') },
     ]);
   });
 
@@ -1027,6 +1038,27 @@ describe('applyExistingSlots', () => {
     expect(applyExistingSlots({ availability, slots, range, capacity: 3 })).toEqual([
       { start: new Date('2025-12-01T10:00:00Z'), end: new Date('2025-12-01T12:00:00Z') },
     ]);
+  });
+});
+
+describe('assertScheduleReference', () => {
+  test('accepts only Schedule/<id>', () => {
+    const id = generateId();
+    expect(() => assertScheduleReference({ reference: `Schedule/${id}` }, 'path')).not.toThrow();
+
+    for (const reference of [
+      undefined,
+      `Schedule/${id}/_history/1`,
+      `Schedule/${id}/_history`,
+      `Schedule/${id}/`,
+      'Schedule/',
+      'Schedule?identifier=abc',
+      `Slot/${id}`,
+    ]) {
+      expect(() => assertScheduleReference({ reference }, 'path')).toThrow(
+        'Invalid schedule reference; expected Schedule/<id>'
+      );
+    }
   });
 });
 

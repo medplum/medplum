@@ -1,4 +1,4 @@
-{{- /* Plain text for /llms-full.txt: a Docusaurus-style admonition block */ -}}
+{{- /* Plain text for /llms-full.txt: a ::: admonition block */ -}}
 :::warning{{ with .Get "title" }}[{{ . }}]{{ end }}
 
 {{ trim .Inner "\n" }}

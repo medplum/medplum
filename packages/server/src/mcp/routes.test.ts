@@ -59,6 +59,13 @@ describe('MCP Routes', () => {
   test('Unauthenticated streamable HTTP', async () => {
     const res = await request(app).get('/mcp/stream');
     expect(res).toHaveStatus(401);
+
+    // RFC 9728 section 3.3: metadata from the challenge must name the exact requested URL as its resource
+    const metadataUrl = /resource_metadata="([^"]+)"/.exec(res.headers['www-authenticate'])?.[1] as string;
+    expect(metadataUrl).toBe(`${getConfig().baseUrl}.well-known/oauth-protected-resource/mcp/stream`);
+    const metadata = await request(app).get(new URL(metadataUrl).pathname);
+    expect(metadata).toHaveStatus(200);
+    expect(metadata.body.resource).toBe(`${getConfig().baseUrl}mcp/stream`);
   });
 
   test('Server Card and AI Catalog', async () => {

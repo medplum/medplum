@@ -73,6 +73,7 @@ The supported options that can be specified by a Super Admin in `Project.systemS
 | `enableFhirQuota`              | boolean | If true, the totalFhirQuota limit will be enforced, returning `429 Too Many Requests` errors when the limit is exceeded over a minute. Please note that as of `v4.1.6`, FHIR quotas are enabled by default.                               | true    |
 | `searchOnReader`               | boolean | If true, FHIR search requests (except in batch requests) are served by the reader database pool if available                                                                                                                              | false   |
 | `chainedSearchOnReader`        | boolean | If true, FHIR search requests with chained search parameters (except in batch requests) are served by the reader database pool if available                                                                                               | false   |
+| `searchOnReaderResourceTypes`  | string  | Comma-separated resource types, such as `AuditEvent,Provenance`. FHIR searches for these types (except in batch requests) use the reader pool                                                                                             |         |
 | `redactAuditEvents`            | boolean | If true, remove human-readable detail strings from AuditEvent resources saved to the database and logs                                                                                                                                    | false   |
 
 ## Open patient registration

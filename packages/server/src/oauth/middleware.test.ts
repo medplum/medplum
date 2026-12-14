@@ -95,7 +95,7 @@ describe('Auth middleware', () => {
   test('No auth header', async () => {
     const res = await request(app).get('/fhir/R4/Patient');
     expect(res.header['www-authenticate']).toBe(
-      `Bearer realm="${getConfig().baseUrl}", resource_metadata="${getConfig().baseUrl}.well-known/oauth-protected-resource"`
+      `Bearer realm="${getConfig().baseUrl}", resource_metadata="${getConfig().baseUrl}.well-known/oauth-protected-resource/fhir/R4/Patient"`
     );
     expect(res).toHaveStatus(401);
   });
@@ -103,9 +103,9 @@ describe('Auth middleware', () => {
   test('No auth header on project-scoped URL', async () => {
     const { baseUrl } = getConfig();
     const projectId = randomUUID();
-    const expected = `Bearer realm="${baseUrl}", resource_metadata="${baseUrl}projects/${projectId}/.well-known/oauth-protected-resource"`;
+    const expected = `Bearer realm="${baseUrl}", resource_metadata="${baseUrl}projects/${projectId}/.well-known/oauth-protected-resource/fhir/R4/Patient"`;
     for (const prefix of ['', '/api']) {
-      const res = await request(app).get(`${prefix}/projects/${projectId}/fhir/R4/Patient`);
+      const res = await request(app).get(`${prefix}/projects/${projectId}/fhir/R4/Patient?_count=1`);
       expect(res).toHaveStatus(401);
       expect(res.header['www-authenticate']).toBe(expected);
     }
@@ -131,7 +131,7 @@ describe('Auth middleware', () => {
     const res = await request(app).get('/fhir/R4/Patient').set('Authorization', 'Bearer foo');
     expect(res).toHaveStatus(401);
     expect(res.header['www-authenticate']).toBe(
-      `Bearer realm="${getConfig().baseUrl}", resource_metadata="${getConfig().baseUrl}.well-known/oauth-protected-resource"`
+      `Bearer realm="${getConfig().baseUrl}", resource_metadata="${getConfig().baseUrl}.well-known/oauth-protected-resource/fhir/R4/Patient"`
     );
   });
 

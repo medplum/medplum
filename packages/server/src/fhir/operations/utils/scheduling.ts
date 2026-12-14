@@ -17,8 +17,10 @@ import {
   OperationOutcomeError,
   Operator,
   resolveId,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingBookedByOperationURI,
   SchedulingSlotCapacityURI,
+  TIME_UNAVAILABLE_CODE,
   TimezoneExtensionURI,
 } from '@medplum/core';
 import type {
@@ -138,7 +140,9 @@ export function resolveAvailability(
   interval: Interval,
   timeZone: string
 ): Interval[] {
-  return eachDayOfInterval(interval, timeZone).flatMap((dayStart) => {
+  // Start a day early to include hours running past midnight into the interval
+  const days = eachDayOfInterval({ start: addMinutes(interval.start, -24 * 60), end: interval.end }, timeZone);
+  return days.flatMap((dayStart) => {
     const dayOfWeek = dayNames[dayStart.dayOfWeek];
     return schedulingParameters
       .get('availability')
@@ -832,12 +836,30 @@ async function validateAvailability(
           severity: 'error',
           code: 'invalid',
           details: {
+            coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
             text: 'Requested time slot is not available',
           },
           diagnostics,
         },
       ],
     });
+  }
+}
+
+/**
+ * Asserts that a Schedule reference has exactly the form `Schedule/<id>`. The latest Schedule is
+ * always read, and Slots are found by this form of the reference, so anything else (a version, a
+ * trailing segment, a conditional reference) would read a Schedule but miss its Slots.
+ * @param ref - The reference to check.
+ * @param path - The path to report if the reference is invalid.
+ */
+export function assertScheduleReference(
+  ref: Reference | undefined,
+  path: string
+): asserts ref is Reference<Schedule> & { reference: string } {
+  const [type, id, ...rest] = ref?.reference?.split('/') ?? [];
+  if (type !== 'Schedule' || !id || rest.length) {
+    throw new OperationOutcomeError(badRequest('Invalid schedule reference; expected Schedule/<id>', path));
   }
 }
 
@@ -883,9 +905,7 @@ export async function validateProposedAppointment(
   const scheduleRefs = uniqueOn(
     proposedSlots.map((slot) => withPath(slot.schedule, `${getPath(slot)}.schedule`)),
     (ref) => {
-      if (!ref.reference) {
-        throw new OperationOutcomeError(badRequest('Slot missing schedule reference', getPath(ref)));
-      }
+      assertScheduleReference(ref, getPath(ref));
       return ref.reference;
     }
   );

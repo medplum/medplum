@@ -1,6 +1,6 @@
 {{- /*
-  Algolia DocSearch meta tags, with the values Docusaurus emitted, so records from the Hugo site keep the facets
-  the search UI filters on (contextualSearch). The crawler copies docsearch:* meta tags onto each record.
+  Algolia DocSearch meta tags: the facets the search UI filters on (contextual search). The crawler copies
+  docsearch:* meta tags onto each record; the tag names and values match its config.
 */ -}}
 {{- $tag := "default" -}}
 {{- $isDocs := or (eq .Section "docs") (eq .Type "docs_tags") -}}

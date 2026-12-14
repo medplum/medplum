@@ -24,7 +24,7 @@ export const DEFAULT_ELIGIBILITY_SERVICE_TYPE: ServiceType = { code: '30', displ
 
 /**
  * Canonical URL of the ValueSet holding the service types the practice asks about in every eligibility check. It is
- * project-wide: one ValueSet, edited on the Billing Settings Eligibility tab and read by every check.
+ * project-wide: one ValueSet, edited on the Eligibility page of the billing settings and read by every check.
  */
 export const ELIGIBILITY_SERVICE_TYPES_VALUESET_URL = 'https://www.medplum.com/provider/eligibility-service-types';
 
@@ -70,6 +70,16 @@ export async function fetchX12ServiceTypes(medplum: MedplumClient): Promise<Serv
  * @returns The service types to ask about; Health Benefit Plan Coverage alone when the ValueSet is missing or names none.
  */
 export function getEligibilityServiceTypes(valueSet: ValueSet | undefined): ServiceType[] {
+  const saved = getSavedEligibilityServiceTypes(valueSet);
+  return saved.length ? saved : [DEFAULT_ELIGIBILITY_SERVICE_TYPE];
+}
+
+/**
+ * Reads the service types saved in the practice's eligibility ValueSet, without the default.
+ * @param valueSet - The eligibility service types ValueSet, or none when the practice has not saved one.
+ * @returns The saved service types; none when the ValueSet is missing or was saved cleared.
+ */
+export function getSavedEligibilityServiceTypes(valueSet: ValueSet | undefined): ServiceType[] {
   const seen = new Set<string>();
   const result: ServiceType[] = [];
   for (const include of valueSet?.compose?.include ?? []) {
@@ -83,7 +93,7 @@ export function getEligibilityServiceTypes(valueSet: ValueSet | undefined): Serv
       }
     }
   }
-  return result.length ? result : [DEFAULT_ELIGIBILITY_SERVICE_TYPE];
+  return result;
 }
 
 /**
@@ -110,11 +120,15 @@ export function buildEligibilityServiceTypeItems(
 }
 
 /**
- * Builds the `compose` of the eligibility service types ValueSet for the given service types.
+ * Builds the `compose` of the eligibility service types ValueSet for the given service types. A compose must include
+ * something, and an include without concepts means the whole CodeSystem, so a cleared pick has no compose at all.
  * @param serviceTypes - The service types to ask about.
- * @returns The ValueSet compose listing them.
+ * @returns The ValueSet compose listing them, or none when there are none.
  */
-export function buildEligibilityServiceTypesCompose(serviceTypes: readonly ServiceType[]): ValueSetCompose {
+export function buildEligibilityServiceTypesCompose(serviceTypes: readonly ServiceType[]): ValueSetCompose | undefined {
+  if (serviceTypes.length === 0) {
+    return undefined;
+  }
   return {
     include: [{ system: X12_SERVICE_TYPE_CODE_SYSTEM, concept: serviceTypes.map(toConcept) }],
   };
@@ -139,12 +153,21 @@ export function buildEligibilityServiceTypesValueSet(serviceTypes: readonly Serv
 
 /**
  * Builds the patch that replaces the service types of an existing eligibility service types ValueSet. The op is
- * `add`, which also sets `compose` on a ValueSet that has none, where `replace` would be rejected.
+ * `add`, which also sets `compose` on a ValueSet that has none, where `replace` would be rejected. Clearing the
+ * service types removes `compose`, or needs no op when there is none.
+ * @param valueSet - The ValueSet to patch.
  * @param serviceTypes - The service types to ask about.
- * @returns The JSON Patch operations.
+ * @returns The JSON Patch operations, empty when nothing changes.
  */
-export function buildEligibilityServiceTypesPatch(serviceTypes: readonly ServiceType[]): PatchOperation[] {
-  return [{ op: 'add', path: '/compose', value: buildEligibilityServiceTypesCompose(serviceTypes) }];
+export function buildEligibilityServiceTypesPatch(
+  valueSet: ValueSet,
+  serviceTypes: readonly ServiceType[]
+): PatchOperation[] {
+  const compose = buildEligibilityServiceTypesCompose(serviceTypes);
+  if (compose) {
+    return [{ op: 'add', path: '/compose', value: compose }];
+  }
+  return valueSet.compose ? [{ op: 'remove', path: '/compose' }] : [];
 }
 
 function toServiceType(code: string, display: string | undefined): ServiceType {
