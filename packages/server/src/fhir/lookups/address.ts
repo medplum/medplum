@@ -3,12 +3,14 @@
 import type { WithId } from '@medplum/core';
 import { formatAddress } from '@medplum/core';
 import type { Address, Resource, ResourceType, SearchParameter } from '@medplum/fhirtypes';
+import { systemResourceProjectId } from '../../constants';
 import type { PgQueryable } from '../sql';
 import { DeleteQuery } from '../sql';
 import type { LookupTableRow } from './lookuptable';
 import { LookupTable } from './lookuptable';
 
 export interface AddressTableRow extends LookupTableRow {
+  projectId: string;
   address: string | undefined;
   city: string | undefined;
   country: string | undefined;
@@ -65,6 +67,8 @@ export class AddressTable extends LookupTable {
     'Organization-address-use',
   ]);
 
+  // PENDING{v5.3}: Add `protected readonly hasProjectIdColumn = true;` once the v58 backfill has populated Address.projectId on every deployment
+
   /**
    * Returns the table name.
    * @returns The table name.
@@ -115,6 +119,7 @@ export class AddressTable extends LookupTable {
     for (const address of addresses) {
       const extracted = {
         resourceId: resource.id,
+        projectId: resource.meta?.project ?? systemResourceProjectId,
         // logical OR coalesce to ensure that empty strings are inserted as NULL
         address: formatAddress(address) || undefined, // formatAddress can return the empty string
         city: address.city?.trim() || undefined,

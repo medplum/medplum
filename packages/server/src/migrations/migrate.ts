@@ -632,7 +632,7 @@ function buildSearchIndexes(result: TableDefinition, resourceType: ResourceType)
 }
 
 function buildAddressTable(result: SchemaDefinition): void {
-  buildLookupTable(
+  const tableDefinition = buildLookupTable(
     result,
     'Address',
     ['address', 'city', 'country', 'postalCode', 'state', 'use'],
@@ -669,6 +669,7 @@ function buildAddressTable(result: SchemaDefinition): void {
       },
     ]
   );
+  addProjectIdToLookupTable(tableDefinition, { name: 'projectId', type: 'UUID' });
 }
 
 function buildContactPointTable(result: SchemaDefinition): void {
@@ -717,10 +718,13 @@ function buildHumanNameTable(result: SchemaDefinition): void {
       },
     ]
   );
+  addProjectIdToLookupTable(tableDefinition, { name: 'projectId', type: 'UUID', notNull: true });
+}
 
+function addProjectIdToLookupTable(tableDefinition: TableDefinition, projectIdColumn: ColumnDefinition): void {
   // Unscoped btree indexes stay for searches without a project filter; a multicolumn GIN index serves conditions
   // on any subset of its columns, so the scoped GIN indexes replace the unscoped ones
-  tableDefinition.columns.push({ name: 'projectId', type: 'UUID', notNull: true });
+  tableDefinition.columns.push(projectIdColumn);
   tableDefinition.indexes = tableDefinition.indexes.flatMap((index) => {
     if (index.columns[0] === 'resourceId') {
       return [index];

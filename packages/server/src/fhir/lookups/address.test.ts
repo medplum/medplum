@@ -7,8 +7,10 @@ import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
 import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
+import { systemResourceProjectId } from '../../constants';
+import { DatabaseMode, getDatabasePool } from '../../database';
 import { getLogger } from '../../logger';
-import { withTestContext } from '../../test.setup';
+import { createTestProject, withTestContext } from '../../test.setup';
 import { getTestProjectSystemRepo } from '../repository/test-utils';
 import type { PgQueryable } from '../sql';
 import type { AddressTableRow } from './address';
@@ -234,6 +236,19 @@ describe('Address Lookup Table', () => {
     expect(db.query).not.toHaveBeenCalled();
   });
 
+  test('Writes projectId to Address rows', () =>
+    withTestContext(async () => {
+      const { project, repo } = await createTestProject({ withRepo: true });
+      const patient = await repo.createResource<Patient>({
+        resourceType: 'Patient',
+        address: [{ line: [randomUUID()] }],
+      });
+
+      const db = getDatabasePool(DatabaseMode.WRITER, repo.shardId);
+      const rows = await db.query('SELECT "projectId" FROM "Address" WHERE "resourceId" = $1', [patient.id]);
+      expect(rows.rows).toStrictEqual([{ projectId: project.id }]);
+    }));
+
   test('extractValues defensive against nullish and empty string values', () => {
     const table = new AddressTable();
     const r1: WithId<Patient> = {
@@ -271,6 +286,7 @@ describe('Address Lookup Table', () => {
     expect(result2).toStrictEqual([
       {
         resourceId: '2',
+        projectId: systemResourceProjectId,
         address: 'Line 1, City 1, State 1, Postal 1',
         city: 'City 1',
         country: 'Country 1',
@@ -284,6 +300,7 @@ describe('Address Lookup Table', () => {
         country: undefined,
         postalCode: undefined,
         resourceId: '2',
+        projectId: systemResourceProjectId,
         state: undefined,
         use: undefined,
       },
@@ -293,6 +310,7 @@ describe('Address Lookup Table', () => {
         country: undefined,
         postalCode: undefined,
         resourceId: '2',
+        projectId: systemResourceProjectId,
         state: undefined,
         use: 'home',
       },
@@ -330,6 +348,7 @@ describe('Address Lookup Table', () => {
     expect(result3).toStrictEqual([
       {
         resourceId: '3',
+        projectId: systemResourceProjectId,
         address: 'Line 1, City 1, State 1, Postal 1',
         city: 'City 1',
         country: 'Country 1',
@@ -390,6 +409,7 @@ describe('Address Lookup Table', () => {
     expect(result).toStrictEqual([
       {
         resourceId: '1',
+        projectId: systemResourceProjectId,
         address: '500 Jefferson Street, San Francisco, CA, 94109',
         city: 'San Francisco',
         country: undefined,
@@ -399,6 +419,7 @@ describe('Address Lookup Table', () => {
       },
       {
         resourceId: '2',
+        projectId: systemResourceProjectId,
         address: '500 Jefferson Street, San Francisco, CA, 94109',
         city: 'San Francisco',
         country: undefined,
