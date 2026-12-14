@@ -24,7 +24,7 @@ type ConditionTab = 'existing' | 'new';
  * - opened / onClose: modal visibility.
  * - patient / encounter: the context a new diagnosis is created in.
  * - excludeCodes: diagnosis codes already on the encounter, left out of the existing list.
- * - onSubmit: called with a new, unsaved Condition from the New Diagnosis tab.
+ * - onSubmit: called with a new, unsaved Condition from the New Diagnosis tab; the form stays busy until it settles.
  * - onSelectExisting: called with the Condition chosen on the Existing Diagnosis tab.
  */
 export interface ConditionDialogProps {
@@ -33,7 +33,7 @@ export interface ConditionDialogProps {
   readonly patient: WithId<Patient>;
   readonly encounter: Encounter;
   readonly excludeCodes: string[];
-  readonly onSubmit: (condition: Condition) => void;
+  readonly onSubmit: (condition: Condition) => Promise<void>;
   readonly onSelectExisting: (condition: WithId<Condition>) => void;
 }
 
@@ -70,7 +70,7 @@ export default function ConditionModal(props: ConditionDialogProps): JSX.Element
     }
   }
 
-  const handleSubmit = (): void => {
+  const handleSubmit = async (): Promise<void> => {
     if (tab === 'existing') {
       if (existing) {
         onSelectExisting(existing);
@@ -106,7 +106,7 @@ export default function ConditionModal(props: ConditionDialogProps): JSX.Element
       HTTP_HL7_ORG + '/fhir/us/core/StructureDefinition/us-core-condition-problems-health-concerns'
     );
 
-    onSubmit(newCondition);
+    await onSubmit(newCondition);
   };
 
   return (

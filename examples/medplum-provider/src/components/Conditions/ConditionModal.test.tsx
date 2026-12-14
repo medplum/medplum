@@ -101,21 +101,24 @@ describe('ConditionModal', () => {
     expect(await screen.findByRole('radio', { name: 'J45.909 Asthma' })).toBeInTheDocument();
   });
 
-  test('stays on the new tab while the submitted diagnosis is saving', async () => {
+  test('stays on the new tab and blocks resubmit while the submitted diagnosis is saving', async () => {
     medplum.valueSetExpand = vi.fn().mockResolvedValue({
       resourceType: 'ValueSet',
       expansion: { contains: [{ code: 'A00.9', display: 'Cholera, unspecified' }] },
     });
-    const onSubmit = vi.fn();
+    const onSubmit = vi.fn(() => new Promise<void>(() => {}));
     const user = userEvent.setup();
     render(modal({ onSubmit }));
 
     await user.click(screen.getByRole('tab', { name: 'New Diagnosis' }));
     await user.type(await screen.findByRole('searchbox', { name: 'ICD-10 Code' }), 'cholera');
     await user.click(await screen.findByText('Cholera, unspecified'));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add Diagnosis' }));
+    const submit = within(screen.getByRole('dialog')).getByRole('button', { name: 'Add Diagnosis' });
+    await user.click(submit);
+    await user.click(submit);
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(submit).toBeDisabled();
     expect(screen.getByRole('tab', { name: 'New Diagnosis' })).toHaveAttribute('aria-selected', 'true');
   });
 });
