@@ -698,6 +698,15 @@ describe('External', () => {
     expect(res2).toHaveStatus(400);
     expect(fetchMock).not.toHaveBeenCalled();
 
+    const res3 = await request(app)
+      .post('/auth/external/start')
+      .type('json')
+      .send({ clientId: otherClient.id, codeChallenge: 'x', codeChallengeMethod: 'S256' });
+    expect(res3).toHaveStatus(200);
+    expect(new URL(res3.body.url).searchParams.get('redirect_uri')).toBe(
+      getConfig().baseUrl + 'auth/external/' + otherClient.id
+    );
+
     await withTestContext(async () => {
       const otherRepo = await getProjectSystemRepo(otherProject);
       otherProject = await otherRepo.updateResource<Project>({ ...otherProject, setting: undefined });
