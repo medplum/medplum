@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient, WithId } from '@medplum/core';
-import { getReferenceString } from '@medplum/core';
+import { getExtension, getReferenceString, SchedulingSlotCapacityURI } from '@medplum/core';
 import type { HealthcareService, Slot } from '@medplum/fhirtypes';
 import { resolveBookingGeometry } from '../bookingGeometry';
 import type { DateTimeRange } from '../types';
@@ -47,10 +47,22 @@ function overlaps(slot: Slot, range: DateTimeRange): boolean {
 }
 
 /**
+ * The capacity a booked Slot was made under, read as the server reads it (`getSlotCapacity`
+ * in the server's scheduling utils): missing or malformed means 1.
+ * @param slot - The booked Slot.
+ * @returns Its capacity, at least 1.
+ */
+function getSlotCapacity(slot: Slot): number {
+  const value = getExtension(slot, SchedulingSlotCapacityURI)?.valuePositiveInt;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : 1;
+}
+
+/**
  * Finds what a manually entered time clashes with, so the form can say so.
  *
  * Advisory only: it never decides whether a booking may go ahead, only what it would
- * sit on top of.
+ * sit on top of. A time counts as taken once its bookings reach the strictest capacity among
+ * the new visit and the bookings it overlaps, as the server counts it.
  *
  * Reports Slots, meaning booked visits, blocked time and buffers. It does **not**
  * report a time falling outside the schedule's configured hours, which would mean
@@ -87,8 +99,9 @@ export async function findBookingConflicts(options: FindBookingConflictsOptions)
       }
 
       const { slotCapacity } = resolveBookingGeometry(service, candidate.schedule);
-      const booked = overlapping.filter((slot) => slot.status !== 'free').length;
-      return booked >= slotCapacity ? { schedule, label, kind: 'appointment' } : undefined;
+      const booked = overlapping.filter((slot) => slot.status !== 'free');
+      const limit = Math.min(slotCapacity, ...booked.map(getSlotCapacity));
+      return booked.length >= limit ? { schedule, label, kind: 'appointment' } : undefined;
     })
   );
 

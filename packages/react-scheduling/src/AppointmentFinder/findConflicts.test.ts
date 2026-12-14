@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient, WithId } from '@medplum/core';
-import { setScheduleSchedulingParameter } from '@medplum/core';
+import { SchedulingSlotCapacityURI, setScheduleSchedulingParameter } from '@medplum/core';
 import type { Schedule, Slot } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { DrRiveraSchedule, UltrasoundImagingService } from '../stories/scheduling';
@@ -15,8 +15,9 @@ function candidate(schedule: WithId<Schedule>): ScheduleCandidate {
   return { schedule, actorResource: undefined };
 }
 
-function slot(start: string, end: string, status: Slot['status']): Slot {
+function slot(start: string, end: string, status: Slot['status'], capacity = 1): Slot {
   return {
+    ...(capacity > 1 && { extension: [{ url: SchedulingSlotCapacityURI, valuePositiveInt: capacity }] }),
     resourceType: 'Slot',
     schedule: { reference: `Schedule/${DrRiveraSchedule.id}` },
     start,
@@ -101,8 +102,8 @@ describe('findBookingConflicts', () => {
 
     test('stays quiet while there is still room', async () => {
       found = [
-        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy'),
-        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy'),
+        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy', 3),
+        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy', 3),
       ];
       // Warning on the first of three would cry wolf on every second booking.
       await expect(conflicts(capacity3)).resolves.toEqual([]);
@@ -110,9 +111,27 @@ describe('findBookingConflicts', () => {
 
     test('warns once the capacity is used up', async () => {
       found = [
-        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy'),
-        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy'),
-        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy'),
+        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy', 3),
+        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy', 3),
+        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy', 3),
+      ];
+      await expect(conflicts(capacity3)).resolves.toEqual([
+        "Overlaps an existing appointment on Dr. Maya Rivera's schedule",
+      ]);
+    });
+
+    test('warns about a single visit booked under a lower capacity', async () => {
+      // Unstamped, so booked at capacity 1: the server lets nothing share its time.
+      found = [slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy')];
+      await expect(conflicts(capacity3)).resolves.toEqual([
+        "Overlaps an existing appointment on Dr. Maya Rivera's schedule",
+      ]);
+    });
+
+    test('takes the strictest capacity among the visits it overlaps', async () => {
+      found = [
+        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy', 3),
+        slot('2026-08-17T14:00:00.000Z', '2026-08-17T14:30:00.000Z', 'busy', 2),
       ];
       await expect(conflicts(capacity3)).resolves.toEqual([
         "Overlaps an existing appointment on Dr. Maya Rivera's schedule",
