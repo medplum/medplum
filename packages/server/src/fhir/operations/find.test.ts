@@ -2207,14 +2207,14 @@ describe('Appointment/$find', () => {
       response.body.entry?.map((entry) => new Date(entry.resource?.start as string).toISOString()) ?? [];
     const mondayAt = (time: string): string => new Date(`2026-03-16T${time}:00-04:00`).toISOString();
 
-    async function makeFreeSlot(schedule: Schedule, start: string, end: string): Promise<void> {
+    async function makeFreeSlot(schedule: Schedule, start: string, end: string, day = '2026-03-16'): Promise<void> {
       await systemRepo.createResource<Slot>({
         resourceType: 'Slot',
         meta: { project: project.id },
         schedule: createReference(schedule),
         status: 'free',
-        start: mondayAt(start),
-        end: mondayAt(end),
+        start: new Date(`${day}T${start}:00-04:00`).toISOString(),
+        end: new Date(`${day}T${end}:00-04:00`).toISOString(),
       });
     }
 
@@ -2227,15 +2227,6 @@ describe('Appointment/$find', () => {
 
       const midMorning = await find([schedule], { start: mondayAt('10:00'), end: mondayAt('12:00') });
       expect(startsOf(midMorning)).toEqual([mondayAt('10:30')]);
-
-      // Each later week of a series is checked against its own grid
-      const series = await makeRequest({
-        ...monday,
-        'service-type-reference': `HealthcareService/${anchoredVisit.id}`,
-        schedule: `Schedule/${schedule.id}`,
-        'occurrence-count': '2',
-      });
-      expect(startsOf(series)).toEqual(startsOf(response));
     });
 
     test('free Slots touching no hours start their own grids, however narrow the search', async () => {
@@ -2252,6 +2243,31 @@ describe('Appointment/$find', () => {
 
       const afternoon = await find([schedule], { start: mondayAt('16:00'), end: mondayAt('18:00') });
       expect(startsOf(afternoon)).toEqual(['16:20', '16:30'].map(mondayAt));
+    });
+
+    test("offers a series only at times on each week's own grid", async () => {
+      const findSeries = (schedule: Schedule): ReturnType<typeof makeRequest> =>
+        makeRequest({
+          ...monday,
+          'service-type-reference': `HealthcareService/${anchoredVisit.id}`,
+          schedule: `Schedule/${schedule.id}`,
+          'occurrence-count': '2',
+        });
+      const nextMonday = '2026-03-23';
+      const hoursStarts = ['08:30', '09:30', '10:30', '13:00', '14:00'];
+
+      const sameEachWeek = await makeSchedule([{ service: anchoredVisit, availability: splitDay }]);
+      await makeFreeSlot(sameEachWeek, '15:10', '16:10');
+      await makeFreeSlot(sameEachWeek, '15:10', '16:10', nextMonday);
+      const response = await findSeries(sameEachWeek);
+      expect(response).toHaveStatus(200);
+      expect(startsOf(response)).toEqual([...hoursStarts, '15:10'].map(mondayAt));
+
+      // Next Monday's free Slot is open at 15:10, but continues the afternoon's grid instead
+      const shifted = await makeSchedule([{ service: anchoredVisit, availability: splitDay }]);
+      await makeFreeSlot(shifted, '15:10', '16:10');
+      await makeFreeSlot(shifted, '15:00', '16:10', nextMonday);
+      expect(startsOf(await findSeries(shifted))).toEqual(hoursStarts.map(mondayAt));
     });
 
     test('rejects more than one schedule, or a nonzero alignmentOffset', async () => {

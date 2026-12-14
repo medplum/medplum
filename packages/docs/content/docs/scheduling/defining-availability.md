@@ -150,7 +150,7 @@ Different grids can offer overlapping start times. For example, a free Slot cove
 
 How a lunch break is written matters. A gap between two `availability` entries restarts the grid after lunch. A busy Slot inside one entry keeps the morning's grid running into the afternoon.
 
-Changing availability moves the grid. Appointments booked under the old hours stay where they are, and may leave gaps that no new start time fills.
+Changing availability or free Slots moves the grid. Appointments booked under the old grid stay where they are, and may leave gaps that no new start time fills. Booking itself never moves the grid.
 
 Current limitations of `availability-start`:
 
