@@ -93,7 +93,10 @@ export function canReadResourceType(accessPolicy: AccessPolicy, resourceType: Re
  * @deprecated Use accessPolicySupportsInteraction() instead.
  */
 export function canWriteResourceType(accessPolicy: AccessPolicy, resourceType: ResourceType): boolean {
-  if (protectedResourceTypes.includes(resourceType)) {
+  if (
+    protectedResourceTypes.includes(resourceType) ||
+    isSuperAdminOnlyInteraction(resourceType, AccessPolicyInteraction.UPDATE)
+  ) {
     return false;
   }
   return accessPolicySupportsInteraction(accessPolicy, AccessPolicyInteraction.UPDATE, resourceType);

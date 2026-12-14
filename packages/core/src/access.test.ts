@@ -15,6 +15,7 @@ import {
   canReadResourceType,
   canWriteResource,
   canWriteResourceType,
+  isSuperAdminOnlyInteraction,
   satisfiedAccessPolicies,
   satisfiedAccessPolicy,
 } from './access';
@@ -69,6 +70,19 @@ describe('Access', () => {
     indexSearchParameterBundle(readJson('fhir/r4/search-parameters.json') as Bundle<SearchParameter>);
   });
 
+  test('isSuperAdminOnlyInteraction', () => {
+    expect(isSuperAdminOnlyInteraction('SmartAppLaunch', AccessPolicyInteraction.UPDATE)).toBe(true);
+    expect(isSuperAdminOnlyInteraction('SmartAppLaunch', AccessPolicyInteraction.DELETE)).toBe(true);
+    expect(isSuperAdminOnlyInteraction('SmartAppLaunch', AccessPolicyInteraction.CREATE)).toBe(false);
+    expect(isSuperAdminOnlyInteraction('SmartAppLaunch', AccessPolicyInteraction.READ)).toBe(false);
+    expect(isSuperAdminOnlyInteraction('SmartAppLaunch', AccessPolicyInteraction.VREAD)).toBe(false);
+    expect(isSuperAdminOnlyInteraction('SmartAppLaunch', AccessPolicyInteraction.HISTORY)).toBe(false);
+    expect(isSuperAdminOnlyInteraction('SmartAppLaunch', AccessPolicyInteraction.SEARCH)).toBe(false);
+
+    expect(isSuperAdminOnlyInteraction('Patient', AccessPolicyInteraction.UPDATE)).toBe(false);
+    expect(isSuperAdminOnlyInteraction('Patient', AccessPolicyInteraction.DELETE)).toBe(false);
+  });
+
   test('canReadResourceType', () => {
     expect(canReadResourceType(nullPolicy, 'Patient')).toBe(false);
 
@@ -86,11 +100,13 @@ describe('Access', () => {
     expect(canWriteResourceType(wildcardPolicy, 'Enterprise')).toBe(false);
     expect(canWriteResourceType(wildcardPolicy, 'Login')).toBe(false);
     expect(canWriteResourceType(wildcardPolicy, 'Patient')).toBe(true);
+    expect(canWriteResourceType(wildcardPolicy, 'SmartAppLaunch')).toBe(false);
 
     expect(canWriteResourceType(restrictedPolicy, 'CapabilityStatement')).toBe(false);
     expect(canWriteResourceType(restrictedPolicy, 'Enterprise')).toBe(false);
     expect(canWriteResourceType(restrictedPolicy, 'Login')).toBe(false);
     expect(canWriteResourceType(restrictedPolicy, 'Patient')).toBe(false);
+    expect(canWriteResourceType(restrictedPolicy, 'SmartAppLaunch')).toBe(false);
     expect(canWriteResourceType(restrictedPolicy, 'Observation')).toBe(true);
     expect(canWriteResourceType(restrictedPolicy, 'Practitioner')).toBe(false);
     expect(canWriteResourceType(restrictedPolicy, 'Communication')).toBe(true);
