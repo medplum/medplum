@@ -63,6 +63,13 @@ describe('generateTypeScriptDefinition', () => {
     );
   });
 
+  test('Deprecated type of a choice element', () => {
+    indexStructureDefinitionBundle(readJson('fhir/r4/profiles-medplum.json') as Bundle);
+    const result = generateTypeScriptDefinition(getDataType('Bot'), { getValueSetValues: () => [] });
+    expect(result).toMatch(/\* @deprecated\n\s*\*\/\n\s*cronTiming\?: Timing;/);
+    expect(result).not.toMatch(/\* @deprecated\n\s*\*\/\n\s*cronString\?: string;/);
+  });
+
   test('No elements', () => {
     expect(generateTypeScriptDefinition({ name: 'Empty', type: 'Empty', elements: {} } as any)).toBeUndefined();
   });

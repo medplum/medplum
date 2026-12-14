@@ -4,6 +4,7 @@ import type { TypedValueWithPath, ValidatorOptions } from '@medplum/core';
 import {
   AccessPolicyInteraction,
   badRequest,
+  deepEquals,
   getReferenceString,
   isResource,
   isValidCronString,
@@ -12,6 +13,7 @@ import {
   validateResource,
 } from '@medplum/core';
 import type {
+  Bot,
   CodeableConcept,
   Coding,
   Cron,
@@ -46,6 +48,10 @@ export async function validateRepositoryResource(
   resource: Resource,
   existing?: Resource
 ): Promise<void> {
+  if (resource.resourceType === 'Bot') {
+    validateBotCronTiming(resource, existing as Bot | undefined);
+  }
+
   if (resource.resourceType === 'Cron') {
     validateCronString(resource);
     await validateCronReferences(repo, resource);
@@ -74,6 +80,23 @@ export async function validateRepositoryResource(
         err,
       });
     }
+  }
+}
+
+/**
+ * Rejects setting the deprecated `Bot.cronTiming`, which v6 removes.
+ *
+ * An unchanged `cronTiming` still saves, so a Bot that post-deploy migration v58 has not yet moved
+ * onto `cronString` stays editable, and removing it is always allowed.
+ * TODO(v6): delete along with `Bot.cronTiming`.
+ * @param bot - The Bot being written.
+ * @param existing - On update, the stored version of the Bot.
+ */
+function validateBotCronTiming(bot: Bot, existing: Bot | undefined): void {
+  if (bot.cronTiming && !deepEquals(bot.cronTiming, existing?.cronTiming)) {
+    throw new OperationOutcomeError(
+      badRequest('Bot.cronTiming is deprecated and will be removed in v6; use cronString instead', 'Bot.cronTiming')
+    );
   }
 }
 
