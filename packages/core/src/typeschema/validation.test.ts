@@ -382,9 +382,8 @@ describe('FHIR resource validation', () => {
         },
       ],
     };
-    // The base ContactPoint constraint (cpt-2) also reports the missing system
     expect(() => validateResource(patient, { profile: patientProfile })).toThrow(
-      'Missing required property (Patient.telecom[0].system)'
+      new OperationOutcomeError(validationError('Missing required property', ['Patient.telecom[0].system']))
     );
   });
 
@@ -1733,8 +1732,28 @@ describe('FHIR resource validation', () => {
     });
 
     function expectLogged(key: string): void {
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`Constraint ${key} not met`));
+      expect(warn).toHaveBeenCalledWith(
+        'Type constraint violation',
+        expect.objectContaining({ issue: expect.stringContaining(`Constraint ${key} not met`) })
+      );
     }
+
+    test('uses the provided logger instead of console', () => {
+      const logger = { warn: vi.fn() };
+      const observation: Observation = {
+        resourceType: 'Observation',
+        status: 'final',
+        code: { text: 'test' },
+        subject: { reference: '#missing' },
+        contained: [patientP],
+      };
+      expect(validateResource(observation, { logger })).toHaveLength(0);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Type constraint violation',
+        expect.objectContaining({ issue: expect.stringContaining('Constraint ref-1 not met') })
+      );
+      expect(warn).not.toHaveBeenCalled();
+    });
 
     test('ref-1 logs local reference with no matching contained resource', () => {
       const observation: Observation = {

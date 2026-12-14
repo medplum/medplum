@@ -188,7 +188,7 @@ export async function validateRepositoryResourceStrictly(repo: Repository, resou
   const context = repo.getConfig();
 
   // Prepare validator options
-  let options: ValidatorOptions | undefined;
+  let options: ValidatorOptions = { logger };
   if (context.validateTerminology) {
     const tokens = Object.create(null);
     options = { ...options, collect: { tokens } };
@@ -208,7 +208,7 @@ export async function validateRepositoryResourceStrictly(repo: Repository, resou
   }
 
   // (Optionally) check any required terminology bindings found
-  if (context.validateTerminology && options?.collect?.tokens) {
+  if (context.validateTerminology && options.collect?.tokens) {
     await validateTerminology(repo, options.collect.tokens, issues);
     if (issues.some((iss) => iss.severity === 'error')) {
       throw new OperationOutcomeError({ resourceType: 'OperationOutcome', issue: issues });

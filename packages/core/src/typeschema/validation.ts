@@ -8,6 +8,7 @@ import { getElementName, getPairedElementKey, getPrimitiveExtensionKey } from '.
 import type { FhirPathAtom } from '../fhirpath/atoms';
 import { evalFhirPathTyped } from '../fhirpath/parse';
 import { getTypedPropertyValue, toTypedValue } from '../fhirpath/utils';
+import type { ILogger } from '../logger';
 import {
   OperationOutcomeError,
   createConstraintIssue,
@@ -123,6 +124,11 @@ export interface ValidatorOptions {
     tokens?: Record<string, TypedValueWithPath[]>;
   };
   base64BinaryMaxBytes?: number;
+  /**
+   * Receives non-fatal findings, such as violations of log-only type constraints.
+   * Defaults to `console`.
+   */
+  logger?: Pick<ILogger, 'warn'>;
 }
 
 export function validateResource(resource: Resource, options?: ValidatorOptions): OperationOutcomeIssue[] {
@@ -143,6 +149,7 @@ class ResourceValidator implements CrawlerVisitor {
   private readonly rootResourceStack: Resource[];
   private readonly schema: InternalTypeSchema;
   private readonly base64BinaryMaxBytes: number;
+  private readonly logger: Pick<ILogger, 'warn'>;
   private readonly collect: ValidatorOptions['collect'];
 
   constructor(typedValue: TypedValue, options?: ValidatorOptions) {
@@ -161,6 +168,7 @@ class ResourceValidator implements CrawlerVisitor {
     }
     this.base64BinaryMaxBytes = options?.base64BinaryMaxBytes ?? 1 * 1024 * 1024;
     this.collect = options?.collect;
+    this.logger = options?.logger ?? console;
   }
 
   currentResource(): Resource | undefined {
@@ -194,12 +202,14 @@ class ResourceValidator implements CrawlerVisitor {
   onEnterObject(_path: string, obj: TypedValueWithPath, schema: InternalTypeSchema): void {
     // Constraints defined on the type itself (e.g. `ref-1` and `ref-2` on Reference). The root is checked in `validate()`,
     // and inner (backbone) types have no `kind`: their constraints are the parent element's, checked in `visitProperty()`.
-    // Log-only for now: violations are reported via `console.warn` but do not fail validation.
     if (schema.kind && obj.value !== this.root.value) {
       const issueCount = this.issues.length;
       this.constraintsCheck(obj, schema);
       for (const issue of this.issues.splice(issueCount)) {
-        console.warn(`Type constraint violation (log-only): ${issue.details?.text} (${issue.expression?.[0]})`);
+        this.logger.warn(`Type constraint violation`, {
+          issue: issue.details?.text,
+          expression: issue.expression?.[0],
+        });
       }
     }
   }
