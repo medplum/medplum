@@ -690,20 +690,16 @@ describe('SchedulingWorkspace booking', () => {
       return screen.getByRole('button', { name: label });
     }
 
-    test("Shades the visit type's hours until someone is named, then the times offered", async () => {
+    test("Shades nothing until someone is named, not even the visit type's hours, then the times offered", async () => {
       setup();
       expect(shading()).toBe('none');
 
       await chooseImagingService();
-      expect(shading()).toBe(
-        ['17', '18', '19', '20', '21']
-          .map((day) => `2026-08-${day}T13:00:00.000Z/2026-08-${day}T16:00:00.000Z`)
-          .join(',')
-      );
-      expect(screen.getByTestId('shading')).toHaveAttribute('data-color', 'grape');
+      expect(shading()).toBe('none');
 
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       expect(shading()).toBe(`${OFFERED_9_00}/2026-08-18T13:45:00.000Z,${OFFERED_11_00}/2026-08-18T15:30:00.000Z`);
+      expect(screen.getByTestId('shading')).toHaveAttribute('data-color', 'grape');
 
       fireEvent.click(screen.getByRole('button', { name: 'hover shading' }));
       fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));

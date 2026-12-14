@@ -79,7 +79,6 @@ export function BookingPane(props: BookingPaneProps): JSX.Element {
         hover={hover}
         drawn={draft.chosen}
         label="Draft New Appointment"
-        range={range}
       />
       <AppointmentBookingForm
         {...formProps}

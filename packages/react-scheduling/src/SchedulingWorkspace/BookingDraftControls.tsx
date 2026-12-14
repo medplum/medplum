@@ -6,7 +6,6 @@ import type { JSX } from 'react';
 import { useContext, useMemo } from 'react';
 import type { BookingDraft } from '../AppointmentFinder/useBookingDraft';
 import { formatZonedTime } from '../timezones';
-import type { DateTimeRange } from '../types';
 import type { CalendarDraft } from './CalendarControl';
 import {
   CalendarClicks,
@@ -26,8 +25,6 @@ export interface BookingDraftControlsProps {
   readonly drawn: Appointment | undefined;
   /** Names the time drawn in place of its patient. */
   readonly label: string;
-  /** The days the calendar draws, shaded where the visit could go. */
-  readonly range: DateTimeRange | undefined;
 }
 
 /**
@@ -38,9 +35,9 @@ export interface BookingDraftControlsProps {
  * @returns The calendar controls.
  */
 export function BookingDraftControls(props: BookingDraftControlsProps): JSX.Element {
-  const { draft, hover, drawn, label, range } = props;
+  const { draft, hover, drawn, label } = props;
   const shown = useContext(CalendarControlActive);
-  const { shading, shadingColor } = useBookingShading({ draft, formShown: shown, range });
+  const { shading, shadingColor } = useBookingShading({ draft, formShown: shown });
   const { previewedAppointment } = hover;
 
   const drafts = useMemo(
