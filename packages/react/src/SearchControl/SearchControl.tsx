@@ -36,7 +36,7 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import type { JSX, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Container } from '../Container/Container';
 import { Modal } from '../Modal/Modal';
 import { OperationOutcomeAlert } from '../OperationOutcomeAlert/OperationOutcomeAlert';
@@ -52,7 +52,7 @@ import { getPaginationControlProps } from '../utils/pagination';
 import classes from './SearchControl.module.css';
 import { getFieldDefinitions } from './SearchControlField';
 import { addFilter, buildFieldNameString, DEFAULT_SORT_RULES, getOpString, renderValue, setPage } from './SearchUtils';
-import { useColumnResize } from './useColumnResize';
+import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, useColumnResize } from './useColumnResize';
 
 export class SearchChangeEvent extends Event {
   readonly definition: SearchRequest;
@@ -164,7 +164,14 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
     ...fields.map((field) => fieldColumnKey(field.name)),
     ...(props.additionalColumns ?? []).map((col) => extraColumnKey(col.name)),
   ];
-  const { activeKey, tableStyle, startResize, onHandleKeyDown, getColumnStyle } = useColumnResize(columnKeys);
+  const {
+    widths: columnWidths,
+    activeKey,
+    tableStyle,
+    startResize,
+    onHandleKeyDown,
+    getColumnStyle,
+  } = useColumnResize(columnKeys);
 
   const total = memoizedSearch.total ?? 'accurate';
 
@@ -512,6 +519,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                     <ColumnResizeHandle
                       columnKey={fieldColumnKey(field.name)}
                       label={buildFieldNameString(field.name)}
+                      width={columnWidths[fieldColumnKey(field.name)]}
                       active={activeKey === fieldColumnKey(field.name)}
                       onResizeStart={startResize}
                       onKeyDown={onHandleKeyDown}
@@ -530,6 +538,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                   <ColumnResizeHandle
                     columnKey={extraColumnKey(col.name)}
                     label={col.name}
+                    width={columnWidths[extraColumnKey(col.name)]}
                     active={activeKey === extraColumnKey(col.name)}
                     onResizeStart={startResize}
                     onKeyDown={onHandleKeyDown}
@@ -705,18 +714,40 @@ function extraColumnKey(name: string): string {
 function ColumnResizeHandle(props: {
   readonly columnKey: string;
   readonly label: string;
+  /** Width the user has set for the column, if any. */
+  readonly width: number | undefined;
   readonly active: boolean;
   readonly onResizeStart: (columnKey: string, e: PointerEvent) => void;
   readonly onKeyDown: (columnKey: string, e: KeyboardEvent) => void;
 }): JSX.Element {
+  // A focusable separator needs aria-valuenow, so track the header's rendered width until the user sets one.
+  const ref = useRef<HTMLDivElement>(null);
+  const [measuredWidth, setMeasuredWidth] = useState<number>();
+  useEffect(() => {
+    const th = ref.current?.closest('th');
+    if (!th) {
+      return undefined;
+    }
+    const observer = new ResizeObserver(() => setMeasuredWidth(th.getBoundingClientRect().width));
+    observer.observe(th);
+    return () => observer.disconnect();
+  }, []);
+  const width = props.width ?? measuredWidth;
+
   return (
     <div
+      ref={ref}
       className={classes.resizeHandle}
       data-testid={`column-resize-${props.columnKey}`}
       data-active={props.active || undefined}
       role="separator"
       aria-orientation="vertical"
       aria-label={`Resize ${props.label} column`}
+      aria-valuenow={
+        width === undefined ? undefined : Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, Math.round(width)))
+      }
+      aria-valuemin={MIN_COLUMN_WIDTH}
+      aria-valuemax={MAX_COLUMN_WIDTH}
       title="Drag to resize column"
       tabIndex={0}
       onPointerDown={(e) => props.onResizeStart(props.columnKey, e)}

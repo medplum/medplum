@@ -1237,4 +1237,19 @@ describe('SearchControl', () => {
     expect(screen.getByTestId('column-resize-field:name')).toBeInTheDocument();
     expect(screen.getByTestId('column-resize-extra:Custom')).toBeInTheDocument();
   });
+
+  test('Column resize handle is a focusable separator with a current value', async () => {
+    await setup({ search: { resourceType: 'Patient', fields: ['id', 'name'] } });
+
+    expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
+    const handle = screen.getByRole('separator', { name: 'Resize Name column' });
+    expect(handle).toHaveAttribute('tabindex', '0');
+    expect(handle).toHaveAttribute('aria-valuemin', '60');
+    expect(handle).toHaveAttribute('aria-valuemax', '2000');
+
+    await act(async () => {
+      fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    });
+    expect(handle).toHaveAttribute('aria-valuenow', '60');
+  });
 });

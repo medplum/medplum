@@ -4,6 +4,7 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent a
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const MIN_COLUMN_WIDTH = 60;
+export const MAX_COLUMN_WIDTH = 2000;
 export const KEYBOARD_RESIZE_STEP = 10;
 
 /** Attribute that marks a header cell as a column whose width is tracked by {@link useColumnResize}. */
@@ -119,7 +120,7 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
         endDrag();
         return;
       }
-      const next = Math.max(MIN_COLUMN_WIDTH, drag.startWidth + (e.clientX - drag.startX));
+      const next = clampWidth(drag.startWidth + (e.clientX - drag.startX));
       pendingRef.current = { columnKey: drag.columnKey, width: next };
       if (rafRef.current !== undefined) {
         cancelAnimationFrame(rafRef.current);
@@ -192,7 +193,7 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
       e.preventDefault();
       e.stopPropagation();
       const current = freezeWidths(e.currentTarget, columnKey);
-      applyWidth(columnKey, Math.max(MIN_COLUMN_WIDTH, current + delta));
+      applyWidth(columnKey, clampWidth(current + delta));
     },
     [freezeWidths, applyWidth]
   );
@@ -221,4 +222,8 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
   }
 
   return { widths, activeKey, tableStyle, startResize, onHandleKeyDown, getColumnStyle };
+}
+
+function clampWidth(width: number): number {
+  return Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, width));
 }
