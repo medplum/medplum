@@ -716,6 +716,15 @@ describe('External', () => {
     expect(res2).toHaveStatus(400);
     expect(fetchMock).not.toHaveBeenCalled();
 
+    const res3 = await request(app)
+      .post('/auth/external/start')
+      .type('json')
+      .send({ clientId: otherClient.id, codeChallenge: 'x', codeChallengeMethod: 'S256' });
+    expect(res3).toHaveStatus(200);
+    expect(new URL(res3.body.url).searchParams.get('redirect_uri')).toBe(
+      getConfig().baseUrl + 'auth/external/' + otherClient.id
+    );
+
     await withTestContext(async () => {
       const otherRepo = await getProjectSystemRepo(otherProject);
       otherProject = await otherRepo.updateResource<Project>({ ...otherProject, setting: undefined });
@@ -1384,6 +1393,29 @@ describe('External', () => {
       const res3 = await request(app).get(callbackUrl);
       expect(res3).toHaveStatus(400);
       expect(res3.body.issue[0].details.text).toBe('Invalid state');
+    });
+
+    test('Client identity provider with legacyExternalAuth uses the shared callback', async () => {
+      const res = await start({
+        clientId: externalAuthClient.id,
+        redirectUri,
+        codeChallenge,
+        codeChallengeMethod,
+        scope: 'openid email',
+      });
+      expect(res).toHaveStatus(200);
+      const url = new URL(res.body.url);
+      expect(url.searchParams.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external');
+      expect(url.searchParams.get('scope')).toBe('openid email');
+
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email)));
+      const res2 = await request(app).get(
+        appendQueryParams('/auth/external', { code: randomUUID(), state: url.searchParams.get('state') as string })
+      );
+      expect(res2).toHaveStatus(302);
+      const tokenBody = new URLSearchParams(fetchMock.mock.calls[0][1]?.body as string);
+      expect(tokenBody.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external');
     });
 
     test('Identity provider PKCE uses a server-side verifier', async () => {
