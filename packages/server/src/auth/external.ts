@@ -119,7 +119,7 @@ export async function externalStartHandler(req: Request, res: Response): Promise
     domainConfig = await getDomainConfiguration(loginRequest.domain);
   }
 
-  const { idp } = await getIdentityProvider(loginRequest, domainConfig, callbackClientId);
+  const { idp, client } = await getIdentityProvider(loginRequest, domainConfig, callbackClientId);
   if (!idp?.authorizeUrl || !idp.clientId) {
     sendOutcome(res, badRequest('Identity provider not found'));
     return;
@@ -147,10 +147,7 @@ export async function externalStartHandler(req: Request, res: Response): Promise
   url.searchParams.set('client_id', idp.clientId);
   url.searchParams.set('redirect_uri', getExternalCallbackUrl(req, callbackClientId));
   // Matches the scope sent by `getExternalAuthRedirectUri` (client) and `isExternalAuth` (domain)
-  url.searchParams.set(
-    'scope',
-    (callbackClientId === undefined ? undefined : loginRequest.scope) ?? 'openid profile email'
-  );
+  url.searchParams.set('scope', (client?.identityProvider ? loginRequest.scope : undefined) ?? 'openid profile email');
   url.searchParams.set('state', state);
   if (idpVerifier) {
     url.searchParams.set('code_challenge', hashCode(idpVerifier));

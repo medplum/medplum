@@ -1378,10 +1378,17 @@ describe('External', () => {
     });
 
     test('Client identity provider with legacyExternalAuth uses the shared callback', async () => {
-      const res = await start({ clientId: externalAuthClient.id, redirectUri, codeChallenge, codeChallengeMethod });
+      const res = await start({
+        clientId: externalAuthClient.id,
+        redirectUri,
+        codeChallenge,
+        codeChallengeMethod,
+        scope: 'openid email',
+      });
       expect(res).toHaveStatus(200);
       const url = new URL(res.body.url);
       expect(url.searchParams.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external');
+      expect(url.searchParams.get('scope')).toBe('openid email');
 
       fetchMock.mockClear();
       fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email)));
