@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import {
+  AccessPolicyInteraction,
   badRequest,
   ContentType,
   flatMapFilter,
+  forbidden,
   isNotFound,
   notFound,
   OperationOutcomeError,
@@ -70,13 +72,25 @@ bulkDataRouter.get('/export/:id', async (req: Request, res: Response) => {
 });
 
 bulkDataRouter.delete('/export/:id', async (req: Request, res: Response) => {
+  const ctx = getAuthenticatedContext();
   const id = singularize(req.params.id) ?? '';
   const bulkDataExport = await getExportResource(id);
 
   if (bulkDataExport.status !== 'cancelled') {
-    bulkDataExport.status = 'cancelled';
-    const { repo } = getAuthenticatedContext();
-    await repo.updateResource(bulkDataExport);
+    // As in AsyncJob/$cancel: authorize against the stored job with the caller's repo, then change
+    // only the status with the system repo. Writing the whole job back through the caller's repo
+    // recomputes its accounts, and a job has no patient to take them from, so the access policy
+    // compartment it was created in is dropped: a caller whose AsyncJob access is limited to that
+    // compartment is refused, and any other caller strips the job out of the compartment.
+    const { resourceType } = bulkDataExport;
+    if (!(await ctx.repo.canPerformInteractionById(AccessPolicyInteraction.UPDATE, resourceType, id))) {
+      res.status(403).json(forbidden);
+      return;
+    }
+    await ctx.systemRepo.patchResource(resourceType, id, [
+      { op: 'test', path: '/status', value: bulkDataExport.status },
+      { op: 'add', path: '/status', value: 'cancelled' },
+    ]);
   }
 
   res.sendStatus(202);
