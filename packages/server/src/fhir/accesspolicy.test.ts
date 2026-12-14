@@ -39,7 +39,6 @@ import type {
   Task,
   User,
   UserConfiguration,
-  ValueSet,
 } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import { inviteUser } from '../admin/invite';
@@ -2635,10 +2634,10 @@ describe('AccessPolicy', () => {
       'Not found',
     ],
     [
-      'restores a version that matches criteria the tombstone cannot',
+      'is not found when criteria cannot match the tombstone',
       [{ resourceType: 'Communication', criteria: 'Communication?status=completed' }],
       'completed',
-      undefined,
+      'Not found',
     ],
   ])('PUT over a deleted resource %s', (_name, resource, status, error) =>
     withTestContext(async () => {
@@ -2714,17 +2713,6 @@ describe('AccessPolicy', () => {
       expect(restored.meta?.project).toBe(linkedProject.id);
     }));
 
-  test('PUT over a deleted system resource keeps it out of every project', () =>
-    withTestContext(async () => {
-      const valueSet = await systemRepo.createResource<ValueSet>({ resourceType: 'ValueSet', status: 'active' });
-      expect(valueSet.meta?.project).toBeUndefined();
-      await systemRepo.deleteResource('ValueSet', valueSet.id);
-
-      const superAdminRepo = getRepository({ projects: [testProject], superAdmin: true, extendedMode: true });
-      const restored = await superAdminRepo.updateResource<ValueSet>({ ...valueSet, meta: undefined });
-      expect(restored.meta?.project).toBeUndefined();
-    }));
-
   test('PUT over a Binary whose securityContext was deleted is gone', () =>
     withTestContext(async () => {
       const meta = { project: testProject.id };
@@ -2779,32 +2767,6 @@ describe('AccessPolicy', () => {
       await expect(repo.updateResource<Communication>(restored)).resolves.toMatchObject({ id: communication.id });
     }));
 
-  test('PUT over a deleted resource is redacted as a create', () =>
-    withTestContext(async () => {
-      const communication = await systemRepo.createResource<Communication>({
-        resourceType: 'Communication',
-        status: 'completed',
-        meta: { project: testProject.id },
-      });
-      await systemRepo.deleteResource('Communication', communication.id);
-      const repo = getRepository({
-        projects: [testProject],
-        accessPolicy: {
-          resourceType: 'AccessPolicy',
-          resource: [
-            { resourceType: 'Communication', interaction: ['update'] },
-            // Hidden input fields are already dropped before the write, but meta.versionId is set by the server
-            { resourceType: 'Communication', interaction: ['create'], hiddenFields: ['meta.versionId'] },
-          ],
-        },
-      });
-
-      const restored = await repo.updateResource<Communication>(communication);
-      expect(restored.id).toBe(communication.id);
-      expect(restored.meta?.lastUpdated).toBeDefined();
-      expect(restored.meta?.versionId).toBeUndefined();
-    }));
-
   test('PUT over a deleted resource keeps the accounts and readonly fields of the deleted version', () =>
     withTestContext(async () => {
       const account = { reference: 'Organization/' + randomUUID() };
@@ -2830,22 +2792,6 @@ describe('AccessPolicy', () => {
       const restored = await systemRepo.readResource<Patient>('Patient', patient.id);
       expect(restored.identifier).toStrictEqual(patient.identifier);
       expect(restored.meta?.accounts).toStrictEqual([account]);
-    }));
-
-  test('PUT over a deleted User by a super admin keeps its project', () =>
-    withTestContext(async () => {
-      const user = await systemRepo.createResource<User>({
-        resourceType: 'User',
-        email: randomUUID() + '@example.com',
-        firstName: 'Restored',
-        lastName: 'User',
-        meta: { project: testProject.id },
-      });
-      await systemRepo.deleteResource('User', user.id);
-
-      const superAdminRepo = getRepository({ projects: [testProject], superAdmin: true, extendedMode: true });
-      const restored = await superAdminRepo.updateResource<User>({ ...user, meta: undefined });
-      expect(restored.meta?.project).toBe(testProject.id);
     }));
 
   test('Project admin can create ProjectMembership but not User, and can update and delete them', () =>

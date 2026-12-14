@@ -2030,7 +2030,7 @@ describe('Subscription Worker', () => {
       await expect(repo.search(subscriptionEvents)).resolves.toMatchObject({ entry: [] });
 
       // Create membership for Bot in Subscription Project
-      await systemRepo.createResource<ProjectMembership>({
+      await repo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
         project: createReference(project),
         user: createReference(bot),

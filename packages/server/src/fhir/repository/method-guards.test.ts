@@ -66,7 +66,7 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'handleStorage',
   'writeToDatabase',
   'checkExistingResource',
-  'checkRestorable',
+  'readDeletedVersion',
   'canUpdateExisting',
   'isNotModified',
   'getPermittedProjectIds',
