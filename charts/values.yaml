@@ -58,7 +58,7 @@ deployment:
   replicaCount: 1
   image:
     repository: medplum/medplum-server
-    tag: '5.2.19'
+    tag: '5.2.20'
   env:
     # - name: SQL_DEBUG
     #   value: '*'
