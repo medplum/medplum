@@ -356,24 +356,17 @@ function ownProjectWriteConstraint(membership: ProjectMembership): Expression {
 }
 
 /**
- * Write constraints for ProjectMembership writes by project admins:
- * - `project` must match the resource's `meta.project`, so a membership cannot claim membership in another project.
- * - Bot and ClientApplication memberships must have `user` equal to `profile`, as created by the bot and client
- *   endpoints. Otherwise the membership could grant a Bot or ClientApplication identity to a different User.
- * @returns The write constraint expressions.
+ * Write constraint for ProjectMembership writes by project admins: Bot and ClientApplication memberships must have
+ * `user` equal to `profile`, as created by the bot and client endpoints. Otherwise the membership could grant a Bot
+ * or ClientApplication identity to a different User.
+ *
+ * Membership `project` needs no constraint here: on create, `ownProjectWriteConstraint` pins it to the admin's own
+ * Project, and on update/restore `project` is a readonly field carried over from the previous version.
  */
-function membershipWriteConstraints(): Expression[] {
-  return [
-    {
-      language: 'text/fhirpath',
-      expression: `project.reference = 'Project/' + meta.project`,
-    },
-    {
-      language: 'text/fhirpath',
-      expression: `profile.where(reference.startsWith('Bot/') or reference.startsWith('ClientApplication/')).all(reference = %after.user.reference)`,
-    },
-  ];
-}
+const botMembershipWriteConstraint: Expression = {
+  language: 'text/fhirpath',
+  expression: `profile.where(reference.startsWith('Bot/') or reference.startsWith('ClientApplication/')).all(reference = %after.user.reference)`,
+};
 
 // Project admins can read, update, and delete Users and memberships, but cannot create Users through the FHIR API
 const adminNoCreateInteractions: AccessPolicyResource['interaction'] = [
@@ -436,14 +429,14 @@ function applyProjectAdminAccessPolicy(
         resourceType: 'ProjectMembership',
         criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
         interaction: ['create'],
-        writeConstraint: [ownProjectWriteConstraint(membership), ...membershipWriteConstraints()],
+        writeConstraint: [ownProjectWriteConstraint(membership), botMembershipWriteConstraint],
       },
       {
         resourceType: 'ProjectMembership',
         criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
         readonlyFields: ['project', 'user'],
         interaction: adminNoCreateInteractions,
-        writeConstraint: membershipWriteConstraints(),
+        writeConstraint: [botMembershipWriteConstraint],
       },
       {
         resourceType: 'UserSecurityRequest',
