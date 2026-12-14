@@ -86,7 +86,7 @@
   margin-top: 2rem;
 }
 
-/* "Recent posts" sidebar (layouts/partials/blog/sidebar.html), in Docusaurus's 3 / 7 / 2 column split */
+/* "Recent posts" sidebar (layouts/partials/blog/sidebar.html), in a 3 / 7 / 2 column split */
 .blog-sidebar {
   flex: 0 0 25%;
   padding: 0 16px;
@@ -142,7 +142,7 @@
   }
 }
 
-/* Below Docusaurus's 997px breakpoint the blog sidebar is hidden */
+/* Below the 997px breakpoint the blog sidebar is hidden */
 @media (max-width: 996px) {
   .blog-sidebar {
     display: none;
