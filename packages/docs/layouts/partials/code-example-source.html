@@ -47,7 +47,7 @@
     {{- $indent = int (math.Min $indent (len (index (findRE `^[ \t]*` . 1) 0))) -}}
   {{- end -}}
 {{- end -}}
-{{- /* Docusaurus's magic comments (// or # highlight-next-line, highlight-start, highlight-end) mark lines to
+{{- /* Magic comments (// or # highlight-next-line, highlight-start, highlight-end) mark lines to
   highlight; drop them and collect the line numbers they mark, counted without them */ -}}
 {{- $code := slice -}}
 {{- $highlight := slice -}}

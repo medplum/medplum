@@ -902,11 +902,14 @@ describe('FHIR Repo Transactions', () => {
 
       if (isolation === 'serializable') {
         await expect(repo.searchResources(parseSearchRequest(criteria))).resolves.toHaveLength(1);
-        expect(search1).toHaveBeenCalledTimes(winner === 'first' ? 1 : 2);
-        expect(search2).toHaveBeenCalledTimes(winner === 'second' ? 1 : 2);
-        // create only called on first attempt regardless of winning; second attempt finds the existing patient
-        expect(create1).toHaveBeenCalledTimes(1);
-        expect(create2).toHaveBeenCalledTimes(1);
+        const [loserSearch, loserCreate] = winner === 'first' ? [search2, create2] : [search1, create1];
+        // Both first attempts created the patient, so the loser's first attempt must have been rolled back.
+        // Its retry starts after the winner commits and finds the existing patient instead of creating another.
+        expect(loserSearch.mock.calls.length).toBeGreaterThanOrEqual(2);
+        expect(loserCreate).toHaveBeenCalledTimes(1);
+        // The winner is not asserted. SSI locks the index pages the search scanned, so a concurrent serializable
+        // Patient insert from another test file that lands on the same page and commits first makes the winner a
+        // pivot (loser -rw-> winner -rw-> other); Postgres then aborts and retries the winner's first attempt.
       } else {
         // repeatable read does not protect against the both txns making the same search; only serializable does
         await expect(repo.searchResources(parseSearchRequest(criteria))).resolves.toHaveLength(2);

@@ -37,13 +37,13 @@ popd
 # Download Shawl exe
 rm -f shawl-$SHAWL_VERSION-win64.zip
 wget https://github.com/mtkennerly/shawl/releases/download/$SHAWL_VERSION/shawl-$SHAWL_VERSION-win64.zip
-unzip shawl-$SHAWL_VERSION-win64.zip
+/c/Windows/System32/tar.exe -xf shawl-$SHAWL_VERSION-win64.zip
 mv shawl.exe dist/shawl-$SHAWL_VERSION-$MEDPLUM_GIT_SHORTHASH-win64.exe
 
 # Download Shawl legal
 rm -f shawl-$SHAWL_VERSION-legal.zip
 wget https://github.com/mtkennerly/shawl/releases/download/$SHAWL_VERSION/shawl-$SHAWL_VERSION-legal.zip
-unzip shawl-$SHAWL_VERSION-legal.zip
+/c/Windows/System32/tar.exe -xf shawl-$SHAWL_VERSION-legal.zip
 mv shawl-$SHAWL_VERSION-legal.txt dist
 
 # Check the build output

@@ -12,6 +12,7 @@ import { buildLambdaPayload } from '../cloud/aws/execute';
 import { loadTestConfig } from '../config/loader';
 import * as accesspolicy from '../fhir/accesspolicy';
 import * as repo from '../fhir/repo';
+import { setRawBody } from '../response-locals';
 import { webhookHandler } from './routes';
 
 const bot: Bot = { resourceType: 'Bot', id: 'test-bot', meta: { project: 'test-project' }, publicWebhook: true };
@@ -28,7 +29,7 @@ app.use(
     type: 'application/json',
     limit: '10mb',
     verify: (_req, res, buf) => {
-      (res as Response).locals.rawBody = buf;
+      setRawBody(res as Response, buf);
     },
   })
 );

@@ -1,5 +1,5 @@
 // Mobile navbar drawer (below 997px; markup in layouts/partials/navbar.html).
-// On docs pages the drawer opens to the docs sidebar, as in Docusaurus. Rather than render the
+// On docs pages the drawer opens to the docs sidebar. Rather than render the
 // sidebar twice, the existing sidebar is moved from <aside> into the drawer while it's open.
 // Uses document-level event delegation, so it needs no re-initialization after Swup page transitions.
 

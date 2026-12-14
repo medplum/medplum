@@ -9,6 +9,7 @@ import { withPath } from '../../../util/withpath';
 import { Repository } from '../../repo';
 import {
   applyExistingSlots,
+  assertScheduleReference,
   getSlotWriterRepo,
   intersectIntervals,
   intervalsExceedingCapacity,
@@ -1037,6 +1038,27 @@ describe('applyExistingSlots', () => {
     expect(applyExistingSlots({ availability, slots, range, capacity: 3 })).toEqual([
       { start: new Date('2025-12-01T10:00:00Z'), end: new Date('2025-12-01T12:00:00Z') },
     ]);
+  });
+});
+
+describe('assertScheduleReference', () => {
+  test('accepts only Schedule/<id>', () => {
+    const id = generateId();
+    expect(() => assertScheduleReference({ reference: `Schedule/${id}` }, 'path')).not.toThrow();
+
+    for (const reference of [
+      undefined,
+      `Schedule/${id}/_history/1`,
+      `Schedule/${id}/_history`,
+      `Schedule/${id}/`,
+      'Schedule/',
+      'Schedule?identifier=abc',
+      `Slot/${id}`,
+    ]) {
+      expect(() => assertScheduleReference({ reference }, 'path')).toThrow(
+        'Invalid schedule reference; expected Schedule/<id>'
+      );
+    }
   });
 });
 

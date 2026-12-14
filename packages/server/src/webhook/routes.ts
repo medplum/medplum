@@ -10,6 +10,7 @@ import { getBotBodyInput, getBotRequestHeaders, sendBotResponse } from '../bots/
 import { getRepoForProject } from '../fhir/accesspolicy';
 import { sendOutcome } from '../fhir/outcomes';
 import { getGlobalSystemRepo } from '../fhir/repo';
+import { getRawBody } from '../response-locals';
 import { isNotFoundOrGone } from '../util/not-found';
 
 /**
@@ -40,7 +41,7 @@ export const webhookHandler = async (req: Request, res: Response): Promise<void>
   // Execute the bot
   // If the request is HTTP POST, then the body is the input
   // If the request is HTTP GET, then the query string is the input
-  const input = req.method === 'POST' ? getBotBodyInput(bot, req.body, res.locals.rawBody) : req.query;
+  const input = req.method === 'POST' ? getBotBodyInput(bot, req.body, getRawBody(res)) : req.query;
 
   const result = await executeBot({
     bot,

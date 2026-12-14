@@ -2675,6 +2675,21 @@ describe('OAuth2 Token', () => {
     expect(new URL(fetchUrl).searchParams.get('key')).toBe('test-api-key');
   });
 
+  test('Token exchange GCIP unverified email', async () => {
+    fetchMock.mockImplementation(() =>
+      mockFetchJson({ users: [{ email, emailVerified: false, localId: 'firebase-user-id' }] })
+    );
+
+    const res = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: OAuthGrantType.TokenExchange,
+      subject_token_type: OAuthTokenType.AccessToken,
+      client_id: gcipAuthClient.id,
+      subject_token: 'firebase-token',
+    });
+    expect(res).toHaveStatus(400);
+    expect(res.body.error_description).toBe('External identity provider reported unverified email address');
+  });
+
   test('Token exchange GCIP subject success', async () => {
     const externalId = randomUUID();
     await inviteUser({
