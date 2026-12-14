@@ -207,11 +207,13 @@ FromADifferentTimezone.decorators = [withFixtures(ELSEWHERE_FIXTURES)];
  * `$book`, which checks it. What this changes is the form's **Date & Time** field, which
  * becomes editable, with the visit's length under it, whose **Change** link opens a
  * **Custom duration (minutes)** field, for placing a visit the rules would refuse. A time
- * picked from the search fills both; editing either makes it a typed time. The field's reset
- * button puts back the length it opened on and closes it.
+ * picked from the search fills both; editing either off it makes it a typed time. The field's
+ * reset button puts back the length it opened on and closes it.
  *
  * Close the booking pane with its toolbar toggle and click open time: **Date & Time** starts
  * out on the time clicked, unless that time has passed or a whole day was picked in month view.
+ * A time typed or clicked that the search offers, at its length, is taken as that offered time:
+ * it shows selected in the list and books through `$book`, until its start or length changes.
  *
  * To see a time the search doesn't offer: choose **Ultrasound Imaging** and **Dr. Maya Rivera**,
  * then type one, such as a time after her last one that day, 9:07 when times fall on the half
@@ -220,14 +222,15 @@ FromADifferentTimezone.decorators = [withFixtures(ELSEWHERE_FIXTURES)];
  *
  * > Not one of the times offered. Booking it overrides the scheduling rules.
  *
- * This story's search doesn't account for booked visits, so the clash below is still listed as
- * offered and shows only its own line.
+ * This story's search doesn't account for booked visits or blocked time, so a time on its grid
+ * counts as offered, clash or not, and is booked through `$book` with no warning. Type the
+ * clashes below off the grid to see them.
  *
  * To see a clash: find Dr. Maya Rivera's booked imaging visit for Miles Cooper on the Tuesday.
- * In the booking form, choose **Ultrasound Imaging** and **Dr. Maya Rivera**, then type that Tuesday and *the time
- * the visit on the calendar starts* into **Date & Time** — read it off the event rather
- * than copying a time from here, since the fixtures are kept on your own clock. A line
- * appears under the fields:
+ * In the booking form, choose **Ultrasound Imaging** and **Dr. Maya Rivera**, then type that
+ * Tuesday and *a few minutes after the visit on the calendar starts* into **Date & Time** —
+ * read it off the event rather than copying a time from here, since the fixtures are kept on
+ * your own clock. A line appears under the fields:
  *
  * > Overlaps an existing appointment on Dr. Maya Rivera's schedule
  *
@@ -236,15 +239,15 @@ FromADifferentTimezone.decorators = [withFixtures(ELSEWHERE_FIXTURES)];
  * visit appears over the first.
  *
  * Blocked time reads differently. Name **Exam Room A** as the room, which is closed
- * Thursday for equipment maintenance, and type a time inside it:
+ * Thursday for equipment maintenance, and type a time inside it, off the grid:
  *
  * > Overlaps blocked time on Exam Room A's schedule
  *
  * Nothing warns while the fields are incomplete, and the warning is taken down the
  * moment any of them changes, because what was looked up was about a different time.
  *
- * Two things happen out of sight. A typed time is written directly as a transaction
- * rather than through `$book`, which would refuse it, and the appointment it writes
+ * Two things happen out of sight. A typed time the search doesn't offer is written directly as
+ * a transaction rather than through `$book`, which would refuse it, and the appointment it writes
  * carries a `SchedulingUnvalidatedBooking` extension — the only durable record that
  * the rules were not applied to it.
  *

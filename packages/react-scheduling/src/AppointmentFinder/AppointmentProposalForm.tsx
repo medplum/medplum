@@ -583,7 +583,6 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
                     date={day.date}
                     groups={day.groups}
                     timezone={draft.timezone}
-                    // A typed time is written as typed, even when the search offers the same one.
                     selected={draft.picked}
                     onSelectAppointment={draft.pick}
                     onHoverAppointment={onHoverAppointment}

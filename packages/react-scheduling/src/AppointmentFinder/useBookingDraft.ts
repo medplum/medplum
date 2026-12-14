@@ -23,6 +23,7 @@ import {
 import {
   formatZonedDateTimeInput,
   getAppointmentActors,
+  getAppointmentKey,
   getDurationMinutes,
   parseZonedDateTimeInput,
   startOfDay,
@@ -48,6 +49,7 @@ const NO_SERVICE_BLOCKER: SelectionBlocker = { message: 'Choose a visit type fir
 // Long enough that typing a time does not search on every keystroke, short enough
 // that the warning is there before the user reaches the book button.
 const CONFLICT_DEBOUNCE_MS = 400;
+const NO_CONFLICTS: readonly BookingConflict[] = [];
 
 /** What a draft opens with, and what {@link BookingDraft.reset} opens it again with. */
 export interface BookingDraftDefaults {
@@ -192,9 +194,9 @@ export interface BookingDraft {
   readonly month: Date | undefined;
   /** The time that would be booked, picked from the search or typed. */
   readonly chosen: Appointment | undefined;
-  /** True when the chosen time was typed. */
+  /** True when the chosen time was typed and the search does not offer it. */
   readonly manual: boolean;
-  /** The chosen time, when it was picked from the search. */
+  /** The chosen time, when the search offers it, whether picked or typed. */
   readonly picked: Appointment | undefined;
   /** Who the chosen time holds. */
   readonly chosenActors: readonly SchedulingActorValue[];
@@ -303,7 +305,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   const [service, setService] = useState<WithId<HealthcareService> | undefined>(defaultService);
   const [selections, setSelections] = useState<ActorSelections>(defaultSelections ?? {});
   const [month, setMonth] = useState<Date | undefined>(defaultStart);
-  const [chosen, setChosen] = useState<Appointment | undefined>(undefined);
+  const [choice, setChoice] = useState<Appointment | undefined>(undefined);
   const [manualChoice, setManualChoice] = useState<Appointment | undefined>(undefined);
   // The time and length as typed, held together, so a length emptied out stays empty rather
   // than bringing a default back.
@@ -318,10 +320,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   const [proposalCount, setProposalCount] = useState(0);
   const [resetCount, setResetCount] = useState(0);
   const [initial, setInitial] = useState({ serviceFacility, service, selections });
-
-  const manual = chosen !== undefined && chosen === manualChoice;
-  // A time picked from the search fills the fields, so adjusting it starts from there.
-  const picked = manual ? undefined : chosen;
 
   // Settles once the time and length fields stop moving; only the conflict lookup waits.
   const [debouncedChoice] = useDebouncedValue(manualChoice, CONFLICT_DEBOUNCE_MS);
@@ -392,6 +390,27 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   });
   const { reset: resetDaySearch, refresh: refreshDaySearch, chooseDayRange, timeResultsByDay } = daySearch;
 
+  const offeredTimesByKey = useMemo(
+    () =>
+      new Map(
+        timeResultsByDay.flatMap((day) =>
+          day.groups.flatMap((group) =>
+            group.appointments.map((appointment) => [getAppointmentKey(appointment), appointment] as const)
+          )
+        )
+      ),
+    [timeResultsByDay]
+  );
+
+  const typedTimeChosen = choice !== undefined && choice === manualChoice;
+  // A typed time the search offers is that offered time: shown among them and checked by `$book`,
+  // until its start, length or schedules move it off them.
+  const offeredTypedTime = typedTimeChosen ? offeredTimesByKey.get(getAppointmentKey(choice)) : undefined;
+  const chosen = offeredTypedTime ?? choice;
+  const manual = typedTimeChosen && !offeredTypedTime;
+  // A time picked from the search fills the fields, so adjusting it starts from there.
+  const picked = manual ? undefined : chosen;
+
   const offeredAppointmentAt = useCallback(
     (instant: Date): Appointment | undefined => {
       const at = instant.getTime();
@@ -426,7 +445,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   // Adjusted during render, so no time found under the old count is ever offered under the new.
   const occurrenceCountChanged = useChanged(effectiveOccurrenceCount);
   if (occurrenceCountChanged) {
-    setChosen(undefined);
+    setChoice(undefined);
     clearManualTime();
     resetDaySearch();
   }
@@ -439,7 +458,8 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     !deepEquals(selections, initial.selections) ||
     occurrenceCount !== 1 ||
     typed !== undefined ||
-    picked !== undefined;
+    // A time picked from the list, not `picked`: opening on a time the search offers changes nothing.
+    (choice !== undefined && !typedTimeChosen);
 
   /**
    * Clears every named resource, deliberately: a resource can be schedulable for more
@@ -449,7 +469,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
    */
   const clearResources = useCallback((): void => {
     setSelections({});
-    setChosen(undefined);
+    setChoice(undefined);
     clearManualTime();
     resetDaySearch();
   }, [clearManualTime, resetDaySearch]);
@@ -460,7 +480,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       // A chosen time is a proposal carrying the Slots it was found for. Booked after
       // a resource changes it would hold whoever is named inside the proposal, and
       // `$book` cannot catch that: the proposal is internally consistent.
-      setChosen(undefined);
+      setChoice(undefined);
       // A different calendar can configure a different length, and nobody asked for
       // the one that happened to be on screen. The typed time goes with it: it was
       // proposed against these schedules, and a field still holding it would read as
@@ -505,7 +525,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
 
   const chooseAppointment = useCallback(
     (next: Appointment): void => {
-      setChosen(next);
+      setChoice(next);
       // The fields show the picked time, so a typed one goes.
       clearManualTime();
       setPickCount((count) => count + 1);
@@ -526,7 +546,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   );
 
   const refresh = useCallback((): void => {
-    setChosen(undefined);
+    setChoice(undefined);
     refreshDaySearch();
   }, [refreshDaySearch]);
 
@@ -581,7 +601,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       ) {
         setManualChoice(undefined);
         // The fields show a searched time too, so emptying them drops it.
-        setChosen(undefined);
+        setChoice(undefined);
         return;
       }
 
@@ -592,7 +612,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
         durationMinutes,
       });
       setManualChoice(proposal);
-      setChosen(proposal);
+      setChoice(proposal);
       setProposalCount((count) => count + 1);
     },
     [timezone, manualScheduleKey, openingScheduleKey, storedStart, storedDurationMinutes, service, manualCandidates]
@@ -636,19 +656,19 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   const [reproposedKey, setReproposedKey] = useState<string>();
   if (reproposeKey !== reproposedKey) {
     setReproposedKey(reproposeKey);
-    if (reproposeKey !== undefined && (!chosen || manual)) {
+    if (reproposeKey !== undefined && (!choice || typedTimeChosen)) {
       proposeManualTime(effectiveDateTime, effectiveDurationMinutes);
     }
   }
 
   // Reconcile permission changes before rendering, so a revoked choice cannot be submitted.
   if (!canBypassSchedulingRules && manualChoice) {
-    setChosen((current) => (current === manualChoice ? undefined : current));
+    setChoice((current) => (current === manualChoice ? undefined : current));
     clearManualTime();
   }
 
-  // Only a typed time needs this. A time the search offered was found by intersecting
-  // the very Slots this would search, so it cannot conflict with them.
+  // Only a typed time the search does not offer needs this. A time the search offered was found
+  // by intersecting the very Slots this would search, so it cannot conflict with them.
   //
   // A keystroke moves the proposal and nothing else here, so debouncing that one value
   // holds the search off until typing settles while a change of visit type or of actors
@@ -715,7 +735,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     });
     setMonth(defaults.defaultStart);
     setOccurrenceCount(1);
-    setChosen(undefined);
+    setChoice(undefined);
     clearManualTime();
     setOpeningScheduleKey(
       ignoreAppointmentSchedules
@@ -756,7 +776,8 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       effectiveDateTime,
       effectiveDurationMinutes,
       durationResetTo,
-      conflicts,
+      // Found while the time was still typed, they don't apply once the search offers it.
+      conflicts: manual ? conflicts : NO_CONFLICTS,
       manualTimeNotOffered,
       dirty,
       setServiceFacility: chooseServiceFacility,

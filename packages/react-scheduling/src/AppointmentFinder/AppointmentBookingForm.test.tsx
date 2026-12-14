@@ -78,6 +78,17 @@ function bookCount(post: MockInstance<MedplumClient['post']>): number {
   return post.mock.calls.filter(([url]) => String(url).includes('$book')).length;
 }
 
+/**
+ * The offered times shown as chosen.
+ * @returns Their buttons.
+ */
+function pressedTimeButtons(): HTMLElement[] {
+  return screen
+    .getAllByTestId(/^slot-group-/)
+    .flatMap((group) => within(group).getAllByRole('button'))
+    .filter((button) => button.getAttribute('data-variant') === 'filled');
+}
+
 /** Two weeks of a series, as `$book` would write them. */
 const TWO_WEEKS = ['week-1', 'week-2'].map((id): Appointment => ({
   resourceType: 'Appointment',
@@ -350,6 +361,22 @@ describe('AppointmentBookingForm', () => {
       expect(executeBatch).not.toHaveBeenCalled();
     });
 
+    test('Shows a typed time as the time offered only while its length matches', async () => {
+      const executeBatch = vi.spyOn(medplum, 'executeBatch');
+      const post = vi.spyOn(medplum, 'post');
+      setup(medplum, { canBypassSchedulingRules: true });
+      await fillWithoutTime();
+      await chooseFirstOfferedTime();
+      await typeDuration('45');
+      expect(pressedTimeButtons()).toHaveLength(0);
+
+      await typeDuration('30');
+      expect(pressedTimeButtons()).toHaveLength(1);
+      await clickBook();
+      expect(bookCount(post)).toBe(1);
+      expect(executeBatch).not.toHaveBeenCalled();
+    });
+
     test('Cannot book while the typed time is incomplete', async () => {
       setup(medplum, { canBypassSchedulingRules: true });
       await fillWithoutTime();
@@ -408,22 +435,17 @@ describe('AppointmentBookingForm', () => {
       // The `$find` stub offers times on the runner's clock, and Dr. Rivera's are read in New York.
       const OFFERED = new Date(2026, 7, 17, 10, 0, 0);
 
-      test('Writes it directly, even when the search offers the same time', async () => {
-        const executeBatch = vi
-          .spyOn(medplum, 'executeBatch')
-          .mockResolvedValue({ resourceType: 'Bundle', type: 'transaction-response', entry: [] });
+      test('Books it through $book as the offered time when the search offers it', async () => {
+        const executeBatch = vi.spyOn(medplum, 'executeBatch');
         const post = vi.spyOn(medplum, 'post');
         setup(medplum, { canBypassSchedulingRules: true, defaultDateTime: OFFERED });
         await fillWithoutTime();
 
         expect(typedTimeField()).toHaveValue(formatZonedDateTimeInput(OFFERED, 'America/New_York'));
-        const timeButtons = screen
-          .getAllByTestId(/^slot-group-/)
-          .flatMap((group) => within(group).getAllByRole('button'));
-        expect(timeButtons.filter((button) => button.getAttribute('data-variant') === 'filled')).toHaveLength(0);
+        expect(pressedTimeButtons()).toHaveLength(1);
         await clickBook();
-        expect(bookCount(post)).toBe(0);
-        expect(executeBatch).toHaveBeenCalledTimes(1);
+        expect(bookCount(post)).toBe(1);
+        expect(executeBatch).not.toHaveBeenCalled();
       });
 
       test('Starts empty when that time has passed', async () => {
