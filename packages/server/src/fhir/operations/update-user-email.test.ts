@@ -9,6 +9,7 @@ import type {
   Parameters,
   Practitioner,
   Project,
+  ProjectMembership,
   User,
   UserSecurityRequest,
 } from '@medplum/fhirtypes';
@@ -21,9 +22,9 @@ import { inviteUser } from '../../admin/invite';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { getAuthTokens, tryLogin } from '../../oauth/utils';
-import { createTestProject, getSuperAdminTestProject } from '../../test.setup';
+import { createTestProject, getSuperAdminTestProject, withTestContext } from '../../test.setup';
 import type { Repository } from '../repo';
-import { getGlobalSystemRepo } from '../repo';
+import { getGlobalSystemRepo, getProjectSystemRepo } from '../repo';
 
 describe('User/$update-email', () => {
   const app = express();
@@ -285,8 +286,74 @@ describe('User/$update-email', () => {
           { name: 'skipEmailVerification', valueBoolean: true },
         ],
       } satisfies Parameters);
-    expect(res).toHaveStatus(403);
+    expect(res).toHaveStatus(404);
   });
+
+  test('Updates a project-scoped User without meta.project', () =>
+    withTestContext(async () => {
+      const systemRepo = await getProjectSystemRepo(project);
+      const user = await systemRepo.createResource<User>({
+        resourceType: 'User',
+        firstName: 'Legacy',
+        lastName: 'User',
+        email: `legacy+${randomUUID()}@example.com`,
+        project: createReference(project),
+      });
+      expect(user.meta?.project).toBeUndefined();
+      const profile = await systemRepo.createResource<Practitioner>({
+        resourceType: 'Practitioner',
+        meta: { project: project.id },
+      });
+      await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: createReference(user),
+        profile: createReference(profile),
+      });
+
+      const newEmail = `user+${randomUUID()}@example.com`;
+      const res = await request(app)
+        .post(`/fhir/R4/User/${user.id}/$update-email`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'Parameters',
+          parameter: [
+            { name: 'email', valueString: newEmail },
+            { name: 'skipEmailVerification', valueBoolean: true },
+          ],
+        } satisfies Parameters);
+      expect(res).toHaveStatus(200);
+      expect(res.body.email).toBe(newEmail);
+    }));
+
+  test('Server-scoped User outside the project is not found', () =>
+    withTestContext(async () => {
+      const { project: otherProject } = await createTestProject();
+      const { user } = await inviteUser({
+        project: otherProject,
+        email: `user+${randomUUID()}@example.com`,
+        password: randomUUID(),
+        sendEmail: false,
+        resourceType: 'Practitioner',
+        firstName: 'Other',
+        lastName: 'Server',
+        scope: 'server',
+      });
+
+      const res = await request(app)
+        .post(`/fhir/R4/User/${user.id}/$update-email`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'Parameters',
+          parameter: [
+            { name: 'email', valueString: `user+${randomUUID()}@example.com` },
+            { name: 'skipEmailVerification', valueBoolean: true },
+          ],
+        } satisfies Parameters);
+      expect(res).toHaveStatus(404);
+    }));
 
   test('Permitted for Super Admin', async () => {
     const email = `user+${randomUUID()}@example.com`;

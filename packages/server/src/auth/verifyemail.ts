@@ -9,6 +9,7 @@ import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo } from '../fhir/repo';
 import { generateSecret } from '../oauth/keys';
 import { timingSafeEqualStr } from '../oauth/utils';
+import { readIfPresent } from '../util/not-found';
 import { makeValidationMiddleware, stringField } from '../util/validator';
 import {
   consumeSecurityRequest,
@@ -24,7 +25,14 @@ export const verifyEmailValidator = makeValidationMiddleware([
 
 export async function verifyEmailHandler(req: Request, res: Response): Promise<void> {
   const systemRepo = getGlobalSystemRepo();
-  const securityRequest = await systemRepo.readResource<UserSecurityRequest>('UserSecurityRequest', req.body.id);
+  const securityRequest = await readIfPresent(() =>
+    systemRepo.readResource<UserSecurityRequest>('UserSecurityRequest', req.body.id)
+  );
+
+  if (!securityRequest || !timingSafeEqualStr(securityRequest.secret, req.body.secret)) {
+    sendOutcome(res, badRequest('Incorrect secret'));
+    return;
+  }
 
   if (securityRequest.type !== 'verify-email') {
     sendOutcome(res, badRequest('Invalid user security request type'));
@@ -38,11 +46,6 @@ export async function verifyEmailHandler(req: Request, res: Response): Promise<v
 
   if (isSecurityRequestExpired(securityRequest)) {
     sendOutcome(res, badRequest('Expired'));
-    return;
-  }
-
-  if (!timingSafeEqualStr(securityRequest.secret, req.body.secret)) {
-    sendOutcome(res, badRequest('Incorrect secret'));
     return;
   }
 

@@ -272,9 +272,8 @@ describe('Resource $graph', () => {
     expect(resources?.[0]).toMatchObject(planDefinition);
     expect(resources?.[1]).toMatchObject(q1);
     // q2 and q3 share a canonical URL, so their relative order is not defined
-    expect(resources?.slice(2)).toEqual(
-      expect.arrayContaining([expect.objectContaining(q2), expect.objectContaining(q3)])
-    );
+    expect(resources?.slice(2)).toHaveLength(2);
+    expect(resources).toEqual(expect.arrayContaining([expect.objectContaining(q2), expect.objectContaining(q3)]));
   });
 
   test('Two Levels Deep', async () => {

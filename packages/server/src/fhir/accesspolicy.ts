@@ -10,6 +10,7 @@ import {
   isResource,
   isString,
   OperationOutcomeError,
+  parseReference,
   projectAdminResourceTypes,
   readInteractions,
   resolveId,
@@ -25,6 +26,7 @@ import type {
   ProjectMembership,
   ProjectMembershipAccess,
   Reference,
+  Resource,
 } from '@medplum/fhirtypes';
 import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
@@ -128,6 +130,38 @@ export function getRepoForProjects(projects: WithId<Project>[]): Repository {
     author: { reference: 'system' },
     extendedMode: true,
   });
+}
+
+/**
+ * Reads the complete stored resource through a repository scoped to the projects, as `getRepoForProjects` builds.
+ *
+ * A resource outside the projects is not found, whether it is live, deleted, or unknown; one deleted inside them is
+ * gone. The result keeps hidden fields: use it for checks and system writes, and never return it to the user.
+ * @param projects - The current project, followed by any linked projects it may read from.
+ * @param resourceType - The resource type.
+ * @param id - The resource ID.
+ * @returns The complete resource.
+ */
+export async function readResourceInProjects<T extends Resource>(
+  projects: WithId<Project>[],
+  resourceType: T['resourceType'],
+  id: string
+): Promise<WithId<T>> {
+  using repo = getRepoForProjects(projects);
+  return await repo.readCompleteResource<T>(resourceType, id);
+}
+
+/**
+ * Reads the complete stored resource a reference names, as in `readResourceInProjects`.
+ * @param projects - The current project, followed by any linked projects it may read from.
+ * @param reference - The reference to read.
+ * @returns The complete resource.
+ */
+export async function readReferenceInProjects<T extends Resource>(
+  projects: WithId<Project>[],
+  reference: Reference<T>
+): Promise<WithId<T>> {
+  return readResourceInProjects<T>(projects, ...parseReference(reference));
 }
 
 /**
