@@ -752,7 +752,6 @@ function ColumnResizeHandle(props: {
       tabIndex={0}
       onPointerDown={(e) => props.onResizeStart(props.columnKey, e)}
       onKeyDown={(e) => props.onKeyDown(props.columnKey, e)}
-      onClick={(e) => e.stopPropagation()}
     />
   );
 }
