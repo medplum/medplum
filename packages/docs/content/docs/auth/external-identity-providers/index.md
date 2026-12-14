@@ -57,7 +57,7 @@ Medplum provides a minimal example application which demonstrates using Auth0 as
 
 Setup your external authentication provider (Auth0, AWS Cognito, Okta, etc). Use `https://api.medplum.com/auth/external/<client-id>` as the "redirect URI" (also known as the "callback URL" in some systems), where `<client-id>` is the ID of your Medplum `ClientApplication`.
 
-If your identity provider is registered with the shared callback `https://api.medplum.com/auth/external`, register the per-client URL above, pass it as the `redirectUri` to `signInWithExternalAuth`, and then remove the shared URL. The shared callback only accepts `ClientApplication` identity providers in Projects with the `legacyExternalAuth` system setting; for all others it returns `400 Client identity provider must use the per-client callback`. Domain-level identity providers (`DomainConfiguration`) keep using the shared callback.
+If your identity provider is registered with the shared callback `https://api.medplum.com/auth/external`, register the per-client URL above, upgrade `@medplum/core` (`signInWithExternalAuth` then has the server send the per-client URL), and then remove the shared URL. The shared callback only accepts `ClientApplication` identity providers in Projects with the `legacyExternalAuth` system setting; for all others it returns `400 Client identity provider must use the per-client callback`. Domain-level identity providers (`DomainConfiguration`) keep using the shared callback.
 
 The provider must support OIDC and return an `id_token` from its token endpoint. Request the `openid` scope; the SDK helper defaults to `openid profile email`. Configure the provider to return `email` for email matching or `sub` for subject matching.
 
@@ -106,20 +106,4 @@ After the code is processed, the Medplum access token will be stored in the brow
 
 - (If using the Cognito's hosted UI) Set the "redirect uri" by navigating to: Amazon Cognito > User Pools > [Your pool] > [Your App Client] > Edit Hosted UI > Allowed callback URLs
 - By default, Cognito does not include the `profile` scope. You can add this navigating to: Amazon Cognito > User Pools > [Your pool] > [Your App Client] > Edit Hosted UI > OpenID Connect Scopes
-- To disable PKCE for Cognito login, do the following:
-  - In your client application, pass in `false` for the `pkceEnabled` parameter of `signInWithExternalAuth`.
-  ```ts
-  medplum.signInWithExternalAuth(
-    EXTERNAL_AUTHORIZE_URL,
-    EXTERNAL_CLIENT_ID,
-    EXTERNAL_REDIRECT_URI,
-    {
-      projectId: MEDPLUM_PROJECT_ID,
-      clientId: MEDPLUM_CLIENT_ID,
-      redirectUri: WEB_APP_REDIRECT_URI,
-    },
-    false,
-  ),
-  ```
-
-  - In the Medplum App, navigate to your [ClientApplication](https://app.medplum.com/ClientApplication) > Edit and set "PKCE Optional" to `true`
+- Medplum sends a PKCE challenge to the identity provider only when `usePkce` is set on the `ClientApplication`'s identity provider. Leave it unset if your Cognito app client does not use PKCE.

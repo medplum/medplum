@@ -40,10 +40,11 @@ const EXTERNAL_CLIENT_ID = import.meta.env.EXTERNAL_CLIENT_ID;
 /**
  * External OAuth2 redirect URI.
  * This must match the redirect URI configured in your external auth provider.
- * If using Medplum's hosted API server, the redirect URI must be "https://api.medplum.com/auth/external".
- * If using your own Medplum server, the redirect URI must be "https://<your server>/auth/external".
+ * If using Medplum's hosted API server, the redirect URI must be "https://api.medplum.com/auth/external/<your Medplum client ID>".
+ * If using your own Medplum server, the redirect URI must be "https://<your server>/auth/external/<your Medplum client ID>".
  */
-const EXTERNAL_REDIRECT_URI = import.meta.env.MEDPLUM_BASE_URL + 'auth/external';
+const EXTERNAL_REDIRECT_URI =
+  import.meta.env.MEDPLUM_BASE_URL + 'auth/external/' + MEDPLUM_CLIENT_ID;
 
 export function SignInPage(): JSX.Element {
   const medplum = useMedplum();

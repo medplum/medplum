@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Title } from '@mantine/core';
 import type { GoogleCredentialResponse } from '@medplum/core';
-import { allOk, badRequest, locationUtils, MedplumClient } from '@medplum/core';
+import { allOk, badRequest, locationUtils, MedplumClient, notFound } from '@medplum/core';
 import { createFakeJwt } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react-hooks';
 import crypto from 'crypto';
@@ -23,8 +23,21 @@ function mockFetch(url: string, options: any): Promise<any> {
         authorizeUrl: 'https://external.example.com/authorize',
         domain: 'external.example.com',
       };
+    } else if (email === 'alice@legacy.example.com') {
+      result = {
+        authorizeUrl: 'https://legacy.example.com/authorize',
+        domain: 'legacy.example.com',
+      };
     } else {
       result = {};
+    }
+  } else if (options.method === 'POST' && url.endsWith('/auth/external/start')) {
+    const { domain } = JSON.parse(options.body);
+    if (domain === 'external.example.com') {
+      status = 200;
+      result = { url: 'https://external.example.com/authorize?state=server-issued' };
+    } else {
+      result = notFound;
     }
   } else if (options.method === 'POST' && url.endsWith('/auth/login')) {
     const { email, password } = JSON.parse(options.body);
@@ -819,7 +832,28 @@ describe('SignInForm', () => {
     });
 
     await waitFor(() => expect(assignSpy).toHaveBeenCalled());
-    expect(assignSpy).toHaveBeenCalled();
+    expect(assignSpy).toHaveBeenCalledWith('https://external.example.com/authorize?state=server-issued');
+  });
+
+  test('Redirect to external auth -- server without start endpoint', async () => {
+    const assignSpy = vi.spyOn(locationUtils, 'assign').mockImplementation(() => {});
+
+    await setup({});
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Email', { exact: false }), {
+        target: { value: 'alice@legacy.example.com' },
+      });
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Continue'));
+    });
+
+    await waitFor(() => expect(assignSpy).toHaveBeenCalled());
+    const url = new URL(assignSpy.mock.lastCall?.[0] as string);
+    expect(url.origin + url.pathname).toBe('https://legacy.example.com/authorize');
+    expect(JSON.parse(url.searchParams.get('state') as string)).toMatchObject({ domain: 'legacy.example.com' });
   });
 
   test('MFA -- Success', async () => {
