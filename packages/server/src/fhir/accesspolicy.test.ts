@@ -4,12 +4,15 @@ import type { SearchRequest, WithId } from '@medplum/core';
 import {
   AccessPolicyInteraction,
   createReference,
+  deepClone,
   encodeBase64,
   getReferenceString,
   LOINC,
   normalizeErrorString,
+  OperationOutcomeError,
   Operator,
   parseSearchRequest,
+  tooManyRequests,
 } from '@medplum/core';
 import type {
   AccessPolicy,
@@ -31,6 +34,7 @@ import type {
   ProjectMembership,
   Quantity,
   Questionnaire,
+  Reference,
   RelatedPerson,
   ServiceRequest,
   SmartAppLaunch,
@@ -1652,6 +1656,179 @@ describe('AccessPolicy', () => {
       );
     }));
 
+  describe('toCallerView', () => {
+    const accessPolicy: AccessPolicy = {
+      resourceType: 'AccessPolicy',
+      resource: [{ resourceType: 'Patient', criteria: 'Patient?gender=female', hiddenFields: ['birthDate'] }],
+    };
+
+    function makePatient(overrides?: Partial<Patient>): WithId<Patient> {
+      return {
+        resourceType: 'Patient',
+        id: randomUUID(),
+        meta: { project: testProject.id, author: { reference: 'Practitioner/123' } },
+        gender: 'female',
+        birthDate: '2000-01-01',
+        ...overrides,
+      };
+    }
+
+    test('Removes hidden fields and meta fields without modifying the input', async () => {
+      const patient = makePatient();
+      const original = deepClone(patient);
+      const repo = getRepository({ projects: [testProject], accessPolicy });
+
+      const view = await repo.toCallerView(patient);
+      expect(view.id).toStrictEqual(patient.id);
+      expect(view.gender).toStrictEqual('female');
+      expect(view.birthDate).toBeUndefined();
+      expect(view.meta?.project).toBeUndefined();
+      expect(view.meta?.author).toBeUndefined();
+      expect(patient).toStrictEqual(original);
+    });
+
+    test('Keeps meta fields in extended mode', async () => {
+      const patient = makePatient();
+      const repo = getRepository({ projects: [testProject], accessPolicy, extendedMode: true });
+
+      const view = await repo.toCallerView(patient);
+      expect(view.birthDate).toBeUndefined();
+      expect(view.meta).toStrictEqual(patient.meta);
+    });
+
+    test.each<[string, Partial<Patient>]>([
+      ['outside the access policy', { gender: 'male' }],
+      ['in another project', { meta: { project: randomUUID() } }],
+      ['without a project', { meta: {} }],
+    ])('Returns only the type and id of a resource %s', async (_, overrides) => {
+      const patient = makePatient(overrides);
+      const repo = getRepository({ projects: [testProject], accessPolicy });
+
+      expect(await repo.toCallerView(patient)).toStrictEqual({ resourceType: 'Patient', id: patient.id });
+    });
+
+    test('Returns the full resource to a super admin', async () => {
+      const patient = makePatient({ meta: {} });
+      const repo = getRepository({ superAdmin: true, extendedMode: true });
+
+      const view = await repo.toCallerView(patient);
+      expect(view).toStrictEqual(patient);
+      expect(view).not.toBe(patient);
+    });
+
+    test('Matches what the caller reads, including from linked projects', () =>
+      withTestContext(async () => {
+        const { project: exportingProject } = await createTestProject({
+          project: { exportedResourceType: ['ClientApplication'] },
+        });
+        const { project: nonExportingProject } = await createTestProject({
+          project: { exportedResourceType: ['Patient'] },
+        });
+        const { project, repo } = await createTestProject({
+          withRepo: true,
+          project: {
+            link: [{ project: createReference(exportingProject) }, { project: createReference(nonExportingProject) }],
+          },
+          accessPolicy: {
+            resourceType: 'AccessPolicy',
+            resource: [{ resourceType: 'ClientApplication', hiddenFields: ['secret'] }],
+          },
+        });
+
+        const createClient = (projectId: string): Promise<WithId<ClientApplication>> =>
+          systemRepo.createResource<ClientApplication>({
+            resourceType: 'ClientApplication',
+            meta: { project: projectId },
+            name: 'Test Client',
+            secret: randomUUID(),
+          });
+
+        for (const client of [await createClient(project.id), await createClient(exportingProject.id)]) {
+          const view = await repo.toCallerView(client);
+          expect(view.name).toStrictEqual('Test Client');
+          expect(view.secret).toBeUndefined();
+          expect(view).toStrictEqual(await repo.readResource<ClientApplication>('ClientApplication', client.id));
+        }
+
+        const unexported = await createClient(nonExportingProject.id);
+        await expect(repo.readResource('ClientApplication', unexported.id)).rejects.toThrow('Not found');
+        expect(await repo.toCallerView(unexported)).toStrictEqual({
+          resourceType: 'ClientApplication',
+          id: unexported.id,
+        });
+      }));
+
+    test('Checks the security context of a Binary as a read does', () =>
+      withTestContext(async () => {
+        const { project, repo } = await createTestProject({
+          withRepo: true,
+          accessPolicy: {
+            resourceType: 'AccessPolicy',
+            resource: [{ resourceType: 'Binary' }, { resourceType: 'Patient', criteria: 'Patient?gender=female' }],
+          },
+        });
+
+        const createPatient = (gender: Patient['gender']): Promise<WithId<Patient>> =>
+          systemRepo.createResource<Patient>({ resourceType: 'Patient', meta: { project: project.id }, gender });
+        const createBinary = (securityContext?: Binary['securityContext']): Promise<WithId<Binary>> =>
+          systemRepo.createResource<Binary>({
+            resourceType: 'Binary',
+            meta: { project: project.id },
+            contentType: 'text/plain',
+            securityContext,
+          });
+
+        const readablePatient = await createPatient('female');
+        const unreadablePatient = await createPatient('male');
+        const deletedPatient = await createPatient('female');
+        const organization = await systemRepo.createResource<Organization>({
+          resourceType: 'Organization',
+          meta: { project: project.id },
+          name: 'Test Organization',
+        });
+
+        const readable = [await createBinary(), await createBinary(createReference(readablePatient))];
+        const unreadable = [
+          await createBinary(createReference(unreadablePatient)),
+          await createBinary(createReference(deletedPatient)),
+          await createBinary(createReference(organization)),
+        ];
+        await systemRepo.deleteResource('Patient', deletedPatient.id);
+
+        for (const binary of readable) {
+          expect(await repo.toCallerView(binary)).toStrictEqual(await repo.readResource<Binary>('Binary', binary.id));
+        }
+        for (const binary of unreadable) {
+          await expect(repo.readResource('Binary', binary.id)).rejects.toThrow();
+          expect(await repo.toCallerView(binary)).toStrictEqual({ resourceType: 'Binary', id: binary.id });
+        }
+
+        // Not storable, since a write rejects it, but toCallerView accepts any resource
+        const binaryContext = { ...readable[0], securityContext: { reference: `Binary/${readable[0].id}` } };
+        expect(await repo.toCallerView(binaryContext)).toStrictEqual({ resourceType: 'Binary', id: readable[0].id });
+      }));
+
+    test('Rethrows Binary security context errors other than a denied read', async () => {
+      const binary: WithId<Binary> = {
+        resourceType: 'Binary',
+        id: randomUUID(),
+        meta: { project: testProject.id },
+        contentType: 'text/plain',
+        securityContext: { reference: `Patient/${randomUUID()}` },
+      };
+      const repo = getRepository({ projects: [testProject] });
+      const readSpy = vi
+        .spyOn(Repository.prototype, 'readReference')
+        .mockRejectedValueOnce(new OperationOutcomeError(tooManyRequests));
+      try {
+        await expect(repo.toCallerView(binary)).rejects.toThrow(OperationOutcomeError);
+        expect(readSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        readSpy.mockRestore();
+      }
+    });
+  });
+
   test('Hidden fields include primitive extensions', () =>
     withTestContext(async () => {
       const patient = await systemRepo.createResource({
@@ -2194,6 +2371,156 @@ describe('AccessPolicy', () => {
       await expect(repo.deleteResource('RelatedPerson', self.id)).rejects.toThrow('Forbidden');
       await expect(repo.updateResource({ ...other, active: false })).rejects.toThrow('Forbidden');
     }));
+
+  describe('Default policy Communication access', () => {
+    let adminRepo: Repository;
+    let patient: Reference<Patient>;
+    let otherPatient: Reference<Patient>;
+    let practitioner: Reference<Practitioner>;
+
+    beforeEach(async () => {
+      adminRepo = getRepository({ projects: [testProject], strictMode: true, extendedMode: true });
+      patient = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
+      otherPatient = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
+      practitioner = createReference(await adminRepo.createResource<Practitioner>({ resourceType: 'Practitioner' }));
+    });
+
+    async function login(
+      profileType: 'Patient' | 'RelatedPerson',
+      profile: ProjectMembership['profile']
+    ): Promise<Repository> {
+      const accessPolicy = await adminRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        ...DEFAULT_ACCESS_POLICIES[profileType](),
+      });
+      const membership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(testProject),
+        profile,
+        access: [{ policy: createReference(accessPolicy), parameter: [{ name: 'patient', valueReference: patient }] }],
+      });
+      return getRepoForLogin({
+        login: { resourceType: 'Login' } as Login,
+        membership,
+        project: testProject,
+        userConfig: {} as UserConfiguration,
+      });
+    }
+
+    function message(
+      sender: Communication['sender'],
+      recipient: Communication['recipient'],
+      extra?: Partial<Communication>
+    ): Communication {
+      return { resourceType: 'Communication', status: 'in-progress', sender, recipient, ...extra };
+    }
+
+    test('Patient can only mark received messages read', () =>
+      withTestContext(async () => {
+        const repo = await login('Patient', patient);
+        const thread = await adminRepo.createResource(
+          message(practitioner, [patient, practitioner], { subject: patient, sent: '2026-01-01T00:00:00Z' })
+        );
+        const received = await adminRepo.createResource(
+          message(practitioner, [patient], { partOf: [createReference(thread)], payload: [{ contentString: 'a' }] })
+        );
+
+        await expect(repo.createResource(message(practitioner, [patient]))).rejects.toThrow('Forbidden');
+        await expect(repo.deleteResource('Communication', received.id)).rejects.toThrow('Forbidden');
+
+        const edited = await repo.updateResource({
+          ...received,
+          meta: { ...received.meta, tag: [{ code: 'x' }] },
+          payload: [{ contentString: 'b' }],
+          _status: { extension: [{ url: 'https://example.com/x', valueString: 'x' }] },
+        } as Communication);
+        expect(edited.payload).toStrictEqual(received.payload);
+        expect(edited.meta?.tag).toBeUndefined();
+        expect((edited as Communication & { _status?: unknown })._status).toBeUndefined();
+
+        const retracted = await adminRepo.createResource(
+          message(practitioner, [patient], { status: 'entered-in-error' })
+        );
+        await expect(repo.updateResource({ ...retracted, status: 'completed' })).rejects.toThrow('Forbidden');
+
+        const read = await repo.updateResource({ ...received, status: 'completed', received: '2026-01-02T00:00:00Z' });
+        expect(read.status).toBe('completed');
+        await expect(repo.updateResource({ ...read, status: 'in-progress' })).rejects.toThrow('Forbidden');
+        await expect(repo.updateResource({ ...read, received: undefined })).rejects.toThrow('Forbidden');
+
+        const touched = await repo.patchResource<Communication>('Communication', thread.id, [
+          { op: 'add', path: '/sent', value: '2026-01-03T00:00:00Z' },
+        ]);
+        expect(touched.sent).toBe('2026-01-03T00:00:00Z');
+        const backdated = await repo.patchResource<Communication>('Communication', thread.id, [
+          { op: 'replace', path: '/sent', value: '2026-01-02T00:00:00Z' },
+        ]);
+        expect(backdated.sent).toBe('2026-01-02T00:00:00Z');
+        await expect(
+          repo.patchResource('Communication', thread.id, [
+            { op: 'replace', path: '/sent', value: '9999-01-01T00:00:00Z' },
+          ])
+        ).rejects.toThrow('Forbidden');
+
+        await expect(
+          repo.createResource(message(patient, [practitioner], { subject: patient, partOf: [createReference(thread)] }))
+        ).resolves.toBeDefined();
+        await expect(repo.createResource(message(patient, [otherPatient]))).rejects.toThrow('Forbidden');
+        await expect(
+          repo.createResource(message(patient, [{ type: 'Patient', identifier: { value: 'other' } }]))
+        ).rejects.toThrow('Forbidden');
+
+        const own = await repo.createResource(message(patient, [patient]));
+        await expect(repo.updateResource({ ...own, sender: practitioner })).rejects.toThrow('Forbidden');
+      }));
+
+    test('Patient can record read state on a received thread header', () =>
+      withTestContext(async () => {
+        const repo = await login('Patient', patient);
+        const readState = (lastReadAt: string): Communication['extension'] => [
+          {
+            url: 'https://medplum.com/fhir/StructureDefinition/thread-read-state',
+            extension: [
+              { url: 'participant', valueReference: patient },
+              { url: 'lastReadAt', valueDateTime: lastReadAt },
+            ],
+          },
+        ];
+        const thread = await adminRepo.createResource(
+          message(practitioner, [patient, practitioner], { extension: readState('2026-01-01T00:00:00Z') })
+        );
+
+        const updated = await repo.updateResource({ ...thread, extension: readState('2026-01-02T00:00:00Z') });
+        expect(updated.extension).toStrictEqual(readState('2026-01-02T00:00:00Z'));
+      }));
+
+    test('Patient with a Patient account can send messages', () =>
+      withTestContext(async () => {
+        const guarantor = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
+        const stored = await systemRepo.readReference(patient);
+        await systemRepo.updateResource({ ...stored, meta: { ...stored.meta, accounts: [guarantor] } });
+        const repo = await login('Patient', patient);
+
+        await expect(repo.createResource(message(patient, [practitioner]))).resolves.toBeDefined();
+      }));
+
+    test('RelatedPerson sends messages as self, about their patient', () =>
+      withTestContext(async () => {
+        const self = createReference(
+          await adminRepo.createResource<RelatedPerson>({ resourceType: 'RelatedPerson', patient })
+        );
+        const repo = await login('RelatedPerson', self);
+
+        await expect(repo.createResource(message(self, [patient, practitioner]))).resolves.toBeDefined();
+        await expect(repo.createResource(message(patient, [practitioner]))).rejects.toThrow('Forbidden');
+        await expect(repo.createResource(message(self, [practitioner]))).rejects.toThrow('Forbidden');
+        await expect(repo.createResource(message(self, [patient, otherPatient]))).rejects.toThrow('Forbidden');
+
+        const fromPatient = await adminRepo.createResource(message(patient, [practitioner]));
+        await expect(repo.updateResource({ ...fromPatient, status: 'completed' })).rejects.toThrow('Forbidden');
+      }));
+  });
 
   test('String parameters', () =>
     withTestContext(async () => {

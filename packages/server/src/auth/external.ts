@@ -243,15 +243,6 @@ export async function externalCallbackHandler(req: Request, res: Response): Prom
     throw err;
   }
 
-  if (identity.email && isExternalEmailUnverified(userInfo)) {
-    getLogger().warn('External identity provider reported unverified email', {
-      clientId: client?.id,
-      projectId: client?.meta?.project,
-      domain: domainConfig?.domain,
-      issuer: idp.issuer,
-    });
-  }
-
   if (body.domain && !identity.email?.endsWith('@' + body.domain.toLowerCase())) {
     sendOutcome(res, badRequest('Email address does not match domain'));
     return;
@@ -423,6 +414,9 @@ export async function resolveExternalLoginIdentity(
     }
     if (!email) {
       throw new OperationOutcomeError(badRequest('External token does not contain email address'));
+    }
+    if (isExternalEmailUnverified(userInfo)) {
+      throw new OperationOutcomeError(badRequest('External identity provider reported unverified email address'));
     }
     return { email };
   }

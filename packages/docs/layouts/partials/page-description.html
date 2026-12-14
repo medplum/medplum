@@ -1,11 +1,11 @@
-{{- /* A page's description, for its meta tags and the blog feeds: the front matter description, else (as on
-  Docusaurus) the first line of the content, except on the home page, the React landing pages (standalone), search,
-  the blog authors page, and tag pages, which had none */ -}}
+{{- /* A page's description, for its meta tags and the blog feeds: the front matter description, else the first line
+  of the content, except on the home page, the landing pages (standalone), search, the blog authors page, and tag
+  pages, which have none */ -}}
 {{- $description := .Description -}}
 {{- $excerpt := and (in (slice "page" "section") .Kind) (not .IsHome) (not .Params.standalone) (ne .Path "/search") (ne .Layout "authors") -}}
 {{- if and (not $description) $excerpt -}}
   {{- if .Params.fhirType -}}
-    {{- /* As the Docusaurus generator wrote it: the StructureDefinition description on one line, followed by the
+    {{- /* The StructureDefinition description on one line, followed by the
       Medplum note for the type */ -}}
     {{- $key := lower .Params.fhirType -}}
     {{- /* FHIR's [[[Type]]] links become the type name */ -}}

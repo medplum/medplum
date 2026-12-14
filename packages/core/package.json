@@ -60,7 +60,7 @@
     "@medplum/definitions": "5.2.19",
     "@medplum/fhirtypes": "5.2.19",
     "fast-check": "4.11.0",
-    "@fast-check/vitest": "0.6.1"
+    "@fast-check/vitest": "0.6.2"
   },
   "peerDependencies": {
     "pdfmake": "^0.2.5"

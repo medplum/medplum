@@ -23,7 +23,6 @@
   display: flex;
 }
 
-/* Matches .heroTitle in about.module.css, which every Docusaurus jumbotron title uses */
 .jumbotron h1 {
   margin: 0 0 1rem 0;
   font-size: 3.5rem;

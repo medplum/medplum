@@ -49,6 +49,8 @@ The operation returns the updated [`User`](/docs/api/fhir/medplum/user) resource
 - `email` set to the new email address
 - `emailVerified` set to `false` (unless verification was skipped)
 
+The `User` is returned as the caller would read it, so fields hidden by the caller's access policy are omitted.
+
 Any outstanding invite, password reset, and email verification requests for the user are invalidated, and the user is signed out of all active sessions. A user who has not yet set a password can do so with "Forgot password" and the new email address.
 
 If `updateProfileTelecom` is `true`:
