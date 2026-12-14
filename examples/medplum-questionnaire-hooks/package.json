@@ -24,7 +24,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "6.0.3",
-    "vite": "8.4.1"
+    "vite": "8.4.2"
   },
   "packageManager": "npm@11.21.3",
   "engines": {

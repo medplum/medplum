@@ -29,7 +29,7 @@
   "devDependencies": {
     "@medplum/core": "5.2.19",
     "@medplum/fhirtypes": "5.2.19",
-    "@playwright/test": "1.65.2"
+    "@playwright/test": "1.66.0"
   },
   "engines": {
     "node": "^22.18.0 || >=24.2.0"
