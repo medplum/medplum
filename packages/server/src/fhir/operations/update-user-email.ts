@@ -9,6 +9,7 @@ import {
   forbidden,
   getReferenceString,
   normalizeErrorString,
+  notFound,
   OperationOutcomeError,
   Operator,
 } from '@medplum/core';
@@ -21,6 +22,7 @@ import { getConfig } from '../../config/loader';
 import { getAuthenticatedContext } from '../../context';
 import { sendEmail } from '../../email/email';
 import { getLogger } from '../../logger';
+import { readIfPresent } from '../../util/not-found';
 import { membershipProfileTypes, readMembershipReference } from '../projectmembership';
 import type { Repository } from '../repo';
 import { getGlobalSystemRepo, getProjectSystemRepo } from '../repo';
@@ -97,16 +99,34 @@ export async function updateUserEmailOperation(req: FhirRequest): Promise<FhirRe
   const id = req.params.id;
 
   const user = await updateUser(id, params, project);
-  return [allOk, await repo.toCallerView(user)];
+  // Older Users lack `meta.project`, which the caller's view filters on; ownership was established by `user.project`
+  const owned = user.project?.reference === getReferenceString(project) && !user.meta?.project;
+  return [allOk, await repo.toCallerView(owned ? { ...user, meta: { ...user.meta, project: project.id } } : user)];
 }
 
 async function updateUser(userId: string, params: InputParams, project: WithId<Project>): Promise<WithId<User>> {
   const systemRepo = await getProjectSystemRepo(project);
   const { user: updatedUser, verification } = await systemRepo.withTransaction(
     async (txRepo) => {
-      let user = await txRepo.readResource<User>('User', userId);
+      // Ownership of a User is its `project` element; `meta.project` is missing on older Users, so the
+      // repository's project filter cannot authorize them. A User the caller does not own answers like a
+      // missing one, except a server-scoped member of the caller's project, which the caller already knows
+      // through that membership.
+      let user = await readIfPresent(() => txRepo.readResource<User>('User', userId));
+      if (!user) {
+        throw new OperationOutcomeError(notFound);
+      }
       if (!project.superAdmin && user.project?.reference !== getReferenceString(project)) {
-        throw new OperationOutcomeError(forbidden);
+        const member =
+          !user.project &&
+          (await txRepo.searchOne<ProjectMembership>({
+            resourceType: 'ProjectMembership',
+            filters: [
+              { code: 'project', operator: Operator.EQUALS, value: getReferenceString(project) },
+              { code: 'user', operator: Operator.EQUALS, value: getReferenceString(user) },
+            ],
+          }));
+        throw new OperationOutcomeError(member ? forbidden : notFound);
       }
       if (params.updateProfileTelecom && !user.project) {
         throw new OperationOutcomeError(badRequest('Cannot update profile of server-scoped User'));

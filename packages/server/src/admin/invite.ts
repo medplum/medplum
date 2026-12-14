@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { InviteRequest, ProfileResource, SearchRequest, WithId } from '@medplum/core';
 import {
-  AccessPolicyInteraction,
   allOk,
   badRequest,
   conflict,
@@ -14,8 +13,10 @@ import {
   isNotFound,
   multipleMatches,
   normalizeErrorString,
+  notFound,
   OperationOutcomeError,
   Operator,
+  parseReference,
   resolveId,
 } from '@medplum/core';
 import type {
@@ -36,7 +37,7 @@ import { bcryptHashPassword, createProjectMembership, isPractitionerEmailDomainA
 import { getConfig } from '../config/loader';
 import { getAuthenticatedContext, tryGetRequestContext } from '../context';
 import { sendEmail } from '../email/email';
-import { getAllowedProjects, getRepoForProjects } from '../fhir/accesspolicy';
+import { getAllowedProjects, getRepoForProjects, readReferenceInProjects } from '../fhir/accesspolicy';
 import { getDefaultAccessPolicy, getDefaultPatientAccessPolicy } from '../fhir/default-access-policies';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
@@ -248,10 +249,7 @@ async function upsertProfileResource(
   user: WithId<User>
 ): Promise<WithId<ProfileResource>> {
   if (request.membership?.profile) {
-    const profile = await systemRepo.readReference(request.membership.profile);
-    if (profile.meta?.project !== request.project.id) {
-      throw new OperationOutcomeError(badRequest('Profile does not belong to project'));
-    }
+    const profile = await readReferenceInProjects([request.project], request.membership.profile);
     if (profile.resourceType !== request.resourceType) {
       throw new OperationOutcomeError(badRequest('Profile resourceType does not match request'));
     }
@@ -278,7 +276,7 @@ async function upsertProfileResource(
     if (resourceType === 'RelatedPerson' && patient) {
       let referencedPatient: WithId<Patient>;
       try {
-        referencedPatient = await systemRepo.readReference<Patient>(patient);
+        referencedPatient = await readReferenceInProjects<Patient>([request.project], patient);
       } catch (err) {
         // Convert notFound into a descriptive badRequest, since a bad patient
         // reference in the request is a client error (consistent with access policies).
@@ -286,9 +284,6 @@ async function upsertProfileResource(
           throw new OperationOutcomeError(badRequest(`Patient ${getReferenceString(patient)} does not exist`));
         }
         throw err;
-      }
-      if (referencedPatient.meta?.project !== project.id) {
-        throw new OperationOutcomeError(badRequest('Patient does not belong to project'));
       }
       (resource as RelatedPerson).patient = createReference(referencedPatient);
     }
@@ -453,28 +448,29 @@ async function validateAccessPolicies(
     return;
   }
 
-  // Batch read all access policies at once
-  const results = await systemRepo.readReferences<AccessPolicy>(references);
-  const projectRepo = getRepoForProjects(await getAllowedProjects(project, systemRepo));
+  using projectRepo = getRepoForProjects(await getAllowedProjects(project, systemRepo));
 
-  // Validate each result
+  // Read each reference through the project's repository, so another Project's policy does not exist
+  const results = await Promise.allSettled(
+    references.map(async (reference) => {
+      const [resourceType, id] = parseReference(reference);
+      if (resourceType !== 'AccessPolicy') {
+        throw new OperationOutcomeError(notFound);
+      }
+      return projectRepo.readCompleteResource<AccessPolicy>('AccessPolicy', id);
+    })
+  );
   for (let i = 0; i < results.length; i++) {
     const result = results[i];
-    const reference = references[i];
-    const policyRefString = getReferenceString(reference);
-
-    if (result instanceof Error) {
-      // Convert notFound errors to badRequest with specific message
-      if (result instanceof OperationOutcomeError && isNotFound(result.outcome)) {
-        throw new OperationOutcomeError(badRequest(`Access policy ${policyRefString} does not exist`));
-      }
-      // For other errors, rethrow
-      throw result;
+    if (result.status === 'fulfilled') {
+      continue;
     }
-
-    if (!projectRepo.canPerformInteraction(AccessPolicyInteraction.READ, result)) {
-      throw new OperationOutcomeError(badRequest(`Access policy ${policyRefString} does not belong to this project`));
+    // Convert notFound errors to badRequest with specific message
+    const err = result.reason;
+    if (err instanceof OperationOutcomeError && isNotFound(err.outcome)) {
+      throw new OperationOutcomeError(badRequest(`Access policy ${getReferenceString(references[i])} does not exist`));
     }
+    throw err;
   }
 }
 

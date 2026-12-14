@@ -31,8 +31,9 @@ For security, all webhook requests must include one of the following signature h
 Webhook endpoints return HTTP status codes only:
 
 - 200 OK: The webhook was successfully processed
-- 400 Bad Request: Missing signature header or invalid ProjectMembership
-- 404 Not Found: ProjectMembership not found
+- 400 Bad Request: The request body is malformed, the Bot failed, or the Bot returned a Binary without data. A Bot that returns an error OperationOutcome is answered with that outcome's status instead
+- 403 Forbidden: The ProjectMembership has no access policy, or the Bot does not have `publicWebhook: true` (the response body explains which)
+- 404 Not Found: The ProjectMembership does not exist, is not a Bot membership, or its Bot cannot be read from the membership's project (for example, the Bot was deleted, or it lives in a linked project that does not export `Bot`)
 
 ### Setup Guide
 
