@@ -3,6 +3,7 @@
 import type { WithId } from '@medplum/core';
 import {
   getExtensionValue,
+  ReadablePromise,
   SchedulingColorURI,
   SchedulingMedicalNecessityURI,
   toAppointmentSiteReference,
@@ -15,9 +16,11 @@ import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import type { MockInstance } from 'vitest';
 import type { AppointmentBooking } from '../AppointmentFinder/AppointmentBookingForm';
 import { addDays, formatZonedDateTimeInput } from '../AppointmentFinder/AppointmentFinder.times';
+import type { AppointmentReschedule } from '../AppointmentFinder/AppointmentRescheduleForm';
 import type { CalendarHandle } from '../MultiCalendar/MultiCalendar';
 import { installBookStub } from '../stories/mockBook';
 import { installFindStub } from '../stories/mockFind';
+import { installRescheduleStub } from '../stories/mockReschedule';
 import { installValueSetStub } from '../stories/mockValueSet';
 import {
   AuthorizationValueSets,
@@ -53,6 +56,7 @@ import {
   fillAuthorizedBooking,
   fillBooking,
   hasPill,
+  isBefore,
   lastFindEnd,
   lastFindParams,
   lastFindStart,
@@ -64,6 +68,7 @@ import {
 import { act, fireEvent, renderWithMedplum, screen, within } from '../test-utils/render';
 import { formatZonedTime } from '../timezones';
 import { SchedulingWorkspace } from './SchedulingWorkspace';
+import { formatWhen } from './SchedulingWorkspace.utils';
 
 // A separate file from SchedulingWorkspace.test.tsx, whose own fixtures block installs
 // sinon's fake timers: these tests drive autocompletes, which need vitest's.
@@ -256,6 +261,11 @@ vi.mock('../MultiCalendar/MultiCalendar', () => ({
           sources={(props.sources ?? []).filter((source) => source.draft && !source.preview)}
         />
         <DraftTimes testId="previewed-time" sources={(props.sources ?? []).filter((source) => source.preview)} />
+        {/* Stands in for the saved appointments the real grid draws but won't open, such as one being moved. */}
+        <DraftTimes
+          testId="unclickable-time"
+          sources={(props.sources ?? []).filter((source) => source.interactive === false && !source.draft)}
+        />
       </div>
     );
   }),
@@ -739,6 +749,20 @@ describe('SchedulingWorkspace booking', () => {
       fireEvent.mouseLeave(timeButton(/^9:15/));
       expect(previewedTime()).toBe('none');
     });
+
+    test('Drops a time hovered in the form once the Block Time tab hides it', async () => {
+      setup();
+      await chooseImagingService();
+      await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
+      fireEvent.mouseEnter(timeButton(/^9:15/));
+      expect(previewedTime()).toBe(OFFERED_9_15);
+
+      // Changing tabs moves the pointer off the time without the form seeing it leave.
+      fireEvent.click(screen.getByRole('tab', { name: 'Block Time' }));
+      expect(previewedTime()).toBe('none');
+      fireEvent.click(screen.getByRole('tab', { name: 'Book Appointment' }));
+      expect(previewedTime()).toBe('none');
+    });
   });
 
   describe('Visit types that require information supporting prior authorization', () => {
@@ -1010,6 +1034,40 @@ describe('SchedulingWorkspace booking', () => {
       expect(within(pane).getByText('Uro Associates - Satellite')).toBeInTheDocument();
     });
 
+    test("Leaves the filters and their calendars as they were once the form's facility is cleared", async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      await chooseImagingService();
+      const filtered = calendars();
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      await removePill('Uro Associates - Main Clinic');
+      expect(calendars()).toStrictEqual(filtered);
+
+      toggle('Show Calendar Filters');
+      await answer('Discard changes');
+      const filters = screen.getByRole('group', { name: 'Filter calendars' });
+      expect(within(filters).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+      expect(within(filters).getByText('Ultrasound Imaging')).toBeInTheDocument();
+    });
+
+    test('Opens the form with no facility when the filters hold none', async () => {
+      setup();
+      await settleAutocomplete();
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      await removePill('Uro Associates - Main Clinic');
+
+      toggle('Show Booking');
+      await settleAutocomplete();
+      const pane = screen.getByRole('region', { name: 'Book appointment' });
+      expect(within(pane).queryByText('Uro Associates - Main Clinic')).not.toBeInTheDocument();
+      expect(within(pane).getByText('Choose a service facility first.')).toBeInTheDocument();
+    });
+
     test('Counts no filters on the toggle while the form decides the calendar', async () => {
       setup();
       await settleAutocomplete();
@@ -1044,6 +1102,270 @@ describe('SchedulingWorkspace booking', () => {
       await settleAutocomplete();
 
       expect(search.mock.calls.filter(([resourceType]) => resourceType === 'Schedule')).toStrictEqual([]);
+    });
+  });
+
+  describe("Rescheduling in the booking pane's place", () => {
+    const HELD_SCHEDULES = ['schedule-dr-rivera', 'schedule-ultrasound-1', 'schedule-exam-room-a'];
+    const offered = (start: string): Appointment =>
+      buildProposedAppointment({
+        start,
+        scheduleReferences: HELD_SCHEDULES.map((id) => `Schedule/${id}`),
+        actorReferences: ['Practitioner/dr-rivera', 'Device/ultrasound-1', 'Location/exam-room-a'],
+        serviceId: UltrasoundImagingService.id,
+      });
+    let moving: WithId<Appointment>;
+
+    beforeEach(async () => {
+      for (const slot of RiveraImagingHeldSlots) {
+        await medplum.updateResource(slot);
+      }
+      moving = await medplum.updateResource({
+        ...RiveraImagingAppointment,
+        start: BOOKED_VISIT.start,
+        end: BOOKED_VISIT.end,
+      });
+      await medplum.createResource(BOOKED_VISIT);
+      restoreFind();
+      restoreFind = installFindStub(medplum, {
+        appointments: [OFFERED_9_00, OFFERED_9_15, OFFERED_11_00].map(offered),
+      });
+      return installRescheduleStub(medplum);
+    });
+
+    function reschedulePane(): HTMLElement | null {
+      return screen.queryByRole('region', { name: 'Reschedule appointment' });
+    }
+
+    /**
+     * Where the summary over the submit button says the visit moves to.
+     * @returns The line under its "Moving to" label.
+     */
+    function movingTo(): Element | null {
+      return within(reschedulePane() as HTMLElement).getByText('Moving to').nextElementSibling;
+    }
+
+    async function openReschedule(): Promise<void> {
+      fireEvent.click(screen.getByRole('button', { name: 'Reschedule' }));
+      await settleAutocomplete();
+    }
+
+    async function startReschedule(onRescheduled?: (reschedule: AppointmentReschedule) => void): Promise<void> {
+      renderWithMedplum(
+        <SchedulingWorkspace defaultServiceFacility={MainClinic} onRescheduled={onRescheduled} />,
+        medplum
+      );
+      await settleAutocomplete();
+      // The visit is on several calendars, so the stand-in grid draws it once per calendar.
+      fireEvent.click(screen.getAllByRole('button', { name: `click appointment ${moving.id}` })[0]);
+      await openReschedule();
+    }
+
+    async function closeReschedulePane(): Promise<void> {
+      await act(async () => {
+        fireEvent.click(within(reschedulePane() as HTMLElement).getByRole('button', { name: 'Close appointment' }));
+      });
+    }
+
+    test("Opens in the booking pane's place, closing the filters and the details", async () => {
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+      await settleAutocomplete();
+      fireEvent.click(screen.getAllByRole('button', { name: `click appointment ${moving.id}` })[0]);
+      toggle('Show Calendar Filters');
+      await openReschedule();
+
+      expect(detailsPane()).not.toBeInTheDocument();
+      expect(bookingPaneHeading()).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show Calendar Filters' })).toHaveAttribute('aria-expanded', 'false');
+      const pane = within(reschedulePane() as HTMLElement);
+      expect(pane.getByRole('heading', { name: 'Reschedule Appointment' })).toBeInTheDocument();
+    });
+
+    test('Keeps the visit drawn where it is, neither selected nor clickable', async () => {
+      await startReschedule();
+
+      expect(screen.getByTestId('unclickable-time').textContent).toBe(BOOKED_VISIT.start);
+      expect(screen.getByTestId('selected-id')).toHaveTextContent('none');
+      expect(screen.queryByRole('button', { name: `click appointment ${moving.id}` })).not.toBeInTheDocument();
+    });
+
+    test('Lists where the visit moves from and to over the button that moves it', async () => {
+      await startReschedule();
+      const pane = within(reschedulePane() as HTMLElement);
+      expect(pane.getByText('Moving from').nextElementSibling).toHaveTextContent(formatWhen(moving) as string);
+      expect(movingTo()).toHaveTextContent('Pick a time');
+      const submit = pane.getByRole('button', { name: 'Reschedule appointment' });
+      expect(isBefore(pane.getByText('Moving to'), submit)).toBe(true);
+
+      await chooseFirstOfferedTime();
+      expect(movingTo()).toHaveTextContent(formatWhen(offered(OFFERED_9_00)) as string);
+    });
+
+    test('Picks a time from the shading, drawn and listed as where the visit moves to', async () => {
+      await startReschedule();
+      expect(screen.getByTestId('shading')).not.toHaveTextContent('none');
+
+      fireEvent.click(screen.getByRole('button', { name: 'hover shading' }));
+      fireEvent.click(screen.getByRole('button', { name: 'click shading row' }));
+
+      expect(proposedTime()).toBe(OFFERED_9_15);
+      expect(screen.getByTestId('proposed-time')).toHaveAttribute('data-label', 'Moving to');
+      expect(movingTo()).toHaveTextContent(formatWhen(offered(OFFERED_9_15)) as string);
+    });
+
+    test('Keeps calendar clicks from opening the booking pane while the visit is still being read', async () => {
+      renderWithMedplum(<SchedulingWorkspace defaultServiceFacility={MainClinic} />, medplum);
+      await settleAutocomplete();
+      fireEvent.click(screen.getAllByRole('button', { name: `click appointment ${moving.id}` })[0]);
+      // Holds the visit type's read, so the draft never opens on the visit.
+      const read = medplum.readReference.bind(medplum);
+      vi.spyOn(medplum, 'readReference').mockImplementation((reference, options) =>
+        reference.reference === `HealthcareService/${UltrasoundImagingService.id}`
+          ? new ReadablePromise(new Promise<never>(() => {}))
+          : read(reference, options)
+      );
+      await openReschedule();
+      expect(screen.getByTestId('shading')).toHaveTextContent('none');
+
+      await clickCalendar();
+      expect(reschedulePane()).toBeInTheDocument();
+      expect(bookingPaneHeading()).not.toBeInTheDocument();
+    });
+
+    test("Follows the form's facility, leaving the filters' own", async () => {
+      await startReschedule();
+      expect(calendars()).toStrictEqual(['schedule-dr-rivera', 'schedule-exam-room-a', 'schedule-ultrasound-1']);
+
+      await removePill('Uro Associates - Main Clinic');
+      await chooseSite('sat', 'Uro Associates - Satellite');
+      expect(calendars()).toStrictEqual([
+        'schedule-dr-rivera',
+        'schedule-dr-okafor',
+        'schedule-satellite-room',
+        'schedule-ultrasound-1',
+        'schedule-ultrasound-2',
+      ]);
+
+      await closeReschedulePane();
+      await answer('Discard changes');
+      toggle('Show Calendar Filters');
+      await settleAutocomplete();
+      const filters = screen.getByRole('group', { name: 'Filter calendars' });
+      expect(within(filters).getByText('Uro Associates - Main Clinic')).toBeInTheDocument();
+      expect(within(filters).queryByText('Uro Associates - Satellite')).not.toBeInTheDocument();
+    });
+
+    test('Leaves without asking until a new time is picked', async () => {
+      await startReschedule();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Back to Appointment Details' }));
+      });
+      expect(discardDialog()).not.toBeInTheDocument();
+      expect(detailsPane()).toBeInTheDocument();
+
+      await openReschedule();
+      await closeReschedulePane();
+      expect(discardDialog()).not.toBeInTheDocument();
+      expect(reschedulePane()).not.toBeInTheDocument();
+      expect(detailsPane()).not.toBeInTheDocument();
+    });
+
+    test('Asks before a picked time is lost to closing, another appointment or the booking pane', async () => {
+      await startReschedule();
+      await chooseFirstOfferedTime();
+
+      await closeReschedulePane();
+      await answer('Keep editing');
+      expect(reschedulePane()).toBeInTheDocument();
+
+      await clickBookedVisit();
+      await answer('Keep editing');
+      expect(reschedulePane()).toBeInTheDocument();
+
+      toggle('Show Booking');
+      await answer('Keep editing');
+      expect(reschedulePane()).toBeInTheDocument();
+      expect(bookingPaneHeading()).not.toBeInTheDocument();
+
+      toggle('Show Booking');
+      await answer('Discard changes');
+      expect(reschedulePane()).not.toBeInTheDocument();
+      expect(bookingPaneHeading()).toBeInTheDocument();
+    });
+
+    test("Reopens the moved visit's details on its new day, and reports the move", async () => {
+      const onRescheduled = vi.fn();
+      await startReschedule(onRescheduled);
+      await chooseFirstOfferedTime();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Reschedule appointment' }));
+      });
+      await settleAutocomplete();
+
+      expect(onRescheduled).toHaveBeenCalledTimes(1);
+      const [moved] = (onRescheduled.mock.calls[0][0] as AppointmentReschedule).appointments;
+      expect(moved.id).toBe(moving.id);
+      expect(moved.start).toBe(OFFERED_9_00);
+      expect(reschedulePane()).not.toBeInTheDocument();
+      expect(detailsPane()).toBeInTheDocument();
+      expect(screen.getByTestId('selected-id')).toHaveTextContent(moving.id);
+      expect(screen.getByTestId('paged-to')).toHaveTextContent(OFFERED_9_00);
+    });
+
+    test('Searches the days the calendar shows, and pages them with the button under the times', async () => {
+      const get = vi.spyOn(medplum, 'get');
+      await startReschedule();
+      // From today, as `$find` treats the start as a floor, to the end of the week on show.
+      expect(findDays(get)).toStrictEqual(['2026-08-17', '2026-08-21']);
+
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'Next week' }));
+      });
+      expect(findDays(get)).toStrictEqual(['2026-08-23', '2026-08-28']);
+    });
+
+    test('Pages a calendar showing only days gone by to today', async () => {
+      // The week on show ends on Friday, and the visit late that day is still open to changes after midnight.
+      moving = await medplum.updateResource({
+        ...moving,
+        start: new Date(2026, 7, 21, 18, 0).toISOString(),
+        end: new Date(2026, 7, 21, 18, 30).toISOString(),
+      });
+      vi.setSystemTime(new Date(2026, 7, 22, 2, 0));
+      await startReschedule();
+
+      expect(new Date(screen.getByTestId('paged-to').textContent ?? '').toDateString()).toBe('Sat Aug 22 2026');
+    });
+
+    test('Stays open on a newer copy of the visit, keeping the time picked', async () => {
+      const onRescheduled = vi.fn();
+      await startReschedule(onRescheduled);
+      await chooseFirstOfferedTime();
+      await act(async () => {
+        moving = await medplum.updateResource({ ...moving, comment: 'Bring prior imaging' });
+      });
+      await settleAutocomplete();
+      expect(reschedulePane()).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Reschedule appointment' }));
+      });
+      await settleAutocomplete();
+      const [moved] = (onRescheduled.mock.calls[0][0] as AppointmentReschedule).appointments;
+      expect(moved.start).toBe(OFFERED_9_00);
+    });
+
+    test('Closes once the visit is deleted, forgetting the time picked', async () => {
+      await startReschedule();
+      await chooseFirstOfferedTime();
+      await act(async () => {
+        await medplum.deleteResource('Appointment', moving.id);
+      });
+      expect(reschedulePane()).not.toBeInTheDocument();
+
+      await clickCalendar();
+      expect(discardDialog()).not.toBeInTheDocument();
+      expect(bookingPaneHeading()).toBeInTheDocument();
     });
   });
 

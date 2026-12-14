@@ -162,6 +162,17 @@ describe('External', () => {
     expect(res.body.issue[0].details.text).toBe('Invalid state');
   });
 
+  test('Non-string domain in JSON state', async () => {
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ domain: 1 }),
+    });
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('Invalid state');
+  });
+
   test('Unknown domain', async () => {
     // Build the external callback URL with an unrecognized domain
     const url = appendQueryParams('/auth/external', {
@@ -216,6 +227,24 @@ describe('External', () => {
     const res = await request(app).get(url);
     expect(res).toHaveStatus(400);
     expect(res.body.issue[0].details.text).toBe('External token does not contain email address');
+  });
+
+  test('Unverified email', async () => {
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ domain }),
+    });
+
+    fetchMock.mockImplementation(() =>
+      mockFetchJson({
+        id_token:
+          'header.' + Buffer.from(JSON.stringify({ email, email_verified: false })).toString('base64') + '.signature',
+      })
+    );
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('External identity provider reported unverified email address');
   });
 
   test('Email does not match domain', async () => {
@@ -289,6 +318,23 @@ describe('External', () => {
 
     const redirect = new URL(res.header.location);
     expect(redirect.host).toStrictEqual('localhost:3000');
+    expect(redirect.pathname).toStrictEqual('/signin');
+    expect(redirect.searchParams.get('login')).toBeTruthy();
+  });
+
+  test('DomainConfiguration success with uppercase domain in state', async () => {
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ domain: domain.toUpperCase() }),
+    });
+
+    // Identity provider returns the email in uppercase
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email.toUpperCase())));
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(302);
+
+    const redirect = new URL(res.header.location);
     expect(redirect.pathname).toStrictEqual('/signin');
     expect(redirect.searchParams.get('login')).toBeTruthy();
   });

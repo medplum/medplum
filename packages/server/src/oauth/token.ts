@@ -48,7 +48,6 @@ import {
   getClientApplicationMembership,
   getExternalUserInfo,
   hashCode,
-  isExternalEmailUnverified,
   revokeLogin,
   timingSafeEqualStr,
   tryLogin,
@@ -365,7 +364,7 @@ async function handleRefreshToken(req: Request, res: Response): Promise<void> {
   if (login.client) {
     const clientId = resolveId(login.client) ?? '';
     try {
-      client = await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
+      client = await getClientApplication(clientId);
     } catch {
       sendTokenError(res, 'invalid_request', 'Invalid client');
       return;
@@ -607,14 +606,6 @@ export async function exchangeExternalAuthToken(
   const identity = await tryResolveExternalLoginIdentity(res, idp, userInfo);
   if (!identity) {
     return;
-  }
-
-  if (identity.email && isExternalEmailUnverified(userInfo)) {
-    getLogger().warn('External identity provider reported unverified email', {
-      clientId,
-      projectId,
-      userInfoMode: idp.userInfoMode,
-    });
   }
 
   const login = await tryLogin({

@@ -133,12 +133,11 @@ export default {
  * attestation, so its details offer all three for editing beside the patient. Booking
  * **Infusion Therapy** from the form asks for the same three.
  *
- * The same pane offers to move the visit. "Reschedule" swaps the details for the form
- * that finds it another time, opened on the visit type and the actors it is held on —
- * for Tuesday's imaging visit, Dr. Rivera, Ultrasound 1 and Exam Room A. Swap the room
- * and its own hour is offered again, since the search is told to ignore
- * the visit being moved. Move it and the pane goes back to the details, with the event
- * redrawn at its new time behind them.
+ * The details offer to move the visit. "Reschedule" opens the form that finds it another time in
+ * the booking pane's place, on the visit type and the actors it is held on — for Tuesday's
+ * imaging visit, Dr. Rivera, Ultrasound 1 and Exam Room A. Swap the room and its own hour is
+ * offered again, since the search is told to ignore the visit being moved. Move it and the
+ * details reopen, with the calendar on its new day.
  *
  * Blocked time opens in that pane too: click Exam Room A's "Blocked" block on Thursday to
  * see whose time it holds, when, and why. "Edit" moves it or changes its notes, and

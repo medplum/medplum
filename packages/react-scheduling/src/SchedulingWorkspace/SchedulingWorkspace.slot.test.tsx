@@ -87,6 +87,7 @@ describe('SchedulingWorkspace blocked time details', () => {
 
     // An appointment takes the pane over, and the selection with it, and blocked time takes it back.
     await userEvent.click(screen.getByText('Miles Cooper'));
+    await userEvent.unhover(screen.getByText('Miles Cooper', { selector: '.patient' }));
     expect(appointmentDetails()).toBeInTheDocument();
     expect(slotDetails()).not.toBeInTheDocument();
     expect(screen.getByText('Miles Cooper', { selector: '.appointment *' }).closest('.appointment')).toHaveClass(

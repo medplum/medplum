@@ -9,7 +9,7 @@ The `$cancel` operation is currently in [beta](/docs/compliance/alpha-beta).
 
 {{< /info >}}
 
-The `$cancel` operation cancels an [`Appointment`](/docs/api/fhir/resources/appointment) by atomically setting its status to `cancelled` and deleting all [`Slot`](/docs/api/fhir/resources/slot) resources it references in a single database transaction. An optional `cancelationReason` records why the Appointment was canceled.
+The `$cancel` operation cancels an [`Appointment`](/docs/api/fhir/resources/appointment) by atomically setting its status to `cancelled` and deleting all [`Slot`](/docs/api/fhir/resources/slot) resources it references in a single database transaction. An optional `cancelationReason` records why the Appointment was canceled, and an optional `comment` replaces the Appointment's notes.
 
 ## Use Cases
 
@@ -102,6 +102,8 @@ The appointment to cancel is identified by the `id` in the URL.
 | Name                | Type              | Description                                                                               | Required |
 | ------------------- | ----------------- | ----------------------------------------------------------------------------------------- | -------- |
 | `cancelationReason` | `CodeableConcept` | The coded reason the Appointment was canceled. Stored on `Appointment.cancelationReason`. | No       |
+| `comment`           | `string`          | Notes on the Appointment. Replaces `Appointment.comment`.                                 | No       |
+| `remove`            | `code` (repeats)  | Elements to clear from the Appointment. Only `comment` is supported.                      | No       |
 
 ### Cancelation Reason
 
@@ -135,6 +137,36 @@ FHIR recommends coding this with the [appointment-cancellation-reason](http://te
 }
 ```
 
+### Comment
+
+When `comment` is provided, it replaces [`Appointment.comment`](/docs/api/fhir/resources/appointment) on the canceled Appointment, in the same update that cancels it. When it is omitted, the existing comment is left untouched. To add to the Appointment's notes rather than replace them, include the existing text in `comment`.
+
+```json
+{
+  "resourceType": "Parameters",
+  "parameter": [
+    {
+      "name": "comment",
+      "valueString": "Patient called to cancel; will rebook after travel"
+    }
+  ]
+}
+```
+
+FHIR does not allow empty strings, so `comment` cannot clear the notes. Pass `remove` with `comment` instead. A request cannot both set and remove `comment`.
+
+```json
+{
+  "resourceType": "Parameters",
+  "parameter": [
+    {
+      "name": "remove",
+      "valueCode": "comment"
+    }
+  ]
+}
+```
+
 ### Constraints
 
 - The Appointment must have `status: booked` or `status: pending`. All other statuses are rejected.
@@ -144,7 +176,7 @@ FHIR recommends coding this with the [appointment-cancellation-reason](http://te
 
 Returns `200 OK` with the updated [`Appointment`](/docs/api/fhir/resources/appointment) resource directly:
 
-- One [`Appointment`](/docs/api/fhir/resources/appointment) with `status: cancelled`, and `cancelationReason` set if it was provided
+- One [`Appointment`](/docs/api/fhir/resources/appointment) with `status: cancelled`, and `cancelationReason` and `comment` set if they were provided
 
 All `Slot` resources that were referenced by the Appointment are deleted and do not appear in the response.
 
@@ -180,7 +212,7 @@ All `Slot` resources that were referenced by the Appointment are deleted and do 
 1. Reads the Appointment identified by the URL `id`
 2. Loads all `Slot` resources listed in `Appointment.slot`
 3. Validates that the Appointment's `status` is `booked` or `pending`
-4. Sets the Appointment's `status` to `cancelled`, along with `cancelationReason` if one was provided, and saves it
+4. Sets the Appointment's `status` to `cancelled`, along with `cancelationReason` and `comment` if they were provided, and saves it
 5. Deletes all referenced Slots
 6. Returns the updated Appointment
 

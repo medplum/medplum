@@ -407,4 +407,4 @@ export async function run(client: PoolClient): Promise<void> {
   await fns.query(client, results, `ALTER TABLE IF EXISTS "ValueSet" ADD COLUMN IF NOT EXISTS "__dateSort" TIMESTAMPTZ`);
   await fns.query(client, results, `ALTER TABLE IF EXISTS "VisionPrescription" ADD COLUMN IF NOT EXISTS "__datewritten" TSTZRANGE`);
   await fns.query(client, results, `ALTER TABLE IF EXISTS "VisionPrescription" ADD COLUMN IF NOT EXISTS "__datewrittenSort" TIMESTAMPTZ`);
-}
+};

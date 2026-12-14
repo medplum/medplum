@@ -135,7 +135,7 @@ describe('MemberTable (Users page)', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const searchSpy = vi.spyOn(medplum, 'search');
     await setup('/admin/users');
-    const input = await screen.findByPlaceholderText('Search');
+    const input = await screen.findByPlaceholderText('Search by name or email');
     await screen.findAllByTestId('search-control-row');
     expect(getLastSearchParams(searchSpy).get('_filter')).toBeNull();
 
@@ -237,7 +237,7 @@ describe('MemberTable (Users page)', () => {
     await screen.findAllByTestId('search-control-row');
     expect(screen.queryByText('MFA: Authenticator')).not.toBeInTheDocument();
     expect(screen.queryByText('MFA: Email')).not.toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('Search')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Search by name or email')).not.toBeInTheDocument();
     // No member Users are fetched when the columns are disabled.
     expect(batchSpy).not.toHaveBeenCalled();
     batchSpy.mockRestore();

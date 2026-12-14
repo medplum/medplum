@@ -9,6 +9,7 @@ import { createHmac, createPrivateKey, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, extname, resolve } from 'node:path';
 import { isPromise } from 'node:util/types';
+import type { TarInput } from 'tar';
 import { extract } from 'tar';
 import { FileSystemStorage } from './storage';
 
@@ -203,22 +204,24 @@ function escapeRegex(str: string): string {
 }
 
 /**
- * Creates a safe tar extractor that limits the number of files and total size.
+ * Extracts a tar archive into a directory, limiting the number of files and total size.
  *
  * Expanding archive files without controlling resource consumption is security-sensitive
  *
  * See: https://sonarcloud.io/organizations/medplum/rules?open=typescript%3AS5042&rule_key=typescript%3AS5042
- * @param destinationDir - The destination directory where all files will be extracted.
- * @returns A tar file extractor.
+ * @param input - The archive data.
+ * @param destinationDir - The absolute path of the existing directory where all files will be extracted.
+ * @returns A promise that resolves when the archive is extracted.
  */
-export function safeTarExtractor(destinationDir: string): NodeJS.WritableStream {
+export async function safeTarExtract(input: TarInput, destinationDir: string): Promise<void> {
   const MAX_FILES = 100;
   const MAX_SIZE = 10 * 1024 * 1024; // 10 MB
 
   let fileCount = 0;
   let totalSize = 0;
 
-  return extract({
+  await extract({
+    input,
     cwd: destinationDir,
     filter: (_path, entry) => {
       fileCount++;

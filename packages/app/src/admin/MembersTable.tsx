@@ -243,7 +243,7 @@ export function MemberTable(props: MemberTableProps): JSX.Element {
             {props.showSearch && (
               <TextInput
                 w={260}
-                placeholder="Search"
+                placeholder="Search by name or email"
                 aria-label="Search by name or email"
                 leftSection={<IconSearch size={16} />}
                 value={query}

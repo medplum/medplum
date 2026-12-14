@@ -159,6 +159,8 @@ export interface AppointmentProposalFormProps {
   readonly onSubmit: (proposal: Appointment, options: BookOptions) => void | Promise<void>;
   /** Extensions to put on every appointment this form books. */
   readonly appointmentExtensions?: readonly Extension[];
+  /** What the host says about the submit, such as where a visit moves from and to. Shown above the submit button. */
+  readonly summary?: ReactNode;
   /**
    * Controls of the host's own, such as the way back to where the form was opened from.
    * Listed under the submit button.
@@ -219,6 +221,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
     commentMaxLength,
     onSubmit,
     appointmentExtensions,
+    summary,
     children,
   } = props;
 
@@ -490,6 +493,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
 
         <Stack gap="sm" className={classes.controls}>
           <Divider />
+          {summary}
           {/* A refused time's alert goes once another time is picked: it was about that one. */}
           {writeError !== undefined && (refusedChoice === undefined || timeRefused) && (
             <Alert color="red">

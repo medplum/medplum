@@ -1,6 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { AgentError, AgentRequestMessage, AgentResponseMessage, SearchRequest, WithId } from '@medplum/core';
+import type {
+  AgentError,
+  AgentRequestMessage,
+  AgentResponseMessage,
+  Filter,
+  SearchRequest,
+  WithId,
+} from '@medplum/core';
 import {
   AccessPolicyInteraction,
   ContentType,
@@ -44,9 +51,43 @@ import {
 export const MAX_AGENTS_PER_PAGE = 100;
 
 /**
+ * Reads an Agent that the caller may operate.
+ * Linked Projects are read-only, so only Agents in the caller's own Project are returned,
+ * unless the caller is a super admin.
+ * @param repo - The caller's repository.
+ * @param id - The agent ID.
+ * @returns The agent.
+ */
+export async function readAgentInOwnProject(repo: Repository, id: string): Promise<WithId<Agent>> {
+  // Extended mode for meta.project
+  const agent = await repo.withOverrideConfig({ extendedMode: true }).readResource<Agent>('Agent', id);
+  if (!repo.isSuperAdmin() && agent.meta?.project !== repo.currentProject()?.id) {
+    throw new OperationOutcomeError(forbidden);
+  }
+  return repo.removeHiddenFields(agent);
+}
+
+/**
+ * Returns the search filters that limit an Agent search to Agents the caller may operate,
+ * the counterpart of `readAgentInOwnProject` for searches.
+ * @param repo - The caller's repository.
+ * @returns The filters to add to the search.
+ */
+function ownProjectAgentFilters(repo: Repository): Filter[] {
+  if (repo.isSuperAdmin()) {
+    return [];
+  }
+  const projectId = repo.currentProject()?.id;
+  if (!projectId) {
+    throw new OperationOutcomeError(forbidden);
+  }
+  return [{ code: '_project', operator: Operator.EQUALS, value: projectId }];
+}
+
+/**
  * Returns the Agent for a request.
  *
- * All Agent operations support lookup by ID or identifier.
+ * All Agent operations support lookup by ID or identifier, and only find Agents in the caller's own Project.
  *
  * For example:
  *
@@ -56,7 +97,7 @@ export const MAX_AGENTS_PER_PAGE = 100;
  *
  * @param req - The HTTP request.
  * @param repo - The repository.
- * @returns The agent, or undefined if not found.
+ * @returns The agent, or undefined if the request names neither an ID nor an identifier.
  */
 export async function getAgentForRequest(
   req: Request | FhirRequest,
@@ -65,16 +106,20 @@ export async function getAgentForRequest(
   // Prefer to search by ID from path parameter
   const id = singularize(req.params.id);
   if (id) {
-    return repo.readResource<Agent>('Agent', id);
+    return readAgentInOwnProject(repo, id);
   }
 
   // Otherwise, search by identifier
   const { identifier } = req.query;
   if (identifier && typeof identifier === 'string') {
-    return searchUnique<Agent>(repo, {
+    const agent = await searchUnique<Agent>(repo, {
       resourceType: 'Agent',
-      filters: [{ code: 'identifier', operator: Operator.EXACT, value: identifier }],
+      filters: [{ code: 'identifier', operator: Operator.EXACT, value: identifier }, ...ownProjectAgentFilters(repo)],
     });
+    if (!agent) {
+      throw new OperationOutcomeError(badRequest('Identifier search found no agent with that identifier'));
+    }
+    return agent;
   }
 
   // If no agent ID or identifier, return undefined
@@ -82,7 +127,8 @@ export async function getAgentForRequest(
 }
 
 /**
- * Returns the Agents for a request.
+ * Returns the Agents for a request: the one in the path, or the results of an Agent search.
+ * Searches only return Agents in the caller's own Project.
  *
  * @param req - The HTTP request.
  * @param repo - The repository.
@@ -95,6 +141,7 @@ export async function getAgentsForRequest(req: FhirRequest, repo: Repository): P
   }
   const searchRequest = parseSearchRequest<Agent>('Agent', req.query);
   assertSingleTypeSearch(searchRequest, 'Agent');
+  searchRequest.filters = [...(searchRequest.filters ?? []), ...ownProjectAgentFilters(repo)];
   return repo.searchResources(searchRequest);
 }
 

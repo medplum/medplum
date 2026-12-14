@@ -105,7 +105,7 @@ button.navbar-icon-btn {
   font: inherit;
 }
 
-/* ---- Mobile (below 997px, Docusaurus's breakpoint): hamburger + slide-in drawer ---- */
+/* ---- Mobile (below 997px): hamburger + slide-in drawer ---- */
 
 .navbar-toggle {
   display: none;

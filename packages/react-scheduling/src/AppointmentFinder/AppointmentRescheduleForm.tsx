@@ -2,13 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Alert, Divider, Loader, Stack } from '@mantine/core';
 import type { MedplumClient, WithId } from '@medplum/core';
-import {
-  extractServiceTypeReferences,
-  getAppointmentSite,
-  isDefined,
-  normalizeErrorString,
-  resolveId,
-} from '@medplum/core';
+import { extractServiceTypeReferences, isDefined, normalizeErrorString, resolveId } from '@medplum/core';
 import type { Appointment, Bundle, Parameters, Slot } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
 import type { JSX } from 'react';
@@ -18,9 +12,7 @@ import type { AppointmentWrite } from './AppointmentFinder.writes';
 import { readAppointmentWrite } from './AppointmentFinder.writes';
 import type { AppointmentProposalFormProps, BookOptions } from './AppointmentProposalForm';
 import { AppointmentProposalForm } from './AppointmentProposalForm';
-import type { BookingDraftOptions } from './useBookingDraft';
-import { useBookingDraft } from './useBookingDraft';
-import { useRescheduleDefaults } from './useRescheduleDefaults';
+import type { RescheduleDefaults } from './useRescheduleDefaults';
 import {
   getMovedSupportingInformation,
   getProposedSchedules,
@@ -33,21 +25,17 @@ const listAll = new Intl.ListFormat('en', { type: 'conjunction' });
 /** The updated appointment and the slots reserved by a reschedule. */
 export type AppointmentReschedule = AppointmentWrite;
 
-export interface AppointmentRescheduleFormProps
-  extends
-    Omit<
-      AppointmentProposalFormProps,
-      | 'draft'
-      | 'onSubmit'
-      | 'defaultPatient'
-      | 'mrnSystem'
-      | 'procedureBinding'
-      | 'diagnosisBinding'
-      | 'appointmentExtensions'
-    >,
-    Pick<BookingDraftOptions, 'defaultStart' | 'onChangeService' | 'canBypassSchedulingRules'> {
+export interface AppointmentRescheduleFormProps extends Omit<
+  AppointmentProposalFormProps,
+  'onSubmit' | 'defaultPatient' | 'mrnSystem' | 'procedureBinding' | 'diagnosisBinding' | 'appointmentExtensions'
+> {
   /** The appointment being moved. */
   readonly appointment: WithId<Appointment>;
+  /**
+   * What the appointment is held on, which the draft opened on, both from `useRescheduleDraft`. The form shows a
+   * loader while they are read.
+   */
+  readonly defaults: RescheduleDefaults;
   /**
    * Called with what the move wrote.
    *
@@ -62,7 +50,7 @@ export interface AppointmentRescheduleFormProps
 /**
  * The form that moves a visit already on file, to another time or another set of actors.
  *
- * Wraps {@link AppointmentProposalForm}, opened on what the appointment is held on now
+ * Wraps {@link AppointmentProposalForm} over a draft opened on what the appointment is held on now
  * and searching as though it were not: the time it occupies is the time it is being
  * moved off, so `$find` is told to ignore it, which is what lets the same hour in a
  * different room be found.
@@ -88,9 +76,8 @@ export interface AppointmentRescheduleFormProps
  * @returns The form.
  */
 export function AppointmentRescheduleForm(props: AppointmentRescheduleFormProps): JSX.Element {
-  const { appointment, onRescheduled, defaultStart, canBypassSchedulingRules, onChangeService, ...formProps } = props;
+  const { appointment, defaults, onRescheduled, ...formProps } = props;
   const medplum = useMedplum();
-  const defaults = useRescheduleDefaults(appointment);
 
   const reschedule = useCallback(
     async (proposal: Appointment, options: BookOptions): Promise<void> => {
@@ -176,8 +163,6 @@ export function AppointmentRescheduleForm(props: AppointmentRescheduleFormProps)
   }
 
   if (defaults.loading) {
-    // The form takes its defaults at mount and never again, so it is not mounted until
-    // there are defaults to take.
     return (
       <>
         <Loader size="sm" />
@@ -214,38 +199,9 @@ export function AppointmentRescheduleForm(props: AppointmentRescheduleFormProps)
           if you continue: {droppedNames}
         </Alert>
       )}
-      <RescheduleDraftForm
-        {...formProps}
-        options={{
-          mode: 'reschedule',
-          canBypassSchedulingRules,
-          onChangeService,
-          defaultServiceFacility: getAppointmentSite(appointment),
-          defaultService: defaults.service,
-          defaultSelections: defaults.selections,
-          defaultStart: defaultStart ?? getOpeningDay(appointment),
-          ignoreAppointment: appointment,
-          ignoreAppointmentSchedules: defaults.heldSchedules,
-        }}
-        onSubmit={reschedule}
-      />
+      <AppointmentProposalForm {...formProps} onSubmit={reschedule} />
     </>
   );
-}
-
-interface RescheduleDraftFormProps extends Omit<AppointmentProposalFormProps, 'draft'> {
-  readonly options: BookingDraftOptions;
-}
-
-/**
- * The proposal form over a draft of its own, opened once there are defaults to open it on.
- * @param props - The React props.
- * @returns The form.
- */
-function RescheduleDraftForm(props: RescheduleDraftFormProps): JSX.Element {
-  const { options, ...formProps } = props;
-  const draft = useBookingDraft(options);
-  return <AppointmentProposalForm {...formProps} draft={draft} />;
 }
 
 /**
@@ -272,19 +228,4 @@ async function writeMovedSite(
       { headers: { 'If-Match': `W/"${existing.meta?.versionId}"` } }
     );
   }
-}
-
-/**
- * The day the time search opens on: the day the visit is on now.
- *
- * Floored at today, since a visit can only be moved forwards — opening the calendar on
- * the month a missed visit used to be in would point away from everything on offer.
- *
- * @param appointment - The appointment being moved.
- * @returns The day to open on.
- */
-function getOpeningDay(appointment: Appointment): Date {
-  const now = new Date();
-  const start = appointment.start ? new Date(appointment.start) : undefined;
-  return start && start > now ? start : now;
 }
