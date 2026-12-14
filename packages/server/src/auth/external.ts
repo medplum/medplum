@@ -105,10 +105,13 @@ export async function externalStartHandler(req: Request, res: Response): Promise
     }
   }
 
-  // Client identity providers always use the per-client callback
+  // Client identity providers use the per-client callback, unless allowed on the shared callback
   let callbackClientId: string | undefined;
-  if (loginRequest.clientId && (await getClientApplication(loginRequest.clientId)).identityProvider) {
-    callbackClientId = loginRequest.clientId;
+  if (loginRequest.clientId) {
+    const client = await getClientApplication(loginRequest.clientId);
+    if (client.identityProvider && !(await isLegacyExternalAuthAllowed(client))) {
+      callbackClientId = loginRequest.clientId;
+    }
   }
 
   let domainConfig: DomainConfiguration | undefined;

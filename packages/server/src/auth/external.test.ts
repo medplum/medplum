@@ -1368,6 +1368,22 @@ describe('External', () => {
       expect(res3.body.issue[0].details.text).toBe('Invalid state');
     });
 
+    test('Client identity provider with legacyExternalAuth uses the shared callback', async () => {
+      const res = await start({ clientId: externalAuthClient.id, redirectUri, codeChallenge, codeChallengeMethod });
+      expect(res).toHaveStatus(200);
+      const url = new URL(res.body.url);
+      expect(url.searchParams.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external');
+
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email)));
+      const res2 = await request(app).get(
+        appendQueryParams('/auth/external', { code: randomUUID(), state: url.searchParams.get('state') as string })
+      );
+      expect(res2).toHaveStatus(302);
+      const tokenBody = new URLSearchParams(fetchMock.mock.calls[0][1]?.body as string);
+      expect(tokenBody.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external');
+    });
+
     test('Identity provider PKCE uses a server-side verifier', async () => {
       const pkceClient = await createClient(await getProjectSystemRepo(otherProject), {
         project: otherProject,
