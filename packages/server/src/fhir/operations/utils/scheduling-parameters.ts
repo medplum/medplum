@@ -80,6 +80,7 @@ export type SchedulingParametersExtensionExtension =
   | { url: 'service'; valueReference: Reference<HealthcareService> & { reference: string } }
   | { url: 'timezone'; valueCode: string }
   | { url: 'alignmentTimezone'; valueCode: string }
+  | { url: 'alignmentAnchor'; valueCode: AlignmentAnchor }
   | {
       url: 'availability';
       extension: (AvailabilityR4AvailableTime | AvailabilityR4NotAvailableTime)[];
@@ -89,6 +90,9 @@ export type SchedulingParametersExtension = {
   url: typeof SchedulingParametersURI;
   extension: SchedulingParametersExtensionExtension[];
 };
+
+const ALIGNMENT_ANCHORS = ['midnight', 'availability-start'] as const;
+type AlignmentAnchor = (typeof ALIGNMENT_ANCHORS)[number];
 
 type SchedulingParametersAvailability = {
   dayOfWeek: DayOfWeek[];
@@ -106,6 +110,7 @@ type BaseSchedulingParameters = {
   service: Reference<HealthcareService> & { reference: string };
   timezone?: string;
   alignmentTimezone: string;
+  alignmentAnchor: AlignmentAnchor;
 };
 
 type ServiceSchedulingParameters = BaseSchedulingParameters & {
@@ -135,6 +140,7 @@ const SERVICE_DEFAULTS = Object.freeze({
   bufferAfter: 0,
   alignmentOffset: 0,
   alignmentTimezone: 'Etc/UTC',
+  alignmentAnchor: 'midnight',
   slotCapacity: 1,
 });
 
@@ -354,6 +360,15 @@ function extractAlignmentInterval(ext: WithPath<Extension>): number {
   return value;
 }
 
+function extractAlignmentAnchor(ext: WithPath<Extension>): AlignmentAnchor {
+  assertExtensionCode(ext);
+  const value = ext.valueCode as AlignmentAnchor;
+  if (!ALIGNMENT_ANCHORS.includes(value)) {
+    throw new OperationOutcomeError(badRequest(`Invalid alignmentAnchor '${ext.valueCode}'`, getPath(ext)));
+  }
+  return value;
+}
+
 function extractSlotCapacity(ext: WithPath<Extension>): number {
   assertExtensionPositiveInt(ext);
   return ext.valuePositiveInt;
@@ -408,6 +423,7 @@ export function getHealthcareServiceSchedulingParameters(
   const alignmentOffsetExt = atMostOne(getExtensions(extension, 'alignmentOffset'), 'alignmentOffset');
   const alignmentIntervalExt = atMostOne(getExtensions(extension, 'alignmentInterval'), 'alignmentInterval');
   const alignmentTimezoneExt = atMostOne(getExtensions(extension, 'alignmentTimezone'), 'alignmentTimezone');
+  const alignmentAnchorExt = atMostOne(getExtensions(extension, 'alignmentAnchor'), 'alignmentAnchor');
   const timezoneExt = atMostOne(getExtensions(extension, 'timezone'), 'timezone');
   const slotCapacityExt = atMostOne(getExtensions(extension, 'slotCapacity'), 'slotCapacity');
 
@@ -434,6 +450,7 @@ export function getHealthcareServiceSchedulingParameters(
         ...(alignmentOffsetExt && { alignmentOffset: extensionDurationToMinutes(alignmentOffsetExt) }),
         ...(alignmentIntervalExt && { alignmentInterval: extractAlignmentInterval(alignmentIntervalExt) }),
         ...(alignmentTimezoneExt && { alignmentTimezone: alignmentTimezoneExt.valueCode }),
+        ...(alignmentAnchorExt && { alignmentAnchor: extractAlignmentAnchor(alignmentAnchorExt) }),
         ...(timezoneExt && { timezone: timezoneExt.valueCode }),
         ...(slotCapacityExt && { slotCapacity: extractSlotCapacity(slotCapacityExt) }),
       },
@@ -488,6 +505,7 @@ export function getScheduleSchedulingParameters(
   const alignmentOffsetExt = atMostOne(getExtensions(extension, 'alignmentOffset'), 'alignmentOffset');
   const alignmentIntervalExt = atMostOne(getExtensions(extension, 'alignmentInterval'), 'alignmentInterval');
   const alignmentTimezoneExt = atMostOne(getExtensions(extension, 'alignmentTimezone'), 'alignmentTimezone');
+  const alignmentAnchorExt = atMostOne(getExtensions(extension, 'alignmentAnchor'), 'alignmentAnchor');
   const timezoneExt = atMostOne(getExtensions(extension, 'timezone'), 'timezone');
   const slotCapacityExt = atMostOne(getExtensions(extension, 'slotCapacity'), 'slotCapacity');
 
@@ -513,6 +531,7 @@ export function getScheduleSchedulingParameters(
       ...(alignmentOffsetExt && { alignmentOffset: extensionDurationToMinutes(alignmentOffsetExt) }),
       ...(alignmentIntervalExt && { alignmentInterval: extractAlignmentInterval(alignmentIntervalExt) }),
       ...(alignmentTimezoneExt && { alignmentTimezone: alignmentTimezoneExt.valueCode }),
+      ...(alignmentAnchorExt && { alignmentAnchor: extractAlignmentAnchor(alignmentAnchorExt) }),
       ...(timezoneExt && { timezone: timezoneExt.valueCode }),
       ...(slotCapacityExt && { slotCapacity: extractSlotCapacity(slotCapacityExt) }),
     },

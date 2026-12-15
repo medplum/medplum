@@ -40,7 +40,8 @@ import type { LayeredDict } from '../../../util/layereddict';
 import type { WithPath } from '../../../util/withpath';
 import { copyPaths, filterWithPaths, getPath, withPath } from '../../../util/withpath';
 import type { Repository } from '../../repo';
-import { alignmentFromParameters, eachDayOfInterval, isAlignedToGrid } from './alignment';
+import type { AnchoredAlignment } from './alignment';
+import { advanceToMinuteMark, alignmentFromParameters, eachDayOfInterval, isAlignedToGrid } from './alignment';
 import type { SchedulingParameters } from './scheduling-parameters';
 import { getHealthcareServiceSchedulingParameters, getScheduleSchedulingParameters } from './scheduling-parameters';
 import { uniqueOn } from './terminology';
@@ -429,6 +430,82 @@ export function applyExistingSlots(params: {
 }
 
 /**
+ * Builds the grid for `alignmentAnchor: availability-start`. Each entry of recurring hours starts a
+ * grid at its start. A free Slot continues the grid of the earliest hours it touches, or starts its
+ * own grid if it touches none. Recurring hours take precedence over free Slots, and earlier ones over
+ * later ones, so each time has one grid. Every grid starts `bufferBefore` minutes late.
+ *
+ * The result depends only on the parameters and the free Slots passed in, never on `range`, which
+ * only sets the times covered. Callers must pass every free Slot overlapping `range`.
+ *
+ * @param params - The inputs
+ * @param params.parameters - The schedule's SchedulingParameters
+ * @param params.slots - The schedule's existing Slots; only free ones matching `serviceType` count
+ * @param params.serviceType - The service being scheduled
+ * @param params.range - The times the grid is needed for
+ * @returns The anchored alignment grid
+ */
+export function availabilityStartAlignment(params: {
+  parameters: LayeredDict<SchedulingParameters & { timezone: string }>;
+  slots: Slot[];
+  serviceType?: readonly CodeableConcept[];
+  range: Interval;
+}): AnchoredAlignment {
+  const { parameters, range } = params;
+  const bufferBefore = parameters.get('bufferBefore');
+  const freeSlots = params.slots
+    .filter((slot) => slot.status === 'free' && hasMatchingServiceType(slot, params.serviceType ?? EMPTY))
+    .map((slot) => slotToInterval(slot))
+    // Ties go to the longest Slot, the likeliest to continue recurring hours, so the claiming order
+    // never depends on fetch order
+    .sort((a, b) => a.start.valueOf() - b.start.valueOf() || b.end.valueOf() - a.end.valueOf());
+
+  // Hours repeat weekly, so the hours a free Slot continues show up in its first 8 days. Hours last at
+  // most a day (25 hours when the clocks fall back), so looking two days back finds hours already
+  // running when a window starts with their real start time. Hours the lookup cuts short at its own
+  // start get a false start time, but they end long before the window. Looking a minute past the end
+  // finds hours starting right as the window ends.
+  const windows = [
+    range,
+    ...freeSlots.map((slot) => ({ start: slot.start, end: earliest([slot.end, addMinutes(slot.start, 8 * 24 * 60)]) })),
+  ];
+  const hours = normalizeIntervals(
+    windows.map((window) => ({ start: addMinutes(window.start, -48 * 60), end: addMinutes(window.end, 1) }))
+  )
+    .flatMap((window) => resolveAvailability(parameters, window, parameters.get('timezone')))
+    .sort((a, b) => a.start.valueOf() - b.start.valueOf());
+
+  // Grid times are whole minutes
+  const anchorAt = (start: Date): Date => advanceToMinuteMark(addMinutes(start, bufferBefore));
+  const freeSlotAnchor = (slot: Interval): Date =>
+    anchorAt((hours.find((entry) => areIntervalsOverlapping(entry, slot, { inclusive: true })) ?? slot).start);
+
+  // In priority order: recurring hours, then free Slots, each earliest first
+  const sources = [
+    ...hours.map((entry) => ({ ...entry, anchor: anchorAt(entry.start) })),
+    ...freeSlots.map((slot) => ({ ...slot, anchor: freeSlotAnchor(slot) })),
+  ];
+
+  // Each source keeps the times no earlier source claimed
+  const regions: AnchoredAlignment['regions'] = [];
+  let claimed: Interval[] = [];
+  for (const source of sources) {
+    // Clip only once anchored: a free Slot's anchor can come from hours long before the range
+    const clipped = intersectIntervals(source, range);
+    if (!clipped) {
+      continue;
+    }
+    for (const unclaimed of removeAvailability([clipped], claimed)) {
+      regions.push({ ...unclaimed, anchor: source.anchor });
+    }
+    claimed = normalizeIntervals([...claimed, clipped]);
+  }
+  regions.sort((a, b) => a.start.valueOf() - b.start.valueOf());
+
+  return { kind: 'availability-start', interval: parameters.get('alignmentInterval'), regions };
+}
+
+/**
  * Applies the overlap capacity a Slot is created under — the resolved `slotCapacity` for its
  * schedule — so later bookings of other services respect this booking's limit. Buffer
  * (`busy-unavailable`) Slots are left unstamped: buffer time is exclusive, matching the capacity
@@ -552,7 +629,7 @@ export async function getSchedulingParametersGroup(
 
   const serviceParams = getHealthcareServiceSchedulingParameters(healthcareService);
 
-  return new Map<WithPath<WithId<Schedule>>, LayeredDict<SchedulingParameters & { timezone: string }>>(
+  const group = new Map<WithPath<WithId<Schedule>>, LayeredDict<SchedulingParameters & { timezone: string }>>(
     schedules.map((schedule, idx) => {
       const actor = actors[idx];
       const actorLoaded = isResource(actor);
@@ -583,6 +660,31 @@ export async function getSchedulingParametersGroup(
       ];
     })
   );
+
+  // How schedules booked together should share an availability-start grid is undecided
+  for (const parameters of group.values()) {
+    if (parameters.get('alignmentAnchor') !== 'availability-start') {
+      continue;
+    }
+    if (schedules.length > 1) {
+      throw new OperationOutcomeError(
+        badRequest(
+          "alignmentAnchor 'availability-start' supports only one schedule",
+          parameters.getPath('alignmentAnchor')
+        )
+      );
+    }
+    if (parameters.get('alignmentOffset') !== 0) {
+      throw new OperationOutcomeError(
+        badRequest(
+          "alignmentOffset must be 0 with alignmentAnchor 'availability-start'",
+          parameters.getPath('alignmentOffset')
+        )
+      );
+    }
+  }
+
+  return group;
 }
 
 // Finds keys that can be used to index into `T` and yield a primitive type
@@ -676,7 +778,11 @@ function validateSlots(slots: WithPath<Slot>[], parameters: SchedulingParameters
     );
   }
 
-  if (!isAlignedToGrid(new Date(busySlot.start), alignmentFromParameters(parameters))) {
+  // The availability-start grid depends on stored free Slots, so validateAvailability checks it instead
+  if (
+    parameters.alignmentAnchor !== 'availability-start' &&
+    !isAlignedToGrid(new Date(busySlot.start), alignmentFromParameters(parameters))
+  ) {
     throw new OperationOutcomeError(
       badRequest('Slot start time is not aligned to the scheduling grid', getPath(busySlot))
     );
@@ -782,6 +888,21 @@ async function validateAvailability(
   }
 
   const existingSlots = await slotsOverlappingInterval(repo, [schedule], fullInterval);
+  if (parameters.get('alignmentAnchor') === 'availability-start') {
+    const booking = slots.find((slot) => slot.status !== 'busy-unavailable');
+    assert(booking);
+    const alignment = availabilityStartAlignment({
+      parameters,
+      slots: existingSlots,
+      serviceType: healthcareService.type,
+      range: fullInterval,
+    });
+    if (!isAlignedToGrid(new Date(booking.start), alignment)) {
+      throw new OperationOutcomeError(
+        badRequest('Slot start time is not aligned to the scheduling grid', getPath(booking))
+      );
+    }
+  }
   const resolvedAvailability = resolveAvailability(parameters, fullInterval, parameters.get('timezone'));
 
   // Availability only varies by the capacity it is resolved at, and there are at most

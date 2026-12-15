@@ -166,7 +166,12 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
       });
 
       const commonParameters = extractCommonParameters([...parameterGroup.values()]);
-      if (!isAlignedToGrid(startDate, alignmentFromParameters(commonParameters))) {
+      // The availability-start grid depends on stored free Slots, so validateAllAvailability checks it instead
+      const [firstParameters] = parameterGroup.values();
+      if (
+        firstParameters.get('alignmentAnchor') !== 'availability-start' &&
+        !isAlignedToGrid(startDate, alignmentFromParameters(commonParameters))
+      ) {
         throw new OperationOutcomeError(
           badRequest('Start time is not aligned to the scheduling grid', 'Parameters.start')
         );

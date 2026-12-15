@@ -7,7 +7,7 @@ import type {
   GoogleLoginRequest,
   LoginAuthenticationResponse,
 } from '@medplum/core';
-import { locationUtils, normalizeOperationOutcome } from '@medplum/core';
+import { isNotFound, locationUtils, normalizeOperationOutcome, OperationOutcomeError } from '@medplum/core';
 import type { OperationOutcome } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
 import { IconPencil } from '@tabler/icons-react';
@@ -62,14 +62,24 @@ export function EmailForm(props: EmailFormProps): JSX.Element {
         return false;
       }
 
-      const state = JSON.stringify({
+      const loginRequest = {
         ...(await medplum.ensureCodeChallenge(baseLoginRequest)),
         domain: authMethod.domain,
         returnTo: locationUtils.getLocation(),
-      });
-      const url = new URL(authMethod.authorizeUrl);
-      url.searchParams.set('state', state);
-      locationUtils.assign(url.toString());
+      };
+      let url: string;
+      try {
+        url = (await medplum.post('auth/external/start', loginRequest)).url;
+      } catch (err) {
+        // Servers without auth/external/start take the login request as JSON state
+        if (!(err instanceof OperationOutcomeError && isNotFound(err.outcome))) {
+          throw err;
+        }
+        const legacyUrl = new URL(authMethod.authorizeUrl);
+        legacyUrl.searchParams.set('state', JSON.stringify(loginRequest));
+        url = legacyUrl.toString();
+      }
+      locationUtils.assign(url);
       return true;
     },
     [medplum, baseLoginRequest]

@@ -174,6 +174,24 @@ describe('OrderLabsModal', () => {
     await act(async () => {});
   });
 
+  test('Practice location search only returns HG location organizations', async () => {
+    const searchSpy = vi.spyOn(medplum, 'searchResources');
+    setup();
+
+    const input = document.querySelector('input[name="requestingLocation"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'Clinic' } });
+    });
+
+    await waitFor(() => {
+      const call = searchSpy.mock.calls.find(([resourceType]) => resourceType === 'Organization');
+      expect(call).toBeDefined();
+      const params = call?.[1] as URLSearchParams;
+      expect(params.get('identifier')).toBe('https://www.healthgorilla.com|');
+      expect(params.get('type')).toBe('https://www.healthgorilla.com/fhir/organization-type|PRL');
+    });
+  });
+
   test('Saves a new order as a draft without sending it', async () => {
     const onSaveDraft = vi.fn();
     vi.mocked(saveLabOrderDraft).mockResolvedValue(draftOrder);
