@@ -18,7 +18,7 @@ import { repoAccess } from '../repository/access-tracker';
 import { Column, SelectQuery, SqlFunction } from '../sql';
 import { validateCoding } from './codesystemvalidatecode';
 import { getOperationDefinition } from './definitions';
-import { hydrateCodeSystemProperties } from './expand';
+import { getFullExpansion, hydrateCodeSystemProperties } from './expand';
 import { buildOutputParameters, parseInputParameters } from './utils/parameters';
 import {
   addPropertyFilter,
@@ -67,7 +67,7 @@ export async function valueSetValidateOperation(req: FhirRequest): Promise<FhirR
     return [badRequest('No coding specified')];
   }
 
-  const found = await validateCodingInValueSet(repo, valueSet, codings);
+  const found = await validateCodingInValueSet(repo, valueSet, codings, params.abstract);
 
   const output = {
     result: Boolean(found) && (!params.display || found?.display === params.display),
@@ -80,11 +80,19 @@ export async function valueSetValidateOperation(req: FhirRequest): Promise<FhirR
 export async function validateCodingInValueSet(
   repo: Repository,
   valueSet: ValueSet,
-  codings: Coding[]
+  codings: Coding[],
+  allowAbstract = true
 ): Promise<Coding | undefined> {
   let found: Coding | undefined;
-  if (valueSet.expansion && !valueSet.expansion.parameter) {
-    found = valueSet.expansion.contains?.find((e) => codings.some((c) => e.system === c.system && e.code === c.code));
+  const expansion = getFullExpansion(valueSet);
+  if (expansion) {
+    const includes = valueSet.compose?.include;
+    const defaultSystem = includes?.length === 1 ? includes[0].system : undefined;
+    found = expansion.find(
+      (e) =>
+        (allowAbstract || !e.abstract) &&
+        codings.some((c) => c.code && e.system === (c.system ?? defaultSystem) && e.code === c.code)
+    );
   } else if (valueSet.compose) {
     for (const include of valueSet.compose.include) {
       found = await findIncludedCode(repo, include, ...codings);

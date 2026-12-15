@@ -17,7 +17,13 @@ import { loadTestConfig } from '../../config/loader';
 import { createTestProject, getSuperAdminAccessToken, initTestAuth, withTestContext } from '../../test.setup';
 import { repoAccess } from '../repository/access-tracker';
 import type { PgQueryable } from '../sql';
-import { addExpansionItems, countCandidatesBounded, expansionQuery, hydrateCodeSystemProperties } from './expand';
+import {
+  addExpansionItems,
+  countCandidatesBounded,
+  expandValueSet,
+  expansionQuery,
+  hydrateCodeSystemProperties,
+} from './expand';
 import { abstractProperty } from './utils/terminology';
 
 describe('Expand', () => {
@@ -1618,6 +1624,32 @@ describe('Expand', () => {
         display: 'Meat',
       },
     ]);
+  });
+
+  test.each([{ offset: -1 }, { count: -1 }])('Rejects negative expansion pagination %j', async (params) => {
+    const { repo } = await createTestProject({ withRepo: true });
+    const valueSet: ValueSet = {
+      resourceType: 'ValueSet',
+      status: 'active',
+      expansion: { timestamp: new Date().toISOString(), contains: [{ system: LOINC, code: '82810-3' }] },
+    };
+    await expect(expandValueSet(repo, valueSet, params)).rejects.toThrow(/non-negative/);
+  });
+
+  test('Pre-expanded abstract groups can be excluded without hiding children', async () => {
+    const system = 'http://example.com/types';
+    const child = { system, code: 'child', display: 'Child' };
+    const group = { system, code: 'group', display: 'Group', abstract: true };
+    const valueSet: ValueSet = {
+      resourceType: 'ValueSet',
+      status: 'active',
+      expansion: { timestamp: new Date().toISOString(), contains: [{ ...group, contains: [child] }] },
+    };
+    const { repo } = await createTestProject({ withRepo: true });
+    const expand = async (excludeNotForUI: boolean): Promise<ValueSetExpansionContains[] | undefined> =>
+      (await expandValueSet(repo, structuredClone(valueSet), { excludeNotForUI })).expansion?.contains;
+    expect(await expand(false)).toContainExactly([group, child]);
+    expect(await expand(true)).toEqual([child]);
   });
 
   test('Include pre-expanded ValueSet', async () => {

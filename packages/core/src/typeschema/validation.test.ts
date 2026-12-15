@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { readJson } from '@medplum/definitions';
+import { getDefinitionResource, readJson } from '@medplum/definitions';
 import type {
   Account,
   Address,
@@ -15,6 +15,7 @@ import type {
   Condition,
   Consent,
   Cron,
+  Device,
   DiagnosticReport,
   DocumentReference,
   ElementDefinition,
@@ -816,11 +817,36 @@ describe('FHIR resource validation', () => {
     });
   });
 
+  test.each<[string, Device | DocumentReference, string, string]>([
+    ['AI-Device', { resourceType: 'Device' }, 'AIdeviceTypeCS', 'Artificial-Intelligence'],
+    [
+      'AI-InputPrompt',
+      {
+        resourceType: 'DocumentReference',
+        status: 'current',
+        content: [{ attachment: { contentType: 'text/markdown', url: 'https://example.org/prompt' } }],
+      },
+      'AIinputsCS',
+      'AIInputPrompt',
+    ],
+  ])('%s requires the specified type coding', (name, resource, system, code) => {
+    const profile = getDefinitionResource<StructureDefinition>(
+      'fhir/r4/profiles-aitransparency.json',
+      'StructureDefinition',
+      `http://hl7.org/fhir/uv/aitransparency/StructureDefinition/${name}`
+    );
+    const type = { coding: [{ system: `http://terminology.hl7.org/CodeSystem/${system}`, code }] };
+    expect(validateResource({ ...resource, type }, { profile })).toEqual([]);
+    expect(() => validateResource({ ...resource, type: { text: code } }, { profile })).toThrow(OperationOutcomeError);
+  });
+
   describe('Slice with profile discriminator', () => {
     // AI-Provenance from the HL7 AI Transparency on FHIR IG 1.0.0 slices agent and entity on resolve()
-    const provenanceProfile = JSON.parse(
-      readFileSync(resolve(__dirname, '__test__/ai-transparency-provenance.json'), 'utf8')
-    ) as StructureDefinition;
+    const provenanceProfile = getDefinitionResource<StructureDefinition>(
+      'fhir/r4/profiles-aitransparency.json',
+      'StructureDefinition',
+      'http://hl7.org/fhir/uv/aitransparency/StructureDefinition/AI-Provenance'
+    );
 
     const aiReason = {
       coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v3-ObservationValue', code: 'AIAST' }],
@@ -899,7 +925,7 @@ describe('FHIR resource validation', () => {
     test('AI agent matched by referenced resource profile', () => {
       for (const url of [aiDeviceProfile, aiDeviceProfile + '|1.0.0']) {
         const referenceProfiles = { 'Device/example-ai': [url] };
-        expect(() => validateResource(baseProvenance, { profile: provenanceProfile, referenceProfiles })).not.toThrow();
+        expect(validateResource(baseProvenance, { profile: provenanceProfile, referenceProfiles })).toEqual([]);
       }
     });
 

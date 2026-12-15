@@ -36,13 +36,19 @@ In the future, we hope that most of this maintenance will be 100% automatic and 
 
 ### Rebuild Resources
 
-In the "Super Admin" page, there are buttons and sections for:
+After an upgrade, rebuild the definitions that changed. For example, to enable validation against the new AI Transparency profiles, use **Rebuild StructureDefinitions**. You only need **Rebuild ValueSets** if you also need the new codes for terminology operations.
 
-- Rebuild Structure Definitions
-- Rebuild Search Parameters
-- Rebuild Value Sets
+**Before rebuilding value sets**, make sure you can restore any codes you imported into base R4 code systems. The rebuild replaces all base R4 value sets and code systems and can remove those imports. Reimport the codes after the rebuild.
 
-From time to time, Medplum will make changes to custom resources. The server runtime uses `StructureDefinition` and `SearchParameter` files directly from disk. However, the client requests `StructureDefinition` resources to dynamically generate client-side UI elements such as search filters, the "Details" page, and the "Edit" page. If a Medplum changes these resources, you may need to rebuild the index before you see the changes in the client.
+If sharding is disabled, use the buttons on the Super Admin page. If sharding is enabled, the buttons omit the required shard ID. Instead, send an authenticated super admin request for each affected shard with the headers `Prefer: respond-async` and `Content-Type: application/json` and the body `{ "shardId": "<id>" }`.
+
+| Super Admin button           | API request                              |
+| ---------------------------- | ---------------------------------------- |
+| Rebuild StructureDefinitions | `POST /admin/super/structuredefinitions` |
+| Rebuild SearchParameters     | `POST /admin/super/searchparameters`     |
+| Rebuild ValueSets            | `POST /admin/super/valuesets`            |
+
+The Medplum app requests `StructureDefinition` resources to generate search filters and the Details and Edit pages. Rebuild the structure definitions if the app still shows the old fields after an upgrade.
 
 ### Reindex Resources
 

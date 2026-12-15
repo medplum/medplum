@@ -504,7 +504,9 @@ class ResourceValidator implements CrawlerVisitor {
     const medplumBaseUrl = 'https://medplum.com/fhir/StructureDefinition/';
     const medplumResourceTypeUrl = medplumBaseUrl + referenceResourceType;
 
-    for (const targetProfile of targetProfiles) {
+    for (const target of targetProfiles) {
+      // The reference type check is independent of profile version matching in slice discriminators.
+      const targetProfile = target.split('|')[0];
       if (
         targetProfile === hl7AllResourcesUrl ||
         targetProfile === hl7ResourceTypeUrl ||

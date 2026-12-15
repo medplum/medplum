@@ -109,7 +109,7 @@ export async function expandOperator(
     valueSet = await findTerminologyResource<ValueSet>(repo, 'ValueSet', url);
   }
 
-  if (params.filter && !params.count) {
+  if (params.filter && params.count === undefined) {
     params.count = 10; // Default to small page size for typeahead queries
   }
   const result = await expandValueSet(repo, valueSet, params);
@@ -126,9 +126,10 @@ function flattenConcepts(
     system?: string;
     displayLanguage?: string;
     dropUntranslated?: boolean;
+    excludeNotForUI?: boolean;
   }
 ): ValueSetExpansionContains[] {
-  const result: Coding[] = [];
+  const result: ValueSetExpansionContains[] = [];
   for (const concept of concepts) {
     const system = (concept as Coding).system ?? options?.system;
     if (!system) {
@@ -141,17 +142,34 @@ function flattenConcepts(
       result.push(...flattenConcepts(contained, options));
     }
 
+    const isAbstract = 'abstract' in concept && concept.abstract;
+    if (isAbstract && options?.excludeNotForUI) {
+      continue;
+    }
     const filter = options?.filter;
     const display = getDisplayText(concept, options?.displayLanguage);
     if (!display && options?.displayLanguage && options?.dropUntranslated) {
       continue;
     }
     if (!filter || matchesTextFilter(concept.code, display, filter)) {
-      result.push({ system, code: concept.code, display });
+      result.push({ system, code: concept.code, display, ...(isAbstract && { abstract: true }) });
     }
   }
 
   return result;
+}
+
+export function getFullExpansion(valueSet: ValueSet): ValueSetExpansionContains[] | undefined {
+  const expansion = valueSet.expansion;
+  if (
+    expansion?.contains?.length &&
+    !expansion.parameter &&
+    !expansion.offset &&
+    (expansion.total === undefined || expansion.total === expansion.contains.length)
+  ) {
+    return expansion.contains;
+  }
+  return undefined;
 }
 
 export async function expandValueSet(
@@ -159,8 +177,20 @@ export async function expandValueSet(
   valueSet: ValueSet,
   params: ValueSetExpandParameters
 ): Promise<ValueSet> {
+  if ((params.offset ?? 0) < 0 || (params.count ?? 0) < 0) {
+    throw new OperationOutcomeError(badRequest('ValueSet expansion offset and count must be non-negative'));
+  }
   const expandedSet = await computeExpansion(repo, valueSet, params);
-  if (expandedSet.length >= MAX_EXPANSION_SIZE) {
+  if (getFullExpansion(valueSet)) {
+    const offset = params.offset ?? 0;
+    const count = Math.min(params.count ?? MAX_EXPANSION_SIZE, MAX_EXPANSION_SIZE);
+    valueSet.expansion = {
+      total: expandedSet.length,
+      timestamp: new Date().toISOString(),
+      ...(params.offset !== undefined && { offset }),
+      contains: expandedSet.slice(offset, offset + count),
+    };
+  } else if (expandedSet.length >= MAX_EXPANSION_SIZE) {
     valueSet.expansion = {
       total: MAX_EXPANSION_SIZE + 1,
       timestamp: new Date().toISOString(),
@@ -182,17 +212,13 @@ async function computeExpansion(
   params: ValueSetExpandParameters,
   terminologyResources: Record<string, WithId<CodeSystem> | WithId<ValueSet>> = Object.create(null)
 ): Promise<ValueSetExpansionContains[]> {
-  const preExpansion = valueSet.expansion;
-  if (
-    preExpansion?.contains?.length &&
-    !preExpansion.parameter &&
-    (!preExpansion.total || preExpansion.total === preExpansion.contains.length)
-  ) {
-    // Full expansion is already available, use that
-    return flattenConcepts(preExpansion.contains, {
+  const stored = getFullExpansion(valueSet);
+  if (stored) {
+    return flattenConcepts(stored, {
       filter: params.filter,
       displayLanguage: params.displayLanguage,
       dropUntranslated: true,
+      excludeNotForUI: params.excludeNotForUI,
     });
   }
 

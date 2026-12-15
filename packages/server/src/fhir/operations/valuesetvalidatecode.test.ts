@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { ContentType } from '@medplum/core';
+import { getDefinitionResource } from '@medplum/definitions';
 import type { CodeSystem, Parameters, ParametersParameter, ValueSet } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
-import { getSuperAdminAccessToken } from '../../test.setup';
+import { createTestProject, getSuperAdminAccessToken } from '../../test.setup';
+import { expandValueSet } from './expand';
+import { validateCodingInValueSet } from './valuesetvalidatecode';
 
 const app = express();
 const system = 'http://terminology.hl7.org/CodeSystem/v3-RoleCode';
@@ -62,6 +65,72 @@ describe('ValueSet validate-code', () => {
 
   afterAll(async () => {
     await shutdownApp();
+  });
+
+  test('AI kinds accept a specific code without a system and exclude the generic type and groups', async () => {
+    const { repo } = await createTestProject({ withRepo: true });
+    const file = 'fhir/r4/valuesets-aitransparency.json';
+    const system = 'http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS';
+    const devices = getDefinitionResource<CodeSystem>(file, 'CodeSystem', system);
+    await repo.createResource({ ...devices, id: undefined });
+    const kinds = getDefinitionResource<ValueSet>(
+      file,
+      'ValueSet',
+      'http://hl7.org/fhir/uv/aitransparency/ValueSet/AIdeviceTypeVS'
+    );
+    const code = 'Large-Language-Models';
+    expect(await validateCodingInValueSet(repo, kinds, [{ code }])).toMatchObject({ system, code });
+    expect(await validateCodingInValueSet(repo, kinds, [{ system: 'http://example.com/other', code }])).toBeUndefined();
+    expect(await validateCodingInValueSet(repo, kinds, [{ system, code: 'Artificial-Intelligence' }])).toBeUndefined();
+    const selectable = kinds.expansion?.contains?.filter((c) => !c.abstract);
+    const expanded = await expandValueSet(repo, kinds, { excludeNotForUI: true, offset: 1, count: 2 });
+    expect(expanded.expansion).toMatchObject({ total: 26, offset: 1, contains: selectable?.slice(1, 3) });
+  });
+
+  test('A group with no code cannot validate an empty coding', async () => {
+    const { repo } = await createTestProject({ withRepo: true });
+    const system = 'http://example.com/group';
+    const group: ValueSet = {
+      resourceType: 'ValueSet',
+      status: 'active',
+      expansion: { timestamp: new Date().toISOString(), contains: [{ system, abstract: true, display: 'Group' }] },
+    };
+    expect(await validateCodingInValueSet(repo, group, [{ system }])).toBeUndefined();
+  });
+
+  test('Partial expansions fall back to the composition for codes outside the page', async () => {
+    const { repo } = await createTestProject({ withRepo: true });
+    const page = { timestamp: new Date().toISOString(), contains: [{ system, code: 'PEDICU' }] };
+    for (const expansion of [
+      { ...page, offset: 1 },
+      { ...page, total: 2 },
+    ]) {
+      const coding = { system, code: 'WARD' };
+      expect(await validateCodingInValueSet(repo, { ...testValueSet, expansion }, [coding])).toMatchObject(coding);
+    }
+  });
+
+  test('Pre-expanded abstract codes are permitted unless explicitly excluded', async () => {
+    const code = '_PersonalRelationshipRoleType';
+    const saved = await request(app)
+      .post('/fhir/R4/ValueSet')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({
+        resourceType: 'ValueSet',
+        status: 'active',
+        expansion: { timestamp: new Date().toISOString(), contains: [{ system, code, abstract: true }] },
+      } satisfies ValueSet);
+    expect(saved).toHaveStatus(201);
+    for (const allowAbstract of [undefined, false, true]) {
+      const res = await request(app)
+        .get(`/fhir/R4/ValueSet/${saved.body.id}/$validate-code`)
+        .query({ system, code, abstract: allowAbstract })
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(res).toHaveStatus(200);
+      expect((res.body as Parameters).parameter?.find((p) => p.name === 'result')?.valueBoolean).toBe(
+        allowAbstract !== false
+      );
+    }
   });
 
   test('Explicitly included code succeeds', async () => {
