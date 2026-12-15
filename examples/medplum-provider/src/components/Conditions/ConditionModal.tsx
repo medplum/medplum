@@ -62,7 +62,7 @@ export default function ConditionModal(props: ConditionDialogProps): JSX.Element
   const [wasOpened, setWasOpened] = useState(opened);
   if (opened !== wasOpened) {
     setWasOpened(opened);
-    if (!opened) {
+    if (opened) {
       setTab('existing');
       setExisting(undefined);
       setDiagnosis(undefined);

@@ -213,6 +213,29 @@ describe('ConditionList', () => {
       expect(updated.verificationStatus?.coding?.[0]?.code).toBe('entered-in-error');
       expect(updated.clinicalStatus).toBeUndefined();
     });
+    expect(await screen.findByText('Also removed from the problem list')).toBeInTheDocument();
+  });
+
+  test('retires a condition from its latest server copy when the local copy is stale', async () => {
+    medplum = new MockClient({ seedDefaultData: false });
+    const encounter = await medplum.createResource<Encounter>({ ...mockEncounter, diagnosis: undefined });
+    const created = await medplum.createResource<Condition>({
+      ...mockCondition,
+      encounter: { reference: `Encounter/${encounter.id}` },
+    });
+    const stale: WithId<Condition> = {
+      ...created,
+      verificationStatus: { coding: [{ code: 'confirmed' }] },
+      clinicalStatus: { coding: [{ code: 'active' }] },
+    };
+    setup({ encounter, conditions: [stale] });
+
+    await userEvent.setup().click(findRemoveButtons()[0]);
+
+    expect(await screen.findByText('Also removed from the problem list')).toBeInTheDocument();
+    const updated = await medplum.readResource('Condition', created.id, { cache: 'no-cache' });
+    expect(updated.verificationStatus?.coding?.[0]?.code).toBe('entered-in-error');
+    expect(updated.clinicalStatus).toBeUndefined();
   });
 
   test('only unlinks a condition created on this encounter that another encounter uses', async () => {
@@ -240,6 +263,7 @@ describe('ConditionList', () => {
       await searchSpy.mock.results[0].value;
     });
     expect(patchSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText('Also removed from the problem list')).not.toBeInTheDocument();
   });
 
   test('reindexes remaining diagnosis ranks after removing a condition', async () => {
@@ -371,6 +395,7 @@ describe('ConditionList', () => {
       ]);
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+    expect(screen.queryByText(/Linked existing diagnosis/)).not.toBeInTheDocument();
   }, 15000);
 
   test('links the patient existing condition with the same code unchanged', async () => {
@@ -397,6 +422,7 @@ describe('ConditionList', () => {
     ]);
     expect(createSpy).not.toHaveBeenCalled();
     expect(patchSpy).not.toHaveBeenCalled();
+    expect(await screen.findByText('Linked existing diagnosis A00.9 (Resolved)')).toBeInTheDocument();
   }, 15000);
 
   test('does not add a diagnosis code already on the encounter', async () => {
@@ -411,6 +437,7 @@ describe('ConditionList', () => {
     expect(
       await screen.findByText('This diagnosis is already on the encounter', {}, { timeout: 10000 })
     ).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(createSpy).not.toHaveBeenCalled();
     expect(setConditions).not.toHaveBeenCalled();
     expect(onDiagnosisChange).not.toHaveBeenCalled();

@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { Button, Divider, Group, Paper, Stack, Text } from '@mantine/core';
+import { showNotification } from '@mantine/notifications';
 import type { WithId } from '@medplum/core';
-import { getReferenceString, HTTP_TERMINOLOGY_HL7_ORG } from '@medplum/core';
+import { capitalize, getReferenceString, HTTP_TERMINOLOGY_HL7_ORG } from '@medplum/core';
 import type { Condition, Encounter, EncounterDiagnosis, Patient } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react';
 import { IconPlus } from '@tabler/icons-react';
@@ -22,6 +23,18 @@ interface ConditionListProps {
 }
 
 const ALREADY_ON_ENCOUNTER = 'This diagnosis is already on the encounter';
+
+/**
+ * Describes a patient's existing Condition linked in place of a new one, e.g. "Linked existing diagnosis A00.9 (Resolved)".
+ * @param condition - The existing Condition.
+ * @returns The notification message.
+ */
+function linkedExistingMessage(condition: Condition): string {
+  const code = condition.code?.coding?.[0]?.code ?? '';
+  const status = condition.clinicalStatus?.coding?.[0];
+  const statusLabel = status?.display ?? (status?.code ? capitalize(status.code) : undefined);
+  return `Linked existing diagnosis ${code}${statusLabel ? ` (${statusLabel})` : ''}`;
+}
 
 export const ConditionList = (props: ConditionListProps): JSX.Element => {
   const { patient, encounter, conditions, setConditions, onDiagnosisChange } = props;
@@ -145,9 +158,10 @@ export const ConditionList = (props: ConditionListProps): JSX.Element => {
       return;
     }
 
+    const latest = await medplum.readResource('Condition', condition.id, { cache: 'no-cache' });
     await medplum.patchResource('Condition', condition.id, [
       {
-        op: condition.verificationStatus ? 'replace' : 'add',
+        op: 'add',
         path: '/verificationStatus',
         value: {
           coding: [
@@ -159,19 +173,25 @@ export const ConditionList = (props: ConditionListProps): JSX.Element => {
           ],
         },
       },
-      ...(condition.clinicalStatus ? [{ op: 'remove' as const, path: '/clinicalStatus' }] : []),
+      ...(latest.clinicalStatus ? [{ op: 'remove' as const, path: '/clinicalStatus' }] : []),
     ]);
+    showNotification({ message: 'Also removed from the problem list' });
   };
 
   const handleConditionSubmit = async (condition: Condition): Promise<void> => {
-    try {
-      if (condition.code?.coding?.some((coding) => coding.code && linkedCodes.includes(coding.code))) {
-        showErrorNotification(ALREADY_ON_ENCOUNTER);
-        return;
-      }
+    if (condition.code?.coding?.some((coding) => coding.code && linkedCodes.includes(coding.code))) {
+      showErrorNotification(ALREADY_ON_ENCOUNTER);
+      return;
+    }
 
+    try {
       const existing = condition.code && (await findExistingPatientCondition(medplum, encounter, condition.code));
-      linkCondition(existing || (await medplum.createResource(condition)));
+      if (existing) {
+        linkCondition(existing);
+        showNotification({ message: linkedExistingMessage(existing) });
+      } else {
+        linkCondition(await medplum.createResource(condition));
+      }
     } catch (err) {
       showErrorNotification(err);
     } finally {
