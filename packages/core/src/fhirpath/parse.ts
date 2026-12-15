@@ -264,13 +264,9 @@ export function evalFhirPath(
 ): unknown[] {
   // eval requires a TypedValue array
   // As a convenience, we can accept array or non-array, and TypedValue or unknown value
-  const array = Array.isArray(input) ? input : [input];
-  for (let i = 0; i < array.length; i++) {
-    const el = array[i];
-    if (!(typeof el === 'object' && 'type' in el && 'value' in el)) {
-      array[i] = toTypedValue(array[i]);
-    }
-  }
+  const array = (Array.isArray(input) ? input : [input]).map((el) =>
+    typeof el === 'object' && 'type' in el && 'value' in el ? el : toTypedValue(el)
+  );
   return evalFhirPathTyped(expression, array, variables, cache).map((e) => e.value);
 }
 
