@@ -69,6 +69,7 @@ import { MedplumKeyValueClient } from './keyvalue';
 import {
   OperationOutcomeError,
   badRequest,
+  isNotFound,
   isOk,
   isOperationOutcome,
   normalizeOperationOutcome,
@@ -1658,6 +1659,10 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
 
   /**
    * Initiates sign in with an external identity provider.
+   *
+   * The Medplum server builds the identity provider authorize URL from its own identity provider configuration and
+   * issues the `state`. `authorizeUrl`, `clientId`, `redirectUri` and `pkceEnabled` are only used with servers that
+   * do not support `auth/external/start`.
    * @param authorizeUrl - The external authorization URL.
    * @param clientId - The external client ID.
    * @param redirectUri - The external identity provider redirect URI.
@@ -1672,13 +1677,23 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     baseLogin: BaseLoginRequest,
     pkceEnabled = true
   ): Promise<void> {
-    let loginRequest = baseLogin;
-    if (pkceEnabled) {
-      loginRequest = await this.ensureCodeChallenge(baseLogin);
+    const loginRequest = await this.ensureCodeChallenge(baseLogin);
+    let url: string;
+    try {
+      url = (await this.post('auth/external/start', loginRequest)).url;
+    } catch (err) {
+      if (!(err instanceof OperationOutcomeError && isNotFound(err.outcome))) {
+        throw err;
+      }
+      url = this.getExternalAuthRedirectUri(
+        authorizeUrl,
+        clientId,
+        redirectUri,
+        pkceEnabled ? loginRequest : baseLogin,
+        pkceEnabled
+      );
     }
-    locationUtils.assign(
-      this.getExternalAuthRedirectUri(authorizeUrl, clientId, redirectUri, loginRequest, pkceEnabled)
-    );
+    locationUtils.assign(url);
   }
 
   /**
@@ -1718,6 +1733,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param pkceEnabled - Whether `PKCE` should be enabled for this external auth request. Defaults to `true`.
    * @returns The external identity provider redirect URI.
    * @category Authentication
+   * @deprecated Use `signInWithExternalAuth`, which has the Medplum server issue the `state`.
    */
   getExternalAuthRedirectUri(
     authorizeUrl: string,
@@ -3304,7 +3320,11 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
           resolve(result.profile);
           this.dispatchEvent({ type: 'profileRefreshed' });
         })
-        .catch(reject);
+        .catch((err) => {
+          this.profilePromise = undefined;
+          this.dispatchEvent({ type: 'change' });
+          reject(err);
+        });
     });
 
     this.dispatchEvent({ type: 'profileRefreshing' });

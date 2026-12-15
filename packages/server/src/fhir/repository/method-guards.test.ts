@@ -66,6 +66,7 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'handleStorage',
   'writeToDatabase',
   'checkExistingResource',
+  'readDeletedVersion',
   'canUpdateExisting',
   'isNotModified',
   'getPermittedProjectIds',
@@ -219,6 +220,11 @@ const guardedInvocations: MethodInvocation[] = [
     name: 'readVersion',
     kind: 'method',
     invoke: (repo) => repo.readVersion<Patient>('Patient', guardedPatient.id, NIL),
+  },
+  {
+    name: 'readCompleteResource',
+    kind: 'method',
+    invoke: (repo) => repo.readCompleteResource<Patient>('Patient', guardedPatient.id),
   },
   {
     name: 'canPerformInteractionById',

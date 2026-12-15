@@ -729,6 +729,40 @@ export class Repository extends FhirRepository implements Disposable {
     }
   }
 
+  /**
+   * Reads the complete stored resource through this repository's project and access-policy filters.
+   *
+   * A resource outside this repository's scope is not found, whether it is live, deleted, or unknown.
+   * One deleted inside scope is gone. Throws forbidden when the resource is readable but the interaction
+   * is not permitted.
+   *
+   * Hidden fields are kept. The result is for server-side checks and system writes, and MUST NOT be
+   * returned to the user.
+   *
+   * Charges no FHIR quota and logs no read AuditEvent. It is an authorization lookup, and the write
+   * that follows is recorded.
+   * @param resourceType - The resource type.
+   * @param id - The resource ID.
+   * @param interaction - The interaction the caller intends to perform; defaults to read.
+   * @returns The complete resource.
+   */
+  async readCompleteResource<T extends Resource>(
+    resourceType: T['resourceType'],
+    id: string,
+    interaction: AccessPolicyInteraction = AccessPolicyInteraction.READ
+  ): Promise<WithId<T>> {
+    this.assertUsable();
+    const resource = await this.readResourceImpl<T>(resourceType, id, interaction);
+    const permitted =
+      interaction === AccessPolicyInteraction.UPDATE
+        ? this.canUpdateExisting(resource)
+        : Boolean(this.canPerformInteraction(interaction, resource));
+    if (!permitted) {
+      throw new OperationOutcomeError(interaction === AccessPolicyInteraction.READ ? notFound : forbidden);
+    }
+    return resource;
+  }
+
   private async readResourceImpl<T extends Resource>(
     resourceType: T['resourceType'],
     id: string,
@@ -1146,18 +1180,21 @@ export class Repository extends FhirRepository implements Disposable {
       this.validateBinarySecurityContext(validatedResource);
     }
 
-    const existing = create ? undefined : await this.checkExistingResource<T>(resourceType, id);
-    if (existing) {
-      if (!this.canUpdateExisting(existing)) {
-        // Check before the update
-        throw new OperationOutcomeError(forbidden);
-      }
-      if (options?.ifMatch && existing.meta?.versionId !== options.ifMatch) {
-        throw new OperationOutcomeError(preconditionFailed);
-      }
+    const { existing, deleted } = create ? {} : await this.checkExistingResource<T>(resourceType, id);
+    // A PUT to a deleted resource restores it: an update of the last version before the delete that also needs create.
+    // With no previous version at all, a PUT is a create.
+    const previous = existing ?? deleted;
+    const writeInteraction = previous ? interaction : AccessPolicyInteraction.CREATE;
+    if (previous && !this.canUpdateExisting(previous)) {
+      // Check before the update
+      throw new OperationOutcomeError(forbidden);
+    }
+    // With no current version, no version can match
+    if (options?.ifMatch && existing?.meta?.versionId !== options.ifMatch) {
+      throw new OperationOutcomeError(preconditionFailed);
     }
 
-    const restoredFields = this.restoreReadonlyFields(validatedResource, existing);
+    const restoredFields = this.restoreReadonlyFields(validatedResource, previous);
     // replaceConditionalReferences rewrites nested references in place, so it needs a resource
     // that shares no structure with validatedResource or the cached existing resource.
     let updated = await rewriteAttachments(RewriteMode.REFERENCE, this, deepClone(validatedResource));
@@ -1168,7 +1205,7 @@ export class Repository extends FhirRepository implements Disposable {
     const resultMeta: Meta = {
       ...updated.meta,
       versionId: this.generateId(resourceType),
-      lastUpdated: this.getLastUpdated(existing, validatedResource),
+      lastUpdated: this.getLastUpdated(previous, validatedResource),
       author: this.getAuthor(),
       onBehalfOf: this.context.onBehalfOf,
       deleted: undefined,
@@ -1194,7 +1231,7 @@ export class Repository extends FhirRepository implements Disposable {
 
     const result = { ...updated, meta: resultMeta };
 
-    const projectId = this.getProjectId(existing, updated);
+    const projectId = this.getProjectId(previous, updated);
     if (projectId) {
       if (!isUUID(projectId)) {
         throw new OperationOutcomeError(badRequest('Invalid meta.project'));
@@ -1204,7 +1241,7 @@ export class Repository extends FhirRepository implements Disposable {
         delete metaRecord._project;
       }
     }
-    const accounts = await this.getAccounts(existing, updated);
+    const accounts = await this.getAccounts(previous, updated);
     if (accounts) {
       resultMeta.account = accounts[0];
       resultMeta.accounts = accounts;
@@ -1212,7 +1249,7 @@ export class Repository extends FhirRepository implements Disposable {
     resultMeta.compartment = this.getCompartments(result);
 
     // Validate resource after all modifications and touchups above are done
-    await validateRepositoryResource(this, result, existing);
+    await validateRepositoryResource(this, result, previous);
     // If this is a Subscription resource we are creating, we want to make sure the user is not over their per-user limit
     if (create && result.resourceType === 'Subscription' && result.channel?.type === 'websocket') {
       const projectId = result.meta?.project;
@@ -1230,7 +1267,14 @@ export class Repository extends FhirRepository implements Disposable {
       }
     }
 
-    if (this.context.checkReferencesOnWrite) {
+    // The server reads a ProjectMembership's references with system access to build the member's access, so
+    // references a project admin writes to one are always checked. Only changed elements are checked, since the
+    // admin may be unable to read references already on the membership.
+    if (result.resourceType === 'ProjectMembership' && !this.isSuperAdmin()) {
+      await this.preCommit(async () => {
+        await validateResourceReferences(this, result, previous);
+      });
+    } else if (this.context.checkReferencesOnWrite) {
       await this.preCommit(async () => {
         await validateResourceReferences(this, result);
       });
@@ -1244,12 +1288,15 @@ export class Repository extends FhirRepository implements Disposable {
       this.logPostMetadataFieldMatch(updated, result);
     }
 
-    if (!this.isResourceWriteable(existing, result, interaction)) {
+    if (
+      !this.isResourceWriteable(previous, result, writeInteraction) ||
+      (deleted && !this.isResourceWriteable(undefined, result, AccessPolicyInteraction.CREATE))
+    ) {
       // Check after the update
       throw new OperationOutcomeError(forbidden);
     }
 
-    this.logAccountsChange(existing, updated, accounts, result);
+    this.logAccountsChange(previous, updated, accounts, result);
 
     await this.handleStorage(result, create);
     await this.postCommit(async () => this.handleBinaryUpdate(existing, result));
@@ -1261,7 +1308,7 @@ export class Repository extends FhirRepository implements Disposable {
     }
 
     const output = deepClone(result);
-    return this.redactWriteResult(output, interaction, restoredFields);
+    return this.redactWriteResult(output, writeInteraction, restoredFields);
   }
 
   private shouldAddBackgroundJobs(resource: Resource): boolean {
@@ -1367,37 +1414,63 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   /**
-   * Tries to return the existing resource, if it is available.
+   * Reads the version an update replaces.
    * Handles the following cases:
-   *  - Previous version exists
-   *  - Previous version was deleted, and user is restoring it
-   *  - Previous version does not exist, and user does not have permission to create by ID
-   *  - Previous version does not exist, and user does have permission to create by ID
+   *  - The resource exists: returns it as `existing`
+   *  - The resource was deleted: returns the last version before the delete as `deleted`
+   *  - Neither, and the user has permission to create by ID: returns neither
+   *  - Neither, and the user does not have permission to create by ID: throws
    * @param resourceType - The FHIR resource type.
    * @param id - The resource ID.
-   * @returns The existing resource, if found.
+   * @returns The existing resource, or the last version of the deleted resource.
    */
   private async checkExistingResource<T extends Resource>(
     resourceType: T['resourceType'],
     id: string
-  ): Promise<WithId<T> | undefined> {
+  ): Promise<{ existing?: WithId<T>; deleted?: WithId<T> }> {
     try {
-      return await this.readResourceImpl<T>(resourceType, id, AccessPolicyInteraction.UPDATE);
+      return { existing: await this.readResourceImpl<T>(resourceType, id, AccessPolicyInteraction.UPDATE) };
     } catch (err) {
       const outcome = normalizeOperationOutcome(err);
       if (!isOk(outcome) && !isNotFound(outcome) && !isGone(outcome)) {
         throw new OperationOutcomeError(outcome, { cause: err });
       }
 
-      if (isNotFound(outcome) && !this.canSetId()) {
-        throw new OperationOutcomeError(outcome, { cause: err });
+      if (isGone(outcome)) {
+        const deleted = await this.readDeletedVersion<T>(resourceType, id);
+        if (deleted) {
+          return { deleted: await this.authorizeBinarySecurityContext(deleted) };
+        }
       }
 
-      // Otherwise, it is ok if the resource is not found.
-      // This is an "update" operation, and the outcome is "not-found" or "gone",
-      // and the current user has permission to create a new version.
-      return undefined;
+      if (!this.canSetId()) {
+        throw new OperationOutcomeError(outcome, { cause: err });
+      }
+      return {};
     }
+  }
+
+  /**
+   * Reads the last version of a deleted resource from before the delete.
+   * @param resourceType - The FHIR resource type.
+   * @param id - The resource ID.
+   * @returns The last version before the delete, or undefined if the latest version is not a delete.
+   */
+  private async readDeletedVersion<T extends Resource>(
+    resourceType: T['resourceType'],
+    id: string
+  ): Promise<WithId<T> | undefined> {
+    const rows = await this.sqlRead<{ content: string | null }>(
+      new SelectQuery(resourceType + '_History')
+        .column('content')
+        .where('id', '=', id)
+        .orderBy('lastUpdated', true)
+        .limit(2),
+      resourceType,
+      { source: 'repo.readDeletedVersion' }
+    );
+    const [latest, previous] = rows.map((row) => parseHistoryContent(row.content));
+    return latest?.meta?.deleted && previous && !previous.meta?.deleted ? (previous as WithId<T>) : undefined;
   }
 
   /**
@@ -2551,8 +2624,8 @@ export class Repository extends FhirRepository implements Disposable {
    * Determines if the current user can actually perform some interaction on the specified resource.
    * This is a more in-depth check, e.g. after building the candidate result of a write operation.
    * The resource MUST be complete: a stored version or a write candidate. Copies returned by `readResource()`
-   * or search may lack hidden fields and `meta.project`, which changes the result; for those, use
-   * `canPerformInteractionById()` instead.
+   * or search may lack hidden fields and `meta.project`, which changes the result; for those, read with
+   * `readCompleteResource()` or use `canPerformInteractionById()` instead.
    * @param interaction - The interaction to be performed.
    * @param resource - The complete resource.
    * @returns The access policy permitting the interaction, or undefined if not permitted.
@@ -2594,10 +2667,9 @@ export class Repository extends FhirRepository implements Disposable {
     resourceType: ResourceType,
     id: string
   ): Promise<boolean> {
-    this.assertUsable();
-    let resource: WithId<Resource>;
     try {
-      resource = await this.readResourceImpl(resourceType, id, interaction);
+      await this.readCompleteResource(resourceType, id, interaction);
+      return true;
     } catch (err) {
       const outcome = normalizeOperationOutcome(err);
       if (isNotFound(outcome) || isGone(outcome) || outcome.id === forbidden.id) {
@@ -2605,10 +2677,6 @@ export class Repository extends FhirRepository implements Disposable {
       }
       throw err;
     }
-    if (interaction === AccessPolicyInteraction.UPDATE) {
-      return this.canUpdateExisting(resource);
-    }
-    return Boolean(this.canPerformInteraction(interaction, resource));
   }
 
   /**
@@ -3427,6 +3495,11 @@ SystemRepository getters in order of preference:
 
 You'll also notice getShardSystemRepo(), but there's very little reason this one should be needed right now. It's
 mostly intended for system-level, super-admin triggered operations against a particular DB.
+
+A system repository has no project filter, so it reports a deleted row of any Project as gone. Never read a
+caller-supplied id or reference with it until the caller's access is established. Read through the caller's
+repository with `readCompleteResource()` first, or with `readResourceInProjects()` when only the authorizing
+Project is known.
 */
 
 /**

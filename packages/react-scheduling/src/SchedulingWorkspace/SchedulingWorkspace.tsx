@@ -217,8 +217,8 @@ export interface SchedulingWorkspaceProps {
  *   delete it.
  * - Draws the visit the form would book or move to as a draft appointment, from whenever the form
  *   holds a time until it drops it, and highlights the time being blocked.
- * - While booking or moving a visit, shades where it could go, in its visit type's color: the visit type's hours
- *   until the form names anyone, then the times its search offers. The offered time under the
+ * - While booking or moving a visit, shades where it could go, in its visit type's color: the times its
+ *   search offers, so nothing until the form names anyone. The offered time under the
  *   pointer, on the shading or among the form's times, is drawn as a fainter draft, and a click on
  *   the shading picks that time, to the minute.
  * - Filters calendars and what is booked on them: a Service facility is required, and nothing

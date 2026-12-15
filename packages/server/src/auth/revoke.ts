@@ -8,6 +8,7 @@ import { sendOutcome } from '../fhir/outcomes';
 import { getGlobalSystemRepo } from '../fhir/repo';
 import { getLogger } from '../logger';
 import { revokeLogin } from '../oauth/utils';
+import { readIfPresent } from '../util/not-found';
 import { makeValidationMiddleware, stringField } from '../util/validator';
 import { canManageUserAccount, getCallerUserReference } from './utils';
 
@@ -18,10 +19,10 @@ export async function revokeHandler(req: Request, res: Response): Promise<void> 
   const userRef = getCallerUserReference(ctx);
 
   const systemRepo = getGlobalSystemRepo();
-  const login = await systemRepo.readResource<Login>('Login', req.body.loginId);
+  const login = await readIfPresent(() => systemRepo.readResource<Login>('Login', req.body.loginId));
 
-  // Make sure the login belongs to the current user
-  if (login.user?.reference !== userRef.reference) {
+  // Make sure the login exists and belongs to the current user
+  if (!login || login.user?.reference !== userRef.reference) {
     sendOutcome(res, notFound);
     return;
   }

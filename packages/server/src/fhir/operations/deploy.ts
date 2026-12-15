@@ -31,16 +31,13 @@ export async function deployHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
   const { id } = req.params;
 
-  // Read the bot as system user to load extended metadata
-  const bot = await ctx.systemRepo.readResource<Bot>('Bot', id);
-
   // Deploying replaces the Bot's running code; unconditionally require write access to the Bot itself and admin status
   if (!ctx.repo.isProjectAdmin() && !ctx.repo.isSuperAdmin()) {
     return [forbidden];
   }
-  if (!ctx.repo.canPerformInteraction(AccessPolicyInteraction.UPDATE, bot)) {
-    return [forbidden];
-  }
+
+  // Read the bot through the user's repo, in full to load extended metadata
+  const bot = await ctx.repo.readCompleteResource<Bot>('Bot', id, AccessPolicyInteraction.UPDATE);
 
   // Validate that the request body has a code property
   // Or that the Bot already has executable code attached
