@@ -21,10 +21,12 @@ import type {
   Bot,
   ClientApplication,
   Expression,
+  Patient,
   Project,
   ProjectMembership,
   ProjectMembershipAccess,
   Reference,
+  SmartAppLaunch,
 } from '@medplum/fhirtypes';
 import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
@@ -35,6 +37,34 @@ import { PLACEHOLDER_SHARD_ID } from './sharding';
 import { applySmartScopes, parseSmartScopes } from './smart';
 
 export type PopulatedAccessPolicy = AccessPolicy & { resource: AccessPolicyResource[] };
+
+/**
+ * Access policy variable for the patient of the login's SMART App Launch.
+ *
+ * Unlike `%patient`, which is the user's own profile unless the membership sets it, this is resolved
+ * per login, from the launch the login was started with. A practitioner policy that uses it, e.g.
+ * `Observation?_compartment=%launch.patient`, holds an EHR-launched token (with `user/` scopes too) to
+ * the launch patient, and two launches by the same user don't affect each other.
+ *
+ * Without a usable launch patient, every resource rule (and the compartment) that uses the variable
+ * is dropped, so the policy grants nothing through it. The launch is used only when it is the login's
+ * own launch, belongs to the membership's project, was made for the signed-in user, and names a
+ * Patient by literal reference, so a launch id learned by someone else doesn't open the patient for
+ * them. The user a launch is for is, in order:
+ * - the one named by its {@link LAUNCH_USER_EXTENSION} extension, for an EHR whose client creates
+ *   the launch as itself (exactly one, by reference);
+ * - otherwise its `meta.onBehalfOf`, or its `meta.author` when it has none (an EHR that creates the
+ *   launch as the user, or on the user's behalf). Both are set by the server.
+ * Whoever can create a SmartAppLaunch in the project chooses the patient (and the user), so a project
+ * using this variable should allow SmartAppLaunch writes only to the EHR that launches apps.
+ */
+export const LAUNCH_PATIENT_VARIABLE = '%launch.patient';
+
+/**
+ * Extension on a SmartAppLaunch naming the user (a profile reference) the launch is for. See
+ * {@link LAUNCH_PATIENT_VARIABLE}.
+ */
+export const LAUNCH_USER_EXTENSION = 'https://medplum.com/fhir/StructureDefinition/smart-app-launch-user';
 
 /**
  * Creates a repository object for the user auth state.
@@ -180,7 +210,7 @@ export async function getAccessPolicyForLogin(authState: AuthState): Promise<Acc
 
   const membership = authState.onBehalfOfMembership ?? authState.membership;
 
-  let accessPolicy = await buildAccessPolicy(membership);
+  let accessPolicy = await buildAccessPolicy(membership, getLaunchPatient(authState, membership));
 
   // Apply project admin access policies
   // This includes ensuring no admin rights for non-admins
@@ -203,11 +233,57 @@ export async function getAccessPolicyForLogin(authState: AuthState): Promise<Acc
 }
 
 /**
+ * Returns the patient of the login's SMART App Launch, for `%launch.patient`, if it may be used.
+ * @param authState - The authentication state.
+ * @param membership - The effective project membership.
+ * @returns The launch patient reference, or undefined when there is no usable launch patient.
+ */
+const launchPatientReference = /^Patient\/[A-Za-z0-9\-.]{1,64}$/;
+
+function getLaunchPatient(authState: AuthState, membership: ProjectMembership): Reference<Patient> | undefined {
+  const launch = authState.smartAppLaunch;
+  if (!launch || getReferenceString(launch) !== authState.login.launch?.reference) {
+    return undefined;
+  }
+  if (!launch.meta?.project || launch.meta.project !== resolveId(membership.project)) {
+    return undefined;
+  }
+  // Only the user the launch was made for may use it
+  const launchUser = getLaunchUser(launch);
+  if (!launchUser || launchUser !== membership.profile?.reference) {
+    return undefined;
+  }
+  // The reference is written into the policy's JSON, so it must be exactly `Patient/<FHIR id>`
+  const reference = launch.patient?.reference;
+  if (!reference || !launchPatientReference.test(reference)) {
+    return undefined;
+  }
+  return { reference };
+}
+
+/**
+ * Returns the reference of the user a SmartAppLaunch is for (see {@link LAUNCH_PATIENT_VARIABLE}).
+ * @param launch - The SMART App Launch.
+ * @returns The user's profile reference, or undefined when the launch names none or is ambiguous.
+ */
+function getLaunchUser(launch: SmartAppLaunch): string | undefined {
+  const named = launch.extension?.filter((e) => e.url === LAUNCH_USER_EXTENSION) ?? [];
+  if (named.length > 0) {
+    return named.length === 1 ? named[0].valueReference?.reference || undefined : undefined;
+  }
+  return (launch.meta?.onBehalfOf ?? launch.meta?.author)?.reference;
+}
+
+/**
  * Builds a parameterized compound access policy.
  * @param membership - The user project membership.
+ * @param launchPatient - Optional patient of the login's SMART App Launch, for `%launch.patient`.
  * @returns The parameterized compound access policy.
  */
-export async function buildAccessPolicy(membership: ProjectMembership): Promise<PopulatedAccessPolicy> {
+export async function buildAccessPolicy(
+  membership: ProjectMembership,
+  launchPatient?: Reference<Patient>
+): Promise<PopulatedAccessPolicy> {
   const access: ProjectMembershipAccess[] = [];
   if (membership.accessPolicy) {
     access.push({ policy: membership.accessPolicy });
@@ -227,7 +303,8 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
       membership,
       entry,
       membership.profile as Reference<ProfileResource>,
-      accessPolicyMap
+      accessPolicyMap,
+      launchPatient
     );
     if (replaced.compartment) {
       compartment = replaced.compartment;
@@ -267,6 +344,7 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
  * @param access - The access policy and parameters.
  * @param profile - The user profile.
  * @param accessPolicyMap - Map of already-fetched access policies to avoid redundant lookups.
+ * @param launchPatient - Optional patient of the login's SMART App Launch, for `%launch.patient`.
  * @returns The AccessPolicy with variables resolved.
  */
 async function buildAccessPolicyResources(
@@ -274,7 +352,8 @@ async function buildAccessPolicyResources(
   membership: ProjectMembership,
   access: ProjectMembershipAccess,
   profile: Reference<ProfileResource>,
-  accessPolicyMap: Map<string, AccessPolicy>
+  accessPolicyMap: Map<string, AccessPolicy>,
+  launchPatient?: Reference<Patient>
 ): Promise<AccessPolicy> {
   const accessPolicyReference = access.policy;
   const policyReferenceString = getReferenceString(accessPolicyReference);
@@ -311,7 +390,8 @@ async function buildAccessPolicyResources(
   if (!params.some((p) => p.name === 'patient')) {
     params.push({ name: 'patient', valueReference: profile });
   }
-  let json = JSON.stringify(original);
+  // Resolved before the membership parameters, so that a parameter named `launch` can't rewrite it
+  let json = JSON.stringify(resolveLaunchPatient(original, launchPatient));
   for (const param of params) {
     if (param.valueString) {
       json = json.replaceAll(`%${param.name}`, param.valueString);
@@ -321,6 +401,31 @@ async function buildAccessPolicyResources(
     }
   }
   return JSON.parse(json) as AccessPolicy;
+}
+
+/**
+ * Resolves `%launch.patient` in an access policy, or drops the rules that use it when there is no
+ * launch patient.
+ * @param policy - The access policy as stored.
+ * @param launchPatient - Optional patient of the login's SMART App Launch.
+ * @returns The access policy with `%launch.patient` resolved or its rules removed.
+ */
+function resolveLaunchPatient(policy: AccessPolicy, launchPatient?: Reference<Patient>): AccessPolicy {
+  const uses = (value: unknown): boolean => JSON.stringify(value ?? null).includes(LAUNCH_PATIENT_VARIABLE);
+  if (!uses(policy)) {
+    return policy;
+  }
+  if (launchPatient?.reference) {
+    const json = JSON.stringify(policy)
+      .replaceAll(`${LAUNCH_PATIENT_VARIABLE}.id`, resolveId(launchPatient) as string)
+      .replaceAll(LAUNCH_PATIENT_VARIABLE, launchPatient.reference);
+    return JSON.parse(json) as AccessPolicy;
+  }
+  return {
+    ...policy,
+    compartment: uses(policy.compartment) ? undefined : policy.compartment,
+    resource: policy.resource?.filter((resourcePolicy) => !uses(resourcePolicy)),
+  };
 }
 
 /**
