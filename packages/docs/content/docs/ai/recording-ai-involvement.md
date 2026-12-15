@@ -5,7 +5,7 @@ weight: 120
 docs_tags: [ai, provenance, compliance]
 ---
 
-An AI scribe drafts a clinical assessment from a visit transcript. The clinician edits the assessment and signs it. Later, another clinician wants to know what changed between the draft and the signed assessment.
+An AI scribe drafts a clinical assessment from a visit transcript. The clinician who performed the assessment edits the draft and signs it. Later, another clinician wants to know what changed between the draft and the signed assessment.
 
 In this example, the scribe saves the assessment as a [`ClinicalImpression`](/docs/api/fhir/resources/clinicalimpression). Two [`Provenance`](/docs/api/fhir/resources/provenance) resources identify the version the scribe drafted and the version the clinician signed. You can compare those versions and trace the draft back to the AI release, prompt and transcript.
 
@@ -39,18 +39,20 @@ Version 1.0.0 of the IG is a Standard for Trial Use (STU 1). Its profiles and co
 
 ## Set up access for the scribe and clinician
 
-The scribe and the clinician need different permissions. The scribe can create and revise a draft until the clinician saves the first edit. Only the clinician can finalize and sign the assessment.
+The scribe can revise a draft until the clinician saves the first edit. Only the clinician can finalize and sign the assessment.
 
 - **Scribe.** Run the scribe as a dedicated [`Bot`](/docs/api/fhir/medplum/bot) or authenticate an external scribe with a [`ClientApplication`](/docs/auth/client-credentials). Give the `Bot` or `ClientApplication` its own `ProjectMembership` and [`AccessPolicy`](/docs/access/access-policies). Leave `ProjectMembership.admin` unset or `false`. For a `Bot`, leave [`Bot.runAsUser`](/docs/bots/bot-run-as-user) unset or `false` so the `Bot` uses its own permissions.
-- **Clinician.** Each clinician signs in with their own credentials. In this example, `ProjectMembership.user` references the clinician's `User`, and `ProjectMembership.profile` references their `Practitioner`. Use that `Practitioner` reference in `ClinicalImpression.assessor` and `Provenance.agent.who` when the clinician signs.
+- **Clinician.** Each clinician signs in with their own credentials. In this example, `ProjectMembership.user` references the clinician's `User`, and `ProjectMembership.profile` references their `Practitioner`.
 
 [Configure the access policies](#enforce-the-rules-with-an-accesspolicy) before you enable the scribe. Profile validation alone can't enforce who can edit or sign a `ClinicalImpression`. For an assistant that runs in the clinician's session, see [Other workflows](#other-workflows).
+
+The examples use readable IDs such as `example-patient`. In references, use the `id` and `meta.versionId` values Medplum returns. Use `identifier` for lookups and conditional creates.
 
 ## Step 1: Create a Device for each AI release
 
 The [`Device`](/docs/api/fhir/resources/device) identifies the AI release that generated the draft. The scribe's `Bot` or `ClientApplication` can stay the same across releases. In that case, neither `meta.author` nor the `AuditEvent` for the request tells you which release generated the draft.
 
-As part of deploying the scribe, create a `Device` that follows the [`AI-Device` profile](https://hl7.org/fhir/uv/aitransparency/1.0.0/en/StructureDefinition-AI-Device.html). Whenever you change the product, model, prompt template or generation settings, create a new `Device`. Leave the previous `Device` unchanged so earlier `Provenance` resources still identify the release that produced each draft.
+Have an administrator or deployment service create a `Device` that follows the [`AI-Device` profile](https://hl7.org/fhir/uv/aitransparency/1.0.0/en/StructureDefinition-AI-Device.html). Give the scribe the `Device/{id}` reference. Create a new `Device` when you change the product, model, prompt template or generation settings. Leave the previous `Device` unchanged so you can trace earlier drafts to the release that produced them.
 
 - Set `Device.type` to `Artificial-Intelligence` from `http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS`.
 - Use `Device.identifier` to identify the release in your application.
@@ -95,9 +97,9 @@ Link the two resources so the application can retrieve the prompt and Medplum ca
 - `DocumentReference.content[0].attachment.url` points to the `Binary` that contains the prompt.
 - [`Binary.securityContext`](/docs/access/binary-security-context) references the `DocumentReference`. Anyone reading the `Binary` also needs permission to read that `DocumentReference`.
 
-Submit both resources in a `Bundle` with `type` set to `transaction`. Use `urn:uuid` references as shown below. Put the `DocumentReference` first so Medplum can check `Binary.securityContext` when it creates the `Binary`. `Project.checkReferencesOnWrite` checks FHIR `Reference` values. It skips `Attachment.url`.
+Give each prompt a unique `DocumentReference.identifier`. Submit both resources in a `Bundle` with `type` set to `transaction`. Use `urn:uuid` references as shown below. Put the `DocumentReference` first so Medplum can check `Binary.securityContext` when it creates the `Binary`. `Project.checkReferencesOnWrite` skips `Attachment.url`.
 
-On [hosted Medplum](/docs/fhir-datastore/fhir-batch-requests#batches-vs-transactions), either entry can fail independently. **Check both entries in the response `Bundle` before calling the model.**
+On [hosted Medplum](/docs/fhir-datastore/fhir-batch-requests#batches-vs-transactions), either entry can fail independently. **Check both entries in the response `Bundle` before calling the model.** With the SDK, use `medplum.executeBatch(bundle, { maxRetries: 0 })` to prevent an automatic retry from creating both resources twice.
 
 <details>
 <summary>Example: the Bundle for the scribe's prompt</summary>
@@ -142,11 +144,13 @@ On [hosted Medplum](/docs/fhir-datastore/fhir-batch-requests#batches-vs-transact
 </details>
 
 <details>
-<summary>If Medplum creates only the DocumentReference</summary>
+<summary>If the upload fails or the response is lost</summary>
 
-Omit that `DocumentReference` from `Provenance.entity`. Submit a new `Bundle` with a new `DocumentReference.identifier`. If you retry with `ifNoneExist` and the original identifier, Medplum can reuse the original `DocumentReference` and create a new `Binary`. The original attachment URL won't point to the new `Binary`.
+If you lose the response, have an authorized service search for the `DocumentReference` by `identifier` before resubmitting. If the attachment points to a readable `Binary` with the expected prompt, reuse it.
 
-Have a project administrator set `DocumentReference.status` to `entered-in-error` on the unused `DocumentReference` or delete it.
+If Medplum created only the `DocumentReference`, omit it from `Provenance.entity`. Submit a new `Bundle` with a new `DocumentReference.identifier`. Retrying with `ifNoneExist` and the original identifier can reuse the first `DocumentReference` and create a new `Binary` that its attachment URL doesn't reference.
+
+Have a project administrator mark any unused `DocumentReference` as `entered-in-error` in `status` or delete it.
 
 </details>
 
@@ -165,7 +169,9 @@ If the decoded prompt exceeds the `Binary.data` limit or the entire `Bundle` exc
 
 ## Step 3: Create the draft ClinicalImpression
 
-The scribe sets `ClinicalImpression.status` to `in-progress` and adds `AIAST` to `meta.security`. Leave `ClinicalImpression.assessor` empty until the clinician edits or signs the draft. The scribe's `AccessPolicy` uses this field to prevent further edits by the scribe once the clinician takes over.
+The scribe sets `ClinicalImpression.status` to `in-progress` and adds `AIAST` to `meta.security`. Leave `ClinicalImpression.assessor` empty until the clinician who performed the assessment edits or signs the draft. Once the clinician sets `assessor`, the scribe's `AccessPolicy` prevents the scribe from editing the assessment again.
+
+If another clinician reviews or signs the assessment, [`ClinicalImpression.assessor`](https://hl7.org/fhir/R4/clinicalimpression-definitions.html#ClinicalImpression.assessor) still identifies the clinician who performed it. Identify the reviewer or signer in `Provenance.agent` and adapt the sign-off and access checks below.
 
 ```json
 {
@@ -181,7 +187,9 @@ The scribe sets `ClinicalImpression.status` to `in-progress` and adds `AIAST` to
 }
 ```
 
-Give each draft a unique `ClinicalImpression.identifier`. Before submitting the draft, save that identifier and the generation time in your application along with references to the `Device` and the `DocumentReference` resources for the prompt and transcript. Use the identifier for a [conditional create](/docs/fhir-datastore/working-with-fhir#creating-patient) and reuse it on retries. For the draft above, send `If-None-Exist: identifier=https://example.com/scribe-draft|example-draft-1`.
+Give each draft a unique `ClinicalImpression.identifier` and preserve it through regeneration, edits and sign-off. Before submitting the draft, save that identifier and the generation time in your application along with references to the `Device` and the `DocumentReference` resources for the prompt and transcript.
+
+Use the identifier for a [conditional create](/docs/fhir-datastore/working-with-fhir#creating-patient) and reuse it on retries. For the draft above, send `If-None-Exist: identifier=https://example.com/scribe-draft|example-draft-1`.
 
 - **`201 Created`** means Medplum created the `ClinicalImpression`. Save the returned `meta.versionId` for Step 4.
 - **`200 OK`** means Medplum found a matching `ClinicalImpression`. The returned version may include later edits. Retrieve the original version ID from your application's records or [`_history`](/docs/fhir-datastore/resource-history).
@@ -206,15 +214,17 @@ For `Condition` and `AllergyIntolerance`, `verificationStatus` describes clinica
 
 ### Regenerate a draft
 
-Treat regeneration as a new run. To avoid overwriting a clinician's edits, update the `ClinicalImpression` with [`If-Match: W/"{versionId}"`](/docs/fhir-datastore/updating-data#preventing-lost-updates-with-version-checking). Use the `meta.versionId` of the last version the scribe saved in the header. For Step 4, use the new `meta.versionId` from the update response.
+Treat regeneration as a new run. To avoid overwriting a clinician's edits, send [`If-Match: W/"{versionId}"`](/docs/fhir-datastore/updating-data#preventing-lost-updates-with-version-checking) with the `meta.versionId` of the last version the scribe saved.
+
+Compare the returned `meta.versionId` with the one you sent. If they match, Medplum saved no new version. Skip Step 4 for that run. Otherwise, use the returned version ID in Step 4.
 
 If you use `DocumentReference` for the draft, you can create a replacement instead. Set `relatesTo.code` to `replaces` and use `relatesTo.target` to reference the previous `DocumentReference`. Mark the previous `DocumentReference` as `superseded` in `status`. Keep `AIAST` on both resources and create a `Provenance` resource for the replacement.
 
 ## Step 4: Record how the scribe created or updated the draft
 
-Each time the scribe creates or updates a resource, create a `Provenance` resource to record the change. Set `Provenance.activity` to `CREATE` for a new resource, including a replacement `DocumentReference`. Use `UPDATE` when the scribe revises an existing resource.
+Create a `Provenance` resource for each version of the draft the scribe saves. Set `Provenance.activity` to `CREATE` for a new draft, including a replacement `DocumentReference`. Use `UPDATE` when the scribe revises an existing draft.
 
-Use a conditional create for the `Provenance` resource. Include the exact version of the draft, the activity and the `Device` in the `If-None-Exist` header. For a new draft, use the following header value.
+Use a conditional create for the `Provenance` resource. Match the draft version, activity and `Device` in the `If-None-Exist` header. The following example is for a new draft. For a revision, replace `CREATE` with `UPDATE` in both the header and `Provenance.activity`.
 
 ```
 target={ResourceType}/{id}/_history/{versionId}&activity=http://terminology.hl7.org/CodeSystem/v3-DataOperation|CREATE&agent=Device/{deviceId}
@@ -234,9 +244,9 @@ Populate the following fields on `Provenance`.
 If the prompt or transcript can change, reference the version of the `DocumentReference` the scribe used (`DocumentReference/{id}/_history/{versionId}`). That version preserves the attachment URL. If the URL is `Binary/{id}`, it still points to the latest content. Prevent updates to the original `Binary` and create a new `Binary` whenever the content changes.
 
 {{< note title="Validating AI-Provenance" >}}
-Follow the `AI-Provenance` profile, but omit its URL from `Provenance.meta.profile`. Medplum's [validator](/docs/fhir-datastore/profiles) doesn't support the `profile` discriminator used to distinguish entries in `Provenance.agent` and `Provenance.entity`.
+The `AI-Provenance` profile uses the `profile` discriminator to distinguish entries in `Provenance.agent` and `Provenance.entity`. The examples omit `Provenance.meta.profile` for compatibility with versions of [Medplum's validator](/docs/fhir-datastore/profiles) that don't support this discriminator. Use an external validator to check conformance to the IG.
 
-If Medplum can resolve the `StructureDefinition` in your project or a linked project, it rejects writes that declare this profile in strict mode (the default). In loose mode, it logs a warning. If Medplum can't resolve the `StructureDefinition`, it skips the profile check. Use an external validator to check conformance to the IG.
+If you declare the profile, Medplum looks for its `StructureDefinition` in your project and linked projects. If Medplum can't find it, it skips the profile check. If Medplum finds it but can't evaluate the discriminator, it rejects the write in strict mode (the default) or logs a warning in loose mode.
 {{< /note >}}
 
 <details>
@@ -278,7 +288,7 @@ If Medplum can resolve the `StructureDefinition` in your project or a linked pro
 
 This example records sign-off on a specific version of the `ClinicalImpression`. The [Visit Templates example](/docs/charting/visit-templates#signing-and-locking-notes) records sign-off on the `Encounter`. That alone doesn't identify which version of the assessment the clinician signed.
 
-When the clinician signs the assessment, the application makes two requests.
+By signing, the clinician in this example accepts legal responsibility for the assessment. Record this with [`legal`](https://hl7.org/fhir/R4/valueset-provenance-agent-type.html) in `Provenance.agent.type` and [`LA`](https://hl7.org/fhir/R4/valueset-provenance-activity-type.html) in `Provenance.activity`. For approval without signing, see [Other workflows](#other-workflows).
 
 First, update the `ClinicalImpression` using `If-Match` for the version the clinician reviewed. Set `status` to `completed` and `assessor` to a reference to the clinician's `Practitioner`. Keep `AIAST` in `meta.security`.
 
@@ -291,7 +301,7 @@ target=ClinicalImpression/{id}/_history/{versionId}&activity=http://terminology.
 - In `target`, reference both the `ClinicalImpression` and the version the clinician signed. Use the two reference formats from Step 4.
 - Set `activity` to `LA` from `http://terminology.hl7.org/CodeSystem/v3-DocumentCompletion` and `reason` to `AIAST`.
 - Add an `agent` entry with `type` set to `legal` and `who` referencing the clinician's `Practitioner`. Include the `agent` entry for the `Device` from Step 4.
-- In `entity.what`, reference the `Provenance` resource for the draft the clinician reviewed. Set `entity.role` to `source`.
+- In `entity.what`, reference the Step 4 `Provenance` for the last version the scribe saved, even if the clinician edited the assessment before signing. Set `entity.role` to `source`.
 - Set `occurredDateTime` to the time the clinician signed and `recorded` to the time the application recorded the sign-off.
 
 <details>
@@ -337,15 +347,15 @@ target=ClinicalImpression/{id}/_history/{versionId}&activity=http://terminology.
 
 If you lose the response to the `Provenance` request, retry that request with the same `If-None-Exist` header, clinician and signing time.
 
-If you lose the response to the `ClinicalImpression` update, check `_history` with `X-Medplum: extended` before creating the `Provenance` resource.
+If you lose the response to the `ClinicalImpression` update, a retry can return `412 Precondition Failed`. The first update may have succeeded, or someone else may have changed the assessment. Fetch fresh `_history` with `X-Medplum: extended`. With the SDK, use `medplum.readHistory('ClinicalImpression', id, undefined, { cache: 'no-cache' })`.
 
 - If the reviewed version is still current, retry the update with the same `If-Match` value.
-- Otherwise, check that the version immediately after the one reviewed matches the submitted assessment, including `status` and `assessor`. Verify that `meta.author` references the clinician's `Practitioner` or the trusted service that wrote the update. If a service wrote it, confirm the signer in the service's records.
-- Use the verified version's `meta.versionId` for sign-off. If you can't identify that version, have the clinician review the current assessment again.
+- If a later version exists, verify that the next version after the one reviewed matches the submitted assessment, including `status` and `assessor`. Check `meta.author` against the clinician's `Practitioner` or the trusted service that wrote the update. For a service, confirm the signer in its records.
+- Use the verified version's `meta.versionId` for sign-off. If you can't trace the update to that signing attempt, have the clinician review the current assessment again.
 
 ### Verify sign-off
 
-The application can update the `ClinicalImpression` successfully and then fail to create the `Provenance` resource. A `status` of `completed` alone doesn't establish that the clinician signed the assessment. This example records sign-off in the application without a cryptographic [`Provenance.signature`](https://hl7.org/fhir/R4/provenance-definitions.html#Provenance.signature).
+A `ClinicalImpression` can have `status` set to `completed` even if the application failed to create the sign-off `Provenance`. This example records sign-off in the application without a cryptographic [`Provenance.signature`](https://hl7.org/fhir/R4/provenance-definitions.html#Provenance.signature).
 
 Treat the current version of the `ClinicalImpression` as signed only when all four checks pass.
 
@@ -356,21 +366,21 @@ Treat the current version of the `ClinicalImpression` as signed only when all fo
    - **The clinician signs directly.** Restrict permission to create the `Provenance` resource to clinicians authorized to sign the assessment. Verify that `Provenance.meta.author` references the same `Practitioner` as the `legal` entry.
    - **A trusted service records the sign-off.** Restrict sign-off writes to the trusted service. Verify that `Provenance.meta.author` references the service's `ClientApplication` or `Bot`. The service must verify the clinician's authority to sign and record the clinician's `Practitioner` in `Provenance.agent.who`.
 
-To see what the clinician changed, compare the versions of the `ClinicalImpression` referenced in `Provenance.target` for drafting and sign-off. Use `vread` to fetch a [specific version](/docs/fhir-datastore/resource-history) and `history` to retrieve the version history.
+To see what the clinician changed, compare the last version the scribe saved with the version the clinician signed. Each `Provenance` resource identifies the exact version in `target`. Use `vread` to fetch a [specific version](/docs/fhir-datastore/resource-history) and `history` to retrieve the version history.
 
 ## Search for AI-generated and AI-assisted records
 
 Use the `_security` search parameter to find resources with `AIAST` in `meta.security`. To find out which AI release or inputs contributed to a particular version, search `Provenance`.
 
-| What to find                                                         | Search                                                                                                               |
-| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `ClinicalImpression` resources labeled `AIAST`                       | `ClinicalImpression?_security=http://terminology.hl7.org/CodeSystem/v3-ObservationValue\|AIAST`                      |
-| `ClinicalImpression` drafts labeled `AIAST`                          | `ClinicalImpression?_security=http://terminology.hl7.org/CodeSystem/v3-ObservationValue\|AIAST&status=in-progress`   |
+| What to find                                                          | Search                                                                                                               |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `ClinicalImpression` resources labeled `AIAST`                        | `ClinicalImpression?_security=http://terminology.hl7.org/CodeSystem/v3-ObservationValue\|AIAST`                      |
+| `ClinicalImpression` drafts labeled `AIAST`                           | `ClinicalImpression?_security=http://terminology.hl7.org/CodeSystem/v3-ObservationValue\|AIAST&status=in-progress`   |
 | `Provenance` resources with `Artificial-Intelligence` in `agent.role` | `Provenance?agent-role=http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS\|Artificial-Intelligence`                |
-| `Provenance` resources for one `Device`                              | `Provenance?agent=Device/{id}`                                                                                       |
-| `Provenance` resources that cite a `DocumentReference`               | `Provenance?entity=DocumentReference/{id}`                                                                           |
-| `Device` resources for AI releases                                   | `Device?type=http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS\|Artificial-Intelligence`                          |
-| `Provenance` resources for clinician sign-off                        | `Provenance?target=ClinicalImpression/{id}&activity=http://terminology.hl7.org/CodeSystem/v3-DocumentCompletion\|LA` |
+| `Provenance` resources for one `Device`                               | `Provenance?agent=Device/{id}`                                                                                       |
+| `Provenance` resources that cite a `DocumentReference`                | `Provenance?entity=DocumentReference/{id}`                                                                           |
+| `Device` resources for AI releases                                    | `Device?type=http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS\|Artificial-Intelligence`                          |
+| `Provenance` resources for clinician sign-off                         | `Provenance?target=ClinicalImpression/{id}&activity=http://terminology.hl7.org/CodeSystem/v3-DocumentCompletion\|LA` |
 
 - To find drafts awaiting a first clinician edit, add `&assessor:missing=true` to the `in-progress` search. This works when every clinician edit sets `ClinicalImpression.assessor`.
 - Match the reference stored in `Provenance.entity.what`. For a versioned input, use `Provenance?entity=DocumentReference/{id}/_history/{versionId}`.
@@ -378,9 +388,9 @@ Use the `_security` search parameter to find resources with `AIAST` in `meta.sec
 
 ### Search limitations
 
-- `Provenance` has no `reason` search parameter in Medplum. Use `agent-role` to find `Provenance` resources with `agent.role` set to `Artificial-Intelligence`.
+- The `agent-role` search matches `Provenance.agent.role`. If your server doesn't support searching `Provenance` by `reason`, use `agent-role` and check the results for `AIAST` in `Provenance.reason`.
 - `DocumentReference` has no `docStatus` search parameter in Medplum. Search by `_security`, then check `DocumentReference.docStatus` in your application.
-- To find a particular AI release, search `Device` by `identifier`. Medplum doesn't index `Device.version` for search.
+- To find a particular AI release, search `Device` by `identifier`. Medplum doesn't index `Device.version` for search. Grant `search` on `Device` for lookups by `type` or `identifier`. Grant `read` to retrieve a known `Device/{id}`.
 
 ## Other workflows
 
@@ -422,7 +432,7 @@ If tenants share a `Patient` but [keep clinical records separate](/docs/tenancy-
 
 For writes that go through the service, omit the corresponding direct write permissions from the scribe's and clinician's policies. Medplum evaluates the service's permissions. The service must check the caller's access to the tenant and the referenced resources. Enforce the rules below in the service using the caller's role and profile. In the service's `AccessPolicy`, `%profile` identifies the service.
 
-On each write, supply the complete list of intended accounts in `meta.accounts`. Preserve `If-Match` and `If-None-Exist` where applicable. Record who requested the write and [verify the signer](#verify-sign-off).
+On each write, supply the complete list of intended accounts in `meta.accounts`. When replacing `meta.accounts` on a resource read in extended mode, also remove or update the legacy `meta.account`. Medplum combines the two fields. Preserve `If-Match` and `If-None-Exist` where applicable. Record who requested the write and [verify the signer](#verify-sign-off).
 
 **Existing single-tenant memberships.** The [legacy `AccessPolicy.compartment` field](/docs/access/access-policies#migrating-from-top-level-compartments) adds a reference to `meta.accounts` on create. It doesn't restrict reads or searches. Leave it unset when a `ProjectMembership` uses multiple tenant policies because Medplum uses the last policy that sets `compartment`.
 
@@ -432,10 +442,23 @@ On each write, supply the complete list of intended accounts in `meta.accounts`.
 
 For direct writes by the scribe or clinician, add this `writeConstraint` to the `AccessPolicy.resource` entry that grants `create` on `Provenance`. Add the role-specific constraint below as a second `writeConstraint` on the same entry. Both must pass.
 
-This example requires `AIAST` in `reason`, accepts only relative references in `target` and `entity.what`, and rejects contained resources and signatures. It allows `ClinicalImpression` targets and `DocumentReference` or `Provenance` inputs. Adjust the allowed resource types for other workflows.
+The example requires one `AIAST` reason and one `Artificial-Intelligence` role for each `Device` agent. It uses a single participant type coding per agent. It accepts only relative references in `target` and `entity.what` and rejects contained resources and signatures.
+
+The allowed targets are `ClinicalImpression` resources. The allowed inputs are `DocumentReference` and `Provenance` resources. Adjust those types for other workflows.
 
 ```
-reason.coding.where(system = 'http://terminology.hl7.org/CodeSystem/v3-ObservationValue' and code = 'AIAST').exists()
+reason.where(coding.where(
+  system = 'http://terminology.hl7.org/CodeSystem/v3-ObservationValue' and code = 'AIAST'
+).exists()).count() = 1
+and agent.all(
+  type.coding.count() = 1
+  and type.coding.system = 'http://terminology.hl7.org/CodeSystem/provenance-participant-type'
+)
+and agent.where(who.reference.startsWith('Device/')).all(
+  role.where(coding.where(
+    system = 'http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS' and code = 'Artificial-Intelligence'
+  ).exists()).count() = 1
+)
 and target.exists() and target.all(
   reference.exists() and reference.matches('^ClinicalImpression/[A-Za-z0-9.-]{1,64}(/_history/[A-Za-z0-9.-]{1,64})?$')
 )
@@ -474,23 +497,17 @@ and (%before.exists() implies (
 
 #### Provenance
 
-Grant `create` and `search` on `Provenance`. Within the tenant, you can restrict searches to `agent-role=http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS|Artificial-Intelligence`. Require the same coding in `Provenance.agent.role` on create so the conditional create can find the original `Provenance` resource on a retry.
+Grant `create` and `search` on `Provenance`. Within the tenant, you can restrict searches to `agent-role=http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS|Artificial-Intelligence`. The scribe needs to find its original `Provenance` resource on a retry.
 
 In addition to the [shared checks](#checks-for-all-provenance-writes), require `CREATE` or `UPDATE` in `activity`. Each `agent` must reference a `Device` and specify `author` in `agent.type` and `Artificial-Intelligence` in `agent.role`.
 
 ```
-activity.coding.where(code = 'LA').empty()
+activity.coding.count() = 1
 and activity.coding.where(
   system = 'http://terminology.hl7.org/CodeSystem/v3-DataOperation' and (code = 'CREATE' or code = 'UPDATE')
 ).exists()
 and agent.exists() and agent.all(
-  who.reference.startsWith('Device/')
-  and type.coding.count() = 1
-  and type.coding.system = 'http://terminology.hl7.org/CodeSystem/provenance-participant-type'
-  and type.coding.code = 'author'
-  and role.coding.where(
-    system = 'http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS' and code = 'Artificial-Intelligence'
-  ).exists()
+  who.reference.startsWith('Device/') and type.coding.code = 'author'
 )
 ```
 
@@ -532,7 +549,7 @@ and (%before.exists() implies (
 
 The clinician needs access to the `ClinicalImpression` and the resources referenced during sign-off. Configure these permissions in the `AccessPolicy` for the clinician's `ProjectMembership`.
 
-- Grant `read` and `update` on `ClinicalImpression`. Grant `search` if the clinician searches for drafts. Grant `history` to recover a lost update response. Grant `vread` to fetch a specific version.
+- Grant `read` and `update` on `ClinicalImpression`. Add `search` to find drafts, `history` to recover a lost update response and `vread` to fetch a specific version.
 - Grant `read` on the resources the `ClinicalImpression` references, including the `Patient` and `Encounter` in this example. With `checkReferencesOnWrite` enabled, Medplum checks those references even when they haven't changed.
 - Grant `read` and `search` on `Provenance`. Restrict `create` as described below.
 - Grant `read` on the `Device`, the `Organization` and the clinician's own `Practitioner`.
@@ -540,7 +557,7 @@ The clinician needs access to the `ClinicalImpression` and the resources referen
 
 #### Editing the assessment
 
-Each time the clinician updates the `ClinicalImpression`, require `assessor` to reference the signed-in clinician's `Practitioner`. The scribe's `%before.assessor.empty()` check then prevents further edits by the scribe. Quote `%profile` because Medplum substitutes the reference as raw text.
+In this workflow, the clinician who performed the assessment also edits and signs it. On every update, require `ClinicalImpression.assessor` to reference that clinician's `Practitioner`. The `%before.assessor.empty()` check in the scribe's policy then blocks further updates by the scribe. Quote `%profile` because Medplum substitutes the reference as raw text.
 
 ```
 assessor.reference = '%profile'
@@ -558,52 +575,42 @@ Apply the following constraint to every `AccessPolicy` that allows updates to th
 
 #### Signing or approving the assessment
 
-Grant `create` on `Provenance` for signing (`legal` with `LA`) or approval (`verifier` without `LA`). For each `Provenance.agent` entry with `type` set to `legal` or `verifier`, require `who` to reference the signed-in clinician's `Practitioner`. Keep `AIAST` in `reason` and the `Artificial-Intelligence` role on the `Device` entry in both cases.
+Grant `create` on `Provenance` for signing (`legal` with `LA`) or approval (`verifier` without `activity`). This example has two agents. The clinician's `Practitioner` identifies the signer or reviewer. The `Device` identifies the author of the original draft.
 
-Use the following expression alongside the [shared checks](#checks-for-all-provenance-writes). It allows both actions. For clinicians who can only approve, also require `agent.where(type.coding.where(code = 'legal').exists()).empty()` and `activity.empty()`.
+Use the following expression alongside the [shared checks](#checks-for-all-provenance-writes). It allows both actions. For clinicians who can only approve, also require `activity.empty()`.
 
 ```
-agent.where(
-  who.reference.startsWith('Device/')
-  and role.coding.where(
-    system = 'http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS' and code = 'Artificial-Intelligence'
-  ).exists()
-).exists()
-and agent.where(type.coding.where(code = 'legal' or code = 'verifier').exists()).exists()
-and agent.where(type.coding.where(code = 'legal' or code = 'verifier').exists()).all(who.reference = '%profile')
-and activity.coding.where(system = 'http://terminology.hl7.org/CodeSystem/v3-DataOperation').empty()
+agent.count() = 2
+and agent.where(who.reference.startsWith('Device/') and type.coding.code = 'author').exists()
 and (
-  agent.where(type.coding.where(code = 'legal').exists()).exists()
-  implies activity.coding.where(system = 'http://terminology.hl7.org/CodeSystem/v3-DocumentCompletion' and code = 'LA').exists()
-)
-and (
-  agent.where(type.coding.where(code = 'legal').exists()).empty()
-  implies activity.coding.where(code = 'LA').empty()
+  (
+    agent.where(who.reference = '%profile' and type.coding.code = 'legal').exists()
+    and activity.coding.count() = 1
+    and activity.coding.where(
+      system = 'http://terminology.hl7.org/CodeSystem/v3-DocumentCompletion' and code = 'LA'
+    ).exists()
+  ) or (
+    agent.where(who.reference = '%profile' and type.coding.code = 'verifier').exists()
+    and activity.empty()
+  )
 )
 ```
 
 <details>
 <summary>Clinicians who also save AI suggestions directly</summary>
 
-If a clinician accepts an AI suggestion in the application, the clinician may also need to create a `Provenance` resource with activity `CREATE` or `UPDATE`. Keep the shared `writeConstraint` in place. In the second `writeConstraint.expression`, combine the signing and approval check with the check below. Enclose each check in parentheses and join them with `or`. This lets a clinician approve a draft even when `Provenance.activity` is absent.
+A clinician who accepts a suggestion may need to create a `Provenance` resource with activity `CREATE` or `UPDATE`. Keep the shared `writeConstraint`. In the second `writeConstraint.expression`, enclose the signing and approval expression and the following expression in parentheses and join them with `or`.
 
-Require at least one `Provenance.agent` entry with `type` set to `author`. In every `author` entry, `who` must reference the signed-in clinician's `Practitioner`. Require a separate entry referencing the `Device` with `type` set to `informant` and `role` set to `Artificial-Intelligence`. Reject `LA` in `activity` and any `Provenance.agent.type` coding of `legal` or `verifier`.
+For a suggestion, the clinician is the author and the AI is the informant. Require one `agent` entry for the clinician's `Practitioner` and one for the `Device`.
 
 ```
-activity.coding.where(code = 'LA').empty()
+activity.coding.count() = 1
 and activity.coding.where(
   system = 'http://terminology.hl7.org/CodeSystem/v3-DataOperation' and (code = 'CREATE' or code = 'UPDATE')
 ).exists()
-and agent.where(type.coding.where(code = 'legal' or code = 'verifier').exists()).empty()
-and agent.where(type.coding.where(code = 'author').exists()).exists()
-and agent.where(type.coding.where(code = 'author').exists()).all(who.reference = '%profile')
-and agent.where(
-  who.reference.startsWith('Device/')
-  and type.coding.where(code = 'informant').exists()
-  and role.coding.where(
-    system = 'http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS' and code = 'Artificial-Intelligence'
-  ).exists()
-).exists()
+and agent.count() = 2
+and agent.where(who.reference = '%profile' and type.coding.code = 'author').exists()
+and agent.where(who.reference.startsWith('Device/') and type.coding.code = 'informant').exists()
 ```
 
 </details>
