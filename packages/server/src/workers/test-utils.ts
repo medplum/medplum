@@ -16,7 +16,7 @@ import { execSubscriptionJob, getSubscriptionQueue } from './subscription';
 
 /**
  * Stores a legacy `Bot.cronTiming` directly, bypassing the write path that rejects it.
- * TODO(v6): delete along with `Bot.cronTiming`.
+ * PENDING{v6}: delete along with `Bot.cronTiming`.
  * @param bot - The stored Bot.
  * @param cronTiming - The legacy schedule to store on it.
  * @returns The Bot as now stored.

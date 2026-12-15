@@ -88,7 +88,7 @@ export async function validateRepositoryResource(
  *
  * An unchanged `cronTiming` still saves, so a Bot that post-deploy migration v58 has not yet moved
  * onto `cronString` stays editable, and removing it is always allowed.
- * TODO(v6): delete along with `Bot.cronTiming`.
+ * PENDING{v6}: delete along with `Bot.cronTiming`.
  * @param bot - The Bot being written.
  * @param existing - On update, the stored version of the Bot.
  */

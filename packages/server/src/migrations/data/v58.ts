@@ -5,6 +5,7 @@ import {
   isValidCronString,
   normalizeErrorString,
   OperationOutcomeError,
+  Operator,
 } from '@medplum/core';
 import type { Bot } from '@medplum/fhirtypes';
 import type { SystemRepository } from '../../fhir/repo';
@@ -28,17 +29,21 @@ async function migrateBotCronTiming(repo: SystemRepository, results: MigrationAc
   let migratedCount = 0;
   let failedCount = 0;
   await repo.processAllResources<Bot>(
-    // Cursor pagination: an updated Bot moves past the cursor and is revisited, where offset pages would shift and skip Bots
-    { resourceType: 'Bot', count: DEFAULT_MAX_SEARCH_COUNT, sortRules: [{ code: '_lastUpdated' }] },
+    {
+      resourceType: 'Bot',
+      count: DEFAULT_MAX_SEARCH_COUNT,
+      filters: [{ code: '_lastUpdated', operator: Operator.LESS_THAN_OR_EQUALS, value: new Date(start).toISOString() }],
+      sortRules: [{ code: '_lastUpdated' }],
+    },
     async (bot) => {
       if (!bot.cronTiming) {
         return;
       }
       try {
-        await repo.updateResource<Bot>(moveCronTimingToCronString(bot));
+        await repo.updateResource<Bot>(moveCronTimingToCronString(bot), { ifMatch: bot.meta?.versionId });
         migratedCount++;
       } catch (err) {
-        // A Bot whose stored data no longer validates must not block the v6 upgrade for every other Bot
+        // Keep going so every Bot that needs a super admin's attention is logged before the migration fails
         if (!(err instanceof OperationOutcomeError)) {
           throw err;
         }
@@ -48,6 +53,11 @@ async function migrateBotCronTiming(repo: SystemRepository, results: MigrationAc
     }
   );
   results.push({ name: 'migrateBotCronTiming', durationMs: Date.now() - start, migratedCount, failedCount });
+
+  // A Bot left with cronTiming would silently lose its schedule in v6, so it blocks the upgrade until fixed
+  if (failedCount) {
+    throw new Error(`Failed to migrate Bot.cronTiming on ${failedCount} bot(s)`);
+  }
 }
 
 // Keeps the schedule getCronStringForBot gives the Bot; a value that never produced one is dropped, since bot-1 rejects it

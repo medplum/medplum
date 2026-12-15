@@ -49,27 +49,11 @@ describe('Post-deploy migration v58', () => {
         await repo.createResource<Bot>({ resourceType: 'Bot', cronString: '0 0 * * *' }),
         { repeat: { period: -1, periodUnit: 'd' } }
       );
-      // One Bot that no longer validates is skipped without failing the migration
-      const unknownField = { ...(await repo.createResource<Bot>({ resourceType: 'Bot' })), legacyField: true };
-      await writeLegacyBotCronTiming(unknownField, { repeat: { period: 2, periodUnit: 'd' } });
       const stringOnly = await repo.createResource<Bot>({ resourceType: 'Bot', cronString: '0 0 * * *' });
 
-      const asyncJob = await systemRepo.createResource<AsyncJob>({
-        resourceType: 'AsyncJob',
-        status: 'accepted',
-        dataVersion: 58,
-        requestTime: new Date().toISOString(),
-        request: '/admin/super/migrate',
-      });
-
       const warnSpy = vi.spyOn(getLogger(), 'warn');
-      const errorSpy = vi.spyOn(getLogger(), 'error');
-      const result = await migration.run(
-        systemRepo,
-        undefined,
-        migration.prepareJobData({ shardId: GLOBAL_SHARD_ID, asyncJob })
-      );
-      expect(result).toBe('finished');
+      const updatedJob = await runMigration();
+      expect(updatedJob.status).toBe('completed');
 
       const read = (bot: WithId<Bot>): Promise<Bot> => systemRepo.readResource<Bot>('Bot', bot.id);
       expect(await read(timingOnly)).toMatchObject({ cronString: '*/48 * * * 1,3,5' });
@@ -81,11 +65,6 @@ describe('Post-deploy migration v58', () => {
       for (const bot of [invalidString, invalidTiming]) {
         expect((await read(bot)).cronString).toBeUndefined();
       }
-      expect((await read(unknownField)).cronTiming).toBeDefined();
-      expect(errorSpy).toHaveBeenCalledWith(
-        'Unable to migrate Bot.cronTiming',
-        expect.objectContaining({ botId: unknownField.id })
-      );
       expect((await read(stringOnly)).meta?.versionId).toBe(stringOnly.meta?.versionId);
 
       // A cronString that never ran is logged before it is dropped
@@ -97,8 +76,47 @@ describe('Post-deploy migration v58', () => {
       for (const bot of [timingOnly, timingWithoutRepeat, stringOnly]) {
         expect(warnSpy).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ botId: bot.id }));
       }
-
-      const updatedJob = await systemRepo.readResource<AsyncJob>('AsyncJob', asyncJob.id);
-      expect(updatedJob.status).toBe('completed');
     }));
+
+  test('Fails after migrating the rest when a Bot cannot be migrated', () =>
+    withTestContext(async () => {
+      const { repo } = await createTestProject({ withRepo: true });
+      const unknownField = { ...(await repo.createResource<Bot>({ resourceType: 'Bot' })), legacyField: true };
+      await writeLegacyBotCronTiming(unknownField, { repeat: { period: 2, periodUnit: 'd' } });
+      const valid = await writeLegacyBotCronTiming(await repo.createResource<Bot>({ resourceType: 'Bot' }), {
+        repeat: { period: 2, periodUnit: 'd' },
+      });
+
+      try {
+        const errorSpy = vi.spyOn(getLogger(), 'error');
+        const updatedJob = await runMigration();
+        expect(updatedJob.status).toBe('error');
+        expect(errorSpy).toHaveBeenCalledWith(
+          'Unable to migrate Bot.cronTiming',
+          expect.objectContaining({ botId: unknownField.id })
+        );
+        expect((await systemRepo.readResource<Bot>('Bot', unknownField.id)).cronTiming).toBeDefined();
+        expect((await systemRepo.readResource<Bot>('Bot', valid.id)).cronString).toBe('0 */12 * * *');
+      } finally {
+        // Left behind, it would fail every later run of this migration against the test database
+        await systemRepo.deleteResource('Bot', unknownField.id);
+      }
+    }));
+
+  async function runMigration(): Promise<AsyncJob> {
+    const asyncJob = await systemRepo.createResource<AsyncJob>({
+      resourceType: 'AsyncJob',
+      status: 'accepted',
+      dataVersion: 58,
+      requestTime: new Date().toISOString(),
+      request: '/admin/super/migrate',
+    });
+    const result = await migration.run(
+      systemRepo,
+      undefined,
+      migration.prepareJobData({ shardId: GLOBAL_SHARD_ID, asyncJob })
+    );
+    expect(result).toBe('finished');
+    return systemRepo.readResource<AsyncJob>('AsyncJob', asyncJob.id);
+  }
 });
