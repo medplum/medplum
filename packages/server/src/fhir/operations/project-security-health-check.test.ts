@@ -7,8 +7,6 @@ import type {
   AsyncJob,
   Binary,
   DocumentReference,
-  Parameters,
-  ParametersParameter,
   Patient,
   Practitioner,
   Project,
@@ -24,24 +22,10 @@ import { getBinaryStorage } from '../../storage/loader';
 import { addTestUser, createTestProject, waitForAsyncJob, withTestContext } from '../../test.setup';
 import { readStreamToString } from '../../util/streams';
 import { getProjectSystemRepo } from '../repo';
-import { SECURITY_REPORT_IDENTIFIER_SYSTEM } from './project-security-health-check';
+import type { SecurityReport } from './utils/security-health-check';
+import { SECRET_MAX_AGE_DAYS } from './utils/security-health-check';
 
 const app = express();
-
-function getPart(param: ParametersParameter, name: string): ParametersParameter | undefined {
-  return param.part?.find((p) => p.name === name);
-}
-
-function getFindings(body: Parameters): { code?: string; severity?: string; title?: string; membership?: string }[] {
-  return (body.parameter ?? [])
-    .filter((p) => p.name === 'finding')
-    .map((p) => ({
-      code: getPart(p, 'code')?.valueCode,
-      severity: getPart(p, 'severity')?.valueCode,
-      title: getPart(p, 'title')?.valueString,
-      membership: getPart(p, 'membership')?.valueReference?.reference,
-    }));
-}
 
 async function runCheck(projectId: string, accessToken: string): Promise<AsyncJob> {
   const res = await request(app)
@@ -51,13 +35,16 @@ async function runCheck(projectId: string, accessToken: string): Promise<AsyncJo
   return waitForAsyncJob(res.headers['content-location'], app, accessToken);
 }
 
-async function readSavedReport(projectId: string, job: AsyncJob): Promise<Parameters> {
+async function readSavedReport(projectId: string, job: AsyncJob): Promise<SecurityReport> {
+  expect(job.output?.parameter).toHaveLength(1);
   const reference = job.output?.parameter?.find((p) => p.name === 'report')?.valueReference?.reference;
   const systemRepo = await getProjectSystemRepo(projectId);
   const doc = await systemRepo.readReference<DocumentReference>({ reference });
-  expect(doc.identifier?.[0].system).toBe(SECURITY_REPORT_IDENTIFIER_SYSTEM);
   const binary = await systemRepo.readReference<Binary>({ reference: doc.content[0].attachment.url });
-  return JSON.parse(await readStreamToString(await getBinaryStorage().readBinary(binary))) as Parameters;
+  expect(doc.meta?.project).toBe(projectId);
+  expect(binary.meta?.project).toBe(projectId);
+  expect(binary.securityContext?.reference).toBe(`Project/${projectId}`);
+  return JSON.parse(await readStreamToString(await getBinaryStorage().readBinary(binary))) as SecurityReport;
 }
 
 describe('Project $security-health-check', () => {
@@ -152,48 +139,45 @@ describe('Project $security-health-check', () => {
   test('Reports findings, admins and clients', async () => {
     const job = await runCheck(project.id, adminToken);
     expect(job.status).toBe('completed');
-    const body = await readSavedReport(project.id, job);
+    const report = await readSavedReport(project.id, job);
+    expect(report.secretMaxAgeDays).toBe(SECRET_MAX_AGE_DAYS);
 
-    const findings = getFindings(body);
-    expect(findings).toEqual(
+    expect(report.findings).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ code: 'client-admin', severity: 'critical' }),
         expect.objectContaining({ code: 'staff-public-email', severity: 'medium' }),
         expect.objectContaining({
           code: 'patient-no-policy',
-          membership: `ProjectMembership/${patientMembership.id}`,
+          membership: { reference: `ProjectMembership/${patientMembership.id}` },
           title: 'Patient "Paula Patient" has no access policy',
         }),
         expect.objectContaining({
           code: 'patient-wildcard-policy',
-          membership: `ProjectMembership/${wildcardPatientMembership.id}`,
+          membership: { reference: `ProjectMembership/${wildcardPatientMembership.id}` },
         }),
         expect.objectContaining({
           code: 'policy-unresolved',
-          membership: `ProjectMembership/${unresolvedPatientMembership.id}`,
+          membership: { reference: `ProjectMembership/${unresolvedPatientMembership.id}` },
         }),
         expect.objectContaining({
           code: 'policy-unresolved',
-          membership: `ProjectMembership/${partlyUnresolvedPatientMembership.id}`,
+          membership: { reference: `ProjectMembership/${partlyUnresolvedPatientMembership.id}` },
         }),
       ])
     );
-    expect(findings.filter((f) => f.code === 'patient-no-policy')).toHaveLength(1);
+    expect(report.findings.filter((f) => f.code === 'patient-no-policy')).toHaveLength(1);
 
-    const admins = (body.parameter ?? []).filter((p) => p.name === 'admin');
-    expect(getPart(admins[0], 'membership')?.valueReference?.reference).toBe(`ProjectMembership/${ownerMembership.id}`);
-    expect(getPart(admins[0], 'name')?.valueString).toBe('Olive Owner');
-    const patientAdmin = admins.find(
-      (a) => getPart(a, 'membership')?.valueReference?.reference === `ProjectMembership/${patientAdminMembership.id}`
-    );
-    expect(patientAdmin && getPart(patientAdmin, 'name')?.valueString).toBe('Paula Patient');
-    expect(getPart(admins[0], 'owner')?.valueBoolean).toBe(true);
+    expect(report.admins[0]).toMatchObject({
+      membership: { reference: `ProjectMembership/${ownerMembership.id}` },
+      name: 'Olive Owner',
+      owner: true,
+    });
+    expect(
+      report.admins.find((a) => a.membership.reference === `ProjectMembership/${patientAdminMembership.id}`)?.name
+    ).toBe('Paula Patient');
 
-    const clients = (body.parameter ?? []).filter((p) => p.name === 'client');
-    expect(clients).toHaveLength(1);
-    expect(getPart(clients[0], 'name')?.valueString).toBe('Test Client Application');
-    expect(getPart(clients[0], 'hasPolicy')?.valueBoolean).toBe(false);
-    expect(getPart(clients[0], 'secretAgeDays')?.valueInteger).toBe(0);
+    expect(report.clients).toHaveLength(1);
+    expect(report.clients[0]).toMatchObject({ name: 'Test Client Application', hasPolicy: false, secretAgeDays: 0 });
   });
 
   test('Forbidden for non-admins', async () => {

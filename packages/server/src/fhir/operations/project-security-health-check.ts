@@ -24,7 +24,6 @@ import type {
   BundleEntry,
   ClientApplication,
   DocumentReference,
-  OperationDefinitionParameter,
   Parameters,
   Patient,
   Practitioner,
@@ -35,7 +34,6 @@ import type {
   Resource,
   User,
 } from '@medplum/fhirtypes';
-import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { hasSmartResourceScopes } from '../../auth/utils';
 import { getConfig } from '../../config/loader';
@@ -46,7 +44,12 @@ import { getProjectSystemRepo } from '../repo';
 import { makeOperationDefinition } from './definitions';
 import { AsyncJobExecutor } from './utils/asyncjobexecutor';
 import { buildOutputParameters } from './utils/parameters';
-import type { PatientSearchResult, SecretRotation, SecurityCheckInput } from './utils/security-health-check';
+import type {
+  PatientSearchResult,
+  SecretRotation,
+  SecurityCheckInput,
+  SecurityReport,
+} from './utils/security-health-check';
 import {
   analyzeProjectSecurity,
   getPolicyReferences,
@@ -54,33 +57,16 @@ import {
   listAdmins,
   listClients,
   MAX_FINDINGS_PER_CHECK,
+  SECRET_MAX_AGE_DAYS,
 } from './utils/security-health-check';
 
 const HISTORY_PAGE_SIZE = 100;
 const MAX_CONCURRENT_READS = 5;
 const PERSON_PROFILE_TYPES = new Set(['Patient', 'Practitioner', 'RelatedPerson']);
 
-export const SECURITY_REPORT_IDENTIFIER_SYSTEM = 'https://medplum.com/fhir/project-security-health-check-report';
 export const SECURITY_REPORT_TYPE_TEXT = 'Security health check report';
 
 type PersonProfile = Patient | Practitioner | RelatedPerson;
-
-function out(
-  name: string,
-  type: string | undefined,
-  min: number,
-  max: string,
-  part?: OperationDefinitionParameter[]
-): OperationDefinitionParameter {
-  return { use: 'out', name, type, min, max, part };
-}
-
-const membershipParts = [
-  out('membership', 'Reference', 1, '1'),
-  out('profile', 'Reference', 1, '1'),
-  out('name', 'string', 1, '1'),
-  out('active', 'boolean', 1, '1'),
-];
 
 const operation = makeOperationDefinition(
   { scope: 'instance', resource: 'Project' },
@@ -89,31 +75,14 @@ const operation = makeOperationDefinition(
     code: 'security-health-check',
     affectsState: true,
     parameter: [
-      out('checkedAt', 'dateTime', 1, '1'),
-      out('finding', undefined, 0, '*', [
-        out('code', 'code', 1, '1'),
-        out('severity', 'code', 1, '1'),
-        out('title', 'string', 1, '1'),
-        out('description', 'string', 1, '1'),
-        out('membership', 'Reference', 0, '1'),
-        out('target', 'Reference', 0, '1'),
-      ]),
-      out('admin', undefined, 0, '*', [
-        ...membershipParts,
-        out('owner', 'boolean', 1, '1'),
-        out('accessPolicy', 'Reference', 0, '*'),
-      ]),
-      out('client', undefined, 0, '*', [
-        ...membershipParts,
-        out('admin', 'boolean', 1, '1'),
-        out('hasPolicy', 'boolean', 1, '1'),
-        out('policiesResolved', 'boolean', 1, '1'),
-        out('accessPolicy', 'Reference', 0, '*'),
-        out('ipRestricted', 'boolean', 1, '1'),
-        out('canWriteBots', 'boolean', 1, '1'),
-        out('secretAgeDays', 'integer', 0, '1'),
-        out('secretAgeIsLowerBound', 'boolean', 1, '1'),
-      ]),
+      {
+        use: 'out',
+        name: 'report',
+        type: 'Reference',
+        targetProfile: ['http://hl7.org/fhir/StructureDefinition/DocumentReference'],
+        min: 1,
+        max: '1',
+      },
     ],
   }
 );
@@ -144,7 +113,7 @@ export async function projectSecurityHealthCheckHandler(req: FhirRequest): Promi
   await exec.init(concatUrls(baseUrl, 'fhir/R4' + req.pathname));
   exec.start(async (): Promise<Parameters> => {
     const doc = await runSecurityHealthCheck(projectId, author);
-    return { resourceType: 'Parameters', parameter: [{ name: 'report', valueReference: createReference(doc) }] };
+    return buildOutputParameters(operation, { report: createReference(doc) });
   });
   return [accepted(exec.getContentLocation(baseUrl))];
 }
@@ -162,14 +131,14 @@ async function runSecurityHealthCheck(
   const systemRepo = await getProjectSystemRepo(projectId);
   const project = await systemRepo.readResource<Project>('Project', projectId);
   const input = await loadSecurityCheckInput(systemRepo, project);
-  const checkedAt = input.now.toISOString();
-  const report = buildOutputParameters(operation, {
-    checkedAt,
-    finding: analyzeProjectSecurity(input),
-    admin: listAdmins(input),
-    client: listClients(input),
-  });
-  return saveReport(systemRepo, project, report, checkedAt, author);
+  const report: SecurityReport = {
+    checkedAt: input.now.toISOString(),
+    secretMaxAgeDays: SECRET_MAX_AGE_DAYS,
+    findings: analyzeProjectSecurity(input),
+    admins: listAdmins(input),
+    clients: listClients(input),
+  };
+  return saveReport(systemRepo, project, report, author);
 }
 
 /**
@@ -187,24 +156,22 @@ function canCheckProject(projectId: string): boolean {
 }
 
 /**
- * Saves a report as a DocumentReference with a JSON attachment, both written by the server.
- * The attachment Binary uses the Project as its security context, so only members who can read the Project can read it.
- * The DocumentReference holds no findings, because its readers are not limited the same way.
+ * Saves a report as a DocumentReference with a JSON attachment.
+ * The attachment Binary uses the Project as its security context. The DocumentReference holds no findings.
  * @param systemRepo - The system repository.
  * @param project - The checked project.
- * @param report - The operation output.
- * @param checkedAt - When the check ran.
+ * @param report - The report.
  * @param author - The Practitioner who ran the check, if any.
  * @returns The saved DocumentReference.
  */
 async function saveReport(
   systemRepo: SystemRepository,
   project: WithId<Project>,
-  report: Parameters,
-  checkedAt: string,
+  report: SecurityReport,
   author: Reference<Practitioner> | undefined
 ): Promise<WithId<DocumentReference>> {
   const meta = { project: project.id };
+  const { checkedAt } = report;
   const filename = `security-health-check-${checkedAt.slice(0, 10)}.json`;
   const content = JSON.stringify(report);
   const binary = await systemRepo.createResource<Binary>({
@@ -218,7 +185,6 @@ async function saveReport(
     resourceType: 'DocumentReference',
     meta,
     status: 'current',
-    identifier: [{ system: SECURITY_REPORT_IDENTIFIER_SYSTEM, value: randomUUID() }],
     type: { text: SECURITY_REPORT_TYPE_TEXT },
     date: checkedAt,
     author: author ? [author] : undefined,
@@ -228,7 +194,6 @@ async function saveReport(
           contentType: ContentType.JSON,
           url: getReferenceString(binary),
           size: Buffer.byteLength(content),
-          hash: createHash('sha256').update(content).digest('base64'),
           title: filename,
           creation: checkedAt,
         },

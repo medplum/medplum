@@ -118,6 +118,18 @@ export interface ClientEntry {
 }
 
 /**
+ * The saved security health check report.
+ * - `secretMaxAgeDays` is the age above which a client secret is reported as due for rotation.
+ */
+export interface SecurityReport {
+  readonly checkedAt: string;
+  readonly secretMaxAgeDays: number;
+  readonly findings: SecurityFinding[];
+  readonly admins: AdminEntry[];
+  readonly clients: ClientEntry[];
+}
+
+/**
  * Lists every membership with project admin privileges, including users, bots and clients.
  * @param input - The project resources to analyze.
  * @returns Admin memberships, owner first, then by profile type and name.
