@@ -6,6 +6,7 @@ import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { getShardSystemRepo } from '../../fhir/repo';
 import { GLOBAL_SHARD_ID } from '../../fhir/sharding';
+import { globalLogger } from '../../logger';
 import { createTestProject, withTestContext } from '../../test.setup';
 import { writeLegacyBotCronTiming } from '../../workers/test-utils';
 import { migration } from './v58';
@@ -47,6 +48,7 @@ describe('Post-deploy migration v58', () => {
         request: '/admin/super/migrate',
       });
 
+      const warnSpy = vi.spyOn(globalLogger, 'warn');
       const result = await migration.run(
         systemRepo,
         undefined,
@@ -62,6 +64,16 @@ describe('Post-deploy migration v58', () => {
         expect((await read(bot)).cronTiming).toBeUndefined();
       }
       expect((await read(stringOnly)).meta?.versionId).toBe(stringOnly.meta?.versionId);
+
+      // Only a cronString that cronTiming overrode is logged before it is overwritten
+      expect(warnSpy).toHaveBeenCalledWith('Overwriting Bot.cronString that cronTiming overrode', {
+        botId: timingOverridesString.id,
+        cronString: '0 0 * * *',
+        replacement: '0 */12 * * *',
+      });
+      for (const bot of [timingOnly, timingWithoutRepeat, stringOnly]) {
+        expect(warnSpy).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ botId: bot.id }));
+      }
 
       const updatedJob = await systemRepo.readResource<AsyncJob>('AsyncJob', asyncJob.id);
       expect(updatedJob.status).toBe('completed');

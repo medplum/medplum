@@ -32,6 +32,14 @@ async function migrateBotCronTiming(repo: SystemRepository, results: MigrationAc
       const converted = convertTimingToCron(cronTiming);
       let cronString = bot.cronString;
       if (converted && isValidCronString(converted)) {
+        if (bot.cronString && bot.cronString !== converted) {
+          // cronTiming takes precedence, so this cronString never ran; log it so it can be recovered
+          globalLogger.warn('Overwriting Bot.cronString that cronTiming overrode', {
+            botId: bot.id,
+            cronString: bot.cronString,
+            replacement: converted,
+          });
+        }
         cronString = converted;
       } else if (converted) {
         // Only an illegal Timing (e.g. a negative period) gets here; bot-1 would reject it as a cronString
