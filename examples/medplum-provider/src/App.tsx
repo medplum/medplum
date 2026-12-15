@@ -68,9 +68,9 @@ import {
   BillingPayersSettingsPage,
   BillingPractitionersSettingsPage,
   ChargeItemsSettingsPage,
-  EligibilitySettingsPage,
   FeeSchedulesSettingsPage,
 } from './pages/settings/BillingSettingsPages';
+import { EligibilitySettingsPage } from './pages/settings/EligibilitySettingsPage';
 import { IntegrationsSettingsPage } from './pages/settings/IntegrationsSettingsPage';
 import { MembersSettingsPage } from './pages/settings/MembersSettingsPage';
 import { PreferencesSettingsPage } from './pages/settings/PreferencesSettingsPage';

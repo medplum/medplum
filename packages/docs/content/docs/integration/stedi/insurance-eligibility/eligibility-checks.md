@@ -17,15 +17,15 @@ The following diagram shows the resources that are involved to make an insurance
 
 ```mermaid
 flowchart TD
-    CER["<div style='text-align: center;'><strong>CoverageEligibilityRequest</strong></div>"]
+    CER["<strong>CoverageEligibilityRequest</strong>"]
 
-    ProviderOrg["<div style='text-align: center;'><strong>Organization (Provider)</strong></div><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi<br>  value: 1999999984"]
+    ProviderOrg["<strong>Organization (Provider)</strong><br/><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi<br>  value: 1999999984"]
 
-    Patient["<div style='text-align: center;'><strong>Patient (Subscriber)</strong></div>"]
+    Patient["<strong>Patient (Subscriber)</strong>"]
 
-    Coverage["<div style='text-align: center;'><strong>Coverage (Insurance)</strong></div> <div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>subscriberId</u>: AETNA12345<br>"]
+    Coverage["<strong>Coverage (Insurance)</strong><br/><u>subscriberId</u>: AETNA12345"]
 
-    PayerOrg["<div style='text-align: center;'><strong>Organization (Payer)</strong></div><div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>identifier</u>:<br>  system: https://www.stedi.com/healthcare/network<br>  value: 60054</div>"]
+    PayerOrg["<strong>Organization (Payer)</strong><br/><u>identifier</u>:<br>  system: https://www.stedi.com/healthcare/network<br>  value: 60054"]
 
     CER -->|provider| ProviderOrg
     CER -->|patient| Patient
@@ -305,16 +305,16 @@ After the eligibility check is sent, the **Insurance Eligibility Bot** will crea
 
 ```mermaid
 flowchart TD
-    CER["<div style='text-align: center;'><strong>CoverageEligibilityRequest</strong></div>"]
-    CEResp["<div style='text-align: center;'><strong>CoverageEligibilityResponse</strong></div>"]
+    CER["<strong>CoverageEligibilityRequest</strong>"]
+    CEResp["<strong>CoverageEligibilityResponse</strong>"]
 
-    ProviderOrg["<div style='text-align: center;'><strong>Organization (Provider)</strong></div><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi<br>  value: 1999999984"]
+    ProviderOrg["<strong>Organization (Provider)</strong><br/><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi<br>  value: 1999999984"]
 
-    Patient["<div style='text-align: center;'><strong>Patient (Subscriber)</strong></div>"]
+    Patient["<strong>Patient (Subscriber)</strong>"]
 
-    Coverage["<div style='text-align: center;'><strong>Coverage (Insurance)</strong></div> <div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>subscriberId</u>: AETNA12345<br>"]
+    Coverage["<strong>Coverage (Insurance)</strong><br/><u>subscriberId</u>: AETNA12345"]
 
-    PayerOrg["<div style='text-align: center;'><strong>Organization (Payer)</strong></div><div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>identifier</u>:<br>  system: https://www.stedi.com/healthcare/network<br>  value: 60054</div>"]
+    PayerOrg["<strong>Organization (Payer)</strong><br/><u>identifier</u>:<br>  system: https://www.stedi.com/healthcare/network<br>  value: 60054"]
 
     CEResp -->|request| CER
     CEResp -->|requestor| ProviderOrg
@@ -844,17 +844,17 @@ If the subscriber and dependent are different, for example if you are checking b
 
 ```mermaid
 flowchart TD
-    CER["<div style='text-align: center;'><strong>CoverageEligibilityRequest</strong></div>"]
+    CER["<strong>CoverageEligibilityRequest</strong>"]
 
-    ProviderOrg["<div style='text-align: center;'><strong>Organization (Provider)</strong></div><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi<br>  value: 1999999984"]
+    ProviderOrg["<strong>Organization (Provider)</strong><br/><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi<br>  value: 1999999984"]
 
-    Patient["<div style='text-align: center;'><strong>Patient (Subscriber)</strong></div>"]
+    Patient["<strong>Patient (Subscriber)</strong>"]
 
-    Patient2["<div style='text-align: center;'><strong>Patient (Dependent)</strong></div>"]
+    Patient2["<strong>Patient (Dependent)</strong>"]
 
-    Coverage["<div style='text-align: center;'><strong>Coverage (Insurance)</strong></div> <div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>subscriberId</u>: AETNA12345<br>"]
+    Coverage["<strong>Coverage (Insurance)</strong><br/><u>subscriberId</u>: AETNA12345"]
 
-    PayerOrg["<div style='text-align: center;'><strong>Organization (Payer)</strong></div><div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>identifier</u>:<br>  system: https://www.stedi.com/healthcare/network<br>  value: 60054</div>"]
+    PayerOrg["<strong>Organization (Payer)</strong><br/><u>identifier</u>:<br>  system: https://www.stedi.com/healthcare/network<br>  value: 60054"]
 
     CER -->|provider| ProviderOrg
     CER -->|patient| Patient2

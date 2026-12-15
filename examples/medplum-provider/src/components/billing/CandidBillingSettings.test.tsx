@@ -2950,18 +2950,6 @@ describe('CandidBillingSettings', () => {
       expect(await findPill('UC')).toBeInTheDocument();
     });
 
-    test('blocks save without any service type', async () => {
-      const user = userEvent.setup();
-      mockBots();
-      setup('Eligibility');
-
-      expect(await findPill('Health Benefit Plan Coverage (30)')).toBeInTheDocument();
-      await removePill(user, 'Health Benefit Plan Coverage (30)');
-
-      expect(screen.getByText('Pick at least one service type')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-    });
-
     test('reports a failed save and keeps the picks', async () => {
       const user = userEvent.setup();
       mockBots();

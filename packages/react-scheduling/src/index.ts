@@ -29,6 +29,7 @@ export * from './AppointmentFinder/useBookingDraft';
 export type { SearchRangeCoverage, UseDaySearchResult } from './AppointmentFinder/useDaySearch';
 export * from './AppointmentFinder/useProposedAppointments';
 export * from './AppointmentFinder/useRescheduleDefaults';
+export * from './AppointmentFinder/useRescheduleDraft';
 export * from './hooks/useSchedulingResources';
 
 // Helpers the components are built on, usable without them

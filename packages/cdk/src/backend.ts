@@ -107,6 +107,14 @@ export class BackEnd extends Construct {
       });
     }
 
+    // Private DNS makes every client in the VPC resolve these services to the endpoints.
+    for (const service of config.vpcInterfaceEndpoints ?? []) {
+      this.vpc.addInterfaceEndpoint(`${service}InterfaceEndpoint`, {
+        service: new ec2.InterfaceVpcEndpointAwsService(service),
+        subnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+      });
+    }
+
     // Bot Lambda Role
     this.botLambdaRole = new iam.Role(this, 'BotLambdaRole', {
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),

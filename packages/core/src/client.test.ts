@@ -1448,6 +1448,19 @@ describe('Client', () => {
     expect(onUnauthenticated).toHaveBeenCalled();
   });
 
+  test('Not loading after resuming a revoked login', async () => {
+    const accessToken = createFakeJwt({ login_id: '123', exp: Math.floor(Date.now() / 1000) + 3600 });
+    const storage = new ClientStorage(new MemoryStorage());
+    storage.setObject('activeLogin', { accessToken, profile: { reference: 'Practitioner/123' } });
+    const fetch = mockFetch(401, unauthorized);
+    const onChange = vi.fn();
+    const client = new MedplumClient({ fetch, storage });
+    client.addEventListener('change', onChange);
+    await expect(client.getProfileAsync()).rejects.toThrow(new OperationOutcomeError(unauthorized));
+    expect(client.isLoading()).toBe(false);
+    expect(onChange).toHaveBeenCalled();
+  });
+
   describe('Bounded 401 retry (terminal)', () => {
     const clientId = 'test-client-id';
     const clientSecret = 'test-client-secret';

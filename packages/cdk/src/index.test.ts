@@ -770,6 +770,29 @@ describe('Infra', () => {
     expect(backEndS3GatewayEndpoints(template)).toHaveLength(0);
   });
 
+  test('vpcInterfaceEndpoints adds private-DNS endpoints in the private subnets', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumInterfaceEndpointsStack',
+      vpcInterfaceEndpoints: ['logs', 's3tables'],
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    const endpoints = Object.values(
+      template.findResources('AWS::EC2::VPCEndpoint', { Properties: { VpcEndpointType: 'Interface' } })
+    ).map((resource) => resource.Properties);
+    expect(endpoints).toStrictEqual([
+      expect.objectContaining({ ServiceName: 'com.amazonaws.us-east-1.logs', PrivateDnsEnabled: true }),
+      expect.objectContaining({ ServiceName: 'com.amazonaws.us-east-1.s3tables', PrivateDnsEnabled: true }),
+    ]);
+    for (const endpoint of endpoints) {
+      expect((endpoint.SubnetIds as { Ref: string }[]).map((s) => s.Ref)).toStrictEqual([
+        expect.stringMatching(/^BackEndVPCPrivateSubnet1Subnet/),
+        expect.stringMatching(/^BackEndVPCPrivateSubnet2Subnet/),
+      ]);
+    }
+  });
+
   test('No storage lifecycle rules without storageBotInputExpirationDays', async () => {
     const config = await normalizeInfraConfig({
       ...baseConfig,

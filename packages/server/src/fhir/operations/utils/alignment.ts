@@ -81,6 +81,22 @@ export function eachDayOfInterval(interval: Interval, timeZone: string): Tempora
   return results;
 }
 
+// The parts of each local day the interval touches, split at DST transitions. Within a part, wall-clock
+// time advances with elapsed time, so stepping through it by elapsed minutes stays on the grid.
+function eachWallClockSpan(interval: Interval, timeZone: string): Interval[] {
+  return eachDayOfInterval(interval, timeZone).flatMap((dayStart) => {
+    const nextDay = dayStart.add({ days: 1 }).startOfDay();
+    const spans: Interval[] = [];
+    for (let start = dayStart; start.epochMilliseconds < nextDay.epochMilliseconds;) {
+      const transition = start.getTimeZoneTransition('next');
+      const end = transition && transition.epochMilliseconds < nextDay.epochMilliseconds ? transition : nextDay;
+      spans.push({ start: new Date(start.epochMilliseconds), end: new Date(end.epochMilliseconds) });
+      start = end;
+    }
+    return spans;
+  });
+}
+
 // Given a date that could have a seconds / milliseconds component, return
 // the input date if it does not have any, and the start of the next minute
 // if it does.
@@ -119,28 +135,27 @@ export function findAlignedSlotTimes(
 
   const results: Interval[] = [];
 
-  for (const dayStart of eachDayOfInterval(interval, options.alignment.timezone)) {
-    const nextDay = dayStart.add({ days: 1 }).startOfDay();
-    const dayInterval: Interval = {
-      start: new Date(Math.max(interval.start.valueOf(), dayStart.epochMilliseconds)),
-      end: new Date(Math.min(interval.end.valueOf(), nextDay.epochMilliseconds)),
+  for (const span of eachWallClockSpan(interval, options.alignment.timezone)) {
+    const spanInterval: Interval = {
+      start: new Date(Math.max(interval.start.valueOf(), span.start.valueOf())),
+      end: new Date(Math.min(interval.end.valueOf(), span.end.valueOf())),
     };
 
-    const firstMinuteStart = advanceToMinuteMark(dayInterval.start);
+    const firstMinuteStart = advanceToMinuteMark(spanInterval.start);
 
-    // Find how much to shift to the first aligned slot of this calendar day.
+    // Find how much to shift to the first aligned slot of this span.
     const remainder = minutesPastGridLine(firstMinuteStart, options.alignment);
     const toAlign = remainder === 0 ? 0 : options.alignment.interval - remainder;
 
     let start = addMinutes(firstMinuteStart, toAlign);
     let end = addMinutes(start, options.durationMinutes);
 
-    // `start` values after the end of the current day will be processed in
-    // the next day's interval and aligned to that day's grid.
+    // `start` values after the end of the current span will be processed in
+    // the next span's interval and aligned to its grid.
     //
     // `end` values are allowed to match up to (and including) the end of the
     // search interval, but may not go beyond.
-    while (start < dayInterval.end && end <= interval.end) {
+    while (start < spanInterval.end && end <= interval.end) {
       if (!options.filter || options.filter({ start, end })) {
         results.push({ start, end });
         if (options.maxCount && results.length >= options.maxCount) {

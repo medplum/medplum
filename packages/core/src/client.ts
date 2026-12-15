@@ -478,13 +478,11 @@ export type FetchLike = (url: string, options?: any) => Promise<any>;
  */
 export type ResourceArray<T extends Resource = Resource> = T[] & { bundle: Bundle<T> };
 
-export interface CreatePdfFunction {
-  (
-    docDefinition: TDocumentDefinitions,
-    tableLayouts?: Record<string, CustomTableLayout>,
-    fonts?: TFontDictionary
-  ): Promise<any>;
-}
+export type CreatePdfFunction = (
+  docDefinition: TDocumentDefinitions,
+  tableLayouts?: Record<string, CustomTableLayout>,
+  fonts?: TFontDictionary
+) => Promise<any>;
 
 export interface BaseLoginRequest {
   readonly projectId?: string;
@@ -3306,7 +3304,11 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
           resolve(result.profile);
           this.dispatchEvent({ type: 'profileRefreshed' });
         })
-        .catch(reject);
+        .catch((err) => {
+          this.profilePromise = undefined;
+          this.dispatchEvent({ type: 'change' });
+          reject(err);
+        });
     });
 
     this.dispatchEvent({ type: 'profileRefreshing' });

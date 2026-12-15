@@ -2,19 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { InviteRequest, ProfileResource, SearchRequest, WithId } from '@medplum/core';
 import {
-  AccessPolicyInteraction,
   allOk,
   badRequest,
   conflict,
   createReference,
+  DEFAULT_MAX_SEARCH_COUNT,
   escapeSearchValue,
   getReferenceString,
   isCreated,
   isNotFound,
   multipleMatches,
   normalizeErrorString,
+  notFound,
   OperationOutcomeError,
   Operator,
+  parseReference,
   resolveId,
 } from '@medplum/core';
 import type {
@@ -35,10 +37,10 @@ import { bcryptHashPassword, createProjectMembership, isPractitionerEmailDomainA
 import { getConfig } from '../config/loader';
 import { getAuthenticatedContext, tryGetRequestContext } from '../context';
 import { sendEmail } from '../email/email';
-import { getAllowedProjects, getRepoForProjects } from '../fhir/accesspolicy';
+import { getAllowedProjects, getRepoForProjects, readReferenceInProjects } from '../fhir/accesspolicy';
 import { getDefaultAccessPolicy, getDefaultPatientAccessPolicy } from '../fhir/default-access-policies';
 import type { SystemRepository } from '../fhir/repo';
-import { getProjectSystemRepo } from '../fhir/repo';
+import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
 import { sendFhirResponse } from '../fhir/response';
 import { getLogger } from '../logger';
 import { generateSecret } from '../oauth/keys';
@@ -168,7 +170,7 @@ export async function inviteUser(request: ServerInviteRequest): Promise<ServerIn
   }
 
   // Upsert profile Resource (e.g. Patient or Practitioner)
-  const profile = await upsertProfileResource(systemRepo, request);
+  const profile = await upsertProfileResource(systemRepo, request, user);
 
   // Upsert ProjectMembership resource to connect User to profile resource in the given Project
   const membership = await upsertProjectMembership(systemRepo, request, project, user, profile);
@@ -243,13 +245,11 @@ async function makeUserResource(request: ServerInviteRequest): Promise<User> {
 
 async function upsertProfileResource(
   systemRepo: SystemRepository,
-  request: ServerInviteRequest
+  request: ServerInviteRequest,
+  user: WithId<User>
 ): Promise<WithId<ProfileResource>> {
   if (request.membership?.profile) {
-    const profile = await systemRepo.readReference(request.membership.profile);
-    if (profile.meta?.project !== request.project.id) {
-      throw new OperationOutcomeError(badRequest('Profile does not belong to project'));
-    }
+    const profile = await readReferenceInProjects([request.project], request.membership.profile);
     if (profile.resourceType !== request.resourceType) {
       throw new OperationOutcomeError(badRequest('Profile resourceType does not match request'));
     }
@@ -276,7 +276,7 @@ async function upsertProfileResource(
     if (resourceType === 'RelatedPerson' && patient) {
       let referencedPatient: WithId<Patient>;
       try {
-        referencedPatient = await systemRepo.readReference<Patient>(patient);
+        referencedPatient = await readReferenceInProjects<Patient>([request.project], patient);
       } catch (err) {
         // Convert notFound into a descriptive badRequest, since a bad patient
         // reference in the request is a client error (consistent with access policies).
@@ -284,9 +284,6 @@ async function upsertProfileResource(
           throw new OperationOutcomeError(badRequest(`Patient ${getReferenceString(patient)} does not exist`));
         }
         throw err;
-      }
-      if (referencedPatient.meta?.project !== project.id) {
-        throw new OperationOutcomeError(badRequest('Patient does not belong to project'));
       }
       (resource as RelatedPerson).patient = createReference(referencedPatient);
     }
@@ -305,35 +302,46 @@ async function upsertProfileResource(
         },
       ];
 
+      // Match RelatedPerson for the requested patient
+      if (resourceType === 'RelatedPerson' && patient) {
+        filters.push({
+          code: 'patient',
+          operator: Operator.EQUALS,
+          value: (resource as RelatedPerson).patient.reference as string,
+        });
+      }
+
       // Inviting by email may match an existing profile (e.g. a previously
       // created RelatedPerson), in which case no patient is required. Only
       // enforce the patient requirement when a new RelatedPerson would be created.
-      if (resourceType === 'RelatedPerson' && !patient) {
-        // Search for up to 2 matches so duplicates are detected deterministically
-        // rather than arbitrarily picking one (mirrors conditionalCreate).
-        const matches = await systemRepo.searchResources<RelatedPerson>({ resourceType, filters, count: 2 });
-        if (matches.length > 1) {
-          throw new OperationOutcomeError(multipleMatches);
+      return systemRepo.withTransaction(
+        async (txRepo) => {
+          const matches = await searchAvailableProfiles(txRepo, { resourceType, filters }, project, user);
+          if (matches.length > 1) {
+            // Duplicates are rejected rather than arbitrarily picking one (mirrors conditionalCreate).
+            throw new OperationOutcomeError(multipleMatches);
+          }
+          if (matches.length === 1) {
+            return matches[0];
+          }
+          if (resourceType === 'RelatedPerson' && !patient) {
+            throw new OperationOutcomeError(badRequest('Patient is required to create a RelatedPerson'));
+          }
+          const profile = await txRepo.createResource(resource);
+          getLogger().info('Profile created', {
+            reference: getReferenceString(profile),
+            project: getReferenceString(project),
+            email,
+          });
+          return profile;
+        },
+        {
+          resourceTypes: [resourceType],
+          source: 'upsertProfileResource',
+          // Serializable covers profile search and creation only; membership assignment happens separately.
+          serializable: true,
         }
-        if (matches.length === 0) {
-          throw new OperationOutcomeError(badRequest('Patient is required to create a RelatedPerson'));
-        }
-        return matches[0];
-      }
-
-      const { resource: result, outcome } = await systemRepo.conditionalCreate(resource, {
-        resourceType,
-        filters,
-      });
-
-      if (isCreated(outcome)) {
-        getLogger().info('Profile created', {
-          reference: getReferenceString(result),
-          project: getReferenceString(project),
-          email,
-        });
-      }
-      return result;
+      );
     } else {
       // Without an email there is nothing to match against, so a new resource is
       // always created and the RelatedPerson patient requirement applies.
@@ -349,6 +357,50 @@ async function upsertProfileResource(
       return profile;
     }
   }
+}
+
+/**
+ * Searches for existing profile resources for the invited user.
+ * A profile is unavailable if any membership in the project for another user references it,
+ * including inactive memberships, so that reactivating a membership never leaves two users on one profile.
+ * @param projectSystemRepo - The project system repository.
+ * @param searchRequest - The profile search criteria.
+ * @param project - The project.
+ * @param user - The invited user.
+ * @returns The matching profiles.
+ */
+async function searchAvailableProfiles(
+  projectSystemRepo: SystemRepository,
+  searchRequest: SearchRequest<ProfileResource>,
+  project: WithId<Project>,
+  user: WithId<User>
+): Promise<WithId<ProfileResource>[]> {
+  const profiles = await projectSystemRepo.searchResources<ProfileResource>({
+    ...searchRequest,
+    count: DEFAULT_MAX_SEARCH_COUNT,
+  });
+  if (profiles.length === 0) {
+    return profiles;
+  }
+  if (profiles.length >= DEFAULT_MAX_SEARCH_COUNT) {
+    throw new OperationOutcomeError(badRequest('Too many matching profiles'));
+  }
+  const memberships = await getGlobalSystemRepo().searchResources<ProjectMembership>({
+    resourceType: 'ProjectMembership',
+    filters: [
+      { code: 'project', operator: Operator.EQUALS, value: getReferenceString(project) },
+      { code: 'profile', operator: Operator.EQUALS, value: profiles.map(getReferenceString).join(',') },
+    ],
+    count: DEFAULT_MAX_SEARCH_COUNT,
+  });
+  if (memberships.length >= DEFAULT_MAX_SEARCH_COUNT) {
+    throw new OperationOutcomeError(badRequest('Too many matching profiles'));
+  }
+  const userRef = getReferenceString(user);
+  const assigned = new Set(
+    memberships.filter((m) => m.user?.reference !== userRef).map((m) => m.profile?.reference as string)
+  );
+  return profiles.filter((profile) => !assigned.has(getReferenceString(profile)));
 }
 
 /**
@@ -396,28 +448,29 @@ async function validateAccessPolicies(
     return;
   }
 
-  // Batch read all access policies at once
-  const results = await systemRepo.readReferences<AccessPolicy>(references);
-  const projectRepo = getRepoForProjects(await getAllowedProjects(project, systemRepo));
+  using projectRepo = getRepoForProjects(await getAllowedProjects(project, systemRepo));
 
-  // Validate each result
+  // Read each reference through the project's repository, so another Project's policy does not exist
+  const results = await Promise.allSettled(
+    references.map(async (reference) => {
+      const [resourceType, id] = parseReference(reference);
+      if (resourceType !== 'AccessPolicy') {
+        throw new OperationOutcomeError(notFound);
+      }
+      return projectRepo.readCompleteResource<AccessPolicy>('AccessPolicy', id);
+    })
+  );
   for (let i = 0; i < results.length; i++) {
     const result = results[i];
-    const reference = references[i];
-    const policyRefString = getReferenceString(reference);
-
-    if (result instanceof Error) {
-      // Convert notFound errors to badRequest with specific message
-      if (result instanceof OperationOutcomeError && isNotFound(result.outcome)) {
-        throw new OperationOutcomeError(badRequest(`Access policy ${policyRefString} does not exist`));
-      }
-      // For other errors, rethrow
-      throw result;
+    if (result.status === 'fulfilled') {
+      continue;
     }
-
-    if (!projectRepo.canPerformInteraction(AccessPolicyInteraction.READ, result)) {
-      throw new OperationOutcomeError(badRequest(`Access policy ${policyRefString} does not belong to this project`));
+    // Convert notFound errors to badRequest with specific message
+    const err = result.reason;
+    if (err instanceof OperationOutcomeError && isNotFound(err.outcome)) {
+      throw new OperationOutcomeError(badRequest(`Access policy ${getReferenceString(references[i])} does not exist`));
     }
+    throw err;
   }
 }
 

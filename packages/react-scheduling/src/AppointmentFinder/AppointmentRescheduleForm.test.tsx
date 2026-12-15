@@ -43,6 +43,8 @@ import {
 import { act, fireEvent, renderWithMedplum, screen } from '../test-utils/render';
 import type { AppointmentReschedule, AppointmentRescheduleFormProps } from './AppointmentRescheduleForm';
 import { AppointmentRescheduleForm } from './AppointmentRescheduleForm';
+import type { RescheduleDraftOptions } from './useRescheduleDraft';
+import { useRescheduleDraft } from './useRescheduleDraft';
 import { SchedulingUnvalidatedRescheduleURI } from './writeElevatedReschedule';
 
 installAutocompleteTimers();
@@ -83,6 +85,20 @@ async function setupRescheduleClient(): Promise<MockClient> {
   return medplum;
 }
 
+type RescheduleFormProps = Omit<AppointmentRescheduleFormProps, 'defaults' | 'draft'> &
+  Pick<RescheduleDraftOptions, 'canBypassSchedulingRules'>;
+
+/**
+ * Mounts the form over the draft `useRescheduleDraft` opens on the visit, as a host does.
+ * @param props - The form's props, and whether a time may be typed.
+ * @returns The form.
+ */
+function RescheduleForm(props: RescheduleFormProps): JSX.Element {
+  const { canBypassSchedulingRules, ...formProps } = props;
+  const reschedule = useRescheduleDraft({ appointment: props.appointment, canBypassSchedulingRules });
+  return <AppointmentRescheduleForm {...formProps} {...reschedule} />;
+}
+
 /**
  * Mounts the form and waits for it to open on what the visit is held on.
  * @param medplum - The client to render against.
@@ -91,11 +107,9 @@ async function setupRescheduleClient(): Promise<MockClient> {
  */
 async function setup(
   medplum: MockClient,
-  props?: Partial<AppointmentRescheduleFormProps>
+  props?: Partial<RescheduleFormProps>
 ): Promise<ReturnType<typeof renderWithMedplum>> {
-  const element: JSX.Element = (
-    <AppointmentRescheduleForm appointment={APPOINTMENT} onRescheduled={onRescheduled} {...props} />
-  );
+  const element: JSX.Element = <RescheduleForm appointment={APPOINTMENT} onRescheduled={onRescheduled} {...props} />;
   const rendered = renderWithMedplum(element, medplum);
   await settleAutocomplete();
   return rendered;
@@ -330,11 +344,7 @@ describe('AppointmentRescheduleForm', () => {
       const rendered = await setup(medplum, { canBypassSchedulingRules: true });
       await enterTime();
       rendered.rerender(
-        <AppointmentRescheduleForm
-          appointment={APPOINTMENT}
-          onRescheduled={onRescheduled}
-          canBypassSchedulingRules={false}
-        />
+        <RescheduleForm appointment={APPOINTMENT} onRescheduled={onRescheduled} canBypassSchedulingRules={false} />
       );
       await settleAutocomplete();
       expect(chosenTimeField()).toBeNull();
@@ -500,7 +510,7 @@ describe('AppointmentRescheduleForm', () => {
       expect(chosenTimeField()).not.toBeNull();
 
       vi.setSystemTime(new Date(MONDAY_MORNING.getTime() + 60 * 60 * 1000));
-      rendered.rerender(<AppointmentRescheduleForm appointment={missed} onRescheduled={onRescheduled} />);
+      rendered.rerender(<RescheduleForm appointment={missed} onRescheduled={onRescheduled} />);
       await settleAutocomplete();
 
       expect(chosenTimeField()).not.toBeNull();

@@ -107,7 +107,7 @@ The following demos were provided by the community. Thank you so much to all tea
 [PACE](https://www.dhcs.ca.gov/services/ltc/Pages/programofall-inclusivecarefortheelderly.aspx) specific EHR with realtime collaboration features and multi-player chart editing and workflow.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/M9bw4l1-RN8?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/M9bw4l1-RN8?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### Summer Health
@@ -115,7 +115,7 @@ The following demos were provided by the community. Thank you so much to all tea
 24/7 Pediatric care via SMS, built their CareOS on Medplum. Read the [case study](/blog/summer-case-study).  A live demo was showcased in the Fireside Chat.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/H2fJVYG8LvQ?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/H2fJVYG8LvQ?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### Rad AI Omni Reporting
@@ -123,7 +123,7 @@ The following demos were provided by the community. Thank you so much to all tea
 Realtime application shown in the Realtime Apps presentation. [More details here](/blog/radai-case-study).
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/N5ZocZhdPZ0?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/N5ZocZhdPZ0?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### Progress Notes
@@ -131,7 +131,7 @@ Realtime application shown in the Realtime Apps presentation. [More details here
 This psychotherapy EHR and scribe was created by one person, Dr. Wong - who is a clinician!  Large portions were vibecoded, and this video was showcased in the Vibecoding EHRs session.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/MleerRYHviQ?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/MleerRYHviQ?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### Payer Data Exchange
@@ -139,7 +139,7 @@ This psychotherapy EHR and scribe was created by one person, Dr. Wong - who is a
 This app was created by [Flexpa](/blog/flexpa-case-study) and showcases payer FHIR API network.  It was featured during the Happy Hour.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/DsdLq6DGi-0?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/DsdLq6DGi-0?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### Clinical Trials AI Charting App
@@ -147,7 +147,7 @@ This app was created by [Flexpa](/blog/flexpa-case-study) and showcases payer FH
 A very cool Clinical Trials charting app created by the team at [PhenoML](https://www.pheno.ml/) was showcased at the Happy Hour.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/QXv3axkLbTE?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/QXv3axkLbTE?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### Develo Pediatric EHR
@@ -155,7 +155,7 @@ A very cool Clinical Trials charting app created by the team at [PhenoML](https:
 A comprehensive [pediatric EHR](/blog/develo-case-study) system built with Medplum, showcasing specialized workflows for pediatric care was showcased at the Happy Hour.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/Jk5jSEiBYbQ?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/Jk5jSEiBYbQ?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### Awell Clinical Ops Automation
@@ -163,7 +163,7 @@ A comprehensive [pediatric EHR](/blog/develo-case-study) system built with Medpl
 Clinical operations automation platform built with Medplum, streamlining healthcare workflows and improving operational efficiency.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/tjOZt4RzVic?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/tjOZt4RzVic?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### Vibrant AI Enabled EHR
@@ -171,7 +171,7 @@ Clinical operations automation platform built with Medplum, streamlining healthc
 AI-powered EHR system built with Medplum, featuring intelligent automation and enhanced clinical decision support.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/aZudzbHNmIE?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/aZudzbHNmIE?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ---

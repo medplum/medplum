@@ -275,7 +275,14 @@ export function getTypedPropertyValueWithPath(
 
 export type TypedValueWithPath = TypedValue & { path: string };
 
-function withPath(
+/**
+ * Adds paths to a property value, or an `undefined` placeholder carrying the path when the property is missing.
+ * @param tv - The property value(s).
+ * @param parentPath - The path of the object holding the property.
+ * @param key - The property name.
+ * @returns The property value(s) with paths.
+ */
+export function withPath(
   tv: TypedValue | TypedValue[] | undefined,
   parentPath: string | undefined,
   key: string
@@ -287,13 +294,10 @@ function withPath(
   }
 
   if (Array.isArray(tv)) {
-    return tv.map((v, idx) => ({
-      ...v,
-      path: `${parentPrefix}${key}[${idx}]`,
-    }));
+    return tv.map((v, idx) => ({ type: v.type, value: v.value, path: `${parentPrefix}${key}[${idx}]` }));
   }
 
-  return { ...tv, path: `${parentPrefix}${key}` };
+  return { type: tv.type, value: tv.value, path: `${parentPrefix}${key}` };
 }
 
 /**

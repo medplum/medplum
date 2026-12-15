@@ -133,6 +133,14 @@ Optional flag that adds an [S3 gateway endpoint](https://docs.aws.amazon.com/vpc
 
 With the endpoint, S3 sees requests from private subnets as coming from private VPC addresses, not the NAT gateway's public IP. Bucket policies that match `aws:SourceIp` will no longer match those requests; use `aws:SourceVpc` or `aws:SourceVpce` instead. When using `vpcId`, the VPC must have private subnets with egress, and their route tables must not already route through another S3 gateway endpoint.
 
+### vpcInterfaceEndpoints
+
+Optional list of AWS service names, such as `["logs", "s3tables"]`, to reach from the VPC's private subnets through [interface VPC endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/create-interface-endpoint.html) instead of the NAT gateways. Each name is the last part of the endpoint service name `com.amazonaws.<region>.<name>`. Each endpoint is placed in one private subnet per availability zone, has private DNS enabled, and gets a security group allowing HTTPS from the VPC CIDR. Default is no endpoints.
+
+Interface endpoints are billed per hour in each availability zone and per GB processed, at lower rates than NAT gateway data processing. They pay off for services with heavy traffic from private subnets: for example `logs` for container logs written by the `awslogs` driver.
+
+Private DNS applies to the whole VPC: every client in it, not only Medplum, resolves the service's regional hostname to the endpoint. Requests arrive from private VPC addresses, so policies that match `aws:SourceIp` will no longer match them; use `aws:SourceVpc` or `aws:SourceVpce` instead. When using `vpcId`, the VPC must not already have an endpoint with private DNS for the same service.
+
 ### rdsInstances
 
 The number of running RDS instances. Use `1` for a single instance, or `2` for a hot failover on standby.

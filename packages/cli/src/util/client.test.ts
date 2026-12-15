@@ -123,6 +123,38 @@ describe('createMedplumClient', () => {
     expect(medplumClient.getAccessToken()).toBeDefined();
   });
 
+  test('Profile named with -p beats env vars, which beat the default profile', async () => {
+    const options = { baseUrl: 'https://profile.example.com/' };
+    new FileSystemStorage('precedence').setObject('options', { name: 'precedence', ...options });
+    const defaultProfile = new FileSystemStorage('default');
+    defaultProfile.setObject('options', { name: 'default', ...options });
+    process.env.MEDPLUM_BASE_URL = 'https://env.example.com/';
+
+    try {
+      expect((await createMedplumClient({ profile: 'precedence' })).getBaseUrl()).toBe(options.baseUrl);
+      expect((await createMedplumClient({})).getBaseUrl()).toBe('https://env.example.com/');
+    } finally {
+      defaultProfile.setObject('options', undefined);
+    }
+  });
+
+  test('MEDPLUM_PROFILE must name an existing profile', async () => {
+    process.env.MEDPLUM_PROFILE = 'missing';
+    await expect(createMedplumClient({})).rejects.toThrow('Profile "missing" does not exist');
+  });
+
+  test('--auth-type flag overrides the profile', async () => {
+    const fetch = vi.fn();
+    const medplumClient = await createMedplumClient({
+      fetch,
+      authType: 'basic',
+      clientId: 'testclientid',
+      clientSecret: 'secret123',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(medplumClient.getAccessToken()).toBeUndefined();
+  });
+
   test('Unauthenticated', async () => {
     const fetch = vi.fn(async () => {
       return {

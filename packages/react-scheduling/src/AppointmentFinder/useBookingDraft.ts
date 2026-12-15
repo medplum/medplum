@@ -101,6 +101,13 @@ export interface BookingDraftOptions extends BookingDraftDefaults {
   /** Called with the visit type as it changes. */
   readonly onChangeService?: (service: WithId<HealthcareService> | undefined) => void;
   /**
+   * Called with the service facility as a user chooses or clears it in the form. Not called for one the
+   * host supplies, as the draft opens or is reset: the host already knows it, and reporting it back would
+   * only echo the host's own value. In the workspace, that echo would put a facility nobody picked into
+   * the filters. `onChangeService` behaves the same way.
+   */
+  readonly onChangeServiceFacility?: (serviceFacility: WithId<Location> | undefined) => void;
+  /**
    * Allows manual entry of a time and length, bypassing `$find`. Rescheduling starts from
    * the length of `ignoreAppointment`.
    */
@@ -274,12 +281,14 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     defaultStart,
     defaultDateTime,
     onChangeService,
+    onChangeServiceFacility,
     canBypassSchedulingRules,
     allowRecurring,
     searchRange,
   } = options;
-  // The host's own callback, which may be a new arrow function each render.
+  // The host's own callbacks, which may be new arrow functions each render.
   const latestOnChangeService = useStabilizedCallback(onChangeService);
+  const latestOnChangeServiceFacility = useStabilizedCallback(onChangeServiceFacility);
 
   const [serviceFacility, setServiceFacility] = useState<Reference<Location> | WithId<Location> | undefined>(
     defaultServiceFacility
@@ -473,6 +482,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   const chooseServiceFacility = useCallback(
     (next: WithId<Location> | undefined): void => {
       setServiceFacility(next);
+      latestOnChangeServiceFacility(next);
       clearResources();
       // A fixed visit type is not the site's to drop: the appointment is on file for it
       // whatever site is being searched, and a site that cannot hold it simply offers no
@@ -483,7 +493,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
         latestOnChangeService(undefined);
       }
     },
-    [fixedService, service, latestOnChangeService, clearResources]
+    [fixedService, service, latestOnChangeService, latestOnChangeServiceFacility, clearResources]
   );
 
   const chooseAppointment = useCallback(
