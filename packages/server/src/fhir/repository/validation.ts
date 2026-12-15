@@ -33,7 +33,7 @@ import { validateResourceWithJsonSchema } from '../jsonschema';
 import { findTerminologyResource } from '../operations/utils/terminology';
 import { validateCodingInValueSet } from '../operations/valuesetvalidatecode';
 import type { Repository } from '../repo';
-import { getPermittedProjectIds } from '../repo';
+import { getGlobalSystemRepo, getPermittedProjectIds } from '../repo';
 
 /**
  * Validates a resource against the current project configuration.
@@ -245,11 +245,11 @@ async function validateProfiles(
     const projects: WithId<Project>[] = [];
     const projectId = resource.meta?.project ?? repo.currentProject()?.id;
     if (projectId) {
-      // Read through the same connection, since the project may be part of the current transaction
-      const systemRepo = repo.getSystemRepo();
-      const [project] = await systemRepo.readReferences<Project>([{ reference: `Project/${projectId}` }]);
+      // Project lives on the global shard, which may differ from the shard of any transaction open on `repo`
+      using globalRepo = getGlobalSystemRepo();
+      const [project] = await globalRepo.readReferences<Project>([{ reference: `Project/${projectId}` }]);
       if (isResource(project)) {
-        projects.push(...(await getAllowedProjects(project, systemRepo)));
+        projects.push(...(await getAllowedProjects(project, globalRepo)));
       }
     }
     projects.push(syntheticR4Project);
