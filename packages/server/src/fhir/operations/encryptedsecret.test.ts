@@ -322,4 +322,86 @@ describe('EncryptedSecret $set-value and $get-value', () => {
     const res = await setValue(accessToken, secret.id, 'hunter2').set('If-Match', 'W/"wrong-version"');
     expect(res.status).toBe(412);
   });
+
+  describe('Delete then PUT the same id', () => {
+    const manageWithoutCreate: AccessPolicyResource[] = [
+      { resourceType: 'EncryptedSecret', interaction: ['read', 'vread', 'search', 'history', 'update', 'delete'] },
+      { resourceType: 'EncryptedSecret', operation: ['get-value'], criteria: 'EncryptedSecret?code=test-token' },
+    ];
+
+    async function setupRevoked(
+      resource: AccessPolicyResource[]
+    ): Promise<{ accessToken: string; secret: WithId<EncryptedSecret> }> {
+      const { accessToken, project, secret } = await setup(resource, {
+        owner: { reference: 'Organization/' + randomUUID() },
+      });
+      const context = {
+        projectId: project.id,
+        resourceType: 'EncryptedSecret',
+        id: secret.id,
+        owner: secret.owner?.reference as string,
+        code: 'test-token',
+      };
+      const revoked = await systemRepo.updateResource<EncryptedSecret>({
+        ...secret,
+        encryptedValue: seal(context, 'hunter2'),
+        status: 'revoked',
+      });
+      return { accessToken, secret: revoked };
+    }
+
+    function put(accessToken: string, secret: EncryptedSecret): request.Test {
+      return request(app)
+        .put(`/fhir/R4/EncryptedSecret/${secret.id}`)
+        .auth(accessToken, { type: 'bearer' })
+        .send(secret);
+    }
+
+    test('does not bring back the value of a revoked secret', async () => {
+      const { accessToken, secret } = await setupRevoked(manageWithoutCreate);
+      expect((await getValue(accessToken, secret.id)).status).toBe(422);
+
+      const readRes = await request(app)
+        .get(`/fhir/R4/EncryptedSecret/${secret.id}`)
+        .auth(accessToken, { type: 'bearer' });
+      expect(readRes.status).toBe(200);
+      const ciphertext = readRes.body.encryptedValue;
+      expect(ciphertext).toBe(secret.encryptedValue);
+
+      const deleteRes = await request(app)
+        .delete(`/fhir/R4/EncryptedSecret/${secret.id}`)
+        .auth(accessToken, { type: 'bearer' });
+      expect(deleteRes.status).toBe(200);
+
+      const putRes = await put(accessToken, {
+        resourceType: 'EncryptedSecret',
+        id: secret.id,
+        status: 'active',
+        code: 'test-token',
+        owner: secret.owner,
+        encryptedValue: ciphertext,
+      });
+      const getRes = await getValue(accessToken, secret.id);
+      expect({ put: putRes.status, value: getRes.body.parameter }).toStrictEqual({ put: 403, value: undefined });
+    });
+
+    test('keeps revoked terminal and owner and code fixed', async () => {
+      const { accessToken, secret } = await setupRevoked([
+        { resourceType: 'EncryptedSecret', interaction: ['create', 'read', 'update', 'delete'] },
+      ]);
+      const deleteRes = await request(app)
+        .delete(`/fhir/R4/EncryptedSecret/${secret.id}`)
+        .auth(accessToken, { type: 'bearer' });
+      expect(deleteRes.status).toBe(200);
+
+      const putRes = await put(accessToken, {
+        resourceType: 'EncryptedSecret',
+        id: secret.id,
+        status: 'active',
+        code: 'other-token',
+        owner: { reference: 'Organization/' + randomUUID() },
+      });
+      expect(putRes.status).toBe(403);
+    });
+  });
 });
