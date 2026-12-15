@@ -284,11 +284,12 @@ For more advanced access control configurations, You can use `%` variables to pa
 
 Medplum provides the following built-in variables:
 
-| Variable      | Description                                                                                                                                                           |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `%profile`    | Reference to the current user's profile resource (e.g., `Practitioner/123` or `Patient/123`)                                                                          |
-| `%profile.id` | The ID portion of the user's profile resource (e.g., `123`)                                                                                                           |
-| `%patient`    | The patient this policy is scoped to. Defaults to the user's profile. A membership parameter named `patient` overrides it. See [Caregiver access](#caregiver-access). |
+| Variable          | Description                                                                                                                                                                                                                      |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `%profile`        | Reference to the current user's profile resource (e.g., `Practitioner/123` or `Patient/123`)                                                                                                                                     |
+| `%profile.id`     | The ID portion of the user's profile resource (e.g., `123`)                                                                                                                                                                      |
+| `%patient`        | The patient this policy is scoped to. Defaults to the user's profile. A membership parameter named `patient` overrides it. See [Caregiver access](#caregiver-access).                                                            |
+| `%launch.patient` | The patient of the login's SMART App Launch (EHR launch). Resolved per login, so two launches by one user are independent. Rules that use it grant nothing without a usable launch. See [EHR launch access](#ehr-launch-access). |
 
 <details open>
 <summary>
@@ -647,6 +648,43 @@ The resulting membership has the default policy and the parameter:
 ```
 
 If the invite sets an access policy (`accessPolicy`, `access`, `membership.accessPolicy`, or `membership.access`), Medplum uses what you sent and does not add the parameter. The invite form's Access Policy field sends `accessPolicy`, so choosing a policy there skips this step. Put the policy on `membership.access` yourself, including the `patient` parameter, or add the parameter to the membership after the invite. The same applies when the project has no RelatedPerson entry in [`Project.defaultAccessPolicies`](/docs/api/fhir/medplum/project).
+
+### EHR Launch Access
+
+In an EHR launch, a practitioner opens a SMART app for one patient. `user/` scopes on that token are limited only by the practitioner's access policy, so a policy that lets the practitioner see many patients lets the app see them too. To hold the app to the launch patient, write `%launch.patient` in the criteria:
+
+```json
+{
+  "resourceType": "AccessPolicy",
+  "name": "EHR Launch Patient Only",
+  "resource": [
+    { "resourceType": "Patient", "criteria": "Patient?_compartment=%launch.patient", "readonly": true },
+    { "resourceType": "Observation", "criteria": "Observation?_compartment=%launch.patient", "readonly": true },
+    { "resourceType": "Practitioner", "readonly": true }
+  ]
+}
+```
+
+`%launch.patient` is resolved for each login from the `SmartAppLaunch` it was started with, so a practitioner can have several apps open for different patients at once. The launch is used only when all of these hold; otherwise every rule that uses the variable is dropped and grants nothing:
+
+- it is the login's own launch and belongs to the membership's project;
+- its `patient` is exactly `Patient/<id>`;
+- it was made for the signed-in user. That user is the one named by the launch's `https://medplum.com/fhir/StructureDefinition/smart-app-launch-user` extension (a `valueReference`, exactly one), when the EHR's client creates launches as itself; otherwise the launch's `meta.onBehalfOf`, otherwise its `meta.author`.
+
+```json
+{
+  "resourceType": "SmartAppLaunch",
+  "patient": { "reference": "Patient/123" },
+  "extension": [
+    {
+      "url": "https://medplum.com/fhir/StructureDefinition/smart-app-launch-user",
+      "valueReference": { "reference": "Practitioner/456" }
+    }
+  ]
+}
+```
+
+Whoever can create a `SmartAppLaunch` chooses its patient and user, so grant `SmartAppLaunch` writes only to the EHR that launches apps, not to the practitioners themselves.
 
 ### WebSocket Subscriptions (`useSubscription` Hook)
 
