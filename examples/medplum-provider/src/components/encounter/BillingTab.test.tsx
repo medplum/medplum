@@ -336,7 +336,10 @@ describe('BillingTab', () => {
     await waitFor(() => expect(batchSpy).toHaveBeenCalled());
     const bundle = batchSpy.mock.calls[0][0];
     expect(bundle.type).toBe('transaction');
-    const [created, kept] = (bundle.entry ?? []).map((e) => ({ method: e.request?.method, claim: e.resource as Claim }));
+    const [created, kept] = (bundle.entry ?? []).map((e) => ({
+      method: e.request?.method,
+      claim: e.resource as Claim,
+    }));
     expect(created.method).toBe('POST');
     expect(created.claim.item?.map((i) => i.productOrService.coding?.[0]?.code)).toEqual(['36415']);
     expect(kept.method).toBe('PUT');
