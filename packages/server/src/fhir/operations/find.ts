@@ -25,7 +25,7 @@ import { addMinutes, earliest, latest } from '../../util/date';
 import type { WithPath } from '../../util/withpath';
 import { copyPaths, getPath, withPath, withPaths } from '../../util/withpath';
 import { makeOperationDefinition } from './definitions';
-import type { AlignmentOptions, AnchoredAlignment } from './utils/alignment';
+import type { Alignment } from './utils/alignment';
 import { alignmentFromParameters, findAlignedSlotTimes, isAlignedToGrid } from './utils/alignment';
 import { bufferTimeConflicts, overlappingIntervals } from './utils/find';
 import { buildOutputParameters, parseInputParameters } from './utils/parameters';
@@ -217,7 +217,7 @@ async function handler(params: {
   ): {
     availability: Interval[];
     hasBufferConflict: (interval: Interval) => boolean;
-    alignment: AlignmentOptions | AnchoredAlignment;
+    alignment: Alignment;
   } => {
     const allAvailability = schedules.map((schedule) => {
       const schedulingParameters = parameterGroup.get(schedule);

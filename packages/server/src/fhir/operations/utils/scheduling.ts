@@ -502,7 +502,7 @@ export function availabilityStartAlignment(params: {
   }
   regions.sort((a, b) => a.start.valueOf() - b.start.valueOf());
 
-  return { interval: parameters.get('alignmentInterval'), regions };
+  return { kind: 'availability-start', interval: parameters.get('alignmentInterval'), regions };
 }
 
 /**

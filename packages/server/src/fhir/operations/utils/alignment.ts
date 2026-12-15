@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import { assertNever } from '@medplum/core';
 import { Temporal } from 'temporal-polyfill';
 import type { Interval } from '../../../util/date';
 import { addMinutes } from '../../../util/date';
 import type { SchedulingParameters } from './scheduling-parameters';
 
-export type AlignmentOptions = {
+export type MidnightAlignment = {
+  kind: 'midnight';
   interval: number;
   offset: number;
   timezone: string;
@@ -15,14 +17,18 @@ export type AlignmentOptions = {
 // the region a time falls in. Regions are sorted and don't overlap; times outside every region are off
 // the grid.
 export type AnchoredAlignment = {
+  kind: 'availability-start';
   interval: number;
   regions: (Interval & { anchor: Date })[];
 };
 
+export type Alignment = MidnightAlignment | AnchoredAlignment;
+
 export function alignmentFromParameters(
   parameters: Pick<SchedulingParameters, 'alignmentInterval' | 'alignmentOffset' | 'alignmentTimezone'>
-): AlignmentOptions {
+): MidnightAlignment {
   return {
+    kind: 'midnight',
     interval: parameters.alignmentInterval,
     offset: parameters.alignmentOffset,
     timezone: parameters.alignmentTimezone,
@@ -44,7 +50,7 @@ function minutesSinceMidnight(date: Date, timezone?: string): number {
   return date.getUTCHours() * 60 + date.getUTCMinutes();
 }
 
-function assertValidAlignment(alignment: AlignmentOptions | AnchoredAlignment): void {
+function assertValidAlignment(alignment: Alignment): void {
   if (alignment.interval < 1) {
     throw new Error(`Invalid alignment interval; must be positive, got ${alignment.interval}`);
   }
@@ -52,13 +58,13 @@ function assertValidAlignment(alignment: AlignmentOptions | AnchoredAlignment): 
 
 // Returns the number of minutes from the previous grid line to the given date's minute.
 // Zero means that minute is on the grid.
-function minutesPastGridLine(date: Date, alignment: AlignmentOptions): number {
+function minutesPastGridLine(date: Date, alignment: MidnightAlignment): number {
   return mod(minutesSinceMidnight(date, alignment.timezone) - alignment.offset, alignment.interval);
 }
 
 /**
  * Returns true when `date` falls exactly on the alignment grid.
- * With `AlignmentOptions`, the grid for a given day is anchored to local midnight in `timezone`:
+ * With `MidnightAlignment`, the grid for a given day is anchored to local midnight in `timezone`:
  * offset, offset+interval, offset+2*interval, ... With `AnchoredAlignment`, see that type.
  *
  * @param date - a Date to test the alignment of
@@ -68,16 +74,21 @@ function minutesPastGridLine(date: Date, alignment: AlignmentOptions): number {
  * @param alignment.timezone - anchors the grid to midnight in this timezone
  * @returns boolean
  */
-export function isAlignedToGrid(date: Date, alignment: AlignmentOptions | AnchoredAlignment): boolean {
+export function isAlignedToGrid(date: Date, alignment: Alignment): boolean {
   assertValidAlignment(alignment);
   if (date.getUTCSeconds() !== 0 || date.getUTCMilliseconds() !== 0) {
     return false;
   }
-  if ('regions' in alignment) {
-    const region = alignment.regions.find((region) => region.start <= date && date < region.end);
-    return !!region && mod(date.valueOf() - region.anchor.valueOf(), alignment.interval * 60_000) === 0;
+  switch (alignment.kind) {
+    case 'midnight':
+      return minutesPastGridLine(date, alignment) === 0;
+    case 'availability-start': {
+      const region = alignment.regions.find((region) => region.start <= date && date < region.end);
+      return !!region && mod(date.valueOf() - region.anchor.valueOf(), alignment.interval * 60_000) === 0;
+    }
+    default:
+      return assertNever(alignment);
   }
-  return minutesPastGridLine(date, alignment) === 0;
 }
 
 // The first instant of each local day the interval touches. That's usually midnight, but not on a
@@ -137,20 +148,32 @@ export function advanceToMinuteMark(date: Date): Date {
 export function findAlignedSlotTimes(
   interval: Interval,
   options: {
-    alignment: AlignmentOptions | AnchoredAlignment;
+    alignment: Alignment;
     durationMinutes: number;
     maxCount?: number;
     filter?: (interval: Interval) => boolean;
   }
 ): Interval[] {
-  assertValidAlignment(options.alignment);
-  if ('regions' in options.alignment) {
-    return findAnchoredSlotTimes(interval, options.alignment, options);
+  const { alignment } = options;
+  assertValidAlignment(alignment);
+  switch (alignment.kind) {
+    case 'midnight':
+      return findMidnightSlotTimes(interval, alignment, options);
+    case 'availability-start':
+      return findAnchoredSlotTimes(interval, alignment, options);
+    default:
+      return assertNever(alignment);
   }
+}
 
+function findMidnightSlotTimes(
+  interval: Interval,
+  alignment: MidnightAlignment,
+  options: Parameters<typeof findAlignedSlotTimes>[1]
+): Interval[] {
   const results: Interval[] = [];
 
-  for (const span of eachWallClockSpan(interval, options.alignment.timezone)) {
+  for (const span of eachWallClockSpan(interval, alignment.timezone)) {
     const spanInterval: Interval = {
       start: new Date(Math.max(interval.start.valueOf(), span.start.valueOf())),
       end: new Date(Math.min(interval.end.valueOf(), span.end.valueOf())),
@@ -159,8 +182,8 @@ export function findAlignedSlotTimes(
     const firstMinuteStart = advanceToMinuteMark(spanInterval.start);
 
     // Find how much to shift to the first aligned slot of this span.
-    const remainder = minutesPastGridLine(firstMinuteStart, options.alignment);
-    const toAlign = remainder === 0 ? 0 : options.alignment.interval - remainder;
+    const remainder = minutesPastGridLine(firstMinuteStart, alignment);
+    const toAlign = remainder === 0 ? 0 : alignment.interval - remainder;
 
     let start = addMinutes(firstMinuteStart, toAlign);
     let end = addMinutes(start, options.durationMinutes);
@@ -177,7 +200,7 @@ export function findAlignedSlotTimes(
           return results;
         }
       }
-      start = addMinutes(start, options.alignment.interval);
+      start = addMinutes(start, alignment.interval);
       end = addMinutes(start, options.durationMinutes);
     }
   }
