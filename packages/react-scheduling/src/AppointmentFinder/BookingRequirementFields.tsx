@@ -153,6 +153,7 @@ function ConceptRows(props: ConceptRowsProps): JSX.Element {
               withAsterisk={!several}
               placeholder={row.concept?.text ?? `Search ${lowercaseRowLabel} codes`}
               maxValues={1}
+              clearable={false}
               itemComponent={RequirementCodeItem}
               pillComponent={RequirementCodePill}
               binding={binding}
