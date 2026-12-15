@@ -31,6 +31,7 @@ import type {
   Slot,
 } from '@medplum/fhirtypes';
 import express from 'express';
+import assert from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import supertest from 'supertest';
 import { initApp, shutdownApp } from '../../app';
@@ -435,10 +436,14 @@ describe('Appointment/:id/$reschedule', () => {
     const booked = await book(makeProposal({ start, end, schedules: [practitionerSchedule] }));
     const originalSlotRefs = (booked.slot ?? []).map((ref) => ref.reference as string);
     const current = await systemRepo.updateResource<Appointment>({ ...booked, comment: 'Changed elsewhere' });
+    const staleVersionId = booked.meta?.versionId;
+    const currentVersionId = current.meta?.versionId;
+    assert(staleVersionId);
+    assert(currentVersionId);
 
     const stale = await reschedule(booked.id as string, { start: newStart, schedules: [practitionerSchedule] }).set(
       'If-Match',
-      `W/"${booked.meta?.versionId}"`
+      `W/"${staleVersionId}"`
     );
     expect(stale).toHaveStatus(412);
     const unchanged = await systemRepo.readResource<Appointment>('Appointment', booked.id as string);
@@ -449,7 +454,7 @@ describe('Appointment/:id/$reschedule', () => {
 
     const response = await reschedule(booked.id as string, { start: newStart, schedules: [practitionerSchedule] }).set(
       'If-Match',
-      `W/"${current.meta?.versionId}"`
+      `W/"${currentVersionId}"`
     );
     expect(response).toHaveStatus(200);
     const appointment = bundleResources(response.body).find((r) => isResource<Appointment>(r, 'Appointment'));

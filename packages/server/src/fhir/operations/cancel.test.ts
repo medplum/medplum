@@ -9,6 +9,7 @@ import {
 } from '@medplum/core';
 import type { Appointment, HealthcareService, Parameters, Practitioner, Schedule, Slot } from '@medplum/fhirtypes';
 import express from 'express';
+import assert from 'node:assert';
 import supertest from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
@@ -302,14 +303,18 @@ describe('Appointment/$cancel', () => {
     const slot = await makeSlot();
     const appointment = await makeAppointment('booked', [slot]);
     const current = await systemRepo.updateResource<Appointment>({ ...appointment, comment: 'Changed elsewhere' });
+    const staleVersionId = appointment.meta?.versionId;
+    const currentVersionId = current.meta?.versionId;
+    assert(staleVersionId);
+    assert(currentVersionId);
 
-    const cancel = (versionId: string | undefined): ReturnType<typeof request.post> =>
+    const cancel = (versionId: string): ReturnType<typeof request.post> =>
       request
         .post(`/fhir/R4/Appointment/${appointment.id}/$cancel`)
         .set('Authorization', `Bearer ${project.accessToken}`)
         .set('If-Match', `W/"${versionId}"`);
 
-    const stale = await cancel(appointment.meta?.versionId);
+    const stale = await cancel(staleVersionId);
     expect(stale).toHaveStatus(412);
     await expect(systemRepo.readResource<Appointment>('Appointment', appointment.id)).resolves.toMatchObject({
       status: 'booked',
@@ -317,12 +322,12 @@ describe('Appointment/$cancel', () => {
     });
     await expect(systemRepo.readResource<Slot>('Slot', slot.id)).resolves.toBeDefined();
 
-    const response = await cancel(current.meta?.versionId);
+    const response = await cancel(currentVersionId);
     expect(response).toHaveStatus(200);
     expect(response.body).toMatchObject({ status: 'cancelled' });
 
     // A repeated submission names a version that is no longer current
-    const repeated = await cancel(current.meta?.versionId);
+    const repeated = await cancel(currentVersionId);
     expect(repeated).toHaveStatus(412);
   });
 
