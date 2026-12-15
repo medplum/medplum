@@ -818,44 +818,50 @@ describe('SignInForm', () => {
 
   test('Redirect to external auth', async () => {
     const assignSpy = vi.spyOn(locationUtils, 'assign').mockImplementation(() => {});
+    try {
+      await setup({});
 
-    await setup({});
-
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText('Email', { exact: false }), {
-        target: { value: 'alice@external.example.com' },
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Email', { exact: false }), {
+          target: { value: 'alice@external.example.com' },
+        });
       });
-    });
 
-    await act(async () => {
-      fireEvent.click(screen.getByText('Continue'));
-    });
+      await act(async () => {
+        fireEvent.click(screen.getByText('Continue'));
+      });
 
-    await waitFor(() => expect(assignSpy).toHaveBeenCalled());
-    expect(assignSpy).toHaveBeenCalledWith('https://external.example.com/authorize?state=server-issued');
+      await waitFor(() => expect(assignSpy).toHaveBeenCalled());
+      expect(assignSpy).toHaveBeenCalledWith('https://external.example.com/authorize?state=server-issued');
+    } finally {
+      assignSpy.mockRestore();
+    }
   });
 
   test('Redirect to external auth -- server without start endpoint', async () => {
     const assignSpy = vi.spyOn(locationUtils, 'assign').mockImplementation(() => {});
+    try {
+      await setup({});
 
-    await setup({});
-
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText('Email', { exact: false }), {
-        target: { value: 'alice@legacy.example.com' },
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Email', { exact: false }), {
+          target: { value: 'alice@legacy.example.com' },
+        });
       });
-    });
 
-    await act(async () => {
-      fireEvent.click(screen.getByText('Continue'));
-    });
+      await act(async () => {
+        fireEvent.click(screen.getByText('Continue'));
+      });
 
-    await waitFor(() =>
-      expect(assignSpy).toHaveBeenLastCalledWith(expect.stringContaining('https://legacy.example.com/authorize'))
-    );
-    const url = new URL(assignSpy.mock.lastCall?.[0] as string);
-    expect(url.origin + url.pathname).toBe('https://legacy.example.com/authorize');
-    expect(JSON.parse(url.searchParams.get('state') as string)).toMatchObject({ domain: 'legacy.example.com' });
+      await waitFor(() =>
+        expect(assignSpy).toHaveBeenLastCalledWith(expect.stringContaining('https://legacy.example.com/authorize'))
+      );
+      const url = new URL(assignSpy.mock.lastCall?.[0] as string);
+      expect(url.origin + url.pathname).toBe('https://legacy.example.com/authorize');
+      expect(JSON.parse(url.searchParams.get('state') as string)).toMatchObject({ domain: 'legacy.example.com' });
+    } finally {
+      assignSpy.mockRestore();
+    }
   });
 
   test('MFA -- Success', async () => {
