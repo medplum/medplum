@@ -50,18 +50,21 @@ async function drag(key: string, from: number, to: number): Promise<void> {
 }
 
 describe('useColumnResize', () => {
-  test('Resizes by dragging and freezes the other columns at their measured widths', async () => {
-    render(<Harness columns={['a', 'b']} />);
+  test('Truncates only the resized column; frozen columns keep their width and the last one flexes', async () => {
+    render(<Harness columns={['a', 'b', 'c']} />);
     mockWidth(screen.getByTestId('header-a'), 120);
     mockWidth(screen.getByTestId('header-b'), 80);
+    mockWidth(screen.getByTestId('header-c'), 50);
 
     expect(screen.getByTestId('table').style.tableLayout).toBe('');
 
     await drag('a', 120, 170);
 
-    expect(screen.getByTestId('header-a')).toHaveStyle({ width: '170px', maxWidth: '170px' });
+    expect(screen.getByTestId('header-a')).toHaveStyle({ width: '170px', maxWidth: '170px', whiteSpace: 'nowrap' });
     expect(screen.getByTestId('header-b')).toHaveStyle({ width: '80px' });
-    expect(screen.getByTestId('table')).toHaveStyle({ tableLayout: 'fixed', width: '250px' });
+    expect(screen.getByTestId('header-b').style.whiteSpace).toBe('');
+    expect(screen.getByTestId('header-c').style.width).toBe('');
+    expect(screen.getByTestId('table')).toHaveStyle({ tableLayout: 'fixed', width: '300px', minWidth: '100%' });
   });
 
   test('Does not shrink below the minimum width', async () => {
@@ -89,7 +92,7 @@ describe('useColumnResize', () => {
   });
 
   test('Ignores non-primary buttons and stops when pointer capture is lost', async () => {
-    render(<Harness columns={['a']} />);
+    render(<Harness columns={['a', 'b']} />);
     const header = screen.getByTestId('header-a');
     mockWidth(header, 100);
     const handle = screen.getByTestId('handle-a');

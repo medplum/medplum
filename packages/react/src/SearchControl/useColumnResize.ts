@@ -11,7 +11,7 @@ export const KEYBOARD_RESIZE_STEP = 10;
 export const COLUMN_KEY_ATTRIBUTE = 'data-column-key';
 
 export interface ColumnResize {
-  /** Pixel widths keyed by column key. Empty until the user resizes a column. */
+  /** Pixel widths keyed by column key, both user-resized and frozen. Empty until the user resizes a column. */
   readonly widths: Readonly<Record<string, number>>;
   /** Key of the column being dragged, if any. */
   readonly activeKey: string | undefined;
@@ -37,6 +37,8 @@ export interface ColumnResizeHandleProps {
  *
  * On the first resize, every header cell in the row that carries {@link COLUMN_KEY_ATTRIBUTE} is
  * measured and frozen, so the table can switch to fixed layout without other columns jumping.
+ * Only columns the user resized are truncated; frozen columns just keep their width, and the last
+ * column stays flexible (unless resized) so the table still fills its container.
  * Dragging captures the pointer on the handle, so it keeps receiving moves anywhere on the page.
  * Widths for keys no longer in `columnKeys` are dropped. If a column appears that has no width,
  * the table falls back to auto layout until the next resize freezes it.
@@ -45,6 +47,8 @@ export interface ColumnResizeHandleProps {
  */
 export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
   const [widths, setWidths] = useState<Record<string, number>>({});
+  // Columns the user resized, as opposed to ones frozen at their measured width.
+  const [resized, setResized] = useState<Record<string, true>>({});
   const [activeKey, setActiveKey] = useState<string>();
   const dragRef = useRef<{ columnKey: string; startX: number; startWidth: number } | undefined>(undefined);
   const savedBodyStyleRef = useRef<{ cursor: string; userSelect: string } | undefined>(undefined);
@@ -56,14 +60,16 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
   const [prevKeysSignature, setPrevKeysSignature] = useState(keysSignature);
   if (prevKeysSignature !== keysSignature) {
     setPrevKeysSignature(keysSignature);
-    const stale = Object.keys(widths).filter((k) => !columnKeys.includes(k));
-    if (stale.length > 0) {
-      setWidths(Object.fromEntries(Object.entries(widths).filter(([k]) => columnKeys.includes(k))));
+    if (Object.keys(widths).some((k) => !columnKeys.includes(k))) {
+      setWidths(pickKeys(widths, (k) => columnKeys.includes(k)));
+      setResized(pickKeys(resized, (k) => columnKeys.includes(k)));
     }
   }
 
+  /** Sets a width the user chose, as opposed to a frozen one. */
   const applyWidth = useCallback((columnKey: string, width: number) => {
     setWidths((prev) => (prev[columnKey] === width ? prev : { ...prev, [columnKey]: width }));
+    setResized((prev) => (prev[columnKey] ? prev : { ...prev, [columnKey]: true }));
   }, []);
 
   /**
@@ -211,11 +217,16 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
     [startResize, onPointerMove, endDrag, onHandleKeyDown]
   );
 
+  const lastKey = columnKeys.at(-1);
   const getColumnStyle = useCallback(
     (columnKey: string): CSSProperties | undefined => {
       const width = widths[columnKey];
       if (width === undefined) {
         return undefined;
+      }
+      if (!resized[columnKey]) {
+        // Frozen: keep the measured width without clipping content. The last column takes up any slack.
+        return columnKey === lastKey ? undefined : { width };
       }
       return {
         width,
@@ -226,12 +237,16 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
         whiteSpace: 'nowrap',
       };
     },
-    [widths]
+    [widths, resized, lastKey]
   );
 
   let tableStyle: CSSProperties | undefined;
   if (columnKeys.length > 0 && columnKeys.every((k) => widths[k] !== undefined)) {
-    tableStyle = { tableLayout: 'fixed', width: columnKeys.reduce((sum, k) => sum + widths[k], 0) };
+    tableStyle = {
+      tableLayout: 'fixed',
+      width: columnKeys.reduce((sum, k) => sum + widths[k], 0),
+      minWidth: '100%',
+    };
   }
 
   return { widths, activeKey, tableStyle, getHandleProps, getColumnStyle };
@@ -239,4 +254,8 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
 
 function clampWidth(width: number): number {
   return Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, width));
+}
+
+function pickKeys<T>(record: Record<string, T>, keep: (key: string) => boolean): Record<string, T> {
+  return Object.fromEntries(Object.entries(record).filter(([k]) => keep(k)));
 }
