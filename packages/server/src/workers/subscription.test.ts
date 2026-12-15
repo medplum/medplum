@@ -52,6 +52,7 @@ import {
   addUserActiveWebSocketSubscription,
   getActiveSubscriptions,
   getUserActiveWebSocketSubscriptionCount,
+  publish,
   setActiveSubscription,
 } from '../pubsub';
 import * as redisModule from '../redis';
@@ -1304,7 +1305,7 @@ describe('Subscription Worker', () => {
 
       // If the job throws, then the QueueScheduler will retry
       const jobs = await findAndExecSubscriptionJob(patient, 'create');
-      expect(jobs.length).toStrictEqual(3);
+      expect(jobs).toHaveLength(3);
       expect(jobs[0].changePriority).toHaveBeenCalledWith({ priority: 1 });
       expect(jobs[1].changePriority).toHaveBeenCalledWith({ priority: 2 });
       expect(jobs[2].changePriority).not.toHaveBeenCalled();
@@ -1398,7 +1399,7 @@ describe('Subscription Worker', () => {
 
       // If the job throws, then the QueueScheduler will retry
       const jobs = await findAndExecSubscriptionJob(patient, 'create');
-      expect(jobs.length).toStrictEqual(2);
+      expect(jobs).toHaveLength(2);
       expect(jobs[0].changePriority).toHaveBeenCalledWith({ priority: 1 });
       expect(jobs[1].changePriority).not.toHaveBeenCalled();
     }));
@@ -2957,11 +2958,19 @@ describe('Subscription Worker', () => {
     let resolveExpected: ((args: EventNotificationArgs<Resource>) => void) | undefined;
     let rejectNotExpected: ((err: Error) => void) | undefined;
     let resolveExpectedFullMessage: ((message: WsSubMessage) => void) | undefined;
+    let expectedSentinel: string | undefined;
+    let resolveSentinel: (() => void) | undefined;
 
     beforeAll(async () => {
       subscriber = getPubSubRedisSubscriber();
       subscriber.on('message', (_channel, payload) => {
-        const parsed = JSON.parse(payload) as WsSubMessage;
+        const parsed = JSON.parse(payload) as WsSubMessage & { sentinel?: string };
+        if (parsed.sentinel !== undefined) {
+          if (parsed.sentinel === expectedSentinel) {
+            resolveSentinel?.();
+          }
+          return;
+        }
         if (resolveExpectedFullMessage) {
           resolveExpectedFullMessage(parsed);
           resolveExpectedFullMessage = undefined;
@@ -2997,22 +3006,38 @@ describe('Subscription Worker', () => {
       subscriber.disconnect();
     });
 
-    async function assertNoWsNotifications(timeoutMs?: number): Promise<void> {
-      let resolve!: () => void;
-      let reject!: (err: Error) => void;
-      const deferredPromise = new Promise<void>((_resolve, _reject) => {
-        resolve = _resolve;
-        reject = _reject;
-      });
+    /**
+     * Starts asserting that no WebSocket notification is published. Call `verify()` once the action under
+     * test has finished: it publishes a sentinel through the same Redis connection the subscription worker
+     * publishes on, then waits for the sentinel to be delivered. Redis delivers messages in publish order,
+     * so any notification the action produced arrives first and fails the assertion, with no fixed sleep.
+     * @returns A handle whose `verify()` resolves once the sentinel arrives, or rejects on a notification.
+     */
+    function expectNoWsNotifications(): { verify: () => Promise<void> } {
+      resolveExpected = undefined;
+      const { promise: failure, reject } = Promise.withResolvers<never>();
+      rejectNotExpected = reject;
+      // The notification can arrive before verify() is awaited; don't report it as unhandled
+      failure.catch(() => undefined);
 
-      const notificationTimeout = setTimeout(resolve, timeoutMs ?? 1000);
-
-      rejectNotExpected = (err: Error) => {
-        clearTimeout(notificationTimeout);
-        reject(err);
+      return {
+        async verify(): Promise<void> {
+          const sentinel = randomUUID();
+          expectedSentinel = sentinel;
+          const delivered = new Promise<void>((resolve) => {
+            resolveSentinel = resolve;
+          });
+          try {
+            await publish(WS_SUBSCRIPTIONS_TEST_CHANNEL, JSON.stringify({ sentinel }));
+            // `failure` goes first: if both are already settled, Promise.race picks the earlier array entry
+            await Promise.race([failure, delivered]);
+          } finally {
+            rejectNotExpected = undefined;
+            expectedSentinel = undefined;
+            resolveSentinel = undefined;
+          }
+        },
       };
-
-      await deferredPromise;
     }
 
     async function waitForNextSubNotification<T extends Resource>(
@@ -3306,7 +3331,7 @@ describe('Subscription Worker', () => {
         expect(subscription.id).toBeDefined();
         await bindSubscription(subscription, project.id, login.id, membership.id);
 
-        const assertPromise = assertNoWsNotifications();
+        const noWsNotifications = expectNoWsNotifications();
 
         const patient = await noWsSubRepo.createResource<Patient>({
           resourceType: 'Patient',
@@ -3315,7 +3340,7 @@ describe('Subscription Worker', () => {
         expect(patient).toBeDefined();
         await findAndExecDispatchJob(patient, 'create');
 
-        await assertPromise;
+        await noWsNotifications.verify();
 
         expect(writeSpy).toHaveBeenLastCalledWith(expect.stringMatching(/"level":"DEBUG".*WebSocket Subscriptions/));
 
@@ -3341,8 +3366,12 @@ describe('Subscription Worker', () => {
             name: 'WebSockets AccessPolicy Denied Project',
             features: ['websocket-subscriptions'],
           },
+          // An access policy that restricts Patient to an ID that will never match our patient
           accessPolicy: {
-            resource: [{ resourceType: 'Patient' }, { resourceType: 'Subscription' }],
+            resource: [
+              { resourceType: 'Patient', criteria: `Patient?_id=${generateId()}` },
+              { resourceType: 'Subscription' },
+            ],
           },
         });
 
@@ -3361,15 +3390,18 @@ describe('Subscription Worker', () => {
 
         await bindSubscription(subscription, project.id, login.id, membership.id);
 
-        const assertPromise = assertNoWsNotifications();
+        const noWsNotifications = expectNoWsNotifications();
 
-        const patient = await wsRepo.createResource<Patient>({
+        // Created by a super admin: the denying access policy would otherwise block the write itself
+        const patient = await superAdminRepo.createResource<Patient>({
           resourceType: 'Patient',
+          meta: { project: project.id },
           name: [{ given: ['Alice'], family: 'Smith' }],
         });
         expect(patient).toBeDefined();
 
-        await assertPromise;
+        await findAndExecDispatchJob(patient, 'create');
+        await noWsNotifications.verify();
 
         expect(writeSpy).not.toHaveBeenCalledWith(
           expect.stringMatching(/"level":"WARN".*\[Subscription Access Policy\]: Access Policy not satisfied on/)
@@ -3433,7 +3465,7 @@ describe('Subscription Worker', () => {
 
         // Register the no-notification assertion before creating the patient so that
         // any spurious WebSocket publish is caught immediately.
-        const assertPromise = assertNoWsNotifications();
+        const noWsNotifications = expectNoWsNotifications();
 
         const patient = await superAdminRepo.createResource<Patient>({
           resourceType: 'Patient',
@@ -3441,9 +3473,11 @@ describe('Subscription Worker', () => {
           name: [{ given: ['Alice'], family: 'Smith' }],
         });
 
+        await findAndExecDispatchJob(patient, 'create');
+
         // The websocket subscription must NOT have fired -- the access policy denied access
         // and the rest-hook's cached `true` must not have been reused for the websocket check.
-        await assertPromise;
+        await noWsNotifications.verify();
 
         // The rest-hook subscription MUST still be enqueued -- satisfiesAccessPolicy()
         // unconditionally returns `true` for non-websocket channel types.
@@ -3595,7 +3629,7 @@ describe('Subscription Worker', () => {
         ]);
 
         // No other notification should arrive.
-        await assertNoWsNotifications();
+        await expectNoWsNotifications().verify();
       }));
 
     test('Subscription Author Access Policy Removed', () =>
@@ -3640,7 +3674,7 @@ describe('Subscription Worker', () => {
 
         await superAdminRepo.deleteResource('ProjectMembership', membership.id);
 
-        const assertPromise = assertNoWsNotifications();
+        const noWsNotifications = expectNoWsNotifications();
 
         const patient = await wsRepo.createResource<Patient>({
           resourceType: 'Patient',
@@ -3649,7 +3683,7 @@ describe('Subscription Worker', () => {
         expect(patient).toBeDefined();
 
         await findAndExecDispatchJob(patient, 'create');
-        await assertPromise;
+        await noWsNotifications.verify();
 
         expect(writeSpy).toHaveBeenCalledWith(
           expect.stringMatching(
@@ -3704,7 +3738,7 @@ describe('Subscription Worker', () => {
 
         await superAdminRepo.deleteResource('AccessPolicy', accessPolicy.id);
 
-        const assertPromise = assertNoWsNotifications();
+        const noWsNotifications = expectNoWsNotifications();
 
         const patient = await wsRepo.createResource<Patient>({
           resourceType: 'Patient',
@@ -3713,7 +3747,7 @@ describe('Subscription Worker', () => {
         expect(patient).toBeDefined();
 
         await findAndExecDispatchJob(patient, 'create');
-        await assertPromise;
+        await noWsNotifications.verify();
 
         expect(writeSpy).toHaveBeenCalledWith(
           expect.stringMatching(
@@ -3845,9 +3879,16 @@ describe('Subscription Worker', () => {
 
     test('Resource type filtering - Observation subscription does not fire for Patient create', () =>
       withTestContext(async () => {
-        const { repo: wsSubRepo } = await createTestProject({
+        const {
+          repo: wsSubRepo,
+          project: wsProject,
+          login,
+          membership,
+        } = await createTestProject({
           project: { name: 'WebSocket Subs No Fire Project', features: ['websocket-subscriptions'] },
           withRepo: true,
+          withClient: true,
+          withAccessToken: true,
         });
 
         // Create only an Observation subscription
@@ -3861,16 +3902,18 @@ describe('Subscription Worker', () => {
           },
         });
         expect(observationSub).toBeDefined();
+        await bindSubscription(observationSub, wsProject.id, login.id, membership.id);
 
         // Creating a Patient should NOT trigger the Observation subscription
-        const assertPromise = assertNoWsNotifications();
+        const noWsNotifications = expectNoWsNotifications();
         const patient = await wsSubRepo.createResource<Patient>({
           resourceType: 'Patient',
           name: [{ given: ['Bob'], family: 'Jones' }],
         });
         expect(patient).toBeDefined();
 
-        await assertPromise;
+        await findAndExecDispatchJob(patient, 'create');
+        await noWsNotifications.verify();
       }));
 
     test('Supported Interaction Extension', () =>
@@ -3928,7 +3971,7 @@ describe('Subscription Worker', () => {
         // Update the patient
         // This shouldn't trigger a notification
 
-        const assertPromise = assertNoWsNotifications();
+        const noWsNotifications = expectNoWsNotifications();
 
         const updatedPatient = await wsSubRepo.updateResource<Patient>({
           ...patient,
@@ -3936,7 +3979,8 @@ describe('Subscription Worker', () => {
         });
         expect(updatedPatient).toBeDefined();
 
-        await assertPromise;
+        await findAndExecDispatchJob(updatedPatient, 'update');
+        await noWsNotifications.verify();
       }));
 
     test('Cached criteria - multiple subscriptions with same matching criteria all receive notification', () =>
@@ -3997,43 +4041,38 @@ describe('Subscription Worker', () => {
 
     test('Cached criteria - multiple subscriptions with same non-matching criteria do not fire', () =>
       withTestContext(async () => {
-        const { repo: wsSubRepo } = await createTestProject({
+        const {
+          repo: wsSubRepo,
+          project: wsProject,
+          login,
+          membership,
+        } = await createTestProject({
           project: { name: 'WS Cached Criteria No Match Project', features: ['websocket-subscriptions'] },
           withRepo: true,
+          withClient: true,
+          withAccessToken: true,
         });
 
         const criteria = 'Patient?name=Alice';
 
-        await wsSubRepo.createResource<Subscription>({
-          resourceType: 'Subscription',
-          reason: 'test',
-          status: 'active',
-          criteria,
-          channel: { type: 'websocket' },
-        });
+        for (let i = 0; i < 3; i++) {
+          const sub = await wsSubRepo.createResource<Subscription>({
+            resourceType: 'Subscription',
+            reason: 'test',
+            status: 'active',
+            criteria,
+            channel: { type: 'websocket' },
+          });
+          await bindSubscription(sub, wsProject.id, login.id, membership.id);
+        }
 
-        await wsSubRepo.createResource<Subscription>({
-          resourceType: 'Subscription',
-          reason: 'test',
-          status: 'active',
-          criteria,
-          channel: { type: 'websocket' },
-        });
-
-        await wsSubRepo.createResource<Subscription>({
-          resourceType: 'Subscription',
-          reason: 'test',
-          status: 'active',
-          criteria,
-          channel: { type: 'websocket' },
-        });
-
-        const assertPromise = assertNoWsNotifications();
-        await wsSubRepo.createResource<Patient>({
+        const noWsNotifications = expectNoWsNotifications();
+        const patient = await wsSubRepo.createResource<Patient>({
           resourceType: 'Patient',
           name: [{ given: ['Bob'], family: 'Jones' }],
         });
-        await assertPromise;
+        await findAndExecDispatchJob(patient, 'create');
+        await noWsNotifications.verify();
       }));
 
     test('Cached criteria - subscriptions with different criteria are evaluated independently', () =>
@@ -4334,13 +4373,13 @@ describe('Subscription Worker', () => {
         });
 
         // No notification should fire despite the criteria matching
-        const assertPromise = assertNoWsNotifications();
+        const noWsNotifications = expectNoWsNotifications();
         const patient = await wsSubRepo.createResource<Patient>({
           resourceType: 'Patient',
           name: [{ given: ['Alice'], family: 'Smith' }],
         });
         await findAndExecDispatchJob(patient, 'create');
-        await assertPromise;
+        await noWsNotifications.verify();
 
         // And the entry should be cleaned up from the hash
         const activeSubs = await getActiveSubscriptions(wsProject.id, 'Patient');
