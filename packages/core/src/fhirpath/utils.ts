@@ -468,9 +468,9 @@ export function fhirPathArrayEquivalent(x: TypedValue[], y: TypedValue[]): Typed
   if (x.length !== y.length) {
     return booleanToTypedValue(false);
   }
-  x.sort(fhirPathEquivalentCompare);
-  y.sort(fhirPathEquivalentCompare);
-  return booleanToTypedValue(x.every((val, index) => toJsBoolean(fhirPathEquivalent(val, y[index]))));
+  const xSorted = x.slice().sort(fhirPathEquivalentCompare);
+  const ySorted = y.slice().sort(fhirPathEquivalentCompare);
+  return booleanToTypedValue(xSorted.every((val, index) => toJsBoolean(fhirPathEquivalent(val, ySorted[index]))));
 }
 
 /**
@@ -719,8 +719,14 @@ function assignPrimitiveExtension(target: any, primitiveExtension: any): any {
  * @param source - An object to be assigned to `target`.
  * @returns The `target` value with the properties of `source` assigned to it.
  */
-function safeAssign(target: any, source: any): any {
-  delete source.__proto__; //eslint-disable-line no-proto
-  delete source.constructor;
-  return Object.assign(target, source);
+function safeAssign(target: unknown, source: Record<string, unknown>): object {
+  // Copy object targets and box primitives so that neither the caller's value nor `source` is modified
+  const result: Record<string, unknown> =
+    typeof target === 'object' && target !== null ? { ...target } : Object(target ?? {});
+  for (const key of Object.keys(source)) {
+    if (key !== '__proto__' && key !== 'constructor') {
+      result[key] = source[key];
+    }
+  }
+  return result;
 }
