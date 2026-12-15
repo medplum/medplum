@@ -4,8 +4,6 @@ import type { WithId } from '@medplum/core';
 import {
   CPT,
   createReference,
-  OperationOutcomeError,
-  preconditionFailed,
   RecurrenceIdExtensionURI,
   RecurrenceTemplateExtensionURI,
   REQUIRES_DIAGNOSIS_CODE,
@@ -1067,69 +1065,36 @@ describe('AppointmentDetails editing', () => {
     expect(ifMatchSent(update.mock.calls[0])).toBe(`W/"${loaded.meta?.versionId}"`);
   });
 
-  test('keeps what another writer added after it loaded, alongside what was edited here', async () => {
+  test('writes nothing over a version saved elsewhere after it loaded, and reloads to that version', async () => {
     const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
     await renderEditable(loaded);
     await screen.findByRole('searchbox', { name: /procedure code/i });
 
-    // As an integration writes back its external system's identifier and link, seconds after booking.
-    const externalId = { system: 'https://external.example.com/appointment-id', value: 'ext-123' };
-    const externalLink = {
-      url: SchedulingExternalUrlURI,
-      valueUrl: 'https://external.example.com/appointments/ext-123',
-    };
+    // As an integration writes back its external system's identifier, seconds after booking.
     const written = await medplum.updateResource({
       ...loaded,
-      identifier: [externalId],
-      extension: [...(loaded.extension ?? []), externalLink],
+      identifier: [{ system: 'https://external.example.com/appointment-id', value: 'ext-123' }],
     });
-    const update = vi.spyOn(medplum, 'updateResource');
-
-    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
-    await addRow('diagnosis');
-    await enterCode(/diagnosis 2/i, DiagnosisCodes[1]);
-    await clickSave();
-
-    expect(update.mock.calls.map(ifMatchSent)).toEqual([
-      `W/"${loaded.meta?.versionId}"`,
-      `W/"${written.meta?.versionId}"`,
-    ]);
-    const stored = await medplum.readResource('Appointment', loaded.id);
-    expect(stored.identifier).toEqual([externalId]);
-    expect(stored.extension).toEqual([externalLink, { url: SchedulingMedicalNecessityURI, valueBoolean: true }]);
-    expect(stored.comment).toBe('Bring referral');
-    expect(stored.reasonCode).toEqual([{ coding: [DiagnosisCodes[0]] }, { coding: [DiagnosisCodes[1]] }]);
-    expect(screen.queryByText('Could not save this appointment')).not.toBeInTheDocument();
-  });
-
-  test('leaves a code changed elsewhere after it loaded when only the notes were edited here', async () => {
-    const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
-    await renderEditable(loaded);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
-
-    await medplum.updateResource({ ...loaded, reasonCode: [{ coding: [DiagnosisCodes[1]] }] });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
-    await clickSave();
-
-    const stored = await medplum.readResource('Appointment', loaded.id);
-    expect(stored.reasonCode).toEqual([{ coding: [DiagnosisCodes[1]] }]);
-    expect(stored.comment).toBe('Bring referral');
-  });
-
-  test('gives up when every attempt is refused for a newer version, keeping what was entered', async () => {
-    const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
-    const update = vi.spyOn(medplum, 'updateResource').mockRejectedValue(new OperationOutcomeError(preconditionFailed));
-    await renderEditable(loaded);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    const notify = vi.spyOn(medplum, 'notifyResourceModified');
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
     await clickSave();
 
-    expect(update).toHaveBeenCalledTimes(3);
-    expect(
-      await screen.findByText('It kept being changed somewhere else while saving. Save again to retry.')
-    ).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveValue('Bring referral');
-    expect(saveButton()).toBeEnabled();
+    expect(await screen.findByText('This appointment changed since you opened it')).toBeInTheDocument();
+    const stored = await medplum.readResource('Appointment', loaded.id, { cache: 'no-cache' });
+    expect(stored.meta?.versionId).toBe(written.meta?.versionId);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    });
+
+    expect(notify).toHaveBeenCalledWith({
+      resourceType: 'Appointment',
+      operation: 'update',
+      id: loaded.id,
+      resource: stored,
+    });
+    expect(screen.queryByRole('textbox', { name: 'Notes' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
   });
 });

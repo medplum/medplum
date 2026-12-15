@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Alert, Button, Divider, Stack } from '@mantine/core';
-import type { MedplumClient, SchedulingRequirement, WithId } from '@medplum/core';
+import { Alert, Button, Divider, Stack, Text } from '@mantine/core';
+import type { WithId } from '@medplum/core';
 import {
   extractServiceTypeReferences,
   getSchedulingRequirements,
   getStatus,
+  isGone,
+  isNotFound,
   normalizeErrorString,
   OperationOutcomeError,
 } from '@medplum/core';
@@ -22,17 +24,9 @@ import {
 import { AppointmentNotesInput } from '../../AppointmentFinder/AppointmentNotesInput';
 import { BookingRequirementFields } from '../../AppointmentFinder/BookingRequirementFields';
 import classes from './AppointmentDetails.module.css';
-import {
-  buildAppointmentUpdate,
-  isEdited,
-  readRequirementValues,
-  rebaseRequirementValues,
-} from './AppointmentDetails.utils';
+import { buildAppointmentUpdate, isEdited, readRequirementValues } from './AppointmentDetails.utils';
 
 const PRECONDITION_FAILED = 412;
-
-// Each attempt after the first follows a write made elsewhere since the last read.
-const SAVE_ATTEMPTS = 3;
 
 export interface AppointmentDetailsFormProps {
   readonly appointment: WithId<Appointment>;
@@ -44,6 +38,8 @@ export interface AppointmentDetailsFormProps {
    */
   readonly commentMaxLength?: number;
   readonly onUpdated?: (appointment: WithId<Appointment>) => void | Promise<void>;
+  /** Called once a reload has discarded the edits made here. */
+  readonly onCancel: () => void;
   /**
    * Controls of the host's own, such as the way back to where the form was opened from.
    * Listed under the save button.
@@ -54,8 +50,10 @@ export interface AppointmentDetailsFormProps {
 /**
  * Edits whatever the visit type asked for at booking, and the notes.
  *
- * Fields are filled from the appointment at mount. Saving writes only these fields: the time,
- * the Slots, and whatever else another writer has added since are untouched.
+ * Fields are filled from the appointment at mount. Saving is a plain update, leaving the time and
+ * the Slots untouched, made only if no one else has changed the appointment since it was loaded.
+ * Otherwise the copy loaded here would erase what they wrote: an integration that books the visit
+ * in an external system, for one, may add that system's identifier a few seconds after booking.
  *
  * Renders as the details' own children rather than in a box of its own, so its controls
  * take the foot of the details the way theirs do.
@@ -70,6 +68,7 @@ export function AppointmentDetailsForm(props: AppointmentDetailsFormProps): JSX.
     diagnosisBinding = DEFAULT_DIAGNOSIS_VALUE_SET,
     commentMaxLength,
     onUpdated,
+    onCancel,
     children,
   } = props;
   const medplum = useMedplum();
@@ -83,6 +82,7 @@ export function AppointmentDetailsForm(props: AppointmentDetailsFormProps): JSX.
   // A host still handing over the pre-save appointment would otherwise re-offer the same write.
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<unknown>();
+  const [reloading, setReloading] = useState(false);
 
   const edited = isEdited(appointment, values, requirements) || comment.trim() !== (appointment.comment ?? '');
   const complete = hasRequiredValues(values, requirements);
@@ -100,7 +100,15 @@ export function AppointmentDetailsForm(props: AppointmentDetailsFormProps): JSX.
     setSaving(true);
     setSaveError(undefined);
     try {
-      const updated = await writeEdits(medplum, appointment, requirements, values, comment.trim());
+      const versionId = appointment.meta?.versionId;
+      const updated = await medplum.updateResource(
+        {
+          ...buildAppointmentUpdate(appointment, values, requirements),
+          // FHIR has no empty strings, so cleared notes are left off.
+          comment: comment.trim() || undefined,
+        },
+        versionId ? { headers: { 'If-Match': `W/"${versionId}"` } } : undefined
+      );
       setSaved(true);
       try {
         await onUpdated?.(updated);
@@ -113,6 +121,31 @@ export function AppointmentDetailsForm(props: AppointmentDetailsFormProps): JSX.
       setSaving(false);
     }
   }
+
+  // Puts the appointment as the server now holds it into the workspace, discarding the edits made here.
+  async function reload(): Promise<void> {
+    setReloading(true);
+    try {
+      const latest = await medplum.readResource('Appointment', appointment.id, { cache: 'no-cache' });
+      medplum.notifyResourceModified({
+        resourceType: 'Appointment',
+        operation: 'update',
+        id: latest.id,
+        resource: latest,
+      });
+      onCancel();
+    } catch (error) {
+      if (error instanceof OperationOutcomeError && (isNotFound(error.outcome) || isGone(error.outcome))) {
+        medplum.notifyResourceModified({ resourceType: 'Appointment', operation: 'delete', id: appointment.id });
+        return;
+      }
+      setSaveError(error);
+    } finally {
+      setReloading(false);
+    }
+  }
+
+  const conflict = saveError instanceof OperationOutcomeError && getStatus(saveError.outcome) === PRECONDITION_FAILED;
 
   return (
     <>
@@ -137,11 +170,22 @@ export function AppointmentDetailsForm(props: AppointmentDetailsFormProps): JSX.
       )}
       <Stack gap="sm" className={classes.actions}>
         <Divider />
-        {saveError !== undefined && (
+        {conflict && (
+          <Alert color="orange" title="This appointment changed since you opened it">
+            <Stack gap="sm" align="flex-start">
+              <Text size="sm">
+                A newer version was saved somewhere else, so nothing here was written over it. Reload to see the latest
+                version. Your changes here will be discarded.
+              </Text>
+              <Button size="xs" variant="light" color="orange" loading={reloading} onClick={reload}>
+                Reload
+              </Button>
+            </Stack>
+          </Alert>
+        )}
+        {saveError !== undefined && !conflict && (
           <Alert color="red" title="Could not save this appointment">
-            {saveError instanceof OperationOutcomeError && getStatus(saveError.outcome) === PRECONDITION_FAILED
-              ? 'It kept being changed somewhere else while saving. Save again to retry.'
-              : normalizeErrorString(saveError)}
+            {normalizeErrorString(saveError)}
           </Alert>
         )}
         <Button
@@ -156,53 +200,4 @@ export function AppointmentDetailsForm(props: AppointmentDetailsFormProps): JSX.
       </Stack>
     </>
   );
-}
-
-/**
- * Writes the form's fields onto the appointment, conditional on the version it writes onto.
- *
- * The form's copy can be older than what is stored. An integration that books the visit in an
- * external system, for one, may add that system's identifier and a `SchedulingExternalUrl` extension
- * a few seconds after booking; written over with the copy from before that, both were erased, and the
- * integration took the visit for a new one. So the write carries `If-Match`, and when it is refused the
- * fields are written again onto the version now stored. Only fields edited here replace what is stored,
- * so notes edited here leave diagnosis codes another scheduler changed meanwhile. Where both edited the
- * same field, the edit saved here wins, as it would have had it been saved a moment later.
- *
- * @param medplum - The client to write through.
- * @param loaded - The appointment as the fields were filled from it.
- * @param requirements - What the visit type requires.
- * @param values - What the requirement fields hold.
- * @param comment - The notes as entered, trimmed.
- * @returns The appointment as stored.
- */
-async function writeEdits(
-  medplum: MedplumClient,
-  loaded: WithId<Appointment>,
-  requirements: ReadonlySet<SchedulingRequirement>,
-  values: BookingRequirementValues,
-  comment: string
-): Promise<WithId<Appointment>> {
-  const commentEdited = comment !== (loaded.comment ?? '');
-  let latest = loaded;
-  for (let attempt = 1; ; attempt++) {
-    const update: WithId<Appointment> = {
-      ...buildAppointmentUpdate(latest, rebaseRequirementValues(loaded, latest, values), requirements),
-      // FHIR has no empty strings, so cleared notes are left off.
-      comment: commentEdited ? comment || undefined : latest.comment,
-    };
-    const versionId = latest.meta?.versionId;
-    try {
-      return await medplum.updateResource(
-        update,
-        versionId ? { headers: { 'If-Match': `W/"${versionId}"` } } : undefined
-      );
-    } catch (error) {
-      const refused = error instanceof OperationOutcomeError && getStatus(error.outcome) === PRECONDITION_FAILED;
-      if (!refused || attempt === SAVE_ATTEMPTS) {
-        throw error;
-      }
-    }
-    latest = await medplum.readResource('Appointment', loaded.id, { cache: 'no-cache' });
-  }
 }
