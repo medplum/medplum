@@ -34,6 +34,12 @@ describe('FHIRPath parser', () => {
     expect(result).toStrictEqual([-17]);
   });
 
+  test('Unary minus on undefined throws error', () => {
+    expect(() => evalFhirPathTyped('-($this)', [{ type: 'undefined', value: undefined }])).toThrow(
+      'Unexpected type for negation operand: undefined'
+    );
+  });
+
   test('Parser throws on missing closing parentheses', () => {
     expect(() => parseFhirPath('(2 + 1')).toThrow('Parse error: expected `)`');
   });
@@ -596,6 +602,18 @@ describe('FHIRPath parser', () => {
         value: 'foo',
         path: 'value',
       },
+    ]);
+  });
+
+  test('Unary minus negates Quantity and preserves unit and comparator', () => {
+    const observation: Observation = {
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'test' },
+      valueQuantity: { value: 5, unit: 'mg', comparator: '<' },
+    };
+    expect(evalFhirPathTyped('-Observation.value', [toTypedValue(observation)])).toStrictEqual([
+      { type: PropertyType.Quantity, value: { value: -5, unit: 'mg', comparator: '<' } },
     ]);
   });
 
