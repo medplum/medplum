@@ -298,6 +298,34 @@ describe('Appointment/$cancel', () => {
     expect(remaining).toHaveLength(0);
   });
 
+  test('Cancels only the version named by If-Match', async () => {
+    const slot = await makeSlot();
+    const appointment = await makeAppointment('booked', [slot]);
+    const current = await systemRepo.updateResource<Appointment>({ ...appointment, comment: 'Changed elsewhere' });
+
+    const cancel = (versionId: string | undefined): ReturnType<typeof request.post> =>
+      request
+        .post(`/fhir/R4/Appointment/${appointment.id}/$cancel`)
+        .set('Authorization', `Bearer ${project.accessToken}`)
+        .set('If-Match', `W/"${versionId}"`);
+
+    const stale = await cancel(appointment.meta?.versionId);
+    expect(stale).toHaveStatus(412);
+    await expect(systemRepo.readResource<Appointment>('Appointment', appointment.id)).resolves.toMatchObject({
+      status: 'booked',
+      comment: 'Changed elsewhere',
+    });
+    await expect(systemRepo.readResource<Slot>('Slot', slot.id)).resolves.toBeDefined();
+
+    const response = await cancel(current.meta?.versionId);
+    expect(response).toHaveStatus(200);
+    expect(response.body).toMatchObject({ status: 'cancelled' });
+
+    // A repeated submission names a version that is no longer current
+    const repeated = await cancel(current.meta?.versionId);
+    expect(repeated).toHaveStatus(412);
+  });
+
   test('Deletes multiple slots', async () => {
     const slot1 = await makeSlot();
     const slot2 = await makeSlot();

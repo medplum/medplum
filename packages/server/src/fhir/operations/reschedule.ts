@@ -12,11 +12,13 @@ import {
   MEDPLUM_VERSION,
   OccurrenceChangedExtensionURI,
   OperationOutcomeError,
+  preconditionFailed,
   RecurrenceIdExtensionURI,
   serviceTypeOffersService,
   setPrimaryProvider,
 } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
+import { parseIfMatchHeader } from '@medplum/fhir-router';
 import type { Appointment, AppointmentParticipant, Reference, Schedule, Slot } from '@medplum/fhirtypes';
 import assert from 'node:assert';
 import { getAuthenticatedContext } from '../../context';
@@ -106,6 +108,7 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
   const ctx = getAuthenticatedContext();
   const params = parseInputParameters<RescheduleParameters>(rescheduleOperation, req);
   const appointmentId = req.params.id;
+  const ifMatch = parseIfMatchHeader(req.headers?.['if-match']);
 
   const startDate = new Date(params.start);
   if (Number.isNaN(startDate.valueOf())) {
@@ -124,6 +127,9 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
   const updatedResources = await ctx.repo.withTransaction(
     async (txRepo) => {
       const existingAppointment = await txRepo.readResource<Appointment>('Appointment', appointmentId);
+      if (ifMatch && existingAppointment.meta?.versionId !== ifMatch) {
+        throw new OperationOutcomeError(preconditionFailed);
+      }
       if (existingAppointment.status !== 'pending' && existingAppointment.status !== 'booked') {
         throw new OperationOutcomeError(
           badRequest(`Appointment cannot be rescheduled in '${existingAppointment.status}' status`)

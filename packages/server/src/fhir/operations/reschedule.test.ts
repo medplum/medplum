@@ -426,6 +426,36 @@ describe('Appointment/:id/$reschedule', () => {
     }
   });
 
+  test('moves only the version named by If-Match', async () => {
+    const practitionerSchedule = await makeSchedule(practitioner);
+    const start = '2026-01-21T16:00:00.000Z'; // Wed 11am EST
+    const end = '2026-01-21T17:00:00.000Z';
+    const newStart = '2026-01-21T19:00:00.000Z'; // Wed 2pm EST
+
+    const booked = await book(makeProposal({ start, end, schedules: [practitionerSchedule] }));
+    const originalSlotRefs = (booked.slot ?? []).map((ref) => ref.reference as string);
+    const current = await systemRepo.updateResource<Appointment>({ ...booked, comment: 'Changed elsewhere' });
+
+    const stale = await reschedule(booked.id as string, { start: newStart, schedules: [practitionerSchedule] }).set(
+      'If-Match',
+      `W/"${booked.meta?.versionId}"`
+    );
+    expect(stale).toHaveStatus(412);
+    const unchanged = await systemRepo.readResource<Appointment>('Appointment', booked.id as string);
+    expect(unchanged).toMatchObject({ start, comment: 'Changed elsewhere' });
+    for (const reference of originalSlotRefs) {
+      await expect(systemRepo.readReference<Slot>({ reference })).resolves.toMatchObject({ start, end });
+    }
+
+    const response = await reschedule(booked.id as string, { start: newStart, schedules: [practitionerSchedule] }).set(
+      'If-Match',
+      `W/"${current.meta?.versionId}"`
+    );
+    expect(response).toHaveStatus(200);
+    const appointment = bundleResources(response.body).find((r) => isResource<Appointment>(r, 'Appointment'));
+    expect(appointment).toMatchObject({ start: newStart, comment: 'Changed elsewhere' });
+  });
+
   test('a pending appointment keeps holding its time tentatively', async () => {
     const practitionerSchedule = await makeSchedule(practitioner);
     const start = '2026-01-21T16:00:00.000Z'; // Wed 11am EST
