@@ -3,8 +3,8 @@
 import { Alert, Button, Group, Paper, Stack, Text, Title, Tooltip, VisuallyHidden } from '@mantine/core';
 import type { JSX, ReactNode } from 'react';
 import { useId } from 'react';
-import classes from './ConfigPage.module.css';
 import { VersionConflictAlert } from '../../VersionConflictAlert';
+import classes from './ConfigPage.module.css';
 import type { ConfigSaveFailure } from './configSave';
 
 export interface ConfigSectionProps {
