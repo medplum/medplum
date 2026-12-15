@@ -36,7 +36,9 @@ In the future, we hope that most of this maintenance will be 100% automatic and 
 
 ### Rebuild Resources
 
-After an upgrade, rebuild the definitions that changed. For example, to enable validation against the new AI Transparency profiles, use **Rebuild StructureDefinitions**. You only need **Rebuild ValueSets** if you also need the new codes for terminology operations.
+After an upgrade, rebuild the definitions that changed. For example, to validate resources against the AI Transparency profiles, choose **Rebuild StructureDefinitions**. Choose **Rebuild ValueSets** if you also need the new codes for terminology operations such as `$lookup` or `$expand`.
+
+Before rebuilding, check for `StructureDefinition` resources with the same canonical URL in your project or a linked project. Medplum sorts matching profiles by version and date. To select a particular version, append `|{version}` to the URL in `meta.profile`. If two profiles have the same URL and version but different definitions, resolve the conflict before rebuilding.
 
 **Before rebuilding value sets**, make sure you can restore any codes you imported into base R4 code systems. The rebuild replaces all base R4 value sets and code systems and can remove those imports. Reimport the codes after the rebuild.
 
@@ -48,7 +50,9 @@ If sharding is disabled, use the buttons on the Super Admin page. If sharding is
 | Rebuild SearchParameters     | `POST /admin/super/searchparameters`     |
 | Rebuild ValueSets            | `POST /admin/super/valuesets`            |
 
-The Medplum app requests `StructureDefinition` resources to generate search filters and the Details and Edit pages. Rebuild the structure definitions if the app still shows the old fields after an upgrade.
+The Medplum app requests `StructureDefinition` resources to generate search filters and the Details and Edit pages. Choose **Rebuild StructureDefinitions** if the app still shows the old fields after an upgrade.
+
+Choose **Rebuild SearchParameters** to update the `SearchParameter` resources available to clients. To make a new search parameter match existing resources, [reindex the affected resource types](#reindex-resources).
 
 ### Reindex Resources
 
