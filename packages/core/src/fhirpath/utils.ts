@@ -468,9 +468,14 @@ export function fhirPathArrayEquivalent(x: TypedValue[], y: TypedValue[]): Typed
   if (x.length !== y.length) {
     return booleanToTypedValue(false);
   }
-  const xSorted = x.slice().sort(fhirPathEquivalentCompare);
-  const ySorted = y.slice().sort(fhirPathEquivalentCompare);
-  return booleanToTypedValue(xSorted.every((val, index) => toJsBoolean(fhirPathEquivalent(val, ySorted[index]))));
+  const xSorted = x.toSorted(fhirPathEquivalentCompare);
+  const ySorted = y.toSorted(fhirPathEquivalentCompare);
+  for (let i = 0; i < xSorted.length; i++) {
+    if (!toJsBoolean(fhirPathEquivalent(xSorted[i], ySorted[i]))) {
+      return booleanToTypedValue(false);
+    }
+  }
+  return booleanToTypedValue(true);
 }
 
 /**
