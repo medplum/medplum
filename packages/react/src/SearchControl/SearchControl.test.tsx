@@ -1252,4 +1252,23 @@ describe('SearchControl', () => {
     });
     expect(handle).toHaveAttribute('aria-valuenow', '60');
   });
+
+  test('Applies resized widths to header, filter and body cells', async () => {
+    await setup({ search: { resourceType: 'Patient', fields: ['id', 'name'] } });
+    expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
+    expect(screen.getByRole('table')).not.toHaveAttribute('data-fixed-layout');
+
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize ID column' }), { key: 'ArrowRight' });
+    });
+
+    const table = screen.getByRole('table');
+    expect(table).toHaveAttribute('data-fixed-layout');
+    const [headerRow, filterRow] = table.querySelectorAll('thead tr');
+    expect(headerRow.querySelector('th')).toHaveStyle({ width: '60px' });
+    expect(filterRow.querySelector('th')).toHaveStyle({ width: '60px' });
+    for (const row of screen.getAllByTestId('search-control-row')) {
+      expect(row.querySelector('td')).toHaveStyle({ width: '60px' });
+    }
+  });
 });
