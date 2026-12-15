@@ -40,12 +40,14 @@ export interface ColumnResizeHandleProps {
  * Only columns the user resized are truncated; frozen columns just keep their width, and the last
  * column stays flexible (unless resized) so the table still fills its container.
  * Dragging captures the pointer on the handle, so it keeps receiving moves anywhere on the page.
- * Widths for keys no longer in `columnKeys` are dropped. If a column appears that has no width,
- * the table falls back to auto layout until the next resize freezes it.
+ * Widths for keys no longer in `columnKeys` are dropped, and all widths are cleared when `resetKey`
+ * changes. If a column appears that has no width, the table falls back to auto layout until the
+ * next resize freezes it.
  * @param columnKeys - Keys of the columns currently rendered, in order.
+ * @param resetKey - Clears every width when it changes, e.g. the resource type being searched.
  * @returns Width map and handlers for resizable columns.
  */
-export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
+export function useColumnResize(columnKeys: readonly string[], resetKey?: string): ColumnResize {
   const [widths, setWidths] = useState<Record<string, number>>({});
   // Columns the user resized, as opposed to ones frozen at their measured width.
   const [resized, setResized] = useState<Record<string, true>>({});
@@ -55,10 +57,15 @@ export function useColumnResize(columnKeys: readonly string[]): ColumnResize {
   const rafRef = useRef<number | undefined>(undefined);
   const pendingRef = useRef<{ columnKey: string; width: number } | undefined>(undefined);
 
-  // Drop widths for columns that are no longer rendered (adjusting state during render, not in an effect).
+  // Adjust state during render (not in an effect) when the search or its columns change.
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
   const keysSignature = columnKeys.join('\u0000');
   const [prevKeysSignature, setPrevKeysSignature] = useState(keysSignature);
-  if (prevKeysSignature !== keysSignature) {
+  if (prevResetKey !== resetKey) {
+    setPrevResetKey(resetKey);
+    setWidths({});
+    setResized({});
+  } else if (prevKeysSignature !== keysSignature) {
     setPrevKeysSignature(keysSignature);
     if (Object.keys(widths).some((k) => !columnKeys.includes(k))) {
       setWidths(pickKeys(widths, (k) => columnKeys.includes(k)));

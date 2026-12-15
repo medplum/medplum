@@ -165,7 +165,13 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
     ...fields.map((field) => fieldColumnKey(field.name)),
     ...(props.additionalColumns ?? []).map((col) => extraColumnKey(col.name)),
   ];
-  const { widths: columnWidths, activeKey, tableStyle, getHandleProps, getColumnStyle } = useColumnResize(columnKeys);
+  const {
+    widths: columnWidths,
+    activeKey,
+    tableStyle,
+    getHandleProps,
+    getColumnStyle,
+  } = useColumnResize(columnKeys, memoizedSearch.resourceType);
 
   const total = memoizedSearch.total ?? 'accurate';
 

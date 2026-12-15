@@ -4,8 +4,8 @@ import type { JSX } from 'react';
 import { act, fireEvent, render, screen } from '../test-utils/render';
 import { useColumnResize } from './useColumnResize';
 
-function Harness(props: { readonly columns: string[] }): JSX.Element {
-  const { getColumnStyle, getHandleProps, tableStyle } = useColumnResize(props.columns);
+function Harness(props: { readonly columns: string[]; readonly resetKey?: string }): JSX.Element {
+  const { getColumnStyle, getHandleProps, tableStyle } = useColumnResize(props.columns, props.resetKey);
   return (
     <table data-testid="table" style={tableStyle}>
       <thead>
@@ -65,6 +65,18 @@ describe('useColumnResize', () => {
     expect(screen.getByTestId('header-b').style.whiteSpace).toBe('');
     expect(screen.getByTestId('header-c').style.width).toBe('');
     expect(screen.getByTestId('table')).toHaveStyle({ tableLayout: 'fixed', width: '300px', minWidth: '100%' });
+  });
+
+  test('Clears all widths when the reset key changes', async () => {
+    const { rerender } = render(<Harness columns={['a', 'b']} resetKey="Patient" />);
+    mockWidth(screen.getByTestId('header-a'), 100);
+    mockWidth(screen.getByTestId('header-b'), 100);
+    await drag('a', 100, 150);
+    expect(screen.getByTestId('header-a')).toHaveStyle({ width: '150px' });
+
+    rerender(<Harness columns={['a', 'b']} resetKey="Observation" />);
+    expect(screen.getByTestId('header-a').style.width).toBe('');
+    expect(screen.getByTestId('table').style.tableLayout).toBe('');
   });
 
   test('Does not shrink below the minimum width', async () => {
