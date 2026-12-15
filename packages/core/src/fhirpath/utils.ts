@@ -725,9 +725,11 @@ function assignPrimitiveExtension(target: any, primitiveExtension: any): any {
  * @returns The `target` value with the properties of `source` assigned to it.
  */
 function safeAssign(target: unknown, source: Record<string, unknown>): object {
-  // Copy object targets and box primitives so that neither the caller's value nor `source` is modified
-  const result: Record<string, unknown> =
-    typeof target === 'object' && target !== null ? { ...target } : Object(target ?? {});
+  // Copy object targets and box primitives so neither the caller's value nor `source` is modified
+  const result = isObject(target) ? { ...target } : Object(target);
+  if (!Object.hasOwn(source, '__proto__') && !Object.hasOwn(source, 'constructor')) {
+    return Object.assign(result, source);
+  }
   for (const key of Object.keys(source)) {
     if (key !== '__proto__' && key !== 'constructor') {
       result[key] = source[key];
