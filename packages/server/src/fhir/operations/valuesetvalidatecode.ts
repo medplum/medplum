@@ -18,9 +18,10 @@ import { repoAccess } from '../repository/access-tracker';
 import { Column, SelectQuery, SqlFunction } from '../sql';
 import { validateCoding } from './codesystemvalidatecode';
 import { getOperationDefinition } from './definitions';
-import { getFullExpansion, hydrateCodeSystemProperties } from './expand';
+import { addAbstractFilter, getExcludedCodes, getFullExpansion, hydrateCodeSystemProperties } from './expand';
 import { buildOutputParameters, parseInputParameters } from './utils/parameters';
 import {
+  abstractProperty,
   addPropertyFilter,
   findAncestor,
   findTerminologyResource,
@@ -83,29 +84,27 @@ export async function validateCodingInValueSet(
   codings: Coding[],
   allowAbstract = true
 ): Promise<Coding | undefined> {
-  let found: Coding | undefined;
   const expansion = getFullExpansion(valueSet);
   if (expansion) {
     const includes = valueSet.compose?.include;
     const defaultSystem = includes?.length === 1 ? includes[0].system : undefined;
-    found = expansion.find(
+    const found = expansion.find(
       (e) =>
         (allowAbstract || !e.abstract) &&
         codings.some((c) => c.code && e.system === (c.system ?? defaultSystem) && e.code === c.code)
     );
+    const system = found?.system ?? defaultSystem;
+    if (found && system) {
+      const codeSystem = await findTerminologyResource<CodeSystem>(repo, 'CodeSystem', system).catch(() => undefined);
+      return validateCoding(repo, codeSystem && codeSystem.content !== 'example' ? codeSystem : system, found);
+    }
   } else if (valueSet.compose) {
     for (const include of valueSet.compose.include) {
-      found = await findIncludedCode(repo, include, ...codings);
+      const found = await findIncludedCode(repo, include, codings, allowAbstract, getExcludedCodes(valueSet, include));
       if (found) {
-        break;
+        return found;
       }
     }
-  }
-
-  const systemUrl = found?.system ?? valueSet.compose?.include?.[0]?.system;
-  if (found && systemUrl) {
-    const codeSystem = await findTerminologyResource<CodeSystem>(repo, 'CodeSystem', systemUrl).catch(() => undefined);
-    return validateCoding(repo, codeSystem && codeSystem.content !== 'example' ? codeSystem : systemUrl, found);
   }
   return undefined;
 }
@@ -113,7 +112,9 @@ export async function validateCodingInValueSet(
 async function findIncludedCode(
   repo: Repository,
   include: ValueSetComposeInclude,
-  ...codings: Coding[]
+  codings: Coding[],
+  allowAbstract: boolean,
+  excluded: Set<string>
 ): Promise<Coding | undefined> {
   if (!include.system) {
     throw new OperationOutcomeError(
@@ -121,42 +122,54 @@ async function findIncludedCode(
     );
   }
 
-  const candidates = codings.filter((c) => c.code && (!c.system || c.system === include.system)) as (Coding & {
-    code: string;
-  })[];
+  const candidates = codings.filter(
+    (c): c is Coding & { code: string } =>
+      !!c.code &&
+      !excluded.has(c.code) &&
+      (!c.system || c.system === include.system) &&
+      (!include.concept || include.concept.some((i) => i.code === c.code))
+  );
   if (!candidates.length) {
     return undefined;
   }
 
-  let found: (Coding & { code: string }) | undefined;
-  if (include.concept) {
-    found = candidates.find((c) => include.concept?.some((i) => i.code === c.code));
-  } else if (include.filter) {
-    const codeSystem = await findTerminologyResource<CodeSystem>(repo, 'CodeSystem', include.system);
-    // used on non resource type tables derived from CodeSystem
+  // A filter needs the CodeSystem. An explicit list can still establish membership without it.
+  const lookup = findTerminologyResource<CodeSystem>(repo, 'CodeSystem', include.system);
+  const codeSystem = await (include.filter ? lookup : lookup.catch(() => undefined));
+  let found: Coding | undefined = candidates[0];
+  const excludeAbstract = !allowAbstract && codeSystem?.property?.some((p) => p.uri === abstractProperty);
+  if (codeSystem && (include.filter || excludeAbstract)) {
     const db = repo.getDatabaseClient(
       repoAccess.sqlRead('CodeSystem', { source: 'valuesetvalidatecode.includeHasCoding' })
     );
     await hydrateCodeSystemProperties(db, codeSystem);
 
-    // Validate every candidate code against all filters in a single query, rather than one query per candidate
-    // (and previously one per filter). The first candidate present in the result, in input order, is the match.
+    // Check all candidates in one query, then choose the first match in the input order.
     const query = buildFilterQuery(
       candidates.map((c) => c.code),
-      include.filter,
+      include.filter ?? [],
       codeSystem
     );
-    if (query) {
-      const results = await query.execute(db);
-      const matched = results.map((row) => row.code);
-      found = candidates.find((c) => matched.includes(c.code));
+    if (!query) {
+      return undefined;
     }
-  } else {
-    found = candidates[0]; // Default pass when any code from system is acceptable
+    if (excludeAbstract) {
+      addAbstractFilter(query, codeSystem);
+      query.where('synonymOf', '=', null);
+    }
+    const results = await query.execute(db);
+    const matched = new Set(results.map((row) => row.code));
+    found = candidates.find((c) => matched.has(c.code));
   }
 
-  // A candidate may carry no system of its own; stamp the matching include's system so the caller sees the correct CodeSystem
-  return found ? { ...found, system: include.system } : undefined;
+  if (!found) {
+    return undefined;
+  }
+  // System-less codings inherit the system of the matching include.
+  return validateCoding(repo, codeSystem && codeSystem.content !== 'example' ? codeSystem : include.system, {
+    ...found,
+    system: include.system,
+  });
 }
 
 /**
@@ -173,7 +186,6 @@ function buildFilterQuery(
   filters: ValueSetComposeIncludeFilter[],
   codeSystem: WithId<CodeSystem>
 ): SelectQuery | undefined {
-  const { logger } = getAuthenticatedContext();
   const query = selectCoding(codeSystem.id, ...codes);
 
   for (const filter of filters) {
@@ -214,7 +226,7 @@ function buildFilterQuery(
         break;
       }
       default:
-        logger.warn('Unknown filter type in ValueSet', { filter: filter.op });
+        getAuthenticatedContext().logger.warn('Unknown filter type in ValueSet', { filter: filter.op });
         return undefined; // Unknown filter type, don't make DB query with incorrect filters
     }
   }

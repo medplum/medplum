@@ -28,6 +28,7 @@ import {
   Disjunction,
   escapeLikeString,
   MedplumUnaccentFn,
+  Negation,
   Parameter,
   SelectQuery,
   SqlFunction,
@@ -43,6 +44,7 @@ import {
   findAncestor,
   findTerminologyResource,
   getParentProperty,
+  selectCoding,
 } from './utils/terminology';
 
 const operation = getOperationDefinition('ValueSet', 'expand');
@@ -132,17 +134,10 @@ function flattenConcepts(
   const result: ValueSetExpansionContains[] = [];
   for (const concept of concepts) {
     const system = (concept as Coding).system ?? options?.system;
-    if (!system) {
+    const isAbstract = 'abstract' in concept && concept.abstract;
+    if (!system && (concept.code || !isAbstract)) {
       throw new Error('Missing system for Coding');
     }
-
-    // Flatten contained codings recursively
-    const contained = (concept as ValueSetExpansionContains).contains;
-    if (contained) {
-      result.push(...flattenConcepts(contained, options));
-    }
-
-    const isAbstract = 'abstract' in concept && concept.abstract;
     if (isAbstract && options?.excludeNotForUI) {
       continue;
     }
@@ -159,17 +154,38 @@ function flattenConcepts(
   return result;
 }
 
+// Include children even if their parent is an abstract group without a code.
+function flattenExpansion(entries: ValueSetExpansionContains[]): ValueSetExpansionContains[] {
+  return entries.flatMap((entry) => (entry.contains ? [...flattenExpansion(entry.contains), entry] : entry));
+}
+
 export function getFullExpansion(valueSet: ValueSet): ValueSetExpansionContains[] | undefined {
   const expansion = valueSet.expansion;
-  if (
-    expansion?.contains?.length &&
-    !expansion.parameter &&
-    !expansion.offset &&
-    (expansion.total === undefined || expansion.total === expansion.contains.length)
-  ) {
-    return expansion.contains;
+  if (!expansion?.contains?.length || expansion.parameter || expansion.offset) {
+    return undefined;
   }
-  return undefined;
+  const entries = expansion.contains.some((e) => e.contains)
+    ? flattenExpansion(expansion.contains)
+    : expansion.contains;
+  return expansion.total === undefined || expansion.total === entries.length ? entries : undefined;
+}
+
+/**
+ * Collects the codes explicitly excluded from a ValueSet for one include.
+ * @param valueSet - The ValueSet whose composition supplies the exclusions.
+ * @param include - The system and version being expanded or validated.
+ * @returns Codes listed in matching `compose.exclude.concept` entries.
+ */
+export function getExcludedCodes(valueSet: ValueSet, include: ValueSetComposeInclude): Set<string> {
+  const codes = new Set<string>();
+  for (const exclude of valueSet.compose?.exclude ?? EMPTY) {
+    if (exclude.system === include.system && (!exclude.version || exclude.version === include.version)) {
+      for (const concept of exclude.concept ?? EMPTY) {
+        codes.add(concept.code);
+      }
+    }
+  }
+  return codes;
 }
 
 export async function expandValueSet(
@@ -180,8 +196,16 @@ export async function expandValueSet(
   if ((params.offset ?? 0) < 0 || (params.count ?? 0) < 0) {
     throw new OperationOutcomeError(badRequest('ValueSet expansion offset and count must be non-negative'));
   }
-  const expandedSet = await computeExpansion(repo, valueSet, params);
-  if (getFullExpansion(valueSet)) {
+  // count=0 asks for the total before paging, without returning any concepts.
+  const stored = getFullExpansion(valueSet);
+  const countOnly = params.count === 0;
+  const expandedSet = await computeExpansion(
+    repo,
+    valueSet,
+    countOnly ? { ...params, count: undefined, offset: undefined } : params,
+    stored
+  );
+  if (stored) {
     const offset = params.offset ?? 0;
     const count = Math.min(params.count ?? MAX_EXPANSION_SIZE, MAX_EXPANSION_SIZE);
     valueSet.expansion = {
@@ -189,6 +213,12 @@ export async function expandValueSet(
       timestamp: new Date().toISOString(),
       ...(params.offset !== undefined && { offset }),
       contains: expandedSet.slice(offset, offset + count),
+    };
+  } else if (countOnly) {
+    valueSet.expansion = {
+      timestamp: new Date().toISOString(),
+      ...(expandedSet.length <= MAX_EXPANSION_SIZE && { total: expandedSet.length }),
+      contains: [],
     };
   } else if (expandedSet.length >= MAX_EXPANSION_SIZE) {
     valueSet.expansion = {
@@ -210,9 +240,9 @@ async function computeExpansion(
   repo: Repository,
   valueSet: ValueSet,
   params: ValueSetExpandParameters,
+  stored: ValueSetExpansionContains[] | undefined,
   terminologyResources: Record<string, WithId<CodeSystem> | WithId<ValueSet>> = Object.create(null)
 ): Promise<ValueSetExpansionContains[]> {
-  const stored = getFullExpansion(valueSet);
   if (stored) {
     return flattenConcepts(stored, {
       filter: params.filter,
@@ -241,6 +271,7 @@ async function computeExpansion(
             ...params,
             count: maxCount - expansion.length,
           },
+          getFullExpansion(includedValueSet),
           terminologyResources
         );
         expansion.push(...nestedExpansion);
@@ -268,15 +299,19 @@ async function computeExpansion(
       (await findTerminologyResource(repo, 'CodeSystem', include.system));
     terminologyResources[include.system] = codeSystem;
 
+    const excluded = getExcludedCodes(valueSet, include);
     if (include.concept) {
       // Under displayLanguage, an enumerated concept's display is resolved from the CodeSystem by
       // validateCodings below, so the text filter has nothing to match against until after that
       const deferredFilter = params.displayLanguage ? params.filter : undefined;
-      const codings = flattenConcepts(include.concept, {
-        system: include.system,
-        displayLanguage: params.displayLanguage,
-        filter: deferredFilter ? undefined : params.filter,
-      });
+      const codings = flattenConcepts(
+        include.concept.filter((c) => !excluded.has(c.code)),
+        {
+          system: include.system,
+          displayLanguage: params.displayLanguage,
+          filter: deferredFilter ? undefined : params.filter,
+        }
+      );
       for (const c of await validateEnumeratedConcepts(repo, codeSystem, codings, params)) {
         if (c && (!deferredFilter || matchesTextFilter(c.code, c.display, deferredFilter))) {
           c.id = undefined;
@@ -284,7 +319,7 @@ async function computeExpansion(
         }
       }
     } else {
-      await includeInExpansion(include, expansion, codeSystem, params);
+      await includeInExpansion(repo, include, expansion, codeSystem, params, excluded);
     }
   }
 
@@ -297,6 +332,18 @@ async function validateEnumeratedConcepts(
   codings: Coding[],
   params: ValueSetExpandParameters
 ): Promise<(Coding | undefined)[]> {
+  if (codings.length && params.excludeNotForUI && codeSystem.property?.some((p) => p.uri === abstractProperty)) {
+    // Check the original codes before applying translated displays or designation overrides.
+    const db = repo.getDatabaseClient(
+      repoAccess.sqlRead('CodeSystem', { source: 'expand.validateEnumeratedConcepts' })
+    );
+    await hydrateCodeSystemProperties(db, codeSystem);
+    const query = selectCoding(codeSystem.id, ...codings.map((c) => c.code as string)).where('synonymOf', '=', null);
+    const rows = await addAbstractFilter(query, codeSystem).execute(db);
+    const selectable = new Set(rows.map((row) => row.code));
+    codings = codings.filter((c) => selectable.has(c.code));
+  }
+
   // A display populated by flattenConcepts under displayLanguage came from a ValueSet designation override
   const overriddenIndexes: number[] = [];
   const translatedIndexes: number[] = [];
@@ -330,12 +377,14 @@ async function validateEnumeratedConcepts(
 }
 
 async function includeInExpansion(
+  repo: Repository,
   include: ValueSetComposeInclude,
   expansion: ValueSetExpansionContains[],
   codeSystem: WithId<CodeSystem>,
-  params: ValueSetExpandParameters
+  params: ValueSetExpandParameters,
+  excluded: Set<string>
 ): Promise<void> {
-  const db = getAuthenticatedContext().repo.getDatabaseClient(
+  const db = repo.getDatabaseClient(
     // for non resource tables derived from CodeSystem, e.g. Coding and CodeSystem_Property
     repoAccess.sqlRead('CodeSystem', { source: 'expand.includeInExpansion' })
   );
@@ -347,6 +396,9 @@ async function includeInExpansion(
     return;
   }
 
+  if (excluded.size) {
+    query.whereExpr(new Negation(new Condition(new Column(query.effectiveTableName, 'code'), 'IN', [...excluded])));
+  }
   const results = await query.execute(db);
   addExpansionItems(results as ExpansionRow[], expansion, codeSystem);
 }
@@ -778,13 +830,13 @@ function applyExpansionFilters(
   return query;
 }
 
-function addAbstractFilter(query: SelectQuery, codeSystem: WithId<CodeSystem>): SelectQuery {
+export function addAbstractFilter(query: SelectQuery, codeSystem: WithId<CodeSystem>): SelectQuery {
   const property = codeSystem.property?.find((p) => p.uri === abstractProperty);
   if (!property?.id) {
     return query; // Cannot add database filter; all found Coding rows must be considered selectable
   }
 
-  // LEFT JOIN to check if abstract property is present
+  // Only a true notSelectable property marks the code as abstract.
   const propertyTable = query.getNextJoinAlias();
   query.join(
     'LEFT JOIN',
@@ -793,9 +845,9 @@ function addAbstractFilter(query: SelectQuery, codeSystem: WithId<CodeSystem>): 
     new Conjunction([
       new Condition(new Column(query.effectiveTableName, 'id'), '=', new Column(propertyTable, 'coding')),
       new Condition(new Column(propertyTable, 'property'), '=', property.id),
+      new Condition(new Column(propertyTable, 'value'), '=', 'true'),
     ])
   );
-  // Only return Coding rows where the property is NOT present
   query.where(new Column(propertyTable, 'value'), '=', null);
 
   return query;

@@ -1636,6 +1636,17 @@ describe('Expand', () => {
     await expect(expandValueSet(repo, valueSet, params)).rejects.toThrow(/non-negative/);
   });
 
+  test('A zero count returns the filtered total without any concepts', async () => {
+    const valueSet: ValueSet = {
+      resourceType: 'ValueSet',
+      status: 'active',
+      compose: { include: [{ system: LOINC, concept: [{ code: '82810-3' }, { code: '86645-9' }] }] },
+    };
+    const { repo } = await createTestProject({ withRepo: true });
+    const result = await expandValueSet(repo, valueSet, { filter: '82810-3', count: 0 });
+    expect(result.expansion).toMatchObject({ total: 1, contains: [] });
+  });
+
   test('Pre-expanded abstract groups can be excluded without hiding children', async () => {
     const system = 'http://example.com/types';
     const child = { system, code: 'child', display: 'Child' };
@@ -2160,7 +2171,12 @@ describe('Expand', () => {
           designation: [{ language: 'fr', value: 'Groupeur' }],
           property: [{ code: 'notSelectable', valueBoolean: true }],
         },
-        { code: 'LEAF', display: 'Leaf', designation: [{ language: 'fr', value: 'Feuille' }] },
+        {
+          code: 'LEAF',
+          display: 'Leaf',
+          designation: [{ language: 'fr', value: 'Feuille' }],
+          property: [{ code: 'notSelectable', valueBoolean: false }],
+        },
       ],
     };
     const abstractValueSet: ValueSet = {
@@ -2225,6 +2241,18 @@ describe('Expand', () => {
       url: 'http://example.com/ValueSet/' + randomUUID(),
       compose: { include: [{ system: pagingSystem }] },
     };
+
+    test('Enumerated concepts honor excludeNotForUI, including translations', async () => {
+      const { repo } = await createTestProject({ withRepo: true });
+      const valueSet: ValueSet = {
+        resourceType: 'ValueSet',
+        status: 'active',
+        compose: { include: [{ system: abstractSystem, concept: [{ code: 'GRP' }, { code: 'LEAF' }] }] },
+      };
+      await repo.createResource({ ...abstractCodeSystem, id: undefined });
+      const expanded = await expandValueSet(repo, valueSet, { excludeNotForUI: true, displayLanguage: 'fr' });
+      expect(expanded.expansion?.contains).toEqual([{ system: abstractSystem, code: 'LEAF', display: 'Feuille' }]);
+    });
 
     let storedHierarchy: WithId<CodeSystem>;
     let db: PgQueryable;
