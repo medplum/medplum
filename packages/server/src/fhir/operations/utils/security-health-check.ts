@@ -355,8 +355,8 @@ function checkClientSecret(membership: ProjectMembership, name: string, input: S
 /**
  * Builds findings for active Patient memberships found by the targeted searches.
  * @param input - The project resources to analyze.
- * @returns One finding per Patient membership without an access policy, with a wildcard policy, or whose policies
- * could not be read.
+ * @returns One finding per active Patient admin, and per Patient membership without an access policy, with a
+ * wildcard policy, or whose policies could not be read.
  */
 function checkPatients(input: SecurityCheckInput): SecurityFinding[] {
   const description =
@@ -370,6 +370,17 @@ function checkPatients(input: SecurityCheckInput): SecurityFinding[] {
     target: membership.profile,
   });
   return [
+    ...input.patientAdmins
+      .filter((m) => m.admin && m.active !== false)
+      .map((m) => ({
+        code: 'patient-admin',
+        severity: 'critical' as const,
+        title: `Patient "${getMembershipName(m, input.names)}" is a project admin`,
+        description:
+          'Admins can manage memberships, access policies and project settings. Patient memberships should never be project admins. Remove admin from this membership.',
+        membership: createReference(m),
+        target: m.profile,
+      })),
     ...input.patientsWithoutPolicy.memberships.map((m) =>
       toFinding(m, 'patient-no-policy', `Patient "${getMembershipName(m, input.names)}" has no access policy`)
     ),

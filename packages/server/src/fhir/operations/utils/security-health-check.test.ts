@@ -278,6 +278,24 @@ describe('security health check', () => {
     });
   });
 
+  test('patient admins', () => {
+    const input: SecurityCheckInput = {
+      ...projectInput([]),
+      patientAdmins: [
+        member('pt1', 'Patient/pt1', { admin: true }),
+        member('pt2', 'Patient/pt2', { admin: true, active: false }),
+      ],
+    };
+    expect(analyzeProjectSecurity(input)).toMatchObject([
+      {
+        code: 'patient-admin',
+        severity: 'critical',
+        title: 'Patient "Patient/pt1" is a project admin',
+        membership: { reference: 'ProjectMembership/pt1' },
+      },
+    ]);
+  });
+
   test('patient summary when the search found more', () => {
     const memberships = Array.from({ length: MAX_FINDINGS_PER_CHECK }, (_, i) => member(`pt${i}`, `Patient/pt${i}`));
     const findings = analyzeProjectSecurity({
