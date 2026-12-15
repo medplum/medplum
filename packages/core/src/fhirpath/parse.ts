@@ -134,7 +134,7 @@ function negate(operand: TypedValue[]): TypedValue[] {
   if (isQuantity(value)) {
     return [{ type: PropertyType.Quantity, value: { ...value, value: -(value.value as number) } }];
   } else if (typeof value === 'number') {
-    return [toTypedValue(-value)];
+    return [{ type: typed?.type ?? PropertyType.decimal, value: -value }];
   } else {
     throw new TypeError('Unexpected type for negation operand: ' + typeof value);
   }
