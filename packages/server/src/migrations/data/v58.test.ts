@@ -6,7 +6,7 @@ import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { getShardSystemRepo } from '../../fhir/repo';
 import { GLOBAL_SHARD_ID } from '../../fhir/sharding';
-import { globalLogger } from '../../logger';
+import { getLogger } from '../../logger';
 import { createTestProject, withTestContext } from '../../test.setup';
 import { writeLegacyBotCronTiming } from '../../workers/test-utils';
 import { migration } from './v58';
@@ -38,6 +38,20 @@ describe('Post-deploy migration v58', () => {
         await repo.createResource<Bot>({ resourceType: 'Bot', cronString: '0 0 * * *' }),
         { event: ['2026-01-01T00:00:00Z'] }
       );
+      // A cronString that never ran (seconds field, saved before bot-1) is dropped instead of failing bot-1
+      const invalidString = await repo.createResource<Bot>({ resourceType: 'Bot' });
+      await writeLegacyBotCronTiming(
+        { ...invalidString, cronString: '0 0 0 * * *' },
+        { event: ['2026-01-01T00:00:00Z'] }
+      );
+      // A timing that converts to an invalid string ran nothing, so neither field survives
+      const invalidTiming = await writeLegacyBotCronTiming(
+        await repo.createResource<Bot>({ resourceType: 'Bot', cronString: '0 0 * * *' }),
+        { repeat: { period: -1, periodUnit: 'd' } }
+      );
+      // One Bot that no longer validates is skipped without failing the migration
+      const unknownField = { ...(await repo.createResource<Bot>({ resourceType: 'Bot' })), legacyField: true };
+      await writeLegacyBotCronTiming(unknownField, { repeat: { period: 2, periodUnit: 'd' } });
       const stringOnly = await repo.createResource<Bot>({ resourceType: 'Bot', cronString: '0 0 * * *' });
 
       const asyncJob = await systemRepo.createResource<AsyncJob>({
@@ -48,7 +62,8 @@ describe('Post-deploy migration v58', () => {
         request: '/admin/super/migrate',
       });
 
-      const warnSpy = vi.spyOn(globalLogger, 'warn');
+      const warnSpy = vi.spyOn(getLogger(), 'warn');
+      const errorSpy = vi.spyOn(getLogger(), 'error');
       const result = await migration.run(
         systemRepo,
         undefined,
@@ -60,13 +75,21 @@ describe('Post-deploy migration v58', () => {
       expect(await read(timingOnly)).toMatchObject({ cronString: '*/48 * * * 1,3,5' });
       expect(await read(timingOverridesString)).toMatchObject({ cronString: '0 */12 * * *' });
       expect(await read(timingWithoutRepeat)).toMatchObject({ cronString: '0 0 * * *' });
-      for (const bot of [timingOnly, timingOverridesString, timingWithoutRepeat]) {
+      for (const bot of [timingOnly, timingOverridesString, timingWithoutRepeat, invalidString, invalidTiming]) {
         expect((await read(bot)).cronTiming).toBeUndefined();
       }
+      for (const bot of [invalidString, invalidTiming]) {
+        expect((await read(bot)).cronString).toBeUndefined();
+      }
+      expect((await read(unknownField)).cronTiming).toBeDefined();
+      expect(errorSpy).toHaveBeenCalledWith(
+        'Unable to migrate Bot.cronTiming',
+        expect.objectContaining({ botId: unknownField.id })
+      );
       expect((await read(stringOnly)).meta?.versionId).toBe(stringOnly.meta?.versionId);
 
-      // Only a cronString that cronTiming overrode is logged before it is overwritten
-      expect(warnSpy).toHaveBeenCalledWith('Overwriting Bot.cronString that cronTiming overrode', {
+      // A cronString that never ran is logged before it is dropped
+      expect(warnSpy).toHaveBeenCalledWith('Dropping Bot.cronString that never ran', {
         botId: timingOverridesString.id,
         cronString: '0 0 * * *',
         replacement: '0 */12 * * *',
