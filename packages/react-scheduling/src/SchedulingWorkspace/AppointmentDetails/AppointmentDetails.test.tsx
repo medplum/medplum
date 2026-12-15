@@ -1065,7 +1065,11 @@ describe('AppointmentDetails editing', () => {
     expect(ifMatchSent(update.mock.calls[0])).toBe(`W/"${loaded.meta?.versionId}"`);
   });
 
-  test('writes nothing over a version saved elsewhere after it loaded, and reloads to that version', async () => {
+  /**
+   * Saves notes onto an appointment someone else saved after the form loaded it.
+   * @returns The appointment as the form loaded it, and as the other writer left it.
+   */
+  async function saveOverNewerVersion(): Promise<{ loaded: WithId<Appointment>; written: WithId<Appointment> }> {
     const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
     await renderEditable(loaded);
     await screen.findByRole('searchbox', { name: /procedure code/i });
@@ -1075,18 +1079,29 @@ describe('AppointmentDetails editing', () => {
       ...loaded,
       identifier: [{ system: 'https://external.example.com/appointment-id', value: 'ext-123' }],
     });
-    const notify = vi.spyOn(medplum, 'notifyResourceModified');
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
     await clickSave();
-
     expect(await screen.findByText('This appointment changed since you opened it')).toBeInTheDocument();
-    const stored = await medplum.readResource('Appointment', loaded.id, { cache: 'no-cache' });
-    expect(stored.meta?.versionId).toBe(written.meta?.versionId);
+    return { loaded, written };
+  }
 
+  async function clickReload(): Promise<void> {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
     });
+  }
+
+  test('writes nothing over a version saved elsewhere after it loaded, and reloads to that version', async () => {
+    const { loaded, written } = await saveOverNewerVersion();
+    const notify = vi.spyOn(medplum, 'notifyResourceModified');
+
+    const stored = await medplum.readResource('Appointment', loaded.id, { cache: 'no-cache' });
+    expect(stored.meta?.versionId).toBe(written.meta?.versionId);
+    // Saving again would be refused again, so Reload is the only way on.
+    expect(saveButton()).toBeDisabled();
+
+    await clickReload();
 
     expect(notify).toHaveBeenCalledWith({
       resourceType: 'Appointment',
@@ -1096,5 +1111,25 @@ describe('AppointmentDetails editing', () => {
     });
     expect(screen.queryByRole('textbox', { name: 'Notes' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+  });
+
+  test('reloading an appointment deleted elsewhere reports it deleted', async () => {
+    const { loaded } = await saveOverNewerVersion();
+    await medplum.deleteResource('Appointment', loaded.id);
+    const notify = vi.spyOn(medplum, 'notifyResourceModified');
+
+    await clickReload();
+
+    expect(notify).toHaveBeenCalledWith({ resourceType: 'Appointment', operation: 'delete', id: loaded.id });
+  });
+
+  test('keeps the edits open when the reload fails', async () => {
+    await saveOverNewerVersion();
+    vi.spyOn(medplum, 'readResource').mockRejectedValueOnce(new Error('Network unavailable'));
+
+    await clickReload();
+
+    expect(await screen.findByText('Network unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveValue('Bring referral');
   });
 });

@@ -191,7 +191,7 @@ export function AppointmentDetailsForm(props: AppointmentDetailsFormProps): JSX.
         <Button
           variant="outline"
           loading={saving}
-          disabled={!edited || !complete || commentTooLong || saved}
+          disabled={!edited || !complete || commentTooLong || saved || conflict}
           onClick={save}
         >
           Save Changes
