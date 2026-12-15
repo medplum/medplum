@@ -3390,14 +3390,15 @@ export type SystemRepository = SuperAdminRepository & {
   readonly [systemRepository]: true;
 };
 
-type SystemRepositoryContextDefaults = Pick<RepositoryContext, 'skipBackgroundJobs'>;
+type SystemRepositoryContextDefaults = Pick<RepositoryContext, 'skipBackgroundJobs' | 'strictMode'>;
 
 /**
  * Creates a SystemRepository for the specified shard.
  * @param routing - Shard routing information.
  * @param connections - Optional connection set to share, for transaction support.
  * @param transaction - Optional transaction binding to inherit from the sharing repository.
- * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context.
+ * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context. Strict mode
+ *   defaults to on.
  * @returns A SystemRepository instance.
  */
 function createSystemRepository(
@@ -3411,7 +3412,7 @@ function createSystemRepository(
       ...contextDefaults,
       routing,
       superAdmin: true,
-      strictMode: true,
+      strictMode: contextDefaults?.strictMode ?? true,
       extendedMode: true,
       accessPolicy: undefined,
       author: {
@@ -3484,7 +3485,8 @@ export function getGlobalSystemRepo(): SystemRepository {
  * @param shardId - The shard ID.
  * @param connection - Optional caller-owned repository connection to use in the new Repository.
  * The repository is then limited to that connection's shard; see `RepositoryConnections`.
- * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context.
+ * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context. Strict mode
+ *   defaults to on.
  * @returns A SystemRepository for the specified shard.
  */
 export function getShardSystemRepo(
