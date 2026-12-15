@@ -60,11 +60,13 @@ export function toJsBoolean(obj: TypedValue[]): boolean {
 export function singleton(collection: TypedValue[], type?: string): TypedValue | undefined {
   if (collection.length === 0) {
     return undefined;
-  } else if (collection.length === 1 && (!type || collection[0].type === type)) {
-    return collection[0];
+  } else if (collection.length > 1) {
+    const ofTypePhrase = type ? `(${type})` : '';
+    throw new Error(`Expected singleton${ofTypePhrase}, but found ${collection.length} values`);
+  } else if (type && collection[0].type !== type) {
+    throw new Error(`Expected singleton(${type}), but found ${collection[0].type} value`);
   } else {
-    const ofTypePhrase = type ? ` of type ${type}` : '';
-    throw new Error(`Expected singleton${ofTypePhrase}, but found ${JSON.stringify(collection)}`);
+    return collection[0];
   }
 }
 
