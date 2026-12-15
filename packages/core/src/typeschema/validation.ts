@@ -295,7 +295,7 @@ class ResourceValidator implements CrawlerVisitor {
       const slice = checkSliceElement(value, slicing, this.referenceProfiles);
       if (!slice) {
         unmatched = true;
-        if (validateContents && slicing.rule === 'closed') {
+        if (slicing.rule === 'closed') {
           this.issues.push(createStructureIssue(value.path, 'Value does not match any slice in closed slicing'));
         }
         continue;

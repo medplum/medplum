@@ -261,6 +261,23 @@ describe('FHIR resource validation', () => {
       }
     });
 
+    test('Only closed slicing rejects an unmatched component', () => {
+      const observation = deepClone(VALID_BP);
+      observation.component?.push({ code: { text: 'Additional component' }, dataAbsentReason: { text: 'Unknown' } });
+      expect(() => validateResource(observation, { profile: observationProfile })).not.toThrow();
+
+      const profile = deepClone(observationProfile);
+      profile.url = 'https://example.com/StructureDefinition/closed-components';
+      const slicing = profile.snapshot?.element.find((e) => e.path === 'Observation.component')?.slicing;
+      if (!slicing) {
+        throw new Error('Missing Observation.component slicing');
+      }
+      slicing.rules = 'closed';
+      expect(() => validateResource(observation, { profile })).toThrow(
+        'Value does not match any slice in closed slicing'
+      );
+    });
+
     test('Invalid slice contents', () => {
       const observation: Observation = deepClone(VALID_BP);
       (observation as any).component[1].code.coding[0].code = 'wrong code';
