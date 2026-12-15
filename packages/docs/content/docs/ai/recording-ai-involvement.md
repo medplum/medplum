@@ -58,7 +58,7 @@ Have an administrator or deployment service create a `Device` that follows the [
 - Use `Device.identifier` to identify the release in your application.
 - Use `Device.version` to record the versions of the model, prompt template and generation settings. If the vendor exposes only a product or template version, record it and set the model version to `unknown`.
 
-Medplum validates the profiles in Steps 1 and 2 only if your project or a linked project supplies the `StructureDefinition` named in `meta.profile`. See [Profiles](/docs/fhir-datastore/profiles).
+The examples declare the AI Transparency profiles in `meta.profile`. For [profile validation](/docs/fhir-datastore/profiles), Medplum must be able to find the corresponding `StructureDefinition` resources in your project or a linked project. New installations with the AI Transparency definitions include them in the base R4 project. After upgrading a self-hosted server, [rebuild the StructureDefinitions](/docs/self-hosting/super-admin-guide#rebuild-resources).
 
 <details>
 <summary>Example: Device for the scribe release</summary>
@@ -244,9 +244,11 @@ Populate the following fields on `Provenance`.
 If the prompt or transcript can change, reference the version of the `DocumentReference` the scribe used (`DocumentReference/{id}/_history/{versionId}`). That version preserves the attachment URL. If the URL is `Binary/{id}`, it still points to the latest content. Prevent updates to the original `Binary` and create a new `Binary` whenever the content changes.
 
 {{< note title="Validating AI-Provenance" >}}
-The `AI-Provenance` profile uses the `profile` discriminator to distinguish entries in `Provenance.agent` and `Provenance.entity`. The examples omit `Provenance.meta.profile` for compatibility with versions of [Medplum's validator](/docs/fhir-datastore/profiles) that don't support this discriminator. Use an external validator to check conformance to the IG.
+Medplum reads the referenced resources with the caller's permissions to determine which entries in `Provenance.agent` and `Provenance.entity` match the profile's slices. Save the `Device` and each input `DocumentReference` first. For versioned inputs, grant the caller both `read` and `vread` on `DocumentReference`. Check that the caller can read each version before you save the `Provenance`.
 
-If you declare the profile, Medplum looks for its `StructureDefinition` in your project and linked projects. If Medplum can't find it, it skips the profile check. If Medplum finds it but can't evaluate the discriminator, it rejects the write in strict mode (the default) or logs a warning in loose mode.
+In strict mode, Medplum rejects a write that fails profile validation. In loose mode, it logs a warning. If Medplum can't find the `StructureDefinition`, it skips that profile in either mode.
+
+On older servers that reject the `profile` discriminator, omit the `AI-Provenance` URL from `meta.profile` and use an external validator to check conformance.
 {{< /note >}}
 
 <details>
@@ -255,6 +257,9 @@ If you declare the profile, Medplum looks for its `StructureDefinition` in your 
 ```json
 {
   "resourceType": "Provenance",
+  "meta": {
+    "profile": ["http://hl7.org/fhir/uv/aitransparency/StructureDefinition/AI-Provenance"]
+  },
   "target": [
     { "reference": "ClinicalImpression/example-assessment" },
     { "reference": "ClinicalImpression/example-assessment/_history/11111111-1111-4111-8111-111111111111" }
@@ -310,6 +315,9 @@ target=ClinicalImpression/{id}/_history/{versionId}&activity=http://terminology.
 ```json
 {
   "resourceType": "Provenance",
+  "meta": {
+    "profile": ["http://hl7.org/fhir/uv/aitransparency/StructureDefinition/AI-Provenance"]
+  },
   "target": [
     { "reference": "ClinicalImpression/example-assessment" },
     { "reference": "ClinicalImpression/example-assessment/_history/22222222-2222-4222-8222-222222222222" }
@@ -376,6 +384,7 @@ Use the `_security` search parameter to find resources with `AIAST` in `meta.sec
 | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `ClinicalImpression` resources labeled `AIAST`                        | `ClinicalImpression?_security=http://terminology.hl7.org/CodeSystem/v3-ObservationValue\|AIAST`                      |
 | `ClinicalImpression` drafts labeled `AIAST`                           | `ClinicalImpression?_security=http://terminology.hl7.org/CodeSystem/v3-ObservationValue\|AIAST&status=in-progress`   |
+| `Provenance` resources with `AIAST` in `reason`                       | `Provenance?reason=http://terminology.hl7.org/CodeSystem/v3-ObservationValue\|AIAST`                                 |
 | `Provenance` resources with `Artificial-Intelligence` in `agent.role` | `Provenance?agent-role=http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS\|Artificial-Intelligence`                |
 | `Provenance` resources for one `Device`                               | `Provenance?agent=Device/{id}`                                                                                       |
 | `Provenance` resources that cite a `DocumentReference`                | `Provenance?entity=DocumentReference/{id}`                                                                           |
@@ -388,7 +397,8 @@ Use the `_security` search parameter to find resources with `AIAST` in `meta.sec
 
 ### Search limitations
 
-- The `agent-role` search matches `Provenance.agent.role`. If your server doesn't support searching `Provenance` by `reason`, use `agent-role` and check the results for `AIAST` in `Provenance.reason`.
+- Check `GET /fhir/R4/metadata` for `reason` in the list of search parameters for `Provenance`. If the server doesn't support `reason` or hasn't finished reindexing, search by `agent-role` and check `Provenance.reason` for `AIAST`.
+- After upgrading a self-hosted server, [reindex `Provenance`](/docs/self-hosting/super-admin-guide#reindex-resources) to include older resources in `reason` searches. [Rebuild SearchParameters](/docs/self-hosting/super-admin-guide#rebuild-resources) if clients need to retrieve the new `SearchParameter` resource.
 - `DocumentReference` has no `docStatus` search parameter in Medplum. Search by `_security`, then check `DocumentReference.docStatus` in your application.
 - To find a particular AI release, search `Device` by `identifier`. Medplum doesn't index `Device.version` for search. Grant `search` on `Device` for lookups by `type` or `identifier`. Grant `read` to retrieve a known `Device/{id}`.
 
