@@ -30,6 +30,7 @@ export interface ColumnResizeHandleProps {
   readonly onPointerCancel: () => void;
   readonly onLostPointerCapture: () => void;
   readonly onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
+  readonly onDoubleClick: () => void;
 }
 
 /**
@@ -40,6 +41,7 @@ export interface ColumnResizeHandleProps {
  * Only columns the user resized are truncated; frozen columns just keep their width, and the last
  * column stays flexible (unless resized) so the table still fills its container.
  * Dragging captures the pointer on the handle, so it keeps receiving moves anywhere on the page.
+ * Double-clicking a handle resets that column and returns untouched columns to automatic widths.
  * Widths for keys no longer in `columnKeys` are dropped, and all widths are cleared when `resetKey`
  * changes. If a column appears that has no width, the table falls back to auto layout until the
  * next resize freezes it.
@@ -78,6 +80,14 @@ export function useColumnResize(columnKeys: readonly string[], resetKey?: string
     setWidths((prev) => (prev[columnKey] === width ? prev : { ...prev, [columnKey]: width }));
     setResized((prev) => (prev[columnKey] ? prev : { ...prev, [columnKey]: true }));
   }, []);
+
+  const resetColumn = useCallback(
+    (columnKey: string) => {
+      setWidths((prev) => pickKeys(prev, (k) => k !== columnKey && !!resized[k]));
+      setResized((prev) => pickKeys(prev, (k) => k !== columnKey));
+    },
+    [resized]
+  );
 
   /**
    * Measures every keyed header cell in the handle's row and stores widths for any not yet tracked.
@@ -220,8 +230,9 @@ export function useColumnResize(columnKeys: readonly string[], resetKey?: string
       // Fires whenever capture ends, including when the browser swallows the pointerup.
       onLostPointerCapture: endDrag,
       onKeyDown: (e) => onHandleKeyDown(columnKey, e),
+      onDoubleClick: () => resetColumn(columnKey),
     }),
-    [startResize, onPointerMove, endDrag, onHandleKeyDown]
+    [startResize, onPointerMove, endDrag, onHandleKeyDown, resetColumn]
   );
 
   const lastKey = columnKeys.at(-1);

@@ -745,7 +745,7 @@ function ColumnResizeHandle(props: {
       }
       aria-valuemin={MIN_COLUMN_WIDTH}
       aria-valuemax={MAX_COLUMN_WIDTH}
-      title="Drag to resize column"
+      title="Drag to resize column, double-click to reset"
       tabIndex={0}
       {...props.handleProps}
     />

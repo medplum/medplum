@@ -67,6 +67,23 @@ describe('useColumnResize', () => {
     expect(screen.getByTestId('table')).toHaveStyle({ tableLayout: 'fixed', width: '300px', minWidth: '100%' });
   });
 
+  test('Double-clicking a handle resets that column and unfreezes untouched columns', async () => {
+    render(<Harness columns={['a', 'b', 'c']} />);
+    mockWidth(screen.getByTestId('header-a'), 100);
+    mockWidth(screen.getByTestId('header-b'), 100);
+    mockWidth(screen.getByTestId('header-c'), 100);
+    await drag('a', 100, 150);
+    await drag('b', 100, 130);
+
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByTestId('handle-b'));
+    });
+
+    expect(screen.getByTestId('header-a')).toHaveStyle({ width: '150px' });
+    expect(screen.getByTestId('header-b').style.width).toBe('');
+    expect(screen.getByTestId('table').style.tableLayout).toBe('');
+  });
+
   test('Clears all widths when the reset key changes', async () => {
     const { rerender } = render(<Harness columns={['a', 'b']} resetKey="Patient" />);
     mockWidth(screen.getByTestId('header-a'), 100);
