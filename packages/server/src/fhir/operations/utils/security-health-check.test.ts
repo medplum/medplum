@@ -271,7 +271,7 @@ describe('security health check', () => {
       severity: 'high',
       title: 'Patient "Patient/pt2" has a wildcard access policy',
     });
-    expect(findFinding(input, 'policy-unresolved')).toMatchObject({
+    expect(findFinding(input, 'patient-policy-unresolved')).toMatchObject({
       severity: 'medium',
       title: 'Access policy for "Patient/pt3" could not be fully evaluated',
       membership: { reference: 'ProjectMembership/pt3' },
@@ -305,6 +305,20 @@ describe('security health check', () => {
     expect(findings).toHaveLength(MAX_FINDINGS_PER_CHECK + 1);
     expect(findings.find((f) => !f.membership)?.title).toMatch(
       /^…and more findings like "Patient ".+" has no access policy"$/
+    );
+  });
+
+  test('unresolved patient summary is not merged with clients', () => {
+    const patients = Array.from({ length: MAX_FINDINGS_PER_CHECK }, (_, i) =>
+      member(`pt${i}`, `Patient/pt${i}`, { accessPolicy: { reference: 'AccessPolicy/gone' } })
+    );
+    const findings = analyzeProjectSecurity({
+      ...projectInput([clientMembership({ accessPolicy: { reference: 'AccessPolicy/gone' } })]),
+      patientsWithUnresolvedPolicy: { memberships: patients, hasMore: true },
+    });
+    expect(findings.filter((f) => f.code === 'policy-unresolved')).toHaveLength(1);
+    expect(findings.find((f) => f.code === 'patient-policy-unresolved' && !f.membership)?.title).toMatch(
+      /^…and more findings like "Access policy for "Patient\/.+" could not be fully evaluated"$/
     );
   });
 

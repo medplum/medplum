@@ -169,7 +169,7 @@ export function analyzeProjectSecurity(input: SecurityCheckInput): SecurityFindi
     truncated.add('patient-wildcard-policy');
   }
   if (input.patientsWithUnresolvedPolicy.hasMore) {
-    truncated.add('policy-unresolved');
+    truncated.add('patient-policy-unresolved');
   }
   return capTotal(sortFindings(capPerCheck(sortFindings(findings), truncated)));
 }
@@ -392,7 +392,7 @@ function checkPatients(input: SecurityCheckInput): SecurityFinding[] {
       )
     ),
     ...input.patientsWithUnresolvedPolicy.memberships.map((m) =>
-      getUnresolvedPolicyFinding(m, getMembershipName(m, input.names))
+      getUnresolvedPolicyFinding(m, getMembershipName(m, input.names), 'patient-policy-unresolved')
     ),
   ];
 }
@@ -577,9 +577,13 @@ function getClientAdminFinding(
   return { ...base, severity: 'low', title: `Client "${name}" is a project admin`, description: adminRisk };
 }
 
-function getUnresolvedPolicyFinding(membership: ProjectMembership, name: string): SecurityFinding {
+function getUnresolvedPolicyFinding(
+  membership: ProjectMembership,
+  name: string,
+  code: 'policy-unresolved' | 'patient-policy-unresolved' = 'policy-unresolved'
+): SecurityFinding {
   return {
-    code: 'policy-unresolved',
+    code,
     severity: 'medium',
     title: `Access policy for "${name}" could not be fully evaluated`,
     description:
