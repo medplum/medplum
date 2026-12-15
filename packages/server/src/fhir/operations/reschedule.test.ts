@@ -119,7 +119,9 @@ describe('Appointment/:id/$reschedule', () => {
     });
   }
 
-  function makeSchedulingExtension(opts?: { duration?: number; bufferBefore?: number }): SchedulingParametersExtension {
+  type ScheduleOptions = { duration?: number; bufferBefore?: number; alignmentAnchor?: 'availability-start' };
+
+  function makeSchedulingExtension(opts?: ScheduleOptions): SchedulingParametersExtension {
     const extension: SchedulingParametersExtension = {
       url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
       extension: [
@@ -131,13 +133,13 @@ describe('Appointment/:id/$reschedule', () => {
     if (opts?.bufferBefore) {
       extension.extension.push({ url: 'bufferBefore', valueDuration: { value: opts.bufferBefore, unit: 'min' } });
     }
+    if (opts?.alignmentAnchor) {
+      extension.extension.push({ url: 'alignmentAnchor', valueCode: opts.alignmentAnchor });
+    }
     return extension;
   }
 
-  async function makeSchedule(
-    actor: Practitioner | Location,
-    opts?: { duration?: number; bufferBefore?: number }
-  ): Promise<WithId<Schedule>> {
+  async function makeSchedule(actor: Practitioner | Location, opts?: ScheduleOptions): Promise<WithId<Schedule>> {
     return systemRepo.createResource<Schedule>({
       resourceType: 'Schedule',
       meta: { project: project.project.id },
@@ -789,6 +791,40 @@ describe('Appointment/:id/$reschedule', () => {
         expression: ['Parameters.start'],
       },
     ]);
+  });
+
+  test("with alignmentAnchor 'availability-start', moves only onto that grid", async () => {
+    const practitionerSchedule = await makeSchedule(practitioner, { alignmentAnchor: 'availability-start' });
+    // Touches no hours, so it starts its own grid at 6:20pm
+    await systemRepo.createResource<Slot>({
+      resourceType: 'Slot',
+      meta: { project: project.project.id },
+      schedule: createReference(practitionerSchedule),
+      status: 'free',
+      start: '2026-04-14T18:20:00.000-04:00',
+      end: '2026-04-14T20:00:00.000-04:00',
+    });
+    const booked = await book(
+      makeProposal({
+        start: '2026-04-14T10:00:00.000-04:00',
+        end: '2026-04-14T11:00:00.000-04:00',
+        schedules: [practitionerSchedule],
+      })
+    );
+
+    // 7pm is free, but not on the free Slot's grid
+    let response = await reschedule(booked.id as string, {
+      start: '2026-04-14T19:00:00.000-04:00',
+      schedules: [practitionerSchedule],
+    });
+    expect(response).toHaveStatus(400);
+    expect(response.body.issue[0].details.text).toBe('Slot start time is not aligned to the scheduling grid');
+
+    response = await reschedule(booked.id as string, {
+      start: '2026-04-14T18:20:00.000-04:00',
+      schedules: [practitionerSchedule],
+    });
+    expect(response).toHaveStatus(200);
   });
 
   test('leaves the service type on file, and the codes booked alongside it, untouched', async () => {
