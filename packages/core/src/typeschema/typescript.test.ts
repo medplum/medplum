@@ -68,6 +68,14 @@ describe('generateTypeScriptDefinition', () => {
     const result = generateTypeScriptDefinition(getDataType('Bot'), { getValueSetValues: () => [] });
     expect(result).toMatch(/\* @deprecated\n\s*\*\/\n\s*cronTiming\?: Timing;/);
     expect(result).not.toMatch(/\* @deprecated\n\s*\*\/\n\s*cronString\?: string;/);
+
+    const bot = getDataType('Bot');
+    const cron = { ...bot.elements['cron[x]'], description: '' };
+    const undocumented = generateTypeScriptDefinition(
+      { ...bot, elements: { ...bot.elements, 'cron[x]': cron } },
+      { getValueSetValues: () => [] }
+    );
+    expect(undocumented).toMatch(/\/\*\*\n\s*\* @deprecated\n\s*\*\/\n\s*cronTiming\?: Timing;/);
   });
 
   test('No elements', () => {

@@ -295,13 +295,13 @@ function getTypeScriptProperties(
 }
 
 function generateJavadoc(b: FileBuilder, text: string | undefined, deprecated?: boolean): void {
-  if (!text) {
+  if (!text && !deprecated) {
     return;
   }
 
   b.append('/**');
 
-  for (const textLine of text.split('\n')) {
+  for (const textLine of text ? text.split('\n') : []) {
     for (const javadocLine of wordWrap(textLine, 70)) {
       b.appendNoWrap(' ' + ('* ' + escapeHtml(javadocLine)).trim());
     }
