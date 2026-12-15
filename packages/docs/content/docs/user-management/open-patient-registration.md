@@ -38,6 +38,6 @@ Anyone who knows the project ID can then register as a Patient and receives that
 
 {{< note >}}
 
-`defaultPatientAccessPolicy` is deprecated. Open registration, [patient invites](/docs/app/invite) that omit an access policy, and [SCIM](/docs/api/scim/users) patient provisioning all prefer the `Patient` entry in `defaultAccessPolicies`, and use `defaultPatientAccessPolicy` only when that entry is absent. The `openPatientRegistration` setting is what turns self-registration on. A Patient policy by itself does not. Invites and SCIM do not require the setting. SCIM refuses to create a Patient when neither policy is set.
+`defaultPatientAccessPolicy` is deprecated, and removed in Medplum 6.0.0. Medplum 5.3.0 moves it into the `Patient` entry of `defaultAccessPolicies` when that entry is absent, then removes it. Open registration, [patient invites](/docs/app/invite) that omit an access policy, and [SCIM](/docs/api/scim/users) patient provisioning all prefer the `Patient` entry in `defaultAccessPolicies`, and use `defaultPatientAccessPolicy` only when that entry is absent. The `openPatientRegistration` setting is what turns self-registration on. A Patient policy by itself does not. Invites and SCIM do not require the setting. SCIM refuses to create a Patient when neither policy is set.
 
 {{< /note >}}
