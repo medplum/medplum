@@ -32,6 +32,7 @@ import type {
   Reference,
   RelatedPerson,
   Resource,
+  ResourceType,
   User,
 } from '@medplum/fhirtypes';
 import { Readable } from 'node:stream';
@@ -39,6 +40,7 @@ import { hasSmartResourceScopes } from '../../auth/utils';
 import { getConfig } from '../../config/loader';
 import { getAuthenticatedContext } from '../../context';
 import { getBinaryStorage } from '../../storage/loader';
+import { readMembershipReference } from '../projectmembership';
 import type { SystemRepository } from '../repo';
 import { getProjectSystemRepo } from '../repo';
 import { makeOperationDefinition } from './definitions';
@@ -62,7 +64,7 @@ import {
 
 const HISTORY_PAGE_SIZE = 100;
 const MAX_CONCURRENT_READS = 5;
-const PERSON_PROFILE_TYPES = new Set(['Patient', 'Practitioner', 'RelatedPerson']);
+const PERSON_PROFILE_TYPES: readonly ResourceType[] = ['Patient', 'Practitioner', 'RelatedPerson'];
 
 export const SECURITY_REPORT_TYPE_TEXT = 'Security health check report';
 
@@ -252,7 +254,7 @@ async function loadSecurityCheckInput(
       ),
     ]);
 
-  const profiles = await readPersonProfiles(systemRepo, [
+  const profiles = await readPersonProfiles(systemRepo, project, [
     ...memberships,
     ...patientAdmins,
     ...patientsWithoutPolicy.memberships,
@@ -357,26 +359,50 @@ async function readStaffUsers(systemRepo: SystemRepository, memberships: Project
 
 /**
  * Reads the current Patient, Practitioner and RelatedPerson profile of each membership.
+ * Profiles are read in one batch. A profile outside the project is kept only if `readMembershipReference` allows it,
+ * so it must belong to a linked project.
  * @param systemRepo - The system repository.
+ * @param project - The checked project.
  * @param memberships - The memberships to read profiles for.
  * @returns The profiles that could be read.
  */
 async function readPersonProfiles(
   systemRepo: SystemRepository,
+  project: WithId<Project>,
   memberships: ProjectMembership[]
 ): Promise<WithId<PersonProfile>[]> {
   const references = [
     ...new Set(
       memberships
         .map((m) => m.profile.reference)
-        .filter((ref): ref is string => !!ref && PERSON_PROFILE_TYPES.has(ref.split('/')[0]))
+        .filter((ref): ref is string => !!ref && PERSON_PROFILE_TYPES.includes(ref.split('/')[0] as ResourceType))
     ),
-  ].map((reference) => ({ reference }));
+  ].map((reference): Reference<PersonProfile> => ({ reference }));
   if (references.length === 0) {
     return [];
   }
   const results = await systemRepo.readReferences<PersonProfile>(references);
-  return results.filter((r): r is WithId<PersonProfile> => !(r instanceof Error));
+  const profiles: WithId<PersonProfile>[] = [];
+  for (const [index, result] of results.entries()) {
+    if (result instanceof Error) {
+      continue;
+    }
+    if (result.meta?.project === project.id) {
+      profiles.push(result);
+      continue;
+    }
+    const allowed = await readMembershipReference<PersonProfile>(
+      systemRepo,
+      createReference(project),
+      references[index],
+      PERSON_PROFILE_TYPES,
+      { allowLinkedProjects: true }
+    ).catch(() => undefined);
+    if (allowed) {
+      profiles.push(allowed);
+    }
+  }
+  return profiles;
 }
 
 /**

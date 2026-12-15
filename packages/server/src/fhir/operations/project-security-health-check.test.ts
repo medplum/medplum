@@ -196,6 +196,43 @@ describe('Project $security-health-check', () => {
     }
   });
 
+  test('Names profiles only from the project and its linked projects', async () => {
+    const { unlinkedMembership, linkedMembership } = await withTestContext(async () => {
+      const systemRepo = await getProjectSystemRepo(project);
+      const unlinked = await createTestProject();
+      const linked = await createTestProject();
+      project = await systemRepo.updateResource<Project>({
+        ...project,
+        link: [{ project: createReference(linked.project) }],
+      });
+      const createMembership = async (profileProject: WithId<Project>, family: string): Promise<ProjectMembership> => {
+        const patient = await systemRepo.createResource<Patient>({
+          resourceType: 'Patient',
+          meta: { project: profileProject.id },
+          name: [{ given: ['Lee'], family }],
+        });
+        return systemRepo.createResource<ProjectMembership>({
+          resourceType: 'ProjectMembership',
+          project: createReference(project),
+          user: { reference: `User/${randomUUID()}` },
+          profile: createReference(patient),
+        });
+      };
+      return {
+        unlinkedMembership: await createMembership(unlinked.project, 'Unlinked'),
+        linkedMembership: await createMembership(linked.project, 'Linked'),
+      };
+    });
+
+    const job = await runCheck(project.id, adminToken);
+    expect(job.status).toBe('completed');
+    const report = await readSavedReport(project.id, job);
+    const titleOf = (membership: ProjectMembership): string | undefined =>
+      report.findings.find((f) => f.membership?.reference === `ProjectMembership/${membership.id}`)?.title;
+    expect(titleOf(unlinkedMembership)).toBe(`Patient "${unlinkedMembership.profile.reference}" has no access policy`);
+    expect(titleOf(linkedMembership)).toBe('Patient "Lee Linked" has no access policy');
+  });
+
   test('Forbidden for non-admins', async () => {
     const { accessToken } = await withTestContext(() => addTestUser(project));
     const res = await request(app)
