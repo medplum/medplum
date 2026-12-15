@@ -318,8 +318,7 @@ describe('BillingTab', () => {
       code: { coding: [{ system: CPT, code: '36415', display: 'Venipuncture' }] },
     };
     mockChargeItems([mockChargeItem, labLine]);
-    const createSpy = vi.spyOn(medplum, 'createResource');
-    const updateSpy = vi.spyOn(medplum, 'updateResource');
+    const batchSpy = vi.spyOn(medplum, 'executeBatch');
 
     await setup();
     await openClaimMenu(user);
@@ -333,22 +332,16 @@ describe('BillingTab', () => {
 
     await user.click(within(dialog).getByRole('checkbox', { name: /99214/ }));
     await user.click(within(dialog).getByRole('button', { name: /^Create New Claim/ }));
-    await waitFor(() =>
-      expect(createSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          resourceType: 'Claim',
-          item: [
-            expect.objectContaining({
-              productOrService: expect.objectContaining({ coding: [expect.objectContaining({ code: '36415' })] }),
-            }),
-          ],
-        })
-      )
-    );
-    await waitFor(() => {
-      const from = updateSpy.mock.calls.map(([r]) => r as Claim).find((r) => r.id === 'claim-123');
-      expect(from?.item?.map((i) => i.productOrService.coding?.[0]?.code)).toEqual(['99214']);
-    });
+    // The new claim and the trimmed original are written in one transaction.
+    await waitFor(() => expect(batchSpy).toHaveBeenCalled());
+    const bundle = batchSpy.mock.calls[0][0];
+    expect(bundle.type).toBe('transaction');
+    const [created, kept] = (bundle.entry ?? []).map((e) => ({ method: e.request?.method, claim: e.resource as Claim }));
+    expect(created.method).toBe('POST');
+    expect(created.claim.item?.map((i) => i.productOrService.coding?.[0]?.code)).toEqual(['36415']);
+    expect(kept.method).toBe('PUT');
+    expect(kept.claim.id).toBe('claim-123');
+    expect(kept.claim.item?.map((i) => i.productOrService.coding?.[0]?.code)).toEqual(['99214']);
   });
 
   test('makes a new claim from picked charge items, moving them off the open claim they were on', async () => {

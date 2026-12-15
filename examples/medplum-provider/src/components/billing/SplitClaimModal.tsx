@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Button, Checkbox, Group, Select, Stack, Text } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
-import type { WithId } from '@medplum/core';
-import { createReference, formatDate, formatMoney } from '@medplum/core';
+import type { MedplumClient, WithId } from '@medplum/core';
+import { badRequest, createReference, formatDate, formatMoney, OperationOutcomeError } from '@medplum/core';
 import type { Claim, ClaimItem, Coverage } from '@medplum/fhirtypes';
 import { Modal, useMedplum } from '@medplum/react';
 import type { JSX } from 'react';
@@ -88,8 +88,7 @@ export function SplitClaimModal(props: SplitClaimModalProps): JSX.Element | null
         diagnosisSequences.map(Number),
         coverage ? createReference(coverage) : claim.insurance?.[0]?.coverage
       );
-      const created = await medplum.createResource(result.split);
-      await medplum.updateResource(result.kept);
+      const created = await saveSplitClaim(medplum, result.kept, result.split);
       showNotification({
         color: 'green',
         title: 'Claim split',
@@ -231,4 +230,38 @@ function ServiceLineOption(props: { readonly line: ClaimItem }): JSX.Element {
       </Group>
     </Checkbox.Card>
   );
+}
+
+/**
+ * Creates the new claim and takes its lines off the original in one transaction, so a failure can't leave the same
+ * lines open on both claims.
+ * @param medplum - The Medplum client.
+ * @param kept - The original claim, without the lines that move.
+ * @param split - The new claim, with the lines that move.
+ * @returns The created claim.
+ */
+async function saveSplitClaim(medplum: MedplumClient, kept: Claim, split: Claim): Promise<WithId<Claim>> {
+  const response = await medplum.executeBatch({
+    resourceType: 'Bundle',
+    type: 'transaction',
+    entry: [
+      { resource: split, request: { method: 'POST', url: 'Claim' } },
+      {
+        resource: kept,
+        request: {
+          method: 'PUT',
+          url: `Claim/${kept.id}`,
+          ifMatch: kept.meta?.versionId ? `W/"${kept.meta.versionId}"` : undefined,
+        },
+      },
+    ],
+  });
+  const created = response.entry?.[0]?.resource as WithId<Claim> | undefined;
+  const updated = response.entry?.[1]?.resource as WithId<Claim> | undefined;
+  if (!created || !updated) {
+    throw new OperationOutcomeError(badRequest('The claim was not split'));
+  }
+  medplum.notifyResourceModified({ resourceType: 'Claim', operation: 'create', id: created.id, resource: created });
+  medplum.notifyResourceModified({ resourceType: 'Claim', operation: 'update', id: updated.id, resource: updated });
+  return created;
 }
