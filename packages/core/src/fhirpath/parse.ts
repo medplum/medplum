@@ -125,9 +125,6 @@ function parseQuantity(str: string): Quantity {
   return { value, unit };
 }
 
-const MIN_INTEGER = -(2 ** 31);
-const MAX_INTEGER = 2 ** 31 - 1;
-
 function negate(operand: TypedValue[]): TypedValue[] {
   if (operand.length < 1) {
     return [];
@@ -137,11 +134,7 @@ function negate(operand: TypedValue[]): TypedValue[] {
   if (isQuantity(value)) {
     return [{ type: PropertyType.Quantity, value: { ...value, value: -(value.value as number) } }];
   } else if (typeof value === 'number') {
-    const result = -value;
-    if (typed?.type === PropertyType.integer && (result < MIN_INTEGER || result > MAX_INTEGER)) {
-      return [];
-    }
-    return [toTypedValue(result)];
+    return [toTypedValue(-value)];
   } else {
     throw new TypeError('Unexpected type for negation operand: ' + typeof value);
   }
