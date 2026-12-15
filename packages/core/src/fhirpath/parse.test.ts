@@ -599,6 +599,18 @@ describe('FHIRPath parser', () => {
     ]);
   });
 
+  test('Unary minus negates Quantity and preserves unit and comparator', () => {
+    const observation: Observation = {
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'test' },
+      valueQuantity: { value: 5, unit: 'mg', comparator: '<' },
+    };
+    expect(evalFhirPathTyped('-Observation.value', [toTypedValue(observation)])).toStrictEqual([
+      { type: PropertyType.Quantity, value: { value: -5, unit: 'mg', comparator: '<' } },
+    ]);
+  });
+
   test('GraphQL embedded queries', () => {
     const observations: Observation[] = [
       {

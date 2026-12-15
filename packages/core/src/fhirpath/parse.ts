@@ -34,7 +34,7 @@ import {
 } from './atoms';
 import { parseDateString } from './date';
 import { tokenize } from './tokenize';
-import { toTypedValue } from './utils';
+import { isQuantity, singleton, toTypedValue } from './utils';
 
 /**
  * Operator precedence
@@ -125,6 +125,17 @@ function parseQuantity(str: string): Quantity {
   return { value, unit };
 }
 
+function negate(operand: TypedValue[]): TypedValue[] {
+  if (operand.length < 1) {
+    return [];
+  }
+  const value = singleton(operand)?.value;
+  if (isQuantity(value)) {
+    return [{ type: PropertyType.Quantity, value: { ...value, value: -(value.value as number) } }];
+  }
+  return [toTypedValue(-(value as number))];
+}
+
 export function initFhirPathParserBuilder(): ParserBuilder {
   return new ParserBuilder()
     .registerPrefix('String', {
@@ -151,11 +162,7 @@ export function initFhirPathParserBuilder(): ParserBuilder {
     .registerInfix('[', INDEXER_PARSELET)
     .registerInfix('(', FUNCTION_CALL_PARSELET)
     .prefix('+', OperatorPrecedence.UnaryAdd, (_, right) => new UnaryOperatorAtom('+', right, (x) => x))
-    .prefix(
-      '-',
-      OperatorPrecedence.UnarySubtract,
-      (_, right) => new ArithmeticOperatorAtom('-', right, right, (_, y) => -y)
-    )
+    .prefix('-', OperatorPrecedence.UnarySubtract, (_, right) => new UnaryOperatorAtom('-', right, negate))
     .infixLeft('.', OperatorPrecedence.Dot, (left, _, right) => new DotAtom(left, right))
     .infixLeft(
       '/',
