@@ -16278,6 +16278,11 @@
                 "valueBoolean" : true
               }],
               "concept" : [{
+                "code" : "AIAST",
+                "display" : "Artificial Intelligence asserted",
+                "definition" : "Security provenance metadata observation value used to indicate that an IT resource (data, or information object) was asserted by a Artificial Intelligence (e.g. Clinical Decision Support, Machine Learning, Algorithm)."
+              },
+              {
                 "code" : "CLINAST",
                 "display" : "clinician asserted",
                 "definition" : "Security provenance metadata observation value used to indicate that an IT resource (data, information object, service, or system capability) was asserted by a clinician."

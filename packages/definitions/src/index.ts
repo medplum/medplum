@@ -70,6 +70,7 @@ export const STRUCTURE_DEFINITION_BUNDLE_FILES = [
   'fhir/r4/profiles-resources.json',
   'fhir/r4/profiles-medplum.json',
   'fhir/r4/profiles-others.json',
+  'fhir/r4/profiles-aitransparency.json',
 ];
 
 export const TERMINOLOGY_BUNDLE_FILES = [
@@ -78,6 +79,7 @@ export const TERMINOLOGY_BUNDLE_FILES = [
   'fhir/r4/valuesets.json',
   'fhir/r4/valuesets-medplum.json',
   'fhir/r4/valuesets-medplum-generated.json',
+  'fhir/r4/valuesets-aitransparency.json',
 ];
 
 export function getDefinitionResource<T extends Resource & { url?: string }>(

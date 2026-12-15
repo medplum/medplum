@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { ContentType } from '@medplum/core';
+import { getDefinitionResource } from '@medplum/definitions';
 import type { CodeSystem, Parameters, ParametersParameter, ValueSet } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
-import { getSuperAdminAccessToken } from '../../test.setup';
+import { createTestProject, getSuperAdminAccessToken } from '../../test.setup';
+import { expandValueSet } from './expand';
+import { validateCodingInValueSet } from './valuesetvalidatecode';
 
 const app = express();
 const system = 'http://terminology.hl7.org/CodeSystem/v3-RoleCode';
@@ -62,6 +65,147 @@ describe('ValueSet validate-code', () => {
 
   afterAll(async () => {
     await shutdownApp();
+  });
+
+  test('AI kinds accept a specific code without a system and exclude the generic type and groups', async () => {
+    const { repo } = await createTestProject({ withRepo: true });
+    const file = 'fhir/r4/valuesets-aitransparency.json';
+    const system = 'http://terminology.hl7.org/CodeSystem/AIdeviceTypeCS';
+    const devices = getDefinitionResource<CodeSystem>(file, 'CodeSystem', system);
+    await repo.createResource({ ...devices, id: undefined });
+    const kinds = getDefinitionResource<ValueSet>(
+      file,
+      'ValueSet',
+      'http://hl7.org/fhir/uv/aitransparency/ValueSet/AIdeviceTypeVS'
+    );
+    const code = 'Large-Language-Models';
+    expect(await validateCodingInValueSet(repo, kinds, [{ code }])).toMatchObject({ system, code });
+    expect(await validateCodingInValueSet(repo, kinds, [{ system: 'http://example.com/other', code }])).toBeUndefined();
+    expect(await validateCodingInValueSet(repo, kinds, [{ system, code: 'Artificial-Intelligence' }])).toBeUndefined();
+    const allCodes = kinds.expansion?.contains?.map((c) => c.code);
+    const selectable = kinds.expansion?.contains?.filter((c) => !c.abstract);
+    const expanded = await expandValueSet(repo, kinds, { excludeNotForUI: true, offset: 1, count: 2 });
+    expect(expanded.expansion).toMatchObject({ total: 26, offset: 1, contains: selectable?.slice(1, 3) });
+
+    // A page of results is not a complete expansion. Both operations must honor compose.exclude.
+    const root = { system, code: 'Artificial-Intelligence' };
+    expect(await validateCodingInValueSet(repo, expanded, [root])).toBeUndefined();
+    expect(await validateCodingInValueSet(repo, expanded, [root, { code }])).toMatchObject({ system, code });
+    const full = await expandValueSet(repo, expanded, {});
+    expect(full.expansion?.contains?.map((c) => c.code)).toContainExactly(allCodes ?? []);
+    expect(full.expansion?.contains).not.toContainEqual(expect.objectContaining(root));
+  });
+
+  test.each([undefined, 'group'])('Validates children of an abstract group with code %s', async (code) => {
+    const { repo } = await createTestProject({ withRepo: true });
+    const system = 'http://example.com/group';
+    const child = { system, code: 'child', display: 'Child' };
+    const group: ValueSet = {
+      resourceType: 'ValueSet',
+      status: 'active',
+      expansion: {
+        timestamp: new Date().toISOString(),
+        contains: [{ ...(code && { system, code }), abstract: true, display: 'Group', contains: [child] }],
+      },
+    };
+    expect(await validateCodingInValueSet(repo, group, [{ system }])).toBeUndefined();
+    expect(await validateCodingInValueSet(repo, group, [child], false)).toMatchObject(child);
+    expect((await expandValueSet(repo, group, { excludeNotForUI: true })).expansion?.contains).toEqual([child]);
+  });
+
+  test('Explicit exclusions only remove concepts in the matching system', async () => {
+    const { repo } = await createTestProject({ withRepo: true });
+    const entry = { system, concept: [{ code: 'WARD' }, { code: 'PEDICU' }] };
+    const valueSet: ValueSet = {
+      resourceType: 'ValueSet',
+      status: 'active',
+      compose: {
+        include: [entry],
+        exclude: [
+          { system, concept: [{ code: 'WARD' }] },
+          { system: 'https://example.com/other', concept: [{ code: 'PEDICU' }] },
+        ],
+      },
+    };
+    expect(await validateCodingInValueSet(repo, valueSet, entry.concept)).toMatchObject({ system, code: 'PEDICU' });
+    const result = await expandValueSet(repo, valueSet, {});
+    expect(result.expansion?.contains?.map((c) => c.code)).toEqual(['PEDICU']);
+  });
+
+  test('Partial expansions fall back to the composition for codes outside the page', async () => {
+    const { repo } = await createTestProject({ withRepo: true });
+    const page = { timestamp: new Date().toISOString(), contains: [{ system, code: 'PEDICU' }] };
+    for (const expansion of [
+      { ...page, offset: 1 },
+      { ...page, total: 2 },
+    ]) {
+      const coding = { system, code: 'WARD' };
+      expect(await validateCodingInValueSet(repo, { ...testValueSet, expansion }, [coding])).toMatchObject(coding);
+    }
+  });
+
+  const groupCode = '_PersonalRelationshipRoleType';
+  const leafCode = 'ITWINBRO';
+  const members = [
+    { system, code: groupCode, abstract: true },
+    { system, code: leafCode },
+  ];
+  const include = [{ system, filter: [{ property: 'concept', op: 'is-a' as const, value: groupCode }] }];
+
+  test.each<[string, Pick<ValueSet, 'compose' | 'expansion'>]>([
+    ['stored expansion', { expansion: { timestamp: new Date().toISOString(), contains: members } }],
+    ['hierarchy filter', { compose: { include } }],
+    ['explicit concepts', { compose: { include: [{ system, concept: [{ code: groupCode }, { code: leafCode }] }] } }],
+    ['whole system', { compose: { include: [{ system }] } }],
+    [
+      'partial expansion',
+      {
+        expansion: { timestamp: new Date().toISOString(), offset: 1, contains: members.slice(1) },
+        compose: { include },
+      },
+    ],
+  ])('Abstract codes are permitted unless explicitly excluded (%s)', async (_source, definition) => {
+    const saved = await request(app)
+      .post('/fhir/R4/ValueSet')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ resourceType: 'ValueSet', status: 'active', ...definition } satisfies ValueSet);
+    expect(saved).toHaveStatus(201);
+    const url = `/fhir/R4/ValueSet/${saved.body.id}/$validate-code`;
+    for (const allowAbstract of [undefined, true, false]) {
+      const res = await request(app)
+        .get(url)
+        .query({ system, code: groupCode, abstract: allowAbstract })
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(res).toHaveStatus(200);
+      expect((res.body as Parameters).parameter?.find((p) => p.name === 'result')?.valueBoolean).toBe(
+        allowAbstract !== false
+      );
+    }
+
+    // An abstract coding must not hide a later, selectable coding in the same CodeableConcept.
+    const res = await request(app)
+      .post(url)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'abstract', valueBoolean: false },
+          {
+            name: 'codeableConcept',
+            valueCodeableConcept: {
+              coding: [
+                { system, code: groupCode },
+                { system, code: leafCode },
+              ],
+            },
+          },
+        ],
+      } satisfies Parameters);
+    expect(res).toHaveStatus(200);
+    expect((res.body as Parameters).parameter?.find((p) => p.name === 'result')?.valueBoolean).toBe(true);
+    expect((res.body as Parameters).parameter?.find((p) => p.name === 'display')?.valueString).toBe(
+      'identical twin brother'
+    );
   });
 
   test('Explicitly included code succeeds', async () => {
@@ -227,7 +371,7 @@ describe('ValueSet validate-code', () => {
     expect(output.parameter?.find((p) => p.name === 'display')?.valueString).toStrictEqual('Pediatrics clinic');
   });
 
-  test('Validates code when only example CodeSystem is present', async () => {
+  test.each([true, false])('Validates a code against an example CodeSystem (abstract=%s)', async (abstract) => {
     const res2 = await request(app)
       .post(`/fhir/R4/ValueSet/$validate-code`)
       .set('Authorization', 'Bearer ' + accessToken)
@@ -235,6 +379,7 @@ describe('ValueSet validate-code', () => {
       .send({
         resourceType: 'Parameters',
         parameter: [
+          { name: 'abstract', valueBoolean: abstract },
           { name: 'url', valueUri: 'http://hl7.org/fhir/ValueSet/observation-codes' },
           { name: 'coding', valueCoding: { system: 'http://loinc.org', code: '10727-6' } },
         ],
