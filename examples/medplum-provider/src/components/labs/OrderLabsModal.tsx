@@ -349,7 +349,10 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
                 name="requestingLocation"
                 defaultValue={draftDefaults?.requestingLocation}
                 onChange={setRequestingLocation}
-                searchCriteria={{ identifier: `${HEALTH_GORILLA_SYSTEM}|` }}
+                searchCriteria={{
+                  identifier: `${HEALTH_GORILLA_SYSTEM}|`,
+                  type: `${HEALTH_GORILLA_SYSTEM}/fhir/organization-type|PRL`,
+                }}
               />
             </Input.Wrapper>
             <PerformingLabInput
