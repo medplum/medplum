@@ -850,7 +850,9 @@ describe('SignInForm', () => {
       fireEvent.click(screen.getByText('Continue'));
     });
 
-    await waitFor(() => expect(assignSpy).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(assignSpy).toHaveBeenLastCalledWith(expect.stringContaining('https://legacy.example.com/authorize'))
+    );
     const url = new URL(assignSpy.mock.lastCall?.[0] as string);
     expect(url.origin + url.pathname).toBe('https://legacy.example.com/authorize');
     expect(JSON.parse(url.searchParams.get('state') as string)).toMatchObject({ domain: 'legacy.example.com' });
