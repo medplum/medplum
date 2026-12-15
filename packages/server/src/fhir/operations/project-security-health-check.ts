@@ -304,14 +304,14 @@ async function searchAll<T extends Resource>(
  * @param systemRepo - The system repository.
  * @param projectFilter - The filter for the project's memberships.
  * @param filters - The access policy filters.
- * @param keep - Keeps only the memberships it accepts, paging on until enough are found.
+ * @param keep - Keeps only the memberships it accepts, paging on in full-size pages until enough are found.
  * @returns Up to `MAX_FINDINGS_PER_CHECK` memberships, and whether the search found more.
  */
 async function searchActivePatientMemberships(
   systemRepo: SystemRepository,
   projectFilter: Filter,
   filters: Filter[],
-  keep: (membership: ProjectMembership) => boolean = () => true
+  keep?: (membership: ProjectMembership) => boolean
 ): Promise<PatientSearchResult> {
   const memberships: ProjectMembership[] = [];
   let searchRequest: SearchRequest<ProjectMembership> | undefined = {
@@ -323,11 +323,12 @@ async function searchActivePatientMemberships(
       ...filters,
     ],
     sortRules: [{ code: '_lastUpdated' }],
-    count: MAX_FINDINGS_PER_CHECK + 1,
+    count: keep ? DEFAULT_MAX_SEARCH_COUNT : MAX_FINDINGS_PER_CHECK + 1,
   };
   while (searchRequest && memberships.length <= MAX_FINDINGS_PER_CHECK) {
     const bundle: Bundle<ProjectMembership> = await systemRepo.search(searchRequest);
-    memberships.push(...(bundle.entry?.map((e) => e.resource as ProjectMembership).filter(keep) ?? []));
+    const page = bundle.entry?.map((e) => e.resource as ProjectMembership) ?? [];
+    memberships.push(...(keep ? page.filter(keep) : page));
     const next = bundle.link?.find((l) => l.relation === 'next')?.url;
     searchRequest = next ? parseSearchRequest<ProjectMembership>(next) : undefined;
   }

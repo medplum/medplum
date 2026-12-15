@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { createReference } from '@medplum/core';
+import { createReference, DEFAULT_MAX_SEARCH_COUNT, Operator } from '@medplum/core';
 import type {
   AccessPolicy,
   AsyncJob,
@@ -21,7 +21,7 @@ import { loadTestConfig } from '../../config/loader';
 import { getBinaryStorage } from '../../storage/loader';
 import { addTestUser, createTestProject, waitForAsyncJob, withTestContext } from '../../test.setup';
 import { readStreamToString } from '../../util/streams';
-import { getProjectSystemRepo } from '../repo';
+import { getProjectSystemRepo, Repository } from '../repo';
 import type { SecurityReport } from './utils/security-health-check';
 import { SECRET_MAX_AGE_DAYS } from './utils/security-health-check';
 
@@ -156,11 +156,11 @@ describe('Project $security-health-check', () => {
           membership: { reference: `ProjectMembership/${wildcardPatientMembership.id}` },
         }),
         expect.objectContaining({
-          code: 'policy-unresolved',
+          code: 'patient-policy-unresolved',
           membership: { reference: `ProjectMembership/${unresolvedPatientMembership.id}` },
         }),
         expect.objectContaining({
-          code: 'policy-unresolved',
+          code: 'patient-policy-unresolved',
           membership: { reference: `ProjectMembership/${partlyUnresolvedPatientMembership.id}` },
         }),
       ])
@@ -178,6 +178,22 @@ describe('Project $security-health-check', () => {
 
     expect(report.clients).toHaveLength(1);
     expect(report.clients[0]).toMatchObject({ name: 'Test Client Application', hasPolicy: false, secretAgeDays: 0 });
+  });
+
+  test('Scans for unresolved patient policies in full-size pages', async () => {
+    const search = vi.spyOn(Repository.prototype, 'search');
+    try {
+      const job = await runCheck(project.id, adminToken);
+      expect(job.status).toBe('completed');
+      const unresolvedSearch = search.mock.calls
+        .map(([searchRequest]) => searchRequest)
+        .find((r) =>
+          r.filters?.some((f) => f.code === 'access-policy' && f.operator === Operator.MISSING && f.value === 'false')
+        );
+      expect(unresolvedSearch?.count).toBe(DEFAULT_MAX_SEARCH_COUNT);
+    } finally {
+      search.mockRestore();
+    }
   });
 
   test('Forbidden for non-admins', async () => {
