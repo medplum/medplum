@@ -125,15 +125,26 @@ function parseQuantity(str: string): Quantity {
   return { value, unit };
 }
 
+const MIN_INTEGER = -(2 ** 31);
+const MAX_INTEGER = 2 ** 31 - 1;
+
 function negate(operand: TypedValue[]): TypedValue[] {
   if (operand.length < 1) {
     return [];
   }
-  const value = singleton(operand)?.value;
+  const typed = singleton(operand);
+  const value = typed?.value;
   if (isQuantity(value)) {
     return [{ type: PropertyType.Quantity, value: { ...value, value: -(value.value as number) } }];
+  } else if (typeof value === 'number') {
+    const result = -value;
+    if (typed?.type === PropertyType.integer && (result < MIN_INTEGER || result > MAX_INTEGER)) {
+      return [];
+    }
+    return [toTypedValue(result)];
+  } else {
+    throw new TypeError('Unexpected type for negation operand: ' + typeof value);
   }
-  return [toTypedValue(-(value as number))];
 }
 
 export function initFhirPathParserBuilder(): ParserBuilder {

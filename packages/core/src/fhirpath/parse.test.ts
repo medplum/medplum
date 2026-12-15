@@ -34,6 +34,17 @@ describe('FHIRPath parser', () => {
     expect(result).toStrictEqual([-17]);
   });
 
+  test('Unary minus on undefined throws error', () => {
+    expect(() => evalFhirPathTyped('-($this)', [{ type: 'undefined', value: undefined }])).toThrow(
+      'Unexpected type for negation operand: undefined'
+    );
+  });
+
+  test('Unary minus returns empty when result is outside the 32-bit integer range', () => {
+    expect(evalFhirPathTyped('-(-2147483648)', [])).toStrictEqual([]);
+    expect(evalFhirPath('-(-2147483647)', [])).toStrictEqual([2147483647]);
+  });
+
   test('Parser throws on missing closing parentheses', () => {
     expect(() => parseFhirPath('(2 + 1')).toThrow('Parse error: expected `)`');
   });
