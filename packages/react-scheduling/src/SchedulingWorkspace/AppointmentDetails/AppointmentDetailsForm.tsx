@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Alert, Button, Divider, Stack, Text } from '@mantine/core';
+import { Alert, Button, Divider, Stack } from '@mantine/core';
 import type { WithId } from '@medplum/core';
 import {
   extractServiceTypeReferences,
@@ -23,6 +23,7 @@ import {
 } from '../../AppointmentFinder/AppointmentFinder.requirements';
 import { AppointmentNotesInput } from '../../AppointmentFinder/AppointmentNotesInput';
 import { BookingRequirementFields } from '../../AppointmentFinder/BookingRequirementFields';
+import { VersionConflictAlert } from '../../VersionConflictAlert';
 import classes from './AppointmentDetails.module.css';
 import { buildAppointmentUpdate, isEdited, readRequirementValues } from './AppointmentDetails.utils';
 
@@ -170,19 +171,7 @@ export function AppointmentDetailsForm(props: AppointmentDetailsFormProps): JSX.
       )}
       <Stack gap="sm" className={classes.actions}>
         <Divider />
-        {conflict && (
-          <Alert color="orange" title="This appointment changed since you opened it">
-            <Stack gap="sm" align="flex-start">
-              <Text size="sm">
-                A newer version was saved somewhere else, so nothing here was written over it. Reload to see the latest
-                version. Your changes here will be discarded.
-              </Text>
-              <Button size="xs" variant="light" color="orange" loading={reloading} onClick={reload}>
-                Reload
-              </Button>
-            </Stack>
-          </Alert>
-        )}
+        {conflict && <VersionConflictAlert subject="This appointment" reloading={reloading} onReload={reload} />}
         {saveError !== undefined && !conflict && (
           <Alert color="red" title="Could not save this appointment">
             {normalizeErrorString(saveError)}
