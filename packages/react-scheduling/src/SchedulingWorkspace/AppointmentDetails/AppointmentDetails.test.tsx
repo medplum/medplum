@@ -605,6 +605,38 @@ describe('AppointmentDetails', () => {
     expect((await medplum.readResource('Appointment', BOOKED_APPOINTMENT.id)).comment).toBeUndefined();
   });
 
+  test('refuses to cancel over a change made since the form opened, and reloads to it', async () => {
+    const post = vi.spyOn(medplum, 'post');
+    const notify = vi.spyOn(medplum, 'notifyResourceModified');
+    const onCancelled = vi.fn();
+    const opened = await medplum.readResource('Appointment', BOOKED_APPOINTMENT.id);
+    const { rerender } = renderDetails(opened, onCancelled);
+    await openCancellation();
+    await chooseReason();
+
+    // Someone else edits the notes, and the newer version reaches the open form.
+    const changed = await medplum.updateResource({ ...opened, comment: 'Bring prior films and reports' });
+    rerender(<AppointmentDetails appointment={changed} onCancelled={onCancelled} onReschedule={vi.fn()} />);
+    await userEvent.click(confirmButton() as HTMLElement);
+
+    // Checked against the version the notes were filled from, not the newer one.
+    expect(await screen.findByText('This appointment changed since you opened it')).toBeInTheDocument();
+    expect(post.mock.calls[0][3]).toEqual({ headers: { 'If-Match': `W/"${opened.meta?.versionId}"` } });
+    expect(onCancelled).not.toHaveBeenCalled();
+    expect((await medplum.readResource('Appointment', BOOKED_APPOINTMENT.id)).status).toBe('booked');
+    // Confirming again would be refused again, so Reload is the only way on.
+    expect(confirmButton()).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reload' }));
+
+    // Back on the details, which a fresh cancellation would start from.
+    expect(await screen.findByRole('button', { name: 'Cancel Appointment' })).toBeInTheDocument();
+    expect(confirmButton()).not.toBeInTheDocument();
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ resourceType: 'Appointment', operation: 'update', id: changed.id })
+    );
+  });
+
   test('confirming a pending appointment books it through $confirm', async () => {
     const notify = vi.spyOn(medplum, 'notifyResourceModified');
     const onConfirmed = vi.fn();

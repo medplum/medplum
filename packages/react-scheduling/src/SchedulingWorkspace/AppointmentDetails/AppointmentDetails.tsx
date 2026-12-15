@@ -8,7 +8,11 @@ import {
   getExtension,
   getExtensionValue,
   getPrimaryProvider,
+  getStatus,
+  isGone,
+  isNotFound,
   normalizeErrorString,
+  OperationOutcomeError,
   RecurrenceIdExtensionURI,
   RecurrenceTemplateExtensionURI,
   resolveId,
@@ -39,6 +43,7 @@ import { APPOINTMENT_CANCELLATION_REASON_VALUE_SET } from '../../constants';
 import { getMedicalRecordNumber } from '../../patients';
 import { ServiceTypeDisplay } from '../../ServiceTypeDisplay';
 import { partitionServiceTypes } from '../../serviceTypes';
+import { VersionConflictAlert } from '../../VersionConflictAlert';
 import { Detail } from '../Detail';
 import {
   EDIT_WINDOW_HOURS,
@@ -60,6 +65,8 @@ export interface AppointmentCancelFormProps {
    * hold up the cancellation only once they are edited.
    */
   readonly commentMaxLength?: number;
+  /** Called once a reload has discarded the cancellation, after `$cancel` refused a stale version. */
+  readonly onReloaded: () => void;
 }
 
 export interface AppointmentDetailsProps {
@@ -84,12 +91,15 @@ export interface AppointmentDetailsProps {
 }
 
 export function AppointmentCancelForm(props: AppointmentCancelFormProps): JSX.Element {
-  const { appointment, onCancelled, cancellationReasonValueSet, commentMaxLength } = props;
+  const { appointment, onCancelled, cancellationReasonValueSet, commentMaxLength, onReloaded } = props;
   const medplum = useMedplum();
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<unknown>();
+  const [reloading, setReloading] = useState(false);
   const [reason, setReason] = useState<CodeableConcept>();
   const [comment, setComment] = useState(appointment.comment ?? '');
+  // The notes were filled from this version, so the cancellation must not land on a newer one.
+  const [openedVersionId] = useState(appointment.meta?.versionId);
 
   const trimmedComment = comment.trim();
   const commentEdited = trimmedComment !== (appointment.comment ?? '');
@@ -111,7 +121,9 @@ export function AppointmentCancelForm(props: AppointmentCancelFormProps): JSX.El
       }
       const cancelled = await medplum.post<WithId<Appointment>>(
         medplum.fhirUrl('Appointment', appointment.id, '$cancel'),
-        { resourceType: 'Parameters', parameter } satisfies Parameters
+        { resourceType: 'Parameters', parameter } satisfies Parameters,
+        undefined,
+        openedVersionId ? { headers: { 'If-Match': `W/"${openedVersionId}"` } } : undefined
       );
 
       // `$cancel` is a custom operation, so the MedplumClient cannot tell what it changed.
@@ -143,9 +155,35 @@ export function AppointmentCancelForm(props: AppointmentCancelFormProps): JSX.El
     }
   }
 
+  // Puts the appointment as the server now holds it into the workspace, discarding the cancellation.
+  async function reload(): Promise<void> {
+    setReloading(true);
+    try {
+      const latest = await medplum.readResource('Appointment', appointment.id, { cache: 'no-cache' });
+      medplum.notifyResourceModified({
+        resourceType: 'Appointment',
+        operation: 'update',
+        id: latest.id,
+        resource: latest,
+      });
+      onReloaded();
+    } catch (error) {
+      if (error instanceof OperationOutcomeError && (isNotFound(error.outcome) || isGone(error.outcome))) {
+        medplum.notifyResourceModified({ resourceType: 'Appointment', operation: 'delete', id: appointment.id });
+        return;
+      }
+      setCancelError(error);
+    } finally {
+      setReloading(false);
+    }
+  }
+
+  const conflict = cancelError instanceof OperationOutcomeError && getStatus(cancelError.outcome) === 412;
+
   return (
     <>
-      {cancelError !== undefined && (
+      {conflict && <VersionConflictAlert subject="This appointment" reloading={reloading} onReload={reload} />}
+      {cancelError !== undefined && !conflict && (
         <Alert color="red" title="Could not cancel this appointment">
           {normalizeErrorString(cancelError)}
         </Alert>
@@ -163,7 +201,7 @@ export function AppointmentCancelForm(props: AppointmentCancelFormProps): JSX.El
         onChange={setReason}
       />
       <AppointmentNotesInput value={comment} maxLength={commentMaxLength} onChange={setComment} />
-      <Button color="red" loading={cancelling} disabled={!reason || commentTooLong} onClick={cancel}>
+      <Button color="red" loading={cancelling} disabled={!reason || commentTooLong || conflict} onClick={cancel}>
         Confirm Cancellation
       </Button>
     </>
@@ -310,6 +348,7 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
             onCancelled={innerOnCancelled}
             cancellationReasonValueSet={props.cancellationReasonValueSet}
             commentMaxLength={commentMaxLength}
+            onReloaded={() => setCancelling(false)}
           />
           <Button variant="default" onClick={() => setCancelling(false)}>
             Back to Appointment Details
