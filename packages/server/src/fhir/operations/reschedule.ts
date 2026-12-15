@@ -34,6 +34,7 @@ import {
   buildAppointmentSlots,
   getSchedulingParametersGroup,
   getSlotWriterRepo,
+  markSlotsTentative,
   validateAllAvailability,
 } from './utils/scheduling';
 import { extractCommonParameters } from './utils/scheduling-parameters';
@@ -187,11 +188,7 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
 
       // A 'pending' appointment holds its time tentatively; keep that after the move
       if (existingAppointment.status === 'pending') {
-        for (const slot of slots) {
-          if (slot.status === 'busy') {
-            slot.status = 'busy-tentative';
-          }
-        }
+        markSlotsTentative(slots);
       }
 
       const existingSlots = await txRepo

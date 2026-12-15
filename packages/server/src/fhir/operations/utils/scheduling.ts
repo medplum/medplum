@@ -513,6 +513,20 @@ export function buildAppointmentSlots(params: {
   return slots;
 }
 
+/**
+ * Marks the appointment's own `busy` Slots `busy-tentative`, as held by a `pending` Appointment.
+ * Buffer Slots stay `busy-unavailable`.
+ *
+ * @param slots - The Slots to mark, modified in place
+ */
+export function markSlotsTentative(slots: Slot[]): void {
+  for (const slot of slots) {
+    if (slot.status === 'busy') {
+      slot.status = 'busy-tentative';
+    }
+  }
+}
+
 export function assertAllLoaded<T extends Resource>(
   objects: WithPath<T | Error>[],
   message: string
