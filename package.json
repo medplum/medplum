@@ -43,7 +43,7 @@
     "@microsoft/api-documenter": "7.30.22",
     "@microsoft/api-extractor": "7.61.0",
     "@types/jsdom": "30.0.0",
-    "@types/node": "22.20.8",
+    "@types/node": "24.19.5",
     "@vitejs/plugin-react": "6.3.1",
     "@vitest/coverage-v8": "4.1.12",
     "esbuild": "0.28.2",
