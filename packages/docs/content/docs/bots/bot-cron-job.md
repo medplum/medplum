@@ -118,7 +118,9 @@ lets a shared project publish a Bot once and each customer project schedule it:
   linked or not — it chooses the access policy the run assumes, so allowing it would let one project
   borrow another's privileges.
 - The Bot lives in the shared project, which the customer project must link to. If the shared
-  project sets `exportedResourceType`, it has to include `Bot`. The shared project does not itself
+  project sets `exportedResourceType`, it has to include `Bot`; starting in Medplum v6, the shared
+  project must set it, because omitting it
+  [exports nothing](/docs/access/projects#exported-resource-types-v6). The shared project does not itself
   need the `bots` feature to publish a Bot others run — that feature is checked against
   `onBehalfOf`'s project, since that is where the run executes — but it does need it to deploy one.
 - The customer project still needs a `ProjectMembership` of its own for that Bot to point
