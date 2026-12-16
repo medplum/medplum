@@ -470,7 +470,7 @@ describe('OrderLabsModal', () => {
     });
 
     await waitFor(() => {
-      expect(notifications.showErrorNotification).toHaveBeenCalledWith(error);
+      expect(notifications.showErrorNotification).toHaveBeenCalledWith('Submission failed');
     });
 
     expect(showNotification).not.toHaveBeenCalledWith(
@@ -504,7 +504,7 @@ describe('OrderLabsModal', () => {
     });
 
     await waitFor(() => {
-      expect(notifications.showErrorNotification).toHaveBeenCalledWith(botError);
+      expect(notifications.showErrorNotification).toHaveBeenCalledWith('Bot execution failed');
     });
 
     expect(showNotification).not.toHaveBeenCalledWith(
