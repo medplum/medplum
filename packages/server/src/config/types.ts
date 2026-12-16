@@ -457,7 +457,8 @@ export type WorkerName =
   | 'post-deploy-migration'
   | 'set-accounts'
   | 'lambda-cleaner'
-  | 'dicom';
+  | 'dicom'
+  | 'ccda-validate';
 
 export interface MedplumWorkersConfig {
   /**
