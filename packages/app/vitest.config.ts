@@ -43,6 +43,7 @@ export default defineConfig({
         url: 'http://localhost/',
       },
     },
+    execArgv: ['--no-experimental-webstorage'],
     setupFiles: ['./src/test.setup.ts'],
     testTimeout: 120_000,
     pool: 'threads',

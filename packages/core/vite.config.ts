@@ -13,7 +13,15 @@ export default defineConfig({
     environment: 'jsdom',
     pool: 'threads',
     projects: [
-      { extends: true, test: { name: '@medplum/core', include: ['src/**/*.test.ts'] } },
+      {
+        extends: true,
+        test: {
+          name: '@medplum/core',
+          include: ['src/**/*.test.ts'],
+          // Only jsdom needs this; core-node keeps Node's own Web Storage
+          execArgv: ['--no-experimental-webstorage'],
+        },
+      },
       // Tests of code that must also work without jsdom
       {
         extends: true,

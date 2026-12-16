@@ -19,6 +19,7 @@ export default defineConfig({
   test: {
     maxWorkers: process.env.TEST_MAX_WORKERS ?? '75%',
     environment: 'jsdom',
+    execArgv: ['--no-experimental-webstorage'],
     setupFiles: ['./src/test.setup.ts'],
     globals: true,
     testTimeout: 120000,

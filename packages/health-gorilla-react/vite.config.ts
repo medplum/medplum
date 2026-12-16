@@ -12,6 +12,7 @@ const vitestConfig = defineVitestConfig({
     maxWorkers: process.env.TEST_MAX_WORKERS ?? '75%',
     globals: true,
     environment: 'jsdom',
+    execArgv: ['--no-experimental-webstorage'],
     setupFiles: './src/test.setup.ts',
     pool: 'threads',
   },
