@@ -2050,6 +2050,26 @@ export class Repository extends FhirRepository implements Disposable {
       deletedIds.length
     );
     await this.resourceCap()?.deleted(deletedIds.length);
+
+    // Log only, like search: one AuditEvent per 1000 expunged resources
+    for (let i = 0; i < deletedIds.length; i += 1000) {
+      logAuditEvent(
+        createAuditEvent(
+          RestfulOperationType,
+          DeleteInteraction,
+          this.context.projects?.[0],
+          this.context.author,
+          this.context.remoteAddress,
+          AuditEventOutcome.Success,
+          {
+            entityDetail: deletedIds
+              .slice(i, i + 1000)
+              .map((id) => ({ type: 'expunged', valueString: `${resourceType}/${id}` })),
+            client: this.context.client,
+          }
+        )
+      );
+    }
   }
 
   /**

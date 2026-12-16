@@ -277,12 +277,13 @@ describe('FHIR Rate Limits', () => {
     await initApp(app, config);
     const { accessToken, project, membership } = await createTestProject({ withAccessToken: true, withClient: true });
 
+    // Taken before the request: a request in this minute or the next one both write this bucket
+    const nextBucket = Math.floor(Date.now() / 60_000) + 1;
     const res = await request(app).get('/fhir/R4/Patient').auth(accessToken, { type: 'bearer' }).send();
     expect(res).toHaveStatus(200);
 
     // Check that the next minute bucket also has the membership
     const redis = getRateLimitRedis();
-    const nextBucket = Math.floor(Date.now() / 60_000) + 1;
     const nextKey = getActiveRateLimitKey(project.id, nextBucket);
     const members = await redis.zrevrange(nextKey, 0, -1, 'WITHSCORES');
 

@@ -57,6 +57,8 @@ export interface ElementType {
   code: string;
   targetProfile?: string[];
   profile?: string[];
+  /** Set when a standards-status extension marks this type deprecated, e.g. one type of a choice element. */
+  deprecated?: boolean;
 }
 
 export interface Constraint {
@@ -103,6 +105,8 @@ const PROFILE_SCHEMAS_BY_URL: { [profileUrl: string]: InternalTypeSchema } = Obj
 // Since profiles alter the schemas of their elements, a mapping of type names to schemas
 // is maintained per profile URL
 const PROFILE_DATA_TYPES: { [profileUrl: string]: DataTypesMap } = Object.create(null);
+
+const STANDARDS_STATUS_URL = 'http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status';
 
 // Special case names for StructureDefinitions that are technically "profiles", but are used as base types.
 // This is for backwards compatibility with R4 StructureDefinitions that are used as base types.
@@ -495,11 +499,11 @@ class StructureDefinitionParser {
         code = type.code ?? '';
       }
 
-      return {
-        code,
-        targetProfile: type.targetProfile,
-        profile: type.profile,
-      };
+      const result: ElementType = { code, targetProfile: type.targetProfile, profile: type.profile };
+      if (getExtension(type, STANDARDS_STATUS_URL)?.valueCode === 'deprecated') {
+        result.deprecated = true;
+      }
+      return result;
     });
   }
 

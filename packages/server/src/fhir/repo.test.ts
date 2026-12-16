@@ -1872,6 +1872,27 @@ describe('FHIR Repo', () => {
         }));
     });
 
+    test('Logs an AuditEvent listing the expunged resources', () =>
+      withTestContext(async () => {
+        const [p1, p2] = await createPatients(systemRepo, 2);
+        const prevLogAuditEvents = getConfig().logAuditEvents;
+        getConfig().logAuditEvents = true;
+        const writeSpy = vi.spyOn(globalLogger, 'write' as any).mockImplementation(() => undefined);
+        try {
+          await systemRepo.expungeResources('Patient', [p1.id, p2.id]);
+          const log = writeSpy.mock.calls.map((call) => call[0] as string).find((s) => s.includes('expunged'));
+          const auditEvent = JSON.parse(log as string) as AuditEvent;
+          expect(auditEvent.subtype?.[0].code).toBe('delete');
+          expect(auditEvent.entity?.[0].detail).toContainExactly([
+            { type: 'expunged', valueString: `Patient/${p1.id}` },
+            { type: 'expunged', valueString: `Patient/${p2.id}` },
+          ]);
+        } finally {
+          getConfig().logAuditEvents = prevLogAuditEvents;
+          writeSpy.mockRestore();
+        }
+      }));
+
     test('Expunged tombstone has gone semantics after the resource ID is recreated', () =>
       withTestContext(async () => {
         const patient = await createPatient(systemRepo);
