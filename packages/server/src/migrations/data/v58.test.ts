@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import type { AsyncJob, Bot } from '@medplum/fhirtypes';
+import type { AsyncJob, Bot, Timing } from '@medplum/fhirtypes';
 import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { getShardSystemRepo } from '../../fhir/repo';
@@ -50,6 +50,14 @@ describe('Post-deploy migration v58', () => {
         { ...numericString, cronString: 12345 as unknown as string },
         { event: ['2026-01-01T00:00:00Z'] }
       );
+      // Malformed timings the cron worker still converts keep that schedule, and are logged for review
+      const stringTiming = await writeLegacyBotCronTiming(
+        await repo.createResource<Bot>({ resourceType: 'Bot' }),
+        '0 * * * *' as unknown as Timing
+      );
+      const unknownDay = await writeLegacyBotCronTiming(await repo.createResource<Bot>({ resourceType: 'Bot' }), {
+        repeat: { period: 1, periodUnit: 'd', dayOfWeek: ['xyz'] },
+      } as unknown as Timing);
       // A timing that converts to an invalid string ran nothing, so neither field survives
       const invalidTiming = await writeLegacyBotCronTiming(
         await repo.createResource<Bot>({ resourceType: 'Bot', cronString: '0 0 * * *' }),
@@ -65,12 +73,16 @@ describe('Post-deploy migration v58', () => {
       expect(await read(timingOnly)).toMatchObject({ cronString: '*/48 * * * 1,3,5' });
       expect(await read(timingOverridesString)).toMatchObject({ cronString: '0 */12 * * *' });
       expect(await read(timingWithoutRepeat)).toMatchObject({ cronString: '0 0 * * *' });
+      expect(await read(stringTiming)).toMatchObject({ cronString: '0 */24 * * *' });
+      expect(await read(unknownDay)).toMatchObject({ cronString: '0 */24 * * ' });
       const migrated = [
         timingOnly,
         timingOverridesString,
         timingWithoutRepeat,
         invalidString,
         numericString,
+        stringTiming,
+        unknownDay,
         invalidTiming,
       ];
       for (const bot of migrated) {
@@ -91,6 +103,12 @@ describe('Post-deploy migration v58', () => {
         'Dropping Bot.cronString that never ran',
         expect.objectContaining({ botId: numericString.id, cronString: 12345 })
       );
+      for (const bot of [stringTiming, unknownDay]) {
+        expect(warnSpy).toHaveBeenCalledWith(
+          'Keeping schedule converted from a malformed Bot.cronTiming',
+          expect.objectContaining({ botId: bot.id })
+        );
+      }
       for (const bot of [timingOnly, timingWithoutRepeat, stringOnly]) {
         expect(warnSpy).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ botId: bot.id }));
       }

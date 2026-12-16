@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   DEFAULT_MAX_SEARCH_COUNT,
+  isObject,
   isValidCronString,
   normalizeErrorString,
   OperationOutcomeError,
@@ -10,7 +11,7 @@ import {
 import type { Bot } from '@medplum/fhirtypes';
 import type { SystemRepository } from '../../fhir/repo';
 import { getLogger } from '../../logger';
-import { convertTimingToCron } from '../../workers/cron';
+import { convertTimingToCron, daysOfWeekConversion } from '../../workers/cron';
 import { prepareCustomMigrationJobData, runCustomMigration } from '../../workers/post-deploy-migration';
 import type { MigrationActionResult } from '../types';
 import type { CustomPostDeployMigration } from './types';
@@ -76,11 +77,39 @@ function moveCronTimingToCronString(bot: Bot): Bot {
     });
   }
   if (converted && converted !== result.cronString) {
-    // Only an illegal Timing (e.g. a negative period) gets here
+    // Only a malformed Timing gets here, e.g. a negative period or an unknown dayOfWeek code
     getLogger().warn('Dropping Bot.cronTiming that converts to an invalid cron string', {
       botId: bot.id,
       cronString: converted,
     });
   }
+  if (converted && converted === result.cronString && !isWellFormedTiming(bot.cronTiming)) {
+    // The Bot already runs on this schedule, so it is kept, but it came from malformed data and may not be intended
+    getLogger().warn('Keeping schedule converted from a malformed Bot.cronTiming', {
+      botId: bot.id,
+      cronTiming: bot.cronTiming,
+      cronString: converted,
+    });
+  }
   return result;
+}
+
+// Whether the fields convertTimingToCron reads have the types and codes it expects
+function isWellFormedTiming(timing: unknown): boolean {
+  if (!isObject(timing) || Array.isArray(timing)) {
+    return false;
+  }
+  const repeat = timing.repeat;
+  if (repeat === undefined) {
+    return true;
+  }
+  if (!isObject(repeat) || Array.isArray(repeat)) {
+    return false;
+  }
+  const { period, dayOfWeek } = repeat;
+  return (
+    (period === undefined || typeof period === 'number') &&
+    (dayOfWeek === undefined ||
+      (Array.isArray(dayOfWeek) && dayOfWeek.every((day) => Object.hasOwn(daysOfWeekConversion, day))))
+  );
 }
