@@ -62,7 +62,7 @@ import { AuditEventOutcome, createAuditEvent, ReadInteraction, RestfulOperationT
 import * as workersModule from '../workers';
 import { getRepoForLogin } from './accesspolicy';
 import type { SystemRepository } from './repo';
-import { getShardSystemRepo, Repository } from './repo';
+import { getPermittedProjectIds, getShardSystemRepo, Repository } from './repo';
 import { repoAccess } from './repository/access-tracker';
 import { buildResourceCacheDelete, getResourceCacheEntry, writeResourceCache } from './repository/resource-cache';
 import { ExpungedHistoryTag } from './repository/row-builder';
@@ -2506,6 +2506,29 @@ describe('FHIR Repo', () => {
         new OperationOutcomeError(notFound)
       );
     }));
+
+  test('Warns once per window when a linked project relies on the pre-v6 exportedResourceType default', () => {
+    const message =
+      'Linked project does not set exportedResourceType; Medplum v6 will export no resource types from it';
+    const project: WithId<Project> = { resourceType: 'Project', id: randomUUID() };
+    const unscoped: WithId<Project> = { resourceType: 'Project', id: randomUUID() };
+    const scoped: WithId<Project> = { resourceType: 'Project', id: randomUUID(), exportedResourceType: ['ValueSet'] };
+    const warnSpy = vi.spyOn(globalLogger, 'warn');
+    try {
+      expect(getPermittedProjectIds([project, unscoped, scoped], 'ValueSet')).toStrictEqual([
+        project.id,
+        unscoped.id,
+        scoped.id,
+      ]);
+      expect(getPermittedProjectIds([project, unscoped, scoped], 'Patient')).toStrictEqual([project.id, unscoped.id]);
+      expect(getPermittedProjectIds([project, unscoped, scoped], 'Project')).toHaveLength(3);
+      expect(warnSpy.mock.calls.filter(([msg]) => msg === message)).toStrictEqual([
+        [message, { projectId: project.id, linkedProjectId: unscoped.id, suppressed: 0 }],
+      ]);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 
   test('Project.exportedResourceType allows resources in primary project', () =>
     withTestContext(async () => {

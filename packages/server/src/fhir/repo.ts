@@ -179,6 +179,7 @@ import type { Expression, PgQueryable } from './sql';
 import { Condition, Constant, DeleteQuery, Disjunction, InsertQuery, SelectQuery } from './sql';
 
 const accountsChangeLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
+const unscopedLinkedProjectLogThrottle = new LogThrottle(60 * 60 * 1000); // 1 hour window
 
 function hasAccountReferences(meta: Meta | undefined): boolean {
   return !!(meta?.account || meta?.accounts?.length);
@@ -294,13 +295,25 @@ export function getPermittedProjectIds(
     const project = projects[i];
     if (
       resourceType === 'Project' || // When searching for projects, include all projects
-      !project.exportedResourceType?.length || // Include projects that do not specify exported resource types
       project.exportedResourceType?.includes(resourceType as ResourceType) // Include projects that export resourceType
     ) {
+      projectIds.push(project.id);
+    } else if (!project.exportedResourceType?.length) {
+      // Include projects that do not specify exported resource types; v6 excludes them instead (#9043)
+      logUnscopedLinkedProject(projects[0].id, project.id);
       projectIds.push(project.id);
     }
   }
   return projectIds;
+}
+
+function logUnscopedLinkedProject(projectId: string, linkedProjectId: string): void {
+  unscopedLinkedProjectLogThrottle.maybeLog(linkedProjectId, (suppressed) =>
+    getLogger().warn(
+      'Linked project does not set exportedResourceType; Medplum v6 will export no resource types from it',
+      { projectId, linkedProjectId, suppressed }
+    )
+  );
 }
 
 /**
