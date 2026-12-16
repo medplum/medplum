@@ -233,15 +233,15 @@ describe('useBookingDraft', () => {
       expect(result.current.manualTimeNotOffered).toBe(true);
     });
 
-    test('Takes a typed time the search offers as that offered time', async () => {
-      offer(offered('2026-08-17T14:00:00.000Z', 30));
+    test('Takes a typed time `$find` offers as that offered time, on any day', async () => {
+      offer(offered('2026-08-19T14:00:00.000Z', 30));
       const { result } = await renderDraft(BYPASSING);
 
-      await enterManualTime(result, '2026-08-17T14:00:00.000Z', 30);
+      await enterManualTime(result, '2026-08-19T14:00:00.000Z', 30);
       expect(result.current.manual).toBe(false);
-      expect(result.current.picked).toBe(result.current.search.timeResultsByDay[0].groups[0].appointments[0]);
+      expect(result.current.picked).toEqual(offered('2026-08-19T14:00:00.000Z', 30));
 
-      await enterManualTime(result, '2026-08-17T14:00:00.000Z', 45);
+      await enterManualTime(result, '2026-08-19T14:00:00.000Z', 45);
       expect(result.current.manual).toBe(true);
       expect(result.current.picked).toBeUndefined();
     });

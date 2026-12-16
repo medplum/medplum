@@ -368,9 +368,11 @@ describe('AppointmentBookingForm', () => {
       await fillWithoutTime();
       await chooseFirstOfferedTime();
       await typeDuration('45');
+      await settleAutocomplete();
       expect(pressedTimeButtons()).toHaveLength(0);
 
       await typeDuration('30');
+      await settleAutocomplete();
       expect(pressedTimeButtons()).toHaveLength(1);
       await clickBook();
       expect(bookCount(post)).toBe(1);

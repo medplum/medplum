@@ -23,7 +23,6 @@ import {
 import {
   formatZonedDateTimeInput,
   getAppointmentActors,
-  getAppointmentKey,
   getDurationMinutes,
   parseZonedDateTimeInput,
   startOfDay,
@@ -35,7 +34,7 @@ import type { BookingConflict } from './findConflicts';
 import { findBookingConflicts } from './findConflicts';
 import type { UseDaySearchResult } from './useDaySearch';
 import { floorToNow, useDaySearch } from './useDaySearch';
-import { useManualTimeNotOffered } from './useManualTimeNotOffered';
+import { useManualTimeOffer } from './useManualTimeOffer';
 import { getRescheduleDurationMinutes } from './writeElevatedReschedule';
 
 // The site decides which visit types and actors can be asked for, and the visit type which
@@ -194,7 +193,7 @@ export interface BookingDraft {
   readonly month: Date | undefined;
   /** The time that would be booked, picked from the search or typed. */
   readonly chosen: Appointment | undefined;
-  /** True when the chosen time was typed and the search does not offer it. */
+  /** True when the chosen time was typed and `$find`, asked once typing pauses, hasn't offered it. */
   readonly manual: boolean;
   /** The chosen time, when the search offers it, whether picked or typed. */
   readonly picked: Appointment | undefined;
@@ -390,22 +389,18 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   });
   const { reset: resetDaySearch, refresh: refreshDaySearch, chooseDayRange, timeResultsByDay } = daySearch;
 
-  const offeredTimesByKey = useMemo(
-    () =>
-      new Map(
-        timeResultsByDay.flatMap((day) =>
-          day.groups.flatMap((group) =>
-            group.appointments.map((appointment) => [getAppointmentKey(appointment), appointment] as const)
-          )
-        )
-      ),
-    [timeResultsByDay]
-  );
+  // Asked once typing pauses, like the conflicts, so it doesn't flicker as each keystroke lands.
+  const { offered: offeredTypedTime, notOffered: manualTimeNotOffered } = useManualTimeOffer({
+    proposal: choice === debouncedChoice ? debouncedChoice : undefined,
+    service,
+    combination: combinations[0],
+    candidates: manualCandidates,
+    ignoreAppointment,
+  });
 
   const typedTimeChosen = choice !== undefined && choice === manualChoice;
-  // A typed time the search offers is that offered time: shown among them and checked by `$book`,
+  // A typed time `$find` offers is that offered time: shown among them and checked by `$book`,
   // until its start, length or schedules move it off them.
-  const offeredTypedTime = typedTimeChosen ? offeredTimesByKey.get(getAppointmentKey(choice)) : undefined;
   const chosen = offeredTypedTime ?? choice;
   const manual = typedTimeChosen && !offeredTypedTime;
   // A time picked from the search fills the fields, so adjusting it starts from there.
@@ -710,15 +705,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       active = false;
     };
   }, [medplum, chosen, debouncedChoice, service, manualCandidates, ignoreAppointment]);
-
-  // Asked once typing pauses, like the conflicts, so it doesn't flicker as each keystroke lands.
-  const manualTimeNotOffered = useManualTimeNotOffered({
-    proposal: chosen === debouncedChoice ? debouncedChoice : undefined,
-    service,
-    combination: combinations[0],
-    candidates: manualCandidates,
-    ignoreAppointment,
-  });
 
   // Re-takes everything read once at mount, or a reset draft would stay dirty, propose against
   // the old opening, or search the old days. Stabilized because, besides what never changes, it

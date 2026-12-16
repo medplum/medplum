@@ -14,7 +14,18 @@ const MINUTE_MS = 60 * 1000;
 
 const NO_COMBINATIONS: readonly ActorCombination[] = [];
 
-export interface ManualTimeNotOfferedOptions {
+/** What `$find` says about a typed time. */
+export interface ManualTimeOffer {
+  /** The time `$find` offers with the typed time's start, end and actors, once it has answered. */
+  readonly offered: Appointment | undefined;
+  /** True once `$find` has answered without offering the time, or a schedule refused it. */
+  readonly notOffered: boolean;
+}
+
+const UNANSWERED: ManualTimeOffer = { offered: undefined, notOffered: false };
+const REFUSED: ManualTimeOffer = { offered: undefined, notOffered: true };
+
+export interface ManualTimeOfferOptions {
   /** The typed time to ask about, or undefined while there is none or it is still being typed. */
   readonly proposal: Appointment | undefined;
   readonly service: WithId<HealthcareService> | undefined;
@@ -33,9 +44,9 @@ export interface ManualTimeNotOfferedOptions {
  * the days on show and stops at its count.
  *
  * @param options - The typed time, and what it is booked for and held on.
- * @returns True once `$find` has answered without offering the time, or refused to search it.
+ * @returns The answer, which says nothing until `$find` answers or when the request fails.
  */
-export function useManualTimeNotOffered(options: ManualTimeNotOfferedOptions): boolean {
+export function useManualTimeOffer(options: ManualTimeOfferOptions): ManualTimeOffer {
   const { proposal, service, combination, candidates, ignoreAppointment } = options;
   const range = useMemo(() => getManualTimeWindow(proposal, service, candidates), [proposal, service, candidates]);
   const answer = useProposedAppointments({
@@ -49,13 +60,14 @@ export function useManualTimeNotOffered(options: ManualTimeNotOfferedOptions): b
   });
 
   if (!proposal || answer.requestCount === 0 || answer.loading) {
-    return false;
+    return UNANSWERED;
   }
   if (answer.error) {
-    return isRefusedBySchedule(answer.error);
+    return isRefusedBySchedule(answer.error) ? REFUSED : UNANSWERED;
   }
   const key = getAppointmentKey(proposal);
-  return !answer.appointments.some((appointment) => getAppointmentKey(appointment) === key);
+  const offered = answer.appointments.find((appointment) => getAppointmentKey(appointment) === key);
+  return { offered, notOffered: !offered };
 }
 
 /**
