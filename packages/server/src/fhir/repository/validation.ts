@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { TypedValueWithPath, ValidatorOptions } from '@medplum/core';
+import type { Filter, TypedValueWithPath, ValidatorOptions, WithId } from '@medplum/core';
 import {
   AccessPolicyInteraction,
   badRequest,
@@ -19,6 +19,7 @@ import type {
   Cron,
   DicomInstance,
   OperationOutcomeIssue,
+  Project,
   ProjectMembership,
   Reference,
   Resource,
@@ -26,12 +27,15 @@ import type {
   ValueSet,
 } from '@medplum/fhirtypes';
 import { getConfig } from '../../config/loader';
+import { syntheticR4Project } from '../../constants';
 import { getLogger } from '../../logger';
 import { recordHistogramValue } from '../../otel/otel';
+import { getAllowedProjects } from '../accesspolicy';
 import { validateResourceWithJsonSchema } from '../jsonschema';
 import { findTerminologyResource } from '../operations/utils/terminology';
 import { validateCodingInValueSet } from '../operations/valuesetvalidatecode';
 import type { Repository } from '../repo';
+import { getGlobalSystemRepo, getPermittedProjectIds } from '../repo';
 
 /**
  * Validates a resource against the current project configuration.
@@ -257,9 +261,27 @@ async function validateProfiles(
   options?: ValidatorOptions
 ): Promise<void> {
   const logger = getLogger();
+
+  // Super admins are not restricted by the repository, so scope profile lookup to the resource's project
+  let projectIds: string[] | undefined;
+  if (repo.isSuperAdmin()) {
+    const projects: WithId<Project>[] = [];
+    const projectId = resource.meta?.project ?? repo.currentProject()?.id;
+    if (projectId) {
+      // Project lives on the global shard, which may differ from the shard of any transaction open on `repo`
+      using globalRepo = getGlobalSystemRepo();
+      const [project] = await globalRepo.readReferences<Project>([{ reference: `Project/${projectId}` }]);
+      if (isResource(project)) {
+        projects.push(...(await getAllowedProjects(project, globalRepo)));
+      }
+    }
+    projects.push(syntheticR4Project);
+    projectIds = getPermittedProjectIds(projects, 'StructureDefinition');
+  }
+
   for (const url of profileUrls) {
     const loadStart = process.hrtime.bigint();
-    const profile = await loadProfile(repo, url);
+    const profile = await loadProfile(repo, url, projectIds);
     const loadTime = Number(process.hrtime.bigint() - loadStart);
     if (!profile) {
       logger.warn('Unknown profile referenced', {
@@ -333,17 +355,20 @@ async function validateTerminology(
   }
 }
 
-async function loadProfile(repo: Repository, url: string): Promise<StructureDefinition | undefined> {
+async function loadProfile(
+  repo: Repository,
+  url: string,
+  projectIds: string[] | undefined
+): Promise<StructureDefinition | undefined> {
+  const filters: Filter[] = [{ code: 'url', operator: Operator.EQUALS, value: url }];
+  if (projectIds) {
+    filters.push({ code: '_project', operator: Operator.EQUALS, value: projectIds.join(',') });
+  }
+
   // Descending version sort approximates version resolution for some cases
   return repo.searchOne<StructureDefinition>({
     resourceType: 'StructureDefinition',
-    filters: [
-      {
-        code: 'url',
-        operator: Operator.EQUALS,
-        value: url,
-      },
-    ],
+    filters,
     sortRules: [
       {
         code: 'version',
