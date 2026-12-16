@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { createReference, Operator } from '@medplum/core';
-import type { AccessPolicy, Project, ProjectMembership } from '@medplum/fhirtypes';
+import type { WithId } from '@medplum/core';
+import { createReference, getReferenceString, Operator } from '@medplum/core';
+import type { AccessPolicy, Project, ProjectMembership, Resource } from '@medplum/fhirtypes';
 import { randomUUID } from 'node:crypto';
+import type { MockInstance } from 'vitest';
 import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { buildAccessPolicy } from '../../fhir/accesspolicy';
@@ -10,10 +12,13 @@ import { getDefaultAccessPolicy } from '../../fhir/default-access-policies';
 import { getShardSystemRepo, Repository } from '../../fhir/repo';
 import { PLACEHOLDER_SHARD_ID } from '../../fhir/sharding';
 import { withTestContext } from '../../test.setup';
-import { backfillLegacyAccessPolicy } from './v60';
+import type { LegacyBackfillResult } from './v60';
+import { backfillLegacyAccessPolicies } from './v60';
 
 describe('Post-deploy migration v60', () => {
   const systemRepo = getShardSystemRepo(PLACEHOLDER_SHARD_ID);
+  // Concurrent changes go through systemRepo, so the migration needs its own repository
+  const migrationRepo = getShardSystemRepo(PLACEHOLDER_SHARD_ID);
 
   beforeAll(async () => {
     await initAppServices(await loadTestConfig());
@@ -33,6 +38,29 @@ describe('Post-deploy migration v60', () => {
     });
   }
 
+  function backfill(...projects: Project[]): Promise<LegacyBackfillResult> {
+    return backfillLegacyAccessPolicies(migrationRepo, [
+      { code: 'project', operator: Operator.EQUALS, value: projects.map(getReferenceString).join(',') },
+    ]);
+  }
+
+  // The first migration update of the resource hits a real version conflict with this change
+  function changeConcurrently<T extends Resource>(original: WithId<T>, change: Partial<T>): MockInstance {
+    const updateResource = Repository.prototype.updateResource;
+    let changed = false;
+    return vi.spyOn(Repository.prototype, 'updateResource').mockImplementation(async function (
+      this: Repository,
+      resource,
+      options
+    ) {
+      if (resource.id === original.id && !changed) {
+        changed = true;
+        await Reflect.apply(updateResource, systemRepo, [{ ...original, ...change }]);
+      }
+      return Reflect.apply(updateResource, this, [resource, options]);
+    });
+  }
+
   test('Points memberships without a policy at a new Legacy policy, and keeps their access', () =>
     withTestContext(async () => {
       const project = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Legacy Project' });
@@ -49,9 +77,7 @@ describe('Post-deploy migration v60', () => {
       const withAccess = await createMembership(project, { access: [{ policy: createReference(policy) }] });
       await createMembership(scopedProject, { accessPolicy: createReference(policy) });
 
-      expect(await backfillLegacyAccessPolicy(systemRepo, scopedProject)).toBe(0);
-
-      expect(await backfillLegacyAccessPolicy(systemRepo, project)).toBe(2);
+      expect(await backfill(project, scopedProject)).toStrictEqual({ projects: 1, memberships: 2, failed: 0 });
 
       const updatedProject = await systemRepo.readResource<Project>('Project', project.id);
       const legacy = getDefaultAccessPolicy(updatedProject, 'Legacy');
@@ -75,7 +101,7 @@ describe('Post-deploy migration v60', () => {
       // New memberships without a policy get the Legacy policy when written, so running again changes nothing
       const later = await createMembership(project);
       expect(later.accessPolicy?.reference).toBe(legacy?.reference);
-      expect(await backfillLegacyAccessPolicy(systemRepo, updatedProject)).toBe(0);
+      expect(await backfill(project, scopedProject)).toStrictEqual({ projects: 0, memberships: 0, failed: 0 });
       const rereadProject = await systemRepo.readResource<Project>('Project', project.id);
       expect(rereadProject.defaultAccessPolicies?.filter((p) => p.profileType === 'Legacy')).toHaveLength(1);
     }));
@@ -85,23 +111,9 @@ describe('Post-deploy migration v60', () => {
       const project = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Before' });
       const membership = await createMembership(project);
 
-      // The first attempt's Project update hits a real version conflict, which rolls back its transaction
-      const updateResource = Repository.prototype.updateResource;
-      let conflicted = false;
-      const updateSpy = vi.spyOn(Repository.prototype, 'updateResource').mockImplementation(async function (
-        this: Repository,
-        resource,
-        options
-      ) {
-        if (resource.resourceType === 'Project' && resource.id === project.id && !conflicted) {
-          conflicted = true;
-          await Reflect.apply(updateResource, systemRepo, [{ ...project, name: 'After' }]);
-        }
-        return Reflect.apply(updateResource, this, [resource, options]);
-      });
+      const updateSpy = changeConcurrently(project, { name: 'After' });
       try {
-        // The concurrent change goes through systemRepo, so the migration needs its own repository
-        expect(await backfillLegacyAccessPolicy(getShardSystemRepo(PLACEHOLDER_SHARD_ID), project)).toBe(1);
+        expect(await backfill(project)).toStrictEqual({ projects: 1, memberships: 1, failed: 0 });
       } finally {
         updateSpy.mockRestore();
       }
@@ -117,5 +129,51 @@ describe('Post-deploy migration v60', () => {
         filters: [{ code: '_project', operator: Operator.EQUALS, value: project.id }],
       });
       expect(policies.map((p) => `AccessPolicy/${p.id}`)).toStrictEqual([legacy?.reference]);
+    }));
+
+  test('Uses a Legacy policy added concurrently', () =>
+    withTestContext(async () => {
+      const project = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Concurrent' });
+      const membership = await createMembership(project);
+      const concurrentPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: project.id },
+        resource: [{ resourceType: '*' }],
+      });
+
+      const updateSpy = changeConcurrently(project, {
+        defaultAccessPolicies: [{ profileType: 'Legacy', accessPolicy: createReference(concurrentPolicy) }],
+      });
+      try {
+        expect(await backfill(project)).toStrictEqual({ projects: 1, memberships: 1, failed: 0 });
+      } finally {
+        updateSpy.mockRestore();
+      }
+
+      const updatedProject = await systemRepo.readResource<Project>('Project', project.id);
+      expect(updatedProject.defaultAccessPolicies?.filter((p) => p.profileType === 'Legacy')).toHaveLength(1);
+      const updated = await systemRepo.readResource<ProjectMembership>('ProjectMembership', membership.id as string);
+      expect(updated.accessPolicy?.reference).toBe(getReferenceString(concurrentPolicy));
+    }));
+
+  test('Keeps a policy given to the membership concurrently', () =>
+    withTestContext(async () => {
+      const project = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Concurrent' });
+      const membership = (await createMembership(project)) as WithId<ProjectMembership>;
+      const policy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: project.id },
+        resource: [{ resourceType: 'Patient' }],
+      });
+
+      const updateSpy = changeConcurrently(membership, { accessPolicy: createReference(policy) });
+      try {
+        expect(await backfill(project)).toStrictEqual({ projects: 1, memberships: 0, failed: 0 });
+      } finally {
+        updateSpy.mockRestore();
+      }
+
+      const updated = await systemRepo.readResource<ProjectMembership>('ProjectMembership', membership.id);
+      expect(updated.accessPolicy?.reference).toBe(getReferenceString(policy));
     }));
 });

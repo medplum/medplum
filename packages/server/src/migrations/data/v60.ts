@@ -1,24 +1,26 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { WithId } from '@medplum/core';
+import type { Filter, WithId } from '@medplum/core';
 import {
   createReference,
   DEFAULT_MAX_SEARCH_COUNT,
-  getReferenceString,
   normalizeErrorString,
   OperationOutcomeError,
   Operator,
   preconditionFailed,
+  resolveId,
 } from '@medplum/core';
-import type { AccessPolicy, Project, ProjectMembership, Reference } from '@medplum/fhirtypes';
+import { getDefinitionResource } from '@medplum/definitions';
+import type { AccessPolicy, CodeSystem, Project, ProjectMembership, Reference } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import type { PoolClient } from 'pg';
 import { buildLegacyAccessPolicy, getDefaultAccessPolicy, hasAccessPolicy } from '../../fhir/default-access-policies';
+import { replaceBaseTerminologyResource } from '../../fhir/operations/rebuild-base-definitions';
 import type { SystemRepository } from '../../fhir/repo';
 import { getShardSystemRepo } from '../../fhir/repo';
 import { GLOBAL_SHARD_ID } from '../../fhir/sharding';
 import { globalLogger } from '../../logger';
-import { rebuildR4ValueSets } from '../../seeds/valuesets';
+import { readIfPresent } from '../../util/not-found';
 import { prepareCustomMigrationJobData, runCustomMigration } from '../../workers/post-deploy-migration';
 import type { MigrationActionResult } from '../types';
 import type { CustomPostDeployMigration, CustomPostDeployMigrationJobData } from './types';
@@ -30,6 +32,7 @@ export const migration: CustomPostDeployMigration = {
   run: async (repo, job, jobData) => runCustomMigration(repo, job, jobData, callback),
 };
 
+const PROFILE_TYPE_CODE_SYSTEM = 'https://medplum.com/fhir/CodeSystem/project-membership-profile-type';
 const MAX_ATTEMPTS = 3;
 
 async function callback(
@@ -54,8 +57,11 @@ async function callback(
   // Every shard has its own copy of the base terminology.
   // Load the Legacy code before any Project uses it, so projects that validate terminology can still update theirs.
   let start = Date.now();
-  await rebuildR4ValueSets(repo);
-  results.push({ name: 'rebuildR4ValueSets', durationMs: Date.now() - start });
+  await replaceBaseTerminologyResource(
+    repo,
+    getDefinitionResource<CodeSystem>('fhir/r4/valuesets-medplum.json', 'CodeSystem', PROFILE_TYPE_CODE_SYSTEM)
+  );
+  results.push({ name: 'rebuildProfileTypeCodeSystem', durationMs: Date.now() - start });
 
   // Project and ProjectMembership live on the global shard
   if (shardId !== GLOBAL_SHARD_ID) {
@@ -63,80 +69,77 @@ async function callback(
   }
 
   start = Date.now();
-  let projects = 0;
-  let memberships = 0;
-  let failed = 0;
-  await repo.processAllResources<Project>(
-    {
-      resourceType: 'Project',
-      count: DEFAULT_MAX_SEARCH_COUNT,
-      // Adding a Legacy policy gives a project a later lastUpdated, which would bring it back into the cursor
-      filters: [{ code: '_lastUpdated', operator: Operator.LESS_THAN_OR_EQUALS, value: new Date(start).toISOString() }],
-      sortRules: [{ code: '_lastUpdated' }],
-    },
-    async (project) => {
-      try {
-        const count = await backfillLegacyAccessPolicy(repo, project);
-        if (count) {
-          projects++;
-          memberships += count;
-        }
-      } catch (err) {
-        failed++;
-        globalLogger.error('Failed to backfill Legacy access policy', {
-          projectId: project.id,
-          error: normalizeErrorString(err),
-        });
-      }
-    }
-  );
-  results.push({
-    name: 'backfillLegacyAccessPolicies',
-    durationMs: Date.now() - start,
-    projects,
-    memberships,
-    failed,
-  });
+  const { projects, memberships, failed } = await backfillLegacyAccessPolicies(repo);
+  results.push({ name: 'backfillLegacyAccessPolicies', durationMs: Date.now() - start, projects, memberships, failed });
 
   if (failed) {
     throw new Error(`Failed to backfill Legacy access policy on ${failed} project(s)`);
   }
 }
 
+export interface LegacyBackfillResult {
+  /** Projects that had memberships without a policy. */
+  projects: number;
+  /** Memberships updated. */
+  memberships: number;
+  /** Projects that failed. */
+  failed: number;
+}
+
 /**
- * Points every membership in the project that has no access policy at the project's `Legacy` access policy,
- * creating the policy first if the project doesn't have one. Safe to run again.
+ * Points every membership that has no access policy at its project's `Legacy` access policy, creating the policy
+ * first if the project doesn't have one. Safe to run again.
+ *
+ * A membership that fails is logged, and the rest of its project is skipped.
  * @param repo - The global shard system repository.
- * @param project - The project.
- * @returns The number of memberships updated.
+ * @param filters - Narrows the memberships to backfill, e.g. to some projects.
+ * @returns The counts of projects and memberships.
  */
-export async function backfillLegacyAccessPolicy(repo: SystemRepository, project: WithId<Project>): Promise<number> {
-  let accessPolicy: Reference<AccessPolicy> | undefined;
-  let count = 0;
+export async function backfillLegacyAccessPolicies(
+  repo: SystemRepository,
+  filters: Filter[] = []
+): Promise<LegacyBackfillResult> {
+  // Undefined for a project that no longer exists
+  const legacyPolicies = new Map<string, Reference<AccessPolicy> | undefined>();
+  const failedProjects = new Set<string>();
+  let memberships = 0;
+  // A membership leaves the results once it has a policy, so no `_lastUpdated` bound is needed: one written during
+  // the scan still without a policy comes back at the end of the cursor
   await repo.processAllResources<ProjectMembership>(
     {
       resourceType: 'ProjectMembership',
       count: DEFAULT_MAX_SEARCH_COUNT,
-      filters: [
-        { code: 'project', operator: Operator.EQUALS, value: getReferenceString(project) },
-        // Updated memberships get a later lastUpdated, which would bring them back into the cursor
-        { code: '_lastUpdated', operator: Operator.LESS_THAN_OR_EQUALS, value: new Date().toISOString() },
-      ],
+      filters: [{ code: 'access-policy', operator: Operator.MISSING, value: 'true' }, ...filters],
       sortRules: [{ code: '_lastUpdated' }],
     },
     async (membership) => {
-      if (hasAccessPolicy(membership)) {
+      const projectId = resolveId(membership.project) as string;
+      if (hasAccessPolicy(membership) || failedProjects.has(projectId)) {
         return;
       }
-      accessPolicy ??= await getOrCreateLegacyAccessPolicy(repo, project);
-      await repo.updateResource<ProjectMembership>(
-        { ...membership, accessPolicy },
-        { ifMatch: membership.meta?.versionId }
-      );
-      count++;
+      try {
+        if (!legacyPolicies.has(projectId)) {
+          const project = await readIfPresent(() => repo.readResource<Project>('Project', projectId));
+          if (!project) {
+            globalLogger.warn('Skipping memberships of missing project', { projectId });
+          }
+          legacyPolicies.set(projectId, project && (await getOrCreateLegacyAccessPolicy(repo, project)));
+        }
+        const accessPolicy = legacyPolicies.get(projectId);
+        if (accessPolicy && (await setMembershipAccessPolicy(repo, membership, accessPolicy))) {
+          memberships++;
+        }
+      } catch (err) {
+        failedProjects.add(projectId);
+        globalLogger.error('Failed to backfill Legacy access policy', {
+          projectId,
+          membershipId: membership.id,
+          error: normalizeErrorString(err),
+        });
+      }
     }
   );
-  return count;
+  return { projects: legacyPolicies.size, memberships, failed: failedProjects.size };
 }
 
 /**
@@ -150,13 +153,12 @@ async function getOrCreateLegacyAccessPolicy(
   repo: SystemRepository,
   project: WithId<Project>
 ): Promise<Reference<AccessPolicy>> {
-  const existing = getDefaultAccessPolicy(project, 'Legacy');
-  if (existing) {
-    return existing;
-  }
-
   let current = project;
   for (let attempt = 1; ; attempt++) {
+    const existing = getDefaultAccessPolicy(current, 'Legacy');
+    if (existing) {
+      return existing;
+    }
     try {
       return await repo.withTransaction(
         async (txRepo) => {
@@ -188,6 +190,40 @@ async function getOrCreateLegacyAccessPolicy(
         throw err;
       }
       current = await repo.readResource<Project>('Project', current.id);
+    }
+  }
+}
+
+/**
+ * Points the membership at the access policy. Retries when the membership changes concurrently, unless the change
+ * gave it a policy or deleted it.
+ * @param repo - The global shard system repository.
+ * @param membership - The membership, without an access policy.
+ * @param accessPolicy - The project's `Legacy` access policy.
+ * @returns True if the membership was updated.
+ */
+async function setMembershipAccessPolicy(
+  repo: SystemRepository,
+  membership: WithId<ProjectMembership>,
+  accessPolicy: Reference<AccessPolicy>
+): Promise<boolean> {
+  let current = membership;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await repo.updateResource<ProjectMembership>({ ...current, accessPolicy }, { ifMatch: current.meta?.versionId });
+      return true;
+    } catch (err) {
+      if (
+        attempt >= MAX_ATTEMPTS ||
+        !(err instanceof OperationOutcomeError && err.outcome.id === preconditionFailed.id)
+      ) {
+        throw err;
+      }
+      const reread = await readIfPresent(() => repo.readResource<ProjectMembership>('ProjectMembership', current.id));
+      if (!reread || hasAccessPolicy(reread)) {
+        return false;
+      }
+      current = reread;
     }
   }
 }

@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import { isOperationOutcome, notFound, resolveId, singularize } from '@medplum/core';
-import type { Bot, ProjectMembership } from '@medplum/fhirtypes';
+import type { Bot, Project, ProjectMembership } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
 import { executeBot } from '../bots/execute';
 import { getBotBodyInput, getBotRequestHeaders, sendBotResponse } from '../bots/utils';
-import { getRepoForProject } from '../fhir/accesspolicy';
+import { getAllowedProjects, getRepoForProjects } from '../fhir/accesspolicy';
+import { getDefaultAccessPolicy } from '../fhir/default-access-policies';
 import { sendOutcome } from '../fhir/outcomes';
 import { getGlobalSystemRepo } from '../fhir/repo';
 import { getRawBody } from '../response-locals';
@@ -24,10 +25,13 @@ export const webhookHandler = async (req: Request, res: Response): Promise<void>
     sendOutcome(res, notFound);
     return;
   }
-  const { runAs, bot } = target;
+  const { runAs, bot, project } = target;
 
-  // The ProjectMembership must have an Access Policy
-  if (!runAs.access && !runAs.accessPolicy) {
+  // The ProjectMembership must have an Access Policy.
+  // The Legacy policy doesn't count: it is the unrestricted access of a membership without one.
+  const legacyPolicy = getDefaultAccessPolicy(project, 'Legacy')?.reference;
+  const policies = [runAs.accessPolicy, ...(runAs.access ?? []).map((a) => a.policy)].filter((p) => p !== undefined);
+  if (!policies.length || (legacyPolicy && policies.some((p) => p.reference === legacyPolicy))) {
     res.status(403).send('ProjectMembership must have an Access Policy');
     return;
   }
@@ -70,19 +74,21 @@ webhookRouter.post('/:id', webhookHandler);
  * so the unauthenticated endpoint does not reveal the state of resources in other projects. The configuration 403s
  * are only reached by the holder of a Bot membership's webhook URL.
  * @param membershipId - The ProjectMembership ID from the URL.
- * @returns The membership and its Bot, or undefined if there is no usable target.
+ * @returns The membership, its Bot, and the membership's project, or undefined if there is no usable target.
  */
 async function getWebhookTarget(
   membershipId: string
-): Promise<{ runAs: WithId<ProjectMembership>; bot: WithId<Bot> } | undefined> {
+): Promise<{ runAs: WithId<ProjectMembership>; bot: WithId<Bot>; project: WithId<Project> } | undefined> {
   try {
-    const runAs = await getGlobalSystemRepo().readResource<ProjectMembership>('ProjectMembership', membershipId);
+    const systemRepo = getGlobalSystemRepo();
+    const runAs = await systemRepo.readResource<ProjectMembership>('ProjectMembership', membershipId);
     if (!runAs.profile?.reference?.startsWith('Bot/')) {
       return undefined;
     }
-    using projectRepo = await getRepoForProject(resolveId(runAs.project) as string);
+    const project = await systemRepo.readResource<Project>('Project', resolveId(runAs.project) as string);
+    using projectRepo = getRepoForProjects(await getAllowedProjects(project, systemRepo));
     const bot = await projectRepo.readCompleteResource<Bot>('Bot', resolveId(runAs.profile) as string);
-    return { runAs, bot };
+    return { runAs, bot, project };
   } catch (err) {
     if (isNotFoundOrGone(err)) {
       return undefined;

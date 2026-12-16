@@ -338,6 +338,44 @@ describe('Anonymous webhooks', () => {
     expect(res4.text).toStrictEqual('ProjectMembership must have an Access Policy');
   });
 
+  test('Bot on the Legacy access policy', async () => {
+    const systemRepo = getGlobalSystemRepo();
+    const { project: legacyProject } = await createTestProject();
+    const projectRepo = await getProjectSystemRepo(legacyProject);
+    const legacyPolicy = await projectRepo.createResource<AccessPolicy>({
+      resourceType: 'AccessPolicy',
+      meta: { project: legacyProject.id },
+      resource: [{ resourceType: '*' }],
+    });
+    await systemRepo.updateResource<Project>({
+      ...legacyProject,
+      defaultAccessPolicies: [
+        ...(legacyProject.defaultAccessPolicies ?? []),
+        { profileType: 'Legacy', accessPolicy: createReference(legacyPolicy) },
+      ],
+    });
+    const legacyBot = await projectRepo.createResource<Bot>({
+      resourceType: 'Bot',
+      meta: { project: legacyProject.id },
+      name: 'Legacy bot',
+      publicWebhook: true,
+    });
+    const membership = await systemRepo.createResource<ProjectMembership>({
+      resourceType: 'ProjectMembership',
+      project: createReference(legacyProject),
+      user: createReference(legacyBot),
+      profile: createReference(legacyBot),
+      accessPolicy: createReference(legacyPolicy),
+    });
+
+    const res = await request(app)
+      .post(`/webhook/${membership.id}`)
+      .set('Content-Type', ContentType.TEXT)
+      .send('input');
+    expect(res).toHaveStatus(403);
+    expect(res.text).toStrictEqual('ProjectMembership must have an Access Policy');
+  });
+
   async function createLinkedBotMembership(
     botProject: WithId<Project>,
     linkedBot: WithId<Bot>
