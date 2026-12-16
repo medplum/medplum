@@ -669,6 +669,7 @@ export function splitSearchOnComma(input: string): string[] {
  *
  * Only applies to the `url` search parameter (type `uri`) of resource types that also have a
  * `version` search parameter, with the default operator and a single value (no comma-separated list).
+ * Backslash escapes are kept in the returned values, and an escaped `\\|` is not a version separator.
  * @param resourceType - The FHIR resource type.
  * @param filter - The search filter.
  * @returns The `url` and `version` filters, or undefined if the filter is not a versioned canonical URL search.
@@ -681,14 +682,27 @@ export function splitCanonicalVersionFilter(resourceType: string, filter: Filter
   if (searchParams?.url?.type !== 'uri' || !searchParams.version) {
     return undefined;
   }
-  const values = splitSearchOnComma(filter.value);
-  if (values.length !== 1) {
-    return undefined;
+  // Scan the raw (still escaped) value, so the pieces are unescaped exactly once downstream:
+  // skip backslash-escaped characters, give up on an unescaped comma (a list of values),
+  // and split at the last unescaped "|"
+  const value = filter.value;
+  let pipe = -1;
+  let escaped = false;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i];
+    if (escaped) {
+      escaped = false;
+    } else if (c === '\\') {
+      escaped = true;
+    } else if (c === ',') {
+      return undefined;
+    } else if (c === '|') {
+      pipe = i;
+    }
   }
-  const index = values[0].lastIndexOf('|');
-  const url = values[0].slice(0, index);
-  const version = values[0].slice(index + 1);
-  if (!url || !version) {
+  const url = value.slice(0, pipe);
+  const version = value.slice(pipe + 1);
+  if (pipe < 0 || !url || !version) {
     return undefined;
   }
   return [

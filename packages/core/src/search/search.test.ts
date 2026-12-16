@@ -638,6 +638,31 @@ describe('Search Utils', () => {
     expect(
       splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.EQUALS, value: '|1.0.0' })
     ).toBeUndefined();
+    // Escapes are kept, so downstream comma splitting still sees one value
+    expect(
+      splitCanonicalVersionFilter('Questionnaire', {
+        code: 'url',
+        operator: Operator.EQUALS,
+        value: 'http://x/a\\,b|1',
+      })
+    ).toStrictEqual([
+      { code: 'url', operator: Operator.EQUALS, value: 'http://x/a\\,b' },
+      { code: 'version', operator: Operator.EQUALS, value: '1' },
+    ]);
+    // An escaped pipe is not a version separator
+    expect(
+      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.EQUALS, value: 'http://x/a\\|b' })
+    ).toBeUndefined();
+    expect(
+      splitCanonicalVersionFilter('Questionnaire', {
+        code: 'url',
+        operator: Operator.EQUALS,
+        value: 'http://x/a\\|b|2',
+      })
+    ).toStrictEqual([
+      { code: 'url', operator: Operator.EQUALS, value: 'http://x/a\\|b' },
+      { code: 'version', operator: Operator.EQUALS, value: '2' },
+    ]);
     // Comma-separated values are left alone
     expect(
       splitCanonicalVersionFilter('Questionnaire', {

@@ -326,6 +326,17 @@ describe('Search matching', () => {
         filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://foobar.com|1.0.0' }],
       })
     ).toBe(false);
+
+    // An escaped comma in the canonical stays part of a single value
+    expect(
+      matchesSearchRequest(
+        { ...activityDefinition, url: 'http://example.com/a,b' },
+        {
+          resourceType: 'ActivityDefinition',
+          filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://example.com/a\\,b|1.0.0' }],
+        }
+      )
+    ).toBe(true);
   });
 
   describe('Token', () => {
