@@ -289,6 +289,8 @@ export class FhirRateLimiter {
         requested: points,
         msToReset: result.msBeforeNext,
       });
+      // Reports the counter as charged; the caller's refund updates it to the refunded state
+      this.setState([result]);
       throw this.rateLimitError(limit, new RateLimiterRes(Math.max(limit - used, 0), result.msBeforeNext, used, false));
     }
 
@@ -342,9 +344,11 @@ export class FhirRateLimiter {
     if (points === 0) {
       return;
     }
+    // A counter that is not refunded stays as charged, and still counts toward the reported state
     const results: RateLimiterRes[] = [];
-    for (const { counter, windowEnd } of charges) {
+    for (const { counter, result, windowEnd } of charges) {
       if (Date.now() + REFUND_WINDOW_MARGIN_MS >= windowEnd) {
+        results.push(result);
         continue;
       }
       try {
@@ -352,6 +356,7 @@ export class FhirRateLimiter {
       } catch (err) {
         // A failed refund overcharges its counter, but must not fail the work it was charged for
         this.logger.error('Error refunding FHIR quota', err as Error);
+        results.push(result);
       }
     }
     if (results.length > 0) {

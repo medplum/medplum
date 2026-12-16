@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createReference, Logger, sleep } from '@medplum/core';
 import type { Bundle, ProjectMembership, UserConfiguration } from '@medplum/fhirtypes';
-import type { Express } from 'express';
+import type { Express, Response } from 'express';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { RateLimiterRedis } from 'rate-limiter-flexible';
@@ -510,6 +510,16 @@ describe('FHIR Rate Limits', () => {
       return { limiter, getCounters };
     }
 
+    function rateLimitHeader(limiter: FhirRateLimiter): string | undefined {
+      let header: string | undefined;
+      limiter.attachRateLimitHeader({
+        append: (_name: string, value: string) => {
+          header = value;
+        },
+      } as unknown as Response);
+      return header;
+    }
+
     beforeEach(async () => {
       await initApp(app, config);
     });
@@ -567,6 +577,22 @@ describe('FHIR Rate Limits', () => {
         reward.mockRestore();
       }
       expect(await getCounters()).toStrictEqual(['100', '20']);
+      // The unrefunded user counter has the fewest points remaining
+      expect(rateLimitHeader(limiter)).toMatch(/^"fhirInteractions";r=900;t=\d+$/);
+    });
+
+    test('Reports quota on rejected charge that is not refunded', async () => {
+      const { limiter, getCounters } = createLimiter(100, 1000);
+      await limiter.consume(30);
+
+      const reward = vi.spyOn(RateLimiterRedis.prototype, 'reward').mockRejectedValueOnce(new Error('Redis down'));
+      try {
+        await expect(limiter.withPrepaid(100, async () => undefined)).rejects.toThrow('Too Many Requests');
+      } finally {
+        reward.mockRestore();
+      }
+      expect(await getCounters()).toStrictEqual(['130', '30']);
+      expect(rateLimitHeader(limiter)).toMatch(/^"fhirInteractions";r=0;t=\d+$/);
     });
 
     test('Rejects charge exceeding remaining user quota without charging the project or blocking', async () => {
