@@ -179,6 +179,7 @@ import type { Expression, PgQueryable } from './sql';
 import { Condition, Constant, DeleteQuery, Disjunction, InsertQuery, SelectQuery } from './sql';
 
 const accountsChangeLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
+const unscopedLinkedProjectLogThrottle = new LogThrottle(60 * 60 * 1000); // 1 hour window
 
 function hasAccountReferences(meta: Meta | undefined): boolean {
   return !!(meta?.account || meta?.accounts?.length);
@@ -294,13 +295,25 @@ export function getPermittedProjectIds(
     const project = projects[i];
     if (
       resourceType === 'Project' || // When searching for projects, include all projects
-      !project.exportedResourceType?.length || // Include projects that do not specify exported resource types
       project.exportedResourceType?.includes(resourceType as ResourceType) // Include projects that export resourceType
     ) {
+      projectIds.push(project.id);
+    } else if (!project.exportedResourceType?.length) {
+      // Include projects that do not specify exported resource types; v6 excludes them instead (#9043)
+      logUnscopedLinkedProject(projects[0].id, project.id);
       projectIds.push(project.id);
     }
   }
   return projectIds;
+}
+
+function logUnscopedLinkedProject(projectId: string, linkedProjectId: string): void {
+  unscopedLinkedProjectLogThrottle.maybeLog(linkedProjectId, (suppressed) =>
+    getLogger().warn(
+      'Linked project does not set exportedResourceType; Medplum v6 will export no resource types from it',
+      { projectId, linkedProjectId, suppressed }
+    )
+  );
 }
 
 /**
@@ -2050,6 +2063,26 @@ export class Repository extends FhirRepository implements Disposable {
       deletedIds.length
     );
     await this.resourceCap()?.deleted(deletedIds.length);
+
+    // Log only, like search: one AuditEvent per 1000 expunged resources
+    for (let i = 0; i < deletedIds.length; i += 1000) {
+      logAuditEvent(
+        createAuditEvent(
+          RestfulOperationType,
+          DeleteInteraction,
+          this.context.projects?.[0],
+          this.context.author,
+          this.context.remoteAddress,
+          AuditEventOutcome.Success,
+          {
+            entityDetail: deletedIds
+              .slice(i, i + 1000)
+              .map((id) => ({ type: 'expunged', valueString: `${resourceType}/${id}` })),
+            client: this.context.client,
+          }
+        )
+      );
+    }
   }
 
   /**
@@ -3429,14 +3462,15 @@ export type SystemRepository = SuperAdminRepository & {
   readonly [systemRepository]: true;
 };
 
-type SystemRepositoryContextDefaults = Pick<RepositoryContext, 'skipBackgroundJobs'>;
+type SystemRepositoryContextDefaults = Pick<RepositoryContext, 'skipBackgroundJobs' | 'strictMode'>;
 
 /**
  * Creates a SystemRepository for the specified shard.
  * @param routing - Shard routing information.
  * @param connections - Optional connection set to share, for transaction support.
  * @param transaction - Optional transaction binding to inherit from the sharing repository.
- * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context.
+ * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context. Strict mode
+ *   defaults to on.
  * @returns A SystemRepository instance.
  */
 function createSystemRepository(
@@ -3450,7 +3484,7 @@ function createSystemRepository(
       ...contextDefaults,
       routing,
       superAdmin: true,
-      strictMode: true,
+      strictMode: contextDefaults?.strictMode ?? true,
       extendedMode: true,
       accessPolicy: undefined,
       author: {
@@ -3523,7 +3557,8 @@ export function getGlobalSystemRepo(): SystemRepository {
  * @param shardId - The shard ID.
  * @param connection - Optional caller-owned repository connection to use in the new Repository.
  * The repository is then limited to that connection's shard; see `RepositoryConnections`.
- * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context.
+ * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context. Strict mode
+ *   defaults to on.
  * @returns A SystemRepository for the specified shard.
  */
 export function getShardSystemRepo(

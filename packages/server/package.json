@@ -1,6 +1,6 @@
 {
   "name": "@medplum/server",
-  "version": "5.2.20",
+  "version": "5.2.21",
   "description": "Medplum Server",
   "homepage": "https://www.medplum.com/",
   "bugs": {
@@ -29,6 +29,7 @@
     "test:seed": "vitest run --config vite.seed.config.ts --testTimeout=400000"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "3.1189.0",
     "@aws-sdk/client-comprehendmedical": "3.1189.0",
     "@aws-sdk/client-guardduty": "3.1189.0",
     "@aws-sdk/client-lambda": "3.1189.0",
@@ -47,11 +48,11 @@
     "@google-cloud/secret-manager": "8.1.0",
     "@google-cloud/storage": "9.0.0",
     "@kubernetes/client-node": "2.0.2",
-    "@medplum/bot-layer": "5.2.20",
-    "@medplum/ccda": "5.2.20",
-    "@medplum/core": "5.2.20",
-    "@medplum/definitions": "5.2.20",
-    "@medplum/fhir-router": "5.2.20",
+    "@medplum/bot-layer": "5.2.21",
+    "@medplum/ccda": "5.2.21",
+    "@medplum/core": "5.2.21",
+    "@medplum/definitions": "5.2.21",
+    "@medplum/fhir-router": "5.2.21",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/core": "3.1.2",
@@ -67,6 +68,7 @@
     "@opentelemetry/propagator-aws-xray": "3.0.0",
     "@opentelemetry/sdk-metrics": "3.1.2",
     "@opentelemetry/sdk-node": "0.302.0",
+    "@smithy/signature-v4": "5.7.6",
     "@smithy/util-retry": "4.6.2",
     "@smithy/util-stream": "4.8.2",
     "bcrypt": "6.0.0",
@@ -106,7 +108,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@medplum/fhirtypes": "5.2.20",
+    "@medplum/fhirtypes": "5.2.21",
     "@types/bcrypt": "6.0.0",
     "@types/body-parser": "2.2.0",
     "@types/bytes": "3.1.7",

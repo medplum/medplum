@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Alert, Button, Divider, Stack, Text, Textarea, TextInput } from '@mantine/core';
+import { Alert, Button, Divider, Stack, Textarea, TextInput } from '@mantine/core';
 import type { WithId } from '@medplum/core';
 import { getStatus, isGone, isNotFound, normalizeErrorString, OperationOutcomeError } from '@medplum/core';
 import type { Slot } from '@medplum/fhirtypes';
@@ -12,6 +12,7 @@ import {
   getNativeInputType,
   parseZonedDateTimeInput,
 } from '../AppointmentFinder/AppointmentFinder.times';
+import { VersionConflictAlert } from '../VersionConflictAlert';
 import classes from './SlotDetails.module.css';
 
 export interface SlotDetailsFormProps {
@@ -126,25 +127,13 @@ export function SlotDetailsForm(props: SlotDetailsFormProps): JSX.Element {
       />
       <Stack gap="sm" className={classes.actions}>
         <Divider />
-        {conflict && (
-          <Alert color="orange" title="This blocked time changed since you opened it">
-            <Stack gap="sm" align="flex-start">
-              <Text size="sm">
-                A newer version was saved somewhere else, so nothing here was written over it. Reload to see the latest
-                version. Your changes here will be discarded.
-              </Text>
-              <Button size="xs" variant="light" color="orange" loading={reloading} onClick={reload}>
-                Reload
-              </Button>
-            </Stack>
-          </Alert>
-        )}
+        {conflict && <VersionConflictAlert subject="This blocked time" reloading={reloading} onReload={reload} />}
         {saveError !== undefined && !conflict && (
           <Alert color="red" title="Could not save this slot">
             {normalizeErrorString(saveError)}
           </Alert>
         )}
-        <Button variant="outline" loading={saving} disabled={!valid || !edited} onClick={save}>
+        <Button variant="outline" loading={saving} disabled={!valid || !edited || conflict} onClick={save}>
           Save Changes
         </Button>
         {children}
