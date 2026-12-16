@@ -17,7 +17,7 @@ import {
   convertToSearchableTokens,
 } from './ir';
 import type { Filter, SearchRequest } from './search';
-import { Operator, splitSearchOnComma } from './search';
+import { Operator, splitCanonicalVersionFilter, splitSearchOnComma } from './search';
 
 /**
  * Determines if the resource matches the search request.
@@ -66,6 +66,10 @@ function getSearchExpression(resourceType: string, searchParam: SearchParameter)
  * @returns True if the resource satisfies the search filter.
  */
 function matchesSearchFilter(resource: Resource, searchRequest: SearchRequest, filter: Filter): boolean {
+  const canonicalFilters = splitCanonicalVersionFilter(searchRequest.resourceType, filter);
+  if (canonicalFilters) {
+    return canonicalFilters.every((f) => matchesSearchFilter(resource, searchRequest, f));
+  }
   const searchParam = globalSchema.types[searchRequest.resourceType]?.searchParams?.[filter.code];
   if (!searchParam) {
     return false;

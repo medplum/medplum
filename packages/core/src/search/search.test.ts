@@ -13,6 +13,7 @@ import {
   isChainedSearchFilter,
   parseSearchRequest,
   parseXFhirQuery,
+  splitCanonicalVersionFilter,
   splitSearchOnComma,
 } from './search';
 
@@ -616,6 +617,45 @@ describe('Search Utils', () => {
         { code: 'active', operator: Operator.EQUALS, value: 'true' },
       ],
     });
+  });
+
+  test('Split canonical URL search with version', () => {
+    const url = 'http://example.org/Questionnaire/x';
+    expect(
+      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.EQUALS, value: `${url}|1.0.0` })
+    ).toStrictEqual([
+      { code: 'url', operator: Operator.EQUALS, value: url },
+      { code: 'version', operator: Operator.EQUALS, value: '1.0.0' },
+    ]);
+    // No version suffix
+    expect(
+      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.EQUALS, value: url })
+    ).toBeUndefined();
+    // Empty url or version
+    expect(
+      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.EQUALS, value: `${url}|` })
+    ).toBeUndefined();
+    expect(
+      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.EQUALS, value: '|1.0.0' })
+    ).toBeUndefined();
+    // Comma-separated values are left alone
+    expect(
+      splitCanonicalVersionFilter('Questionnaire', {
+        code: 'url',
+        operator: Operator.EQUALS,
+        value: `${url}|1,${url}|2`,
+      })
+    ).toBeUndefined();
+    // Other operators, other parameters, and resource types without a version parameter are left alone
+    expect(
+      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.ABOVE, value: `${url}|1.0.0` })
+    ).toBeUndefined();
+    expect(
+      splitCanonicalVersionFilter('Questionnaire', { code: 'identifier', operator: Operator.EQUALS, value: 'a|b' })
+    ).toBeUndefined();
+    expect(
+      splitCanonicalVersionFilter('Patient', { code: 'url', operator: Operator.EQUALS, value: `${url}|1.0.0` })
+    ).toBeUndefined();
   });
 
   test('Split search value on comma', () => {

@@ -27,6 +27,7 @@ import {
   parseParameter,
   SearchParameterType,
   serverError,
+  splitCanonicalVersionFilter,
   splitN,
   splitSearchOnComma,
   subsetResource,
@@ -948,6 +949,15 @@ function buildSearchFilterExpression(
   );
   if (specialParamExpression) {
     return specialParamExpression;
+  }
+
+  const canonicalFilters = splitCanonicalVersionFilter(resourceType, filter);
+  if (canonicalFilters) {
+    return new Conjunction(
+      canonicalFilters.map((f) =>
+        buildSearchFilterExpression(repo, selectQuery, resourceType, table, f, trackedResourceTypes)
+      )
+    );
   }
 
   let param = getSearchParameter(resourceType, filter.code);

@@ -745,6 +745,39 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
       expect(bundle.entry?.[0]?.resource?.id).toStrictEqual(response1.id);
     }));
 
+  test('Search Questionnaire by canonical URL with version', () =>
+    withTestContext(async () => {
+      const url = 'https://example.com/questionnaire-' + randomUUID();
+      const v1 = await repo.createResource<Questionnaire>({
+        resourceType: 'Questionnaire',
+        url,
+        version: '1.0.0',
+        status: 'active',
+      });
+      const v2 = await repo.createResource<Questionnaire>({
+        resourceType: 'Questionnaire',
+        url,
+        version: '2.0.0',
+        status: 'active',
+      });
+
+      const search = (value: string): Promise<Bundle<Questionnaire>> =>
+        repo.search<Questionnaire>({
+          resourceType: 'Questionnaire',
+          filters: [{ code: 'url', operator: Operator.EQUALS, value }],
+        });
+
+      const all = await search(url);
+      expect(all.entry?.map((e) => e.resource?.id).sort()).toStrictEqual([v1.id, v2.id].sort());
+
+      const versioned = await search(url + '|1.0.0');
+      expect(versioned.entry?.length).toStrictEqual(1);
+      expect(versioned.entry?.[0]?.resource?.id).toStrictEqual(v1.id);
+
+      const missing = await search(url + '|3.0.0');
+      expect(missing.entry?.length ?? 0).toStrictEqual(0);
+    }));
+
   test('Search for token in array', async () =>
     withTestContext(async () => {
       const bundle = await repo.search({

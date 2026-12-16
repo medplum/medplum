@@ -301,6 +301,33 @@ describe('Search matching', () => {
     ).toBe(false);
   });
 
+  test('URI filter with canonical version', () => {
+    const activityDefinition: ActivityDefinition = {
+      resourceType: 'ActivityDefinition',
+      url: 'http://example.com',
+      version: '1.0.0',
+    } as ActivityDefinition;
+
+    expect(
+      matchesSearchRequest(activityDefinition, {
+        resourceType: 'ActivityDefinition',
+        filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://example.com|1.0.0' }],
+      })
+    ).toBe(true);
+    expect(
+      matchesSearchRequest(activityDefinition, {
+        resourceType: 'ActivityDefinition',
+        filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://example.com|2.0.0' }],
+      })
+    ).toBe(false);
+    expect(
+      matchesSearchRequest(activityDefinition, {
+        resourceType: 'ActivityDefinition',
+        filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://foobar.com|1.0.0' }],
+      })
+    ).toBe(false);
+  });
+
   describe('Token', () => {
     test('equals', () => {
       expect(

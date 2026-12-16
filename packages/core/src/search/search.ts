@@ -658,6 +658,46 @@ export function splitSearchOnComma(input: string): string[] {
 }
 
 /**
+ * Splits a canonical URL search with a version suffix into separate `url` and `version` filters.
+ *
+ * For example, `Questionnaire?url=http://example.org/Questionnaire/x|1.0.0` becomes
+ * `url=http://example.org/Questionnaire/x` and `version=1.0.0`.
+ *
+ * FHIR R4 3.1.1.4.9: for `uri` parameters that refer to canonical URLs, servers SHOULD support
+ * automatically detecting a |[version] portion as part of the search parameter, and interpreting
+ * that portion as a search on the version.
+ *
+ * Only applies to the `url` search parameter (type `uri`) of resource types that also have a
+ * `version` search parameter, with the default operator and a single value (no comma-separated list).
+ * @param resourceType - The FHIR resource type.
+ * @param filter - The search filter.
+ * @returns The `url` and `version` filters, or undefined if the filter is not a versioned canonical URL search.
+ */
+export function splitCanonicalVersionFilter(resourceType: string, filter: Filter): Filter[] | undefined {
+  if (filter.code !== 'url' || filter.operator !== Operator.EQUALS || !filter.value.includes('|')) {
+    return undefined;
+  }
+  const searchParams = globalSchema.types[resourceType]?.searchParams;
+  if (searchParams?.url?.type !== 'uri' || !searchParams.version) {
+    return undefined;
+  }
+  const values = splitSearchOnComma(filter.value);
+  if (values.length !== 1) {
+    return undefined;
+  }
+  const index = values[0].lastIndexOf('|');
+  const url = values[0].slice(0, index);
+  const version = values[0].slice(index + 1);
+  if (!url || !version) {
+    return undefined;
+  }
+  return [
+    { code: 'url', operator: Operator.EQUALS, value: url },
+    { code: 'version', operator: Operator.EQUALS, value: version },
+  ];
+}
+
+/**
  * Escapes a literal string for use as a single FHIR search value.
  * Backslash-escapes commas and backslashes, so that the value is not split into multiple "or" values.
  * This is the inverse of `splitSearchOnComma`.
