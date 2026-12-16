@@ -119,6 +119,7 @@ import {
   VreadInteraction,
 } from '../util/auditevent';
 import { LogThrottle } from '../util/logthrottle';
+import { readIfPresent } from '../util/not-found';
 import { patchObject } from '../util/patch';
 import { addBackgroundJobs } from '../workers';
 import { addSubscriptionJobs } from '../workers/subscription';
@@ -1312,15 +1313,7 @@ export class Repository extends FhirRepository implements Disposable {
    * @param membership - The membership being written; updated in place.
    */
   private async fillMembershipAccessPolicy(membership: ProjectMembership): Promise<void> {
-    let project: WithId<Project> | undefined;
-    try {
-      project = await this.getProjectById(resolveId(membership.project));
-    } catch (err) {
-      if (!(err instanceof OperationOutcomeError && (isNotFound(err.outcome) || isGone(err.outcome)))) {
-        throw err;
-      }
-    }
-
+    const project = await readIfPresent(() => this.getProjectById(resolveId(membership.project)));
     const accessPolicy = project && getDefaultAccessPolicy(project, 'Legacy');
     if (accessPolicy) {
       membership.accessPolicy = accessPolicy;

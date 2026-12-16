@@ -3,28 +3,23 @@
 import { createReference, Operator } from '@medplum/core';
 import type { AccessPolicy, Project, ProjectMembership } from '@medplum/fhirtypes';
 import { randomUUID } from 'node:crypto';
-import type { PoolClient } from 'pg';
 import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
-import { DatabaseMode, getDatabasePool } from '../../database';
 import { buildAccessPolicy } from '../../fhir/accesspolicy';
 import { getDefaultAccessPolicy } from '../../fhir/default-access-policies';
 import { getShardSystemRepo, Repository } from '../../fhir/repo';
-import { GLOBAL_SHARD_ID, PLACEHOLDER_SHARD_ID } from '../../fhir/sharding';
+import { PLACEHOLDER_SHARD_ID } from '../../fhir/sharding';
 import { withTestContext } from '../../test.setup';
-import { backfillLegacyAccessPolicy, findProjectsWithoutMembershipAccessPolicies } from './v60';
+import { backfillLegacyAccessPolicy } from './v60';
 
 describe('Post-deploy migration v60', () => {
   const systemRepo = getShardSystemRepo(PLACEHOLDER_SHARD_ID);
-  let client: PoolClient;
 
   beforeAll(async () => {
     await initAppServices(await loadTestConfig());
-    client = await getDatabasePool(DatabaseMode.WRITER, GLOBAL_SHARD_ID).connect();
   });
 
   afterAll(async () => {
-    client.release();
     await shutdownApp();
   });
 
@@ -54,11 +49,9 @@ describe('Post-deploy migration v60', () => {
       const withAccess = await createMembership(project, { access: [{ policy: createReference(policy) }] });
       await createMembership(scopedProject, { accessPolicy: createReference(policy) });
 
-      const projectIds = await findProjectsWithoutMembershipAccessPolicies(client);
-      expect(projectIds).toContain(project.id);
-      expect(projectIds).not.toContain(scopedProject.id);
+      expect(await backfillLegacyAccessPolicy(systemRepo, scopedProject)).toBe(0);
 
-      expect(await backfillLegacyAccessPolicy(client, project.id)).toBe(2);
+      expect(await backfillLegacyAccessPolicy(systemRepo, project)).toBe(2);
 
       const updatedProject = await systemRepo.readResource<Project>('Project', project.id);
       const legacy = getDefaultAccessPolicy(updatedProject, 'Legacy');
@@ -78,12 +71,11 @@ describe('Post-deploy migration v60', () => {
         );
         expect(unchanged.meta?.versionId).toBe(membership.meta?.versionId);
       }
-      expect(await findProjectsWithoutMembershipAccessPolicies(client)).not.toContain(project.id);
 
       // New memberships without a policy get the Legacy policy when written, so running again changes nothing
       const later = await createMembership(project);
       expect(later.accessPolicy?.reference).toBe(legacy?.reference);
-      expect(await backfillLegacyAccessPolicy(client, project.id)).toBe(0);
+      expect(await backfillLegacyAccessPolicy(systemRepo, updatedProject)).toBe(0);
       const rereadProject = await systemRepo.readResource<Project>('Project', project.id);
       expect(rereadProject.defaultAccessPolicies?.filter((p) => p.profileType === 'Legacy')).toHaveLength(1);
     }));
@@ -108,7 +100,8 @@ describe('Post-deploy migration v60', () => {
         return Reflect.apply(updateResource, this, [resource, options]);
       });
       try {
-        expect(await backfillLegacyAccessPolicy(client, project.id)).toBe(1);
+        // The concurrent change goes through systemRepo, so the migration needs its own repository
+        expect(await backfillLegacyAccessPolicy(getShardSystemRepo(PLACEHOLDER_SHARD_ID), project)).toBe(1);
       } finally {
         updateSpy.mockRestore();
       }

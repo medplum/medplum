@@ -20,7 +20,11 @@ import type {
   ResourceType,
 } from '@medplum/fhirtypes';
 
-export type DefaultAccessPolicyProfileType = ProjectDefaultAccessPolicies['profileType'];
+/**
+ * The profile types every new project gets a default access policy for.
+ * `Legacy` is excluded: only projects that had memberships without a policy get one.
+ */
+export type DefaultAccessPolicyProfileType = Exclude<ProjectDefaultAccessPolicies['profileType'], 'Legacy'>;
 
 /** Content of a default access policy, before it is saved to a project. */
 export type DefaultAccessPolicy = Pick<AccessPolicy, 'name' | 'compartment' | 'resource'>;
@@ -110,13 +114,8 @@ function receivedCommunications(): AccessPolicyResource[] {
   ];
 }
 
-/**
- * The default access policy for each profile type, in the order they are listed on `Project.defaultAccessPolicies`.
- * New projects get one of each. `Legacy` is excluded: only projects that had memberships without a policy get one.
- */
-export const DEFAULT_ACCESS_POLICIES: Readonly<
-  Record<Exclude<DefaultAccessPolicyProfileType, 'Legacy'>, () => DefaultAccessPolicy>
-> = {
+/** The default access policy for each profile type, in the order they are listed on `Project.defaultAccessPolicies`. */
+export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfileType, () => DefaultAccessPolicy>> = {
   Patient: () => ({
     name: 'Default Patient Access Policy',
     // Criteria below limit reads to the patient compartment, which the server assigns from
@@ -211,7 +210,7 @@ export function hasAccessPolicy(membership: ProjectMembership): boolean {
  */
 export function getDefaultAccessPolicy(
   project: Project,
-  profileType: DefaultAccessPolicyProfileType
+  profileType: ProjectDefaultAccessPolicies['profileType']
 ): Reference<AccessPolicy> | undefined {
   return project.defaultAccessPolicies?.find((p) => p.profileType === profileType)?.accessPolicy;
 }
