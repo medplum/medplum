@@ -9,6 +9,7 @@ import {
   createReference,
   createStructureIssue,
   deepEquals,
+  isEmpty,
   isObject,
   isResourceType,
   normalizeErrorString,
@@ -92,7 +93,7 @@ export function collectReferences(resource: Resource): Record<string, TypedValue
 }
 
 /**
- * Serializes a value with object keys sorted, so values that differ only in key order serialize the same.
+ * Serializes a value with object keys sorted and empty properties dropped, both of which deepEquals ignores.
  * @param value - The value to serialize.
  * @returns The JSON string.
  */
@@ -101,6 +102,7 @@ function canonicalJson(value: unknown): string {
     isObject(v) && !Array.isArray(v)
       ? Object.fromEntries(
           Object.keys(v)
+            .filter((k) => !isEmpty(v[k]))
             .sort((x, y) => (x < y ? -1 : 1))
             .map((k) => [k, v[k]])
         )
@@ -121,7 +123,6 @@ function getUnchangedPaths(resource: Resource, existing: Resource): Set<string> 
   for (const [key, value] of Object.entries(resource)) {
     const previous = previousByKey[key];
     if (Array.isArray(value) && Array.isArray(previous)) {
-      // Unlike deepEquals, empty values differ from missing ones; validation rejects them, and the stored version has none
       const previousEntries = new Set(previous.map(canonicalJson));
       value.forEach((entry, i) => {
         if (previousEntries.has(canonicalJson(entry))) {

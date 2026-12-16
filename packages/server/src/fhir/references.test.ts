@@ -366,6 +366,20 @@ describe('validateResourceReferences with an existing version', () => {
       },
       [],
     ],
+    [
+      'empty values added to an entry',
+      {
+        access: [
+          {
+            ...a,
+            parameter: [teamParam, { ...orgParam, valueReference: { ...orgParam.valueReference, display: '' } }],
+          },
+          { ...b, parameter: [] },
+          c,
+        ],
+      },
+      [],
+    ],
     ['keys of a single element reordered', { profile: { display: 'Dr. A', reference: 'Practitioner/a' } }, []],
     ['earlier entry removed', { access: [b, c] }, []],
     ['entries reordered', { access: [c, a, b] }, []],
