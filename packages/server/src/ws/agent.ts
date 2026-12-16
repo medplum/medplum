@@ -1,16 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { AgentConnectRequest, AgentMessage, AgentTransmitRequest, WithId } from '@medplum/core';
-import {
-  ContentType,
-  Hl7Message,
-  MEDPLUM_VERSION,
-  OperationOutcomeError,
-  forbidden,
-  getReferenceString,
-  normalizeErrorString,
-} from '@medplum/core';
-import type { Agent, Bot, Reference } from '@medplum/fhirtypes';
+import type { AgentConnectRequest, AgentMessage, AgentTransmitRequest } from '@medplum/core';
+import { ContentType, Hl7Message, MEDPLUM_VERSION, getReferenceString, normalizeErrorString } from '@medplum/core';
+import type { Bot, Reference } from '@medplum/fhirtypes';
 import type { Redis } from 'ioredis';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { IncomingMessage } from 'node:http';
@@ -20,7 +12,7 @@ import type { AgentInfo } from '../agent/utils';
 import { AgentConnectionState } from '../agent/utils';
 import { executeBot } from '../bots/execute';
 import { publishAgentCallback } from '../fhir/operations/utils/agentcallback';
-import type { Repository } from '../fhir/repo';
+import { readAgentInOwnProject } from '../fhir/operations/utils/agentutils';
 import { DEFAULT_HEARTBEAT_MS, heartbeat } from '../heartbeat';
 import { globalLogger } from '../logger';
 import { getLoginForAccessToken } from '../oauth/utils';
@@ -55,23 +47,6 @@ export function stopAgentHeartbeat(): void {
     heartbeat.removeEventListener('heartbeat', agentHeartbeatHandler);
     agentHeartbeatHandler = undefined;
   }
-}
-
-/**
- * Reads the Agent for an agent connection.
- * Linked Projects are read-only, so only Agents in the user's own Project are returned,
- * unless the user is a super admin.
- * @param repo - The repository of the connection's access token.
- * @param id - The agent ID.
- * @returns The agent.
- */
-async function readAgentInOwnProject(repo: Repository, id: string): Promise<WithId<Agent>> {
-  // Extended mode for meta.project
-  const agent = await repo.withOverrideConfig({ extendedMode: true }).readResource<Agent>('Agent', id);
-  if (!repo.isSuperAdmin() && agent.meta?.project !== repo.currentProject()?.id) {
-    throw new OperationOutcomeError(forbidden);
-  }
-  return repo.removeHiddenFields(agent);
 }
 
 /**

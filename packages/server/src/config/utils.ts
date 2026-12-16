@@ -38,6 +38,7 @@ export function addDefaults(config: MedplumServerConfig): ServerConfig {
   config.shutdownTimeoutMilliseconds ??= 30_000;
   config.accurateCountThreshold ??= 1_000_000;
   config.maxSearchOffset ??= 10_000;
+  config.bulkExportTransactionTimeMarginMs ??= 60_000;
   config.defaultBotRuntimeVersion ??= 'awslambda';
   config.storeBotInput ??= true;
   config.defaultProjectFeatures ??= [];
@@ -120,6 +121,7 @@ type DefaultConfigKeys =
   | 'shutdownTimeoutMilliseconds'
   | 'accurateCountThreshold'
   | 'maxSearchOffset'
+  | 'bulkExportTransactionTimeMarginMs'
   | 'base64BinaryMaxBytes'
   | 'inlineAttachmentsMaxTotalBytes'
   | 'defaultBotRuntimeVersion'
@@ -152,6 +154,7 @@ const integerKeys = new Set([
   'maxBotLogLengthForLogs',
   'maxBotLogLengthForResource',
   'maxSearchOffset',
+  'bulkExportTransactionTimeMarginMs',
   'inlineAttachmentsMaxTotalBytes',
   'mfaAuthenticatorWindow',
   'port',
@@ -259,6 +262,7 @@ const objectKeys = new Set([
   'workers',
   'workers.enabled',
   'workers.bullmq',
+  'bullmq.limiter',
 ]);
 
 export function isObjectConfig(key: string): boolean {

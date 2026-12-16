@@ -10,6 +10,7 @@ import {
   isResource,
   isString,
   OperationOutcomeError,
+  parseReference,
   projectAdminResourceTypes,
   readInteractions,
   resolveId,
@@ -25,6 +26,7 @@ import type {
   ProjectMembership,
   ProjectMembershipAccess,
   Reference,
+  Resource,
 } from '@medplum/fhirtypes';
 import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
@@ -63,7 +65,7 @@ export async function getRepoForLogin(
       const realProjectSystemRepo = await getProjectSystemRepo(realProject);
       profile = await readMembershipReference<ProfileResource | Bot | ClientApplication>(
         realProjectSystemRepo,
-        realMembership,
+        realMembership.project,
         realMembership.profile,
         membershipProfileTypes,
         { allowLinkedProjects: true }
@@ -128,6 +130,38 @@ export function getRepoForProjects(projects: WithId<Project>[]): Repository {
     author: { reference: 'system' },
     extendedMode: true,
   });
+}
+
+/**
+ * Reads the complete stored resource through a repository scoped to the projects, as `getRepoForProjects` builds.
+ *
+ * A resource outside the projects is not found, whether it is live, deleted, or unknown; one deleted inside them is
+ * gone. The result keeps hidden fields: use it for checks and system writes, and never return it to the user.
+ * @param projects - The current project, followed by any linked projects it may read from.
+ * @param resourceType - The resource type.
+ * @param id - The resource ID.
+ * @returns The complete resource.
+ */
+export async function readResourceInProjects<T extends Resource>(
+  projects: WithId<Project>[],
+  resourceType: T['resourceType'],
+  id: string
+): Promise<WithId<T>> {
+  using repo = getRepoForProjects(projects);
+  return await repo.readCompleteResource<T>(resourceType, id);
+}
+
+/**
+ * Reads the complete stored resource a reference names, as in `readResourceInProjects`.
+ * @param projects - The current project, followed by any linked projects it may read from.
+ * @param reference - The reference to read.
+ * @returns The complete resource.
+ */
+export async function readReferenceInProjects<T extends Resource>(
+  projects: WithId<Project>[],
+  reference: Reference<T>
+): Promise<WithId<T>> {
+  return readResourceInProjects<T>(projects, ...parseReference(reference));
 }
 
 /**
@@ -285,9 +319,15 @@ async function buildAccessPolicyResources(
   let original = accessPolicyMap.get(policyReferenceString);
   if (!original) {
     try {
-      original = await readMembershipReference(systemRepo, membership, accessPolicyReference, ['AccessPolicy'], {
-        allowLinkedProjects: true,
-      });
+      original = await readMembershipReference(
+        systemRepo,
+        membership.project,
+        accessPolicyReference,
+        ['AccessPolicy'],
+        {
+          allowLinkedProjects: true,
+        }
+      );
       accessPolicyMap.set(policyReferenceString, original);
     } catch {
       // Intentionally catch and rethrow with a generic error message for security
@@ -338,17 +378,39 @@ function addDefaultResourceTypes(resourcePolicies: AccessPolicyResource[]): void
 }
 
 /**
- * Returns a write constraint that requires a new resource's `project` element, if present, to be the admin's own Project.
- * Updates are covered by `readonlyFields`, which restores `project` from the previous version.
+ * Returns a write constraint that requires a resource's `project` reference to be exactly the admin's own Project.
  * @param membership - The project admin's membership.
  * @returns The write constraint expression.
  */
 function ownProjectWriteConstraint(membership: ProjectMembership): Expression {
   return {
     language: 'text/fhirpath',
-    expression: `%before.exists() or project.empty() or project.reference = 'Project/${resolveId(membership.project)}'`,
+    expression: `project.reference = 'Project/${resolveId(membership.project)}'`,
   };
 }
+
+/**
+ * Write constraint for ProjectMembership writes by project admins: Bot and ClientApplication memberships must have
+ * `user` equal to `profile`, as created by the bot and client endpoints. Otherwise the membership could grant a Bot
+ * or ClientApplication identity to a different User.
+ *
+ * Membership `project` needs no constraint here: on create, `ownProjectWriteConstraint` pins it to the admin's own
+ * Project, and on update/restore `project` is a readonly field carried over from the previous version.
+ */
+const botMembershipWriteConstraint: Expression = {
+  language: 'text/fhirpath',
+  expression: `profile.where(reference.startsWith('Bot/') or reference.startsWith('ClientApplication/')).all(reference = %after.user.reference)`,
+};
+
+// Project admins can read, update, and delete Users and memberships, but cannot create Users through the FHIR API
+const adminNoCreateInteractions: AccessPolicyResource['interaction'] = [
+  'read',
+  'vread',
+  'update',
+  'delete',
+  'history',
+  'search',
+];
 
 /**
  * Updates the access policy to include project admin rules.
@@ -395,10 +457,20 @@ function applyProjectAdminAccessPolicy(
         interaction: ['read', 'vread', 'history', 'search'], // Read-only access to linked projects
       },
       {
+        // Memberships can be created directly in the admin's own project. Repository enforces reference checks on
+        // these writes regardless of the project's `checkReferencesOnWrite` setting. A separate create entry
+        // without readonlyFields keeps `project` and `user` on create, whether or not the body sets `meta.project`.
+        resourceType: 'ProjectMembership',
+        criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
+        interaction: ['create'],
+        writeConstraint: [ownProjectWriteConstraint(membership), botMembershipWriteConstraint],
+      },
+      {
         resourceType: 'ProjectMembership',
         criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
         readonlyFields: ['project', 'user'],
-        writeConstraint: [ownProjectWriteConstraint(membership)],
+        interaction: adminNoCreateInteractions,
+        writeConstraint: [botMembershipWriteConstraint],
       },
       {
         resourceType: 'UserSecurityRequest',
@@ -410,7 +482,7 @@ function applyProjectAdminAccessPolicy(
         criteria: `User?_project=${resolveId(membership.project)}`,
         hiddenFields: ['passwordHash', 'mfaSecret'],
         readonlyFields: ['email', 'emailVerified', 'mfaEnrolled', 'project'],
-        writeConstraint: [ownProjectWriteConstraint(membership)],
+        interaction: adminNoCreateInteractions,
       },
       {
         resourceType: 'Cron',

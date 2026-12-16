@@ -4,7 +4,7 @@ import type { MedplumClient, WithId } from '@medplum/core';
 import { getReferenceString, isDefined, isError, normalizeErrorString } from '@medplum/core';
 import type { Appointment, Bundle, HealthcareService, Reference } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ActorCombination } from './AppointmentFinder.schedules';
 import type { DateRange } from './AppointmentFinder.times';
 import { getFindWindowError } from './AppointmentFinder.times';
@@ -55,6 +55,8 @@ export interface UseProposedAppointmentsResult {
   readonly error: Error | undefined;
   /** A window `$find` will not answer, caught before the request is made. */
   readonly windowError: string | undefined;
+  /** Asks `$find` again, bypassing the client's cache of the last answers. */
+  readonly refresh: () => void;
 }
 
 /**
@@ -70,6 +72,12 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
   const { service, combinations, range, count = DEFAULT_COUNT, ignoreAppointment, occurrenceCount = 1 } = options;
   const medplum = useMedplum();
   const [answered, setAnswered] = useState<SearchState>(NOTHING_ASKED);
+  const [refreshCount, setRefreshCount] = useState(0);
+  const refreshRequested = useRef(false);
+  const refresh = useCallback((): void => {
+    refreshRequested.current = true;
+    setRefreshCount((n) => n + 1);
+  }, []);
 
   const { start, end } = range;
   const windowError = getFindWindowError(range, occurrenceCount);
@@ -83,7 +91,7 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
       : [];
   const urlsKey = urls.join(URL_SEPARATOR);
 
-  const stale = answered.key !== urlsKey;
+  const stale = answered.key !== urlsKey || answered.refreshCount !== refreshCount;
 
   useEffect(() => {
     if (!urlsKey) {
@@ -92,9 +100,11 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
 
     const controller = new AbortController();
     const requests = urlsKey.split(URL_SEPARATOR);
+    const cache = refreshRequested.current ? 'reload' : undefined;
+    refreshRequested.current = false;
 
     Promise.allSettled(
-      requests.map(async (url) => medplum.get<Bundle<Appointment>>(url, { signal: controller.signal }))
+      requests.map(async (url) => medplum.get<Bundle<Appointment>>(url, { signal: controller.signal, cache }))
     )
       .then((results) => {
         if (controller.signal.aborted) {
@@ -103,18 +113,18 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
         const failure = results.find((result) => result.status === 'rejected');
         setAnswered(
           failure && results.every((result) => result.status === 'rejected')
-            ? { key: urlsKey, appointments: [], error: toError(failure.reason) }
-            : { key: urlsKey, appointments: collectAppointments(results), error: undefined }
+            ? { key: urlsKey, refreshCount, appointments: [], error: toError(failure.reason) }
+            : { key: urlsKey, refreshCount, appointments: collectAppointments(results), error: undefined }
         );
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
-          setAnswered({ key: urlsKey, appointments: [], error: toError(reason) });
+          setAnswered({ key: urlsKey, refreshCount, appointments: [], error: toError(reason) });
         }
       });
 
     return () => controller.abort();
-  }, [medplum, urlsKey]);
+  }, [medplum, urlsKey, refreshCount]);
 
   return {
     // Times already found stay on screen while a narrower search runs, but a
@@ -124,17 +134,19 @@ export function useProposedAppointments(options: UseProposedAppointmentsOptions)
     loading: urls.length > 0 && stale,
     error: stale ? undefined : answered.error,
     windowError,
+    refresh,
   };
 }
 
 /** What one search returned, stamped with the urls it answers. */
 interface SearchState {
   readonly key: string;
+  readonly refreshCount: number;
   readonly appointments: readonly Appointment[];
   readonly error: Error | undefined;
 }
 
-const NOTHING_ASKED: SearchState = { key: '', appointments: [], error: undefined };
+const NOTHING_ASKED: SearchState = { key: '', refreshCount: 0, appointments: [], error: undefined };
 
 function toError(reason: unknown): Error {
   return isError(reason) ? reason : new Error(normalizeErrorString(reason), { cause: reason });

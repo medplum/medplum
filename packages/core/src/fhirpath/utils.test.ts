@@ -152,6 +152,13 @@ describe('FHIRPath utils', () => {
     // Sort order does not matter
     expect(fhirPathArrayEquivalent([TYPED_1, TYPED_2], [TYPED_2, TYPED_1])).toStrictEqual([TYPED_TRUE]);
     expect(fhirPathArrayEquivalent([TYPED_1, TYPED_2], [TYPED_1, TYPED_1])).toStrictEqual([TYPED_FALSE]);
+
+    // Inputs must not be reordered
+    const a = [TYPED_2, TYPED_1];
+    const b = [TYPED_1, TYPED_2];
+    expect(fhirPathArrayEquivalent(a, b)).toStrictEqual([TYPED_TRUE]);
+    expect(a).toStrictEqual([TYPED_2, TYPED_1]);
+    expect(b).toStrictEqual([TYPED_1, TYPED_2]);
   });
 
   test('getTypedPropertyValue', () => {

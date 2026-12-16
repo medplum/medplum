@@ -7,7 +7,7 @@ blog_tags: [interop, fhir-datastore, compliance, case-study, geriatrics]
 ---
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/GIlmd7OMZ5g?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/GIlmd7OMZ5g?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 _(2 minute demo)_

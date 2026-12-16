@@ -66,6 +66,7 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'handleStorage',
   'writeToDatabase',
   'checkExistingResource',
+  'readDeletedVersion',
   'canUpdateExisting',
   'isNotModified',
   'getPermittedProjectIds',
@@ -107,6 +108,7 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'recordCacheRead',
   'assertUsable',
   'authorizeBinarySecurityContext',
+  'canReadBinarySecurityContext',
   'shouldAddBackgroundJobs',
   'redactWriteResult',
 ]);
@@ -220,10 +222,16 @@ const guardedInvocations: MethodInvocation[] = [
     invoke: (repo) => repo.readVersion<Patient>('Patient', guardedPatient.id, NIL),
   },
   {
+    name: 'readCompleteResource',
+    kind: 'method',
+    invoke: (repo) => repo.readCompleteResource<Patient>('Patient', guardedPatient.id),
+  },
+  {
     name: 'canPerformInteractionById',
     kind: 'method',
     invoke: (repo) => repo.canPerformInteractionById(AccessPolicyInteraction.READ, 'Patient', guardedPatient.id),
   },
+  { name: 'toCallerView', kind: 'method', invoke: (repo) => repo.toCallerView(guardedPatient) },
 
   // Writes
   {

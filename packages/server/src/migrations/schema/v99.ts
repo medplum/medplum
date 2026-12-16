@@ -13,4 +13,4 @@ export async function run(client: PoolClient): Promise<void> {
   const results: { name: string; durationMs: number }[] = []
   await fns.query(client, results, `ALTER TABLE IF EXISTS "Bot" ADD COLUMN IF NOT EXISTS "cdsHook" TEXT`);
   await fns.idempotentCreateIndex(client, results, 'Bot_cdsHook_idx', `CREATE INDEX CONCURRENTLY IF NOT EXISTS "Bot_cdsHook_idx" ON "Bot" ("cdsHook")`);
-}
+};

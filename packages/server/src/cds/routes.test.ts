@@ -134,6 +134,18 @@ describe('CDS Hooks', () => {
     });
   });
 
+  test('Super admins cannot discover CDS hooks', async () => {
+    const { accessToken: superAdminToken } = await createTestProject({
+      superAdmin: true,
+      withAccessToken: true,
+      membership: { admin: true },
+    });
+    const res = await request(app)
+      .get('/cds-services')
+      .set('Authorization', 'Bearer ' + superAdminToken);
+    expect(res).toHaveStatus(403);
+  });
+
   test('Call CDS hook bot', async () => {
     const res = await request(app)
       .post(`/cds-services/${cdsHookBot.id}`)

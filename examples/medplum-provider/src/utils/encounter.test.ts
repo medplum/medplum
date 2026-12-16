@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { WithId } from '@medplum/core';
 import { HTTP_HL7_ORG } from '@medplum/core';
 import type {
   Appointment,
   Coding,
+  Condition,
   Encounter,
   Patient,
   PlanDefinition,
@@ -396,6 +398,54 @@ describe('encounter utils', () => {
         { condition: expect.objectContaining({ reference: `Condition/${existingCondition.id}` }), rank: 1 },
       ]);
       expect(createResourceSpy).not.toHaveBeenCalledWith(expect.objectContaining({ resourceType: 'Condition' }));
+    });
+
+    test('prefers an active patient Condition over resolved ones with the same code', async () => {
+      const createdPatient = await medplum.createResource<Patient>({ resourceType: 'Patient' });
+      const createCondition = (clinicalStatus: string): Promise<WithId<Condition>> =>
+        medplum.createResource<Condition>({
+          resourceType: 'Condition',
+          subject: { reference: `Patient/${createdPatient.id}` },
+          clinicalStatus: { coding: [{ code: clinicalStatus }] },
+          code: { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'E11.9' }] },
+        });
+      await createCondition('resolved');
+      const active = await createCondition('active');
+      await createCondition('resolved');
+      const encounter = await medplum.createResource<Encounter>({
+        resourceType: 'Encounter',
+        status: 'in-progress',
+        class: classification,
+        subject: { reference: `Patient/${createdPatient.id}` },
+      });
+
+      const updated = await addDiagnosesToEncounter(medplum, encounter, [
+        { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'E11.9' }] },
+      ]);
+
+      expect(updated?.diagnosis?.[0].condition?.reference).toBe(`Condition/${active.id}`);
+    });
+
+    test('does not reuse a refuted patient Condition', async () => {
+      const createdPatient = await medplum.createResource<Patient>({ resourceType: 'Patient' });
+      const refuted = await medplum.createResource({
+        resourceType: 'Condition',
+        subject: { reference: `Patient/${createdPatient.id}` },
+        verificationStatus: { coding: [{ code: 'refuted' }] },
+        code: { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'E11.9' }] },
+      });
+      const encounter = await medplum.createResource<Encounter>({
+        resourceType: 'Encounter',
+        status: 'in-progress',
+        class: classification,
+        subject: { reference: `Patient/${createdPatient.id}` },
+      });
+
+      const updated = await addDiagnosesToEncounter(medplum, encounter, [
+        { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'E11.9' }] },
+      ]);
+
+      expect(updated?.diagnosis?.[0].condition?.reference).not.toBe(`Condition/${refuted.id}`);
     });
 
     test('skips diagnoses already present on the encounter', async () => {

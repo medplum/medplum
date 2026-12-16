@@ -30,6 +30,9 @@ export const abstractProperty = 'http://hl7.org/fhir/concept-properties#notSelec
 
 export type TerminologyResource = CodeSystem | ValueSet | ConceptMap;
 
+/** The number of resources with the same canonical URL that are considered at once when resolving it. */
+const MAX_CANDIDATES = 25;
+
 export async function findTerminologyResource<T extends TerminologyResource>(
   repo: Repository,
   resourceType: T['resourceType'],
@@ -45,8 +48,8 @@ export async function findTerminologyResource<T extends TerminologyResource>(
 
   const versionDelim = url.lastIndexOf('|');
   if (versionDelim > 0) {
-    url = url.slice(0, versionDelim);
     options = { ...options, version: options?.version ?? url.slice(versionDelim + 1) };
+    url = url.slice(0, versionDelim);
   }
 
   const filters: Filter[] = [
@@ -59,7 +62,22 @@ export async function findTerminologyResource<T extends TerminologyResource>(
 
   // Need extended mode for meta.project
   const extendedRepo = repo.withOverrideConfig({ extendedMode: true });
-  const results = await extendedRepo.searchResources<T>({ resourceType, filters, count: 25 });
+  const ranks = projectRanks(repo);
+  let results = await extendedRepo.searchResources<T>({ resourceType, filters, count: MAX_CANDIDATES });
+  if (results.length >= MAX_CANDIDATES) {
+    // The unordered search was cut off, so the most preferred resource may not be among the results at all
+    for (const projectId of ranks.keys()) {
+      const projectResults = await extendedRepo.searchResources<T>({
+        resourceType,
+        filters: [...filters, { code: '_project', operator: Operator.EQUALS, value: projectId }],
+        count: MAX_CANDIDATES,
+      });
+      if (projectResults.length) {
+        results = projectResults;
+        break;
+      }
+    }
+  }
 
   const candidates = options?.ownProjectOnly
     ? results.filter((r) => r.meta?.project === repo.currentProject()?.id)
@@ -68,7 +86,6 @@ export async function findTerminologyResource<T extends TerminologyResource>(
     throw new OperationOutcomeError(badRequest(`${resourceType} ${url} not found`));
   }
 
-  const ranks = projectRanks(repo);
   candidates.sort((a, b) => compareTerminologyResources(a, b, ranks));
   return repo.removeHiddenFields(candidates[0]); // May need to strip extended mode
 }

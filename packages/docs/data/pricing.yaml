@@ -1,4 +1,4 @@
-# The pricing page (layouts/_default/pricing.html); src/components/Pricing/pricing-data.ts on the Docusaurus site.
+# The pricing page (layouts/_default/pricing.html).
 #
 # plans: the plan cards, left to right; each comparison row has a value for each plan id.
 # A value is true (included), false (not included), text, or text plus a link: {text, link: {text, href}}.

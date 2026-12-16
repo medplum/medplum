@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SearchRequest, WithId } from '@medplum/core';
 import { assert } from '@medplum/core';
+import { RepositoryMode } from '@medplum/fhir-router';
 import type { AsyncJob, Group } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import { Queue, Worker } from 'bullmq';
@@ -116,9 +117,12 @@ export async function execBulkExportJob(job: Job<BulkExportJobData | ProjectArch
     const { exportLevel, types, since, typeFilters, groupId, includeDeleted } = job.data as BulkExportJobData;
     if (exportLevel === 'Group') {
       assert(groupId, 'Group export requires a group ID');
+      // Read the Group on the writer so one created just before kickoff isn't missed to replica lag
       const group = await repo.readResource<Group>('Group', groupId);
+      repo.setMode(RepositoryMode.READER);
       await groupExportResources(repo, exporter, project, group, types, since);
     } else {
+      repo.setMode(RepositoryMode.READER);
       await exportResources(exporter, project, types, exportLevel, since, typeFilters, includeDeleted);
     }
   });

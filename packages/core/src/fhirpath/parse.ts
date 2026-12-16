@@ -34,7 +34,7 @@ import {
 } from './atoms';
 import { parseDateString } from './date';
 import { tokenize } from './tokenize';
-import { toTypedValue } from './utils';
+import { isQuantity, singleton, toTypedValue } from './utils';
 
 /**
  * Operator precedence
@@ -125,6 +125,21 @@ function parseQuantity(str: string): Quantity {
   return { value, unit };
 }
 
+function negate(operand: TypedValue[]): TypedValue[] {
+  if (operand.length < 1) {
+    return [];
+  }
+  const typed = singleton(operand);
+  const value = typed?.value;
+  if (isQuantity(value)) {
+    return [{ type: PropertyType.Quantity, value: { ...value, value: -(value.value as number) } }];
+  } else if (typeof value === 'number') {
+    return [{ type: typed?.type ?? PropertyType.decimal, value: -value }];
+  } else {
+    throw new TypeError('Unexpected type for negation operand: ' + typeof value);
+  }
+}
+
 export function initFhirPathParserBuilder(): ParserBuilder {
   return new ParserBuilder()
     .registerPrefix('String', {
@@ -151,11 +166,7 @@ export function initFhirPathParserBuilder(): ParserBuilder {
     .registerInfix('[', INDEXER_PARSELET)
     .registerInfix('(', FUNCTION_CALL_PARSELET)
     .prefix('+', OperatorPrecedence.UnaryAdd, (_, right) => new UnaryOperatorAtom('+', right, (x) => x))
-    .prefix(
-      '-',
-      OperatorPrecedence.UnarySubtract,
-      (_, right) => new ArithmeticOperatorAtom('-', right, right, (_, y) => -y)
-    )
+    .prefix('-', OperatorPrecedence.UnarySubtract, (_, right) => new UnaryOperatorAtom('-', right, negate))
     .infixLeft('.', OperatorPrecedence.Dot, (left, _, right) => new DotAtom(left, right))
     .infixLeft(
       '/',
@@ -234,7 +245,7 @@ const fhirPathParserBuilder = initFhirPathParserBuilder();
  * @returns The AST representing the expression.
  */
 export function parseFhirPath(input: string): FhirPathAtom {
-  return new FhirPathAtom(input, fhirPathParserBuilder.construct(tokenize(input)).consumeAndParse());
+  return new FhirPathAtom(input, fhirPathParserBuilder.construct(tokenize(input), input).consumeAndParse());
 }
 
 /**
@@ -253,13 +264,9 @@ export function evalFhirPath(
 ): unknown[] {
   // eval requires a TypedValue array
   // As a convenience, we can accept array or non-array, and TypedValue or unknown value
-  const array = Array.isArray(input) ? input : [input];
-  for (let i = 0; i < array.length; i++) {
-    const el = array[i];
-    if (!(typeof el === 'object' && 'type' in el && 'value' in el)) {
-      array[i] = toTypedValue(array[i]);
-    }
-  }
+  const array = (Array.isArray(input) ? input : [input]).map((el) =>
+    typeof el === 'object' && 'type' in el && 'value' in el ? el : toTypedValue(el)
+  );
   return evalFhirPathTyped(expression, array, variables, cache).map((e) => e.value);
 }
 

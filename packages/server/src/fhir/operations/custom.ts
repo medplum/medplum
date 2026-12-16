@@ -38,6 +38,12 @@ export async function tryCustomOperation(
     return undefined;
   }
 
+  // Operations are found by code, which a super admin would resolve in every project. Every "not found" on a
+  // FHIR route is retried here, so answer as for an unknown operation rather than with forbidden.
+  if (repo.isSuperAdmin()) {
+    return undefined;
+  }
+
   // Search for the OperationDefinition resource
   const operationCode = operationPart.substring(1); // Remove the '$' prefix
   const operation = await searchUnique<OperationDefinition>(repo, {

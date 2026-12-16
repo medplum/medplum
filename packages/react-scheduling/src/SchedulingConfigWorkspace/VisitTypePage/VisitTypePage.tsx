@@ -367,7 +367,7 @@ export function VisitTypePage(props: VisitTypePageProps): JSX.Element {
 
       <SaveFailureAlert
         failure={failure}
-        conflictTitle={`${initial.name || 'This visit type'} changed since you opened it`}
+        conflictSubject={initial.name || 'This visit type'}
         reloading={reloading}
         onReload={handleReload}
       />

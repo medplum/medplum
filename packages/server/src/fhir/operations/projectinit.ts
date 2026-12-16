@@ -142,7 +142,7 @@ export async function createProject(
       // Pre-generate the project ID so the default access policies (which reference the project via
       // meta.project) can be created first, then the Project can be created in a single write with its
       // default policies already set.
-      const projectId = txRepo.generateId();
+      const projectId = txRepo.generateId('Project');
 
       const defaultAccessPolicies = await createDefaultAccessPolicies(txRepo, projectId);
 

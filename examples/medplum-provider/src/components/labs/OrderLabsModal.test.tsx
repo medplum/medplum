@@ -166,6 +166,7 @@ describe('OrderLabsModal', () => {
 
     expect(screen.getByText('Requester')).toBeInTheDocument();
     expect(screen.getByLabelText(/^Patient/)).toBeInTheDocument();
+    expect(screen.getByText('Practice location')).toBeInTheDocument();
     expect(screen.getByText('Selected tests')).toBeInTheDocument();
     expect(screen.getByText('Diagnoses')).toBeInTheDocument();
     expect(screen.getByText('Bill to')).toBeInTheDocument();
@@ -175,6 +176,24 @@ describe('OrderLabsModal', () => {
     expect(screen.queryByRole('button', { name: 'Save Draft' })).not.toBeInTheDocument();
     // Drain pending async state updates (e.g. ResourceInput defaultValue resolution)
     await act(async () => {});
+  });
+
+  test('Practice location search only returns HG location organizations', async () => {
+    const searchSpy = vi.spyOn(medplum, 'searchResources');
+    setup();
+
+    const input = document.querySelector('input[name="requestingLocation"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'Clinic' } });
+    });
+
+    await waitFor(() => {
+      const call = searchSpy.mock.calls.find(([resourceType]) => resourceType === 'Organization');
+      expect(call).toBeDefined();
+      const params = call?.[1] as URLSearchParams;
+      expect(params.get('identifier')).toBe('https://www.healthgorilla.com|');
+      expect(params.get('type')).toBe('https://www.healthgorilla.com/fhir/organization-type|PRL');
+    });
   });
 
   test('Saves a new order as a draft without sending it', async () => {
@@ -560,6 +579,7 @@ describe('OrderLabsModal', () => {
       vi.mocked(getLabOrderDraftDefaults).mockResolvedValue({
         patient: HomerSimpson,
         requester: { resourceType: 'Practitioner', id: 'req-1', name: [{ given: ['Dr'], family: 'Who' }] },
+        requestingLocation: { resourceType: 'Organization', id: 'loc-1', name: 'Main Street Clinic' },
         performingLab: { resourceType: 'Organization', id: 'lab-123', name: 'Test Lab' },
         encounter: { reference: 'Encounter/enc-1' },
         task: { resourceType: 'Task', id: 'task-1', status: 'requested', intent: 'order' },
@@ -616,6 +636,10 @@ describe('OrderLabsModal', () => {
       expect(screen.getByLabelText('Order notes')).toHaveValue('Fasting');
       expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
       expect(screen.getByText('Dr Who')).toBeInTheDocument();
+      expect(screen.getByText('Main Street Clinic')).toBeInTheDocument();
+      expect(useHealthGorillaLabOrder).toHaveBeenLastCalledWith(
+        expect.objectContaining({ requestingLocation: expect.objectContaining({ id: 'loc-1' }) })
+      );
       expect(showNotification).toHaveBeenCalledWith(
         expect.objectContaining({ color: 'yellow', message: expect.stringContaining('Metabolic panel') })
       );
@@ -658,7 +682,11 @@ describe('OrderLabsModal', () => {
       await waitFor(() => {
         expect(onSaveDraft).toHaveBeenCalledWith(draftOrder);
       });
-      expect(saveLabOrderDraft).toHaveBeenCalledWith(medplum, expect.anything(), draftOrder);
+      expect(saveLabOrderDraft).toHaveBeenCalledWith(
+        medplum,
+        expect.objectContaining({ requestingLocation: expect.objectContaining({ id: 'loc-1' }) }),
+        draftOrder
+      );
     });
 
     test('still shows the form when the draft cannot be loaded', async () => {

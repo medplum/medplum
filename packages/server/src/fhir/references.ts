@@ -8,6 +8,7 @@ import {
   crawlTypedValueAsync,
   createReference,
   createStructureIssue,
+  deepEquals,
   isResourceType,
   normalizeErrorString,
   OperationOutcomeError,
@@ -41,13 +42,18 @@ async function validateReferences(
   }
 }
 
-function isCheckableReference(propertyValue: TypedValue | TypedValue[]): boolean {
-  const valueType = Array.isArray(propertyValue) ? propertyValue[0].type : propertyValue.type;
-  return valueType === PropertyType.Reference;
-}
+const skippedReference = /^(?:%|#|https?:)/i;
+function isCheckableReference(propertyValue: TypedValue): boolean {
+  const { type: valueType, value } = propertyValue;
+  if (valueType !== PropertyType.Reference) {
+    return false;
+  }
+  const ref = value as Reference;
+  if (!ref.reference || ref.reference.match(skippedReference)) {
+    return false;
+  }
 
-function shouldValidateReference(ref: Reference): boolean {
-  return Boolean(ref.reference && !ref.reference.startsWith('%') && !ref.reference.startsWith('#'));
+  return true;
 }
 
 class ReferenceCollector implements CrawlerVisitor {
@@ -62,11 +68,7 @@ class ReferenceCollector implements CrawlerVisitor {
   ): void {
     const values = propertyValues.flat();
     for (const propertyValue of values) {
-      if (!isCheckableReference(propertyValue) || parent.type === PropertyType.Meta) {
-        return;
-      }
-
-      if (shouldValidateReference(propertyValue.value)) {
+      if (isCheckableReference(propertyValue) && parent.type !== PropertyType.Meta) {
         this.referencesByPath[path] = append(this.referencesByPath[path], propertyValue);
       }
     }
@@ -88,19 +90,59 @@ export function collectReferences(resource: Resource): Record<string, TypedValue
   return collector.getReferences();
 }
 
-export async function validateResourceReferences<T extends Resource>(repo: Repository, resource: T): Promise<void> {
+/**
+ * Returns true if a reference lies in a top-level element, or an entry of a top-level array, that the existing version
+ * holds unchanged.
+ * @param resource - The resource being written.
+ * @param existing - The current version of the resource.
+ * @param path - The JSON path of the reference, as emitted by the crawler.
+ * @returns True if the element containing the reference is unchanged.
+ */
+function isUnchangedReference(resource: Resource, existing: Resource, path: string): boolean {
+  const match = /^\w+\.(\w+)(?:\[(\d+)\])?/.exec(path);
+  if (!match) {
+    return false;
+  }
+  const [, key, index] = match;
+  const value = (resource as unknown as Record<string, unknown>)[key];
+  const previous = (existing as unknown as Record<string, unknown>)[key];
+  if (index === undefined) {
+    return deepEquals(value, previous);
+  }
+  if (!Array.isArray(value) || !Array.isArray(previous)) {
+    return false;
+  }
+  const element = value[Number(index)];
+  return previous.some((p) => deepEquals(element, p));
+}
+
+/**
+ * Checks that the references in a resource can be read by the repository's user.
+ * @param repo - The repository writing the resource.
+ * @param resource - The resource being written.
+ * @param existing - If set, only references in top-level elements or array entries that differ from this version are
+ * checked.
+ */
+export async function validateResourceReferences<T extends Resource>(
+  repo: Repository,
+  resource: T,
+  existing?: T
+): Promise<void> {
   const references = collectReferences(resource);
   const userReferences: TypedValueWithPath[] = [];
   const systemReferences: TypedValueWithPath[] = [];
   const validateSystemReferences = repo.isSuperAdmin();
 
   for (const path of Object.keys(references)) {
+    const values = existing
+      ? references[path].filter((r) => !isUnchangedReference(resource, existing, r.path))
+      : references[path];
     if (SYSTEM_REFERENCE_PATHS.includes(path)) {
       if (validateSystemReferences) {
-        systemReferences.push(...references[path]);
+        systemReferences.push(...values);
       }
     } else {
-      userReferences.push(...references[path]);
+      userReferences.push(...values);
     }
   }
 
@@ -117,12 +159,16 @@ export async function validateResourceReferences<T extends Resource>(repo: Repos
   }
 }
 
+function isConditionalReference(reference: Reference | undefined): reference is Reference & { reference: string } {
+  return Boolean(reference?.reference?.includes?.('?'));
+}
+
 async function resolveReplacementReference(
   repo: Repository,
   reference: Reference | undefined,
   path: string
 ): Promise<Reference | undefined> {
-  if (!reference?.reference?.includes?.('?')) {
+  if (!isConditionalReference(reference)) {
     return undefined;
   }
 
@@ -151,12 +197,11 @@ export async function replaceConditionalReferences<T extends Resource>(repo: Rep
     toTypedValue(resource),
     {
       async visitPropertyAsync(parent, key, path, propertyValue, _schema) {
-        if (!isCheckableReference(propertyValue)) {
-          return;
-        }
-
         if (Array.isArray(propertyValue)) {
           for (let i = 0; i < propertyValue.length; i++) {
+            if (!isCheckableReference(propertyValue[i])) {
+              continue;
+            }
             const reference = propertyValue[i].value as Reference;
             const replacement = await resolveReplacementReference(repo, reference, path + '[' + i + ']');
 
@@ -164,7 +209,7 @@ export async function replaceConditionalReferences<T extends Resource>(repo: Rep
               parent.value[key][i] = replacement;
             }
           }
-        } else {
+        } else if (isCheckableReference(propertyValue)) {
           const reference = propertyValue.value as Reference;
           const replacement = await resolveReplacementReference(repo, reference, path);
 
@@ -178,6 +223,28 @@ export async function replaceConditionalReferences<T extends Resource>(repo: Rep
   );
 
   return resource;
+}
+
+/**
+ * Throws if the given resource contains a conditional reference (e.g., `Patient?identifier=123`).
+ * @param resource - The resource to check.
+ */
+export function rejectConditionalReferences(resource: Resource): void {
+  crawlTypedValue(
+    toTypedValue(resource),
+    {
+      visitProperty(_parent, _key, _path, propertyValues, _schema) {
+        for (const propertyValue of propertyValues.flat()) {
+          if (isCheckableReference(propertyValue) && isConditionalReference(propertyValue.value)) {
+            throw new OperationOutcomeError(
+              badRequest(`Conditional reference '${propertyValue.value.reference}' is not allowed`, propertyValue.path)
+            );
+          }
+        }
+      },
+    },
+    { skipMissingProperties: true }
+  );
 }
 
 /**

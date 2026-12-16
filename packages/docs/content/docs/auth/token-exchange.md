@@ -66,7 +66,7 @@ For this adapter, the exchange request still requires `subject_token_type=urn:ie
 | Server-level provider with email matching                  | The user's memberships in the selected project; without a selection, the server-scoped user's memberships | Supply it to select the project and membership. If omitted, Medplum looks up the server-scoped user by email and selects their first membership. |
 | Server-level provider with subject matching (`useSubject`) | The user's memberships in the selected project                                                            | Required. Medplum derives the project from the membership before looking up the external ID.                                                     |
 
-An unreadable `membership_id` with a server-level provider returns `invalid_request` with the description `Invalid membership`. If the selected membership belongs to another user or falls outside the eligible project, login fails with `User not found`. Check the provider selection, identity mapping, and target project when troubleshooting these errors.
+With a server-level provider, `membership_id` must identify an active membership of the user that the external identity resolves to. Otherwise the request returns `invalid_request` with the description `Invalid membership`, whether the membership is unknown, deleted, inactive, or belongs to another user. With a `ClientApplication` provider, a `membership_id` that is not one of the user's memberships in the client's project fails with `User not found`. Check the provider selection, identity mapping, and target project when troubleshooting these errors.
 
 ### Configure a server-level external auth provider
 

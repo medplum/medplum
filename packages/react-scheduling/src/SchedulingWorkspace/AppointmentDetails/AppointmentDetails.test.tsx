@@ -27,7 +27,6 @@ import type {
 } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import type { RenderResult } from '@testing-library/react';
-import type { JSX } from 'react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { APPOINTMENT_CANCELLATION_REASON_CODE_SYSTEM } from '../../constants';
 import { installCancelStub } from '../../stories/mockCancel';
@@ -196,7 +195,10 @@ beforeEach(async () => {
 });
 
 function renderDetails(appointment: WithId<Appointment>, onCancelled?: (a: WithId<Appointment>) => void): RenderResult {
-  return renderWithMedplum(<AppointmentDetails appointment={appointment} onCancelled={onCancelled} />, medplum);
+  return renderWithMedplum(
+    <AppointmentDetails appointment={appointment} onCancelled={onCancelled} onReschedule={vi.fn()} />,
+    medplum
+  );
 }
 
 /**
@@ -246,7 +248,10 @@ describe('AppointmentDetails', () => {
     expect(screen.getByText('Confirmed')).toBeInTheDocument();
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save Changes' })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const edit = await screen.findByRole('button', { name: 'Edit' });
+    await act(async () => {
+      fireEvent.click(edit);
+    });
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeInTheDocument();
     expect(screen.getByText('Miles Cooper')).toBeInTheDocument();
     expect(cancelButton()).not.toBeInTheDocument();
@@ -257,7 +262,7 @@ describe('AppointmentDetails', () => {
 
     expect(screen.getByText('Status').nextElementSibling).toHaveTextContent('booked');
     expect(await screen.findByText('Miles Cooper')).toBeInTheDocument();
-    expect(screen.getByText('Ultrasound Imaging')).toBeInTheDocument();
+    expect(await screen.findByText('Ultrasound Imaging')).toBeInTheDocument();
     expect(screen.getByText('Bring prior films')).toBeInTheDocument();
     // Everyone but the patient, named from their own resources rather than the references' displays.
     expect(await screen.findByText('Dr. Maya Rivera')).toBeInTheDocument();
@@ -663,11 +668,21 @@ describe('AppointmentDetails', () => {
     }
   );
 
-  test('offers to reschedule a visit $reschedule would accept', async () => {
-    renderDetails(BOOKED_APPOINTMENT);
+  test('asks the host to reschedule a visit $reschedule would accept', async () => {
+    const onReschedule = vi.fn();
+    renderWithMedplum(<AppointmentDetails appointment={BOOKED_APPOINTMENT} onReschedule={onReschedule} />, medplum);
     await screen.findByText('Miles Cooper');
 
-    expect(rescheduleButton()).toBeInTheDocument();
+    await userEvent.click(rescheduleButton() as HTMLElement);
+
+    expect(onReschedule).toHaveBeenCalledTimes(1);
+  });
+
+  test('offers no reschedule to a host that gives no way to open one', async () => {
+    renderWithMedplum(<AppointmentDetails appointment={BOOKED_APPOINTMENT} />, medplum);
+    await screen.findByText('Miles Cooper');
+
+    expect(rescheduleButton()).not.toBeInTheDocument();
   });
 
   test('offers no reschedule for a visit $reschedule would refuse', async () => {
@@ -675,38 +690,6 @@ describe('AppointmentDetails', () => {
     await screen.findByText('Miles Cooper');
 
     expect(rescheduleButton()).not.toBeInTheDocument();
-  });
-
-  test('takes back the room the reschedule form was given when the view is left', async () => {
-    // A host widens itself to lay the times beside the form; leaving the view takes the
-    // form away, so the width goes back with it whether or not a search was open.
-    const onToggleTimeFinder = vi.fn();
-    renderWithMedplum(
-      <AppointmentDetails appointment={BOOKED_APPOINTMENT} onToggleTimeFinder={onToggleTimeFinder} />,
-      medplum
-    );
-
-    await userEvent.click(rescheduleButton() as HTMLElement);
-    await userEvent.click(await screen.findByRole('button', { name: 'Back to Appointment Details' }));
-
-    expect(onToggleTimeFinder).toHaveBeenLastCalledWith(false);
-  });
-
-  test('swaps the details for the form that moves the visit, and back again', async () => {
-    // The two are one view: the same visit, described and then moved. A host showing
-    // this in a panel of its own titles it for the details, so the form says what it is.
-    renderDetails(BOOKED_APPOINTMENT);
-
-    await userEvent.click(rescheduleButton() as HTMLElement);
-
-    expect(screen.getByRole('heading', { name: 'Reschedule appointment' })).toBeInTheDocument();
-    expect(await screen.findByRole('textbox', { name: /visit type/i })).toHaveValue('Ultrasound Imaging');
-    expect(cancelButton()).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('button', { name: 'Back to Appointment Details' }));
-
-    expect(screen.getByText('Bring prior films')).toBeInTheDocument();
-    expect(cancelButton()).toBeInTheDocument();
   });
 });
 
@@ -725,17 +708,6 @@ describe('AppointmentDetails more than 12 hours after it ended', () => {
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(rescheduleButton()).not.toBeInTheDocument();
     expect(cancelButton()).not.toBeInTheDocument();
-  });
-
-  test('lets a reschedule opened before the cutoff finish', async () => {
-    const details = (): JSX.Element => <AppointmentDetails appointment={BOOKED_APPOINTMENT} />;
-    const { rerender } = renderWithMedplum(details(), medplum);
-    await userEvent.click(rescheduleButton() as HTMLElement);
-
-    vi.setSystemTime(LATER);
-    rerender(details());
-
-    expect(screen.getByRole('heading', { name: 'Reschedule appointment' })).toBeInTheDocument();
   });
 });
 
@@ -758,7 +730,11 @@ describe('AppointmentDetails editing', () => {
       />,
       medplum
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const edit = await screen.findByRole('button', { name: 'Edit' });
+    await act(async () => {
+      fireEvent.click(edit);
+    });
+    await settleAutocomplete();
   }
 
   function saveButton(): HTMLElement {
@@ -770,6 +746,17 @@ describe('AppointmentDetails editing', () => {
       fireEvent.click(saveButton());
     });
     await settleAutocomplete();
+  }
+
+  /**
+   * Reads the `If-Match` an update was sent with. The client fills the method, body, and its own
+   * headers into the options it is given, so the options are not compared whole.
+   * @param call - The arguments `updateResource` was called with.
+   * @returns The `If-Match` header, or undefined when none was sent.
+   */
+  function ifMatchSent(call: unknown[]): string | undefined {
+    const options = call[1] as { headers?: Record<string, string> } | undefined;
+    return options?.headers?.['If-Match'];
   }
 
   test('asks for what the visit type asked for, filled with what is on file', async () => {
@@ -1063,5 +1050,86 @@ describe('AppointmentDetails editing', () => {
     expect(await screen.findByText('Precondition failed')).toBeInTheDocument();
     expect(hasPill(codePill(ProcedureCodes[1]))).toBe(true);
     expect(saveButton()).toBeEnabled();
+  });
+
+  test('saves on condition that the appointment is still the version it loaded', async () => {
+    const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
+    const update = vi.spyOn(medplum, 'updateResource');
+    await renderEditable(loaded);
+    await screen.findByRole('searchbox', { name: /procedure code/i });
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
+    await clickSave();
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(ifMatchSent(update.mock.calls[0])).toBe(`W/"${loaded.meta?.versionId}"`);
+  });
+
+  /**
+   * Saves notes onto an appointment someone else saved after the form loaded it.
+   * @returns The appointment as the form loaded it, and as the other writer left it.
+   */
+  async function saveOverNewerVersion(): Promise<{ loaded: WithId<Appointment>; written: WithId<Appointment> }> {
+    const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
+    await renderEditable(loaded);
+    await screen.findByRole('searchbox', { name: /procedure code/i });
+
+    // As an integration writes back its external system's identifier, seconds after booking.
+    const written = await medplum.updateResource({
+      ...loaded,
+      identifier: [{ system: 'https://external.example.com/appointment-id', value: 'ext-123' }],
+    });
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
+    await clickSave();
+    expect(await screen.findByText('This appointment changed since you opened it')).toBeInTheDocument();
+    return { loaded, written };
+  }
+
+  async function clickReload(): Promise<void> {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    });
+  }
+
+  test('writes nothing over a version saved elsewhere after it loaded, and reloads to that version', async () => {
+    const { loaded, written } = await saveOverNewerVersion();
+    const notify = vi.spyOn(medplum, 'notifyResourceModified');
+
+    const stored = await medplum.readResource('Appointment', loaded.id, { cache: 'no-cache' });
+    expect(stored.meta?.versionId).toBe(written.meta?.versionId);
+    // Saving again would be refused again, so Reload is the only way on.
+    expect(saveButton()).toBeDisabled();
+
+    await clickReload();
+
+    expect(notify).toHaveBeenCalledWith({
+      resourceType: 'Appointment',
+      operation: 'update',
+      id: loaded.id,
+      resource: stored,
+    });
+    expect(screen.queryByRole('textbox', { name: 'Notes' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+  });
+
+  test('reloading an appointment deleted elsewhere reports it deleted', async () => {
+    const { loaded } = await saveOverNewerVersion();
+    await medplum.deleteResource('Appointment', loaded.id);
+    const notify = vi.spyOn(medplum, 'notifyResourceModified');
+
+    await clickReload();
+
+    expect(notify).toHaveBeenCalledWith({ resourceType: 'Appointment', operation: 'delete', id: loaded.id });
+  });
+
+  test('keeps the edits open when the reload fails', async () => {
+    await saveOverNewerVersion();
+    vi.spyOn(medplum, 'readResource').mockRejectedValueOnce(new Error('Network unavailable'));
+
+    await clickReload();
+
+    expect(await screen.findByText('Network unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveValue('Bring referral');
   });
 });

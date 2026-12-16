@@ -3,6 +3,7 @@
 import { Alert, Button, Group, Paper, Stack, Text, Title, Tooltip, VisuallyHidden } from '@mantine/core';
 import type { JSX, ReactNode } from 'react';
 import { useId } from 'react';
+import { VersionConflictAlert } from '../../VersionConflictAlert';
 import classes from './ConfigPage.module.css';
 import type { ConfigSaveFailure } from './configSave';
 
@@ -93,8 +94,8 @@ export function SaveBar(props: SaveBarProps): JSX.Element | null {
 export interface SaveFailureAlertProps {
   /** Why the last save failed, if it did. */
   readonly failure: Pick<ConfigSaveFailure, 'conflict' | 'message'> | undefined;
-  /** The conflict's title, naming what changed. */
-  readonly conflictTitle: string;
+  /** What changed, should the save have failed on a conflict. */
+  readonly conflictSubject: string;
   readonly reloading: boolean;
   readonly onReload: () => void;
 }
@@ -117,17 +118,5 @@ export function SaveFailureAlert(props: SaveFailureAlertProps): JSX.Element | nu
       </Alert>
     );
   }
-  return (
-    <Alert color="orange" title={props.conflictTitle}>
-      <Stack gap="sm" align="flex-start">
-        <Text size="sm">
-          A newer version was saved somewhere else, so nothing here was written over it. Reload to see the latest
-          version. Your changes on this page will be discarded.
-        </Text>
-        <Button size="xs" variant="light" color="orange" loading={props.reloading} onClick={props.onReload}>
-          Reload
-        </Button>
-      </Stack>
-    </Alert>
-  );
+  return <VersionConflictAlert subject={props.conflictSubject} reloading={props.reloading} onReload={props.onReload} />;
 }
