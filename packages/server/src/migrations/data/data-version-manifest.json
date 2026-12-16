@@ -205,7 +205,7 @@
     "serverVersion": "5.2.16"
   },
   "v58": {
-    "serverVersion": "5.3.0",
+    "serverVersion": "5.2.20",
     "requiredBefore": "6.0.0"
   }
 }
