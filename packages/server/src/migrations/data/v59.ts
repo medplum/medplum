@@ -3,6 +3,7 @@
 import type { WithId } from '@medplum/core';
 import {
   DEFAULT_MAX_SEARCH_COUNT,
+  isGone,
   normalizeErrorString,
   OperationOutcomeError,
   Operator,
@@ -125,7 +126,15 @@ export async function migrateDefaultPatientAccessPolicy(
       ) {
         throw err;
       }
-      current = await repo.readResource<Project>('Project', current.id);
+      try {
+        current = await repo.readResource<Project>('Project', current.id);
+      } catch (readErr) {
+        // Deleted since the scan; v59 leaves deleted projects alone
+        if (readErr instanceof OperationOutcomeError && isGone(readErr.outcome)) {
+          return false;
+        }
+        throw readErr;
+      }
     }
   }
 }

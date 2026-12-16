@@ -99,6 +99,7 @@ describe('Post-deploy migration v59', () => {
       const retried = await createLegacyProject('Retried');
       const failing = await createLegacyProject('Failing');
       const other = await createLegacyProject('Other');
+      const deletedMidRun = await createLegacyProject('Deleted mid-run');
 
       // Another writer saves the project just before the migration's update, so the update's ifMatch fails inside
       // its transaction and rolls it back
@@ -119,6 +120,8 @@ describe('Post-deploy migration v59', () => {
           await editConcurrently(failing.id);
         } else if (resource.id === retried.id && retriedConflicts++ === 0) {
           await editConcurrently(retried.id);
+        } else if (resource.id === deletedMidRun.id) {
+          await systemRepo.deleteResource('Project', deletedMidRun.id);
         }
         return Reflect.apply(updateResource, this, [resource, options]);
       });
