@@ -206,12 +206,12 @@ FromADifferentTimezone.decorators = [withFixtures(ELSEWHERE_FIXTURES)];
  * out on the time clicked, unless that time has passed or a whole day was picked in month view.
  *
  * To see a time the search doesn't offer: choose **Ultrasound Imaging** and **Dr. Maya Rivera**,
- * then type a time on a day whose times are listed that isn't one of them, such as one after her
- * last time that day, or 9:07 when they fall on the half hour. A line appears under the fields:
+ * then type one, such as a time after her last one that day, 9:07 when times fall on the half
+ * hour, or a Saturday. Any day is checked, not only the ones listed. A line appears under the
+ * fields:
  *
  * > Not one of the times offered. Booking it overrides the scheduling rules.
  *
- * It shows only for days the search has loaded; on others, only the clashes below are checked.
  * This story's search doesn't account for booked visits, so the clash below is still listed as
  * offered and shows only its own line.
  *
