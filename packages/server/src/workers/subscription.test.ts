@@ -3040,6 +3040,34 @@ describe('Subscription Worker', () => {
       };
     }
 
+    describe('expectNoWsNotifications', () => {
+      const notification = JSON.stringify({
+        resource: { resourceType: 'Patient', id: randomUUID() },
+        events: [[randomUUID(), { includeResource: true }]],
+      } satisfies WsSubMessage);
+
+      test('Passes when nothing is published', async () => {
+        await expect(expectNoWsNotifications().verify()).resolves.toBeUndefined();
+      });
+
+      test('Fails on a notification delivered before verify()', async () => {
+        const noWsNotifications = expectNoWsNotifications();
+        await publish(WEBSOCKET_SUB_PUBLISH_CHANNEL, notification);
+        await expect(noWsNotifications.verify()).rejects.toThrow(
+          'Received subscription notification when not expected'
+        );
+      });
+
+      test('Fails on a notification still in flight when verify() publishes its sentinel', async () => {
+        const noWsNotifications = expectNoWsNotifications();
+        const published = publish(WEBSOCKET_SUB_PUBLISH_CHANNEL, notification);
+        await expect(noWsNotifications.verify()).rejects.toThrow(
+          'Received subscription notification when not expected'
+        );
+        await published;
+      });
+    });
+
     async function waitForNextSubNotification<T extends Resource>(
       timeoutMs?: number
     ): Promise<EventNotificationArgs<T>> {
@@ -3617,19 +3645,14 @@ describe('Subscription Worker', () => {
         // The hasAccessSub must receive exactly one notification; the noAccessSub must
         // NOT fire.  If the worker picked the first-found (denying) membership for both
         // subscriptions, neither would fire -- or if it picked the allowing membership
-        // for both, we would see two notifications.
-        const nextArgsPromise = waitForNextSubNotification<Patient>();
+        // for both, we would see two events.
+        const nextMessagePromise = waitForNextSubMessage();
         await findAndExecDispatchJob(patient, 'create');
 
-        const notificationArgs = await nextArgsPromise;
-        expect(notificationArgs).toMatchObject<EventNotificationArgs<Patient>>([
-          expect.objectContaining({ id: patient.id }),
-          hasAccessSub.id,
-          { includeResource: true },
-        ]);
-
-        // No other notification should arrive.
-        await expectNoWsNotifications().verify();
+        // The worker batches every matching subscription into one message, so check all of its events
+        const message = await nextMessagePromise;
+        expect(message.resource).toMatchObject({ id: patient.id });
+        expect(message.events).toStrictEqual([[hasAccessSub.id, { includeResource: true }]]);
       }));
 
     test('Subscription Author Access Policy Removed', () =>
@@ -4346,9 +4369,14 @@ describe('Subscription Worker', () => {
 
     test('No notification is sent for an expired subscription entry', () =>
       withTestContext(async () => {
-        const { repo: wsSubRepo, project: wsProject } = await createTestProject({
+        const {
+          repo: wsSubRepo,
+          project: wsProject,
+          membership,
+        } = await createTestProject({
           project: { name: 'WS Expiry No Notify Project', features: ['websocket-subscriptions'] },
           withRepo: true,
+          withClient: true,
         });
 
         const authorRef = `Practitioner/${randomUUID()}`;
@@ -4369,7 +4397,7 @@ describe('Subscription Worker', () => {
           expiration: pastExpiry,
           author: authorRef,
           loginId: randomUUID(),
-          membershipId: randomUUID(),
+          membershipId: membership.id,
         });
 
         // No notification should fire despite the criteria matching
