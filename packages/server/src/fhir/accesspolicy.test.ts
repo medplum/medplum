@@ -3347,6 +3347,67 @@ describe('AccessPolicy', () => {
       ).rejects.toThrow('Invalid reference');
     }));
 
+  test('Project admin membership updates skip unchanged access entries that move', () =>
+    withTestContext(async () => {
+      const project = await systemRepo.createResource<Project>({
+        resourceType: 'Project',
+        name: 'Test Project',
+        checkReferencesOnWrite: true,
+      });
+      const otherProject = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Other' });
+      const adminMembership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(project),
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        admin: true,
+      });
+      const repo2 = await getRepoForLogin(
+        {
+          login: { resourceType: 'Login' } as Login,
+          membership: adminMembership,
+          project,
+          userConfig: {} as UserConfiguration,
+        },
+        true
+      );
+
+      // Policies in another project are unreadable, so any entry that is checked fails
+      const policies: AccessPolicy[] = [];
+      for (let i = 0; i < 3; i++) {
+        policies.push(
+          await systemRepo.createResource<AccessPolicy>({
+            resourceType: 'AccessPolicy',
+            meta: { project: otherProject.id },
+          })
+        );
+      }
+      const membership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(project),
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        access: policies.map((p, i) => ({
+          policy: createReference(p),
+          parameter: [{ name: 'n', valueString: `${i}` }],
+        })),
+      });
+      const [first, second, third] = membership.access ?? [];
+
+      // Removing the first entry shifts the others, which are still unchanged
+      const shifted = await repo2.updateResource<ProjectMembership>({ ...membership, access: [second, third] });
+      expect(shifted.access).toHaveLength(2);
+
+      // Reordering entries keeps them unchanged
+      const reordered = await repo2.updateResource<ProjectMembership>({ ...shifted, access: [third, second] });
+      expect(reordered.access?.[0]).toStrictEqual(third);
+
+      // An entry that was not in the previous version is still checked
+      await expect(
+        repo2.updateResource<ProjectMembership>({ ...reordered, access: [first, ...(reordered.access ?? [])] })
+      ).rejects.toThrow('Invalid reference');
+    }));
+
   test('Project admin cannot override synthetic access policy for admin types', () =>
     withTestContext(async () => {
       const { project, login, membership } = await createTestProject({

@@ -9,6 +9,8 @@ import {
   createReference,
   createStructureIssue,
   deepEquals,
+  isEmpty,
+  isObject,
   isResourceType,
   normalizeErrorString,
   OperationOutcomeError,
@@ -91,29 +93,108 @@ export function collectReferences(resource: Resource): Record<string, TypedValue
 }
 
 /**
- * Returns true if a reference lies in a top-level element, or an entry of a top-level array, that the existing version
- * holds unchanged.
- * @param resource - The resource being written.
- * @param existing - The current version of the resource.
- * @param path - The JSON path of the reference, as emitted by the crawler.
- * @returns True if the element containing the reference is unchanged.
+ * Decides whether references lie in top-level elements, or entries of top-level arrays, that the existing version
+ * holds unchanged. Each element is compared at most once, however many references it contains.
+ *
+ * An array entry is compared first with the previous entry at the same index, which covers appends and in-place
+ * edits. Otherwise it is compared only with the previous entries that share its fingerprint, so a long array costs
+ * linear rather than quadratic time even when entries move.
  */
-function isUnchangedReference(resource: Resource, existing: Resource, path: string): boolean {
-  const match = /^\w+\.(\w+)(?:\[(\d+)\])?/.exec(path);
-  if (!match) {
-    return false;
+class UnchangedReferenceChecker {
+  private readonly resource: Resource;
+  private readonly existing: Resource;
+  private readonly results = new Map<string, boolean>();
+  private readonly previousByFingerprint = new Map<string, Map<string, unknown[]>>();
+
+  constructor(resource: Resource, existing: Resource) {
+    this.resource = resource;
+    this.existing = existing;
   }
-  const [, key, index] = match;
-  const value = (resource as unknown as Record<string, unknown>)[key];
-  const previous = (existing as unknown as Record<string, unknown>)[key];
-  if (index === undefined) {
-    return deepEquals(value, previous);
+
+  /**
+   * Returns true if the element containing the reference is unchanged.
+   * @param path - The JSON path of the reference, as emitted by the crawler.
+   * @returns True if the element containing the reference is unchanged.
+   */
+  isUnchanged(path: string): boolean {
+    const match = /^\w+\.(\w+)(?:\[(\d+)\])?/.exec(path);
+    if (!match) {
+      return false;
+    }
+    const [element, key, index] = match;
+    let result = this.results.get(element);
+    if (result === undefined) {
+      result = this.compare(key, index);
+      this.results.set(element, result);
+    }
+    return result;
   }
-  if (!Array.isArray(value) || !Array.isArray(previous)) {
-    return false;
+
+  private compare(key: string, index: string | undefined): boolean {
+    const value = (this.resource as unknown as Record<string, unknown>)[key];
+    const previous = (this.existing as unknown as Record<string, unknown>)[key];
+    if (index === undefined) {
+      return deepEquals(value, previous);
+    }
+    if (!Array.isArray(value) || !Array.isArray(previous)) {
+      return false;
+    }
+    const entry = value[Number(index)];
+    if (deepEquals(entry, previous[Number(index)])) {
+      return true;
+    }
+    const candidates = this.getPreviousByFingerprint(key, previous).get(fingerprint(entry));
+    return candidates?.some((p) => deepEquals(entry, p)) ?? false;
   }
-  const element = value[Number(index)];
-  return previous.some((p) => deepEquals(element, p));
+
+  private getPreviousByFingerprint(key: string, previous: unknown[]): Map<string, unknown[]> {
+    let buckets = this.previousByFingerprint.get(key);
+    if (!buckets) {
+      buckets = new Map();
+      for (const p of previous) {
+        const fp = fingerprint(p);
+        buckets.set(fp, append(buckets.get(fp), p));
+      }
+      this.previousByFingerprint.set(key, buckets);
+    }
+    return buckets;
+  }
+}
+
+/**
+ * Returns a string that is equal for any two values that `deepEquals` considers equal.
+ *
+ * Empty values are dropped and object keys sorted, matching how `deepEquals` treats a missing value as equal to an
+ * empty one. `meta` is left out entirely because `deepEquals` ignores some of its elements. Values with equal
+ * fingerprints can still differ, so a match must be confirmed with `deepEquals`.
+ * @param value - The value to fingerprint.
+ * @returns The fingerprint.
+ */
+function fingerprint(value: unknown): string {
+  return JSON.stringify(normalizeForFingerprint(value)) ?? '';
+}
+
+function normalizeForFingerprint(value: unknown): unknown {
+  if (isEmpty(value)) {
+    return null;
+  }
+  if (Array.isArray(value)) {
+    return value.map(normalizeForFingerprint);
+  }
+  if (isObject(value)) {
+    const result: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      if (key === 'meta') {
+        continue;
+      }
+      const normalized = normalizeForFingerprint(value[key]);
+      if (normalized !== null) {
+        result[key] = normalized;
+      }
+    }
+    return result;
+  }
+  return value;
 }
 
 /**
@@ -133,10 +214,10 @@ export async function validateResourceReferences<T extends Resource>(
   const systemReferences: TypedValueWithPath[] = [];
   const validateSystemReferences = repo.isSuperAdmin();
 
+  const unchanged = existing ? new UnchangedReferenceChecker(resource, existing) : undefined;
+
   for (const path of Object.keys(references)) {
-    const values = existing
-      ? references[path].filter((r) => !isUnchangedReference(resource, existing, r.path))
-      : references[path];
+    const values = unchanged ? references[path].filter((r) => !unchanged.isUnchanged(r.path)) : references[path];
     if (SYSTEM_REFERENCE_PATHS.includes(path)) {
       if (validateSystemReferences) {
         systemReferences.push(...values);
