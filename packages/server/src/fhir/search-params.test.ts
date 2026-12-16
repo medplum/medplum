@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { createReference, getReferenceString, Operator } from '@medplum/core';
+import { createReference, getReferenceString, Operator, parseSearchRequest } from '@medplum/core';
 import type {
   Appointment,
   Coverage,
@@ -12,6 +12,7 @@ import type {
   Patient,
   Practitioner,
   PractitionerRole,
+  Provenance,
   Slot,
   User,
 } from '@medplum/fhirtypes';
@@ -505,5 +506,28 @@ describe('Medplum Custom Search Parameters', () => {
 
       expect(result.entry).toHaveLength(2);
       expect(result.entry?.map((e) => e.resource?.id).sort()).toStrictEqual([request1.id, request3.id].sort());
+    }));
+
+  test('Searches all Provenance reasons by code or system and code', () =>
+    withTestContext(async () => {
+      const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+      const base: Provenance = {
+        resourceType: 'Provenance',
+        target: [createReference(patient)],
+        recorded: new Date().toISOString(),
+        agent: [{ who: createReference(patient) }],
+      };
+      const system = 'http://terminology.hl7.org/CodeSystem/v3-ObservationValue';
+      const ai = { coding: [{ system, code: 'AIAST' }] };
+      const other = { coding: [{ system: 'https://example.org/reasons', code: 'AIAST' }] };
+      const first = await repo.createResource<Provenance>({ ...base, reason: [{ text: 'Review' }, ai] });
+      const second = await repo.createResource<Provenance>({ ...base, reason: [other] });
+      await repo.createResource<Provenance>({ ...base, activity: ai });
+
+      const byCode = await repo.search(parseSearchRequest('Provenance?reason=AIAST'));
+      expect(byCode.entry?.map((e) => e.resource?.id)).toContainExactly([first.id, second.id]);
+
+      const bySystem = await repo.search(parseSearchRequest(`Provenance?reason=${system}|AIAST`));
+      expect(bySystem.entry?.map((e) => e.resource?.id)).toEqual([first.id]);
     }));
 });
