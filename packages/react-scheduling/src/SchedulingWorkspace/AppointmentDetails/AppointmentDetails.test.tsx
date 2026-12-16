@@ -754,6 +754,17 @@ describe('AppointmentDetails editing', () => {
     await settleAutocomplete();
   }
 
+  /**
+   * Reads the `If-Match` an update was sent with. The client fills the method, body, and its own
+   * headers into the options it is given, so the options are not compared whole.
+   * @param call - The arguments `updateResource` was called with.
+   * @returns The `If-Match` header, or undefined when none was sent.
+   */
+  function ifMatchSent(call: unknown[]): string | undefined {
+    const options = call[1] as { headers?: Record<string, string> } | undefined;
+    return options?.headers?.['If-Match'];
+  }
+
   test('asks for what the visit type asked for, filled with what is on file', async () => {
     await renderEditable(AUTHORIZED_APPOINTMENT);
 
@@ -1045,5 +1056,86 @@ describe('AppointmentDetails editing', () => {
     expect(await screen.findByText('Precondition failed')).toBeInTheDocument();
     expect(hasPill(codePill(ProcedureCodes[1]))).toBe(true);
     expect(saveButton()).toBeEnabled();
+  });
+
+  test('saves on condition that the appointment is still the version it loaded', async () => {
+    const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
+    const update = vi.spyOn(medplum, 'updateResource');
+    await renderEditable(loaded);
+    await screen.findByRole('searchbox', { name: /procedure code/i });
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
+    await clickSave();
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(ifMatchSent(update.mock.calls[0])).toBe(`W/"${loaded.meta?.versionId}"`);
+  });
+
+  /**
+   * Saves notes onto an appointment someone else saved after the form loaded it.
+   * @returns The appointment as the form loaded it, and as the other writer left it.
+   */
+  async function saveOverNewerVersion(): Promise<{ loaded: WithId<Appointment>; written: WithId<Appointment> }> {
+    const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
+    await renderEditable(loaded);
+    await screen.findByRole('searchbox', { name: /procedure code/i });
+
+    // As an integration writes back its external system's identifier, seconds after booking.
+    const written = await medplum.updateResource({
+      ...loaded,
+      identifier: [{ system: 'https://external.example.com/appointment-id', value: 'ext-123' }],
+    });
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
+    await clickSave();
+    expect(await screen.findByText('This appointment changed since you opened it')).toBeInTheDocument();
+    return { loaded, written };
+  }
+
+  async function clickReload(): Promise<void> {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    });
+  }
+
+  test('writes nothing over a version saved elsewhere after it loaded, and reloads to that version', async () => {
+    const { loaded, written } = await saveOverNewerVersion();
+    const notify = vi.spyOn(medplum, 'notifyResourceModified');
+
+    const stored = await medplum.readResource('Appointment', loaded.id, { cache: 'no-cache' });
+    expect(stored.meta?.versionId).toBe(written.meta?.versionId);
+    // Saving again would be refused again, so Reload is the only way on.
+    expect(saveButton()).toBeDisabled();
+
+    await clickReload();
+
+    expect(notify).toHaveBeenCalledWith({
+      resourceType: 'Appointment',
+      operation: 'update',
+      id: loaded.id,
+      resource: stored,
+    });
+    expect(screen.queryByRole('textbox', { name: 'Notes' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+  });
+
+  test('reloading an appointment deleted elsewhere reports it deleted', async () => {
+    const { loaded } = await saveOverNewerVersion();
+    await medplum.deleteResource('Appointment', loaded.id);
+    const notify = vi.spyOn(medplum, 'notifyResourceModified');
+
+    await clickReload();
+
+    expect(notify).toHaveBeenCalledWith({ resourceType: 'Appointment', operation: 'delete', id: loaded.id });
+  });
+
+  test('keeps the edits open when the reload fails', async () => {
+    await saveOverNewerVersion();
+    vi.spyOn(medplum, 'readResource').mockRejectedValueOnce(new Error('Network unavailable'));
+
+    await clickReload();
+
+    expect(await screen.findByText('Network unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveValue('Bring referral');
   });
 });

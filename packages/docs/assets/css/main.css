@@ -290,6 +290,12 @@ img {
   height: auto;
 }
 
+/* Browsers already reserve space from the width and height attributes, but Chrome reports lazy images as unsized when
+  CSS sets height: auto, so state the same ratio explicitly */
+img[width][height] {
+  aspect-ratio: attr(width type(<number>)) / attr(height type(<number>));
+}
+
 /* Visually hidden text that screen readers still announce */
 .sr-only {
   position: absolute;
