@@ -32,6 +32,8 @@ export interface InternalTypeSchema {
   kind?: string;
   description?: string;
   elements: Record<string, InternalSchemaElement>;
+  /** Keys of `elements`; iterate this instead of `Object.keys(elements)`, which hits V8's slow dictionary-mode path. */
+  elementKeys: string[];
   constraints?: Constraint[];
   parentType?: InternalTypeSchema;
   innerTypes: InternalTypeSchema[];
@@ -276,6 +278,7 @@ class StructureDefinitionParser {
       kind: sd.kind,
       description: getDescription(sd),
       elements: {},
+      elementKeys: [],
       constraints: this.parseElementDefinition(this.root).constraints,
       innerTypes: [],
       summaryProperties: new Set(),
@@ -334,6 +337,10 @@ class StructureDefinitionParser {
 
     // Wrap up if the StructureDefinition ends on a slice or backbone element
     this.checkFieldExit();
+    this.resourceSchema.elementKeys = Object.keys(this.resourceSchema.elements);
+    for (const innerType of this.innerTypes) {
+      innerType.elementKeys = Object.keys(innerType.elements);
+    }
     if (this.innerTypes.length > 0) {
       this.resourceSchema.innerTypes = this.innerTypes;
     }
@@ -370,6 +377,7 @@ class StructureDefinitionParser {
         title: element.label,
         description: element.definition,
         elements: {},
+        elementKeys: [],
         constraints: this.parseElementDefinition(element).constraints,
         innerTypes: [],
       },
