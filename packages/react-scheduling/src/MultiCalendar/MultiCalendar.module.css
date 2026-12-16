@@ -198,6 +198,17 @@
     }
   }
 
+  :global(.appointment.preview) {
+    opacity: 0.6;
+  }
+
+  :global(.appointment.draft.preview) {
+    &,
+    &:not(:focus-visible) {
+      outline-style: dashed;
+    }
+  }
+
   /* Slots are drawn in one gray, whichever source they come from, leaving color to the
    * appointments. The selected one takes a stronger gray. */
   :global(.slot) {

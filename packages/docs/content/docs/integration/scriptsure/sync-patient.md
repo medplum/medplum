@@ -12,7 +12,7 @@ This bot is idempotent and safe to call on every encounter. What it does on each
 
 1. Creates the patient in ScriptSure (or updates if already synced)
 2. Pushes unsynced `AllergyIntolerance` resources (for drug-allergy interaction checks)
-3. Pushes active `MedicationRequest` resources (for drug-drug interaction checks)
+3. Pushes active `MedicationRequest` resources (for drug-drug interaction checks), and discontinues the ones it pushed that have since ended
 4. Catches up on missed prescription webhook events
 5. Downloads medication history from SureScripts (if the patient has active consent)
 6. Pushes missing local preferred pharmacies to ScriptSure, then reconciles the vendor list as Medplum `Organization` resources and Patient preferences
@@ -90,6 +90,8 @@ Once synced, the ScriptSure allergy ID is stamped on `AllergyIntolerance.identif
 ## MedicationRequest sync (DDI)
 
 Active `MedicationRequest` resources with `intent: 'order'` or `intent: 'plan'` and `status: 'active'` are pushed as current medications for drug-drug interaction (DDI) checking. RxNorm or NDC codes are required for ScriptSure to resolve the drug.
+
+When a pushed `MedicationRequest` later becomes `stopped`, `completed`, `cancelled`, or `entered-in-error`, the next sync marks it Discontinued in ScriptSure, so it no longer appears in the current medication list or in interaction checks. The `MedicationRequest` is tagged `https://scriptsure.com/medication-status|discontinued` and is not sent again. Setting it back to `active` does not re-add it to ScriptSure; sync returns a `medication-not-synced` warning with reason `remote-discontinued` instead.
 
 ```json
 {

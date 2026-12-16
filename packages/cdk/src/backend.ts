@@ -98,6 +98,23 @@ export class BackEnd extends Construct {
       });
     }
 
+    // Private subnets only: public subnets don't route through NAT, so the endpoint would only
+    // change the source IP their S3 requests arrive from.
+    if (config.s3GatewayEndpointEnabled) {
+      this.vpc.addGatewayEndpoint('S3GatewayEndpoint', {
+        service: ec2.GatewayVpcEndpointAwsService.S3,
+        subnets: [{ subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS }],
+      });
+    }
+
+    // Private DNS makes every client in the VPC resolve these services to the endpoints.
+    for (const service of config.vpcInterfaceEndpoints ?? []) {
+      this.vpc.addInterfaceEndpoint(`${service}InterfaceEndpoint`, {
+        service: new ec2.InterfaceVpcEndpointAwsService(service),
+        subnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+      });
+    }
+
     // Bot Lambda Role
     this.botLambdaRole = new iam.Role(this, 'BotLambdaRole', {
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
@@ -462,6 +479,23 @@ export class BackEnd extends Construct {
           effect: iam.Effect.ALLOW,
           actions: ['guardduty:SendObjectMalwareScan'],
           resources: ['*'],
+        })
+      );
+    }
+
+    if (config.bedrockEnabled) {
+      // Every model: which projects may use Bedrock is set per project, by the aiProvider system setting.
+      // https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html
+      // The OpenAI-format Responses API also checks InvokeModel on a Bedrock project, such as project/default.
+      this.taskRolePolicies.addStatements(
+        new iam.PolicyStatement({
+          effect: iam.Effect.ALLOW,
+          actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+          resources: [
+            'arn:aws:bedrock:*::foundation-model/*',
+            `arn:aws:bedrock:*:${accountNumber}:inference-profile/*`,
+            `arn:aws:bedrock:*:${accountNumber}:project/*`,
+          ],
         })
       );
     }

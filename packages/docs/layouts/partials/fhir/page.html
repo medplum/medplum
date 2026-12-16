@@ -27,7 +27,7 @@
 {{- partial "fhir/markdown.html" (dict "text" $sd.description "idx" $idx "page" $page) -}}
 {{- $note | safeHTML -}}
 
-{{- /* The selected tab is in the URL, ?section=usage, as on Docusaurus; values are the labels in lowerCamelCase */}}
+{{- /* The selected tab is in the URL, ?section=usage; values are the labels in lowerCamelCase */}}
 <div class="tabs-container fhir-tabs" data-query-string="section">
   <div class="tab-panel" data-tab-label="Schema" data-tab-value="schema">
     <h2 id="elements">Elements</h2>

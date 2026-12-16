@@ -224,7 +224,8 @@ export function createAuditEvent(
   } else if (options?.searchQuery) {
     entity = [{ query: options.searchQuery }];
   }
-  if (entity && options?.entityDetail) {
+  if (options?.entityDetail) {
+    entity ??= [{}];
     entity[0].detail = options.entityDetail;
   }
 

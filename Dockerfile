@@ -33,6 +33,13 @@ FROM dhi.io/node:24.22@sha256:ed3fabe4078bb9d72244e1befc441ed5e827e92cb64932a014
 ENV NODE_ENV=production
 WORKDIR /usr/src/medplum
 COPY --from=build-stage /usr/src/medplum/ ./
+
+# The runtime tarball includes DB-IP Lite ASN and Country databases in packages/server/geoip,
+# licensed separately under CC BY 4.0.
+LABEL com.medplum.geoip.provider="DB-IP" \
+  com.medplum.geoip.license="CC-BY-4.0" \
+  com.medplum.geoip.url="https://db-ip.com"
+
 ADD ./medplum-server-runtime.tar.gz ./
 
 EXPOSE 5000 8103

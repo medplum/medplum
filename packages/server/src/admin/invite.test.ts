@@ -14,6 +14,7 @@ import {
 import type {
   AccessPolicy,
   BundleEntry,
+  DomainConfiguration,
   Patient,
   Practitioner,
   Project,
@@ -47,6 +48,17 @@ import {
   withTestContext,
 } from '../test.setup';
 import { inviteUser } from './invite';
+
+const { mockCreateTransport } = vi.hoisted(() => {
+  const mockSendMail = vi.fn().mockResolvedValue(undefined);
+  const mockCreateTransport = vi.fn(() => ({ sendMail: mockSendMail }));
+  return { mockCreateTransport };
+});
+
+vi.mock('nodemailer', () => ({
+  createTransport: mockCreateTransport,
+  default: { createTransport: mockCreateTransport },
+}));
 
 const fetchMock = vi.spyOn(globalThis, 'fetch');
 const app = express();
@@ -131,6 +143,44 @@ describe('Admin Invite', () => {
     const rows = await new SelectQuery('User').column('content').where('email', '=', bobEmail).execute(globalPool);
     const user = JSON.parse(rows[0].content) as User;
     expect(user.meta?.project).toStrictEqual(undefined);
+  });
+
+  test('New user on external auth domain gets no set-password link', async () => {
+    const { project, accessToken } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Alice',
+        lastName: 'Smith',
+        projectName: 'Alice Project',
+        email: `alice${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+
+    const domain = randomUUID() + '.example.com';
+    await withTestContext(() =>
+      getGlobalSystemRepo().createResource<DomainConfiguration>({
+        resourceType: 'DomainConfiguration',
+        domain,
+        identityProvider: {
+          authorizeUrl: 'https://example.com/oauth2/authorize',
+          tokenUrl: 'https://example.com/oauth2/token',
+          userInfoUrl: 'https://example.com/oauth2/userinfo',
+          clientId: '123',
+          clientSecret: '456',
+        },
+      })
+    );
+
+    const res = await request(app)
+      .post('/admin/projects/' + project.id + '/invite')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ resourceType: 'Practitioner', firstName: 'Bob', lastName: 'Jones', email: `bob@${domain}` });
+    expect(res).toHaveStatus(200);
+
+    const inputArgs = mockSESv2Client.commandCalls(SendEmailCommand)[0].args[0].input;
+    const parsed = await simpleParser(Readable.from(inputArgs?.Content?.Raw?.Data ?? ''));
+    expect(parsed.subject).toBe('Medplum: Welcome to Alice Project');
+    expect(parsed.text).not.toContain('setpassword');
   });
 
   test('Existing user to project', async () => {
@@ -292,6 +342,74 @@ describe('Admin Invite', () => {
     expect(user.meta?.project).toStrictEqual(undefined);
   });
 
+  test('Invite patient by email with existing member', async () => {
+    const { project, accessToken } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Alice',
+        lastName: 'Smith',
+        projectName: 'Alice Project',
+        email: `alice${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+
+    const email = `bob${randomUUID()}@example.com`;
+    const existing = await withTestContext(async () => {
+      const member = await addTestUser(project, { resourceType: 'Patient' });
+      const systemRepo = await getProjectSystemRepo(project);
+      return systemRepo.updateResource({
+        ...member.profile,
+        telecom: [...(member.profile.telecom ?? []), { system: 'email', value: email }],
+      });
+    });
+
+    const bobInvite = {
+      resourceType: 'Patient',
+      firstName: 'Bob',
+      lastName: 'Jones',
+      email: email,
+      sendEmail: false,
+    };
+    const res1 = await request(app)
+      .post('/admin/projects/' + project.id + '/invite')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send(bobInvite);
+    expect(res1).toHaveStatus(200);
+    expect(res1.body.profile.reference).not.toStrictEqual(getReferenceString(existing));
+    expect(res1.body.profile.display).toStrictEqual('Bob Jones');
+
+    const res2 = await request(app)
+      .post('/admin/projects/' + project.id + '/invite')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ ...bobInvite, upsert: true });
+    expect(res2).toHaveStatus(200);
+    expect(res2.body.id).toStrictEqual(res1.body.id);
+    expect(res2.body.profile.reference).toStrictEqual(res1.body.profile.reference);
+  });
+
+  test('Invite patient by email with inactive existing member', () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject();
+      const email = `bob${randomUUID()}@example.com`;
+      const member = await addTestUser(project, { resourceType: 'Patient' });
+      const systemRepo = await getProjectSystemRepo(project);
+      const existing = await systemRepo.updateResource({
+        ...member.profile,
+        telecom: [...(member.profile.telecom ?? []), { system: 'email', value: email }],
+      });
+      await getGlobalSystemRepo().updateResource({ ...member.membership, active: false });
+
+      const { profile } = await inviteUser({
+        project,
+        resourceType: 'Patient',
+        firstName: 'Bob',
+        lastName: 'Jones',
+        email,
+        sendEmail: false,
+      });
+      expect(profile.id).not.toStrictEqual(existing.id);
+    }));
+
   test('Specified practitioner to project', async () => {
     // First, Alice creates a project
     const { project, accessToken } = await withTestContext(() =>
@@ -433,6 +551,49 @@ describe('Admin Invite', () => {
     expect(res2).toHaveStatus(200);
     expect(mockSESv2Client.send.callCount).toBe(0);
     expect(mockSESv2Client.commandCalls(SendEmailCommand)).toHaveLength(0);
+  });
+
+  test.each([
+    ['server', false],
+    ['project', true],
+  ])('Invite email for %s-scoped user uses project SMTP: %s', async (scope, useProjectSmtp) => {
+    mockCreateTransport.mockClear();
+    const { project, accessToken } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Alice',
+        lastName: 'Smith',
+        projectName: 'Alice Project',
+        email: `alice${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+
+    const secretsRes = await request(app)
+      .post('/admin/projects/' + project.id + '/secrets')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send([
+        { name: 'smtpHost', valueString: 'smtp.project.example.com' },
+        { name: 'smtpPort', valueInteger: 587 },
+        { name: 'smtpUsername', valueString: 'projectuser' },
+        { name: 'smtpPassword', valueString: 'projectpass' },
+        { name: 'smtpFromAddress', valueString: 'support@project.example.com' },
+      ]);
+    expect(secretsRes).toHaveStatus(200);
+
+    const res = await request(app)
+      .post('/admin/projects/' + project.id + '/invite')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({
+        resourceType: 'Practitioner',
+        scope,
+        firstName: 'Bob',
+        lastName: 'Jones',
+        email: `bob${randomUUID()}@example.com`,
+      });
+    expect(res).toHaveStatus(200);
+
+    expect(mockCreateTransport).toHaveBeenCalledTimes(useProjectSmtp ? 1 : 0);
+    expect(mockSESv2Client.commandCalls(SendEmailCommand)).toHaveLength(useProjectSmtp ? 0 : 1);
   });
 
   test('Invite by externalId', async () => {
@@ -1394,7 +1555,7 @@ describe('Admin Invite', () => {
     expect(res).toHaveStatus(400);
     expect(res.body.issue).toBeDefined();
     expect(normalizeErrorString(res.body)).toContain('Access policy');
-    expect(normalizeErrorString(res.body)).toContain('does not belong to this project');
+    expect(normalizeErrorString(res.body)).toContain('does not exist');
 
     const res2 = await request(app)
       .post('/admin/projects/' + bobRegistration.project.id + '/invite')
@@ -1409,7 +1570,7 @@ describe('Admin Invite', () => {
       });
 
     expect(res2).toHaveStatus(400);
-    expect(normalizeErrorString(res2.body)).toContain('does not belong to this project');
+    expect(normalizeErrorString(res2.body)).toContain('does not exist');
   });
 
   test('Invite with access policy from linked project', async () => {
@@ -1444,7 +1605,7 @@ describe('Admin Invite', () => {
     expect(await invite(accessPolicy)).toHaveStatus(200);
     const res = await invite(projectlessPolicy);
     expect(res).toHaveStatus(400);
-    expect(normalizeErrorString(res.body)).toContain('does not belong to this project');
+    expect(normalizeErrorString(res.body)).toContain('does not exist');
   });
 
   test('Invite without access policy (backwards compatibility)', async () => {
@@ -1920,6 +2081,80 @@ describe('Admin Invite', () => {
     expect(res.body.profile).toMatchObject(createReference(relatedPerson));
   });
 
+  test('Invite RelatedPerson by email with existing member', () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject();
+      const systemRepo = await getProjectSystemRepo(project);
+      const patient = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: project.id },
+        name: [{ given: ['Carol'], family: 'Patient' }],
+      });
+
+      const bobEmail = `bob${randomUUID()}@example.com`;
+      const dave = await inviteUser({
+        project,
+        resourceType: 'RelatedPerson',
+        firstName: 'Dave',
+        lastName: 'Smith',
+        email: `dave${randomUUID()}@example.com`,
+        patient: createReference(patient),
+        sendEmail: false,
+      });
+      await systemRepo.updateResource({
+        ...dave.profile,
+        telecom: [...(dave.profile.telecom ?? []), { system: 'email', value: bobEmail }],
+      });
+
+      await expect(
+        inviteUser({
+          project,
+          resourceType: 'RelatedPerson',
+          firstName: 'Bob',
+          lastName: 'Jones',
+          email: bobEmail,
+          sendEmail: false,
+        })
+      ).rejects.toThrow('Patient is required to create a RelatedPerson');
+    }));
+
+  test('Invite RelatedPerson by email with patient', () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject();
+      const systemRepo = await getProjectSystemRepo(project);
+      const carol = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: project.id },
+        name: [{ given: ['Carol'], family: 'Patient' }],
+      });
+      const dave = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: project.id },
+        name: [{ given: ['Dave'], family: 'Patient' }],
+      });
+
+      const bobEmail = `bob${randomUUID()}@example.com`;
+      const existing = await systemRepo.createResource<RelatedPerson>({
+        resourceType: 'RelatedPerson',
+        meta: { project: project.id },
+        patient: createReference(dave),
+        name: [{ given: ['Bob'], family: 'Jones' }],
+        telecom: [{ system: 'email', use: 'work', value: bobEmail }],
+      });
+
+      const { profile } = await inviteUser({
+        project,
+        resourceType: 'RelatedPerson',
+        firstName: 'Bob',
+        lastName: 'Jones',
+        email: bobEmail,
+        patient: createReference(carol),
+        sendEmail: false,
+      });
+      expect(profile.id).not.toStrictEqual(existing.id);
+      expect((profile as RelatedPerson).patient.reference).toStrictEqual(getReferenceString(carol));
+    }));
+
   test('Invite RelatedPerson by email with duplicate matches throws', async () => {
     const { project, accessToken } = await withTestContext(() =>
       registerNew({
@@ -1990,7 +2225,7 @@ describe('Admin Invite', () => {
           sendEmail: false,
           patient: createReference(otherPatient),
         })
-      ).rejects.toThrow('Patient does not belong to project');
+      ).rejects.toThrow('does not exist');
     }));
 
   test('Invite Practitioner without patient does not error', () =>

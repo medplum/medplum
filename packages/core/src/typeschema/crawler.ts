@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { arrayify } from '../array';
 import type { GetTypedPropertyValueOptions } from '../fhirpath/utils';
-import { getTypedPropertyValue } from '../fhirpath/utils';
+import { getTypedPropertyValue, getTypedPropertyValueWithSchema } from '../fhirpath/utils';
 import type { TypedValue } from '../types';
 import { isResource } from '../types';
-import type { InternalTypeSchema } from './types';
-import { getDataType } from './types';
+import type { InternalSchemaElement, InternalTypeSchema } from './types';
+import { getDataType, tryGetDataType } from './types';
 import { isPrimitiveType } from './validation';
 
 export interface CrawlerVisitor {
@@ -39,6 +38,10 @@ export interface AsyncCrawlerVisitor {
 
 export interface CrawlerOptions {
   skipMissingProperties?: boolean;
+  /**
+   * Visit only the schema elements that are present in the object, plus absent ones with positive minimum cardinality.
+   */
+  skipAbsentOptionalProperties?: boolean;
   schema?: InternalTypeSchema;
   initialPath?: string;
 }
@@ -68,12 +71,107 @@ export function crawlTypedValueAsync(
   return new AsyncCrawler(typedValue, visitor, options).crawl();
 }
 
+type PropertyValues = (TypedValueWithPath | TypedValueWithPath[])[];
+
+const WITH_PATH = { withPath: true } as const;
+
+/**
+ * Returns the schema to crawl a property value as, preferring the inner (backbone) types of the parent schema.
+ * @param schema - The schema of the object holding the property.
+ * @param type - The type of the property value.
+ * @returns The schema for the property value.
+ */
+function getPropertyValueSchema(schema: InternalTypeSchema, type: string): InternalTypeSchema {
+  const innerTypes = schema.innerTypes;
+  if (innerTypes) {
+    for (const innerType of innerTypes) {
+      if (innerType.name === type) {
+        return innerType;
+      }
+    }
+  }
+  return getDataType(type);
+}
+
+/**
+ * Looks up a property by schema element key.
+ * @param parent - The object holding the property.
+ * @param key - The schema element key, without dots.
+ * @param baseElement - The element, if it is what `getTypedPropertyValue` would look up for `key`; skips that lookup.
+ * @returns The property value(s).
+ */
+function getElementPropertyValue(
+  parent: TypedValue,
+  key: string,
+  baseElement: InternalSchemaElement | undefined
+): TypedValue | TypedValue[] | undefined {
+  if (!baseElement) {
+    return getTypedPropertyValue(parent, key);
+  }
+  return parent.value ? getTypedPropertyValueWithSchema(parent, key, baseElement) : undefined;
+}
+
+/**
+ * Looks up a property for crawling by schema element key.
+ * @param parent - The object holding the property.
+ * @param key - The schema element key.
+ * @param baseElement - The element, if it is what `getTypedPropertyValue` would look up for `key`.
+ * @returns The property values to visit.
+ */
+function getElementProperty(
+  parent: TypedValueWithPath,
+  key: string,
+  baseElement: InternalSchemaElement | undefined
+): PropertyValues {
+  if (key === '$this' || key.includes('.')) {
+    return getNestedProperty(parent, key, WITH_PATH);
+  }
+  return [withPath(getElementPropertyValue(parent, key, baseElement), parent.path, key)];
+}
+
+/**
+ * Looks up a property for crawling, unless it is both absent and optional.
+ * @param parent - The object holding the property.
+ * @param key - The schema element key.
+ * @param element - The schema element.
+ * @param isBaseSchema - Whether the element comes from the base schema of the parent's type.
+ * @returns The property values to visit, or undefined if the property can be skipped.
+ */
+function getPropertyUnlessAbsentOptional(
+  parent: TypedValueWithPath,
+  key: string,
+  element: InternalSchemaElement,
+  isBaseSchema: boolean
+): PropertyValues | undefined {
+  if (key === '$this' || key.includes('.')) {
+    return getNestedProperty(parent, key, WITH_PATH);
+  }
+  // If validating against the base schema, pass the element already in hand; otherwise look it up
+  const value = getElementPropertyValue(parent, key, isBaseSchema ? element : undefined);
+  if (value === undefined && element.min === 0) {
+    return undefined;
+  }
+  return [withPath(value, parent.path, key)];
+}
+
+/**
+ * Returns whether the schema is the one `getTypedPropertyValue` uses for the object, so that its elements can be
+ * passed straight to `getTypedPropertyValueWithSchema`. Profile schemas are not.
+ * @param obj - The object being crawled.
+ * @param schema - The schema the object is crawled with.
+ * @returns True if the schema is the base schema of the object's type.
+ */
+function isBaseSchemaOf(obj: TypedValue, schema: InternalTypeSchema): boolean {
+  return schema === tryGetDataType(obj.type);
+}
+
 class Crawler {
   private readonly root: TypedValue;
   private readonly visitor: CrawlerVisitor;
   private readonly schema: InternalTypeSchema;
   private readonly initialPath: string;
   private readonly excludeMissingProperties?: boolean;
+  private readonly skipAbsentOptionalProperties?: boolean;
 
   constructor(root: TypedValue, visitor: CrawlerVisitor, options?: CrawlerOptions) {
     this.root = root;
@@ -82,6 +180,7 @@ class Crawler {
     this.schema = options?.schema ?? getDataType(root.type);
     this.initialPath = options?.initialPath ?? this.schema.path;
     this.excludeMissingProperties = options?.skipMissingProperties;
+    this.skipAbsentOptionalProperties = options?.skipAbsentOptionalProperties;
   }
 
   crawl(): void {
@@ -101,11 +200,20 @@ class Crawler {
 
     if (this.excludeMissingProperties) {
       for (const key of Object.keys(obj.value)) {
-        this.crawlProperty(obj, key, schema, `${path}.${key}`);
+        this.crawlPropertyValues(obj, key, schema, `${path}.${key}`, getNestedProperty(obj, key, WITH_PATH));
+      }
+    } else if (this.skipAbsentOptionalProperties) {
+      const isBaseSchema = isBaseSchemaOf(obj, schema);
+      for (const key of schema.elementKeys ?? Object.keys(schema.elements)) {
+        const propertyValues = getPropertyUnlessAbsentOptional(obj, key, schema.elements[key], isBaseSchema);
+        if (propertyValues) {
+          this.crawlPropertyValues(obj, key, schema, `${path}.${key}`, propertyValues);
+        }
       }
     } else {
-      for (const key of Object.keys(schema.elements)) {
-        this.crawlProperty(obj, key, schema, `${path}.${key}`);
+      const elements = isBaseSchemaOf(obj, schema) ? schema.elements : undefined;
+      for (const key of schema.elementKeys ?? Object.keys(schema.elements)) {
+        this.crawlPropertyValues(obj, key, schema, `${path}.${key}`, getElementProperty(obj, key, elements?.[key]));
       }
     }
 
@@ -118,15 +226,24 @@ class Crawler {
     }
   }
 
-  private crawlProperty(parent: TypedValueWithPath, key: string, schema: InternalTypeSchema, path: string): void {
-    const propertyValues = getNestedProperty(parent, key, { withPath: true });
+  private crawlPropertyValues(
+    parent: TypedValueWithPath,
+    key: string,
+    schema: InternalTypeSchema,
+    path: string,
+    propertyValues: PropertyValues
+  ): void {
     if (this.visitor.visitProperty) {
       this.visitor.visitProperty(parent, key, path, propertyValues, schema);
     }
 
     for (const propertyValue of propertyValues) {
-      for (const value of arrayify(propertyValue)) {
-        this.crawlPropertyValue(value, path, schema);
+      if (Array.isArray(propertyValue)) {
+        for (const value of propertyValue) {
+          this.crawlPropertyValue(value, path, schema);
+        }
+      } else {
+        this.crawlPropertyValue(propertyValue, path, schema);
       }
     }
   }
@@ -134,8 +251,7 @@ class Crawler {
   private crawlPropertyValue(value: TypedValueWithPath, path: string, schema: InternalTypeSchema): void {
     if (!isPrimitiveType(value.type)) {
       // Recursively crawl as the expected data type
-      const type = schema.innerTypes?.find((t) => t.name === value.type) ?? getDataType(value.type);
-      this.crawlObject(value, type, path);
+      this.crawlObject(value, getPropertyValueSchema(schema, value.type), path);
     }
   }
 }
@@ -146,6 +262,7 @@ class AsyncCrawler {
   private readonly schema: InternalTypeSchema;
   private readonly initialPath: string;
   private readonly excludeMissingProperties?: boolean;
+  private readonly skipAbsentOptionalProperties?: boolean;
 
   constructor(root: TypedValue, visitor: AsyncCrawlerVisitor, options?: CrawlerOptions) {
     this.root = root;
@@ -154,6 +271,7 @@ class AsyncCrawler {
     this.schema = options?.schema ?? getDataType(root.type);
     this.initialPath = options?.initialPath ?? this.schema.path;
     this.excludeMissingProperties = options?.skipMissingProperties;
+    this.skipAbsentOptionalProperties = options?.skipAbsentOptionalProperties;
   }
 
   async crawl(): Promise<void> {
@@ -173,11 +291,26 @@ class AsyncCrawler {
 
     if (this.excludeMissingProperties && obj.value) {
       for (const key of Object.keys(obj.value)) {
-        await this.crawlProperty(obj, key, schema, `${path}.${key}`);
+        await this.crawlPropertyValues(obj, key, schema, `${path}.${key}`, getNestedProperty(obj, key, WITH_PATH));
+      }
+    } else if (this.skipAbsentOptionalProperties) {
+      const isBaseSchema = isBaseSchemaOf(obj, schema);
+      for (const key of schema.elementKeys ?? Object.keys(schema.elements)) {
+        const propertyValues = getPropertyUnlessAbsentOptional(obj, key, schema.elements[key], isBaseSchema);
+        if (propertyValues) {
+          await this.crawlPropertyValues(obj, key, schema, `${path}.${key}`, propertyValues);
+        }
       }
     } else {
-      for (const key of Object.keys(schema.elements)) {
-        await this.crawlProperty(obj, key, schema, `${path}.${key}`);
+      const elements = isBaseSchemaOf(obj, schema) ? schema.elements : undefined;
+      for (const key of schema.elementKeys ?? Object.keys(schema.elements)) {
+        await this.crawlPropertyValues(
+          obj,
+          key,
+          schema,
+          `${path}.${key}`,
+          getElementProperty(obj, key, elements?.[key])
+        );
       }
     }
 
@@ -190,31 +323,30 @@ class AsyncCrawler {
     }
   }
 
-  private async crawlProperty(
+  private async crawlPropertyValues(
     parent: TypedValueWithPath,
     key: string,
     schema: InternalTypeSchema,
-    path: string
+    path: string,
+    propertyValues: PropertyValues
   ): Promise<void> {
-    const propertyValues = getNestedProperty(parent, key, { withPath: true });
     if (this.visitor.visitPropertyAsync) {
       for (const propertyValue of propertyValues) {
         await this.visitor.visitPropertyAsync(parent, key, path, propertyValue, schema);
       }
     }
 
+    // Only await object values: awaiting a primitive would still cost a promise and a microtask per value
     for (const propertyValue of propertyValues) {
-      for (const value of arrayify(propertyValue)) {
-        await this.crawlPropertyValue(value, path, schema);
+      if (Array.isArray(propertyValue)) {
+        for (const value of propertyValue) {
+          if (!isPrimitiveType(value.type)) {
+            await this.crawlObject(value, getPropertyValueSchema(schema, value.type), path);
+          }
+        }
+      } else if (!isPrimitiveType(propertyValue.type)) {
+        await this.crawlObject(propertyValue, getPropertyValueSchema(schema, propertyValue.type), path);
       }
-    }
-  }
-
-  private async crawlPropertyValue(value: TypedValueWithPath, path: string, schema: InternalTypeSchema): Promise<void> {
-    if (!isPrimitiveType(value.type)) {
-      // Recursively crawl as the expected data type
-      const type = schema.innerTypes?.find((t) => t.name === value.type) ?? getDataType(value.type);
-      await this.crawlObject(value, type, path);
     }
   }
 }
@@ -242,20 +374,24 @@ export function getNestedProperty(
     return [value];
   }
 
-  const propertyGetter = options?.withPath ? getTypedPropertyValueWithPath : getTypedPropertyValue;
+  const includePath = options?.withPath;
+  const propertyGetter = includePath ? getTypedPropertyValueWithPath : getTypedPropertyValue;
 
-  const [firstProp, ...nestedProps] = key.split('.');
-  let propertyValues = [propertyGetter(value, firstProp, options)];
-  for (const prop of nestedProps) {
+  if (!key.includes('.')) {
+    return [propertyGetter(value, key, options)];
+  }
+
+  const props = key.split('.');
+  let propertyValues = [propertyGetter(value, props[0], options)];
+  for (let i = 1; i < props.length; i++) {
+    const prop = props[i];
     const next = [];
     for (const current of propertyValues) {
       if (Array.isArray(current)) {
         for (const element of current) {
           next.push(propertyGetter(element, prop, options));
         }
-      } else if (options?.withPath && current?.value !== undefined) {
-        next.push(propertyGetter(current, prop, options));
-      } else if (!options?.withPath && current !== undefined) {
+      } else if (current !== undefined && (!includePath || current.value !== undefined)) {
         next.push(propertyGetter(current, prop, options));
       }
     }
@@ -275,7 +411,14 @@ export function getTypedPropertyValueWithPath(
 
 export type TypedValueWithPath = TypedValue & { path: string };
 
-function withPath(
+/**
+ * Adds paths to a property value, or an `undefined` placeholder carrying the path when the property is missing.
+ * @param tv - The property value(s).
+ * @param parentPath - The path of the object holding the property.
+ * @param key - The property name.
+ * @returns The property value(s) with paths.
+ */
+export function withPath(
   tv: TypedValue | TypedValue[] | undefined,
   parentPath: string | undefined,
   key: string
@@ -287,13 +430,10 @@ function withPath(
   }
 
   if (Array.isArray(tv)) {
-    return tv.map((v, idx) => ({
-      ...v,
-      path: `${parentPrefix}${key}[${idx}]`,
-    }));
+    return tv.map((v, idx) => ({ type: v.type, value: v.value, path: `${parentPrefix}${key}[${idx}]` }));
   }
 
-  return { ...tv, path: `${parentPrefix}${key}` };
+  return { type: tv.type, value: tv.value, path: `${parentPrefix}${key}` };
 }
 
 /**

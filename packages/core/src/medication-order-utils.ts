@@ -700,7 +700,9 @@ export interface MedicationCheckoutItemResult {
    * Vendor per-line reference returned at checkout, for diagnostics/audit. The
    * concrete meaning is vendor-specific: a cart-item id for cart-based vendors
    * (ScriptSure MedCart `rxId`) or a per-prescription id for queue-based ones.
-   * Optional because the vendor may not mint one at add time.
+   * Optional because the vendor may not mint one at add time. On a `failed`
+   * item it names the draft's out-of-date line, still in the vendor's cart, so
+   * the approval widget shows the draft's previous version.
    */
   readonly vendorLineId?: string;
   readonly status: 'queued' | 'failed';
@@ -710,6 +712,14 @@ export interface MedicationCheckoutItemResult {
    * as `status: 'queued'` with this flag set so the caller can surface it.
    */
   readonly duplicate?: boolean;
+  /**
+   * True when the draft changed after an earlier checkout staged it, so its old
+   * line was taken out of the vendor's cart and the draft was staged again.
+   * Only set on `status: 'queued'` items. `vendorLineId` is then the new line;
+   * with `duplicate` also set, the drug is already on another line, no line was
+   * added for this draft and `vendorLineId` is absent.
+   */
+  readonly replaced?: boolean;
   readonly error?: string;
 }
 
@@ -723,6 +733,43 @@ export interface MedicationCheckoutRequest {
   readonly appId?: string;
   /** Selected practice location; omit for single-practice prescribers. */
   readonly organization?: Reference<Organization>;
+  /**
+   * Show only this request's lines in the approval widget. Other lines staged
+   * from drafts are taken out of the vendor cart first and their drafts are
+   * kept for a later checkout. Omit for the default whole-cart behavior;
+   * `false` is the same as omitting it.
+   */
+  readonly exclusive?: boolean;
+}
+
+/**
+ * One line an exclusive checkout took out of the vendor cart, keeping its
+ * draft. `failed` means the line is still in the cart (see `error`).
+ */
+export interface MedicationCheckoutUnstagedItem {
+  readonly medicationRequestId?: string;
+  /** Vendor line id, when the vendor reported one. */
+  readonly vendorLineId?: string;
+  readonly status: 'unstaged' | 'failed';
+  readonly error?: string;
+}
+
+/**
+ * One line an exclusive checkout left in the vendor cart, so the approval
+ * widget still shows it.
+ * - `vendor-only`: no draft of this patient staged the line.
+ * - `locked`: the vendor reports the cart as in use by another user, so nothing was removed.
+ * - `concurrent`: someone else added the line while the checkout ran.
+ * - `other`: a reason this client version does not recognize.
+ */
+export interface MedicationCheckoutRetainedItem {
+  readonly reason: 'vendor-only' | 'locked' | 'concurrent' | 'other';
+  readonly vendorLineId?: string;
+  readonly medicationRequestId?: string;
+  /** Vendor-supplied display text; render as plain text. */
+  readonly drugName?: string;
+  /** Vendor-supplied display name of whoever staged the line; render as plain text. */
+  readonly createdBy?: string;
 }
 
 /**
@@ -734,6 +781,18 @@ export interface MedicationCheckoutResponse {
   /** Vendor-side patient id (numeric in ScriptSure today). */
   readonly vendorPatientId: number;
   readonly items: MedicationCheckoutItemResult[];
+  /**
+   * Set only for `exclusive` requests: true when the approval widget shows
+   * exactly this request's lines. When false, see `retainedItems` and failed
+   * `unstagedItems` for what else the prescriber will see. Absent when the
+   * deployed bot predates the option (it ignores the input), so treat absent as
+   * false.
+   */
+  readonly exclusive?: boolean;
+  /** Exclusive requests only. */
+  readonly unstagedItems?: MedicationCheckoutUnstagedItem[];
+  /** Exclusive requests only. */
+  readonly retainedItems?: MedicationCheckoutRetainedItem[];
 }
 
 /**
@@ -780,6 +839,9 @@ export function medicationCheckoutRequestToParameters(req: MedicationCheckoutReq
   if (organizationId !== undefined) {
     parameter.push(param('organizationId', 'valueString', organizationId));
   }
+  if (req.exclusive !== undefined) {
+    parameter.push(param('exclusive', 'valueBoolean', req.exclusive));
+  }
   return { resourceType: 'Parameters', parameter };
 }
 
@@ -811,7 +873,62 @@ function checkoutItemFromPart(part: ParametersParameter[] | undefined): Medicati
     status,
     vendorLineId: typeof map.vendorLineId === 'string' ? map.vendorLineId : undefined,
     duplicate: map.duplicate === true ? true : undefined,
+    replaced: map.replaced === true ? true : undefined,
     error: typeof map.error === 'string' ? map.error : undefined,
+  };
+}
+
+/**
+ * Parses one repeating `unstagedItems` out-parameter. Returns `undefined` when
+ * the `status` is missing or unknown.
+ *
+ * @param part - The `part` array of one `unstagedItems` parameter entry.
+ * @returns The parsed unstaged line, or `undefined`.
+ */
+function unstagedItemFromPart(part: ParametersParameter[] | undefined): MedicationCheckoutUnstagedItem | undefined {
+  const map: Record<string, unknown> = {};
+  for (const p of part ?? []) {
+    if (p.name) {
+      map[p.name] = readParameterValue(p);
+    }
+  }
+  const status = map.status === 'unstaged' || map.status === 'failed' ? map.status : undefined;
+  if (!status) {
+    return undefined;
+  }
+  const str = (key: string): string | undefined => (typeof map[key] === 'string' ? map[key] : undefined);
+  return {
+    medicationRequestId: str('medicationRequestId'),
+    vendorLineId: str('vendorLineId'),
+    status,
+    error: str('error'),
+  };
+}
+
+/**
+ * Parses one repeating `retainedItems` out-parameter. Never drops an entry:
+ * each one is a line still in the widget, so an unknown or missing `reason`
+ * becomes `other`.
+ *
+ * @param part - The `part` array of one `retainedItems` parameter entry.
+ * @returns The parsed retained line.
+ */
+function retainedItemFromPart(part: ParametersParameter[] | undefined): MedicationCheckoutRetainedItem {
+  const map: Record<string, unknown> = {};
+  for (const p of part ?? []) {
+    if (p.name) {
+      map[p.name] = readParameterValue(p);
+    }
+  }
+  const reason =
+    map.reason === 'vendor-only' || map.reason === 'locked' || map.reason === 'concurrent' ? map.reason : 'other';
+  const str = (key: string): string | undefined => (typeof map[key] === 'string' ? map[key] : undefined);
+  return {
+    reason,
+    vendorLineId: str('vendorLineId'),
+    medicationRequestId: str('medicationRequestId'),
+    drugName: str('drugName'),
+    createdBy: str('createdBy'),
   };
 }
 
@@ -825,11 +942,19 @@ function checkoutItemFromPart(part: ParametersParameter[] | undefined): Medicati
  * one queued/failed line); the scalar `approvalUrl` / `vendorPatientId` are read
  * once.
  *
+ * `exclusive` is decoded fail-closed, since a client opens the approval widget
+ * without a warning on `true`: it is `true` only when every `exclusive` value is
+ * `true` and no retained, failed, or unparseable unstaged line comes with it.
+ *
  * @param params - The `Parameters` resource returned by the operation.
  * @returns A vendor-neutral {@link MedicationCheckoutResponse}.
  */
 export function parametersToMedicationCheckoutResponse(params: Parameters): MedicationCheckoutResponse {
   const items: MedicationCheckoutItemResult[] = [];
+  const unstagedItems: MedicationCheckoutUnstagedItem[] = [];
+  const retainedItems: MedicationCheckoutRetainedItem[] = [];
+  const exclusiveValues: unknown[] = [];
+  let unparsedUnstaged = 0;
   const map: Record<string, unknown> = {};
   for (const p of params.parameter ?? []) {
     if (!p.name) {
@@ -840,14 +965,33 @@ export function parametersToMedicationCheckoutResponse(params: Parameters): Medi
       if (item) {
         items.push(item);
       }
+    } else if (p.name === 'unstagedItems') {
+      const item = unstagedItemFromPart(p.part);
+      if (item) {
+        unstagedItems.push(item);
+      } else {
+        unparsedUnstaged++;
+      }
+    } else if (p.name === 'retainedItems') {
+      retainedItems.push(retainedItemFromPart(p.part));
+    } else if (p.name === 'exclusive') {
+      exclusiveValues.push(readParameterValue(p));
     } else {
       map[p.name] = readParameterValue(p);
     }
   }
+  const exclusive =
+    exclusiveValues.every((value) => value === true) &&
+    retainedItems.length === 0 &&
+    unparsedUnstaged === 0 &&
+    !unstagedItems.some((item) => item.status === 'failed');
   const candidate: MedicationCheckoutResponse = {
     approvalUrl: typeof map.approvalUrl === 'string' ? map.approvalUrl : '',
     vendorPatientId: typeof map.vendorPatientId === 'number' ? map.vendorPatientId : Number.NaN,
     items,
+    // Empty repeating parameters are omitted on the wire, so an exclusive
+    // response is recognized by its `exclusive` flag, not by the lists.
+    ...(exclusiveValues.some((value) => typeof value === 'boolean') ? { exclusive, unstagedItems, retainedItems } : {}),
   };
   if (!isMedicationCheckoutResponse(candidate)) {
     throw new Error(INVALID_MEDICATION_CHECKOUT_RESPONSE);

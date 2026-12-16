@@ -111,3 +111,18 @@ export const NoCandidates = (): JSX.Element => {
   );
 };
 NoCandidates.decorators = [withFixtures(SchedulingFixtures)];
+
+// The workspace lists no calendars until a service facility is chosen, and says so in place of
+// the sections.
+export const NoServiceFacility = (): JSX.Element => {
+  return (
+    <div style={{ width: 300 }}>
+      <CalendarsPanel
+        items={noItems}
+        filters={<CalendarFilters onChange={IGNORE_FILTER_CHOICE} />}
+        emptyMessage="Choose a service facility to see its calendars."
+      />
+    </div>
+  );
+};
+NoServiceFacility.decorators = [withFixtures(SchedulingFixtures)];

@@ -248,10 +248,12 @@ describe('Config', () => {
   test('Env config bullmq prefix', async () => {
     setEnv('MEDPLUM_BASE_URL', 'http://localhost:3000');
     setEnv('MEDPLUM_BULLMQ_CONCURRENCY', '10');
+    setEnv('MEDPLUM_BULLMQ_LIMITER', '{"max":2,"duration":1000}');
 
     const config = await loadConfig('env');
     expect(config.bullmq).toBeDefined();
     expect(config.bullmq?.concurrency).toStrictEqual(10);
+    expect(config.bullmq?.limiter).toStrictEqual({ max: 2, duration: 1000 });
   });
 
   test('Env config fission prefix', async () => {

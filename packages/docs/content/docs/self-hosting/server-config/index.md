@@ -196,7 +196,7 @@ Optional boolean flag to require SSL when connecting to the database. This can b
 
 ### databaseProxyEndpoint (deprecated)
 
-Optional database proxy URL, for example to use AWS RDS Proxy. This can be used with `DatabaseSecrets`. This setting is deprecated; instead set `database.host` to the RDS Proxy endpoint and `database.ssl.require` to `true`.
+Optional database proxy URL, for example to use AWS RDS Proxy. This can be used with `DatabaseSecrets`. This setting is deprecated and will be removed in Medplum v6; instead set `database.host` to the RDS Proxy endpoint and `database.ssl.require` to `true`.
 
 **Default:** None
 
@@ -233,7 +233,7 @@ Optional boolean flag to require SSL when connecting to the readonly database. T
 
 ### readonlyDatabaseProxyEndpoint (deprecated)
 
-Optional database proxy URL, for example to use AWS RDS Proxy. This can be used with `DatabaseSecrets`. This setting is deprecated; instead set `database.host` to the RDS Proxy endpoint and `database.ssl.require` to `true`.
+Optional database proxy URL, for example to use AWS RDS Proxy. This can be used with `DatabaseSecrets`. This setting is deprecated and will be removed in Medplum v6; instead set `readonlyDatabase.host` to the RDS Proxy endpoint and `readonlyDatabase.ssl.require` to `true`.
 
 **Default:** None
 
@@ -346,6 +346,43 @@ Amount of jobs that a single worker is allowed to work on in parallel.
 See [BullMQ Worker Concurrency](https://docs.bullmq.io/guide/workers/concurrency).
 
 **Default:** `1`
+
+#### bullmq.globalConcurrency
+
+Maximum number of jobs in progress at once for each queue, across all workers in the cluster. Unlike `concurrency`, which applies to each worker separately, the limit is shared by all workers for a queue.
+To limit a single queue, set it in `workers.bullmq.<workerName>.globalConcurrency` instead.
+See [BullMQ Global Concurrency](https://docs.bullmq.io/guide/queues/global-concurrency).
+
+When using environment variable config, set the value as an integer: `MEDPLUM_BULLMQ_GLOBAL_CONCURRENCY=3`.
+
+**Default:** None (no global concurrency limit)
+
+#### bullmq.limiter
+
+Rate limit for each queue: at most `max` jobs are started every `duration` milliseconds, across all workers in the cluster. Use it alongside `globalConcurrency` to cap job throughput (for example, jobs per minute) in addition to the number of jobs in progress.
+Set at `bullmq.limiter`, it applies to every queue, including housekeeping queues such as `cron`, `lambda-cleaner`, and `post-deploy-migration`. To limit a single queue, set it in `workers.bullmq.<workerName>.limiter` instead.
+See [BullMQ Global Rate Limit](https://docs.bullmq.io/guide/queues/global-rate-limit).
+
+```json
+{
+  "workers": {
+    "bullmq": {
+      "batch": {
+        "globalConcurrency": 3,
+        "limiter": { "max": 600, "duration": 60000 }
+      }
+    }
+  }
+}
+```
+
+When using environment variable config, set the value as JSON: `MEDPLUM_BULLMQ_LIMITER='{"max":600,"duration":60000}'`.
+
+**Default:** None (no rate limit)
+
+`max` and `duration` must both be positive integers; an invalid `globalConcurrency` or `limiter` prevents the server from starting.
+
+Both `globalConcurrency` and `limiter` are stored on the queue in Redis when a server starts a worker for that queue, and removed when not configured. Servers that do not run a queue's worker (see `workers.enabled`) leave the queue's limits untouched. The most recently started server's values apply to the whole cluster, so use the same values on every server that runs the worker.
 
 #### bullmq.removeOnComplete
 
@@ -720,9 +757,9 @@ Number of milliseconds to use as a base for exponential backoff in transaction r
 
 **Default:** None
 
-### preCommitSubscriptionsEnabled
+### preCommitSubscriptionsEnabled (deprecated)
 
-Flag to enable pre-commit subscriptions for the interceptor pattern.
+Flag to enable pre-commit subscriptions for the interceptor pattern. This setting is deprecated, and pre-commit subscriptions will be removed in the next major version.
 
 **Default:** `false`
 
@@ -771,6 +808,12 @@ Optional list of default OAuth2 clients.
 ### mcpEnabled
 
 Optional flag to enable the MCP server beta.
+
+**Default:** `false`
+
+### aiGatewayEnabled
+
+Optional flag to enable the [AI gateway](/docs/ai/ai-gateway). Projects also need the `ai` feature and an AI provider.
 
 **Default:** `false`
 

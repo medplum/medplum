@@ -16,6 +16,8 @@ const DEFAULT_DURATION_MINUTES = 30;
 export interface FindStubOptions {
   /** Offer nothing at all, for the empty state. Defaults to false. */
   readonly empty?: boolean;
+  /** Offer exactly these, whatever is asked. */
+  readonly appointments?: readonly Appointment[];
 }
 
 /**
@@ -46,6 +48,9 @@ export function installFindStub(medplum: MedplumClient, options: FindStubOptions
 }
 
 async function findTimes(medplum: MedplumClient, url: URL, options: FindStubOptions): Promise<Bundle<Appointment>> {
+  if (options.appointments) {
+    return buildFindBundle(options.appointments);
+  }
   const start = new Date(url.searchParams.get('start') ?? '');
   const end = new Date(url.searchParams.get('end') ?? '');
   const scheduleReferences = url.searchParams.getAll('schedule');

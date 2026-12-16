@@ -25,7 +25,9 @@ import { addMinutes, earliest, latest } from '../../util/date';
 import type { WithPath } from '../../util/withpath';
 import { copyPaths, getPath, withPath, withPaths } from '../../util/withpath';
 import { makeOperationDefinition } from './definitions';
-import { bufferTimeConflicts, findAlignedSlotTimes, overlappingIntervals } from './utils/find';
+import type { Alignment } from './utils/alignment';
+import { alignmentFromParameters, findAlignedSlotTimes, isAlignedToGrid } from './utils/alignment';
+import { bufferTimeConflicts, overlappingIntervals } from './utils/find';
 import { buildOutputParameters, parseInputParameters } from './utils/parameters';
 import {
   MAX_OCCURRENCE_COUNT,
@@ -36,11 +38,12 @@ import {
 import {
   applyExistingSlots,
   assertAllLoaded,
+  assertScheduleReference,
+  availabilityStartAlignment,
   buildAppointmentSlots,
   getSchedulingParametersGroup,
   intersectIntervals,
   intervalsExceedingCapacity,
-  isAlignedToGrid,
   resolveAvailability,
   slotsOverlappingInterval,
 } from './utils/scheduling';
@@ -203,12 +206,19 @@ async function handler(params: {
 
   const commonParameters = extractCommonParameters([...parameterGroup.values()]);
   const serviceType = toServiceTypeCodeableConcepts(healthcareService);
+  const alignment = alignmentFromParameters(commonParameters);
+  // availability-start is limited to one schedule, so its grid is that schedule's
+  const [firstParameters] = parameterGroup.values();
 
   // Where an appointment can go within `range`, given the Slots fetched for it.
   const findAvailability = (
     range: Interval,
     slots: Slot[]
-  ): { availability: Interval[]; hasBufferConflict: (interval: Interval) => boolean } => {
+  ): {
+    availability: Interval[];
+    hasBufferConflict: (interval: Interval) => boolean;
+    alignment: Alignment;
+  } => {
     const allAvailability = schedules.map((schedule) => {
       const schedulingParameters = parameterGroup.get(schedule);
       assert(schedulingParameters);
@@ -273,6 +283,15 @@ async function handler(params: {
       availability: intersectingAvailability,
       hasBufferConflict: (interval) =>
         bufferChecks.some((check) => bufferTimeConflicts(interval, check.blocked, check)),
+      alignment:
+        firstParameters.get('alignmentAnchor') === 'availability-start'
+          ? availabilityStartAlignment({
+              parameters: firstParameters,
+              slots,
+              serviceType: healthcareService.type,
+              range,
+            })
+          : alignment,
     };
   };
 
@@ -282,21 +301,15 @@ async function handler(params: {
     const clamped = intersectIntervals(range, effectiveRange);
     return clamped
       ? findAvailability(clamped, slotsByRange[idx])
-      : { availability: [], hasBufferConflict: () => false };
+      : { availability: [], hasBufferConflict: () => false, alignment };
   });
-
-  const alignment = {
-    interval: commonParameters.alignmentInterval,
-    offset: commonParameters.alignmentOffset,
-    timezone: commonParameters.alignmentTimezone,
-  };
 
   // Each later occurrence of a series starts at the same local time, whole weeks later, and must be
   // bookable just as the first is.
   const isBookableEveryWeek = (candidate: Interval): boolean =>
     laterWeeks.every((week, idx) => {
       const start = projectWeeksForward(candidate.start, idx + 1, timezone);
-      if (!start || !isAlignedToGrid(start, alignment)) {
+      if (!start || !isAlignedToGrid(start, week.alignment)) {
         return false;
       }
       const occurrence = { start, end: addMinutes(start, commonParameters.duration) };
@@ -310,7 +323,7 @@ async function handler(params: {
     firstWeek.availability,
     (interval, _idx, maxCount) =>
       findAlignedSlotTimes(interval, {
-        alignment,
+        alignment: firstWeek.alignment,
         durationMinutes: commonParameters.duration,
         maxCount,
         filter: (candidate) => !firstWeek.hasBufferConflict(candidate) && isBookableEveryWeek(candidate),
@@ -367,10 +380,7 @@ export async function appointmentFindHandler(req: FhirRequest): Promise<FhirResp
   const occurrenceCount = params['occurrence-count'];
 
   const scheduleRefs = arrayify(params.schedule).map((reference) => ({ reference }));
-  const invalidIndex = scheduleRefs.findIndex((ref) => !isReference(ref, 'Schedule'));
-  if (invalidIndex !== -1) {
-    throw new OperationOutcomeError(badRequest('Invalid schedule reference', `Parameters.schedule[${invalidIndex}]`));
-  }
+  scheduleRefs.forEach((ref, index) => assertScheduleReference(ref, `Parameters.schedule[${index}]`));
 
   let ignoreAppointment: WithPath<Reference<Appointment> & { reference: string }> | undefined;
   const ignoreAppointmentParam = params['ignore-appointment'];

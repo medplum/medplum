@@ -273,6 +273,8 @@ export function indexSearchParameter(searchParam: SearchParameter): void {
     }
 
     typeSchema.searchParams[searchParam.code] = searchParam;
+    // Details are derived from the expression, so drop any built for a previous definition of this code
+    delete typeSchema.searchParamsDetails?.[searchParam.code];
   }
 }
 

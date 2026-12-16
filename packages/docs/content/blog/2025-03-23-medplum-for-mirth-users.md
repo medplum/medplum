@@ -28,7 +28,7 @@ Mirth's on-premise model required maintaining local servers with all business lo
 * Cloud Processing: Complex transformation logic runs in the cloud using modern JavaScript/TypeScript through [Medplum Bots](/docs/bots/bot-basics), improving maintainability and scalability.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/MmE3Dn939B4?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/MmE3Dn939B4?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### Modern Technology Stack

@@ -4,6 +4,12 @@ title: AWS CDK Settings Reference
 weight: 30
 ---
 
+{{< warning >}}
+
+`@medplum/cdk` is deprecated and will not receive new features. Medplum is moving its infrastructure as code to Terraform.
+
+{{< /warning >}}
+
 When deploying Medplum on AWS using the provided CDK, you will need to create a configuration file to define your infrastructure settings. This is a JSON file that contains all of the custom infrastructure configuration settings for your environment.
 
 Here is a full example for the Medplum staging environment. See the detailed information for each setting below.
@@ -126,6 +132,20 @@ Optional number of days after which bot inputs written by the server [`storeBotI
 ### maxAzs
 
 The maximum number of availability zones to use. If you want to use all availability zones, choose a large number such as 99. If you want to restrict the number, for example to manage EIP limits, then choose a small number such as 1 or 2.
+
+### s3GatewayEndpointEnabled
+
+Optional flag that adds an [S3 gateway endpoint](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html) to the route tables of the VPC's private subnets. S3 requests from private subnets to buckets in the same region then bypass the NAT gateways, which charge per GB processed. Gateway endpoints have no hourly or per-GB charge. Default is `false`.
+
+With the endpoint, S3 sees requests from private subnets as coming from private VPC addresses, not the NAT gateway's public IP. Bucket policies that match `aws:SourceIp` will no longer match those requests; use `aws:SourceVpc` or `aws:SourceVpce` instead. When using `vpcId`, the VPC must have private subnets with egress, and their route tables must not already route through another S3 gateway endpoint.
+
+### vpcInterfaceEndpoints
+
+Optional list of AWS service names, such as `["logs", "s3tables"]`, to reach from the VPC's private subnets through [interface VPC endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/create-interface-endpoint.html) instead of the NAT gateways. Each name is the last part of the endpoint service name `com.amazonaws.<region>.<name>`. Each endpoint is placed in one private subnet per availability zone, has private DNS enabled, and gets a security group allowing HTTPS from the VPC CIDR. Default is no endpoints.
+
+Interface endpoints are billed per hour in each availability zone and per GB processed, at lower rates than NAT gateway data processing. They pay off for services with heavy traffic from private subnets: for example `logs` for container logs written by the `awslogs` driver.
+
+Private DNS applies to the whole VPC: every client in it, not only Medplum, resolves the service's regional hostname to the endpoint. Requests arrive from private VPC addresses, so policies that match `aws:SourceIp` will no longer match them; use `aws:SourceVpc` or `aws:SourceVpce` instead. When using `vpcId`, the VPC must not already have an endpoint with private DNS for the same service.
 
 ### rdsInstances
 

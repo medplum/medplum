@@ -18,7 +18,6 @@ import {
   updateStudyAggregates,
 } from './utils';
 
-// eslint-disable-next-line import/no-named-as-default-member
 const { async, data, utilities } = dcmjs;
 const { AsyncDicomReader } = async;
 const { DicomMetaDictionary } = data;
@@ -195,7 +194,7 @@ export async function handleStoreInstances(req: Request, res: Response): Promise
     // The instance id is reserved up front so the stored file can reference the instance it will
     // belong to. That instance is created later in `processInstance`, so reference checks are off
     // for this write.
-    const instanceId = repo.generateId();
+    const instanceId = repo.generateId('DicomInstance');
 
     // Overlapping parts cannot share a repository, since creating the Binary opens a transaction.
     // A clone is safe here, unlike in `processInstance`: each part inserts its own new row.

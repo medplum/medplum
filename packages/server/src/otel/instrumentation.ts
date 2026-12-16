@@ -79,11 +79,7 @@ export function initOpenTelemetry(): void {
       requireParentforOutgoingSpans: true,
     }),
 
-    new PgInstrumentation({
-      enhancedDatabaseReporting: true,
-      requireParentSpan: true,
-      responseHook: pgResponseHook,
-    }),
+    new PgInstrumentation({ requireParentSpan: true, responseHook: pgResponseHook }),
     new IORedisInstrumentation(),
 
     new ExpressInstrumentation({

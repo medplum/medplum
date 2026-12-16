@@ -135,8 +135,10 @@ describe('Database config', () => {
     delete configCopy.database.ssl;
 
     const databaseConfig = configCopy.database;
+    const warnSpy = vi.spyOn(globalLogger, 'warn').mockImplementation(() => {});
 
     await initDatabase(configCopy);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('databaseProxyEndpoint is deprecated'));
     expect(poolConfigs).toHaveLength(1);
     expect(poolConfigs[0]).toEqual(
       expect.objectContaining({

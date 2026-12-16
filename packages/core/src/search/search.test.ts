@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { SEARCH_PARAMETER_BUNDLE_FILES, readJson } from '@medplum/definitions';
 import type { Bundle, Patient, SearchParameter } from '@medplum/fhirtypes';
+import { OperationOutcomeError, getStatus } from '../outcomes';
 import { indexSearchParameterBundle } from '../types';
 import { indexStructureDefinitionBundle } from '../typeschema/types';
 import type { SearchRequest } from './search';
@@ -97,6 +98,28 @@ describe('Search Utils', () => {
       expect(parseSearchRequest(url)).toMatchObject(expected);
       expect(parseSearchRequest(new URL('http://example.com/' + url))).toMatchObject(expected);
     }
+  });
+
+  test.each([
+    ['Observation?value-quantity=undefined', 'Invalid format for quantity search parameter: undefined'],
+    ['RiskAssessment?probability=undefined', 'Invalid format for number search parameter: undefined'],
+  ])('%s returns 400 invalid', (url, message) => {
+    let thrown: unknown;
+    try {
+      parseSearchRequest(url);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(OperationOutcomeError);
+    const outcome = (thrown as OperationOutcomeError).outcome;
+    expect(getStatus(outcome)).toBe(400);
+    expect(outcome.issue).toEqual([
+      {
+        severity: 'error',
+        code: 'invalid',
+        details: { text: message },
+      },
+    ]);
   });
 
   test('parseSearchRequest with query dictionary', () => {
@@ -556,6 +579,43 @@ describe('Search Utils', () => {
     };
     const actual = parseXFhirQuery(query, { '%patient': { type: 'Patient', value: patient } });
     expect(actual).toStrictEqual(expected);
+  });
+
+  test.each<[string, string]>([
+    ['parameter injection via &', 'x&_count=1000'],
+    ['elements injection via &', 'x&_elements=id'],
+    ['include injection via &', 'x&_include=*'],
+    ['semicolon separator', 'x;_count=1000'],
+    ['newline-separated parameter', 'x\n&_count=1000'],
+    ['value/key separator via =', 'x=y'],
+    ['query delimiter via ?', 'x?_count=1000'],
+    ['fragment delimiter via #', 'x#&_count=1000'],
+    ['pre-encoded ampersand is not double-decoded', 'x%26_count=1000'],
+    ['pre-encoded percent is not double-decoded', '%2526'],
+    ['plus is not decoded as space', 'x+y'],
+    ['space', 'x y'],
+    ['comma', 'x,y'],
+    ['nested subexpression is not re-evaluated', '{{ %attack }}'],
+    ['non-ASCII', 'Zoë 💥'],
+  ])('parseXFhirQuery value is escaped: %s', (_name, attack) => {
+    const variables = { '%attack': { type: 'string', value: attack } };
+
+    const actual = parseXFhirQuery('Patient?name={{ %attack }}&_count=10', variables);
+    expect(actual).toStrictEqual({
+      resourceType: 'Patient',
+      filters: [{ code: 'name', operator: Operator.EQUALS, value: attack }],
+      count: 10,
+    });
+
+    // Also when the value is embedded within a larger literal, and in the first position
+    const embedded = parseXFhirQuery('Patient?name=pre-{{ %attack }}-post&active=true', variables);
+    expect(embedded).toStrictEqual({
+      resourceType: 'Patient',
+      filters: [
+        { code: 'name', operator: Operator.EQUALS, value: `pre-${attack}-post` },
+        { code: 'active', operator: Operator.EQUALS, value: 'true' },
+      ],
+    });
   });
 
   test('Split search value on comma', () => {
