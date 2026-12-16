@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { createReference, getReferenceString } from '@medplum/core';
+import { createReference, getReferenceString, sortStringArray } from '@medplum/core';
 import type {
   Login,
   Patient,
@@ -332,7 +332,7 @@ describe('validateResourceReferences with an existing version', () => {
         }),
     };
     await validateResourceReferences(repo as unknown as Repository, resource, previous);
-    return checked.sort();
+    return sortStringArray(checked);
   }
 
   const teamParam = { name: 'team', valueReference: { reference: 'CareTeam/a', display: 'Team A' } };

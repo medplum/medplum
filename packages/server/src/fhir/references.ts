@@ -101,7 +101,7 @@ function canonicalJson(value: unknown): string {
     isObject(v) && !Array.isArray(v)
       ? Object.fromEntries(
           Object.keys(v)
-            .sort()
+            .sort((x, y) => (x < y ? -1 : 1))
             .map((k) => [k, v[k]])
         )
       : v
