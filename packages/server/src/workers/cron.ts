@@ -5,11 +5,8 @@ import {
   ContentType,
   createReference,
   DEFAULT_MAX_SEARCH_COUNT,
-  isGone,
-  isNotFound,
   isValidCronString,
   normalizeErrorString,
-  normalizeOperationOutcome,
   resolveId,
 } from '@medplum/core';
 import type { Bot, Cron, Project, ProjectMembership, Resource, ResourceType, Timing } from '@medplum/fhirtypes';
@@ -21,6 +18,7 @@ import { findProjectMembership, getInactiveReason } from '../fhir/projectmembers
 import type { Repository } from '../fhir/repo';
 import { getShardSystemRepo } from '../fhir/repo';
 import { getLogger, globalLogger } from '../logger';
+import { readIfPresent } from '../util/not-found';
 import type { ProjectJobTarget } from './base';
 import { getJobSystemRepo, getProjectJobTarget } from './base';
 import type { WorkerInitializer, WorkerInitializerOptions } from './utils';
@@ -286,26 +284,6 @@ export function convertTimingToCron(timing: Timing): string | undefined {
     dayOfWeek = daysCronFormat.join(',');
   }
   return `${minute} ${hour} ${dayOfMonth} ${month} ${dayOfWeek}`;
-}
-
-/**
- * Reads a resource a registered job depends on, treating one that is gone as `undefined`.
- *
- * A deleted resource never comes back, so the caller can stop the job; any other failure
- * propagates, so a transient read error retries rather than costing the schedule.
- * @param read - Reads the resource.
- * @returns The resource, or undefined if it no longer exists.
- */
-async function readIfPresent<T extends Resource>(read: () => Promise<WithId<T>>): Promise<WithId<T> | undefined> {
-  try {
-    return await read();
-  } catch (err: unknown) {
-    const outcome = normalizeOperationOutcome(err);
-    if (isNotFound(outcome) || isGone(outcome)) {
-      return undefined;
-    }
-    throw err;
-  }
 }
 
 async function unregisterCronJob(cron: WithId<Cron>, reason: string): Promise<void> {

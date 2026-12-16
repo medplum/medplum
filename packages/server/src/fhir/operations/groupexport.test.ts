@@ -16,9 +16,11 @@ import type { Job } from 'bullmq';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
+import type { MockInstance } from 'vitest';
 import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
 import { getConfig, loadTestConfig } from '../../config/loader';
+import { DatabaseMode, getDatabasePool } from '../../database';
 import type { FileSystemStorage } from '../../storage/filesystem';
 import { getBinaryStorage } from '../../storage/loader';
 import { createTestProject, streamToString, waitForAsyncJob, withTestContext } from '../../test.setup';
@@ -27,6 +29,23 @@ import { queueRegistry } from '../../workers/utils';
 import type { Repository, SystemRepository } from '../repo';
 import { groupExportResources, groupMemberChunkSize } from './groupexport';
 import { BulkExporter } from './utils/bulkexporter';
+
+function spyOnDatabasePools(shardId: string): {
+  readerSpy: MockInstance;
+  writerSpy: MockInstance;
+  restore: () => void;
+} {
+  const readerSpy = vi.spyOn(getDatabasePool(DatabaseMode.READER, shardId), 'query');
+  const writerSpy = vi.spyOn(getDatabasePool(DatabaseMode.WRITER, shardId), 'query');
+  return {
+    readerSpy,
+    writerSpy,
+    restore: () => {
+      readerSpy.mockRestore();
+      writerSpy.mockRestore();
+    },
+  };
+}
 
 describe('Group Export', () => {
   const app = express();
@@ -540,4 +559,46 @@ describe('Group Export', () => {
       const completed = await exporter.close(project);
       expect(completed.meta?.accounts).toContainEqual(compartment);
     }));
+
+  test('Group export searches compartment data on the reader pool', async () => {
+    const { accessToken, repo } = await createTestProject({
+      withAccessToken: true,
+      withRepo: true,
+      membership: { admin: true },
+    });
+    const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+    await repo.createResource<Observation>({
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'test' },
+      subject: createReference(patient),
+    });
+    const group = await repo.createResource<Group>({
+      resourceType: 'Group',
+      type: 'person',
+      actual: true,
+      member: [{ entity: createReference(patient) }],
+    });
+
+    const { readerSpy, writerSpy, restore } = spyOnDatabasePools(repo.shardId);
+    try {
+      const initRes = await request(app)
+        .get(`/fhir/R4/Group/${group.id}/$export`)
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(initRes).toHaveStatus(202);
+      await waitForAsyncJob(initRes.headers['content-location'], app, accessToken);
+      const statusRes = await request(app)
+        .get(new URL(initRes.headers['content-location']).pathname)
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(statusRes).toHaveStatus(200);
+      expect((statusRes.body.output as BulkDataExportOutput[]).map((o) => o.type)).toContain('Observation');
+
+      const selectsFrom = (spy: MockInstance): boolean =>
+        spy.mock.calls.some(([sql]) => typeof sql === 'string' && sql.includes('FROM "Observation"'));
+      expect(selectsFrom(readerSpy)).toBe(true);
+      expect(selectsFrom(writerSpy)).toBe(false);
+    } finally {
+      restore();
+    }
+  });
 });

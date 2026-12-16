@@ -69,6 +69,7 @@ import { MedplumKeyValueClient } from './keyvalue';
 import {
   OperationOutcomeError,
   badRequest,
+  isNotFound,
   isOk,
   isOperationOutcome,
   normalizeOperationOutcome,
@@ -478,13 +479,11 @@ export type FetchLike = (url: string, options?: any) => Promise<any>;
  */
 export type ResourceArray<T extends Resource = Resource> = T[] & { bundle: Bundle<T> };
 
-export interface CreatePdfFunction {
-  (
-    docDefinition: TDocumentDefinitions,
-    tableLayouts?: Record<string, CustomTableLayout>,
-    fonts?: TFontDictionary
-  ): Promise<any>;
-}
+export type CreatePdfFunction = (
+  docDefinition: TDocumentDefinitions,
+  tableLayouts?: Record<string, CustomTableLayout>,
+  fonts?: TFontDictionary
+) => Promise<any>;
 
 export interface BaseLoginRequest {
   readonly projectId?: string;
@@ -1357,7 +1356,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     if (event.operation !== 'delete' && event.resource) {
       this.cacheResource(event.resource, undefined);
     } else if (event.id) {
-      this.deleteCacheEntry(this.fhirUrl(event.resourceType, event.id).toString());
+      this.deleteCacheEntry(this.fhirResourceUrl(event.resourceType, event.id).toString());
     }
     this.invalidateSearches(event.resourceType);
     this.dispatchResourceModified(event);
@@ -1383,7 +1382,12 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
 
     let promise: Promise<T>;
 
-    if (url.startsWith(this.fhirBaseUrl) && this.autoBatchQueue && !options.disableAutoBatch) {
+    if (
+      url.startsWith(this.fhirBaseUrl) &&
+      this.autoBatchQueue &&
+      !options.disableAutoBatch &&
+      !this.getRequestHeader(options, 'x-medplum-on-behalf-of')
+    ) {
       promise = new Promise<T>((resolve, reject) => {
         (this.autoBatchQueue as AutoBatchEntry[]).push({
           method: 'GET',
@@ -1655,6 +1659,10 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
 
   /**
    * Initiates sign in with an external identity provider.
+   *
+   * The Medplum server builds the identity provider authorize URL from its own identity provider configuration and
+   * issues the `state`. `authorizeUrl`, `clientId`, `redirectUri` and `pkceEnabled` are only used with servers that
+   * do not support `auth/external/start`.
    * @param authorizeUrl - The external authorization URL.
    * @param clientId - The external client ID.
    * @param redirectUri - The external identity provider redirect URI.
@@ -1669,13 +1677,23 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     baseLogin: BaseLoginRequest,
     pkceEnabled = true
   ): Promise<void> {
-    let loginRequest = baseLogin;
-    if (pkceEnabled) {
-      loginRequest = await this.ensureCodeChallenge(baseLogin);
+    const loginRequest = await this.ensureCodeChallenge(baseLogin);
+    let url: string;
+    try {
+      url = (await this.post('auth/external/start', loginRequest)).url;
+    } catch (err) {
+      if (!(err instanceof OperationOutcomeError && isNotFound(err.outcome))) {
+        throw err;
+      }
+      url = this.getExternalAuthRedirectUri(
+        authorizeUrl,
+        clientId,
+        redirectUri,
+        pkceEnabled ? loginRequest : baseLogin,
+        pkceEnabled
+      );
     }
-    locationUtils.assign(
-      this.getExternalAuthRedirectUri(authorizeUrl, clientId, redirectUri, loginRequest, pkceEnabled)
-    );
+    locationUtils.assign(url);
   }
 
   /**
@@ -1715,6 +1733,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param pkceEnabled - Whether `PKCE` should be enabled for this external auth request. Defaults to `true`.
    * @returns The external identity provider redirect URI.
    * @category Authentication
+   * @deprecated Use `signInWithExternalAuth`, which has the Medplum server issue the `state`.
    */
   getExternalAuthRedirectUri(
     authorizeUrl: string,
@@ -1754,6 +1773,18 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    */
   fhirUrl(...path: string[]): URL {
     return new URL(concatUrls(this.fhirBaseUrl, path.join('/')));
+  }
+
+  /**
+   * Builds the FHIR URL of a resource, or of a path below the resource such as `_history` or an operation.
+   * The resource type and ID are each encoded as exactly one path segment.
+   * @param resourceType - The FHIR resource type.
+   * @param id - The resource ID.
+   * @param path - Optional path components below the resource.
+   * @returns The well-formed FHIR URL.
+   */
+  private fhirResourceUrl(resourceType: string, id: string, ...path: string[]): URL {
+    return this.fhirUrl(encodePathSegment(resourceType), encodePathSegment(id), ...path);
   }
 
   /**
@@ -1989,7 +2020,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @returns The resource if it is available in the cache; undefined otherwise.
    */
   getCached<RT extends ResourceType>(resourceType: RT, id: string): WithId<ExtractResource<RT>> | undefined {
-    const cached = this.requestCache?.get(this.fhirUrl(resourceType, id).toString())?.value;
+    const cached = this.requestCache?.get(this.fhirResourceUrl(resourceType, id).toString())?.value;
     return cached?.isOk() ? (cached.read() as WithId<ExtractResource<RT>>) : undefined;
   }
 
@@ -2008,7 +2039,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
       return system as WithId<T>;
     }
     const [resourceType, id] = refString.split('/');
-    if (!resourceType || !id) {
+    if (!resourceType || !id || isDotSegment(resourceType) || isDotSegment(id)) {
       return undefined;
     }
     return this.getCached(resourceType as ResourceType, id) as WithId<T> | undefined;
@@ -2040,7 +2071,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     if (!id) {
       throw new Error('The "id" parameter cannot be null, undefined, or an empty string.');
     }
-    return this.get<WithId<ExtractResource<RT>>>(this.fhirUrl(resourceType, id), options);
+    return this.get<WithId<ExtractResource<RT>>>(this.fhirResourceUrl(resourceType, id), options);
   }
 
   /**
@@ -2075,7 +2106,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
       return new ReadablePromise(Promise.resolve(system as unknown as WithId<T>));
     }
     const [resourceType, id] = refString.split('/');
-    if (!resourceType || !id) {
+    if (!resourceType || !id || isDotSegment(resourceType) || isDotSegment(id)) {
       return new ReadablePromise(Promise.reject(new Error('Invalid reference')));
     }
     return this.readResource(resourceType as ResourceType, id, options) as ReadablePromise<WithId<T>>;
@@ -2243,7 +2274,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     options?: ReadHistoryOptions,
     requestOptions?: MedplumRequestOptions
   ): ReadablePromise<Bundle<WithId<ExtractResource<RT>>>> {
-    const url = this.fhirUrl(resourceType, id, '_history');
+    const url = this.fhirResourceUrl(resourceType, id, '_history');
     if (options?.count) {
       url.searchParams.set('_count', options.count.toString());
     }
@@ -2278,7 +2309,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     vid: string,
     options?: MedplumRequestOptions
   ): ReadablePromise<WithId<ExtractResource<RT>>> {
-    return this.get(this.fhirUrl(resourceType, id, '_history', vid), options);
+    return this.get(this.fhirResourceUrl(resourceType, id, '_history', encodePathSegment(vid)), options);
   }
 
   /**
@@ -2299,7 +2330,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @returns A Bundle of all Resources related to the Patient
    */
   readPatientEverything(id: string, options?: MedplumRequestOptions): ReadablePromise<Bundle> {
-    return this.getBundle(this.fhirUrl('Patient', id, '$everything'), options);
+    return this.getBundle(this.fhirResourceUrl('Patient', id, '$everything'), options);
   }
 
   /**
@@ -2322,7 +2353,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @returns A patient summary bundle, organized into the patient summary sections.
    */
   readPatientSummary(id: string, options?: MedplumRequestOptions): ReadablePromise<Bundle> {
-    return this.getBundle(this.fhirUrl('Patient', id, '$summary'), options);
+    return this.getBundle(this.fhirResourceUrl('Patient', id, '$summary'), options);
   }
 
   /**
@@ -2355,7 +2386,8 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
       throw new Error('Missing resourceType');
     }
     this.invalidateSearches(resource.resourceType);
-    const result = await this.post(this.fhirUrl(resource.resourceType), resource, undefined, options);
+    const url = this.fhirUrl(encodePathSegment(resource.resourceType));
+    const result = await this.post(url, resource, undefined, options);
     this.dispatchResourceModified({
       resourceType: resource.resourceType,
       operation: 'create',
@@ -2391,11 +2423,9 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * console.log(result.id);
    * ```
    *
-   * This method is syntactic sugar for:
-   *
-   * ```typescript
-   * return searchOne(resourceType, query) ?? createResource(resource);
-   * ```
+   * This method sends a conditional create request with an `If-None-Exist` header.
+   * The server checks for an existing match as part of the create request;
+   * the client does not perform a separate search followed by a create.
    *
    * The query parameter only contains the search parameters (what would be in the URL following the "?").
    *
@@ -2411,12 +2441,12 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     query: string,
     options: MedplumRequestOptions = {}
   ): Promise<WithId<T>> {
-    const url = this.fhirUrl(resource.resourceType);
+    const url = this.fhirUrl(encodePathSegment(resource.resourceType));
     this.setRequestHeader(options, 'If-None-Exist', query);
 
     const result = await this.post<WithId<T>>(url, resource, undefined, options);
     this.cacheResource(result, options);
-    this.invalidateUrl(this.fhirUrl(resource.resourceType, resource.id as string, '_history'));
+    this.invalidateUrl(this.fhirResourceUrl(resource.resourceType, resource.id as string, '_history'));
     this.invalidateSearches(resource.resourceType);
     this.dispatchResourceModified({
       resourceType: resource.resourceType,
@@ -2451,7 +2481,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
       result = resource;
     }
     this.cacheResource(result, options);
-    this.invalidateUrl(this.fhirUrl(resource.resourceType, resource.id as string, '_history'));
+    this.invalidateUrl(this.fhirResourceUrl(resource.resourceType, resource.id as string, '_history'));
     this.invalidateSearches(resource.resourceType);
     if (wasModified) {
       this.dispatchResourceModified({
@@ -2834,7 +2864,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     if (!resource.id) {
       throw new Error('Missing id');
     }
-    let result = await this.put(this.fhirUrl(resource.resourceType, resource.id), resource, undefined, options);
+    let result = await this.put(this.fhirResourceUrl(resource.resourceType, resource.id), resource, undefined, options);
     const wasModified = result !== undefined;
     if (!result) {
       // On 304 not modified, result will be undefined
@@ -2842,7 +2872,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
       result = resource;
     }
     this.cacheResource(result, options);
-    this.invalidateUrl(this.fhirUrl(resource.resourceType, resource.id, '_history'));
+    this.invalidateUrl(this.fhirResourceUrl(resource.resourceType, resource.id, '_history'));
     this.invalidateSearches(resource.resourceType);
     if (wasModified) {
       this.dispatchResourceModified({
@@ -2886,9 +2916,9 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     operations: PatchOperation[],
     options?: MedplumRequestOptions
   ): Promise<WithId<ExtractResource<RT>>> {
-    const result = await this.patch(this.fhirUrl(resourceType, id), operations, options);
+    const result = await this.patch(this.fhirResourceUrl(resourceType, id), operations, options);
     this.cacheResource(result, options);
-    this.invalidateUrl(this.fhirUrl(resourceType, id, '_history'));
+    this.invalidateUrl(this.fhirResourceUrl(resourceType, id, '_history'));
     this.invalidateSearches(resourceType);
     this.dispatchResourceModified({ resourceType, operation: 'patch', id, resource: result });
     return result;
@@ -2912,9 +2942,9 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @returns The result of the delete operation.
    */
   async deleteResource(resourceType: ResourceType, id: string, options?: MedplumRequestOptions): Promise<any> {
-    this.deleteCacheEntry(this.fhirUrl(resourceType, id).toString());
+    this.deleteCacheEntry(this.fhirResourceUrl(resourceType, id).toString());
     this.invalidateSearches(resourceType);
-    const result = await this.delete(this.fhirUrl(resourceType, id), options);
+    const result = await this.delete(this.fhirResourceUrl(resourceType, id), options);
     this.dispatchResourceModified({ resourceType, operation: 'delete', id });
     return result;
   }
@@ -2938,7 +2968,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @returns The validate operation outcome.
    */
   validateResource<T extends Resource>(resource: T, options?: MedplumRequestOptions): Promise<OperationOutcome> {
-    return this.post(this.fhirUrl(resource.resourceType, '$validate'), resource, undefined, options);
+    return this.post(this.fhirUrl(encodePathSegment(resource.resourceType), '$validate'), resource, undefined, options);
   }
 
   /**
@@ -2958,7 +2988,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     let url: URL;
     if (typeof idOrIdentifier === 'string') {
       const id = idOrIdentifier;
-      url = this.fhirUrl('Bot', id, '$execute');
+      url = this.fhirResourceUrl('Bot', id, '$execute');
     } else {
       const identifier = idOrIdentifier;
       url = this.fhirUrl('Bot', '$execute');
@@ -3139,7 +3169,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     graphName: string,
     options?: MedplumRequestOptions
   ): ReadablePromise<Bundle> {
-    return this.get<Bundle>(`${this.fhirUrl(resourceType, id)}/$graph?graph=${graphName}`, options);
+    return this.get<Bundle>(`${this.fhirResourceUrl(resourceType, id)}/$graph?graph=${graphName}`, options);
   }
 
   /**
@@ -3163,7 +3193,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
   ): Promise<any> {
     const { waitTimeout, returnAck, ...requestOptions } = options ?? {};
     return this.post(
-      this.fhirUrl('Agent', resolveId(agent) as string, '$push'),
+      this.fhirResourceUrl('Agent', resolveId(agent) as string, '$push'),
       {
         destination: typeof destination === 'string' ? destination : getReferenceString(destination),
         body,
@@ -3290,7 +3320,11 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
           resolve(result.profile);
           this.dispatchEvent({ type: 'profileRefreshed' });
         })
-        .catch(reject);
+        .catch((err) => {
+          this.profilePromise = undefined;
+          this.dispatchEvent({ type: 'change' });
+          reject(err);
+        });
     });
 
     this.dispatchEvent({ type: 'profileRefreshing' });
@@ -3725,7 +3759,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
   private cacheResource(resource: Resource | undefined, options: MedplumRequestOptions | undefined): void {
     if (resource?.id && !resource.meta?.tag?.some((t) => t.code === 'SUBSETTED')) {
       this.setCacheEntry(
-        this.fhirUrl(resource.resourceType, resource.id).toString(),
+        this.fhirResourceUrl(resource.resourceType, resource.id).toString(),
         new ReadablePromise(Promise.resolve(resource)),
         options
       );
@@ -4113,7 +4147,9 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     } else if (headers instanceof Headers) {
       return headers.get(key) ?? undefined;
     } else if (isObject(headers)) {
-      return headers[key] ?? undefined;
+      const lowerKey = key.toLowerCase();
+      const header = Object.entries(headers).find(([k]) => k.toLowerCase() === lowerKey);
+      return header ? header[1] : undefined;
     }
     return undefined;
   }
@@ -4901,6 +4937,29 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
   getMasterSubscriptionEmitter(): SubscriptionEmitter {
     return this.getSubscriptionManager().getMasterEmitter();
   }
+}
+
+/**
+ * Encodes a string as exactly one segment of a URL path.
+ * @param segment - The path segment, such as a resource type or a resource ID.
+ * @returns The encoded path segment.
+ * @throws Error if the segment is "." or "..", which the URL parser removes from the path even when encoded.
+ */
+function encodePathSegment(segment: string): string {
+  if (isDotSegment(segment)) {
+    throw new Error('Invalid FHIR URL path');
+  }
+  return encodeURIComponent(segment);
+}
+
+/**
+ * Returns true if the string is a "." or ".." path segment.
+ * The URL parser resolves these against the preceding path, even when they are percent-encoded.
+ * @param segment - The path segment.
+ * @returns True if the segment is "." or "..".
+ */
+function isDotSegment(segment: string): boolean {
+  return segment === '.' || segment === '..';
 }
 
 /**

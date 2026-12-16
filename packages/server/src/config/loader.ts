@@ -213,6 +213,8 @@ export async function loadTestConfig(opts?: { sharded?: boolean }): Promise<Serv
     username: 'medplum_test_readonly',
     password: 'medplum_test_readonly',
   };
+  // Tests export resources right after creating them; a margin would exclude them via the transactionTime bound
+  config.bulkExportTransactionTimeMarginMs = 0;
   config.redis.db = 7; // Select logical DB `7` so we don't collide with existing dev Redis cache.
   // leave cacheRedis on the default DB
   config.rateLimitRedis = {

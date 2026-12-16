@@ -6,7 +6,7 @@ import type { Request, Response } from 'express';
 import { Router } from 'express';
 import { executeBot } from '../bots/execute';
 import { getBotDefaultHeaders, getBotRequestHeaders, sendBotResponse } from '../bots/utils';
-import { getAuthenticatedContext } from '../context';
+import { getAuthenticatedContext, requireNotSuperAdmin } from '../context';
 import { authenticateRequest } from '../oauth/middleware';
 
 // CDS Hooks
@@ -16,7 +16,8 @@ export const cdsRouter = Router().use(authenticateRequest);
 
 // Discovery: https://cds-hooks.hl7.org/#discovery
 cdsRouter.get('/', async (req: Request, res: Response) => {
-  const { repo } = getAuthenticatedContext();
+  // Clients call the services they discover, and a super admin would discover those of every project
+  const { repo } = requireNotSuperAdmin();
 
   // The CDS Hooks spec does not define pagination for discovery
   // Most servers will have under 10 CDS services, so we set a high max count.

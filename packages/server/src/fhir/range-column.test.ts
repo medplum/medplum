@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Filter } from '@medplum/core';
-import { getSearchParameter, Operator, UCUM } from '@medplum/core';
+import { getSearchParameter, getStatus, OperationOutcomeError, Operator, UCUM } from '@medplum/core';
 import type {
   AllergyIntolerance,
   CarePlan,
@@ -15,9 +15,11 @@ import type {
 } from '@medplum/fhirtypes';
 import { randomUUID } from 'node:crypto';
 import { buildRangeColumns, buildRangeColumnsSearchFilter, parseDateTimeToRange } from './range-column';
+import type { Repository } from './repo';
+import { buildSearchExpression } from './search';
 import type { ColumnSearchParameterImplementation, RangeColumnSearchParameterImplementation } from './searchparameter';
 import { getSearchParameterImplementation } from './searchparameter';
-import { SqlBuilder } from './sql';
+import { SelectQuery, SqlBuilder } from './sql';
 import { loadStructureDefinitions } from './structure';
 
 beforeAll(() => {
@@ -91,15 +93,13 @@ describe('buildRangeColumns', () => {
     ['2025-11-02T09:11:52Z', '2025-11-02T09:11:53.000Z'],
     ['2025-11-02T09:11:52.039Z', '2025-11-02T09:11:52.040Z'],
   ])('date time range uses UTC precision around DST fallback: %s', (value, expectedEnd) => {
-    const originalTZ = process.env.TZ;
-    process.env.TZ = 'America/Los_Angeles';
-    try {
-      const range = parseDateTimeToRange(value);
-      expect(range.left?.toISOString()).toStrictEqual(new Date(value).toISOString());
-      expect(range.right?.toISOString()).toStrictEqual(expectedEnd);
-    } finally {
-      process.env.TZ = originalTZ;
-    }
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const range = parseDateTimeToRange(value);
+    expect(range.left?.toISOString()).toStrictEqual(new Date(value).toISOString());
+    expect(range.right?.toISOString()).toStrictEqual(expectedEnd);
   });
 
   test.each([
@@ -112,6 +112,35 @@ describe('buildRangeColumns', () => {
   test('approximate range for a future date is not inverted', () => {
     const range = parseDateTimeToRange(`${new Date().getUTCFullYear() + 2}`, true);
     expect(range.left?.getTime()).toBeLessThan(range.right?.getTime() as number);
+  });
+
+  test.each([
+    ['9999-12-31', '[9999-12-31T00:00:00.000Z,10000-01-01T00:00:00.000Z)', '9999-12-31T00:00:00.000Z'],
+    ['9999-12-31T23:00:00-05:00', '[10000-01-01T04:00:00.000Z,10000-01-01T04:00:01.000Z)', '10000-01-01T04:00:00.000Z'],
+    [
+      '0001-01-01T00:00:00+14:00',
+      '[0001-12-31T10:00:00.000Z BC,0001-12-31T10:00:01.000Z BC)',
+      '0001-12-31T10:00:00.000Z BC',
+    ],
+  ])('timestamps outside years 1-9999 use Postgres syntax: %s', (valueDateTime, expectedRange, expectedSort) => {
+    const valueDate = getSearchParameter('Observation', 'value-date');
+    if (!valueDate) {
+      throw new Error('Missing search parameter');
+    }
+    const impl = getSearchParameterImplementation('Observation', valueDate) as RangeColumnSearchParameterImplementation;
+    const resource: Observation = {
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'test' },
+      subject: { reference: `Patient/${randomUUID()}` },
+      valueDateTime,
+    };
+
+    const columns: Record<string, any> = {};
+    buildRangeColumns(valueDate, impl, columns, resource);
+
+    expect(columns.__valueDate).toStrictEqual(expectedRange);
+    expect(columns.__valueDateSort).toStrictEqual(expectedSort);
   });
 
   test.each<[Period, string | undefined, string | undefined]>([
@@ -434,6 +463,7 @@ describe('buildRangeColumnsSearchFilter', () => {
     [Operator.GREATER_THAN_OR_EQUALS, '2024-02-29T12:34:56Z', ' && $1', ['[2024-02-29T12:34:56.000Z,)']],
     [Operator.STARTS_AFTER, '2026-01-31', ' >> $1', ['[2026-01-31T00:00:00.000Z,2026-02-01T00:00:00.000Z)']],
     [Operator.ENDS_BEFORE, '2024-02-29', ' << $1', ['[2024-02-29T00:00:00.000Z,2024-03-01T00:00:00.000Z)']],
+    [Operator.LESS_THAN_OR_EQUALS, '9999-12-31', ' && $1', ['(,10000-01-01T00:00:00.000Z)']],
     [Operator.MISSING, 'true', `"AllergyIntolerance"."__onset" IS NULL`, []],
     [Operator.MISSING, 'false', `"AllergyIntolerance"."__onset" IS NOT NULL`, []],
     [Operator.PRESENT, 'true', `"AllergyIntolerance"."__onset" IS NOT NULL`, []],
@@ -483,6 +513,90 @@ describe('buildRangeColumnsSearchFilter', () => {
     condition.buildSql(sql);
     expect(sql.toString()).toStrictEqual(expect.stringContaining(' && $1'));
     expect(sql.getValues()).toStrictEqual(['(,0.05)']);
+  });
+
+  test.each([
+    ['Observation', 'value-quantity', 'undefined', 'Invalid quantity value: undefined'],
+    ['RiskAssessment', 'probability', 'undefined', 'Invalid number value: undefined'],
+  ] as const)('rejects %s?%s=%s', (resourceType, code, value, message) => {
+    const param = getSearchParameter(resourceType, code);
+    if (!param) {
+      throw new Error('Missing search parameter');
+    }
+
+    let thrown: unknown;
+    try {
+      buildRangeColumnsSearchFilter(resourceType, resourceType, param, {
+        code,
+        operator: Operator.EQUALS,
+        value,
+      });
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(OperationOutcomeError);
+    const outcome = (thrown as OperationOutcomeError).outcome;
+    expect(getStatus(outcome)).toBe(400);
+    expect(outcome.issue[0]?.code).toBe('invalid');
+    expect(outcome.issue[0]?.details?.text).toBe(message);
+  });
+
+  test('column search rejects undefined before binding double precision', () => {
+    const repo = { supportsRangeSearch: () => false } as unknown as Repository;
+    const selectQuery = new SelectQuery('Observation');
+    let thrown: unknown;
+    try {
+      buildSearchExpression(repo, selectQuery, 'Observation', {
+        resourceType: 'Observation',
+        filters: [{ code: 'value-quantity', operator: Operator.EQUALS, value: 'undefined' }],
+      });
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(OperationOutcomeError);
+    const outcome = (thrown as OperationOutcomeError).outcome;
+    expect(getStatus(outcome)).toBe(400);
+    expect(outcome.issue[0]?.code).toBe('invalid');
+    expect(outcome.issue[0]?.details?.text).toBe('Invalid quantity value: undefined');
+  });
+
+  test('column search binds the quantity number and ignores units', () => {
+    const repo = { supportsRangeSearch: () => false } as unknown as Repository;
+    const selectQuery = new SelectQuery('Observation');
+    const expr = buildSearchExpression(repo, selectQuery, 'Observation', {
+      resourceType: 'Observation',
+      filters: [
+        {
+          code: 'value-quantity',
+          operator: Operator.GREATER_THAN,
+          value: '80|http://unitsofmeasure.org|kg',
+        },
+      ],
+    });
+    if (!expr) {
+      throw new Error('Missing search expression');
+    }
+    const sql = new SqlBuilder();
+    expr.buildSql(sql);
+    expect(sql.toString()).toContain('"Observation"."valueQuantity" > $1');
+    expect(sql.getValues()).toStrictEqual(['80']);
+  });
+
+  test('quantity units still match the numeric token', () => {
+    const valueQuantity = getSearchParameter('Observation', 'value-quantity');
+    if (!valueQuantity) {
+      throw new Error('Missing search parameter');
+    }
+
+    const filter: Filter = {
+      code: 'value-quantity',
+      operator: Operator.EQUALS,
+      value: '5.4|http://unitsofmeasure.org|kg',
+    };
+    const condition = buildRangeColumnsSearchFilter('Observation', 'Observation', valueQuantity, filter);
+    const sql = new SqlBuilder();
+    condition.buildSql(sql);
+    expect(sql.getValues()).toStrictEqual(['[5.4,5.4]']);
   });
 
   test('constructs approximate numeric range filter', () => {

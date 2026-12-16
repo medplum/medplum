@@ -11,9 +11,11 @@ import {
   isResource,
   MEDPLUM_VERSION,
   OccurrenceChangedExtensionURI,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingBookedByOperationURI,
   ServiceTypeReferenceURI,
   setPrimaryProvider,
+  TIME_UNAVAILABLE_CODE,
   toServiceTypeCodeableConcepts,
 } from '@medplum/core';
 import type {
@@ -117,7 +119,9 @@ describe('Appointment/:id/$reschedule', () => {
     });
   }
 
-  function makeSchedulingExtension(opts?: { duration?: number; bufferBefore?: number }): SchedulingParametersExtension {
+  type ScheduleOptions = { duration?: number; bufferBefore?: number; alignmentAnchor?: 'availability-start' };
+
+  function makeSchedulingExtension(opts?: ScheduleOptions): SchedulingParametersExtension {
     const extension: SchedulingParametersExtension = {
       url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
       extension: [
@@ -129,13 +133,13 @@ describe('Appointment/:id/$reschedule', () => {
     if (opts?.bufferBefore) {
       extension.extension.push({ url: 'bufferBefore', valueDuration: { value: opts.bufferBefore, unit: 'min' } });
     }
+    if (opts?.alignmentAnchor) {
+      extension.extension.push({ url: 'alignmentAnchor', valueCode: opts.alignmentAnchor });
+    }
     return extension;
   }
 
-  async function makeSchedule(
-    actor: Practitioner | Location,
-    opts?: { duration?: number; bufferBefore?: number }
-  ): Promise<WithId<Schedule>> {
+  async function makeSchedule(actor: Practitioner | Location, opts?: ScheduleOptions): Promise<WithId<Schedule>> {
     return systemRepo.createResource<Schedule>({
       resourceType: 'Schedule',
       meta: { project: project.project.id },
@@ -406,7 +410,14 @@ describe('Appointment/:id/$reschedule', () => {
     expect(response).toHaveStatus(400);
     expect(response.body).toMatchObject({
       resourceType: 'OperationOutcome',
-      issue: [{ details: { text: 'Requested time slot is not available' } }],
+      issue: [
+        {
+          details: {
+            coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
+            text: 'Requested time slot is not available',
+          },
+        },
+      ],
     });
 
     // The transaction rolled back, so the appointment still holds its original slots
@@ -782,6 +793,40 @@ describe('Appointment/:id/$reschedule', () => {
     ]);
   });
 
+  test("with alignmentAnchor 'availability-start', moves only onto that grid", async () => {
+    const practitionerSchedule = await makeSchedule(practitioner, { alignmentAnchor: 'availability-start' });
+    // Touches no hours, so it starts its own grid at 6:20pm
+    await systemRepo.createResource<Slot>({
+      resourceType: 'Slot',
+      meta: { project: project.project.id },
+      schedule: createReference(practitionerSchedule),
+      status: 'free',
+      start: '2026-04-14T18:20:00.000-04:00',
+      end: '2026-04-14T20:00:00.000-04:00',
+    });
+    const booked = await book(
+      makeProposal({
+        start: '2026-04-14T10:00:00.000-04:00',
+        end: '2026-04-14T11:00:00.000-04:00',
+        schedules: [practitionerSchedule],
+      })
+    );
+
+    // 7pm is free, but not on the free Slot's grid
+    let response = await reschedule(booked.id as string, {
+      start: '2026-04-14T19:00:00.000-04:00',
+      schedules: [practitionerSchedule],
+    });
+    expect(response).toHaveStatus(400);
+    expect(response.body.issue[0].details.text).toBe('Slot start time is not aligned to the scheduling grid');
+
+    response = await reschedule(booked.id as string, {
+      start: '2026-04-14T18:20:00.000-04:00',
+      schedules: [practitionerSchedule],
+    });
+    expect(response).toHaveStatus(200);
+  });
+
   test('leaves the service type on file, and the codes booked alongside it, untouched', async () => {
     // The visit type is an input to the move, never an output of it. `Appointment.serviceType`
     // carries the procedure codes a designated visit type is booked with, so rewriting it from
@@ -1034,7 +1079,41 @@ describe('Appointment/:id/$reschedule', () => {
       {
         code: 'invalid',
         severity: 'error',
-        details: { text: 'Invalid schedule reference' },
+        details: { text: 'Invalid schedule reference; expected Schedule/<id>' },
+        expression: ['Parameters.schedule[0]'],
+      },
+    ]);
+  });
+
+  test('rejects a schedule reference that names a version', async () => {
+    const practitionerSchedule = await makeSchedule(practitioner);
+    const start = '2026-04-16T16:00:00.000Z'; // Thu 11am EST
+    const end = '2026-04-16T17:00:00.000Z';
+
+    const booked = await book(makeProposal({ start, end, schedules: [practitionerSchedule] }));
+
+    const response = await request
+      .post(`/fhir/R4/Appointment/${booked.id}/$reschedule`)
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'start', valueDateTime: '2026-04-16T18:00:00.000Z' },
+          {
+            name: 'schedule',
+            valueReference: {
+              reference: `Schedule/${practitionerSchedule.id}/_history/${practitionerSchedule.meta?.versionId}`,
+            },
+          },
+        ],
+      });
+
+    expect(response).toHaveStatus(400);
+    expect(response.body).toHaveProperty('issue', [
+      {
+        code: 'invalid',
+        severity: 'error',
+        details: { text: 'Invalid schedule reference; expected Schedule/<id>' },
         expression: ['Parameters.schedule[0]'],
       },
     ]);

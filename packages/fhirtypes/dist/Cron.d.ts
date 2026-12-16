@@ -122,9 +122,10 @@ export interface Cron {
   parameter?: CronParameter[];
 
   /**
-   * A schedule for the job to be executed, as a cron expression. An
-   * expression that is not a valid five-field cron expression is rejected
-   * on write.
+   * A schedule for the job to be executed, as a five-field cron
+   * expression. Jobs run at most once a minute, so a seconds field is not
+   * supported. An expression that is not a valid cron expression is
+   * rejected on write.
    */
   cronString: string;
 

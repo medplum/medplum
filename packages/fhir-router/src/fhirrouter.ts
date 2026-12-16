@@ -49,6 +49,7 @@ export type FhirRequestConfig = {
   graphqlMaxSearches?: number;
   readonlyBatchOnReader?: boolean;
   searchOnReader?: boolean;
+  searchOnReaderResourceTypes?: string[];
   transactions?: boolean;
 };
 
@@ -151,6 +152,7 @@ function setSearchRepositoryMode(
   }
   if (
     req.config?.searchOnReader ||
+    req.config?.searchOnReaderResourceTypes?.includes(searchRequest.resourceType) ||
     (req.config?.chainedSearchOnReader && searchRequest.filters?.some(isChainedSearchFilter))
   ) {
     repo.setMode(RepositoryMode.READER);

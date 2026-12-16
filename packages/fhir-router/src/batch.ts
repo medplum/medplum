@@ -599,7 +599,7 @@ export class BatchProcessor {
   }
 
   private assignId(resource: Resource, index: number): void {
-    resource.id = this.repo.generateId();
+    resource.id = this.repo.generateId(resource.resourceType);
     this.assignedIds[index] = resource.id;
   }
 

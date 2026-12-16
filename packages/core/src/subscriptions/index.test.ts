@@ -1280,6 +1280,24 @@ describe('SubscriptionManager', () => {
       expect(receivedEvent6.type).toStrictEqual('message');
     }, 30000);
 
+    test('keeps a criteria added while the WebSocket is closing, and unbinds it on release', async () => {
+      await wsServer.connected;
+      defaultManager.closeWebSocket();
+      expect(defaultManager.getWebSocket().readyState).toStrictEqual(WebSocket.CLOSING);
+
+      defaultManager.addCriteria('Communication');
+      expect(defaultManager.getCriteriaCount()).toStrictEqual(1);
+      await expect(wsServer).toReceiveMessage({ type: 'bind-with-token', payload: { token: 'token-123' } });
+
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      defaultManager.removeCriteria('Communication');
+      await expect(wsServer).toReceiveMessage({ type: 'unbind-from-token', payload: { token: 'token-123' } });
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        'Criteria not known to `SubscriptionManager`. Possibly called remove too many times.'
+      );
+      warnSpy.mockRestore();
+    });
+
     test('should reconnect WebSocket and refresh subscriptions when profile changes', async () => {
       const receivedEvent1Promise = new Promise<SubscriptionEventMap['open']>((resolve) => {
         defaultManager.getMasterEmitter().addEventListener('open', (event) => {

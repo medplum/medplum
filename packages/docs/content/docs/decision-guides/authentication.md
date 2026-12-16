@@ -16,7 +16,7 @@ Staff, partner clinicians, patients, and caregivers may need different approache
 2. **[Choose your token flow](#decision-2-what-is-your-token-flow-architecture)** if you use external or existing authentication.
 3. **[Choose your matching key](#decision-3-how-will-you-match-external-identities-to-medplum-users)** if you use an external IDP authorization-code flow or token exchange.
 
-All approaches need [user provisioning and session lifecycle decisions](#before-you-implement). For tenancy and permissions, use the [Access Control Decision Guide](/docs/decision-guides/access-control).
+All approaches need [user provisioning and session lifecycle decisions](#before-you-implement). For application tenant boundaries and shared or tenant-specific Patient records, use the [Tenancy Design Decision Guide](/docs/decision-guides/tenancy-design). Define role permissions in the [Access Control Decision Guide](/docs/decision-guides/access-control).
 
 ---
 
@@ -132,7 +132,7 @@ Your backend retains each user's exchanged Medplum token and uses it to fulfill 
   - Live updates need a backend-to-client delivery path; components expecting direct Medplum access need adaptation.
 - **Best fit:** Your architecture requires backend mediation or keeping Medplum credentials out of the client.
 
-Implementation: [Token Exchange: on the server](/docs/auth/token-exchange#server-held-medplum-tokens).
+Implementation: [Token Exchange: on the server](/docs/auth/token-exchange#server-held-medplum-tokens). See also [Server-to-Server Communication](/docs/auth/server-to-server-communication).
 
 ### Option C: On-Behalf-Of (single machine-to-machine user)
 
@@ -150,7 +150,7 @@ Your backend uses a single machine-to-machine application identity (`ClientAppli
 
 With server-held token exchange, the Medplum credential represents the user. With On-Behalf-Of, it represents the application, which selects the user context for each request. Prefer user-scoped exchange when either approach meets your requirements.
 
-Implementation: [On-Behalf-Of Delegation](/docs/auth/on-behalf-of). For the application credential, see [Client Credentials](/docs/auth/client-credentials), [Client Assertion (JWT Bearer)](/docs/auth/client-assertion), or [Mutual TLS (mTLS)](/docs/auth/mtls).
+Implementation: [On-Behalf-Of Delegation](/docs/auth/on-behalf-of) and [Server-to-Server Communication](/docs/auth/server-to-server-communication). For the application credential, see [Client Credentials](/docs/auth/client-credentials), [Client Assertion (JWT Bearer)](/docs/auth/client-assertion), or [Mutual TLS (mTLS)](/docs/auth/mtls).
 
 **Next:** For authorization-code flow or token exchange, choose your matching key below. For On-Behalf-Of, define your backend's user mapping and continue to [Before You Implement](#before-you-implement).
 

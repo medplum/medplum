@@ -14,7 +14,9 @@
 @import './components/hero-code.css';
 @import './components/fhir.css';
 @import './components/footer.css';
+@import './components/guide-downloads.css';
 @import './components/jumbotron.css';
+@import './components/mermaid.css';
 @import './components/navbar.css';
 @import './components/profile-card.css';
 @import './components/responsive-iframe.css';
@@ -23,15 +25,17 @@
 @import './components/sidebar.css';
 @import './components/table.css';
 @import './components/tabs.css';
+@import './components/tenancy-diagram.css';
 @import './components/testimonial.css';
 @import './components/toc.css';
 
 @import './pages/home.css';
 @import './pages/brand.css';
 @import './pages/pricing.css';
+@import './pages/compare.css';
 
 :root {
-  /* Docusaurus overrides */
+  /* Infima overrides */
   --ifm-h1-vertical-rhythm-top: 3;
   --ifm-h2-vertical-rhythm-top: 2;
   --ifm-h3-vertical-rhythm-top: 1.5;
@@ -52,11 +56,11 @@
   --ifm-heading-color: #000000;
   --code-block-shadow: rgba(0, 0, 0, 0.15) 0 2px 4px;
   --img-block-shadow: rgba(0, 0, 0, 0.15) 0 2px 4px;
-  --docusaurus-highlighted-code-line-bg: rgba(72, 77, 91, 0.2);
+  --highlighted-code-line-bg: rgba(72, 77, 91, 0.2);
 
   --ifm-footer-background-color: black;
-  --ifm-footer-color: var(--oc-gray-7);
-  --ifm-footer-title-color: var(--oc-gray-7);
+  --ifm-footer-color: var(--oc-gray-6);
+  --ifm-footer-title-color: var(--oc-gray-6);
   --ifm-footer-link-color: var(--oc-gray-0);
   --ifm-footer-link-hover-color: var(--oc-grape-6);
   --ifm-footer-padding-vertical: 80px;
@@ -164,7 +168,7 @@ body[data-sidebar='open'] main#swup {
   max-width: calc(100% - 300px);
 }
 
-/* Below 997px (Docusaurus's breakpoint) the docs sidebar moves into the navbar drawer and the
+/* Below 997px the docs sidebar moves into the navbar drawer and the
    table of contents collapses into an "On this page" dropdown above the content */
 .toc-mobile {
   display: none;
@@ -193,8 +197,8 @@ body[data-sidebar='open'] main#swup {
   padding-bottom: 2rem !important;
 }
 
-/* Standalone pages (front matter `standalone: true`) correspond to Docusaurus src/pages, which render
-   in a bare container: no vertical padding and no gap above the footer */
+/* Standalone pages (front matter `standalone: true`) render in a bare container: no vertical padding and no gap
+   above the footer */
 .main-container-standalone {
   padding-top: 0 !important;
   padding-bottom: 0 !important;
@@ -204,7 +208,7 @@ body:has(.main-container-standalone, .main-container-page) .footer {
   margin-top: 0;
 }
 
-/* Markdown pages outside the docs and blog, laid out like Docusaurus's MDX pages: a full-width container (capped at
+/* Markdown pages outside the docs and blog: a full-width container (capped at
    1440px and up, as .container is), 2rem above and below, and a centered content column beside a narrow table of
    contents. Below 997px the content takes the full width and, unlike docs pages, there is no table of contents. */
 .main-container-page {
@@ -218,7 +222,7 @@ body:has(.main-container-standalone, .main-container-page) .footer {
     }
   }
 
-  /* Docusaurus gives these pages Infima's plain heading and list spacing, not the docs' .markdown rhythm */
+  /* These pages use Infima's plain heading and list spacing, not the docs' .markdown rhythm */
   article {
     h1,
     h2,
@@ -286,6 +290,25 @@ img {
   height: auto;
 }
 
+/* Browsers already reserve space from the width and height attributes, but Chrome reports lazy images as unsized when
+  CSS sets height: auto, so state the same ratio explicitly */
+img[width][height] {
+  aspect-ratio: attr(width type(<number>)) / attr(height type(<number>));
+}
+
+/* Visually hidden text that screen readers still announce */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 h1,
 h2,
 h3,
@@ -313,7 +336,7 @@ h6 {
   margin: var(--ifm-heading-margin-top) 0 var(--ifm-heading-margin-bottom) 0;
 }
 
-/* Heading self-links (layouts/_markup/render-heading.html), shown while the heading is hovered, as on Docusaurus */
+/* Heading self-links (layouts/_markup/render-heading.html), shown while the heading is hovered */
 .hash-link {
   opacity: 0;
   padding-left: 0.5rem;

@@ -20,7 +20,7 @@ npm run dev
 
 This starts Hugo's development server at http://localhost:1313, which rebuilds and reloads the page as you edit. A full build takes about 5 seconds.
 
-To check a page as it will be deployed (minified, with production settings), use `npm run preview` instead. Google Analytics is left out of both.
+To check a page as it will be deployed (minified, with production settings), use `npm run preview` instead.
 
 ## Build
 
@@ -43,7 +43,7 @@ This builds the site into `public/`. From the repository root, `npm run build:do
 | `data/`    | Data for templates: the docs sidebar (`sidebar.yml`), blog authors (`authors.json`), pricing (`pricing.yaml`) |
 | `layouts/` | Templates: page layouts, partials, shortcodes, and render hooks (`_markup/`) for headings, images, and code |
 | `static/`  | Files served as-is: images, downloads, `opensearch.xml`                                                     |
-| `scripts/` | The Decision Guide download generator, and the temporary Docusaurus converter (see below)                  |
+| `scripts/` | Build helpers: Decision Guide downloads, tenancy diagrams, Mermaid rendering, and provider label checks   |
 
 ## Content from the rest of the repo
 
@@ -86,3 +86,15 @@ node packages/docs/scripts/check-provider-labels.mjs
 ### Decision Guides
 
 The Decision Guide PDF and Word downloads are generated from their Markdown with `npm run build:guides`, which needs pandoc and LibreOffice. You normally don't need to run it: CI regenerates and commits them when a guide changes (`.github/workflows/autofix-ci.yml`).
+
+For diagrams that must appear in downloads, embed an image from `/img/` and keep its editable source beside it in `static/img/`. The export script resolves those image paths locally; Mermaid code blocks are rendered only on the website.
+
+The tenancy diagrams use SVGs with a shared layout and style generator. Edit `scripts/build-tenancy-diagrams.mjs`, then run from the repository root:
+
+```bash
+node packages/docs/scripts/build-tenancy-diagrams.mjs --png
+```
+
+The optional `--png` step requires Python 3, CairoSVG, and native Cairo. It refreshes the three PNGs used by decision-guide downloads. Commit the generated SVGs and PNGs in `static/img/tenancy-design/` with source changes. Technical pages use SVGs directly; the image render hook gives these figures a scrollable frame on narrow screens.
+
+Match the standard Mermaid styling: purple boxes for FHIR resources, lightly shaded containers for scopes, and small rounded boxes for application controls or account choices. Solid labeled arrows follow resource references; dashed arrows show permissions. Use labels to identify the practice and shared resources. Corresponding resources should keep the same positions across comparison diagrams.

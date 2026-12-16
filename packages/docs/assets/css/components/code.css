@@ -25,17 +25,16 @@
     display: grid;
   }
 
-  /* Highlighted lines, as on Docusaurus: its color, stretched across the code box's padding */
+  /* Highlighted lines, stretched across the code box's padding */
   .hl {
-    background-color: var(--docusaurus-highlighted-code-line-bg);
+    background-color: var(--highlighted-code-line-bg);
     margin: 0 -16px;
     padding: 0 16px;
   }
 }
 
 /* Chroma marks code its lexer can't parse as errors (white on dark red), including valid syntax its lexers don't
-   handle, such as bash line continuations and TypeScript union types. Docusaurus's highlighter never marked errors, so
-   show them as ordinary code. */
+   handle, such as bash line continuations and TypeScript union types. Show them as ordinary code. */
 .chroma .err {
   color: inherit;
   background-color: transparent;
@@ -53,7 +52,7 @@ code {
   vertical-align: middle;
 }
 
-/* The copy button (assets/js/components/copy-code.mjs), as on Docusaurus: hidden until the block is hovered */
+/* The copy button (assets/js/components/copy-code.mjs): hidden until the block is hovered */
 .code-copy-button {
   position: absolute;
   top: 8px;

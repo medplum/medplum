@@ -18,7 +18,6 @@ import { createTestProject } from '../test.setup';
 import { handleSearchSeries } from './qido-rs';
 import { handleRetrieveInstanceFrame, handleRetrieveSeriesMetadata } from './wado-rs';
 
-// eslint-disable-next-line import/no-named-as-default-member
 const { data } = dcmjs;
 const { DicomDict, DicomMetaDictionary } = data;
 
@@ -76,7 +75,7 @@ describe('DICOM Routes', () => {
       sopClassUid: '1.2.3',
       study: createReference(study),
       series: createReference(series),
-      raw: { reference: 'Binary/123' },
+      raw: createReference(binary),
       metadata: JSON.stringify({
         '00080016': { vr: 'UI', Value: ['1.2.3'] },
         '00080018': { vr: 'UI', Value: ['789'] },

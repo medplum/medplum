@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { allOk, badRequest, forbidden, OperationOutcomeError } from '@medplum/core';
+import { AccessPolicyInteraction, allOk, badRequest, forbidden, OperationOutcomeError } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { ClientApplication } from '@medplum/fhirtypes';
 import { getAuthenticatedContext } from '../../context';
@@ -49,6 +49,13 @@ export async function rotateSecretHandler(req: FhirRequest): Promise<FhirRespons
     return [badRequest('Only one secret can be rotated at a time')];
   }
 
+  // Authorize before the system repository touches the id
+  await ctx.repo.readCompleteResource<ClientApplication>(
+    'ClientApplication',
+    req.params.id,
+    AccessPolicyInteraction.UPDATE
+  );
+
   // Patch using system repo since the secret fields should not generally be user-writeable
   const systemRepo = ctx.systemRepo;
   const clientApp = await systemRepo.withTransaction(
@@ -74,5 +81,6 @@ export async function rotateSecretHandler(req: FhirRequest): Promise<FhirRespons
     { resourceTypes: 'ClientApplication', source: 'rotateSecretHandler' }
   );
 
-  return [allOk, buildOutputParameters(operation, clientApp)];
+  // The client was written by the system repo, so apply the caller's access policy before returning it
+  return [allOk, buildOutputParameters(operation, ctx.repo.removeHiddenFields(clientApp))];
 }
