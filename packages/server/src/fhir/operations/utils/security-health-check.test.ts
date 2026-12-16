@@ -250,6 +250,19 @@ describe('security health check', () => {
     ]);
   });
 
+  test.each(['Practitioner/pr1', 'RelatedPerson/rp1', 'Bot/b1'])(
+    'member with a policy that cannot be loaded: %s',
+    (profile) => {
+      const membership = member('x1', profile, {
+        accessPolicy: { reference: 'AccessPolicy/a1' },
+        access: [{ policy: { reference: 'AccessPolicy/other' } }],
+      });
+      expect(analyzeProjectSecurity(projectInput([membership]))).toMatchObject([
+        { code: 'policy-unresolved', severity: 'medium', membership: { reference: 'ProjectMembership/x1' } },
+      ]);
+    }
+  );
+
   test('patients found by the targeted searches', () => {
     const input: SecurityCheckInput = {
       ...projectInput([]),

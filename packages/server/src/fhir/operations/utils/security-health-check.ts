@@ -263,7 +263,7 @@ function checkMembership(
     return [...checkClientPolicies(membership, name, resolved), ...checkClientSecret(membership, name, input)];
   }
   if (resolved) {
-    return [];
+    return resolved.complete ? [] : [getUnresolvedPolicyFinding(membership, name)];
   }
   return [
     {
@@ -398,7 +398,7 @@ function checkPatients(input: SecurityCheckInput): SecurityFinding[] {
 }
 
 /**
- * Flags projects with more staff admins than the thresholds allow. Individual admins are listed by `listAdmins`.
+ * Flags projects with more staff admins than the thresholds allow.
  * @param memberships - Active project memberships.
  * @returns A single finding when there are too many staff admins, otherwise none.
  */
