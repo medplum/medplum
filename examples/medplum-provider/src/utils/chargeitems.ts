@@ -90,6 +90,7 @@ export async function relinkChargeItemToLabOrder(
     return undefined;
   }
   const ops: PatchOperation[] = [
+    { op: 'test', path: '/meta/versionId', value: chargeItem.meta?.versionId },
     {
       op: 'add',
       path: '/supportingInformation',
