@@ -3345,6 +3345,27 @@ describe('AccessPolicy', () => {
           accessPolicy: { reference: 'AccessPolicy/' + randomUUID() },
         })
       ).rejects.toThrow('Invalid reference');
+
+      // Removing an earlier entry shifts an unreadable one, which is still unchanged; a new entry there is checked
+      const ownPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: project.id },
+      });
+      const withOwn = await systemRepo.updateResource<ProjectMembership>({
+        ...updated,
+        access: [{ policy: createReference(ownPolicy) }, ...(updated.access ?? [])],
+      });
+      const removed = await repo2.updateResource<ProjectMembership>({ ...withOwn, access: updated.access });
+      expect(removed.access).toStrictEqual(updated.access);
+      await expect(
+        repo2.updateResource<ProjectMembership>({
+          ...removed,
+          access: [
+            { policy: createReference(otherPolicy), parameter: [{ name: 'x', valueString: 'y' }] },
+            ...(removed.access ?? []),
+          ],
+        })
+      ).rejects.toThrow('ProjectMembership.access[0].policy');
     }));
 
   test('Project admin cannot override synthetic access policy for admin types', () =>
