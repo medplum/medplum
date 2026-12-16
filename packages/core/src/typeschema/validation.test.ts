@@ -34,6 +34,7 @@ import type {
   StructureDefinition,
   StructureDefinitionSnapshot,
   SubstanceProtein,
+  Task,
   Timing,
   User,
   ValueSet,
@@ -258,6 +259,23 @@ describe('FHIR resource validation', () => {
         expect(outcome.issue?.[0]?.details?.text).toStrictEqual('Value did not match expected pattern');
         expect(outcome.issue?.[0]?.expression).toStrictEqual(['Observation.code']);
       }
+    });
+
+    test('Only closed slicing rejects an unmatched component', () => {
+      const observation = deepClone(VALID_BP);
+      observation.component?.push({ code: { text: 'Additional component' }, dataAbsentReason: { text: 'Unknown' } });
+      expect(() => validateResource(observation, { profile: observationProfile })).not.toThrow();
+
+      const profile = deepClone(observationProfile);
+      profile.url = 'https://example.com/StructureDefinition/closed-components';
+      const slicing = profile.snapshot?.element.find((e) => e.path === 'Observation.component')?.slicing;
+      if (!slicing) {
+        throw new Error('Missing Observation.component slicing');
+      }
+      slicing.rules = 'closed';
+      expect(() => validateResource(observation, { profile })).toThrow(
+        'Value does not match any slice in closed slicing'
+      );
     });
 
     test('Invalid slice contents', () => {
@@ -810,6 +828,66 @@ describe('FHIR resource validation', () => {
       ];
       expect(() => validateResource(validCondition, { profile: healthConcernsProfile })).not.toThrow();
     });
+  });
+
+  test('Profile discriminator on a choice element', () => {
+    const deviceProfile = 'https://example.com/StructureDefinition/device';
+    const base = resourcesBundle.entry?.find((e) => e.resource?.id === 'Task')?.resource as StructureDefinition;
+    const elements = base.snapshot?.element ?? [];
+    const outputIndex = elements.findIndex((e) => e.path === 'Task.output');
+    const sd: StructureDefinition = {
+      ...base,
+      url: 'https://example.com/StructureDefinition/device-task',
+      snapshot: {
+        element: [
+          ...elements
+            .slice(0, outputIndex)
+            .map((e): ElementDefinition =>
+              e.path === 'Task.input'
+                ? { ...e, slicing: { discriminator: [{ type: 'profile', path: 'value.resolve()' }], rules: 'open' } }
+                : e
+            ),
+          { id: 'Task.input:device', path: 'Task.input', sliceName: 'device', min: 1, max: '*' },
+          {
+            id: 'Task.input:device.value[x]',
+            path: 'Task.input.value[x]',
+            min: 1,
+            max: '1',
+            type: [{ code: 'Reference', targetProfile: [deviceProfile] }],
+          },
+          ...elements.slice(outputIndex),
+        ],
+      },
+    };
+    const task: Task = {
+      resourceType: 'Task',
+      status: 'requested',
+      intent: 'order',
+      input: [{ type: { text: 'Device' }, valueReference: { reference: 'Device/example-device' } }],
+    };
+    // Without a resolver, the client cannot determine whether a reference matches the slice.
+    expect(() => validateResource(task, { profile: sd })).not.toThrow();
+    expect(() =>
+      validateResource(task, { profile: sd, referenceProfiles: { 'Device/example-device': [deviceProfile] } })
+    ).not.toThrow();
+    expect(() => validateResource(task, { profile: sd, referenceProfiles: { 'Device/example-device': [] } })).toThrow(
+      /device/
+    );
+  });
+
+  test('A versioned base profile still constrains the reference type', () => {
+    const base = resourcesBundle.entry?.find((e) => e.resource?.id === 'Patient')?.resource as StructureDefinition;
+    const profile = deepClone(base);
+    profile.url = 'https://example.com/StructureDefinition/patient-with-organization';
+    const reference = profile.snapshot?.element.find((e) => e.path === 'Patient.managingOrganization')?.type?.[0];
+    if (!reference) {
+      throw new Error('Missing Patient.managingOrganization type');
+    }
+    reference.targetProfile = ['http://hl7.org/fhir/StructureDefinition/Organization|4.0.1'];
+    const patient: Patient = { resourceType: 'Patient', managingOrganization: { reference: 'Organization/example' } };
+    expect(validateResource(patient, { profile })).toEqual([]);
+    patient.managingOrganization = { reference: 'Practitioner/example' };
+    expect(validateResource(patient, { profile })[0]?.details?.text).toContain('Invalid reference');
   });
 
   test('validateResource', () => {
