@@ -8,6 +8,7 @@ import {
   DEFAULT_SEARCH_COUNT,
   deriveIdentifierSearchParameter,
   EMPTY,
+  expandCanonicalVersionFilter,
   FhirFilterComparison,
   FhirFilterConnective,
   FhirFilterNegation,
@@ -27,7 +28,6 @@ import {
   parseParameter,
   SearchParameterType,
   serverError,
-  splitCanonicalVersionFilter,
   splitN,
   splitSearchOnComma,
   subsetResource,
@@ -951,13 +951,13 @@ function buildSearchFilterExpression(
     return specialParamExpression;
   }
 
-  const canonicalFilters = splitCanonicalVersionFilter(resourceType, filter);
-  if (canonicalFilters) {
-    return new Conjunction(
-      canonicalFilters.map((f) =>
-        buildSearchFilterExpression(repo, selectQuery, resourceType, table, f, trackedResourceTypes)
-      )
-    );
+  const canonical = expandCanonicalVersionFilter(resourceType, filter);
+  if (canonical) {
+    const build = (f: Filter): Expression =>
+      buildSearchFilterExpression(repo, selectQuery, resourceType, table, f, trackedResourceTypes);
+    return canonical.connective === 'or'
+      ? new Disjunction(canonical.groups.map((group) => new Conjunction(group.map(build))))
+      : new Conjunction(canonical.groups.map((group) => new Disjunction(group.map(build))));
   }
 
   let param = getSearchParameter(resourceType, filter.code);

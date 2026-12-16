@@ -5,15 +5,15 @@ import type { Bundle, Patient, SearchParameter } from '@medplum/fhirtypes';
 import { OperationOutcomeError, getStatus } from '../outcomes';
 import { indexSearchParameterBundle } from '../types';
 import { indexStructureDefinitionBundle } from '../typeschema/types';
-import type { SearchRequest } from './search';
+import type { Filter, SearchRequest } from './search';
 import {
   Operator,
   escapeSearchValue,
+  expandCanonicalVersionFilter,
   formatSearchQuery,
   isChainedSearchFilter,
   parseSearchRequest,
   parseXFhirQuery,
-  splitCanonicalVersionFilter,
   splitSearchOnComma,
 } from './search';
 
@@ -619,68 +619,64 @@ describe('Search Utils', () => {
     });
   });
 
-  test('Split canonical URL search with version', () => {
-    const url = 'http://example.org/Questionnaire/x';
-    expect(
-      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.EQUALS, value: `${url}|1.0.0` })
-    ).toStrictEqual([
-      { code: 'url', operator: Operator.EQUALS, value: url },
-      { code: 'version', operator: Operator.EQUALS, value: '1.0.0' },
-    ]);
-    // No version suffix
-    expect(
-      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.EQUALS, value: url })
-    ).toBeUndefined();
-    // Empty url or version
-    expect(
-      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.EQUALS, value: `${url}|` })
-    ).toBeUndefined();
-    expect(
-      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.EQUALS, value: '|1.0.0' })
-    ).toBeUndefined();
-    // Escapes are kept, so downstream comma splitting still sees one value
-    expect(
-      splitCanonicalVersionFilter('Questionnaire', {
-        code: 'url',
-        operator: Operator.EQUALS,
-        value: 'http://x/a\\,b|1',
-      })
-    ).toStrictEqual([
-      { code: 'url', operator: Operator.EQUALS, value: 'http://x/a\\,b' },
-      { code: 'version', operator: Operator.EQUALS, value: '1' },
-    ]);
-    // An escaped pipe is not a version separator
-    expect(
-      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.EQUALS, value: 'http://x/a\\|b' })
-    ).toBeUndefined();
-    expect(
-      splitCanonicalVersionFilter('Questionnaire', {
-        code: 'url',
-        operator: Operator.EQUALS,
-        value: 'http://x/a\\|b|2',
-      })
-    ).toStrictEqual([
-      { code: 'url', operator: Operator.EQUALS, value: 'http://x/a\\|b' },
-      { code: 'version', operator: Operator.EQUALS, value: '2' },
-    ]);
-    // Comma-separated values are left alone
-    expect(
-      splitCanonicalVersionFilter('Questionnaire', {
-        code: 'url',
-        operator: Operator.EQUALS,
-        value: `${url}|1,${url}|2`,
-      })
-    ).toBeUndefined();
-    // Other operators, other parameters, and resource types without a version parameter are left alone
-    expect(
-      splitCanonicalVersionFilter('Questionnaire', { code: 'url', operator: Operator.ABOVE, value: `${url}|1.0.0` })
-    ).toBeUndefined();
-    expect(
-      splitCanonicalVersionFilter('Questionnaire', { code: 'identifier', operator: Operator.EQUALS, value: 'a|b' })
-    ).toBeUndefined();
-    expect(
-      splitCanonicalVersionFilter('Patient', { code: 'url', operator: Operator.EQUALS, value: `${url}|1.0.0` })
-    ).toBeUndefined();
+  const u = (value: string, operator: Operator = Operator.EQUALS): Filter => ({ code: 'url', operator, value });
+  const v = (value: string, operator: Operator = Operator.EQUALS): Filter => ({ code: 'version', operator, value });
+
+  test.each<[string, string, Filter, ReturnType<typeof expandCanonicalVersionFilter>]>([
+    [
+      'url|version',
+      'Questionnaire',
+      u('http://x/q|1.0.0'),
+      { connective: 'or', groups: [[u('http://x/q'), v('1.0.0')]] },
+    ],
+    [
+      'list with and without versions',
+      'Questionnaire',
+      u('foo,bar|v1,baz|v3'),
+      { connective: 'or', groups: [[u('foo')], [u('bar'), v('v1')], [u('baz'), v('v3')]] },
+    ],
+    [
+      ':not negates the whole search',
+      'Questionnaire',
+      u('foo,bar|v1', Operator.NOT),
+      {
+        connective: 'and',
+        groups: [[u('foo', Operator.NOT)], [u('bar', Operator.NOT), v('v1', Operator.NOT)]],
+      },
+    ],
+    [
+      'other operators apply to the url',
+      'Questionnaire',
+      u('http://x/q|1.0.0', Operator.ABOVE),
+      { connective: 'or', groups: [[u('http://x/q', Operator.ABOVE), v('1.0.0')]] },
+    ],
+    [
+      'escaped comma stays in the url',
+      'Questionnaire',
+      u('http://x/a\\,b|1'),
+      { connective: 'or', groups: [[u('http://x/a\\,b'), v('1')]] },
+    ],
+    [
+      'escaped pipe is not a separator',
+      'Questionnaire',
+      u('http://x/a\\|b|2'),
+      { connective: 'or', groups: [[u('http://x/a\\|b'), v('2')]] },
+    ],
+    [
+      'empty version or url keeps the value whole',
+      'Questionnaire',
+      u('foo|,bar|v1,|v2'),
+      { connective: 'or', groups: [[u('foo|')], [u('bar'), v('v1')], [u('|v2')]] },
+    ],
+    ['trailing backslash', 'Questionnaire', u('foo|v1\\'), { connective: 'or', groups: [[u('foo'), v('v1\\')]] }],
+    ['no version', 'Questionnaire', u('http://x/q'), undefined],
+    ['no version in a list', 'Questionnaire', u('foo,bar'), undefined],
+    ['only an escaped pipe', 'Questionnaire', u('http://x/a\\|b'), undefined],
+    ['other parameters', 'Questionnaire', { code: 'identifier', operator: Operator.EQUALS, value: 'a|b' }, undefined],
+    ['resource type without a version parameter', 'Patient', u('http://x/q|1.0.0'), undefined],
+    [':missing', 'Questionnaire', u('true|x', Operator.MISSING), undefined],
+  ])('expandCanonicalVersionFilter: %s', (_name, resourceType, filter, expected) => {
+    expect(expandCanonicalVersionFilter(resourceType, filter)).toStrictEqual(expected);
   });
 
   test('Split search value on comma', () => {

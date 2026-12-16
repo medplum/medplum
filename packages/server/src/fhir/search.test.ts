@@ -776,6 +776,20 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
 
       const missing = await search(url + '|3.0.0');
       expect(missing.entry?.length ?? 0).toStrictEqual(0);
+
+      // A list: any value matches
+      const list = await search(`${url}|3.0.0,${url}|2.0.0`);
+      expect(list.entry?.map((e) => e.resource?.id)).toStrictEqual([v2.id]);
+
+      // :not excludes only the listed versions of this canonical
+      const notV1 = await repo.search<Questionnaire>({
+        resourceType: 'Questionnaire',
+        filters: [
+          { code: 'url', operator: Operator.EQUALS, value: url },
+          { code: 'url', operator: Operator.NOT, value: url + '|1.0.0' },
+        ],
+      });
+      expect(notV1.entry?.map((e) => e.resource?.id)).toStrictEqual([v2.id]);
     }));
 
   test('Search for token in array', async () =>
