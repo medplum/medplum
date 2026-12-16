@@ -1,5 +1,8 @@
 # Medplum Infra
 
+> [!WARNING]
+> `@medplum/cdk` is deprecated and will not receive new features. Medplum is moving its infrastructure as code to Terraform.
+
 CDK scripts to setup the full stack:
 
 - S3 + CloudFront for static site
