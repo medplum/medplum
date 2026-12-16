@@ -11,11 +11,9 @@ import {
 import type { AccessPolicy, Project, Reference } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import type { PoolClient } from 'pg';
-import { DatabaseMode } from '../../database';
 import { getDefaultAccessPolicy } from '../../fhir/default-access-policies';
 import type { SystemRepository } from '../../fhir/repo';
 import { getShardSystemRepo } from '../../fhir/repo';
-import { RepositoryConnection } from '../../fhir/repository/repository-connection';
 import { GLOBAL_SHARD_ID } from '../../fhir/sharding';
 import { globalLogger } from '../../logger';
 import { prepareCustomMigrationJobData, runCustomMigration } from '../../workers/post-deploy-migration';
@@ -35,7 +33,7 @@ const MAX_ATTEMPTS = 3;
 
 // Moves the deprecated Project.defaultPatientAccessPolicy into the Patient entry of defaultAccessPolicies (#11362)
 async function callback(
-  client: PoolClient,
+  _client: PoolClient,
   results: MigrationActionResult[],
   _job: Job<CustomPostDeployMigrationJobData> | undefined,
   jobData: CustomPostDeployMigrationJobData
@@ -44,13 +42,11 @@ async function callback(
     return;
   }
 
+  // Pooled rather than the borrowed migration client: a failed transaction drops a borrowed connection, which
+  // would fail the retry and every project after it.
   // Loose validation: the change only moves an already stored reference, so strict mode could only fail on
-  // pre-existing issues in projects that were written without strict mode
-  const repo = getShardSystemRepo(
-    GLOBAL_SHARD_ID,
-    RepositoryConnection.borrowClient(client, { mode: DatabaseMode.WRITER, shardId: GLOBAL_SHARD_ID }),
-    { skipBackgroundJobs: true, strictMode: false }
-  );
+  // pre-existing issues in projects that were written without strict mode.
+  const repo = getShardSystemRepo(GLOBAL_SHARD_ID, undefined, { skipBackgroundJobs: true, strictMode: false });
 
   const start = Date.now();
   let migrated = 0;

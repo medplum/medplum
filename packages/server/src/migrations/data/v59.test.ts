@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { OperationOutcomeError, preconditionFailed } from '@medplum/core';
 import type { AccessPolicy, AsyncJob, Project, Reference } from '@medplum/fhirtypes';
 import { randomUUID } from 'node:crypto';
 import { initAppServices, shutdownApp } from '../../app';
@@ -101,31 +100,42 @@ describe('Post-deploy migration v59', () => {
       const failing = await createLegacyProject('Failing');
       const other = await createLegacyProject('Other');
 
+      // Another writer saves the project just before the migration's update, so the update's ifMatch fails inside
+      // its transaction and rolls it back
       const updateResource = Repository.prototype.updateResource;
+      const editConcurrently = async (id: string): Promise<void> => {
+        const current = await systemRepo.readResource<Project>('Project', id);
+        await Reflect.apply(updateResource, systemRepo, [{ ...current, name: `Concurrent edit ${randomUUID()}` }]);
+      };
       let retriedConflicts = 0;
       let failingAttempts = 0;
-      const updateSpy = vi.spyOn(Repository.prototype, 'updateResource').mockImplementation(function (
+      const updateSpy = vi.spyOn(Repository.prototype, 'updateResource').mockImplementation(async function (
         this: Repository,
         resource,
         options
       ) {
         if (resource.id === failing.id) {
           failingAttempts++;
-          throw new OperationOutcomeError(preconditionFailed);
-        }
-        if (resource.id === retried.id && retriedConflicts++ === 0) {
-          throw new OperationOutcomeError(preconditionFailed);
+          await editConcurrently(failing.id);
+        } else if (resource.id === retried.id && retriedConflicts++ === 0) {
+          await editConcurrently(retried.id);
         }
         return Reflect.apply(updateResource, this, [resource, options]);
       });
       const errorSpy = vi.spyOn(globalLogger, 'error').mockImplementation(() => undefined);
 
+      let job: AsyncJob;
       try {
-        expect((await runMigration()).status).toBe('error');
+        job = await runMigration();
       } finally {
         updateSpy.mockRestore();
       }
 
+      expect(job.status).toBe('error');
+      expect(job.output?.parameter?.find((p) => p.name === 'migrateDefaultPatientAccessPolicy')?.part).toContainEqual({
+        name: 'failed',
+        valueInteger: 1,
+      });
       expect(failingAttempts).toBe(3);
       expect(errorSpy).toHaveBeenCalledWith('Failed to migrate Project.defaultPatientAccessPolicy', {
         projectId: failing.id,
@@ -135,6 +145,11 @@ describe('Post-deploy migration v59', () => {
       expect(await systemRepo.readResource<Project>('Project', failing.id)).toHaveProperty(
         'defaultPatientAccessPolicy'
       );
+      // The retry applies to the concurrently edited version
+      expect(await systemRepo.readResource<Project>('Project', retried.id)).toMatchObject({
+        name: expect.stringMatching(/^Concurrent edit /),
+        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: retried.defaultPatientAccessPolicy }],
+      });
       for (const project of [retried, other]) {
         expect(await systemRepo.readResource<Project>('Project', project.id)).not.toHaveProperty(
           'defaultPatientAccessPolicy'
