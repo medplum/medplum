@@ -15,6 +15,7 @@ import type {
   Expression,
   Project,
   ProjectDefaultAccessPolicies,
+  ProjectMembership,
   Reference,
   ResourceType,
 } from '@medplum/fhirtypes';
@@ -109,8 +110,13 @@ function receivedCommunications(): AccessPolicyResource[] {
   ];
 }
 
-/** The default access policy for each profile type, in the order they are listed on `Project.defaultAccessPolicies`. */
-export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfileType, () => DefaultAccessPolicy>> = {
+/**
+ * The default access policy for each profile type, in the order they are listed on `Project.defaultAccessPolicies`.
+ * New projects get one of each. `Legacy` is excluded: only projects that had memberships without a policy get one.
+ */
+export const DEFAULT_ACCESS_POLICIES: Readonly<
+  Record<Exclude<DefaultAccessPolicyProfileType, 'Legacy'>, () => DefaultAccessPolicy>
+> = {
   Patient: () => ({
     name: 'Default Patient Access Policy',
     // Criteria below limit reads to the patient compartment, which the server assigns from
@@ -168,6 +174,34 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
     }),
   }),
 };
+
+/**
+ * The `Legacy` default access policy: unrestricted access, the same as a membership with no access policy had before
+ * access policies were required. The v60 post-deploy migration gives one to every project that had memberships
+ * without a policy, and points those memberships at it. The repository then gives it to memberships saved without a
+ * policy in those projects.
+ *
+ * Medplum 7 stops falling back to the `Legacy` policy and removes the code, but leaves these policies and the
+ * memberships that use them. Known gap: the Medplum 7 migration strips `Legacy` entries and then rebuilds the
+ * ValueSets; a client that adds a `Legacy` entry back in between leaves a Project that fails every later write when
+ * the project has the `validate-terminology` feature.
+ * @returns The `Legacy` access policy content.
+ */
+export function buildLegacyAccessPolicy(): DefaultAccessPolicy {
+  return {
+    name: 'Legacy Unrestricted Access',
+    resource: [{ resourceType: '*' }],
+  };
+}
+
+/**
+ * Returns true if the membership names an access policy, in `accessPolicy` or `access`.
+ * @param membership - The project membership.
+ * @returns True if the membership has an access policy.
+ */
+export function hasAccessPolicy(membership: ProjectMembership): boolean {
+  return !!membership.accessPolicy || !!membership.access?.length;
+}
 
 /**
  * Returns the project's default access policy for a profile type.

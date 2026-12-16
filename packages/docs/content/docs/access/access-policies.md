@@ -710,7 +710,9 @@ New projects are created with a set of **default access policies**, one per prof
 | `Bot`               | Read/write access to all resource types, **except** read-only access to `AccessPolicy`, `Bot`, and `ClientApplication`, create-only `Binary`, and no access to `ClientApplication` secrets.                                                                      |
 | `ClientApplication` | Read/write access to all resource types, **except** read-only access to `AccessPolicy`, `Bot`, and `ClientApplication`, create-only `Binary`, and no access to `ClientApplication` secrets.                                                                      |
 
-When you [invite a user](/docs/app/invite) without specifying an access policy, Medplum applies the matching default for that profile type. Practitioners invited with the **admin** flag receive the `Admin` default; all other practitioners receive the `Practitioner` default. Likewise, when you [create a Bot](/docs/bots/bot-basics) or [create a ClientApplication](/docs/auth/client-credentials) without specifying an access policy, it receives the `Bot` or `ClientApplication` default. This includes the default client created with each new project.
+When you [invite a user](/docs/app/invite) without specifying an access policy, Medplum applies the matching default for that profile type. Practitioners invited with the **admin** flag receive the `Admin` default; all other practitioners receive the `Practitioner` default. Likewise, when you [create a Bot](/docs/bots/bot-basics) or [create a ClientApplication](/docs/auth/client-credentials) without specifying an access policy, it receives the `Bot` or `ClientApplication` default. This includes the default client and the owner created with each new project.
+
+Defaults are not applied when you create or update a `ProjectMembership` resource directly. Set `accessPolicy` or `access` on it yourself; otherwise it receives the project's `Legacy` policy, if the project has one (see [Legacy unrestricted access](#legacy-unrestricted-access)).
 
 {{< note title="Deploying Bots with a ClientApplication" >}}
 
@@ -723,6 +725,22 @@ The `ClientApplication` default access policy makes `Bot` read-only, so clients 
 The `Practitioner`, `Bot`, and `ClientApplication` defaults can create and read `Binary` resources, but not update or delete them, or request an upload URL for an existing one (`Binary/$presigned-url?upload=true`). To change a file, upload a new `Binary` and update the reference to it. If your application replaces Binary content in place, give those users an access policy that grants write access to `Binary`.
 
 {{< /note >}}
+
+### Legacy unrestricted access
+
+Medplum 6 will require every `ProjectMembership` to have an access policy. Until then, a membership with no access policy has unrestricted access to the project's resources.
+
+To keep that access working, a data migration in Medplum 5.3 gives every project that has memberships without an access policy a `Legacy` entry in `Project.defaultAccessPolicies`. The entry points to a new `Legacy Unrestricted Access` policy that grants the same access as having no policy, and the migration points those memberships at it. In those projects, memberships saved later without an access policy receive the `Legacy` policy.
+
+In projects without a `Legacy` entry, a membership saved without an access policy keeps unrestricted access in Medplum 5, and the server logs a warning. Medplum 6 rejects these memberships when they are saved, and denies requests from any that remain. Before upgrading to Medplum 6, check the server logs for `ProjectMembership written without an access policy` and `ProjectMembership has no access policy`, and give those memberships an access policy.
+
+Medplum 7 will stop applying the `Legacy` policy to new memberships and remove the `Legacy` entries from `Project.defaultAccessPolicies`. Memberships that already point to a `Legacy Unrestricted Access` policy keep it, and keep unrestricted access, until you change them. Move those members to access policies that grant only the access they need.
+
+{{< warning >}}
+
+Deleting a `Legacy Unrestricted Access` policy while memberships point to it prevents those members from signing in.
+
+{{< /warning >}}
 
 ### Switching a user to (or from) admin
 

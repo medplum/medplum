@@ -109,6 +109,17 @@ describe('Project $init', () => {
     const defaults = updatedProject.defaultAccessPolicies ?? [];
     expect(defaults.map((p) => p.profileType)).toContainExactly(Object.keys(DEFAULT_ACCESS_POLICIES));
     expect(new Set(defaults.map((p) => p.accessPolicy.reference)).size).toBe(defaults.length);
+
+    const ownerMembership = await withTestContext(() =>
+      getGlobalSystemRepo().searchOne<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        filters: [
+          { code: 'project', operator: Operator.EQUALS, value: getReferenceString(project) },
+          { code: 'user', operator: Operator.EQUALS, value: getReferenceString(owner) },
+        ],
+      })
+    );
+    expect(ownerMembership?.accessPolicy?.reference).toBe(getDefaultAccessPolicy(updatedProject, 'Admin')?.reference);
   });
 
   test('Default ClientApplication access policy', () =>

@@ -77,6 +77,7 @@ import type {
   OperationOutcome,
   Parameters,
   Project,
+  ProjectMembership,
   Reference,
   Resource,
   ResourceType,
@@ -122,6 +123,7 @@ import { patchObject } from '../util/patch';
 import { addBackgroundJobs } from '../workers';
 import { addSubscriptionJobs } from '../workers/subscription';
 import { checkWebSocketSubscriptionLimit } from '../ws/subscriptions';
+import { getDefaultAccessPolicy, hasAccessPolicy } from './default-access-policies';
 import { FhirQuotaCost } from './fhirquota';
 import { logAsyncJobAccess } from './operations/utils/asyncjobexecutor';
 import { clamp, makeOperationDefinitionParameter, parseParametersFromDefinitions } from './operations/utils/parameters';
@@ -179,6 +181,7 @@ import type { Expression, PgQueryable } from './sql';
 import { Condition, Constant, DeleteQuery, Disjunction, InsertQuery, SelectQuery } from './sql';
 
 const accountsChangeLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
+const membershipWithoutAccessPolicyLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
 
 function hasAccountReferences(meta: Meta | undefined): boolean {
   return !!(meta?.account || meta?.accounts?.length);
@@ -1196,6 +1199,9 @@ export class Repository extends FhirRepository implements Disposable {
     // that shares no structure with validatedResource or the cached existing resource.
     let updated = await rewriteAttachments(RewriteMode.REFERENCE, this, deepClone(validatedResource));
     updated = await replaceConditionalReferences(this, updated);
+    if (isResource<ProjectMembership>(updated, 'ProjectMembership') && !hasAccessPolicy(updated)) {
+      await this.fillMembershipAccessPolicy(updated);
+    }
 
     // Server-assigned meta elements replace any client-provided values, including primitive ids and extensions.
     // Overwriting rather than deleting keeps meta in V8's fast-property mode; undefined is omitted from JSON.
@@ -1296,6 +1302,37 @@ export class Repository extends FhirRepository implements Disposable {
 
     const output = deepClone(result);
     return this.redactWriteResult(output, interaction, restoredFields);
+  }
+
+  /**
+   * Gives a membership written without an access policy the project's `Legacy` policy, if the project has one.
+   * Callers that create memberships choose the default for the member's profile type themselves.
+   * Without a `Legacy` policy, the write still goes through for now, and the member keeps the unrestricted
+   * access that `buildAccessPolicy` gives a membership with no policy.
+   * @param membership - The membership being written; updated in place.
+   */
+  private async fillMembershipAccessPolicy(membership: ProjectMembership): Promise<void> {
+    let project: WithId<Project> | undefined;
+    try {
+      project = await this.getProjectById(resolveId(membership.project));
+    } catch (err) {
+      if (!(err instanceof OperationOutcomeError && (isNotFound(err.outcome) || isGone(err.outcome)))) {
+        throw err;
+      }
+    }
+
+    const accessPolicy = project && getDefaultAccessPolicy(project, 'Legacy');
+    if (accessPolicy) {
+      membership.accessPolicy = accessPolicy;
+      return;
+    }
+    membershipWithoutAccessPolicyLogThrottle.maybeLog(String(membership.id), (suppressed) =>
+      getLogger().warn('ProjectMembership written without an access policy', {
+        project: resolveId(membership.project),
+        membership: membership.id,
+        suppressed,
+      })
+    );
   }
 
   private shouldAddBackgroundJobs(resource: Resource): boolean {

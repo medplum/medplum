@@ -70,7 +70,7 @@ export async function rebuildBaseDefinitions(repo: SystemRepository, types?: Res
   if (shouldProcessType(types, 'CodeSystem') || shouldProcessType(types, 'ValueSet')) {
     await processBaseDefinitions(TERMINOLOGY_BUNDLE_FILES, async (entry) => {
       if (shouldProcessType(types, entry.resource?.resourceType as ResourceType)) {
-        await processTerminologyDefinitionEntry(repo, entry as BundleEntry<CodeSystem | ValueSet>);
+        await replaceBaseTerminologyResource(repo, entry.resource as CodeSystem | ValueSet);
       }
     });
   }
@@ -118,11 +118,15 @@ async function processOperationDefinitionEntry(
   }
 }
 
-async function processTerminologyDefinitionEntry(
+/**
+ * Replaces a built-in CodeSystem or ValueSet in the database with the given version.
+ * @param repo - The system repository.
+ * @param resource - The CodeSystem or ValueSet, as bundled with the server.
+ */
+export async function replaceBaseTerminologyResource(
   repo: SystemRepository,
-  entry: BundleEntry<CodeSystem | ValueSet>
+  resource: CodeSystem | ValueSet
 ): Promise<void> {
-  const resource = entry.resource as CodeSystem | ValueSet;
   await replaceExisting(repo, resource, r4ProjectId);
 }
 

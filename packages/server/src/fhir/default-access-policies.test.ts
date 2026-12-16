@@ -11,8 +11,9 @@ import {
 } from '@medplum/core';
 import { readJson } from '@medplum/definitions';
 import type { AccessPolicy, Bundle, Resource, ResourceType } from '@medplum/fhirtypes';
-import type { DefaultAccessPolicyProfileType } from './default-access-policies';
 import { DEFAULT_ACCESS_POLICIES } from './default-access-policies';
+
+type DefaultAccessPolicyProfileType = keyof typeof DEFAULT_ACCESS_POLICIES;
 
 type Access = 'write' | 'create' | 'read' | 'none';
 

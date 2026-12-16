@@ -391,6 +391,11 @@
             "code": "ClientApplication",
             "display": "ClientApplication",
             "definition": "ClientApplication"
+          },
+          {
+            "code": "Legacy",
+            "display": "Legacy",
+            "definition": "Unrestricted access for members with no other access policy, to preserve access from before access policies were required. Removed in Medplum 7."
           }
         ]
       }

@@ -22,7 +22,7 @@ import { requireSuperAdmin } from '../../context';
 import { getLogger } from '../../logger';
 import { getUserByEmailWithoutProject } from '../../oauth/utils';
 import type { DefaultAccessPolicyProfileType } from '../default-access-policies';
-import { DEFAULT_ACCESS_POLICIES } from '../default-access-policies';
+import { DEFAULT_ACCESS_POLICIES, getDefaultAccessPolicy } from '../default-access-policies';
 import type { SystemRepository } from '../repo';
 import { getShardSystemRepo } from '../repo';
 import { PLACEHOLDER_SHARD_ID } from '../sharding';
@@ -180,7 +180,10 @@ export async function createProject(
           admin.lastName,
           admin.email
         );
-        const membership = await createProjectMembership(txRepo, admin, project, profile, { admin: true });
+        const membership = await createProjectMembership(txRepo, admin, project, profile, {
+          admin: true,
+          accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        });
         return { project, profile, membership, client };
       }
       return { project, client };
@@ -189,7 +192,13 @@ export async function createProject(
   );
 }
 
-async function createDefaultAccessPolicies(
+/**
+ * Creates a project's default access policies, one per profile type in `DEFAULT_ACCESS_POLICIES`.
+ * @param systemRepo - The system repository.
+ * @param projectId - The ID of the project that owns the policies.
+ * @returns The entries for `Project.defaultAccessPolicies`.
+ */
+export async function createDefaultAccessPolicies(
   systemRepo: SystemRepository,
   projectId: string
 ): Promise<ProjectDefaultAccessPolicies[]> {

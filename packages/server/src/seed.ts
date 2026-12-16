@@ -6,6 +6,8 @@ import type { ClientApplication, Project, ProjectMembership, User } from '@medpl
 import { bcryptHashPassword, createProfile, createProjectMembership } from './auth/utils';
 import type { ServerConfig } from './config/utils';
 import { r4ProjectId } from './constants';
+import { getDefaultAccessPolicy } from './fhir/default-access-policies';
+import { createDefaultAccessPolicies } from './fhir/operations/projectinit';
 import type { SystemRepository } from './fhir/repo';
 import { getShardSystemRepo } from './fhir/repo';
 import { getAllShardsExceptGlobal, GLOBAL_SHARD_ID } from './fhir/sharding';
@@ -80,13 +82,21 @@ async function createSuperAdmin(systemRepo: SystemRepository, config: ServerConf
         passwordHash,
       });
 
-      const superAdminProject = await txRepo.createResource<Project>({
-        resourceType: 'Project',
-        name: 'Super Admin',
-        owner: createReference(superAdminUser),
-        superAdmin: true,
-        strictMode: true,
-      });
+      // Pre-generate the project ID so its default access policies can be created first, as in `createProject`
+      const superAdminProjectId = txRepo.generateId('Project');
+      const defaultAccessPolicies = await createDefaultAccessPolicies(txRepo, superAdminProjectId);
+      const superAdminProject = await txRepo.createResource<Project>(
+        {
+          resourceType: 'Project',
+          id: superAdminProjectId,
+          name: 'Super Admin',
+          owner: createReference(superAdminUser),
+          superAdmin: true,
+          strictMode: true,
+          defaultAccessPolicies,
+        },
+        { assignedId: true }
+      );
 
       if (config.defaultSuperAdminClientId && config.defaultSuperAdminClientSecret) {
         // Use specified client ID and secret
@@ -104,17 +114,23 @@ async function createSuperAdmin(systemRepo: SystemRepository, config: ServerConf
           project: createReference(superAdminProject),
           user: createReference(client),
           profile: createReference(client),
+          // The Admin default is unrestricted; the ClientApplication default would make Bot,
+          // ClientApplication, and AccessPolicy read-only
+          accessPolicy: getDefaultAccessPolicy(superAdminProject, 'Admin'),
         });
       }
 
       return { superAdminUser, superAdminProject };
     },
-    { resourceTypes: ['User', 'Project', 'ClientApplication', 'ProjectMembership'] }
+    { resourceTypes: ['User', 'Project', 'AccessPolicy', 'ClientApplication', 'ProjectMembership'] }
   );
 
   const practitioner = await createProfile(systemRepo, superAdminProject, 'Practitioner', firstName, lastName, email);
 
-  await createProjectMembership(systemRepo, superAdminUser, superAdminProject, practitioner, { admin: true });
+  await createProjectMembership(systemRepo, superAdminUser, superAdminProject, practitioner, {
+    admin: true,
+    accessPolicy: getDefaultAccessPolicy(superAdminProject, 'Admin'),
+  });
 }
 
 async function seedBaseDefinitions(systemRepo: SystemRepository): Promise<void> {
