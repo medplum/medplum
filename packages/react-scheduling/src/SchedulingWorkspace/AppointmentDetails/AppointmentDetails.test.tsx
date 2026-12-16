@@ -1062,7 +1062,7 @@ describe('AppointmentDetails editing', () => {
     const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
     const update = vi.spyOn(medplum, 'updateResource');
     await renderEditable(loaded);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
     await clickSave();
@@ -1078,7 +1078,7 @@ describe('AppointmentDetails editing', () => {
   async function saveOverNewerVersion(): Promise<{ loaded: WithId<Appointment>; written: WithId<Appointment> }> {
     const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
     await renderEditable(loaded);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     // As an integration writes back its external system's identifier, seconds after booking.
     const written = await medplum.updateResource({
