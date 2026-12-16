@@ -18,7 +18,6 @@ import { createTestProject } from '../test.setup';
 import { handleSearchSeries } from './qido-rs';
 import { handleRetrieveInstanceFrame, handleRetrieveSeriesMetadata } from './wado-rs';
 
-// eslint-disable-next-line import/no-named-as-default-member
 const { data } = dcmjs;
 const { DicomDict, DicomMetaDictionary } = data;
 

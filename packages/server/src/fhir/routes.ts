@@ -10,6 +10,7 @@ import { awsTextractHandler } from '../cloud/aws/textract';
 import { getConfig } from '../config/loader';
 import { getAuthenticatedContext, tryGetRequestContext } from '../context';
 import { authenticateRequest } from '../oauth/middleware';
+import { getRawBody } from '../response-locals';
 import { addBatchTelemetryListeners } from './batch-telemetry';
 import { bulkDataRouter } from './bulkdata';
 import { getBatchFhirQuotaCost } from './fhirquota';
@@ -547,7 +548,7 @@ protectedRoutes.use('{*splat}', async function routeFhirRequest(req: Request, re
         await ctx.repo.withPrepaidFhirQuota(batchQuotaCost, () => router.handleRequest(request, ctx.repo));
 
   if (isNotFound(result[0])) {
-    const customOperationResponse = await tryCustomOperation(request, ctx.repo, res.locals.rawBody);
+    const customOperationResponse = await tryCustomOperation(request, ctx.repo, getRawBody(res));
     if (customOperationResponse) {
       result = customOperationResponse;
     }

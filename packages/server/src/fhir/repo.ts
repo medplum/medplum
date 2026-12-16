@@ -1,15 +1,25 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { BackgroundJobInteraction, FhirPathPatch, Filter, Operation, SearchRequest, WithId } from '@medplum/core';
+import type {
+  BackgroundJobInteraction,
+  ElementName,
+  FhirPathPatch,
+  Filter,
+  Operation,
+  SearchRequest,
+  WithId,
+} from '@medplum/core';
 import {
   AccessPolicyInteraction,
   accessPolicySupportsInteraction,
   allOk,
   append,
   badRequest,
+  copyElement,
   deepClone,
   deepEquals,
   DEFAULT_MAX_SEARCH_COUNT,
+  deleteElement,
   EMPTY,
   evalFhirPathTyped,
   extractAccountReferences,
@@ -736,6 +746,40 @@ export class Repository extends FhirRepository implements Disposable {
     }
   }
 
+  /**
+   * Reads the complete stored resource through this repository's project and access-policy filters.
+   *
+   * A resource outside this repository's scope is not found, whether it is live, deleted, or unknown.
+   * One deleted inside scope is gone. Throws forbidden when the resource is readable but the interaction
+   * is not permitted.
+   *
+   * Hidden fields are kept. The result is for server-side checks and system writes, and MUST NOT be
+   * returned to the user.
+   *
+   * Charges no FHIR quota and logs no read AuditEvent. It is an authorization lookup, and the write
+   * that follows is recorded.
+   * @param resourceType - The resource type.
+   * @param id - The resource ID.
+   * @param interaction - The interaction the caller intends to perform; defaults to read.
+   * @returns The complete resource.
+   */
+  async readCompleteResource<T extends Resource>(
+    resourceType: T['resourceType'],
+    id: string,
+    interaction: AccessPolicyInteraction = AccessPolicyInteraction.READ
+  ): Promise<WithId<T>> {
+    this.assertUsable();
+    const resource = await this.readResourceImpl<T>(resourceType, id, interaction);
+    const permitted =
+      interaction === AccessPolicyInteraction.UPDATE
+        ? this.canUpdateExisting(resource)
+        : Boolean(this.canPerformInteraction(interaction, resource));
+    if (!permitted) {
+      throw new OperationOutcomeError(interaction === AccessPolicyInteraction.READ ? notFound : forbidden);
+    }
+    return resource;
+  }
+
   private async readResourceImpl<T extends Resource>(
     resourceType: T['resourceType'],
     id: string,
@@ -1153,42 +1197,68 @@ export class Repository extends FhirRepository implements Disposable {
       this.validateBinarySecurityContext(validatedResource);
     }
 
-    const existing = create ? undefined : await this.checkExistingResource<T>(resourceType, id);
-    if (existing) {
-      if (!this.canUpdateExisting(existing)) {
-        // Check before the update
-        throw new OperationOutcomeError(forbidden);
-      }
-      if (options?.ifMatch && existing.meta?.versionId !== options.ifMatch) {
-        throw new OperationOutcomeError(preconditionFailed);
-      }
+    const { existing, deleted } = create ? {} : await this.checkExistingResource<T>(resourceType, id);
+    // A PUT to a deleted resource restores it: an update of the last version before the delete that also needs create.
+    // With no previous version at all, a PUT is a create.
+    const previous = existing ?? deleted;
+    const writeInteraction = previous ? interaction : AccessPolicyInteraction.CREATE;
+    if (previous && !this.canUpdateExisting(previous)) {
+      // Check before the update
+      throw new OperationOutcomeError(forbidden);
+    }
+    // With no current version, no version can match
+    if (options?.ifMatch && existing?.meta?.versionId !== options.ifMatch) {
+      throw new OperationOutcomeError(preconditionFailed);
     }
 
-    const restoredFields = this.restoreReadonlyFields(validatedResource, existing);
+    const restoredFields = this.restoreReadonlyFields(validatedResource, previous);
     // replaceConditionalReferences rewrites nested references in place, so it needs a resource
     // that shares no structure with validatedResource or the cached existing resource.
     let updated = await rewriteAttachments(RewriteMode.REFERENCE, this, deepClone(validatedResource));
     updated = await replaceConditionalReferences(this, updated);
 
+    // Server-assigned meta elements replace any client-provided values, including primitive ids and extensions.
+    // Overwriting rather than deleting keeps meta in V8's fast-property mode; undefined is omitted from JSON.
     const resultMeta: Meta = {
       ...updated.meta,
       versionId: this.generateId(resourceType),
-      lastUpdated: this.getLastUpdated(existing, validatedResource),
+      lastUpdated: this.getLastUpdated(previous, validatedResource),
       author: this.getAuthor(),
       onBehalfOf: this.context.onBehalfOf,
       deleted: undefined,
     };
+    // Primitive ids and extensions are rare, so only delete the keys that exist.
+    // Named accesses keep these checks monomorphic.
+    const metaRecord = resultMeta as Record<string, unknown>;
+    if (metaRecord._versionId !== undefined) {
+      delete metaRecord._versionId;
+    }
+    if (metaRecord._lastUpdated !== undefined) {
+      delete metaRecord._lastUpdated;
+    }
+    if (metaRecord._author !== undefined) {
+      delete metaRecord._author;
+    }
+    if (metaRecord._onBehalfOf !== undefined) {
+      delete metaRecord._onBehalfOf;
+    }
+    if (metaRecord._deleted !== undefined) {
+      delete metaRecord._deleted;
+    }
 
     const result = { ...updated, meta: resultMeta };
 
-    const projectId = this.getProjectId(existing, updated);
+    const projectId = this.getProjectId(previous, updated);
     if (projectId) {
       if (!isUUID(projectId)) {
         throw new OperationOutcomeError(badRequest('Invalid meta.project'));
       }
       resultMeta.project = projectId;
+      if (metaRecord._project !== undefined) {
+        delete metaRecord._project;
+      }
     }
-    const accounts = await this.getAccounts(existing, updated);
+    const accounts = await this.getAccounts(previous, updated);
     if (accounts) {
       resultMeta.account = accounts[0];
       resultMeta.accounts = accounts;
@@ -1196,7 +1266,7 @@ export class Repository extends FhirRepository implements Disposable {
     resultMeta.compartment = this.getCompartments(result);
 
     // Validate resource after all modifications and touchups above are done
-    await validateRepositoryResource(this, result, existing);
+    await validateRepositoryResource(this, result, previous);
     // If this is a Subscription resource we are creating, we want to make sure the user is not over their per-user limit
     if (create && result.resourceType === 'Subscription' && result.channel?.type === 'websocket') {
       const projectId = result.meta?.project;
@@ -1214,7 +1284,14 @@ export class Repository extends FhirRepository implements Disposable {
       }
     }
 
-    if (this.context.checkReferencesOnWrite) {
+    // The server reads a ProjectMembership's references with system access to build the member's access, so
+    // references a project admin writes to one are always checked. Only changed elements are checked, since the
+    // admin may be unable to read references already on the membership.
+    if (result.resourceType === 'ProjectMembership' && !this.isSuperAdmin()) {
+      await this.preCommit(async () => {
+        await validateResourceReferences(this, result, previous);
+      });
+    } else if (this.context.checkReferencesOnWrite) {
       await this.preCommit(async () => {
         await validateResourceReferences(this, result);
       });
@@ -1228,12 +1305,15 @@ export class Repository extends FhirRepository implements Disposable {
       this.logPostMetadataFieldMatch(updated, result);
     }
 
-    if (!this.isResourceWriteable(existing, result, interaction)) {
+    if (
+      !this.isResourceWriteable(previous, result, writeInteraction) ||
+      (deleted && !this.isResourceWriteable(undefined, result, AccessPolicyInteraction.CREATE))
+    ) {
       // Check after the update
       throw new OperationOutcomeError(forbidden);
     }
 
-    this.logAccountsChange(existing, updated, accounts, result);
+    this.logAccountsChange(previous, updated, accounts, result);
 
     // Serialize once: the resource row, history row, and cache entry all share this string
     const content = stringify(result);
@@ -1247,7 +1327,7 @@ export class Repository extends FhirRepository implements Disposable {
     }
 
     const output = deepClone(result);
-    return this.redactWriteResult(output, interaction, restoredFields);
+    return this.redactWriteResult(output, writeInteraction, restoredFields);
   }
 
   private shouldAddBackgroundJobs(resource: Resource): boolean {
@@ -1300,7 +1380,7 @@ export class Repository extends FhirRepository implements Disposable {
     await getBinaryStorage().writeBinary(resource, undefined, resource.contentType, stream);
 
     // Remove the data field from the resource
-    resource.data = undefined;
+    deleteElement(resource, 'data');
   }
 
   /**
@@ -1359,37 +1439,63 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   /**
-   * Tries to return the existing resource, if it is available.
+   * Reads the version an update replaces.
    * Handles the following cases:
-   *  - Previous version exists
-   *  - Previous version was deleted, and user is restoring it
-   *  - Previous version does not exist, and user does not have permission to create by ID
-   *  - Previous version does not exist, and user does have permission to create by ID
+   *  - The resource exists: returns it as `existing`
+   *  - The resource was deleted: returns the last version before the delete as `deleted`
+   *  - Neither, and the user has permission to create by ID: returns neither
+   *  - Neither, and the user does not have permission to create by ID: throws
    * @param resourceType - The FHIR resource type.
    * @param id - The resource ID.
-   * @returns The existing resource, if found.
+   * @returns The existing resource, or the last version of the deleted resource.
    */
   private async checkExistingResource<T extends Resource>(
     resourceType: T['resourceType'],
     id: string
-  ): Promise<WithId<T> | undefined> {
+  ): Promise<{ existing?: WithId<T>; deleted?: WithId<T> }> {
     try {
-      return await this.readResourceImpl<T>(resourceType, id, AccessPolicyInteraction.UPDATE);
+      return { existing: await this.readResourceImpl<T>(resourceType, id, AccessPolicyInteraction.UPDATE) };
     } catch (err) {
       const outcome = normalizeOperationOutcome(err);
       if (!isOk(outcome) && !isNotFound(outcome) && !isGone(outcome)) {
         throw new OperationOutcomeError(outcome, { cause: err });
       }
 
-      if (isNotFound(outcome) && !this.canSetId()) {
-        throw new OperationOutcomeError(outcome, { cause: err });
+      if (isGone(outcome)) {
+        const deleted = await this.readDeletedVersion<T>(resourceType, id);
+        if (deleted) {
+          return { deleted: await this.authorizeBinarySecurityContext(deleted) };
+        }
       }
 
-      // Otherwise, it is ok if the resource is not found.
-      // This is an "update" operation, and the outcome is "not-found" or "gone",
-      // and the current user has permission to create a new version.
-      return undefined;
+      if (!this.canSetId()) {
+        throw new OperationOutcomeError(outcome, { cause: err });
+      }
+      return {};
     }
+  }
+
+  /**
+   * Reads the last version of a deleted resource from before the delete.
+   * @param resourceType - The FHIR resource type.
+   * @param id - The resource ID.
+   * @returns The last version before the delete, or undefined if the latest version is not a delete.
+   */
+  private async readDeletedVersion<T extends Resource>(
+    resourceType: T['resourceType'],
+    id: string
+  ): Promise<WithId<T> | undefined> {
+    const rows = await this.sqlRead<{ content: string | null }>(
+      new SelectQuery(resourceType + '_History')
+        .column('content')
+        .where('id', '=', id)
+        .orderBy('lastUpdated', true)
+        .limit(2),
+      resourceType,
+      { source: 'repo.readDeletedVersion' }
+    );
+    const [latest, previous] = rows.map((row) => parseHistoryContent(row.content));
+    return latest?.meta?.deleted && previous && !previous.meta?.deleted ? (previous as WithId<T>) : undefined;
   }
 
   /**
@@ -1969,6 +2075,26 @@ export class Repository extends FhirRepository implements Disposable {
       deletedIds.length
     );
     await this.resourceCap()?.deleted(deletedIds.length);
+
+    // Log only, like search: one AuditEvent per 1000 expunged resources
+    for (let i = 0; i < deletedIds.length; i += 1000) {
+      logAuditEvent(
+        createAuditEvent(
+          RestfulOperationType,
+          DeleteInteraction,
+          this.context.projects?.[0],
+          this.context.author,
+          this.context.remoteAddress,
+          AuditEventOutcome.Success,
+          {
+            entityDetail: deletedIds
+              .slice(i, i + 1000)
+              .map((id) => ({ type: 'expunged', valueString: `${resourceType}/${id}` })),
+            client: this.context.client,
+          }
+        )
+      );
+    }
   }
 
   /**
@@ -2544,8 +2670,8 @@ export class Repository extends FhirRepository implements Disposable {
    * Determines if the current user can actually perform some interaction on the specified resource.
    * This is a more in-depth check, e.g. after building the candidate result of a write operation.
    * The resource MUST be complete: a stored version or a write candidate. Copies returned by `readResource()`
-   * or search may lack hidden fields and `meta.project`, which changes the result; for those, use
-   * `canPerformInteractionById()` instead.
+   * or search may lack hidden fields and `meta.project`, which changes the result; for those, read with
+   * `readCompleteResource()` or use `canPerformInteractionById()` instead.
    * @param interaction - The interaction to be performed.
    * @param resource - The complete resource.
    * @returns The access policy permitting the interaction, or undefined if not permitted.
@@ -2587,10 +2713,9 @@ export class Repository extends FhirRepository implements Disposable {
     resourceType: ResourceType,
     id: string
   ): Promise<boolean> {
-    this.assertUsable();
-    let resource: WithId<Resource>;
     try {
-      resource = await this.readResourceImpl(resourceType, id, interaction);
+      await this.readCompleteResource(resourceType, id, interaction);
+      return true;
     } catch (err) {
       const outcome = normalizeOperationOutcome(err);
       if (isNotFound(outcome) || isGone(outcome) || outcome.id === forbidden.id) {
@@ -2598,10 +2723,6 @@ export class Repository extends FhirRepository implements Disposable {
       }
       throw err;
     }
-    if (interaction === AccessPolicyInteraction.UPDATE) {
-      return this.canUpdateExisting(resource);
-    }
-    return Boolean(this.canPerformInteraction(interaction, resource));
   }
 
   /**
@@ -2688,6 +2809,42 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   /**
+   * Returns a resource read or written outside this repository, such as by a system repository, as this
+   * repository's caller would see it on a read. If the caller cannot read the resource, for example because
+   * the write moved it out of their access policy or project, only its type and id are returned.
+   *
+   * As on a read, a Binary is returned only if the caller can also read its `securityContext`.
+   * @param resource - The resource to return to the caller. It is not modified.
+   * @returns A copy without the fields hidden from the caller.
+   */
+  async toCallerView<T extends Resource>(resource: WithId<T>): Promise<WithId<T>> {
+    this.assertUsable();
+    const readPolicy = this.canPerformInteraction(AccessPolicyInteraction.READ, resource);
+    if (!readPolicy || (resource.resourceType === 'Binary' && !(await this.canReadBinarySecurityContext(resource)))) {
+      return { resourceType: resource.resourceType, id: resource.id } as WithId<T>;
+    }
+    return this.removePolicyHiddenFields(deepClone(resource), [readPolicy], this.context.extendedMode);
+  }
+
+  /**
+   * Checks a Binary's `securityContext` as a read does.
+   * @param resource - The Binary to check.
+   * @returns False if a read would be rejected because of the `securityContext`.
+   */
+  private async canReadBinarySecurityContext(resource: Resource): Promise<boolean> {
+    try {
+      await this.authorizeBinarySecurityContext(resource);
+      return true;
+    } catch (err) {
+      // The outcomes of a read that the caller is not allowed to make; others, such as quota errors, are rethrown
+      if (err instanceof OperationOutcomeError && [400, 403, 404, 410].includes(getStatus(err.outcome))) {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Removes the hidden fields of the given access policy entries, and the internal meta fields unless in extended mode.
    * @param input - The input resource.
    * @param policies - The access policy entries whose hidden fields to remove.
@@ -2706,12 +2863,34 @@ export class Repository extends FhirRepository implements Disposable {
     }
     if (!extendedMode && input.meta) {
       const meta = input.meta;
+      // Assigning rather than deleting keeps meta in V8's fast-property mode; undefined is omitted from JSON.
+      // Named stores keep these accesses monomorphic.
       meta.author = undefined;
       meta.project = undefined;
       meta.account = undefined;
       meta.accounts = undefined;
       meta.compartment = undefined;
       meta.deleted = undefined;
+      // Primitive ids and extensions are rare, so only delete the keys that exist
+      const record = meta as Record<string, unknown>;
+      if (record._author !== undefined) {
+        delete record._author;
+      }
+      if (record._project !== undefined) {
+        delete record._project;
+      }
+      if (record._account !== undefined) {
+        delete record._account;
+      }
+      if (record._accounts !== undefined) {
+        delete record._accounts;
+      }
+      if (record._compartment !== undefined) {
+        delete record._compartment;
+      }
+      if (record._deleted !== undefined) {
+        delete record._deleted;
+      }
     }
     return input;
   }
@@ -2835,15 +3014,12 @@ export class Repository extends FhirRepository implements Disposable {
       fieldsToRestore.push(...policy.hiddenFields);
     }
     for (const field of fieldsToRestore) {
-      removeField(input, field);
-      // only top-level fields can be restored.
-      // choice-of-type fields technically aren't allowed in readonlyFields/hiddenFields,
-      // but that isn't currently enforced at write time, so exclude them here
-      if (original && !field.includes('.') && !field.endsWith('[x]')) {
-        const value = original[field as keyof T];
-        if (value) {
-          input[field as keyof T] = value;
-        }
+      // only top-level fields can be restored
+      if (original && !field.includes('.')) {
+        // Access policy field names are not checked against the resource type
+        copyElement(input, original, field as ElementName<T>);
+      } else {
+        removeField(input, field);
       }
     }
     return original ? fieldsToRestore : EMPTY;
@@ -3303,14 +3479,15 @@ export type SystemRepository = SuperAdminRepository & {
   readonly [systemRepository]: true;
 };
 
-type SystemRepositoryContextDefaults = Pick<RepositoryContext, 'skipBackgroundJobs'>;
+type SystemRepositoryContextDefaults = Pick<RepositoryContext, 'skipBackgroundJobs' | 'strictMode'>;
 
 /**
  * Creates a SystemRepository for the specified shard.
  * @param routing - Shard routing information.
  * @param connections - Optional connection set to share, for transaction support.
  * @param transaction - Optional transaction binding to inherit from the sharing repository.
- * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context.
+ * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context. Strict mode
+ *   defaults to on.
  * @returns A SystemRepository instance.
  */
 function createSystemRepository(
@@ -3324,7 +3501,7 @@ function createSystemRepository(
       ...contextDefaults,
       routing,
       superAdmin: true,
-      strictMode: true,
+      strictMode: contextDefaults?.strictMode ?? true,
       extendedMode: true,
       accessPolicy: undefined,
       author: {
@@ -3369,6 +3546,11 @@ SystemRepository getters in order of preference:
 
 You'll also notice getShardSystemRepo(), but there's very little reason this one should be needed right now. It's
 mostly intended for system-level, super-admin triggered operations against a particular DB.
+
+A system repository has no project filter, so it reports a deleted row of any Project as gone. Never read a
+caller-supplied id or reference with it until the caller's access is established. Read through the caller's
+repository with `readCompleteResource()` first, or with `readResourceInProjects()` when only the authorizing
+Project is known.
 */
 
 /**
@@ -3392,7 +3574,8 @@ export function getGlobalSystemRepo(): SystemRepository {
  * @param shardId - The shard ID.
  * @param connection - Optional caller-owned repository connection to use in the new Repository.
  * The repository is then limited to that connection's shard; see `RepositoryConnections`.
- * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context.
+ * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context. Strict mode
+ *   defaults to on.
  * @returns A SystemRepository for the specified shard.
  */
 export function getShardSystemRepo(
@@ -3496,11 +3679,7 @@ const superAdminProjectFields = [
 function replaceSuperAdminProjectFields(project: Project, existing: Project | undefined): Project {
   const result = { ...project };
   for (const field of superAdminProjectFields) {
-    if (existing?.[field] === undefined) {
-      delete result[field];
-    } else {
-      Object.assign(result, { [field]: existing[field] });
-    }
+    copyElement(result, existing, field);
   }
   return result;
 }

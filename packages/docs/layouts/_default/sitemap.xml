@@ -1,5 +1,5 @@
-{{- /* The sitemap, with URLs as served (no trailing slash) and, as on Docusaurus, the blog's archive, authors, and
-  paginated list pages, which Hugo's default sitemap leaves out */ -}}
+{{- /* The sitemap, with URLs as served (no trailing slash) and the blog's archive, authors, and paginated list
+  pages, which Hugo's default sitemap leaves out */ -}}
 {{- $base := strings.TrimSuffix "/" site.BaseURL -}}
 {{- $extra := slice -}}
 {{- range slice "/blog/archive" "/blog/authors" }}{{ with site.GetPage . }}{{ $extra = $extra | append . }}{{ end }}{{ end -}}

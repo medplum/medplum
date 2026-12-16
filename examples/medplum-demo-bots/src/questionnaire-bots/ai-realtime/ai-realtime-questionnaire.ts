@@ -115,6 +115,13 @@ export async function handler(medplum: MedplumClient, event: BotEvent<Parameters
   const transcriptParam = input.parameter?.find((p) => p.name === 'transcript');
   const modelParam = input.parameter?.find((p) => p.name === 'model');
 
+  if (input.parameter?.some((p) => p.name === 'warmup' && p.valueBoolean)) {
+    if (questionnaireParam?.valueString) {
+      await primeModel(medplum, JSON.parse(questionnaireParam.valueString), modelParam?.valueString || DEFAULT_MODEL);
+    }
+    return { resourceType: 'Parameters' };
+  }
+
   if (!questionnaireParam?.valueString) {
     throw new Error('questionnaire parameter is required');
   }
@@ -132,7 +139,7 @@ export async function handler(medplum: MedplumClient, event: BotEvent<Parameters
   const schema = buildFlatSchema(questionnaire);
   const formState = responseToFormState(schema, existingResponse?.item ?? []);
 
-  const userMessage = `FORM_SCHEMA:\n${JSON.stringify(schema.map(entryForPrompt))}\n\nFORM_STATE:\n${JSON.stringify(formState)}\n\nUser's spoken input:\n${transcript}`;
+  const userMessage = buildUserMessage(schema, formState, transcript);
 
   const responseText = await callAi(medplum, model, SYSTEM_PROMPT, userMessage);
   const flat = tryParseFlatOutput(responseText);
@@ -169,6 +176,30 @@ export async function handler(medplum: MedplumClient, event: BotEvent<Parameters
 }
 
 /**
+ * Sends the same prompt prefix a first turn would, so the model provider's prompt cache and
+ * connection are ready before the user's first answer. Failures are ignored.
+ * @param medplum - The Medplum client.
+ * @param questionnaire - The questionnaire being dictated.
+ * @param model - The model the real turns will use.
+ */
+async function primeModel(medplum: MedplumClient, questionnaire: Questionnaire, model: string): Promise<void> {
+  await callAi(medplum, model, SYSTEM_PROMPT, buildUserMessage(buildFlatSchema(questionnaire), {}, '')).catch(
+    () => undefined
+  );
+}
+
+/**
+ * Builds the user message; the schema comes first so it forms a stable, cacheable prefix.
+ * @param schema - The flat schema.
+ * @param formState - The answers captured so far.
+ * @param transcript - The user's spoken input.
+ * @returns The user message.
+ */
+function buildUserMessage(schema: FlatEntry[], formState: unknown, transcript: string): string {
+  return `FORM_SCHEMA:\n${JSON.stringify(schema.map(entryForPrompt))}\n\nFORM_STATE:\n${JSON.stringify(formState)}\n\nUser's spoken input:\n${transcript}`;
+}
+
+/**
  * Calls the server $ai operation and returns the model's text content, stripped of code fences.
  * @param medplum - The Medplum client.
  * @param model - The model to use.
@@ -191,6 +222,9 @@ async function callAi(medplum: MedplumClient, model: string, system: string, use
       { name: 'temperature', valueDecimal: 0 },
     ],
   };
+  if (model === DEFAULT_MODEL) {
+    aiParameters.parameter?.push({ name: 'reasoning_effort', valueString: 'none' });
+  }
 
   const response = await medplum.post<Parameters>(medplum.fhirUrl('$ai'), aiParameters);
   const contentParam = response.parameter?.find((p) => p.name === 'content');

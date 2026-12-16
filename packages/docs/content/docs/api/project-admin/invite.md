@@ -56,10 +56,10 @@ Invite a new user to the project. This will perform the following actions:
 Here, a **profile** is the Patient, Practitioner, or RelatedPerson resource referenced by `ProjectMembership.profile`. The invite selects this resource separately from the User's sign-in identity:
 
 - If you supply `membership.profile`, the invite uses that existing resource after checking its project and resource type.
-- Otherwise, an email-based invite searches the requested resource type within the project for a matching email. It reuses a single match, creates a profile when none matches, and returns an error when several match. Profile creation must satisfy the resource's requirements.
+- Otherwise, an email-based invite searches the requested resource type within the project for a matching email. Profiles already referenced by another User's membership in this project are skipped, and a RelatedPerson invite that includes `patient` only matches RelatedPersons for that Patient. The invite reuses a single remaining match, creates a profile when none remains, and returns an error when several remain. Profile creation must satisfy the resource's requirements.
 - Without an email or an explicit `membership.profile`, the invite creates a profile, subject to the resource's creation requirements.
 
-`forceNewMembership: true` preserves these selection rules. For example, repeating a Patient invite with the same email can create another membership pointing to the same Patient. To select a different existing Patient, supply its reference in `membership.profile`.
+`forceNewMembership: true` preserves these selection rules. For example, repeating a Patient invite for the same User can create another membership pointing to the same Patient, while a different User with the same email gets a new Patient. To select a different existing Patient, supply its reference in `membership.profile`.
 
 ### Tenant-specific Patient profiles
 

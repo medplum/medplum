@@ -49,6 +49,8 @@ The operation returns the updated [`User`](/docs/api/fhir/medplum/user) resource
 - `email` set to the new email address
 - `emailVerified` set to `false` (unless verification was skipped)
 
+The `User` is returned as the caller would read it, so fields hidden by the caller's access policy are omitted.
+
 Any outstanding invite, password reset, and email verification requests for the user are invalidated, and the user is signed out of all active sessions. A user who has not yet set a password can do so with "Forgot password" and the new email address.
 
 If `updateProfileTelecom` is `true`:
@@ -128,12 +130,12 @@ await medplum.post(`fhir/R4/${userReference}/$update-email`, {
 
 ## Error Responses
 
-| Status Code       | Description                                                               |
-| ----------------- | ------------------------------------------------------------------------- |
-| `200 OK`          | Email successfully updated                                                |
-| `400 Bad Request` | Invalid parameters or attempting to update profile for server-scoped user |
-| `403 Forbidden`   | Insufficient permissions or user from different project                   |
-| `404 Not Found`   | User not found                                                            |
+| Status Code       | Description                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| `200 OK`          | Email successfully updated                                                         |
+| `400 Bad Request` | Invalid parameters or attempting to update profile for server-scoped user          |
+| `403 Forbidden`   | Insufficient permissions, or the User is server-scoped and a member of the project |
+| `404 Not Found`   | User not found, deleted, or not in the project                                     |
 
 ## See Also
 

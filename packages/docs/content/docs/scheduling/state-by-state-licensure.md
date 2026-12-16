@@ -31,7 +31,7 @@ Use one [PractitionerRole](/docs/api/fhir/resources/practitionerrole) per Health
 - A link back to the **Practitioner** (`PractitionerRole.practitioner`)
 
 ```mermaid
-%%{init: {'theme':'base', 'themeVariables': {'fontSize':'14px'}, 'flowchart': {'useMaxWidth': false, 'htmlLabels': true}}}%%
+%%{init: {'flowchart': {'useMaxWidth': false}}}%%
 flowchart TD
     P[Practitioner<br/><em>Dr. Smith</em>]
     P --> R1[PractitionerRole #1]

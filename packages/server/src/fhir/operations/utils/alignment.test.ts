@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { MidnightAlignment } from './alignment';
 import { alignmentFromParameters, eachDayOfInterval, findAlignedSlotTimes, isAlignedToGrid } from './alignment';
 
 describe('alignmentFromParameters', () => {
@@ -10,7 +11,7 @@ describe('alignmentFromParameters', () => {
         alignmentOffset: 5,
         alignmentTimezone: 'America/Chicago',
       })
-    ).toEqual({ interval: 20, offset: 5, timezone: 'America/Chicago' });
+    ).toEqual({ kind: 'midnight', interval: 20, offset: 5, timezone: 'America/Chicago' });
   });
 });
 
@@ -31,7 +32,7 @@ describe('eachDayOfInterval', () => {
 });
 
 describe('isAlignedToGrid', () => {
-  const opts = { interval: 60, offset: 0, timezone: 'Etc/UTC' };
+  const opts: MidnightAlignment = { kind: 'midnight', interval: 60, offset: 0, timezone: 'Etc/UTC' };
 
   test('returns true for a date exactly on the hourly grid', () => {
     expect(isAlignedToGrid(new Date('2025-12-01T09:00:00Z'), opts)).toBe(true);
@@ -50,7 +51,7 @@ describe('isAlignedToGrid', () => {
   });
 
   test('respects alignmentOffset', () => {
-    const withOffset = { interval: 20, offset: 5, timezone: 'Etc/UTC' };
+    const withOffset: MidnightAlignment = { kind: 'midnight', interval: 20, offset: 5, timezone: 'Etc/UTC' };
     expect(isAlignedToGrid(new Date('2025-12-01T09:05:00Z'), withOffset)).toBe(true);
     expect(isAlignedToGrid(new Date('2025-12-01T09:25:00Z'), withOffset)).toBe(true);
     expect(isAlignedToGrid(new Date('2025-12-01T09:00:00Z'), withOffset)).toBe(false);
@@ -63,6 +64,7 @@ describe('isAlignedToGrid', () => {
     // 09:20 UTC = 03:20 CST = 200 min since local midnight; 200 % 50 = 0 — on the Chicago grid
     expect(
       isAlignedToGrid(new Date('2025-12-01T09:20:00Z'), {
+        kind: 'midnight',
         interval: 50,
         offset: 0,
         timezone: 'America/Chicago',
@@ -71,6 +73,7 @@ describe('isAlignedToGrid', () => {
     // 09:10 UTC = 03:10 CST = 190 min since local midnight; 190 % 50 = 40 — not on the Chicago grid
     expect(
       isAlignedToGrid(new Date('2025-12-01T09:10:00Z'), {
+        kind: 'midnight',
         interval: 50,
         offset: 0,
         timezone: 'America/Chicago',
@@ -83,17 +86,23 @@ describe('isAlignedToGrid', () => {
     // With 50-min alignment, the last grid point on Dec 1 is 23:20 CST = 05:20 UTC Dec 2
     // (1400 min since Dec 1 midnight; 1400 % 50 = 0).
     const lastSlotDec1 = new Date('2025-12-02T05:20:00Z');
-    expect(isAlignedToGrid(lastSlotDec1, { interval: 50, offset: 0, timezone: 'America/Chicago' })).toBe(true);
+    expect(
+      isAlignedToGrid(lastSlotDec1, { kind: 'midnight', interval: 50, offset: 0, timezone: 'America/Chicago' })
+    ).toBe(true);
 
     // Naïve continuation past Dec 1's grid would land at 00:10 CST Dec 2 = 06:10 UTC Dec 2
     // (10 min since Dec 2 midnight; 10 % 50 = 10) — not on the re-anchored Dec 2 grid.
     const naiveContinuation = new Date('2025-12-02T06:10:00Z');
-    expect(isAlignedToGrid(naiveContinuation, { interval: 50, offset: 0, timezone: 'America/Chicago' })).toBe(false);
+    expect(
+      isAlignedToGrid(naiveContinuation, { kind: 'midnight', interval: 50, offset: 0, timezone: 'America/Chicago' })
+    ).toBe(false);
 
     // The actual first slot on Dec 2 is 00:00 CST = 06:00 UTC Dec 2
     // (0 min since Dec 2 midnight; 0 % 50 = 0).
     const firstSlotDec2 = new Date('2025-12-02T06:00:00Z');
-    expect(isAlignedToGrid(firstSlotDec2, { interval: 50, offset: 0, timezone: 'America/Chicago' })).toBe(true);
+    expect(
+      isAlignedToGrid(firstSlotDec2, { kind: 'midnight', interval: 50, offset: 0, timezone: 'America/Chicago' })
+    ).toBe(true);
   });
 });
 
@@ -103,7 +112,7 @@ describe('findAlignedSlotTimes', () => {
     // starts at midnight again.
     const slots = findAlignedSlotTimes(
       { start: new Date('2026-03-08T22:00:00-04:00'), end: new Date('2026-03-09T02:00:00-04:00') },
-      { alignment: { interval: 30, offset: 0, timezone: 'America/Havana' }, durationMinutes: 30 }
+      { alignment: { kind: 'midnight', interval: 30, offset: 0, timezone: 'America/Havana' }, durationMinutes: 30 }
     );
     expect(slots.map((slot) => slot.start.toISOString())).toEqual([
       '2026-03-09T02:00:00.000Z', // 10pm
@@ -120,7 +129,7 @@ describe('findAlignedSlotTimes', () => {
   test('can find a slot that exactly coincides with the interval', () => {
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T01:00:00Z') },
-      { alignment: { interval: 60, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 60 }
+      { alignment: { kind: 'midnight', interval: 60, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 60 }
     );
     expect(slots).toEqual([{ start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T01:00:00Z') }]);
   });
@@ -128,7 +137,7 @@ describe('findAlignedSlotTimes', () => {
   test('returns empty when the interval is less than the duration', () => {
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T01:00:00Z') },
-      { alignment: { interval: 60, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 90 }
+      { alignment: { kind: 'midnight', interval: 60, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 90 }
     );
     expect(slots).toEqual([]);
   });
@@ -136,7 +145,7 @@ describe('findAlignedSlotTimes', () => {
   test('it finds slots aligned to hours', () => {
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T02:00:00Z') },
-      { alignment: { interval: 60, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 60, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
     );
     expect(slots).toEqual([
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T00:10:00Z') },
@@ -147,7 +156,7 @@ describe('findAlignedSlotTimes', () => {
   test('it finds slots aligned to half hours', () => {
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T02:00:00Z') },
-      { alignment: { interval: 30, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 30, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
     );
     expect(slots).toEqual([
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T00:10:00Z') },
@@ -160,7 +169,7 @@ describe('findAlignedSlotTimes', () => {
   test('it finds slots aligned to quarter hours', () => {
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T02:00:00Z') },
-      { alignment: { interval: 15, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 15, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
     );
     expect(slots).toEqual([
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T00:10:00Z') },
@@ -177,7 +186,7 @@ describe('findAlignedSlotTimes', () => {
   test('it finds slots aligned to ten minute marks', () => {
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T02:00:00Z') },
-      { alignment: { interval: 10, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 10, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
     );
     expect(slots).toEqual([
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T00:10:00Z') },
@@ -198,7 +207,7 @@ describe('findAlignedSlotTimes', () => {
   test('offsetting alignment by five minutes', () => {
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T02:00:00Z') },
-      { alignment: { interval: 15, offset: 5, timezone: 'Etc/UTC' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 15, offset: 5, timezone: 'Etc/UTC' }, durationMinutes: 10 }
     );
     expect(slots).toEqual([
       { start: new Date('2025-12-01T00:05:00Z'), end: new Date('2025-12-01T00:15:00Z') },
@@ -215,7 +224,7 @@ describe('findAlignedSlotTimes', () => {
   test('offsetting alignment by 20 minutes', () => {
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T02:00:00Z') },
-      { alignment: { interval: 30, offset: 20, timezone: 'Etc/UTC' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 30, offset: 20, timezone: 'Etc/UTC' }, durationMinutes: 10 }
     );
     expect(slots).toEqual([
       { start: new Date('2025-12-01T00:20:00Z'), end: new Date('2025-12-01T00:30:00Z') },
@@ -231,7 +240,7 @@ describe('findAlignedSlotTimes', () => {
     // some time before the resulting slot start time.
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T02:00:00Z') },
-      { alignment: { interval: 30, offset: -20, timezone: 'Etc/UTC' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 30, offset: -20, timezone: 'Etc/UTC' }, durationMinutes: 10 }
     );
     expect(slots).toEqual([
       { start: new Date('2025-12-01T00:10:00Z'), end: new Date('2025-12-01T00:20:00Z') },
@@ -245,7 +254,7 @@ describe('findAlignedSlotTimes', () => {
     // Slots are aligned to a fifty-minute grid. The first slot is found at `00:00`.
     const slots50Midnight = findAlignedSlotTimes(
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T03:00:00Z') },
-      { alignment: { interval: 50, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 50, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
     );
     expect(slots50Midnight).toEqual([
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T00:10:00Z') },
@@ -258,7 +267,7 @@ describe('findAlignedSlotTimes', () => {
     // to the same fifty-minute grid.
     const slots50Later = findAlignedSlotTimes(
       { start: new Date('2025-12-01T01:00:00Z'), end: new Date('2025-12-01T03:00:00Z') },
-      { alignment: { interval: 50, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 50, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
     );
     expect(slots50Later).toEqual([
       { start: new Date('2025-12-01T01:40:00Z'), end: new Date('2025-12-01T01:50:00Z') },
@@ -272,7 +281,7 @@ describe('findAlignedSlotTimes', () => {
     // Re-anchoring from Dec 2 midnight gives 00:00, 00:50, 01:40 (all 0 mod 50).
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T23:10:00Z'), end: new Date('2025-12-02T01:50:00Z') },
-      { alignment: { interval: 50, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 50, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
     );
     expect(slots).toEqual([
       { start: new Date('2025-12-01T23:20:00Z'), end: new Date('2025-12-01T23:30:00Z') },
@@ -288,7 +297,7 @@ describe('findAlignedSlotTimes', () => {
     // Re-anchoring from local midnight gives 00:00, 00:50, 01:40 EST on Dec 2.
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-02T04:10:00Z'), end: new Date('2025-12-02T07:00:00Z') },
-      { alignment: { interval: 50, offset: 0, timezone: 'America/New_York' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 50, offset: 0, timezone: 'America/New_York' }, durationMinutes: 10 }
     );
     expect(slots).toEqual([
       // 23:20 EST Dec 1 — on Dec 1's grid (1400 min, 1400 % 50 = 0)
@@ -308,7 +317,7 @@ describe('findAlignedSlotTimes', () => {
     // 2025-11-30T18:30:00Z = midnight in Kolkata; 2025-11-30T21:30:00Z = 3am Kolkata.
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-11-30T18:30:00Z'), end: new Date('2025-11-30T21:30:00Z') },
-      { alignment: { interval: 50, offset: 0, timezone: 'Asia/Kolkata' }, durationMinutes: 10 }
+      { alignment: { kind: 'midnight', interval: 50, offset: 0, timezone: 'Asia/Kolkata' }, durationMinutes: 10 }
     );
     // Grid anchored to local midnight (18:30 UTC): 18:30, 19:20, 20:10, 21:00 UTC
     // = 00:00, 00:50, 01:40, 02:30 Kolkata
@@ -345,7 +354,7 @@ describe('findAlignedSlotTimes', () => {
     // following day, potentially overlapping the grid.
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T23:00:00Z'), end: new Date('2025-12-02T01:00:00Z') },
-      { alignment: { interval: 50, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 50 }
+      { alignment: { kind: 'midnight', interval: 50, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 50 }
     );
     expect(slots).toEqual([
       // This slot at the end of Dec 1 is found, even though it extends outside the Dec 1
@@ -362,7 +371,10 @@ describe('findAlignedSlotTimes', () => {
     // America/Chicago is CST (UTC-6) in winter and CDT (UTC-5) in summer.
     // alignment=50 with UTC anchoring gives different local start times in each
     // season; timezone anchoring keeps them the same.
-    const opts = { alignment: { interval: 50, offset: 0, timezone: 'America/Chicago' }, durationMinutes: 10 };
+    const opts = {
+      alignment: { kind: 'midnight' as const, interval: 50, offset: 0, timezone: 'America/Chicago' },
+      durationMinutes: 10,
+    };
 
     // Winter (CST, UTC-6): 08:00–10:00 UTC = 02:00–04:00 CST
     const winterSlots = findAlignedSlotTimes(
@@ -386,11 +398,39 @@ describe('findAlignedSlotTimes', () => {
     ]);
   });
 
+  test('DST: finds wall-clock grid times on days the clocks change', () => {
+    const find = (interval: number, start: string, end: string): string[] => {
+      const alignment: MidnightAlignment = { kind: 'midnight', interval, offset: 0, timezone: 'America/New_York' };
+      const slots = findAlignedSlotTimes(
+        { start: new Date(start), end: new Date(end) },
+        { alignment, durationMinutes: 30 }
+      );
+      expect(slots.every((slot) => isAlignedToGrid(slot.start, alignment))).toBe(true);
+      return slots.map((slot) => slot.start.toISOString());
+    };
+
+    // Springing forward skips 2am, so the 120-minute grid resumes at 4am rather than 3am
+    expect(find(120, '2026-03-08T05:00:00Z', '2026-03-08T12:00:00Z')).toEqual([
+      '2026-03-08T05:00:00.000Z', // 12am EST
+      '2026-03-08T08:00:00.000Z', // 4am EDT
+      '2026-03-08T10:00:00.000Z', // 6am EDT
+    ]);
+
+    // Falling back repeats 1am–2am, so 1:30 happens twice and 3am still follows
+    expect(find(90, '2026-11-01T04:00:00Z', '2026-11-01T11:00:00Z')).toEqual([
+      '2026-11-01T04:00:00.000Z', // 12am EDT
+      '2026-11-01T05:30:00.000Z', // 1:30am EDT
+      '2026-11-01T06:30:00.000Z', // 1:30am EST
+      '2026-11-01T08:00:00.000Z', // 3am EST
+      '2026-11-01T09:30:00.000Z', // 4:30am EST
+    ]);
+  });
+
   test('errors when alignment is zero', () => {
     expect(() => {
       findAlignedSlotTimes(
         { start: new Date('2025-12-01'), end: new Date('2025-12-08') },
-        { alignment: { interval: 0, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
+        { alignment: { kind: 'midnight', interval: 0, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10 }
       );
     }).toThrow('Invalid alignment');
   });
@@ -398,7 +438,11 @@ describe('findAlignedSlotTimes', () => {
   test('maxCount option is respected', () => {
     const slots = findAlignedSlotTimes(
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T02:00:00Z') },
-      { alignment: { interval: 15, offset: 0, timezone: 'Etc/UTC' }, durationMinutes: 10, maxCount: 5 }
+      {
+        alignment: { kind: 'midnight', interval: 15, offset: 0, timezone: 'Etc/UTC' },
+        durationMinutes: 10,
+        maxCount: 5,
+      }
     );
     expect(slots).toEqual([
       { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T00:10:00Z') },
@@ -411,7 +455,7 @@ describe('findAlignedSlotTimes', () => {
 });
 
 describe('findAlignedSlotTimes filtering', () => {
-  const alignment = { interval: 60, offset: 0, timezone: 'Etc/UTC' };
+  const alignment: MidnightAlignment = { kind: 'midnight', interval: 60, offset: 0, timezone: 'Etc/UTC' };
   const dayInterval = { start: new Date('2025-12-01T00:00:00Z'), end: new Date('2025-12-01T06:00:00Z') };
 
   test('omits slots the filter rejects', () => {

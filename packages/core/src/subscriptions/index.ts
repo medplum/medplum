@@ -672,8 +672,10 @@ export class SubscriptionManager {
   }
 
   reconnectWebSocket(): void {
-    this.ws.reconnect();
+    // Clear before reconnect(): on a CLOSING socket it dispatches 'close' synchronously, and the
+    // close handler would otherwise drop entries added since closeWebSocket().
     this.wsClosed = false;
+    this.ws.reconnect();
   }
 
   getCriteriaCount(): number {

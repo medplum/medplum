@@ -162,6 +162,17 @@ describe('External', () => {
     expect(res.body.issue[0].details.text).toBe('Invalid state');
   });
 
+  test('Non-string domain in JSON state', async () => {
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ domain: 1 }),
+    });
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('Invalid state');
+  });
+
   test('Unknown domain', async () => {
     // Build the external callback URL with an unrecognized domain
     const url = appendQueryParams('/auth/external', {
@@ -216,6 +227,24 @@ describe('External', () => {
     const res = await request(app).get(url);
     expect(res).toHaveStatus(400);
     expect(res.body.issue[0].details.text).toBe('External token does not contain email address');
+  });
+
+  test('Unverified email', async () => {
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ domain }),
+    });
+
+    fetchMock.mockImplementation(() =>
+      mockFetchJson({
+        id_token:
+          'header.' + Buffer.from(JSON.stringify({ email, email_verified: false })).toString('base64') + '.signature',
+      })
+    );
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('External identity provider reported unverified email address');
   });
 
   test('Email does not match domain', async () => {
@@ -289,6 +318,23 @@ describe('External', () => {
 
     const redirect = new URL(res.header.location);
     expect(redirect.host).toStrictEqual('localhost:3000');
+    expect(redirect.pathname).toStrictEqual('/signin');
+    expect(redirect.searchParams.get('login')).toBeTruthy();
+  });
+
+  test('DomainConfiguration success with uppercase domain in state', async () => {
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ domain: domain.toUpperCase() }),
+    });
+
+    // Identity provider returns the email in uppercase
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email.toUpperCase())));
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(302);
+
+    const redirect = new URL(res.header.location);
     expect(redirect.pathname).toStrictEqual('/signin');
     expect(redirect.searchParams.get('login')).toBeTruthy();
   });
@@ -669,6 +715,15 @@ describe('External', () => {
     const res2 = await request(app).get(url);
     expect(res2).toHaveStatus(400);
     expect(fetchMock).not.toHaveBeenCalled();
+
+    const res3 = await request(app)
+      .post('/auth/external/start')
+      .type('json')
+      .send({ clientId: otherClient.id, codeChallenge: 'x', codeChallengeMethod: 'S256' });
+    expect(res3).toHaveStatus(200);
+    expect(new URL(res3.body.url).searchParams.get('redirect_uri')).toBe(
+      getConfig().baseUrl + 'auth/external/' + otherClient.id
+    );
 
     await withTestContext(async () => {
       const otherRepo = await getProjectSystemRepo(otherProject);
@@ -1338,6 +1393,29 @@ describe('External', () => {
       const res3 = await request(app).get(callbackUrl);
       expect(res3).toHaveStatus(400);
       expect(res3.body.issue[0].details.text).toBe('Invalid state');
+    });
+
+    test('Client identity provider with legacyExternalAuth uses the shared callback', async () => {
+      const res = await start({
+        clientId: externalAuthClient.id,
+        redirectUri,
+        codeChallenge,
+        codeChallengeMethod,
+        scope: 'openid email',
+      });
+      expect(res).toHaveStatus(200);
+      const url = new URL(res.body.url);
+      expect(url.searchParams.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external');
+      expect(url.searchParams.get('scope')).toBe('openid email');
+
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email)));
+      const res2 = await request(app).get(
+        appendQueryParams('/auth/external', { code: randomUUID(), state: url.searchParams.get('state') as string })
+      );
+      expect(res2).toHaveStatus(302);
+      const tokenBody = new URLSearchParams(fetchMock.mock.calls[0][1]?.body as string);
+      expect(tokenBody.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external');
     });
 
     test('Identity provider PKCE uses a server-side verifier', async () => {

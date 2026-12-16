@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { AccessPolicyInteraction, allOk, badRequest, forbidden, notFound, OperationOutcomeError } from '@medplum/core';
+import { AccessPolicyInteraction, allOk, badRequest, forbidden, OperationOutcomeError } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { ClientApplication } from '@medplum/fhirtypes';
 import { getAuthenticatedContext } from '../../context';
@@ -49,18 +49,18 @@ export async function rotateSecretHandler(req: FhirRequest): Promise<FhirRespons
     return [badRequest('Only one secret can be rotated at a time')];
   }
 
+  // Authorize before the system repository touches the id
+  await ctx.repo.readCompleteResource<ClientApplication>(
+    'ClientApplication',
+    req.params.id,
+    AccessPolicyInteraction.UPDATE
+  );
+
   // Patch using system repo since the secret fields should not generally be user-writeable
   const systemRepo = ctx.systemRepo;
   const clientApp = await systemRepo.withTransaction(
     async (txRepo) => {
       let clientApp = await txRepo.readResource<ClientApplication>('ClientApplication', req.params.id);
-      // The system repo is not limited to any Project: ensure the user's repo can read and update this client as well
-      if (!ctx.repo.canPerformInteraction(AccessPolicyInteraction.READ, clientApp)) {
-        throw new OperationOutcomeError(notFound);
-      }
-      if (!ctx.repo.canPerformInteraction(AccessPolicyInteraction.UPDATE, clientApp)) {
-        throw new OperationOutcomeError(forbidden);
-      }
       if (params.secret && params.secret === clientApp.secret) {
         clientApp = await txRepo.updateResource({
           ...clientApp,

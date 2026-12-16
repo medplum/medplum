@@ -87,6 +87,7 @@ describe('SchedulingWorkspace blocked time details', () => {
 
     // An appointment takes the pane over, and the selection with it, and blocked time takes it back.
     await userEvent.click(screen.getByText('Miles Cooper'));
+    await userEvent.unhover(screen.getByText('Miles Cooper', { selector: '.patient' }));
     expect(appointmentDetails()).toBeInTheDocument();
     expect(slotDetails()).not.toBeInTheDocument();
     expect(screen.getByText('Miles Cooper', { selector: '.appointment *' }).closest('.appointment')).toHaveClass(
@@ -219,6 +220,8 @@ describe('SchedulingWorkspace blocked time details', () => {
     await userEvent.click(save());
     expect(await pane.findByText('This blocked time changed since you opened it')).toBeInTheDocument();
     expect((await medplum.repo.readResource<Slot>('Slot', BLOCKED_SLOT.id)).comment).toBe('Staff meeting');
+    // Saving again would be refused again, so Reload is the only way on.
+    expect(save()).toBeDisabled();
 
     // Reloading shows the newer version, which can then be edited.
     await userEvent.click(pane.getByRole('button', { name: 'Reload' }));

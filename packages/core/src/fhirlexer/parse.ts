@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { TypedValue } from '../types';
-import type { Token } from './tokenize';
+import type { Marker, Token } from './tokenize';
+import { getMarker } from './tokenize';
 
 export interface AtomContext {
   parent?: AtomContext;
@@ -93,28 +94,38 @@ export class ParserBuilder {
     });
   }
 
-  public construct(input: Token[]): Parser {
-    return new Parser(input, this.prefixParselets, this.infixParselets);
+  /**
+   * Constructs a parser for the tokens.
+   * @param input - The tokens.
+   * @param source - The tokenized string, used to report the line and column of parse errors.
+   * @returns The parser.
+   */
+  public construct(input: Token[], source?: string): Parser {
+    return new Parser(input, this.prefixParselets, this.infixParselets, source);
   }
 }
 
 export class Parser {
   private tokens: Token[];
+  private index = 0;
   private readonly prefixParselets: Record<string, PrefixParselet>;
   private readonly infixParselets: Record<string, InfixParselet>;
+  private readonly source: string | undefined;
 
   constructor(
     tokens: Token[],
     prefixParselets: Record<string, PrefixParselet>,
-    infixParselets: Record<string, InfixParselet>
+    infixParselets: Record<string, InfixParselet>,
+    source?: string
   ) {
     this.tokens = tokens;
     this.prefixParselets = prefixParselets;
     this.infixParselets = infixParselets;
+    this.source = source;
   }
 
   hasMore(): boolean {
-    return this.tokens.length > 0;
+    return this.index < this.tokens.length;
   }
 
   match(expected: string): boolean {
@@ -131,16 +142,19 @@ export class Parser {
     const token = this.consume();
     const prefix = this.prefixParselets[token.id];
     if (!prefix) {
-      throw new Error(
-        `Parse error at "${token.value}" (line ${token.line}, column ${token.column}). No matching prefix parselet.`
-      );
+      const { line, column } = this.getMarker(token);
+      throw new Error(`Parse error at "${token.value}" (line ${line}, column ${column}). No matching prefix parselet.`);
     }
 
     let left = prefix.parse(this, token);
 
-    while (precedence > this.getPrecedence()) {
-      const next = this.consume();
-      const infix = this.getInfixParselet(next) as InfixParselet;
+    while (this.index < this.tokens.length) {
+      const next = this.tokens[this.index];
+      const infix = this.getInfixParselet(next);
+      if (!infix || precedence <= infix.precedence) {
+        break;
+      }
+      this.index++;
       left = (infix.parse as (parser: Parser, left: Atom, token: Token) => Atom)(this, left, next);
     }
 
@@ -160,30 +174,36 @@ export class Parser {
   }
 
   consume(expectedId?: string, expectedValue?: string): Token {
-    if (!this.tokens.length) {
+    if (this.index >= this.tokens.length) {
       throw new Error('Cant consume unknown more tokens.');
     }
     if (expectedId && this.peek()?.id !== expectedId) {
       const actual = this.peek() as Token;
+      const { line, column } = this.getMarker(actual);
       throw new Error(
-        `Expected ${expectedId} but got "${actual.id}" (${actual.value}) at line ${actual.line} column ${actual.column}.`
+        `Expected ${expectedId} but got "${actual.id}" (${actual.value}) at line ${line} column ${column}.`
       );
     }
     if (expectedValue && this.peek()?.value !== expectedValue) {
       const actual = this.peek() as Token;
-      throw new Error(
-        `Expected "${expectedValue}" but got "${actual.value}" at line ${actual.line} column ${actual.column}.`
-      );
+      const { line, column } = this.getMarker(actual);
+      throw new Error(`Expected "${expectedValue}" but got "${actual.value}" at line ${line} column ${column}.`);
     }
-    return this.tokens.shift() as Token;
+    return this.tokens[this.index++];
   }
 
   peek(): Token | undefined {
-    return this.tokens.length > 0 ? this.tokens[0] : undefined;
+    return this.tokens[this.index];
   }
 
   removeComments(): void {
-    this.tokens = this.tokens.filter((t) => t.id !== 'Comment');
+    const start = this.index;
+    this.tokens = this.tokens.filter((t, i) => i >= start && t.id !== 'Comment');
+    this.index = 0;
+  }
+
+  private getMarker(token: Token): Marker {
+    return getMarker(this.source ?? '', token.index);
   }
 
   getInfixParselet(token: Token): InfixParselet | undefined {

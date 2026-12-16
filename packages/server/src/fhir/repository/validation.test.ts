@@ -245,11 +245,9 @@ describe('Repository validation', () => {
         ).rejects.toThrow(`Cannot resolve 'User/${user.id}'`);
       }
 
-      // A User of the admin's own project is allowed, and an unchanged user is not checked again
+      // A User of the admin's own project is allowed
       const created = await repo.createResource<ProjectMembership>({ ...membership, user: createReference(own.user) });
       expect(created.user?.reference).toBe(`User/${own.user.id}`);
-      const updated = await repo.updateResource<ProjectMembership>({ ...created, active: false });
-      expect(updated.active).toBe(false);
 
       // The system repository, used by invite, is not restricted
       const systemRepo = await getProjectSystemRepo(project);
@@ -257,7 +255,12 @@ describe('Repository validation', () => {
         ...membership,
         user: createReference(otherPractitioner.user),
       });
-      expect((await repo.updateResource<ProjectMembership>({ ...invited, active: false })).active).toBe(false);
+
+      // The admin cannot read that server-scoped User, but can still update the membership, since its user is unchanged
+      await expect(repo.readResource('User', otherPractitioner.user.id)).rejects.toThrow();
+      const updated = await repo.updateResource<ProjectMembership>({ ...invited, active: false });
+      expect(updated.active).toBe(false);
+      expect(updated.user.reference).toBe(`User/${otherPractitioner.user.id}`);
     }));
 
   test('DicomInstance raw must be readable by the author', async () =>
