@@ -91,29 +91,36 @@ export function collectReferences(resource: Resource): Record<string, TypedValue
 }
 
 /**
- * Returns true if a reference lies in a top-level element, or an entry of a top-level array, that the existing version
- * holds unchanged.
+ * Returns the JSON paths of the top-level elements, and entries of top-level arrays, that the existing version holds
+ * unchanged. Array entries are matched by serialized value at any position, in linear time.
  * @param resource - The resource being written.
  * @param existing - The current version of the resource.
- * @param path - The JSON path of the reference, as emitted by the crawler.
- * @returns True if the element containing the reference is unchanged.
+ * @returns Paths such as `ProjectMembership.profile` or `ProjectMembership.access[3]`.
  */
-function isUnchangedReference(resource: Resource, existing: Resource, path: string): boolean {
-  const match = /^\w+\.(\w+)(?:\[(\d+)\])?/.exec(path);
-  if (!match) {
-    return false;
+function getUnchangedPaths(resource: Resource, existing: Resource): Set<string> {
+  const unchanged = new Set<string>();
+  const previousByKey = existing as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(resource)) {
+    const previous = previousByKey[key];
+    if (Array.isArray(value) && Array.isArray(previous)) {
+      // JSON.stringify is stricter than deepEquals (key order, empty values), so a miss only means an extra check
+      const previousEntries = new Set(previous.map((p) => JSON.stringify(p)));
+      value.forEach((entry, i) => {
+        if (previousEntries.has(JSON.stringify(entry))) {
+          unchanged.add(`${resource.resourceType}.${key}[${i}]`);
+        }
+      });
+    } else if (deepEquals(value, previous)) {
+      unchanged.add(`${resource.resourceType}.${key}`);
+    }
   }
-  const [, key, index] = match;
-  const value = (resource as unknown as Record<string, unknown>)[key];
-  const previous = (existing as unknown as Record<string, unknown>)[key];
-  if (index === undefined) {
-    return deepEquals(value, previous);
-  }
-  if (!Array.isArray(value) || !Array.isArray(previous)) {
-    return false;
-  }
-  const element = value[Number(index)];
-  return previous.some((p) => deepEquals(element, p));
+  return unchanged;
+}
+
+const topLevelPath = /^\w+\.\w+(?:\[\d+\])?/;
+function isUnchangedReference(unchanged: Set<string>, path: string): boolean {
+  const match = topLevelPath.exec(path);
+  return !!match && unchanged.has(match[0]);
 }
 
 /**
@@ -132,10 +139,11 @@ export async function validateResourceReferences<T extends Resource>(
   const userReferences: TypedValueWithPath[] = [];
   const systemReferences: TypedValueWithPath[] = [];
   const validateSystemReferences = repo.isSuperAdmin();
+  const unchanged = existing && getUnchangedPaths(resource, existing);
 
   for (const path of Object.keys(references)) {
-    const values = existing
-      ? references[path].filter((r) => !isUnchangedReference(resource, existing, r.path))
+    const values = unchanged
+      ? references[path].filter((r) => !isUnchangedReference(unchanged, r.path))
       : references[path];
     if (SYSTEM_REFERENCE_PATHS.includes(path)) {
       if (validateSystemReferences) {
