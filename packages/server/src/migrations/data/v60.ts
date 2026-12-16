@@ -51,6 +51,8 @@ async function callback(
       resourceType: 'ProjectMembership',
       count: DEFAULT_MAX_SEARCH_COUNT,
       filters: [{ code: 'access-policy', operator: Operator.MISSING, value: 'true' }],
+      // Cursor paging: offset paging stops at 10,000 results
+      sortRules: [{ code: '_lastUpdated', descending: false }],
     },
     async (membership) => {
       projectIds.add(resolveId(membership.project) as string);
