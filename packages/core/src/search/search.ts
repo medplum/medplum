@@ -6,7 +6,7 @@ import { badRequest, OperationOutcomeError } from '../outcomes';
 import type { TypedValue } from '../types';
 import { globalSchema, stringifyTypedValue } from '../types';
 import { isValidCalendarDate } from '../typeschema/validation';
-import { append, EMPTY, sortStringArray } from '../utils';
+import { append, EMPTY, sortStringArray, splitN } from '../utils';
 
 export const DEFAULT_SEARCH_COUNT = 20;
 export const DEFAULT_MAX_SEARCH_COUNT = 1000;
@@ -688,8 +688,8 @@ const CANONICAL_VERSION_SKIP_OPERATORS: readonly Operator[] = [
  * `url:not=foo,bar|v1` becomes `url:not=foo` AND (`url:not=bar` OR `version:not=v1`).
  *
  * Only applies to the `url` search parameter (type `uri`) of resource types that also have a `version`
- * search parameter, when at least one value has a version. Backslash escapes are kept in the returned
- * values, and an escaped `\\|` is not a version separator.
+ * search parameter, when at least one value has a version. The returned values are escaped with
+ * `escapeSearchValue`, so the downstream search splits each one into a single value.
  * @param resourceType - The FHIR resource type.
  * @param filter - The search filter.
  * @returns The expanded search, or undefined if the filter is not a versioned canonical URL search.
@@ -707,57 +707,28 @@ export function expandCanonicalVersionFilter(resourceType: string, filter: Filte
     return undefined;
   }
 
-  const canonicals = splitCanonicalSearchValues(filter.value);
+  // Same pattern as token system|code: split on commas, then each value on its first "|".
+  // splitSearchOnComma unescapes, so the pieces are re-escaped below for the downstream filters.
+  const canonicals = splitSearchOnComma(filter.value).map((value) => {
+    const [url, version] = splitN(value, '|', 2);
+    return url && version ? { url, version } : { url: value, version: undefined };
+  });
   if (!canonicals.some((c) => c.version)) {
     return undefined;
   }
 
-  const negated = isNegatedOperator(filter.operator);
+  const negated = filter.operator === Operator.NOT || filter.operator === Operator.NOT_EQUALS;
   const versionOperator = negated ? filter.operator : Operator.EQUALS;
   return {
     connective: negated ? 'and' : 'or',
     groups: canonicals.map(({ url, version }) => {
-      const group: Filter[] = [{ code: 'url', operator: filter.operator, value: url }];
+      const group: Filter[] = [{ code: 'url', operator: filter.operator, value: escapeSearchValue(url) }];
       if (version) {
-        group.push({ code: 'version', operator: versionOperator, value: version });
+        group.push({ code: 'version', operator: versionOperator, value: escapeSearchValue(version) });
       }
       return group;
     }),
   };
-}
-
-/**
- * Splits a raw (still escaped) search value on unescaped commas, and each value at its last unescaped `|`.
- * Values keep their backslash escapes. A value with an empty url or version part is kept whole, without a version.
- * @param value - The raw search value.
- * @returns The canonical URL and optional version of each value.
- */
-function splitCanonicalSearchValues(value: string): { url: string; version?: string }[] {
-  const result: { url: string; version?: string }[] = [];
-  let start = 0;
-  let pipe = -1;
-  let escaped = false;
-  for (let i = 0; i <= value.length; i++) {
-    const c = value[i];
-    if (escaped && i < value.length) {
-      escaped = false;
-    } else if (c === '\\') {
-      escaped = true;
-    } else if (c === '|') {
-      pipe = i;
-    } else if (c === ',' || i === value.length) {
-      const url = value.slice(start, pipe < 0 ? i : pipe);
-      const version = pipe < 0 ? '' : value.slice(pipe + 1, i);
-      result.push(url && version ? { url, version } : { url: value.slice(start, i) });
-      start = i + 1;
-      pipe = -1;
-    }
-  }
-  return result;
-}
-
-function isNegatedOperator(operator: Operator): boolean {
-  return operator === Operator.NOT || operator === Operator.NOT_EQUALS;
 }
 
 /**
