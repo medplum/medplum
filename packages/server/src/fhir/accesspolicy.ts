@@ -30,6 +30,8 @@ import type {
 } from '@medplum/fhirtypes';
 import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
+import { LogThrottle } from '../util/logthrottle';
+import { hasAccessPolicy, isLegacyAllowNoAccessPolicy } from './default-access-policies';
 import { membershipProfileTypes, readMembershipReference } from './projectmembership';
 import type { SystemRepository } from './repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from './repo';
@@ -37,6 +39,8 @@ import { PLACEHOLDER_SHARD_ID } from './sharding';
 import { applySmartScopes, parseSmartScopes } from './smart';
 
 export type PopulatedAccessPolicy = AccessPolicy & { resource: AccessPolicyResource[] };
+
+const membershipWithoutAccessPolicyLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
 
 /**
  * Creates a repository object for the user auth state.
@@ -213,6 +217,16 @@ export async function getAccessPolicyForLogin(authState: AuthState): Promise<Acc
   }
 
   const membership = authState.onBehalfOfMembership ?? authState.membership;
+  if (!hasAccessPolicy(membership) && !isLegacyAllowNoAccessPolicy(project)) {
+    // PENDING{v6}: reject with 403
+    membershipWithoutAccessPolicyLogThrottle.maybeLog(project.id, (suppressed) =>
+      getLogger().warn('ProjectMembership has no access policy', {
+        project: project.id,
+        membership: membership.id,
+        suppressed,
+      })
+    );
+  }
 
   let accessPolicy = await buildAccessPolicy(membership);
 
