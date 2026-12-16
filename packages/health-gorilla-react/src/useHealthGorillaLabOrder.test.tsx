@@ -17,6 +17,7 @@ import type {
   Practitioner,
   Reference,
   SearchParameter,
+  Specimen,
 } from '@medplum/fhirtypes';
 import type { DiagnosisCodeableConcept, LabOrganization, TestCoding } from '@medplum/health-gorilla-core';
 import { HEALTH_GORILLA_AUTHORIZED_BY_EXT, HEALTH_GORILLA_SYSTEM } from '@medplum/health-gorilla-core';
@@ -28,6 +29,7 @@ import { MemoryRouter } from 'react-router';
 import { vi } from 'vitest';
 import {
   getMockAutocompleteBot,
+  NO_AOE_TEST,
   QUERY_FOR_TEST_WITHOUT_AOE,
   REQUIRED_AOE_TEST,
   RWS_AOE_TEST,
@@ -251,6 +253,33 @@ describe('useHealthGorilla', () => {
       );
     }
   );
+
+  test.each([
+    ['resource with timezone extension', true, '2026-01-15T10:30:00-05:00'],
+    ['reference', false, '2026-01-15T15:30:00.000Z'],
+  ])('Specimen collectedDateTime with requester as %s', async (_description, asResource, expected) => {
+    const requesterWithTimeZone: Practitioner = {
+      ...requester,
+      extension: [{ url: 'http://hl7.org/fhir/StructureDefinition/timezone', valueCode: 'America/New_York' }],
+    };
+    const { result } = setup({
+      patient,
+      requester: asResource ? requesterWithTimeZone : createReference(requesterWithTimeZone),
+    });
+    await act(async () => {
+      result.current.addTest(NO_AOE_TEST);
+      result.current.setPerformingLab({ resourceType: 'Organization', id: 'Lab-123' });
+      result.current.updateBillingInformation({ billTo: 'patient' });
+      result.current.setSpecimenCollectedDateTime(new Date('2026-01-15T15:30:00Z'));
+    });
+
+    const { transactionResponse, serviceRequest } = await result.current.createOrderBundle();
+
+    const specimen = transactionResponse.entry?.find((e) => e.resource?.resourceType === 'Specimen')?.resource as
+      Specimen | undefined;
+    expect(specimen?.collection?.collectedDateTime).toStrictEqual(expected);
+    expect(serviceRequest.requester).toMatchObject({ reference: getReferenceString(requester) });
+  });
 
   test('AOE required when specimen', async () => {
     const { result } = setup({ patient, requester });
