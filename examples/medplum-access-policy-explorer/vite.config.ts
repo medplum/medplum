@@ -22,7 +22,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    // Node 26 defines a localStorage global that hides jsdom's (vitest#10867); remove with Vitest 5
+    // Node 26 defines a localStorage global that hides jsdom's (vitest#10867); remove with Vitest 5 (#11478)
     execArgv: ['--no-experimental-webstorage'],
     globals: true,
     setupFiles: ['./vitest.setup.ts'],
