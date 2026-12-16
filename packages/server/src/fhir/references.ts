@@ -9,6 +9,7 @@ import {
   createReference,
   createStructureIssue,
   deepEquals,
+  isObject,
   isResourceType,
   normalizeErrorString,
   OperationOutcomeError,
@@ -91,6 +92,23 @@ export function collectReferences(resource: Resource): Record<string, TypedValue
 }
 
 /**
+ * Serializes a value with object keys sorted, so values that differ only in key order serialize the same.
+ * @param value - The value to serialize.
+ * @returns The JSON string.
+ */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    isObject(v) && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, v[k]])
+        )
+      : v
+  );
+}
+
+/**
  * Returns the JSON paths of the top-level elements, and entries of top-level arrays, that the existing version holds
  * unchanged. Array entries are matched by serialized value at any position, in linear time.
  * @param resource - The resource being written.
@@ -103,10 +121,10 @@ function getUnchangedPaths(resource: Resource, existing: Resource): Set<string> 
   for (const [key, value] of Object.entries(resource)) {
     const previous = previousByKey[key];
     if (Array.isArray(value) && Array.isArray(previous)) {
-      // JSON.stringify is stricter than deepEquals (key order, empty values), so a miss only means an extra check
-      const previousEntries = new Set(previous.map((p) => JSON.stringify(p)));
+      // Unlike deepEquals, empty values differ from missing ones; validation rejects them, and the stored version has none
+      const previousEntries = new Set(previous.map(canonicalJson));
       value.forEach((entry, i) => {
-        if (previousEntries.has(JSON.stringify(entry))) {
+        if (previousEntries.has(canonicalJson(entry))) {
           unchanged.add(`${resource.resourceType}.${key}[${i}]`);
         }
       });
