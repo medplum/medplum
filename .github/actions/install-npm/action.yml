@@ -1,0 +1,20 @@
+name: Install npm from packageManager
+description: Installs the npm version pinned by the root package.json `packageManager` field, verified against its sha512 hash.
+runs:
+  using: composite
+  steps:
+    - name: Install npm from packageManager
+      shell: bash
+      run: |
+        PACKAGE_MANAGER="$(node -p "require('./package.json').packageManager")"
+        SPEC="${PACKAGE_MANAGER%%+*}"
+        EXPECTED="${PACKAGE_MANAGER#*+sha512.}"
+        TARBALL="$RUNNER_TEMP/$(npm pack "$SPEC" --pack-destination "$RUNNER_TEMP" | tail -n1)"
+        ACTUAL="$(sha512sum "$TARBALL" | cut -d' ' -f1)"
+        if [ "$ACTUAL" != "$EXPECTED" ]; then
+          echo "::error::$SPEC tarball sha512 $ACTUAL does not match packageManager ($PACKAGE_MANAGER)"
+          exit 1
+        fi
+        npm install -g "$TARBALL"
+        hash -r
+        echo "npm $(npm -v)"
