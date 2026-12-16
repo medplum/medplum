@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { allOk, arrayify, badRequest, OperationOutcomeError } from '@medplum/core';
+import { allOk, arrayify, badRequest, OperationOutcomeError, preconditionFailed } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
+import { parseIfMatchHeader } from '@medplum/fhir-router';
 import type { Appointment, CodeableConcept } from '@medplum/fhirtypes';
 import { getAuthenticatedContext } from '../../context';
 import { withPaths } from '../../util/withpath';
@@ -62,10 +63,14 @@ export async function appointmentCancelHandler(req: FhirRequest): Promise<FhirRe
     );
   }
   const appointmentId = req.params.id;
+  const ifMatch = parseIfMatchHeader(req.headers?.['if-match']);
 
   const updatedAppointment = await ctx.repo.withTransaction(
     async (txRepo) => {
       const appointment = await txRepo.readResource<Appointment>('Appointment', appointmentId);
+      if (ifMatch && appointment.meta?.versionId !== ifMatch) {
+        throw new OperationOutcomeError(preconditionFailed);
+      }
       const slots = await txRepo
         .readReferences(appointment.slot ?? [])
         .then((slots) => withPaths(slots, 'appointment.slot'));

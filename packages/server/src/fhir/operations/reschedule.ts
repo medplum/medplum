@@ -12,11 +12,13 @@ import {
   MEDPLUM_VERSION,
   OccurrenceChangedExtensionURI,
   OperationOutcomeError,
+  preconditionFailed,
   RecurrenceIdExtensionURI,
   serviceTypeOffersService,
   setPrimaryProvider,
 } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
+import { parseIfMatchHeader } from '@medplum/fhir-router';
 import type { Appointment, AppointmentParticipant, Reference, Schedule, Slot } from '@medplum/fhirtypes';
 import assert from 'node:assert';
 import { getAuthenticatedContext } from '../../context';
@@ -32,6 +34,7 @@ import {
   buildAppointmentSlots,
   getSchedulingParametersGroup,
   getSlotWriterRepo,
+  markSlotsTentative,
   validateAllAvailability,
 } from './utils/scheduling';
 import { extractCommonParameters } from './utils/scheduling-parameters';
@@ -106,6 +109,7 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
   const ctx = getAuthenticatedContext();
   const params = parseInputParameters<RescheduleParameters>(rescheduleOperation, req);
   const appointmentId = req.params.id;
+  const ifMatch = parseIfMatchHeader(req.headers?.['if-match']);
 
   const startDate = new Date(params.start);
   if (Number.isNaN(startDate.valueOf())) {
@@ -124,6 +128,9 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
   const updatedResources = await ctx.repo.withTransaction(
     async (txRepo) => {
       const existingAppointment = await txRepo.readResource<Appointment>('Appointment', appointmentId);
+      if (ifMatch && existingAppointment.meta?.versionId !== ifMatch) {
+        throw new OperationOutcomeError(preconditionFailed);
+      }
       if (existingAppointment.status !== 'pending' && existingAppointment.status !== 'booked') {
         throw new OperationOutcomeError(
           badRequest(`Appointment cannot be rescheduled in '${existingAppointment.status}' status`)
@@ -186,11 +193,7 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
 
       // A 'pending' appointment holds its time tentatively; keep that after the move
       if (existingAppointment.status === 'pending') {
-        for (const slot of slots) {
-          if (slot.status === 'busy') {
-            slot.status = 'busy-tentative';
-          }
-        }
+        markSlotsTentative(slots);
       }
 
       const existingSlots = await txRepo

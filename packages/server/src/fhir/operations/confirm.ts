@@ -11,9 +11,11 @@ import {
   matchesSearchRequest,
   OperationOutcomeError,
   Operator,
+  preconditionFailed,
   RecurringAppointmentSeriesIdentifierSystem,
 } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
+import { parseIfMatchHeader } from '@medplum/fhir-router';
 import type { Appointment, Resource, Slot } from '@medplum/fhirtypes';
 import { getAuthenticatedContext } from '../../context';
 import { copyPaths, getPath, withPath, withPaths } from '../../util/withpath';
@@ -117,15 +119,20 @@ function assertConfirmable(appointment: Appointment): void {
  * @param repo - The repository.
  * @param appointmentId - The Appointment in the URL.
  * @param occurrences - `this-and-following` or `all`.
+ * @param ifMatch - The version the Appointment in the URL must be at, if any.
  * @returns The search, to check each occurrence still matches inside the transaction, and the ids
  * it found in order of start.
  */
 async function findOccurrences(
   repo: Repository,
   appointmentId: string,
-  occurrences: string
+  occurrences: string,
+  ifMatch: string | undefined
 ): Promise<{ search: SearchRequest<Appointment>; ids: string[] }> {
   const appointment = await repo.readResource<Appointment>('Appointment', appointmentId);
+  if (ifMatch && appointment.meta?.versionId !== ifMatch) {
+    throw new OperationOutcomeError(preconditionFailed);
+  }
   assertConfirmable(appointment);
   const seriesId = getIdentifier(appointment, RecurringAppointmentSeriesIdentifierSystem);
   if (!seriesId) {
@@ -208,7 +215,9 @@ export async function appointmentConfirmHandler(req: FhirRequest): Promise<FhirR
     );
   }
   const appointmentId = req.params.id;
-  const found = occurrences === 'this' ? undefined : await findOccurrences(ctx.repo, appointmentId, occurrences);
+  const ifMatch = parseIfMatchHeader(req.headers?.['if-match']);
+  const found =
+    occurrences === 'this' ? undefined : await findOccurrences(ctx.repo, appointmentId, occurrences, ifMatch);
   const updatedResources = await ctx.repo.withTransaction(
     async (txRepo) => {
       const updated: Resource[] = [];
@@ -216,6 +225,9 @@ export async function appointmentConfirmHandler(req: FhirRequest): Promise<FhirR
         // Read one at a time: a read of several ids can be planned to lock across the project.
         const occurrence = await txRepo.readResource<Appointment>('Appointment', id);
         if (id === appointmentId) {
+          if (ifMatch && occurrence.meta?.versionId !== ifMatch) {
+            throw new OperationOutcomeError(preconditionFailed);
+          }
           assertConfirmable(occurrence);
         } else if (found && !matchesSearchRequest(occurrence, found.search)) {
           // Changed since the search, such as by being confirmed or cancelled on its own.

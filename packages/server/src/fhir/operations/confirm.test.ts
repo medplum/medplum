@@ -18,6 +18,7 @@ import type {
   Slot,
 } from '@medplum/fhirtypes';
 import express from 'express';
+import assert from 'node:assert';
 import supertest from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
@@ -561,6 +562,51 @@ describe('Appointment/:id/$confirm', () => {
     const confirmed = await confirm(occurrences[1], 'this-and-following');
     expect(confirmed).toHaveStatus(200);
     expect(await readStatuses()).toEqual(['proposed', ...occurrences.slice(1).map(() => 'booked')]);
+  });
+
+  test('Confirms only the version named by If-Match', async () => {
+    const slot = await makeSlot('busy-tentative');
+    const makeOccurrence = (day: number, slots: WithId<Slot>[]): Promise<WithId<Appointment>> =>
+      systemRepo.createResource<Appointment>({
+        resourceType: 'Appointment',
+        status: 'pending',
+        start: `2026-05-${day}T14:00:00Z`,
+        end: `2026-05-${day}T15:00:00Z`,
+        identifier: [{ system: RecurringAppointmentSeriesIdentifierSystem, value: 'if-match-series' }],
+        participant: [{ actor: createReference(practitioner), status: 'accepted' }],
+        slot: slots.map((slot) => createReference(slot)),
+        meta: { project: project.project.id },
+      });
+    const first = await makeOccurrence(14, [slot]);
+    const second = await makeOccurrence(21, []);
+    const current = await systemRepo.updateResource<Appointment>({ ...first, comment: 'Changed elsewhere' });
+    const staleVersionId = first.meta?.versionId;
+    const currentVersionId = current.meta?.versionId;
+    assert(staleVersionId);
+    assert(currentVersionId);
+
+    const confirm = (versionId: string, occurrences = 'this'): ReturnType<typeof request.post> =>
+      request
+        .post(`/fhir/R4/Appointment/${first.id}/$confirm`)
+        .set('Authorization', `Bearer ${project.accessToken}`)
+        .set('If-Match', `W/"${versionId}"`)
+        .send({ resourceType: 'Parameters', parameter: [{ name: 'occurrences', valueCode: occurrences }] });
+
+    expect(await confirm(staleVersionId)).toHaveStatus(412);
+    expect(await confirm(staleVersionId, 'all')).toHaveStatus(412);
+    await expect(systemRepo.readResource<Appointment>('Appointment', first.id)).resolves.toMatchObject({
+      status: 'pending',
+      comment: 'Changed elsewhere',
+    });
+    await expect(systemRepo.readResource<Slot>('Slot', slot.id)).resolves.toMatchObject({ status: 'busy-tentative' });
+
+    const response = await confirm(currentVersionId);
+    expect(response).toHaveStatus(200);
+    expect(response.body.entry[0].resource).toMatchObject({ status: 'booked', comment: 'Changed elsewhere' });
+
+    // A repeated submission names a version that is no longer current, even when it adds occurrences
+    expect(await confirm(currentVersionId, 'all')).toHaveStatus(412);
+    expect((await systemRepo.readResource<Appointment>('Appointment', second.id)).status).toBe('pending');
   });
 
   test('Succeeds as a batch entry without a resource', async () => {
