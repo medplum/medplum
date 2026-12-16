@@ -44,6 +44,12 @@ describe('Post-deploy migration v58', () => {
         { ...invalidString, cronString: '0 0 0 * * *' },
         { event: ['2026-01-01T00:00:00Z'] }
       );
+      // A non-string cronString (saved by a non-strict project) is dropped and logged instead of throwing
+      const numericString = await repo.createResource<Bot>({ resourceType: 'Bot' });
+      await writeLegacyBotCronTiming(
+        { ...numericString, cronString: 12345 as unknown as string },
+        { event: ['2026-01-01T00:00:00Z'] }
+      );
       // A timing that converts to an invalid string ran nothing, so neither field survives
       const invalidTiming = await writeLegacyBotCronTiming(
         await repo.createResource<Bot>({ resourceType: 'Bot', cronString: '0 0 * * *' }),
@@ -59,10 +65,18 @@ describe('Post-deploy migration v58', () => {
       expect(await read(timingOnly)).toMatchObject({ cronString: '*/48 * * * 1,3,5' });
       expect(await read(timingOverridesString)).toMatchObject({ cronString: '0 */12 * * *' });
       expect(await read(timingWithoutRepeat)).toMatchObject({ cronString: '0 0 * * *' });
-      for (const bot of [timingOnly, timingOverridesString, timingWithoutRepeat, invalidString, invalidTiming]) {
+      const migrated = [
+        timingOnly,
+        timingOverridesString,
+        timingWithoutRepeat,
+        invalidString,
+        numericString,
+        invalidTiming,
+      ];
+      for (const bot of migrated) {
         expect((await read(bot)).cronTiming).toBeUndefined();
       }
-      for (const bot of [invalidString, invalidTiming]) {
+      for (const bot of [invalidString, numericString, invalidTiming]) {
         expect((await read(bot)).cronString).toBeUndefined();
       }
       expect((await read(stringOnly)).meta?.versionId).toBe(stringOnly.meta?.versionId);
@@ -73,6 +87,10 @@ describe('Post-deploy migration v58', () => {
         cronString: '0 0 * * *',
         replacement: '0 */12 * * *',
       });
+      expect(warnSpy).toHaveBeenCalledWith(
+        'Dropping Bot.cronString that never ran',
+        expect.objectContaining({ botId: numericString.id, cronString: 12345 })
+      );
       for (const bot of [timingOnly, timingWithoutRepeat, stringOnly]) {
         expect(warnSpy).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ botId: bot.id }));
       }

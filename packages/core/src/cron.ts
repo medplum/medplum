@@ -110,6 +110,10 @@ const MAX_EXPRESSION_LENGTH = 1024;
  * @returns True if the cron expression is valid.
  */
 export function isValidCronString(cronString: string): boolean {
+  // Stored resources are not always type-checked, e.g. a non-strict project can save a numeric Bot.cronString
+  if (typeof cronString !== 'string') {
+    return false;
+  }
   // Deliberate divergence from cron-parser: Medplum does not run jobs more than once a minute
   if (!cronString || cronString === '@secondly' || cronString.trim().split(/\s+/).length > 5) {
     return false;
