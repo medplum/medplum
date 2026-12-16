@@ -196,7 +196,7 @@ Optional boolean flag to require SSL when connecting to the database. This can b
 
 ### databaseProxyEndpoint (deprecated)
 
-Optional database proxy URL, for example to use AWS RDS Proxy. This can be used with `DatabaseSecrets`. This setting is deprecated; instead set `database.host` to the RDS Proxy endpoint and `database.ssl.require` to `true`.
+Optional database proxy URL, for example to use AWS RDS Proxy. This can be used with `DatabaseSecrets`. This setting is deprecated and will be removed in Medplum v6; instead set `database.host` to the RDS Proxy endpoint and `database.ssl.require` to `true`.
 
 **Default:** None
 
@@ -233,7 +233,7 @@ Optional boolean flag to require SSL when connecting to the readonly database. T
 
 ### readonlyDatabaseProxyEndpoint (deprecated)
 
-Optional database proxy URL, for example to use AWS RDS Proxy. This can be used with `DatabaseSecrets`. This setting is deprecated; instead set `database.host` to the RDS Proxy endpoint and `database.ssl.require` to `true`.
+Optional database proxy URL, for example to use AWS RDS Proxy. This can be used with `DatabaseSecrets`. This setting is deprecated and will be removed in Medplum v6; instead set `readonlyDatabase.host` to the RDS Proxy endpoint and `readonlyDatabase.ssl.require` to `true`.
 
 **Default:** None
 

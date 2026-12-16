@@ -245,7 +245,7 @@ export class MockClient extends MedplumClient {
    * Run a function in "seeding" mode, allowing it to set metadata like
    * `versionId` that normally would be dropped.
    *
-   * @deprecated - Use `.mock.withSeeding()` instead
+   * @deprecated - Use `.mock.withSeeding()` instead. Will be removed in Medplum v6.
    * @param fn - The callback to run in "seeding" mode
    * @returns The return value from `fn`
    */
@@ -291,7 +291,7 @@ export class MockClient extends MedplumClient {
 
   /**
    * Overrides the active profile.
-   * @deprecated - Use `.mock.setProfile()` instead
+   * @deprecated - Use `.mock.setProfile()` instead. Will be removed in Medplum v6.
    * @param profile - The profile to set as active for this client
    */
   setProfile(profile: ProfileResource | undefined): void {
@@ -435,7 +435,7 @@ round-trip min/avg/max/stddev = 10.977/14.975/23.159/4.790 ms
   /**
    * Updates internal test state used by `pushToAgent` mocking.
    *
-   * @deprecated - Use `.mock.setAgentAvailable()` instead
+   * @deprecated - Use `.mock.setAgentAvailable()` instead. Will be removed in Medplum v6.
    * @param value - boolean
    */
   setAgentAvailable(value: boolean): void {
@@ -454,7 +454,7 @@ round-trip min/avg/max/stddev = 10.977/14.975/23.159/4.790 ms
   /**
    * Sets a MockSubscriptionManager that this MockClient should use.
    *
-   * @deprecated - Use `.mock.setSubscriptionManager()` instead
+   * @deprecated - Use `.mock.setSubscriptionManager()` instead. Will be removed in Medplum v6.
    * @param subManager - A MockSubscriptionManager to attach to this MockClient
    */
   setSubscriptionManager(subManager: MockSubscriptionManager): void {

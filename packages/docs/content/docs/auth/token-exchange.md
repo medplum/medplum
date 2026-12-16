@@ -171,4 +171,4 @@ Keeping tokens on your backend works with both project-scoped and server-scoped 
 
 ## Legacy `/auth/exchange` endpoint
 
-Before supporting the OAuth 2.0 Token Exchange standard, Medplum provided the `/auth/exchange` endpoint. This endpoint is deprecated, and developers are encouraged to adopt the standard.
+Before supporting the OAuth 2.0 Token Exchange standard, Medplum provided the `/auth/exchange` endpoint. This endpoint is deprecated and will be removed in Medplum v6. Use the standard token exchange described above instead.
