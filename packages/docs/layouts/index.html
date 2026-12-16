@@ -51,7 +51,9 @@
                 <a href="{{ $s.link }}" class="solution-accordion-learn-more">Learn More<span class="sr-only"> about {{ $s.title }}</span> {{ partial "icon" "outline/chevron-right" }}</a>
               </div>
               <div class="solution-accordion-image">
-                <img src="{{ $s.image }}" alt="" loading="lazy" {{ with $s.imageClass }}class="solution-accordion-img-{{ . }}"{{ end }} />
+                {{- /* Not lazy: images in closed details never load until opened, so switching panels would flash */ -}}
+                {{- $file := path.Join "static" $s.image }}
+                <img src="{{ $s.image }}" alt=""{{ with partialCached "image-size" $file $file }} width="{{ .width }}" height="{{ .height }}"{{ end }} {{ with $s.imageClass }}class="solution-accordion-img-{{ . }}"{{ end }} />
               </div>
             </div>
           </details>
