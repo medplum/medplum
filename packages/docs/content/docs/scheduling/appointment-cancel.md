@@ -186,6 +186,7 @@ await medplum.post(medplum.fhirUrl('Appointment', appointment.id, '$cancel'), un
 
 ### Constraints
 
+- If an `If-Match` header is sent, the Appointment must still be at that version.
 - The Appointment must have `status: booked` or `status: pending`. All other statuses are rejected.
 - All `Slot` resources referenced by `Appointment.slot` must exist and be readable by the caller.
 
