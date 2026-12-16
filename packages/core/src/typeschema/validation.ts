@@ -548,7 +548,11 @@ class ResourceValidator implements CrawlerVisitor {
       }
     }
     if (extensionElement) {
-      crawlTypedValue(extensionElement, this, { schema: getDataType('Element'), initialPath: path });
+      crawlTypedValue(extensionElement, this, {
+        schema: getDataType('Element'),
+        initialPath: path,
+        skipAbsentOptionalProperties: true,
+      });
     }
   }
 

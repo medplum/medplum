@@ -33,7 +33,7 @@ export interface InternalTypeSchema {
   description?: string;
   elements: Record<string, InternalSchemaElement>;
   /** Keys of `elements`; iterate this instead of `Object.keys(elements)`, which hits V8's slow dictionary-mode path. */
-  elementKeys: string[];
+  elementKeys?: string[];
   constraints?: Constraint[];
   parentType?: InternalTypeSchema;
   innerTypes: InternalTypeSchema[];

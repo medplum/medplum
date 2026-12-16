@@ -146,6 +146,7 @@ function getPropertyUnlessAbsentOptional(
   if (key === '$this' || key.includes('.')) {
     return getNestedProperty(parent, key, WITH_PATH);
   }
+  // If validating against the base schema, pass the element already in hand; otherwise look it up
   const value = getElementPropertyValue(parent, key, isBaseSchema ? element : undefined);
   if (value === undefined && element.min === 0) {
     return undefined;
@@ -203,7 +204,7 @@ class Crawler {
       }
     } else if (this.skipAbsentOptionalProperties) {
       const isBaseSchema = isBaseSchemaOf(obj, schema);
-      for (const key of schema.elementKeys) {
+      for (const key of schema.elementKeys ?? Object.keys(schema.elements)) {
         const propertyValues = getPropertyUnlessAbsentOptional(obj, key, schema.elements[key], isBaseSchema);
         if (propertyValues) {
           this.crawlPropertyValues(obj, key, schema, `${path}.${key}`, propertyValues);
@@ -211,7 +212,7 @@ class Crawler {
       }
     } else {
       const elements = isBaseSchemaOf(obj, schema) ? schema.elements : undefined;
-      for (const key of schema.elementKeys) {
+      for (const key of schema.elementKeys ?? Object.keys(schema.elements)) {
         this.crawlPropertyValues(obj, key, schema, `${path}.${key}`, getElementProperty(obj, key, elements?.[key]));
       }
     }
@@ -294,7 +295,7 @@ class AsyncCrawler {
       }
     } else if (this.skipAbsentOptionalProperties) {
       const isBaseSchema = isBaseSchemaOf(obj, schema);
-      for (const key of schema.elementKeys) {
+      for (const key of schema.elementKeys ?? Object.keys(schema.elements)) {
         const propertyValues = getPropertyUnlessAbsentOptional(obj, key, schema.elements[key], isBaseSchema);
         if (propertyValues) {
           await this.crawlPropertyValues(obj, key, schema, `${path}.${key}`, propertyValues);
@@ -302,7 +303,7 @@ class AsyncCrawler {
       }
     } else {
       const elements = isBaseSchemaOf(obj, schema) ? schema.elements : undefined;
-      for (const key of schema.elementKeys) {
+      for (const key of schema.elementKeys ?? Object.keys(schema.elements)) {
         await this.crawlPropertyValues(
           obj,
           key,
