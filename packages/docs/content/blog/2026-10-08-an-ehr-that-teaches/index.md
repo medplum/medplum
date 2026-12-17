@@ -103,7 +103,7 @@ Watch a video walkthrough of the prototype:
 
 <div class="responsive-iframe-wrapper">
   <iframe
-    src="https://www.youtube.com/embed/1jtdGlkYyPM"
+    src="https://www.youtube-nocookie.com/embed/1jtdGlkYyPM"
     title="An EHR that teaches: prototype walkthrough"
     frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"

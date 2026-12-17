@@ -4,13 +4,13 @@ import type { WithId } from '@medplum/core';
 import { allOk, badRequest, createReference, redirectOk, resolveId } from '@medplum/core';
 import type { User, UserSecurityRequest } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
-import { body } from 'express-validator';
 import { sendOutcome } from '../fhir/outcomes';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo } from '../fhir/repo';
 import { generateSecret } from '../oauth/keys';
 import { timingSafeEqualStr } from '../oauth/utils';
-import { makeValidationMiddleware } from '../util/validator';
+import { readIfPresent } from '../util/not-found';
+import { makeValidationMiddleware, stringField } from '../util/validator';
 import {
   consumeSecurityRequest,
   getSecurityRequestExpiration,
@@ -19,13 +19,20 @@ import {
 } from './securityrequest';
 
 export const verifyEmailValidator = makeValidationMiddleware([
-  body('id').isUUID().withMessage('Invalid request ID'),
-  body('secret').notEmpty().withMessage('Missing secret'),
+  stringField('id', 'Invalid request ID').isUUID(),
+  stringField('secret', 'Missing secret').notEmpty(),
 ]);
 
 export async function verifyEmailHandler(req: Request, res: Response): Promise<void> {
   const systemRepo = getGlobalSystemRepo();
-  const securityRequest = await systemRepo.readResource<UserSecurityRequest>('UserSecurityRequest', req.body.id);
+  const securityRequest = await readIfPresent(() =>
+    systemRepo.readResource<UserSecurityRequest>('UserSecurityRequest', req.body.id)
+  );
+
+  if (!securityRequest || !timingSafeEqualStr(securityRequest.secret, req.body.secret)) {
+    sendOutcome(res, badRequest('Incorrect secret'));
+    return;
+  }
 
   if (securityRequest.type !== 'verify-email') {
     sendOutcome(res, badRequest('Invalid user security request type'));
@@ -39,11 +46,6 @@ export async function verifyEmailHandler(req: Request, res: Response): Promise<v
 
   if (isSecurityRequestExpired(securityRequest)) {
     sendOutcome(res, badRequest('Expired'));
-    return;
-  }
-
-  if (!timingSafeEqualStr(securityRequest.secret, req.body.secret)) {
-    sendOutcome(res, badRequest('Incorrect secret'));
     return;
   }
 

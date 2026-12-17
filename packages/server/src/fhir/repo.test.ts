@@ -23,6 +23,7 @@ import type {
   AuditEvent,
   Binary,
   BundleEntry,
+  DomainConfiguration,
   Login,
   OperationOutcome,
   Organization,
@@ -61,9 +62,9 @@ import { AuditEventOutcome, createAuditEvent, ReadInteraction, RestfulOperationT
 import * as workersModule from '../workers';
 import { getRepoForLogin } from './accesspolicy';
 import type { SystemRepository } from './repo';
-import { getShardSystemRepo, Repository } from './repo';
+import { getPermittedProjectIds, getShardSystemRepo, Repository } from './repo';
 import { repoAccess } from './repository/access-tracker';
-import { deleteResourceCacheEntry, getResourceCacheEntry } from './repository/resource-cache';
+import { buildResourceCacheDelete, getResourceCacheEntry, writeResourceCache } from './repository/resource-cache';
 import { ExpungedHistoryTag } from './repository/row-builder';
 import { PLACEHOLDER_SHARD_ID } from './sharding';
 import { SelectQuery } from './sql';
@@ -89,6 +90,48 @@ describe('FHIR Repo', () => {
     await shutdownApp();
     stdoutSpy.mockRestore();
   });
+
+  test('Reject non-UUID meta.project', () =>
+    withTestContext(async () => {
+      await expect(
+        systemRepo.createResource<Patient>({ resourceType: 'Patient', meta: { project: 'new' } })
+      ).rejects.toThrow('Invalid meta.project');
+    }));
+
+  test('AuditEvent gets v7 id and versionId; other types keep v4', () =>
+    withTestContext(async () => {
+      const uuidVersion = (uuid: string | undefined): string | undefined => uuid?.[14];
+      const auditEvent = await systemRepo.createResource<AuditEvent>({
+        resourceType: 'AuditEvent',
+        type: { code: 'rest' },
+        recorded: new Date().toISOString(),
+        agent: [{ requestor: true }],
+        source: { observer: { display: 'test' } },
+      });
+      expect(uuidVersion(auditEvent.id)).toBe('7');
+      expect(uuidVersion(auditEvent.meta?.versionId)).toBe('7');
+
+      const updated = await systemRepo.updateResource<AuditEvent>({ ...auditEvent, outcome: '0' });
+      expect(updated.meta?.versionId).not.toBe(auditEvent.meta?.versionId);
+      expect(uuidVersion(updated.meta?.versionId)).toBe('7');
+
+      const patient = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      expect(uuidVersion(patient.id)).toBe('4');
+      expect(uuidVersion(patient.meta?.versionId)).toBe('4');
+    }));
+
+  test('Login with membership and Project/new placeholder', () =>
+    withTestContext(async () => {
+      const login = await systemRepo.createResource<Login>({
+        resourceType: 'Login',
+        authMethod: 'password',
+        authTime: new Date().toISOString(),
+        user: { reference: 'User/' + randomUUID() },
+        project: { reference: 'Project/new' },
+        membership: { reference: 'ProjectMembership/' + randomUUID() },
+      });
+      expect(login.meta?.project).toBeUndefined();
+    }));
 
   test('getRepoForLogin', async () => {
     await expect(
@@ -336,7 +379,7 @@ describe('FHIR Repo', () => {
   test('Does not cache reads from the reader', () =>
     withTestContext(async () => {
       const patient = await testProjectRepo.createResource<Patient>({ resourceType: 'Patient' });
-      await deleteResourceCacheEntry('Patient', patient.id);
+      await writeResourceCache([buildResourceCacheDelete('Patient', [patient.id])]);
 
       const repo = testProjectRepo.clone();
       repo.setMode(RepositoryMode.READER);
@@ -811,6 +854,38 @@ describe('FHIR Repo', () => {
       expect((searchResult.entry?.[0]?.resource as Patient)?.name?.[0]?.family).toStrictEqual('Jones');
     }));
 
+  test('Write ignores submitted primitive extensions on server-assigned meta', () =>
+    withTestContext(async () => {
+      const extension = [{ url: 'https://example.com/ext', valueString: 'client' }];
+      const patient = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: {
+          _versionId: { id: 'client-version', extension },
+          _lastUpdated: { extension },
+          _deleted: { extension },
+        },
+      } as Patient);
+
+      const stored = await systemRepo.readResource<Patient>('Patient', patient.id);
+      expect(stored.meta).not.toHaveProperty('_versionId');
+      expect(stored.meta).not.toHaveProperty('_lastUpdated');
+      expect(stored.meta).not.toHaveProperty('_deleted');
+    }));
+
+  test('Write keeps submitted project and its primitive extension when server assigns none', () =>
+    withTestContext(async () => {
+      const projectId = randomUUID();
+      const _project = { extension: [{ url: 'https://example.com/ext', valueString: 'x' }] };
+      const domainConfig = await systemRepo.createResource<DomainConfiguration>({
+        resourceType: 'DomainConfiguration',
+        domain: randomUUID() + '.example.com',
+        meta: { project: projectId, _project },
+      } as DomainConfiguration);
+
+      const stored = await systemRepo.readResource<DomainConfiguration>('DomainConfiguration', domainConfig.id);
+      expect(stored.meta).toMatchObject({ project: projectId, _project });
+    }));
+
   test('Create Patient as ClientApplication with no author', () =>
     withTestContext(async () => {
       const { client, repo } = await createTestProject({ withClient: true, withRepo: true });
@@ -1091,6 +1166,21 @@ describe('FHIR Repo', () => {
       );
     }));
 
+  test('Update deleted or missing resource with ifMatch', () =>
+    withTestContext(async () => {
+      const patient = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      await systemRepo.deleteResource('Patient', patient.id);
+
+      // With no previous version, no version can match
+      await expect(systemRepo.updateResource(patient, { ifMatch: patient.meta?.versionId })).rejects.toThrow(
+        new OperationOutcomeError(preconditionFailed)
+      );
+      await expect(
+        systemRepo.updateResource({ ...patient, id: randomUUID() }, { ifMatch: patient.meta?.versionId })
+      ).rejects.toThrow(new OperationOutcomeError(preconditionFailed));
+      await expect(systemRepo.readResource('Patient', patient.id)).rejects.toThrow('Gone');
+    }));
+
   test('Patch resource with matching versionId', () =>
     withTestContext(async () => {
       const patient = await systemRepo.createResource<Patient>({
@@ -1231,6 +1321,24 @@ describe('FHIR Repo', () => {
       });
       // Resource should be returned unaltered
       expect(patched.meta?.versionId).toStrictEqual(patient.meta?.versionId);
+    }));
+
+  test('Patch preserves resource type and ID', () =>
+    withTestContext(async () => {
+      const patient = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+
+      await expect(
+        systemRepo.patchResource('Patient', patient.id, [{ op: 'replace', path: '/resourceType', value: ['Patient'] }])
+      ).rejects.toThrow('Patch cannot change resource type');
+      await expect(
+        systemRepo.patchResource('Patient', patient.id, [{ op: 'replace', path: '/id', value: randomUUID() }])
+      ).rejects.toThrow('Patch cannot change resource ID');
+      await expect(
+        systemRepo.updateResource({ ...patient, resourceType: ['Patient'] } as unknown as Patient)
+      ).rejects.toThrow('Invalid resource type');
+
+      const check = await systemRepo.readResource<Patient>('Patient', patient.id);
+      expect(check.meta?.versionId).toStrictEqual(patient.meta?.versionId);
     }));
 
   test('Compartment permissions', () =>
@@ -1764,6 +1872,27 @@ describe('FHIR Repo', () => {
         }));
     });
 
+    test('Logs an AuditEvent listing the expunged resources', () =>
+      withTestContext(async () => {
+        const [p1, p2] = await createPatients(systemRepo, 2);
+        const prevLogAuditEvents = getConfig().logAuditEvents;
+        getConfig().logAuditEvents = true;
+        const writeSpy = vi.spyOn(globalLogger, 'write' as any).mockImplementation(() => undefined);
+        try {
+          await systemRepo.expungeResources('Patient', [p1.id, p2.id]);
+          const log = writeSpy.mock.calls.map((call) => call[0] as string).find((s) => s.includes('expunged'));
+          const auditEvent = JSON.parse(log as string) as AuditEvent;
+          expect(auditEvent.subtype?.[0].code).toBe('delete');
+          expect(auditEvent.entity?.[0].detail).toContainExactly([
+            { type: 'expunged', valueString: `Patient/${p1.id}` },
+            { type: 'expunged', valueString: `Patient/${p2.id}` },
+          ]);
+        } finally {
+          getConfig().logAuditEvents = prevLogAuditEvents;
+          writeSpy.mockRestore();
+        }
+      }));
+
     test('Expunged tombstone has gone semantics after the resource ID is recreated', () =>
       withTestContext(async () => {
         const patient = await createPatient(systemRepo);
@@ -2150,11 +2279,12 @@ describe('FHIR Repo', () => {
       const { project, repo } = await createTestProject({ withRepo: true, membership: { admin: true } });
 
       // Create a user in the project
-      const user1 = await repo.createResource<User>({
+      const user1 = await systemRepo.createResource<User>({
         resourceType: 'User',
         email: randomUUID() + '@example.com',
         firstName: randomUUID(),
         lastName: randomUUID(),
+        meta: { project: project.id },
       });
       expect(user1.meta?.project).toStrictEqual(project.id);
       expect(await getProjectIdColumn('User', user1.id)).toStrictEqual(project.id);
@@ -2376,6 +2506,29 @@ describe('FHIR Repo', () => {
         new OperationOutcomeError(notFound)
       );
     }));
+
+  test('Warns once per window when a linked project relies on the pre-v6 exportedResourceType default', () => {
+    const message =
+      'Linked project does not set exportedResourceType; Medplum v6 will export no resource types from it';
+    const project: WithId<Project> = { resourceType: 'Project', id: randomUUID() };
+    const unscoped: WithId<Project> = { resourceType: 'Project', id: randomUUID() };
+    const scoped: WithId<Project> = { resourceType: 'Project', id: randomUUID(), exportedResourceType: ['ValueSet'] };
+    const warnSpy = vi.spyOn(globalLogger, 'warn');
+    try {
+      expect(getPermittedProjectIds([project, unscoped, scoped], 'ValueSet')).toStrictEqual([
+        project.id,
+        unscoped.id,
+        scoped.id,
+      ]);
+      expect(getPermittedProjectIds([project, unscoped, scoped], 'Patient')).toStrictEqual([project.id, unscoped.id]);
+      expect(getPermittedProjectIds([project, unscoped, scoped], 'Project')).toHaveLength(3);
+      expect(warnSpy.mock.calls.filter(([msg]) => msg === message)).toStrictEqual([
+        [message, { projectId: project.id, linkedProjectId: unscoped.id, suppressed: 0 }],
+      ]);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 
   test('Project.exportedResourceType allows resources in primary project', () =>
     withTestContext(async () => {

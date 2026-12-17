@@ -13,4 +13,4 @@ export async function run(client: PoolClient): Promise<void> {
   const results: { name: string; durationMs: number }[] = []
   await fns.query(client, results, `ALTER TABLE IF EXISTS "PractitionerRole" ADD COLUMN IF NOT EXISTS "network" TEXT[]`);
   await fns.query(client, results, `ALTER TABLE IF EXISTS "PractitionerRole" ADD COLUMN IF NOT EXISTS "__networkIdentifierSort" TEXT`);
-}
+};

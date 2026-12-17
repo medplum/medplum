@@ -967,6 +967,78 @@ describe('PlanDefinition apply', () => {
     expect(outcome.issue?.[0]?.details?.text).toContain('text/cql');
   });
 
+  test('ActivityDefinition dynamicValue rejects conditional references', async () => {
+    const conditionalReference = 'Practitioner?identifier=123';
+    const resActivityDefinition = await request(app)
+      .post(`/fhir/R4/ActivityDefinition`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'ActivityDefinition',
+        url: 'http://example.com/ActivityDefinition/' + randomUUID(),
+        status: 'active',
+        kind: 'ServiceRequest',
+        name: 'ConditionalReferenceOrder',
+        title: 'Conditional Reference Order',
+        intent: 'order',
+        dynamicValue: [
+          {
+            path: 'performer.reference',
+            expression: { language: 'text/fhirpath', expression: `'${conditionalReference}'` },
+          },
+        ],
+      });
+    expect(resActivityDefinition).toHaveStatus(201);
+
+    const resPlanDefinition = await request(app)
+      .post(`/fhir/R4/PlanDefinition`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'PlanDefinition',
+        title: 'Conditional Reference Plan Definition',
+        status: 'active',
+        action: [
+          {
+            title: 'Conditional reference order',
+            definitionCanonical: (resActivityDefinition.body as ActivityDefinition).url,
+          },
+        ],
+      });
+    expect(resPlanDefinition).toHaveStatus(201);
+
+    const resPatient = await request(app)
+      .post(`/fhir/R4/Patient`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'Patient',
+        name: [{ given: ['Workflow'], family: 'Demo' }],
+      });
+    expect(resPatient).toHaveStatus(201);
+    const patientReference = getReferenceString(resPatient.body as Patient);
+
+    const resApply = await request(app)
+      .post(`/fhir/R4/PlanDefinition/${resPlanDefinition.body.id}/$apply`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [{ name: 'subject', valueString: patientReference }],
+      });
+    expect(resApply).toHaveStatus(400);
+    const outcome = resApply.body as OperationOutcome;
+    expect(outcome.resourceType).toBe('OperationOutcome');
+    expect(outcome.issue?.[0]?.details?.text).toBe(`Conditional reference '${conditionalReference}' is not allowed`);
+    expect(outcome.issue?.[0]?.expression).toStrictEqual(['ServiceRequest.performer[0]']);
+
+    const resSearch = await request(app)
+      .get(`/fhir/R4/ServiceRequest?subject=${patientReference}`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(resSearch).toHaveStatus(200);
+    expect(resSearch.body.entry ?? []).toHaveLength(0);
+  });
+
   test('ActivityDefinition dynamicValue requester and performer', async () => {
     // Apply a plan for Homer Simpson with Alice Smith as the practitioner. The plan has two orders:
     //   Lab order:     requester from %practitioner, performer Springfield Lab

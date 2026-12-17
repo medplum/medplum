@@ -14,8 +14,11 @@ import type {
   ServiceRequest,
   Task,
 } from '@medplum/fhirtypes';
-import { indexSearchParameterBundle } from '../types';
+import { evalFhirPathTyped } from '../fhirpath/parse';
+import { toTypedValue } from '../fhirpath/utils';
+import { indexSearchParameter, indexSearchParameterBundle } from '../types';
 import { indexStructureDefinitionBundle } from '../typeschema/types';
+import { getSearchParameterDetails } from './details';
 import { matchesSearchRequest } from './match';
 import type { SearchRequest } from './search';
 import { Operator, parseSearchRequest } from './search';
@@ -1138,5 +1141,41 @@ describe('Search matching', () => {
       filters: [{ code: 'near', operator: Operator.EQUALS, value: 'foo' }],
     };
     expect(matchesSearchRequest(resource, search1)).toBe(false);
+  });
+
+  test('Re-indexed search parameter uses new expression', () => {
+    const patient: Patient = { resourceType: 'Patient', gender: 'female', birthDate: '2000-01-01' };
+    const search: SearchRequest = {
+      resourceType: 'Patient',
+      filters: [{ code: 'x-reindexed', operator: Operator.EQUALS, value: 'female' }],
+    };
+    const searchParam: SearchParameter = {
+      resourceType: 'SearchParameter',
+      url: 'https://example.com/SearchParameter/x-reindexed',
+      name: 'x-reindexed',
+      status: 'active',
+      description: 'Re-indexed search parameter',
+      code: 'x-reindexed',
+      base: ['Patient'],
+      type: 'token',
+      expression: 'Patient.gender',
+    };
+
+    indexSearchParameter(searchParam);
+    expect(matchesSearchRequest(patient, search)).toBe(true);
+    // Populates the cached search parameter details for the original expression
+    const details1 = getSearchParameterDetails('Patient', searchParam);
+    expect(evalFhirPathTyped(details1.parsedExpression, [toTypedValue(patient)]).map((v) => v.value)).toStrictEqual([
+      'female',
+    ]);
+
+    const updated: SearchParameter = { ...searchParam, expression: 'Patient.birthDate' };
+    indexSearchParameter(updated);
+    expect(matchesSearchRequest(patient, search)).toBe(false);
+    // Stale details would still evaluate the original expression
+    const details2 = getSearchParameterDetails('Patient', updated);
+    expect(evalFhirPathTyped(details2.parsedExpression, [toTypedValue(patient)]).map((v) => v.value)).toStrictEqual([
+      '2000-01-01',
+    ]);
   });
 });

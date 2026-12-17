@@ -111,6 +111,17 @@ describe('Project $init', () => {
     expect(new Set(defaults.map((p) => p.accessPolicy.reference)).size).toBe(defaults.length);
   });
 
+  test('Owner gets default Admin access policy', () =>
+    withTestContext(async () => {
+      const owner = await createServerUser();
+      const { project, membership } = await createProject('Test Owner Policy Project ' + randomUUID(), owner);
+
+      const adminPolicyReference = getDefaultAccessPolicy(project, 'Admin');
+      expect(adminPolicyReference?.reference).toBeDefined();
+      expect(membership.admin).toBe(true);
+      expect(membership.accessPolicy?.reference).toBe(adminPolicyReference?.reference);
+    }));
+
   test('Default ClientApplication access policy', () =>
     withTestContext(async () => {
       const { project, client } = await createProject('Test Client Policy Project ' + randomUUID());

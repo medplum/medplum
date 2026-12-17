@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Hl7Message, streamToBuffer, normalizeErrorString, createReference } from '@medplum/core';
 import type { BotEvent, MedplumClient } from '@medplum/core';
-import { default as SftpClient } from 'ssh2-sftp-client';
+import type SftpClient from 'ssh2-sftp-client';
 import type { ReadStream } from 'ssh2';
 import type { MessageHeader, Patient, Encounter, AllergyIntolerance, Practitioner } from '@medplum/fhirtypes';
+import { connectWithRetry } from '../sftp-utils';
 
 export async function handler(medplum: MedplumClient, event: BotEvent<Hl7Message>): Promise<any> {
   // Read SFTP connection data from project secrets
@@ -16,16 +17,13 @@ export async function handler(medplum: MedplumClient, event: BotEvent<Hl7Message
     throw new Error('Missing required secrets: SFTP_HOST, SFTP_USER, SFTP_PRIVATE_KEY');
   }
 
-  const sftp = new SftpClient();
+  let sftp: SftpClient | undefined;
   try {
     console.log('Connecting to SFTP...');
-    await sftp.connect({
+    sftp = await connectWithRetry({
       host: host,
       username: user,
       privateKey: key,
-      retries: 5,
-      retry_factor: 2,
-      retry_minTimeout: 2000,
     });
 
     // read .adt files from sftp
@@ -44,8 +42,10 @@ export async function handler(medplum: MedplumClient, event: BotEvent<Hl7Message
     console.error(error.message);
     throw error;
   } finally {
-    console.log('Closing SFTP connection');
-    await sftp.end();
+    if (sftp) {
+      console.log('Closing SFTP connection');
+      await sftp.end();
+    }
   }
 }
 

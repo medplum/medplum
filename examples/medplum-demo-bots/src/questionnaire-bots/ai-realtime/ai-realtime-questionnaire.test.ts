@@ -600,3 +600,74 @@ test('Prompt contains the flat schema and only answered form state, minified, te
 
   expect(aiParams.parameter?.find((p) => p.name === 'temperature')?.valueDecimal).toBe(0);
 });
+
+test('Warmup without a questionnaire returns without calling the model', async () => {
+  const medplum = new MockClient();
+  const postSpy = stubAi(medplum, { updates: {} });
+
+  const result = await handler(medplum, {
+    ...buildEvent(''),
+    input: { resourceType: 'Parameters', parameter: [{ name: 'warmup', valueBoolean: true }] },
+  });
+
+  expect(result).toEqual({ resourceType: 'Parameters' });
+  expect(postSpy).not.toHaveBeenCalled();
+});
+
+test('Sends reasoning_effort none only for the default model', async () => {
+  const medplum = new MockClient();
+  const postSpy = stubAi(medplum, { updates: {} });
+  const effort = (call: number): string | undefined =>
+    (postSpy.mock.calls[call][1] as Parameters).parameter?.find((p) => p.name === 'reasoning_effort')?.valueString;
+
+  await handler(medplum, buildEvent('hello'));
+  const custom = buildEvent('hello');
+  custom.input.parameter?.push({ name: 'model', valueString: 'gpt-4o' });
+  await handler(medplum, custom);
+
+  expect(effort(0)).toBe('none');
+  expect(effort(1)).toBeUndefined();
+});
+
+test('Warmup with a questionnaire primes the model with the first-turn prompt prefix', async () => {
+  const medplum = new MockClient();
+  const postSpy = stubAi(medplum, { updates: {} });
+
+  await handler(medplum, {
+    ...buildEvent(''),
+    input: {
+      resourceType: 'Parameters',
+      parameter: [
+        { name: 'warmup', valueBoolean: true },
+        { name: 'questionnaire', valueString: JSON.stringify(questionnaire) },
+      ],
+    },
+  });
+  await handler(medplum, buildEvent('My first name is Jorge'));
+
+  const userMessage = (call: number): string =>
+    JSON.parse(
+      (postSpy.mock.calls[call][1] as Parameters).parameter?.find((p) => p.name === 'messages')?.valueString as string
+    )[1].content;
+  const prefix = userMessage(0).slice(0, userMessage(0).indexOf("User's spoken input:"));
+  expect(postSpy).toHaveBeenCalledTimes(2);
+  expect(userMessage(1).startsWith(prefix)).toBe(true);
+});
+
+test('Warmup succeeds even when priming fails', async () => {
+  const medplum = new MockClient();
+  vi.spyOn(medplum, 'post').mockRejectedValue(new Error('upstream down'));
+
+  const result = await handler(medplum, {
+    ...buildEvent(''),
+    input: {
+      resourceType: 'Parameters',
+      parameter: [
+        { name: 'warmup', valueBoolean: true },
+        { name: 'questionnaire', valueString: JSON.stringify(questionnaire) },
+      ],
+    },
+  });
+
+  expect(result).toEqual({ resourceType: 'Parameters' });
+});

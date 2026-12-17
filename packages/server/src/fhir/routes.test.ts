@@ -773,6 +773,30 @@ describe('FHIR Routes', () => {
     }
   });
 
+  test('searchOnReaderResourceTypes only routes listed resource types to reader', async () => {
+    const token = await initTestAuth({
+      project: { systemSetting: [{ name: 'searchOnReaderResourceTypes', valueString: 'AuditEvent, Provenance' }] },
+    });
+
+    for (const [url, expectReader] of [
+      ['/fhir/R4/AuditEvent?type=rest', true],
+      ['/fhir/R4/Provenance?agent=Practitioner/123', true],
+      ['/fhir/R4/Patient?name=Alice', false],
+    ] as const) {
+      const { readerSpy, writerSpy, restore } = spyOnDatabasePools(shardId);
+      try {
+        const res = await request(app)
+          .get(url)
+          .set('Authorization', 'Bearer ' + token);
+        expect(res).toHaveStatus(200);
+        expect(readerSpy).toHaveBeenCalledTimes(expectReader ? 1 : 0);
+        expect(writerSpy).toHaveBeenCalledTimes(expectReader ? 0 : 1);
+      } finally {
+        restore();
+      }
+    }
+  });
+
   test('readonlyBatchOnReader only routes read-only batches to reader', async () => {
     const token = await initTestAuth({
       project: { systemSetting: [{ name: 'readonlyBatchOnReader', valueBoolean: true }] },

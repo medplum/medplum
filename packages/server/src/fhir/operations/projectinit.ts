@@ -22,7 +22,7 @@ import { requireSuperAdmin } from '../../context';
 import { getLogger } from '../../logger';
 import { getUserByEmailWithoutProject } from '../../oauth/utils';
 import type { DefaultAccessPolicyProfileType } from '../default-access-policies';
-import { DEFAULT_ACCESS_POLICIES } from '../default-access-policies';
+import { DEFAULT_ACCESS_POLICIES, getDefaultAccessPolicy } from '../default-access-policies';
 import type { SystemRepository } from '../repo';
 import { getShardSystemRepo } from '../repo';
 import { PLACEHOLDER_SHARD_ID } from '../sharding';
@@ -142,7 +142,7 @@ export async function createProject(
       // Pre-generate the project ID so the default access policies (which reference the project via
       // meta.project) can be created first, then the Project can be created in a single write with its
       // default policies already set.
-      const projectId = txRepo.generateId();
+      const projectId = txRepo.generateId('Project');
 
       const defaultAccessPolicies = await createDefaultAccessPolicies(txRepo, projectId);
 
@@ -180,7 +180,11 @@ export async function createProject(
           admin.lastName,
           admin.email
         );
-        const membership = await createProjectMembership(txRepo, admin, project, profile, { admin: true });
+        // Same default as an invited admin, so the owner's access is explicit rather than the absence of a policy
+        const membership = await createProjectMembership(txRepo, admin, project, profile, {
+          admin: true,
+          accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        });
         return { project, profile, membership, client };
       }
       return { project, client };

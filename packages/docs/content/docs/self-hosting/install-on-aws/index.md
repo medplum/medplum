@@ -8,6 +8,12 @@ This guide will perform a complete production-ready installation in your AWS env
 
 {{< warning >}}
 
+`@medplum/cdk` is deprecated and will not receive new features. Medplum is moving its infrastructure as code to Terraform.
+
+{{< /warning >}}
+
+{{< warning >}}
+
 This is a complex multi step process, and requires high proficiency with AWS, Node.js, and command line tools.
 
 Medplum strives to make this as easy as possible, but despite our best efforts, it is still challenging.
@@ -47,7 +53,7 @@ _Diagram current as of 7/21/2025_
 
 <p>Use this video guide as you follow the instructions:</p>
 <div class="responsive-iframe-wrapper">
-   <iframe width="560" height="315" src="https://www.youtube.com/embed/_YCYbgb63Y0?si=AiOK7QkAor-FJBxt" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+   <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/_YCYbgb63Y0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 ## Prerequisites

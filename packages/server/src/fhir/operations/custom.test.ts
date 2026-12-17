@@ -4,6 +4,7 @@ import type { WithId } from '@medplum/core';
 import { badRequest, ContentType, createReference, getReferenceString, Logger, parseJWTPayload } from '@medplum/core';
 import type { Bot, OperationDefinition, Patient, Project } from '@medplum/fhirtypes';
 import express from 'express';
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
@@ -170,6 +171,39 @@ describe('Custom operation', () => {
       resourceType: 'Parameters',
       parameter: [{ name: 'result', valueString: 'ok' }],
     });
+  });
+
+  test('Custom operations are not found for super admins', async () => {
+    const { accessToken: superAdminToken } = await createTestProject({
+      superAdmin: true,
+      withAccessToken: true,
+      membership: { admin: true },
+    });
+    const code = `operation-${randomUUID()}`;
+    await createBotOperation(code, `exports.handler = async () => ({ result: 'ok' });`, {
+      parameter: [{ use: 'out', name: 'result', type: 'string', min: 1, max: '1' }],
+    });
+
+    const res1 = await request(app)
+      .post(`/fhir/R4/$${code}`)
+      .set('Authorization', 'Bearer ' + superAdminToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({});
+    expect(res1).toHaveStatus(404);
+
+    // A resource that does not exist is still not found
+    const res2 = await request(app)
+      .get(`/fhir/R4/Patient/${randomUUID()}`)
+      .set('Authorization', 'Bearer ' + superAdminToken);
+    expect(res2).toHaveStatus(404);
+
+    // The project's members still call it
+    const res3 = await request(app)
+      .post(`/fhir/R4/$${code}`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({});
+    expect(res3).toHaveStatus(200);
   });
 
   test('Bot run by a caller with SMART scopes is logged', async () => {

@@ -19,7 +19,8 @@ import { DOSESPOT_CLINIC_FAVORITE_ID_SYSTEM, useDoseSpotClinicFormulary } from '
 import type { CodeableConcept, MedicationKnowledge } from '@medplum/fhirtypes';
 import { AsyncAutocomplete, useMedplum } from '@medplum/react';
 import { IconPlus } from '@tabler/icons-react';
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { showErrorNotification } from '../../utils/notifications';
 import { FavoriteMedicationsTable } from './FavoriteMedicationsTable';
 

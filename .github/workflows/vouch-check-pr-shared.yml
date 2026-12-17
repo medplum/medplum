@@ -122,11 +122,13 @@ jobs:
           echo "has-label=$HAS_LABEL" >> "$GITHUB_OUTPUT"
 
       # Sparse-checkout of the base ref only, never untrusted PR code, so
-      # this is just pulling a maintainer-controlled template file.
+      # this is just pulling a maintainer-controlled template file. Nothing
+      # after this runs git, so the write token isn't left in .git/config.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.vouch.outputs.status == 'allowed' && steps.label-check.outputs.has-label == 'false'
         with:
           sparse-checkout: .github/pr-unvouched-message
+          persist-credentials: false
 
       # Not part of the vouch action, so it doesn't get dry-run for free --
       # gated on the same VOUCH_DRY_RUN repo variable by hand.

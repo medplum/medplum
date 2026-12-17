@@ -7,6 +7,7 @@ import { ContentType, createReference } from '@medplum/core';
 import type {
   Coding,
   Encounter,
+  Organization,
   Patient,
   Practitioner,
   Reference,
@@ -21,7 +22,7 @@ import type {
   LabOrganization,
   TestCoding,
 } from '@medplum/health-gorilla-core';
-import { LabOrderValidationError, NPI_SYSTEM } from '@medplum/health-gorilla-core';
+import { HEALTH_GORILLA_SYSTEM, LabOrderValidationError, NPI_SYSTEM } from '@medplum/health-gorilla-core';
 import { HealthGorillaLabOrderProvider, useHealthGorillaLabOrder } from '@medplum/health-gorilla-react';
 import type { AsyncAutocompleteOption } from '@medplum/react';
 import {
@@ -36,7 +37,9 @@ import {
 import type { JSX } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
+import { relinkChargeItemToLabOrder } from '../../utils/chargeitems';
 import { addDiagnosesToEncounter } from '../../utils/encounter';
+import { getBotErrorMessage } from '../../utils/errors';
 import type { LabOrderDraftDefaults } from '../../utils/labOrderDraft';
 import { getLabOrderDraftDefaults, saveLabOrderDraft } from '../../utils/labOrderDraft';
 import { showErrorNotification } from '../../utils/notifications';
@@ -99,6 +102,7 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
   const [requester, setRequester] = useState<Practitioner | undefined>(medplum.getProfile() as Practitioner);
   const defaultPatientResource = useResource(defaultPatient);
   const [patient, setPatient] = useState<Patient | undefined>(defaultPatientResource);
+  const [requestingLocation, setRequestingLocation] = useState<Organization | undefined>();
   const [draftDefaults, setDraftDefaults] = useState<LabOrderDraftDefaults | undefined>();
   const tests = defaultTests ?? draftDefaults?.tests;
   const performingLab = defaultPerformingLab ?? draftDefaults?.performingLab;
@@ -107,6 +111,7 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
   const labOrderReturn = useHealthGorillaLabOrder({
     patient,
     requester,
+    requestingLocation,
   });
 
   const {
@@ -182,6 +187,9 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
     if (draftDefaults.requester) {
       setRequester(draftDefaults.requester);
     }
+    if (draftDefaults.requestingLocation) {
+      setRequestingLocation(draftDefaults.requestingLocation);
+    }
     for (const test of draftDefaults.tests) {
       const metadata = draftDefaults.testMetadata[test.code];
       if (metadata) {
@@ -220,6 +228,17 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
     }
   }, [patientId, medplum]);
 
+  useEffect(() => {
+    if (!isSubmitting) {
+      return undefined;
+    }
+    const warnBeforeUnload = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
+  }, [isSubmitting]);
+
   const submitOrder = async (): Promise<void> => {
     try {
       setIsSubmitting(true);
@@ -255,6 +274,15 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
       }
       await sendLabOrderToHealthGorilla(medplum, serviceRequest);
 
+      if (taskResource && encounterResource) {
+        await relinkChargeItemToLabOrder(
+          medplum,
+          createReference(encounterResource),
+          taskResource.focus?.reference,
+          serviceRequest
+        ).catch(showErrorNotification);
+      }
+
       if (draftOrder?.id) {
         // The resumed draft has been superseded by the order that was just sent.
         try {
@@ -274,7 +302,7 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
       onSubmitLabOrder({ ...serviceRequest, status: 'active' });
     } catch (error) {
       setCreateError({ generic: error });
-      showErrorNotification(error);
+      showErrorNotification(getBotErrorMessage(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -284,7 +312,7 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
     try {
       setIsSavingDraft(true);
       setCreateError(undefined);
-      const saved = await saveLabOrderDraft(medplum, { ...state, patient, requester }, draftOrder);
+      const saved = await saveLabOrderDraft(medplum, { ...state, patient, requester, requestingLocation }, draftOrder);
       showNotification({ title: 'Draft Saved', message: 'The lab order was saved as a draft.', color: 'green' });
       onSaveDraft?.(saved);
     } catch (error) {
@@ -332,6 +360,21 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
                 name="patient"
                 defaultValue={patient}
                 onChange={setPatient}
+              />
+            </Input.Wrapper>
+            <Input.Wrapper
+              label="Practice location"
+              description="The location the order is placed from. Its address, phone and fax print on the requisition."
+            >
+              <ResourceInput<Organization>
+                resourceType="Organization"
+                name="requestingLocation"
+                defaultValue={draftDefaults?.requestingLocation}
+                onChange={setRequestingLocation}
+                searchCriteria={{
+                  identifier: `${HEALTH_GORILLA_SYSTEM}|`,
+                  type: `${HEALTH_GORILLA_SYSTEM}/fhir/organization-type|PRL`,
+                }}
               />
             </Input.Wrapper>
             <PerformingLabInput

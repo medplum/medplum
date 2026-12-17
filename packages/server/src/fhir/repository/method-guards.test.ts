@@ -55,6 +55,7 @@ const unguardedMembers = new Set<PropertyKey>([
  */
 const knownPrivateMembers = new Set<PropertyKey>([
   'resourceCap',
+  'fhirRateLimiter',
   'getProjectById',
   'readResourceImpl',
   'readResourceFromDatabase',
@@ -66,6 +67,7 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'handleStorage',
   'writeToDatabase',
   'checkExistingResource',
+  'readDeletedVersion',
   'canUpdateExisting',
   'isNotModified',
   'getPermittedProjectIds',
@@ -95,18 +97,19 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'getCacheEntries',
   'cacheEntryOnShard',
   'setCacheEntry',
-  'deleteCacheEntry',
   'deleteCacheEntries',
   'createTransactionScopedRepo',
   'scopeFor',
   'connectionFor',
   'assertShardReachable',
   'callbackTarget',
+  'queueCacheWrite',
   'boundEntry',
   'inOwnTransaction',
-  'recordCacheAccess',
+  'recordCacheRead',
   'assertUsable',
   'authorizeBinarySecurityContext',
+  'canReadBinarySecurityContext',
   'shouldAddBackgroundJobs',
   'redactWriteResult',
 ]);
@@ -192,6 +195,11 @@ const guardedInvocations: MethodInvocation[] = [
       }),
   },
   { name: 'recordFhirQuota', kind: 'method', invoke: (repo) => repo.recordFhirQuota(1) },
+  {
+    name: 'withPrepaidFhirQuota',
+    kind: 'method',
+    invoke: (repo) => repo.withPrepaidFhirQuota(1, async () => undefined),
+  },
 
   // Reads
   {
@@ -220,10 +228,16 @@ const guardedInvocations: MethodInvocation[] = [
     invoke: (repo) => repo.readVersion<Patient>('Patient', guardedPatient.id, NIL),
   },
   {
+    name: 'readCompleteResource',
+    kind: 'method',
+    invoke: (repo) => repo.readCompleteResource<Patient>('Patient', guardedPatient.id),
+  },
+  {
     name: 'canPerformInteractionById',
     kind: 'method',
     invoke: (repo) => repo.canPerformInteractionById(AccessPolicyInteraction.READ, 'Patient', guardedPatient.id),
   },
+  { name: 'toCallerView', kind: 'method', invoke: (repo) => repo.toCallerView(guardedPatient) },
 
   // Writes
   {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import { createReference, getDateProperty, Operator } from '@medplum/core';
-import type { ClientApplication, Login } from '@medplum/fhirtypes';
+import type { ClientApplication, Login, SmartAppLaunch } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { URL } from 'node:url';
 import { getConfig } from '../config/loader';
@@ -12,7 +12,7 @@ import { getProjectScopedUrl } from '../util/url';
 import { getClientRedirectUri } from './clients';
 import type { MedplumIdTokenClaims } from './keys';
 import { generateSecret, verifyJwt } from './keys';
-import { getClientApplication } from './utils';
+import { getClientApplication, isValidLaunchForMembership } from './utils';
 
 /*
  * Handles the OAuth/OpenID Authorization Endpoint.
@@ -107,7 +107,7 @@ async function validateAuthorizeRequest(req: Request, res: Response, params: Rec
     sendErrorRedirect(res, redirectUri, 'invalid_request', 'Missing code challenge method', state);
     return false;
   }
-  if (params.launch && !(await isValidLaunch(params.launch))) {
+  if (params.launch && !(await isValidLaunch(params.launch, client))) {
     sendErrorRedirect(res, redirectUri, 'invalid_request', 'Invalid launch', state);
     return false;
   }
@@ -121,6 +121,11 @@ async function validateAuthorizeRequest(req: Request, res: Response, params: Rec
   }
 
   if (prompt !== 'login' && existingLogin) {
+    if (params.launch && !(await isValidLaunchForLogin(params.launch, existingLogin))) {
+      sendErrorRedirect(res, redirectUri, 'invalid_request', 'Invalid launch', state);
+      return false;
+    }
+
     // Each authorization is its own grant, so create a new Login rather than overwriting per-request
     // state (code, nonce, PKCE, refresh secret) that the existing session still depends on.
     const systemRepo = getGlobalSystemRepo();
@@ -191,15 +196,40 @@ function isValidAudience(aud: string | undefined): boolean {
 }
 
 /**
- * Returns true if the launch parameter is valid.
+ * Returns true if the launch parameter is valid for the client.
  * @param launch - The launch parameter (which is a SmartAppLaunch ID).
+ * @param client - The client application.
  * @returns True if the launch is valid; false otherwise.
  */
-async function isValidLaunch(launch: string): Promise<boolean> {
+async function isValidLaunch(launch: string, client: ClientApplication): Promise<boolean> {
+  if (!client.meta?.project) {
+    // Standard clients have no project, and sign-in checks the launch
+    return true;
+  }
   const systemRepo = getGlobalSystemRepo();
   try {
-    await systemRepo.readResource('SmartAppLaunch', launch);
-    return true;
+    const smartAppLaunch = await systemRepo.readResource<SmartAppLaunch>('SmartAppLaunch', launch);
+    return smartAppLaunch.meta?.project === client.meta.project;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns true if the launch parameter is valid for the user of an existing login.
+ * @param launch - The launch parameter (which is a SmartAppLaunch ID).
+ * @param login - The existing login.
+ * @returns True if the launch is valid; false otherwise.
+ */
+async function isValidLaunchForLogin(launch: string, login: Login): Promise<boolean> {
+  if (!login.membership) {
+    return false;
+  }
+  const systemRepo = getGlobalSystemRepo();
+  try {
+    const smartAppLaunch = await systemRepo.readResource<SmartAppLaunch>('SmartAppLaunch', launch);
+    const membership = await systemRepo.readReference(login.membership);
+    return isValidLaunchForMembership(smartAppLaunch, membership);
   } catch {
     return false;
   }

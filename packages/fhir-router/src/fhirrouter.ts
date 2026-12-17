@@ -49,6 +49,7 @@ export type FhirRequestConfig = {
   graphqlMaxSearches?: number;
   readonlyBatchOnReader?: boolean;
   searchOnReader?: boolean;
+  searchOnReaderResourceTypes?: string[];
   transactions?: boolean;
 };
 
@@ -151,6 +152,7 @@ function setSearchRepositoryMode(
   }
   if (
     req.config?.searchOnReader ||
+    req.config?.searchOnReaderResourceTypes?.includes(searchRequest.resourceType) ||
     (req.config?.chainedSearchOnReader && searchRequest.filters?.some(isChainedSearchFilter))
   ) {
     repo.setMode(RepositoryMode.READER);
@@ -402,7 +404,12 @@ export class FhirRouter extends EventTarget {
   }
 }
 
-function parseIfMatchHeader(ifMatch: string | undefined): string | undefined {
+/**
+ * Parses the version ID out of an `If-Match` header, such as `W/"3"`.
+ * @param ifMatch - The raw `If-Match` header value.
+ * @returns The version ID, or undefined if the header is missing or malformed.
+ */
+export function parseIfMatchHeader(ifMatch: string | undefined): string | undefined {
   if (!ifMatch) {
     return undefined;
   }

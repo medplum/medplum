@@ -127,12 +127,19 @@ export interface Bot {
   photo?: Attachment;
 
   /**
-   * A schedule for the bot to be executed.
+   * A schedule for the bot to be executed. A string schedule is a
+   * five-field cron expression; bots run at most once a minute, so a
+   * seconds field is not supported. The Timing schedule, cronTiming, is
+   * deprecated and will be removed in v6; use cronString instead.
+   * @deprecated
    */
   cronTiming?: Timing;
 
   /**
-   * A schedule for the bot to be executed.
+   * A schedule for the bot to be executed. A string schedule is a
+   * five-field cron expression; bots run at most once a minute, so a
+   * seconds field is not supported. The Timing schedule, cronTiming, is
+   * deprecated and will be removed in v6; use cronString instead.
    */
   cronString?: string;
 
@@ -213,7 +220,10 @@ export interface Bot {
 }
 
 /**
- * A schedule for the bot to be executed.
+ * A schedule for the bot to be executed. A string schedule is a
+ * five-field cron expression; bots run at most once a minute, so a
+ * seconds field is not supported. The Timing schedule, cronTiming, is
+ * deprecated and will be removed in v6; use cronString instead.
  */
 export type BotCron = string | Timing;
 

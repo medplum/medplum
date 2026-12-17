@@ -4,12 +4,15 @@ import type { SearchRequest, WithId } from '@medplum/core';
 import {
   AccessPolicyInteraction,
   createReference,
+  deepClone,
   encodeBase64,
   getReferenceString,
   LOINC,
   normalizeErrorString,
+  OperationOutcomeError,
   Operator,
   parseSearchRequest,
+  tooManyRequests,
 } from '@medplum/core';
 import type {
   AccessPolicy,
@@ -31,6 +34,8 @@ import type {
   ProjectMembership,
   Quantity,
   Questionnaire,
+  Reference,
+  RelatedPerson,
   ServiceRequest,
   SmartAppLaunch,
   StructureDefinition,
@@ -45,11 +50,12 @@ import { initAppServices, shutdownApp } from '../app';
 import { registerNew } from '../auth/register';
 import { loadTestConfig } from '../config/loader';
 import { DatabaseMode, getDatabasePool } from '../database';
-import { globalLogger } from '../logger';
+import { getLogger, globalLogger } from '../logger';
 import { tryLogin } from '../oauth/utils';
 import type { TestProjectOptions } from '../test.setup';
 import { addTestUser, createTestProject, withTestContext } from '../test.setup';
 import { buildAccessPolicy, getRepoForLogin, getRepoForProject } from './accesspolicy';
+import { DEFAULT_ACCESS_POLICIES } from './default-access-policies';
 import type { SystemRepository } from './repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from './repo';
 import type { RepositoryContext } from './repository/repository-context';
@@ -1132,7 +1138,7 @@ describe('AccessPolicy', () => {
       });
     }));
 
-  test.skip('Readonly choice-of-type fields on write', () =>
+  test('Readonly choice-of-type fields on write', () =>
     withTestContext(async () => {
       const patient = await systemRepo.createResource<Patient>({
         resourceType: 'Patient',
@@ -1203,7 +1209,7 @@ describe('AccessPolicy', () => {
       expect(patient.identifier).toBeUndefined();
     }));
 
-  test.skip('Try to create with readonly choice-of-type property', () =>
+  test('Try to create with readonly choice-of-type property', () =>
     withTestContext(async () => {
       const accessPolicy: AccessPolicy = {
         resourceType: 'AccessPolicy',
@@ -1345,16 +1351,16 @@ describe('AccessPolicy', () => {
       expect(bundle2.entry?.length).toStrictEqual(1);
     }));
 
-  test.skip('Try to remove readonly choice-of-type property', () =>
+  test('Try to remove readonly choice-of-type property', () =>
     withTestContext(async () => {
-      // Create a patient with an identifier
+      // Create a patient with multipleBirth[x]
       const patient1 = await systemRepo.createResource<Patient>({
         resourceType: 'Patient',
         name: [{ given: ['Identifier'], family: 'Test' }],
         multipleBirthInteger: 2,
       });
 
-      // AccessPolicy with Patient.identifier readonly
+      // AccessPolicy with Patient.multipleBirth[x] readonly
       const accessPolicy: AccessPolicy = {
         resourceType: 'AccessPolicy',
         resource: [
@@ -1648,6 +1654,282 @@ describe('AccessPolicy', () => {
       expect(await repo2.canPerformInteractionById(AccessPolicyInteraction.UPDATE, 'Patient', randomUUID())).toBe(
         false
       );
+    }));
+
+  describe('toCallerView', () => {
+    const accessPolicy: AccessPolicy = {
+      resourceType: 'AccessPolicy',
+      resource: [{ resourceType: 'Patient', criteria: 'Patient?gender=female', hiddenFields: ['birthDate'] }],
+    };
+
+    function makePatient(overrides?: Partial<Patient>): WithId<Patient> {
+      return {
+        resourceType: 'Patient',
+        id: randomUUID(),
+        meta: { project: testProject.id, author: { reference: 'Practitioner/123' } },
+        gender: 'female',
+        birthDate: '2000-01-01',
+        ...overrides,
+      };
+    }
+
+    test('Removes hidden fields and meta fields without modifying the input', async () => {
+      const patient = makePatient();
+      const original = deepClone(patient);
+      const repo = getRepository({ projects: [testProject], accessPolicy });
+
+      const view = await repo.toCallerView(patient);
+      expect(view.id).toStrictEqual(patient.id);
+      expect(view.gender).toStrictEqual('female');
+      expect(view.birthDate).toBeUndefined();
+      expect(view.meta?.project).toBeUndefined();
+      expect(view.meta?.author).toBeUndefined();
+      expect(patient).toStrictEqual(original);
+    });
+
+    test('Keeps meta fields in extended mode', async () => {
+      const patient = makePatient();
+      const repo = getRepository({ projects: [testProject], accessPolicy, extendedMode: true });
+
+      const view = await repo.toCallerView(patient);
+      expect(view.birthDate).toBeUndefined();
+      expect(view.meta).toStrictEqual(patient.meta);
+    });
+
+    test.each<[string, Partial<Patient>]>([
+      ['outside the access policy', { gender: 'male' }],
+      ['in another project', { meta: { project: randomUUID() } }],
+      ['without a project', { meta: {} }],
+    ])('Returns only the type and id of a resource %s', async (_, overrides) => {
+      const patient = makePatient(overrides);
+      const repo = getRepository({ projects: [testProject], accessPolicy });
+
+      expect(await repo.toCallerView(patient)).toStrictEqual({ resourceType: 'Patient', id: patient.id });
+    });
+
+    test('Returns the full resource to a super admin', async () => {
+      const patient = makePatient({ meta: {} });
+      const repo = getRepository({ superAdmin: true, extendedMode: true });
+
+      const view = await repo.toCallerView(patient);
+      expect(view).toStrictEqual(patient);
+      expect(view).not.toBe(patient);
+    });
+
+    test('Matches what the caller reads, including from linked projects', () =>
+      withTestContext(async () => {
+        const { project: exportingProject } = await createTestProject({
+          project: { exportedResourceType: ['ClientApplication'] },
+        });
+        const { project: nonExportingProject } = await createTestProject({
+          project: { exportedResourceType: ['Patient'] },
+        });
+        const { project, repo } = await createTestProject({
+          withRepo: true,
+          project: {
+            link: [{ project: createReference(exportingProject) }, { project: createReference(nonExportingProject) }],
+          },
+          accessPolicy: {
+            resourceType: 'AccessPolicy',
+            resource: [{ resourceType: 'ClientApplication', hiddenFields: ['secret'] }],
+          },
+        });
+
+        const createClient = (projectId: string): Promise<WithId<ClientApplication>> =>
+          systemRepo.createResource<ClientApplication>({
+            resourceType: 'ClientApplication',
+            meta: { project: projectId },
+            name: 'Test Client',
+            secret: randomUUID(),
+          });
+
+        for (const client of [await createClient(project.id), await createClient(exportingProject.id)]) {
+          const view = await repo.toCallerView(client);
+          expect(view.name).toStrictEqual('Test Client');
+          expect(view.secret).toBeUndefined();
+          expect(view).toStrictEqual(await repo.readResource<ClientApplication>('ClientApplication', client.id));
+        }
+
+        const unexported = await createClient(nonExportingProject.id);
+        await expect(repo.readResource('ClientApplication', unexported.id)).rejects.toThrow('Not found');
+        expect(await repo.toCallerView(unexported)).toStrictEqual({
+          resourceType: 'ClientApplication',
+          id: unexported.id,
+        });
+      }));
+
+    test('Checks the security context of a Binary as a read does', () =>
+      withTestContext(async () => {
+        const { project, repo } = await createTestProject({
+          withRepo: true,
+          accessPolicy: {
+            resourceType: 'AccessPolicy',
+            resource: [{ resourceType: 'Binary' }, { resourceType: 'Patient', criteria: 'Patient?gender=female' }],
+          },
+        });
+
+        const createPatient = (gender: Patient['gender']): Promise<WithId<Patient>> =>
+          systemRepo.createResource<Patient>({ resourceType: 'Patient', meta: { project: project.id }, gender });
+        const createBinary = (securityContext?: Binary['securityContext']): Promise<WithId<Binary>> =>
+          systemRepo.createResource<Binary>({
+            resourceType: 'Binary',
+            meta: { project: project.id },
+            contentType: 'text/plain',
+            securityContext,
+          });
+
+        const readablePatient = await createPatient('female');
+        const unreadablePatient = await createPatient('male');
+        const deletedPatient = await createPatient('female');
+        const organization = await systemRepo.createResource<Organization>({
+          resourceType: 'Organization',
+          meta: { project: project.id },
+          name: 'Test Organization',
+        });
+
+        const readable = [await createBinary(), await createBinary(createReference(readablePatient))];
+        const unreadable = [
+          await createBinary(createReference(unreadablePatient)),
+          await createBinary(createReference(deletedPatient)),
+          await createBinary(createReference(organization)),
+        ];
+        await systemRepo.deleteResource('Patient', deletedPatient.id);
+
+        for (const binary of readable) {
+          expect(await repo.toCallerView(binary)).toStrictEqual(await repo.readResource<Binary>('Binary', binary.id));
+        }
+        for (const binary of unreadable) {
+          await expect(repo.readResource('Binary', binary.id)).rejects.toThrow();
+          expect(await repo.toCallerView(binary)).toStrictEqual({ resourceType: 'Binary', id: binary.id });
+        }
+
+        // Not storable, since a write rejects it, but toCallerView accepts any resource
+        const binaryContext = { ...readable[0], securityContext: { reference: `Binary/${readable[0].id}` } };
+        expect(await repo.toCallerView(binaryContext)).toStrictEqual({ resourceType: 'Binary', id: readable[0].id });
+      }));
+
+    test('Rethrows Binary security context errors other than a denied read', async () => {
+      const binary: WithId<Binary> = {
+        resourceType: 'Binary',
+        id: randomUUID(),
+        meta: { project: testProject.id },
+        contentType: 'text/plain',
+        securityContext: { reference: `Patient/${randomUUID()}` },
+      };
+      const repo = getRepository({ projects: [testProject] });
+      const readSpy = vi
+        .spyOn(Repository.prototype, 'readReference')
+        .mockRejectedValueOnce(new OperationOutcomeError(tooManyRequests));
+      try {
+        await expect(repo.toCallerView(binary)).rejects.toThrow(OperationOutcomeError);
+        expect(readSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        readSpy.mockRestore();
+      }
+    });
+  });
+
+  test('Hidden fields include primitive extensions', () =>
+    withTestContext(async () => {
+      const patient = await systemRepo.createResource({
+        resourceType: 'Patient',
+        name: [
+          {
+            given: ['Alice', 'Beth'],
+            _given: [null, { id: 'given-id', extension: [{ url: 'https://example.com/ext', valueString: 'Beth' }] }],
+            family: 'Smith',
+            _family: { extension: [{ url: 'https://example.com/ext', valueString: 'Smith' }] },
+          },
+        ],
+        birthDate: '1974-12-25',
+        _birthDate: {
+          extension: [
+            {
+              url: 'http://hl7.org/fhir/StructureDefinition/patient-birthTime',
+              valueDateTime: '1974-12-25T14:35:45-05:00',
+            },
+          ],
+        },
+        _deceasedBoolean: { extension: [{ url: 'https://example.com/ext', valueString: 'unknown' }] },
+      } as unknown as Patient);
+
+      const repo2 = getRepository({
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [
+            {
+              resourceType: 'Patient',
+              hiddenFields: ['birthDate', 'name.family', 'name.given.extension', 'deceased[x]'],
+            },
+          ],
+        },
+      });
+
+      const readResource = await repo2.readResource<Patient>('Patient', patient.id);
+      expect(readResource).toStrictEqual({
+        resourceType: 'Patient',
+        id: patient.id,
+        meta: expect.any(Object),
+        name: [{ given: ['Alice', 'Beth'], _given: [null, { id: 'given-id' }] }],
+      });
+    }));
+
+  test('Readonly fields include primitive extensions', () =>
+    withTestContext(async () => {
+      const birthTime = (valueDateTime: string): Record<string, unknown> => ({
+        extension: [{ url: 'http://hl7.org/fhir/StructureDefinition/patient-birthTime', valueDateTime }],
+      });
+
+      const patient = await systemRepo.createResource({
+        resourceType: 'Patient',
+        birthDate: '1974-12-25',
+        _birthDate: birthTime('1974-12-25T14:35:45-05:00'),
+      } as Patient);
+
+      const repo2 = getRepository({
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [{ resourceType: 'Patient', readonlyFields: ['birthDate'] }],
+        },
+      });
+
+      const writeResource = await repo2.updateResource({
+        ...patient,
+        active: true,
+        _birthDate: birthTime('2000-01-01T00:00:00Z'),
+      } as Patient);
+      expect(writeResource).toMatchObject({
+        active: true,
+        birthDate: '1974-12-25',
+        _birthDate: birthTime('1974-12-25T14:35:45-05:00'),
+      });
+    }));
+
+  test('Readonly fields restore falsy values', () =>
+    withTestContext(async () => {
+      const patient = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        active: false,
+        multipleBirthInteger: 0,
+      });
+
+      const repo2 = getRepository({
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [{ resourceType: 'Patient', readonlyFields: ['active', 'multipleBirth[x]'] }],
+        },
+      });
+
+      // A missing `active` means active, so dropping the stored `false` would reactivate the Patient
+      const writeResource = await repo2.updateResource<Patient>({
+        ...patient,
+        active: true,
+        multipleBirthInteger: undefined,
+        multipleBirthBoolean: true,
+      });
+      expect(writeResource.active).toBe(false);
+      expect(writeResource.multipleBirthInteger).toBe(0);
+      expect(writeResource.multipleBirthBoolean).toBeUndefined();
     }));
 
   test('Hidden fields on possible missing values', () =>
@@ -2046,6 +2328,200 @@ describe('AccessPolicy', () => {
       await expect(repo2.readResource<Patient>('Patient', p3.id)).rejects.toThrow('Not found');
     }));
 
+  test('Default RelatedPerson policy limits RelatedPerson writes to own profile', () =>
+    withTestContext(async () => {
+      const adminRepo = getRepository({
+        projects: [testProject],
+        strictMode: true,
+        extendedMode: true,
+      });
+      const patient = await adminRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const otherPatient = await adminRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const relatedPerson: RelatedPerson = { resourceType: 'RelatedPerson', patient: createReference(patient) };
+      const self = await adminRepo.createResource(relatedPerson);
+      const other = await adminRepo.createResource(relatedPerson);
+      const accessPolicy = await adminRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        ...DEFAULT_ACCESS_POLICIES.RelatedPerson(),
+      });
+      const membership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(testProject),
+        profile: createReference(self),
+        access: [
+          {
+            policy: createReference(accessPolicy),
+            parameter: [{ name: 'patient', valueReference: createReference(patient) }],
+          },
+        ],
+      });
+      const repo = await getRepoForLogin({
+        login: { resourceType: 'Login' } as Login,
+        membership,
+        project: testProject,
+        userConfig: {} as UserConfiguration,
+      });
+
+      const updated = await repo.updateResource({ ...self, active: false });
+      expect(updated.active).toBe(false);
+      await expect(repo.updateResource({ ...updated, patient: createReference(otherPatient) })).rejects.toThrow(
+        'Forbidden'
+      );
+      await expect(repo.deleteResource('RelatedPerson', self.id)).rejects.toThrow('Forbidden');
+      await expect(repo.updateResource({ ...other, active: false })).rejects.toThrow('Forbidden');
+    }));
+
+  describe('Default policy Communication access', () => {
+    let adminRepo: Repository;
+    let patient: Reference<Patient>;
+    let otherPatient: Reference<Patient>;
+    let practitioner: Reference<Practitioner>;
+
+    beforeEach(async () => {
+      adminRepo = getRepository({ projects: [testProject], strictMode: true, extendedMode: true });
+      patient = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
+      otherPatient = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
+      practitioner = createReference(await adminRepo.createResource<Practitioner>({ resourceType: 'Practitioner' }));
+    });
+
+    async function login(
+      profileType: 'Patient' | 'RelatedPerson',
+      profile: ProjectMembership['profile']
+    ): Promise<Repository> {
+      const accessPolicy = await adminRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        ...DEFAULT_ACCESS_POLICIES[profileType](),
+      });
+      const membership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(testProject),
+        profile,
+        access: [{ policy: createReference(accessPolicy), parameter: [{ name: 'patient', valueReference: patient }] }],
+      });
+      return getRepoForLogin({
+        login: { resourceType: 'Login' } as Login,
+        membership,
+        project: testProject,
+        userConfig: {} as UserConfiguration,
+      });
+    }
+
+    function message(
+      sender: Communication['sender'],
+      recipient: Communication['recipient'],
+      extra?: Partial<Communication>
+    ): Communication {
+      return { resourceType: 'Communication', status: 'in-progress', sender, recipient, ...extra };
+    }
+
+    test('Patient can only mark received messages read', () =>
+      withTestContext(async () => {
+        const repo = await login('Patient', patient);
+        const thread = await adminRepo.createResource(
+          message(practitioner, [patient, practitioner], { subject: patient, sent: '2026-01-01T00:00:00Z' })
+        );
+        const received = await adminRepo.createResource(
+          message(practitioner, [patient], { partOf: [createReference(thread)], payload: [{ contentString: 'a' }] })
+        );
+
+        await expect(repo.createResource(message(practitioner, [patient]))).rejects.toThrow('Forbidden');
+        await expect(repo.deleteResource('Communication', received.id)).rejects.toThrow('Forbidden');
+
+        const edited = await repo.updateResource({
+          ...received,
+          meta: { ...received.meta, tag: [{ code: 'x' }] },
+          payload: [{ contentString: 'b' }],
+          _status: { extension: [{ url: 'https://example.com/x', valueString: 'x' }] },
+        } as Communication);
+        expect(edited.payload).toStrictEqual(received.payload);
+        expect(edited.meta?.tag).toBeUndefined();
+        expect((edited as Communication & { _status?: unknown })._status).toBeUndefined();
+
+        const retracted = await adminRepo.createResource(
+          message(practitioner, [patient], { status: 'entered-in-error' })
+        );
+        await expect(repo.updateResource({ ...retracted, status: 'completed' })).rejects.toThrow('Forbidden');
+
+        const read = await repo.updateResource({ ...received, status: 'completed', received: '2026-01-02T00:00:00Z' });
+        expect(read.status).toBe('completed');
+        await expect(repo.updateResource({ ...read, status: 'in-progress' })).rejects.toThrow('Forbidden');
+        await expect(repo.updateResource({ ...read, received: undefined })).rejects.toThrow('Forbidden');
+
+        const touched = await repo.patchResource<Communication>('Communication', thread.id, [
+          { op: 'add', path: '/sent', value: '2026-01-03T00:00:00Z' },
+        ]);
+        expect(touched.sent).toBe('2026-01-03T00:00:00Z');
+        const backdated = await repo.patchResource<Communication>('Communication', thread.id, [
+          { op: 'replace', path: '/sent', value: '2026-01-02T00:00:00Z' },
+        ]);
+        expect(backdated.sent).toBe('2026-01-02T00:00:00Z');
+        await expect(
+          repo.patchResource('Communication', thread.id, [
+            { op: 'replace', path: '/sent', value: '9999-01-01T00:00:00Z' },
+          ])
+        ).rejects.toThrow('Forbidden');
+
+        await expect(
+          repo.createResource(message(patient, [practitioner], { subject: patient, partOf: [createReference(thread)] }))
+        ).resolves.toBeDefined();
+        await expect(repo.createResource(message(patient, [otherPatient]))).rejects.toThrow('Forbidden');
+        await expect(
+          repo.createResource(message(patient, [{ type: 'Patient', identifier: { value: 'other' } }]))
+        ).rejects.toThrow('Forbidden');
+
+        const own = await repo.createResource(message(patient, [patient]));
+        await expect(repo.updateResource({ ...own, sender: practitioner })).rejects.toThrow('Forbidden');
+      }));
+
+    test('Patient can record read state on a received thread header', () =>
+      withTestContext(async () => {
+        const repo = await login('Patient', patient);
+        const readState = (lastReadAt: string): Communication['extension'] => [
+          {
+            url: 'https://medplum.com/fhir/StructureDefinition/thread-read-state',
+            extension: [
+              { url: 'participant', valueReference: patient },
+              { url: 'lastReadAt', valueDateTime: lastReadAt },
+            ],
+          },
+        ];
+        const thread = await adminRepo.createResource(
+          message(practitioner, [patient, practitioner], { extension: readState('2026-01-01T00:00:00Z') })
+        );
+
+        const updated = await repo.updateResource({ ...thread, extension: readState('2026-01-02T00:00:00Z') });
+        expect(updated.extension).toStrictEqual(readState('2026-01-02T00:00:00Z'));
+      }));
+
+    test('Patient with a Patient account can send messages', () =>
+      withTestContext(async () => {
+        const guarantor = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
+        const stored = await systemRepo.readReference(patient);
+        await systemRepo.updateResource({ ...stored, meta: { ...stored.meta, accounts: [guarantor] } });
+        const repo = await login('Patient', patient);
+
+        await expect(repo.createResource(message(patient, [practitioner]))).resolves.toBeDefined();
+      }));
+
+    test('RelatedPerson sends messages as self, about their patient', () =>
+      withTestContext(async () => {
+        const self = createReference(
+          await adminRepo.createResource<RelatedPerson>({ resourceType: 'RelatedPerson', patient })
+        );
+        const repo = await login('RelatedPerson', self);
+
+        await expect(repo.createResource(message(self, [patient, practitioner]))).resolves.toBeDefined();
+        await expect(repo.createResource(message(patient, [practitioner]))).rejects.toThrow('Forbidden');
+        await expect(repo.createResource(message(self, [practitioner]))).rejects.toThrow('Forbidden');
+        await expect(repo.createResource(message(self, [patient, otherPatient]))).rejects.toThrow('Forbidden');
+
+        const fromPatient = await adminRepo.createResource(message(patient, [practitioner]));
+        await expect(repo.updateResource({ ...fromPatient, status: 'completed' })).rejects.toThrow('Forbidden');
+      }));
+  });
+
   test('String parameters', () =>
     withTestContext(async () => {
       const adminRepo = getRepository({
@@ -2338,7 +2814,7 @@ describe('AccessPolicy', () => {
       // This should succeed
       const check5 = await repo2.updateResource<ProjectMembership>({
         ...check4,
-        profile: { reference: 'Practitioner/' + randomUUID() },
+        identifier: [{ system: 'https://example.com', value: randomUUID() }],
       });
       expect(check5.id).toStrictEqual(check4.id);
       expect(check5.meta?.versionId).not.toStrictEqual(check4.meta?.versionId);
@@ -2362,6 +2838,37 @@ describe('AccessPolicy', () => {
       } catch (err) {
         expect(normalizeErrorString(err)).toStrictEqual('Forbidden');
       }
+    }));
+
+  test('Patch preserves resource type and ID on ProjectMembership', () =>
+    withTestContext(async () => {
+      const { project, membership, repo } = await createTestProject({
+        withClient: true,
+        withRepo: true,
+        membership: { admin: true },
+      });
+
+      const resourceType = ['ProjectMembership'];
+      await expect(
+        repo.patchResource('ProjectMembership', membership.id, [
+          { op: 'replace', path: '/resourceType', value: resourceType },
+        ])
+      ).rejects.toThrow('Patch cannot change resource type');
+
+      const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+      await expect(
+        repo.patchResource('Patient', patient.id, [
+          { op: 'replace', path: '/id', value: membership.id },
+          { op: 'add', path: '/user', value: membership.user },
+          { op: 'add', path: '/profile', value: membership.profile },
+          { op: 'add', path: '/project', value: { reference: 'Project/' + randomUUID() } },
+          { op: 'replace', path: '/resourceType', value: resourceType },
+        ])
+      ).rejects.toThrow('Patch cannot change resource type');
+
+      const check = await systemRepo.readResource<ProjectMembership>('ProjectMembership', membership.id);
+      expect(check.project.reference).toStrictEqual(getReferenceString(project));
+      expect(check.meta?.versionId).toStrictEqual(membership.meta?.versionId);
     }));
 
   test.each([
@@ -2397,9 +2904,227 @@ describe('AccessPolicy', () => {
     }
   });
 
-  test('Project admin creates User and ProjectMembership in own project', () =>
+  test('PUT over a deleted resource and upsert over a missing id require create', () =>
+    withTestContext(async () => {
+      const deleted = await systemRepo.createResource<Communication>({
+        resourceType: 'Communication',
+        status: 'completed',
+        meta: { project: testProject.id },
+      });
+      await systemRepo.deleteResource('Communication', deleted.id);
+      const missing: WithId<Communication> = {
+        resourceType: 'Communication',
+        id: randomUUID(),
+        status: 'completed',
+        meta: { project: testProject.id },
+      };
+
+      for (const interaction of [
+        ['read', 'update'],
+        ['read', 'update', 'create'],
+      ] satisfies AccessPolicyResource['interaction'][]) {
+        const accessPolicy: AccessPolicy = {
+          resourceType: 'AccessPolicy',
+          resource: [{ resourceType: 'Communication', interaction }],
+        };
+        const repo = getRepository({ projects: [testProject], accessPolicy });
+        // canSetId (needed to upsert over a missing id) is limited to super admins
+        const superAdminRepo = getRepository({ projects: [testProject], superAdmin: true, accessPolicy });
+        for (const [writer, resource] of [
+          [repo, deleted],
+          [superAdminRepo, missing],
+        ] as const) {
+          const write = writer.updateResource<Communication>({ ...resource, priority: 'stat' });
+          if (interaction.includes('create')) {
+            await expect(write).resolves.toMatchObject({ id: resource.id, priority: 'stat' });
+          } else {
+            await expect(write).rejects.toThrow('Forbidden');
+          }
+        }
+      }
+    }));
+
+  test.each<[string, AccessPolicyResource[], Communication['status'], string | undefined]>([
+    [
+      'cannot restore a version the user could not update',
+      [
+        { resourceType: 'Communication', interaction: ['read', 'search'] },
+        { resourceType: 'Communication', criteria: 'Communication?status=in-progress' },
+      ],
+      'in-progress',
+      'Forbidden',
+    ],
+    [
+      'hides a version the user could not read',
+      [{ resourceType: 'Communication', criteria: 'Communication?status=in-progress' }],
+      'in-progress',
+      'Not found',
+    ],
+    [
+      'is not found when criteria cannot match the tombstone',
+      [{ resourceType: 'Communication', criteria: 'Communication?status=completed' }],
+      'completed',
+      'Not found',
+    ],
+  ])('PUT over a deleted resource %s', (_name, resource, status, error) =>
+    withTestContext(async () => {
+      const deleted = await systemRepo.createResource<Communication>({
+        resourceType: 'Communication',
+        status: 'completed',
+        meta: { project: testProject.id },
+      });
+      await systemRepo.deleteResource('Communication', deleted.id);
+      const repo = getRepository({ projects: [testProject], accessPolicy: { resourceType: 'AccessPolicy', resource } });
+
+      const write = repo.updateResource<Communication>({ ...deleted, status });
+      if (error) {
+        await expect(write).rejects.toThrow(error);
+      } else {
+        await expect(write).resolves.toMatchObject({ id: deleted.id, status });
+      }
+    })
+  );
+
+  test('Write constraints compare a restore against the deleted version', () =>
+    withTestContext(async () => {
+      const deleted = await systemRepo.createResource<Communication>({
+        resourceType: 'Communication',
+        status: 'completed',
+        meta: { project: testProject.id },
+      });
+      await systemRepo.deleteResource('Communication', deleted.id);
+      const repo = getRepository({
+        projects: [testProject],
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [
+            {
+              resourceType: 'Communication',
+              writeConstraint: [
+                { language: 'text/fhirpath', expression: `%before.empty() or %before.status != 'completed'` },
+              ],
+            },
+          ],
+        },
+      });
+
+      await expect(repo.updateResource<Communication>({ ...deleted, status: 'completed' })).rejects.toThrow(
+        'Forbidden'
+      );
+      await expect(repo.updateResource<Communication>({ ...deleted, status: 'in-progress' })).rejects.toThrow(
+        'Forbidden'
+      );
+    }));
+
+  test('PUT over a deleted resource cannot move it to another project', () =>
+    withTestContext(async () => {
+      const { project: linkedProject, repo: linkedRepo } = await createTestProject({ withRepo: true });
+      const { repo } = await createTestProject({
+        project: { link: [{ project: createReference(linkedProject) }] },
+        withRepo: true,
+      });
+      const own = await repo.createResource<Communication>({ resourceType: 'Communication', status: 'completed' });
+      const linked = await linkedRepo.createResource<Communication>({
+        resourceType: 'Communication',
+        status: 'completed',
+      });
+      await repo.deleteResource('Communication', own.id);
+      await linkedRepo.deleteResource('Communication', linked.id);
+
+      await expect(repo.updateResource<Communication>(own)).resolves.toMatchObject({ id: own.id });
+      await expect(repo.updateResource<Communication>(linked)).rejects.toThrow('Forbidden');
+
+      // Without an explicit meta.project, a super admin restores it into its own project, not theirs
+      const superAdminRepo = getRepository({ projects: [testProject], superAdmin: true, extendedMode: true });
+      const restored = await superAdminRepo.updateResource<Communication>({ ...linked, meta: undefined });
+      expect(restored.meta?.project).toBe(linkedProject.id);
+    }));
+
+  test('PUT over a Binary whose securityContext was deleted is gone', () =>
+    withTestContext(async () => {
+      const meta = { project: testProject.id };
+      const patient = await systemRepo.createResource<Patient>({ resourceType: 'Patient', meta });
+      const binary = await systemRepo.createResource<Binary>({
+        resourceType: 'Binary',
+        contentType: 'text/plain',
+        securityContext: createReference(patient),
+        meta,
+      });
+      await systemRepo.deleteResource('Patient', patient.id);
+      const repo = getRepository({
+        projects: [testProject],
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [{ resourceType: 'Binary' }, { resourceType: 'Patient' }],
+        },
+      });
+
+      await expect(repo.updateResource<Binary>({ ...binary, contentType: 'text/html' })).rejects.toThrow('Gone');
+      const current = await getRepository({ superAdmin: true }).readResource<Binary>('Binary', binary.id);
+      expect(current.meta?.versionId).toBe(binary.meta?.versionId);
+      expect(current.contentType).toBe('text/plain');
+    }));
+
+  test('PUT over a deleted resource ignores a backdated meta.lastUpdated', () =>
+    withTestContext(async () => {
+      const communication = await systemRepo.createResource<Communication>({
+        resourceType: 'Communication',
+        status: 'completed',
+        meta: { project: testProject.id },
+      });
+      await systemRepo.deleteResource('Communication', communication.id);
+
+      const before = Date.now();
+      const superAdminRepo = getRepository({ projects: [testProject], superAdmin: true });
+      const restored = await superAdminRepo.updateResource<Communication>({
+        ...communication,
+        meta: { ...communication.meta, lastUpdated: '2000-01-01T00:00:00.000Z' },
+      });
+      expect(new Date(restored.meta?.lastUpdated as string).getTime()).toBeGreaterThanOrEqual(before);
+
+      // The restored version stays the newest non-deleted version in history, so it can be restored again
+      await systemRepo.deleteResource('Communication', communication.id);
+      const repo = getRepository({
+        projects: [testProject],
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [{ resourceType: 'Communication', interaction: ['read', 'update', 'create'] }],
+        },
+      });
+      await expect(repo.updateResource<Communication>(restored)).resolves.toMatchObject({ id: communication.id });
+    }));
+
+  test('PUT over a deleted resource keeps the accounts and readonly fields of the deleted version', () =>
+    withTestContext(async () => {
+      const account = { reference: 'Organization/' + randomUUID() };
+      const patient = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        identifier: [{ system: 'https://example.com', value: 'original' }],
+        meta: { project: testProject.id, accounts: [account] },
+      });
+      await systemRepo.deleteResource('Patient', patient.id);
+      const repo = getRepository({
+        projects: [testProject],
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [{ resourceType: 'Patient', readonlyFields: ['identifier'] }],
+        },
+      });
+
+      await repo.updateResource<Patient>({
+        ...patient,
+        identifier: [{ system: 'https://example.com', value: 'changed' }],
+        meta: undefined,
+      });
+      const restored = await systemRepo.readResource<Patient>('Patient', patient.id);
+      expect(restored.identifier).toStrictEqual(patient.identifier);
+      expect(restored.meta?.accounts).toStrictEqual([account]);
+    }));
+
+  test('Project admin can create ProjectMembership but not User, and can update and delete them', () =>
     withTestContext(async () => {
       const project = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Test Project' });
+      expect(project.checkReferencesOnWrite).toBeUndefined();
       const otherProject = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Other' });
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
@@ -2413,19 +3138,76 @@ describe('AccessPolicy', () => {
         true
       );
 
-      const user = await repo2.createResource<User>({
+      // Users are created through invite, client, and bot endpoints instead
+      await expect(
+        repo2.createResource<User>({
+          resourceType: 'User',
+          firstName: 'Own',
+          lastName: 'User',
+          project: createReference(project),
+        })
+      ).rejects.toThrow('Forbidden');
+
+      const user = await systemRepo.createResource<User>({
         resourceType: 'User',
         firstName: 'Own',
         lastName: 'User',
         project: createReference(project),
+        meta: { project: project.id },
       });
-      const member = await repo2.createResource<ProjectMembership>({
+      const profile = await systemRepo.createResource<Practitioner>({
+        resourceType: 'Practitioner',
+        meta: { project: project.id },
+      });
+      const newMembership: ProjectMembership = {
         resourceType: 'ProjectMembership',
         project: createReference(project),
         user: createReference(user),
-        profile: { reference: 'Practitioner/' + randomUUID() },
-      });
+        profile: createReference(profile),
+      };
+
+      // A membership can only be created in the admin's own project; the project reference is not readable either
+      await expect(
+        repo2.createResource<ProjectMembership>({ ...newMembership, project: createReference(otherProject) })
+      ).rejects.toThrow('Invalid reference');
+
+      // References are checked even though the project does not set checkReferencesOnWrite
+      await expect(
+        repo2.createResource<ProjectMembership>({
+          ...newMembership,
+          profile: { reference: 'Practitioner/' + randomUUID() },
+        })
+      ).rejects.toThrow('Invalid reference');
+      await expect(
+        repo2.createResource<ProjectMembership>({
+          ...newMembership,
+          accessPolicy: { reference: 'AccessPolicy/' + randomUUID() },
+        })
+      ).rejects.toThrow('Invalid reference');
+
+      // The project reference must be exactly the admin's own project, even when it resolves there
+      await expect(
+        repo2.createResource<ProjectMembership>({
+          ...newMembership,
+          project: { reference: `Project/${project.id}/_history/${project.meta?.versionId}` },
+        })
+      ).rejects.toThrow('Forbidden');
+
+      // Neither a plain create nor one that sets meta.project (as a copy of an extended mode read does) drops the
+      // project or user, or matches an access policy entry with readonly fields
+      const warnSpy = vi.spyOn(getLogger(), 'warn');
+      const member = await repo2.createResource<ProjectMembership>(newMembership);
       expect(member.project.reference).toBe(getReferenceString(project));
+      expect(member.user.reference).toBe(getReferenceString(user));
+      expect(member.profile).toStrictEqual(createReference(profile));
+      const withMeta = await repo2.createResource<ProjectMembership>({
+        ...newMembership,
+        meta: { project: project.id },
+      });
+      expect(withMeta.project.reference).toBe(getReferenceString(project));
+      expect(withMeta.user.reference).toBe(getReferenceString(user));
+      expect(warnSpy.mock.calls.filter(([msg]) => msg === 'Access policy field match after metadata')).toHaveLength(0);
+      warnSpy.mockRestore();
 
       // Updates still work, with project restored by readonlyFields
       const updated = await repo2.updateResource<ProjectMembership>({
@@ -2436,30 +3218,154 @@ describe('AccessPolicy', () => {
       expect(updated.admin).toBe(true);
       expect(updated.project.reference).toBe(getReferenceString(project));
 
-      await expect(
-        repo2.createResource<User>({
-          resourceType: 'User',
-          firstName: 'Other',
-          lastName: 'User',
-          project: createReference(otherProject),
-        })
-      ).rejects.toThrow('Forbidden');
-      const serverUser = await repo2.createResource<User>({
-        resourceType: 'User',
-        firstName: 'No',
-        lastName: 'Project',
+      // Changed references are checked on update, so a profile or policy the admin cannot read is rejected
+      for (const change of [
+        { profile: { reference: 'Practitioner/' + randomUUID() } },
+        { accessPolicy: { reference: 'AccessPolicy/' + randomUUID() } },
+      ]) {
+        await expect(repo2.updateResource<ProjectMembership>({ ...updated, ...change })).rejects.toThrow(
+          'Invalid reference'
+        );
+      }
+      const otherProfile = await systemRepo.createResource<Practitioner>({
+        resourceType: 'Practitioner',
+        meta: { project: project.id },
       });
-      expect(serverUser.project).toBeUndefined();
-      // Defense in depth: meta.project of a ProjectMembership comes from its project element,
-      // so this create is also outside the admin's _project criteria
+      const reassigned = await repo2.updateResource<ProjectMembership>({
+        ...updated,
+        profile: createReference(otherProfile),
+      });
+      expect(reassigned.profile).toStrictEqual(createReference(otherProfile));
+
+      // Bot and ClientApplication memberships must have user equal to profile
+      const bot = await systemRepo.createResource<Bot>({ resourceType: 'Bot', meta: { project: project.id } });
+      const botMembership: ProjectMembership = {
+        ...newMembership,
+        user: createReference(bot),
+        profile: createReference(bot),
+      };
       await expect(
-        repo2.createResource<ProjectMembership>({
-          resourceType: 'ProjectMembership',
-          project: createReference(otherProject),
-          user: createReference(user),
-          profile: { reference: 'Practitioner/' + randomUUID() },
-        })
+        repo2.createResource<ProjectMembership>({ ...botMembership, user: createReference(user) })
       ).rejects.toThrow('Forbidden');
+      const botMember = await repo2.createResource<ProjectMembership>(botMembership);
+      expect(botMember.user).toStrictEqual(createReference(bot));
+      await expect(
+        repo2.updateResource<ProjectMembership>({ ...reassigned, profile: createReference(bot) })
+      ).rejects.toThrow('Forbidden');
+      await expect(repo2.updateResource<ProjectMembership>({ ...botMember, admin: true })).resolves.toMatchObject({
+        admin: true,
+      });
+
+      // Unchanged access entries are not checked again, so an entry the admin cannot read stays while others change
+      const ownPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: project.id },
+      });
+      const otherPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: otherProject.id },
+      });
+      const withAccess = await systemRepo.updateResource<ProjectMembership>({
+        ...reassigned,
+        access: [{ policy: createReference(otherPolicy) }],
+      });
+      const added = await repo2.updateResource<ProjectMembership>({
+        ...withAccess,
+        access: [...(withAccess.access ?? []), { policy: createReference(ownPolicy) }],
+      });
+      expect(added.access?.map((a) => a.policy.reference)).toStrictEqual([
+        getReferenceString(otherPolicy),
+        getReferenceString(ownPolicy),
+      ]);
+      // A new entry is checked, and the error names its position in the full array
+      await expect(
+        repo2.updateResource<ProjectMembership>({
+          ...added,
+          access: [
+            ...(added.access ?? []),
+            { policy: createReference(otherPolicy), parameter: [{ name: 'x', valueString: 'y' }] },
+          ],
+        })
+      ).rejects.toThrow('ProjectMembership.access[2].policy');
+      const updatedUser = await repo2.updateResource<User>({ ...user, firstName: 'Changed' });
+      expect(updatedUser.firstName).toBe('Changed');
+
+      // A PUT over a deleted resource is a create
+      await repo2.deleteResource('ProjectMembership', member.id);
+      await expect(repo2.updateResource<ProjectMembership>(member)).resolves.toMatchObject({ id: member.id });
+      await repo2.deleteResource('User', user.id);
+      await expect(repo2.updateResource<User>(user)).rejects.toThrow('Forbidden');
+    }));
+
+  test('Project admin membership updates check only changed references when project sets checkReferencesOnWrite', () =>
+    withTestContext(async () => {
+      const project = await systemRepo.createResource<Project>({
+        resourceType: 'Project',
+        name: 'Test Project',
+        checkReferencesOnWrite: true,
+      });
+      const otherProject = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Other' });
+      const adminMembership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(project),
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        admin: true,
+      });
+      const repo2 = await getRepoForLogin(
+        {
+          login: { resourceType: 'Login' } as Login,
+          membership: adminMembership,
+          project,
+          userConfig: {} as UserConfiguration,
+        },
+        true
+      );
+
+      const otherPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: otherProject.id },
+      });
+      const membership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(project),
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        access: [{ policy: createReference(otherPolicy) }],
+      });
+
+      // Unreadable profile and access entry are unchanged, so they are not checked
+      const updated = await repo2.updateResource<ProjectMembership>({ ...membership, admin: true });
+      expect(updated.admin).toBe(true);
+
+      // A changed reference is still checked
+      await expect(
+        repo2.updateResource<ProjectMembership>({
+          ...updated,
+          accessPolicy: { reference: 'AccessPolicy/' + randomUUID() },
+        })
+      ).rejects.toThrow('Invalid reference');
+
+      // Removing an earlier entry shifts an unreadable one, which is still unchanged; a new entry there is checked
+      const ownPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: project.id },
+      });
+      const withOwn = await systemRepo.updateResource<ProjectMembership>({
+        ...updated,
+        access: [{ policy: createReference(ownPolicy) }, ...(updated.access ?? [])],
+      });
+      const removed = await repo2.updateResource<ProjectMembership>({ ...withOwn, access: updated.access });
+      expect(removed.access).toStrictEqual(updated.access);
+      await expect(
+        repo2.updateResource<ProjectMembership>({
+          ...removed,
+          access: [
+            { policy: createReference(otherPolicy), parameter: [{ name: 'x', valueString: 'y' }] },
+            ...(removed.access ?? []),
+          ],
+        })
+      ).rejects.toThrow('ProjectMembership.access[0].policy');
     }));
 
   test('Project admin cannot override synthetic access policy for admin types', () =>
@@ -2512,7 +3418,7 @@ describe('AccessPolicy', () => {
       // This should succeed
       const check5 = await repo.updateResource<ProjectMembership>({
         ...check4,
-        profile: { reference: 'Practitioner/' + randomUUID() },
+        identifier: [{ system: 'https://example.com', value: randomUUID() }],
       });
       expect(check5.id).toStrictEqual(check4.id);
       expect(check5.meta?.versionId).not.toStrictEqual(check4.meta?.versionId);

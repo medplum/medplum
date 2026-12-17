@@ -583,7 +583,8 @@ describe('Client', () => {
     const assign = vi.fn();
     mockEnvironment.locationUtils.assign.mockImplementation(assign);
 
-    const fetch = mockFetch(200, {});
+    const idpUrl = 'https://auth.example.com/authorize?state=server-issued';
+    const fetch = mockFetch(200, { url: idpUrl });
     const client = new MedplumClient({ fetch });
     const result = await client.signInWithExternalAuth(
       'https://auth.example.com/authorize',
@@ -594,18 +595,20 @@ describe('Client', () => {
       }
     );
     expect(result).toBeUndefined();
-    expect(assign).toHaveBeenCalledWith(expect.stringMatching(/authorize\?.+scope=/));
-    expect(assign).toHaveBeenCalledWith(expect.stringContaining('code_challenge'));
-    expect(assign).toHaveBeenCalledWith(expect.stringContaining('code_challenge_method'));
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/auth\/external\/start$/), expect.anything());
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body).toMatchObject({ clientId: 'medplum-client-123', codeChallengeMethod: 'S256' });
+    expect(body.codeChallenge).toBeDefined();
+    expect(assign).toHaveBeenCalledWith(idpUrl);
   });
 
-  test('Sign in with external auth -- disabled PKCE', async () => {
+  test('Sign in with external auth -- server without start endpoint', async () => {
     const assign = vi.fn();
     mockEnvironment.locationUtils.assign.mockImplementation(assign);
 
-    const fetch = mockFetch(200, {});
+    const fetch = mockFetch(404, notFound);
     const client = new MedplumClient({ fetch });
-    const result = await client.signInWithExternalAuth(
+    await client.signInWithExternalAuth(
       'https://auth.example.com/authorize',
       'external-client-123',
       'https://me.example.com',
@@ -614,40 +617,46 @@ describe('Client', () => {
       },
       false
     );
-    expect(result).toBeUndefined();
-    expect(assign).not.toHaveBeenCalledWith(expect.stringContaining('code_challenge'));
-    expect(assign).not.toHaveBeenCalledWith(expect.stringContaining('code_challenge_method'));
+    const url = new URL(assign.mock.calls[0][0]);
+    expect(url.origin + url.pathname).toBe('https://auth.example.com/authorize');
+    expect(JSON.parse(url.searchParams.get('state') as string)).toStrictEqual({ clientId: 'medplum-client-123' });
+    expect(url.searchParams.has('code_challenge')).toBe(false);
+  });
+
+  test('Sign in with external auth -- start error', async () => {
+    const fetch = mockFetch(400, badRequest('Identity provider not found'));
+    const client = new MedplumClient({ fetch });
+    await expect(
+      client.signInWithExternalAuth(
+        'https://auth.example.com/authorize',
+        'external-client-123',
+        'https://me.example.com',
+        {
+          clientId: 'medplum-client-123',
+        }
+      )
+    ).rejects.toThrow('Identity provider not found');
+    expect(mockEnvironment.locationUtils.assign).not.toHaveBeenCalled();
   });
 
   test('Sign in with external auth -- no crypto.subtle', async () => {
-    const assign = vi.fn();
-    mockEnvironment.locationUtils.assign.mockImplementation(assign);
-
+    mockEnvironment.locationUtils.assign.mockImplementation(vi.fn());
     const originalSubtle = crypto.subtle;
-    Object.defineProperty(crypto, 'subtle', {
-      value: undefined,
-      writable: true,
-    });
+    Object.defineProperty(crypto, 'subtle', { value: undefined, writable: true });
 
-    const fetch = mockFetch(200, {});
+    const fetch = mockFetch(200, { url: 'https://auth.example.com/authorize?state=server-issued' });
     const client = new MedplumClient({ fetch });
-    const result = await client.signInWithExternalAuth(
+    await client.signInWithExternalAuth(
       'https://auth.example.com/authorize',
       'external-client-123',
       'https://me.example.com',
       {
         clientId: 'medplum-client-123',
-      },
-      false
+      }
     );
-    expect(result).toBeUndefined();
-    expect(assign).not.toHaveBeenCalledWith(expect.stringContaining('code_challenge'));
-    expect(assign).not.toHaveBeenCalledWith(expect.stringContaining('code_challenge_method'));
+    expect(JSON.parse(fetch.mock.calls[0][1].body).codeChallengeMethod).toBe('plain');
 
-    Object.defineProperty(crypto, 'subtle', {
-      value: originalSubtle,
-      writable: true,
-    });
+    Object.defineProperty(crypto, 'subtle', { value: originalSubtle, writable: true });
   });
 
   test('External auth token exchange', async () => {
@@ -1448,6 +1457,19 @@ describe('Client', () => {
     expect(onUnauthenticated).toHaveBeenCalled();
   });
 
+  test('Not loading after resuming a revoked login', async () => {
+    const accessToken = createFakeJwt({ login_id: '123', exp: Math.floor(Date.now() / 1000) + 3600 });
+    const storage = new ClientStorage(new MemoryStorage());
+    storage.setObject('activeLogin', { accessToken, profile: { reference: 'Practitioner/123' } });
+    const fetch = mockFetch(401, unauthorized);
+    const onChange = vi.fn();
+    const client = new MedplumClient({ fetch, storage });
+    client.addEventListener('change', onChange);
+    await expect(client.getProfileAsync()).rejects.toThrow(new OperationOutcomeError(unauthorized));
+    expect(client.isLoading()).toBe(false);
+    expect(onChange).toHaveBeenCalled();
+  });
+
   describe('Bounded 401 retry (terminal)', () => {
     const clientId = 'test-client-id';
     const clientSecret = 'test-client-secret';
@@ -1751,6 +1773,15 @@ describe('Client', () => {
     expect(() => client.readResource('Patient', undefined as unknown as string)).toThrow(
       'The "id" parameter cannot be null, undefined, or an empty string.'
     );
+  });
+
+  test('Resource type and id stay single path segments', async () => {
+    const fetch = mockFetch(200, {});
+    const client = new MedplumClient({ fetch });
+    await client.readHistory('Patient', 'a/b?c');
+    expect(fetch.mock.calls[0][0]).toBe('https://api.medplum.com/fhir/R4/Patient/a%2Fb%3Fc/_history');
+    expect(() => client.readResource('Patient', '..')).toThrow('Invalid FHIR URL path');
+    await expect(client.readReference({ reference: 'Patient/..' })).rejects.toThrow('Invalid reference');
   });
 
   test('Read reference', async () => {
@@ -4674,8 +4705,8 @@ describe('Client', () => {
   test('Do not use cache with on-behalf-of header object', async () => {
     const fetch = mockFetch(200, {});
     const client = new MedplumClient({ fetch });
-    const request1 = await client.get('Practitioner/123', { headers: { 'x-medplum-on-behalf-of': 'Patient/123' } });
-    const request2 = client.get('Practitioner/123', { headers: { 'x-medplum-on-behalf-of': 'Patient/456' } });
+    const request1 = await client.get('Practitioner/123', { headers: { 'X-Medplum-On-Behalf-Of': 'Patient/123' } });
+    const request2 = client.get('Practitioner/123', { headers: { 'X-Medplum-On-Behalf-Of': 'Patient/456' } });
     expect(request2).not.toBe(request1);
 
     const response1 = await request1;
@@ -4683,6 +4714,46 @@ describe('Client', () => {
     const response2 = await request2;
     expect(response2).toBeDefined();
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('Do not use cache with on-behalf-of header object mixed case', async () => {
+    const fetch = mockFetch(200, {});
+    const client = new MedplumClient({ fetch });
+    const request1 = await client.get('Practitioner/123', { headers: { 'X-Medplum-On-Behalf-Of': 'Patient/123' } });
+    const request2 = client.get('Practitioner/123', { headers: { 'X-Medplum-On-Behalf-Of': 'Patient/456' } });
+    expect(request2).not.toBe(request1);
+
+    const response1 = await request1;
+    expect(response1).toBeDefined();
+    const response2 = await request2;
+    expect(response2).toBeDefined();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('Do not auto batch requests with on-behalf-of header', async () => {
+    const fetch = mockFetch(200, { resourceType: 'Bundle', type: 'searchset' });
+    const client = new MedplumClient({ fetch, autoBatchTime: 50 });
+
+    await Promise.all([
+      client.search('Patient', undefined, { headers: { 'X-Medplum-On-Behalf-Of': 'ProjectMembership/123' } }),
+      client.search('Observation', undefined, { headers: { 'X-Medplum-On-Behalf-Of': 'ProjectMembership/456' } }),
+    ]);
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledWith(
+      'https://api.medplum.com/fhir/R4/Patient',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({ 'X-Medplum-On-Behalf-Of': 'ProjectMembership/123' }),
+      })
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      'https://api.medplum.com/fhir/R4/Observation',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({ 'X-Medplum-On-Behalf-Of': 'ProjectMembership/456' }),
+      })
+    );
   });
 
   test('Do not use cache with on-behalf-of header array', async () => {

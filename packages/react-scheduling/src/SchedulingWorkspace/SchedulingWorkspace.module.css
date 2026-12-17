@@ -7,12 +7,14 @@
   height: 100%;
   width: 100%;
   overflow-x: clip;
-  /* Bounds the widened pane by the workspace, not the viewport, and keeps its z-index
-     among the workspace's own layers rather than the host page's. */
+  /* Bounds the pane by the workspace, not the viewport. */
   container-type: inline-size;
+  /* The pane's own column: the details, or the booking form. */
   --pane-width: 320px;
-  /* One surface under the pane and everything it docks beside and slides over, in the color
-     the host passes as `backgroundColor`. */
+  /* The booking form's times column, beside the form when the pane is wide. */
+  --times-width: 350px;
+  /* One surface under the pane and everything beside it, in the color the host passes as
+     `backgroundColor`. */
   background-color: var(--scheduling-workspace-background, var(--mantine-color-body));
 }
 
@@ -57,69 +59,32 @@
 }
 
 /*
- * Holds the pane's place beside the calendar at its narrow width, so the calendar keeps its
- * size when the pane widens.
- */
-.paneSlot {
-  position: relative;
-  flex-shrink: 0;
-  width: var(--pane-width);
-}
-
-/*
  * The pane beside the calendar, holding the booking form, or the details of the
  * appointment or blocked time that is open. Only one at a time — each takes the
  * others' place.
  */
 .pane {
-  position: absolute;
-  inset: 0;
-  z-index: 200;
+  flex: 0 0 var(--pane-width);
+  min-width: 0;
+  max-width: 100cqi;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  background-color: var(--scheduling-workspace-background, var(--mantine-color-body));
 }
 
-/* Widened, it slides out over the calendar like a drawer: the narrow pane's form, then the
-   finder's times column, so the form keeps its width when the times open beside it. */
+/* Wide enough for a form with its time search beside it. */
 .paneWide {
-  left: auto;
-  width: calc(var(--mantine-spacing-md) + var(--pane-width) + var(--mantine-spacing-lg) + 350px);
-  max-width: 100cqi;
-  padding-inline-start: var(--mantine-spacing-md);
-  box-shadow: var(--mantine-shadow-xl);
-  animation: paneSlideIn 100ms ease;
-  /* Leaves the pane's first `--pane-width` where the narrow pane stands. */
-  --pane-tucked: translateX(calc(100% - var(--pane-width) - var(--mantine-spacing-md)));
+  flex-basis: calc(var(--pane-width) + var(--mantine-spacing-lg) + var(--times-width));
 }
 
-.paneClosing {
-  animation: paneSlideOut 100ms ease forwards;
-}
-
-/* Already at the narrow pane's width, which is all the tucked pane shows, so the content
-   holds still while the pane slides back rather than spreading out and snapping back. */
-.paneClosing > * {
-  max-width: var(--pane-width);
-}
-
-@keyframes paneSlideIn {
-  from {
-    transform: var(--pane-tucked);
-  }
-}
-
-@keyframes paneSlideOut {
-  to {
-    transform: var(--pane-tucked);
-  }
-}
-
-/* Too short to see, but still ends, which is what returns a closing pane to its narrow width. */
-@media (prefers-reduced-motion: reduce) {
+/*
+ * Too narrow for the calendar's 480px minimum beside the wide pane, the pane keeps only the form's
+ * column and the times stack under it. A container query can't read custom properties, so the width
+ * is written out: 480 + the md gap (16) + --pane-width (320) + the lg gap (20) + --times-width (350).
+ */
+@container (width < 1186px) {
   .paneWide {
-    animation-duration: 1ms;
+    flex-basis: calc(var(--pane-width) + var(--mantine-spacing-lg));
   }
 }
 

@@ -19,7 +19,7 @@ The assistant's behavior – what it says, what it refuses, which FHIR strategie
 The feature is reachable at `/Spaces/Communication` in the Provider app. It is gated on the project having both the `ai` and `bots` features enabled.
 
 <div class="responsive-iframe-wrapper">
-  <iframe width="560" height="315" src="https://www.youtube.com/embed/f2Hv79Irew8"
+  <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/f2Hv79Irew8"
     title="YouTube video player" frameborder="0"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
     referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
@@ -87,7 +87,7 @@ You must be a project administrator to add secrets. In the [Medplum App](https:/
 See [Bot Secrets](/docs/bots/bot-secrets) for the same workflow described in more detail.
 
 {{< warning >}}
-If the key is missing, the `$ai` operation returns `OpenAI API key not configured in project secrets` and every Spaces turn fails. Set this before rolling Spaces out to users.
+If the key is missing, the `$ai` operation returns `No AI provider is configured for this project` and every Spaces turn fails. Set this before rolling Spaces out to users.
 {{< /warning >}}
 
 ### Request The Spaces Bots

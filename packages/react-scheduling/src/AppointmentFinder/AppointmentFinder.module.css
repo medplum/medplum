@@ -4,8 +4,8 @@
   row-gap: var(--mantine-spacing-xs);
 }
 
-/* The form, and beside it the times once the search is open. Wraps rather than
-   scrolling sideways, so a narrow host stacks the two instead of clipping one. */
+/* The form, and beside it the times. Wraps rather than scrolling sideways, so a narrow host
+   stacks the two instead of clipping one. */
 .layout {
   display: flex;
   flex-wrap: wrap;
@@ -29,10 +29,16 @@
   max-height: 100%;
   overflow-y: auto;
   padding-bottom: var(--mantine-spacing-sm);
+  /* Fills a host with a height of its own, such as the workspace's pane, so the controls take
+     the foot of it rather than trailing the last field. Resolves to nothing in an unbounded host. */
+  min-height: 100%;
 }
 
-/* Only present while the time search is open, which is what widens the panel. No wider
-   than CalendarDateInput's max-width, so the calendar at its top fills it. */
+.controls {
+  margin-top: auto;
+}
+
+/* No wider than CalendarDateInput's max-width, so the calendar at its top fills it. */
 .results {
   flex: 1 1 350px;
   min-width: 0;
@@ -75,6 +81,11 @@
   .resultsList {
     overflow-y: visible;
   }
+
+  /* Filled, the form would push the times stacked under it out of view. */
+  .layout:has(.results) .form {
+    min-height: 0;
+  }
 }
 
 /* Both columns are stacks, so everything in them is a flex item, and a clamped column
@@ -93,7 +104,7 @@
   max-width: 14rem;
 }
 
-/* Flashes the chosen time as the search closes on it, drawing the eye from where the time
+/* Flashes the chosen time as a pick lands in it, drawing the eye from where the time
    was picked to where it landed. */
 .justPicked {
   animation: justPicked 0.8s linear;
@@ -135,4 +146,13 @@
 
 .notes .notesCountOver {
   color: var(--mantine-color-error);
+}
+
+.addButton {
+  align-self: flex-start;
+}
+
+/* Matches the gap SearchControl's "Add Filter" leaves between its icon and label. */
+.addButton :global(.mantine-Button-section[data-position='left']) {
+  margin-inline-end: calc(var(--mantine-spacing-xs) * 0.5);
 }
