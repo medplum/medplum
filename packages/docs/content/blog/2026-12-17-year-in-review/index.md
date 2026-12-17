@@ -2,7 +2,7 @@
 id: 2026-12-17-year-in-review
 slug: 2026-year-in-review-medplum
 title: Medplum Year in Review 2026
-authors: reshma
+authors: [reshma, everett]
 blog_tags: [community, fhir-datastore]
 ---
 
