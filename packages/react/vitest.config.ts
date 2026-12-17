@@ -54,8 +54,8 @@ export default defineConfig({
     },
     coverage: {
       // Coverage omits files outside this package root unless allowExternal is set.
-      // These tests load @medplum/react-hooks through the package alias, and v5 stopped
-      // counting that sibling source. Keep react-hooks and drop every other sibling package.
+      // These tests are the only coverage for some react-hooks code, which they load through
+      // the package alias. Keep react-hooks and drop every other sibling package.
       allowExternal: true,
       exclude: [...coverageConfigDefaults.exclude, '../!(react-hooks)/**'],
     },
