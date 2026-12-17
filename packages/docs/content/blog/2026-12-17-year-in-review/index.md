@@ -1,10 +1,9 @@
 ---
-id: 2026-12-18-year-in-review
+id: 2026-12-17-year-in-review
 slug: 2026-year-in-review-medplum
 title: Medplum Year in Review 2026
 authors: reshma
 blog_tags: [community, fhir-datastore]
-publishDate: 2026-12-18T00:00:00-08:00
 ---
 
 Our favorite part of building Medplum is seeing what you build with it.
