@@ -101,6 +101,7 @@ describe('Binary', () => {
     expect(res).toHaveStatus(201);
 
     const binary = res.body;
+    const copySpy = vi.spyOn(getBinaryStorage(), 'copyBinary');
     const res2 = await request(app)
       .put('/fhir/R4/Binary/' + binary.id)
       .set('Authorization', 'Bearer ' + accessToken)
@@ -108,6 +109,8 @@ describe('Binary', () => {
       .send('Hello world 2');
     expect(res2).toHaveStatus(200);
     expect(res2.body.meta.versionId).not.toBe(binary.meta.versionId);
+    expect(copySpy).not.toHaveBeenCalled();
+    copySpy.mockRestore();
 
     const res3 = await request(app)
       .get('/fhir/R4/Binary/' + binary.id)

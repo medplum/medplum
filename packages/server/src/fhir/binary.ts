@@ -153,7 +153,7 @@ export async function uploadBinaryData(
   };
   // New content needs a new version even when the metadata is unchanged, so the write checks run and earlier content is kept
   const binary = await (options?.id
-    ? repo.updateResource(resource, { forceNewVersion: true })
+    ? repo.updateResource(resource, { forceNewVersion: true, skipBinaryCopy: true })
     : repo.createResource(resource));
 
   const contentType = options?.contentType ?? DEFAULT_CONTENT_TYPE;

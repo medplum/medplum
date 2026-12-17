@@ -213,6 +213,8 @@ export interface ReadResourceOptions extends InteractionOptions {
 export interface RepositoryUpdateOptions extends UpdateResourceOptions {
   /** Writes a new version even when the resource is unchanged, e.g. when only a Binary's stored content changes. */
   forceNewVersion?: boolean;
+  /** Skips copying a Binary's previous content to the new version, because the caller writes new content. */
+  skipBinaryCopy?: boolean;
 }
 
 export interface ResendSubscriptionsOptions extends InteractionOptions {
@@ -1336,7 +1338,8 @@ export class Repository extends FhirRepository implements Disposable {
     // Serialize once: the resource row, history row, and cache entry all share this string
     const content = stringify(result);
     await this.handleStorage(result, content, create);
-    await this.postCommit(async () => this.handleBinaryUpdate(existing, result));
+    const copySource = options?.skipBinaryCopy ? undefined : existing;
+    await this.postCommit(async () => this.handleBinaryUpdate(copySource, result));
     if (this.shouldAddBackgroundJobs(result)) {
       await this.postCommit(async () => {
         const project = await this.getProjectById(projectId);
