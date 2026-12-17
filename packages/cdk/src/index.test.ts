@@ -309,6 +309,101 @@ describe('Infra', () => {
     await unlink(filename);
   });
 
+  test('Scheduled autoscaling omits desiredCount and creates scheduled actions', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumScheduledAutoscalingStack',
+      fargateAutoScaling: {
+        minCapacity: 2,
+        maxCapacity: 4,
+        schedules: [
+          {
+            id: 'WeekdayUp',
+            schedule: 'cron(0 7 ? * MON-FRI *)',
+            timeZone: 'America/New_York',
+            minCapacity: 4,
+            maxCapacity: 4,
+          },
+          { id: 'WeekdayDown', schedule: 'cron(0 22 ? * MON-FRI *)', minCapacity: 2, maxCapacity: 2 },
+        ],
+      },
+      workerServices: [
+        { id: 'Fixed', desiredCount: 3 },
+        {
+          id: 'Scaled',
+          desiredCount: 3,
+          fargateAutoScaling: { minCapacity: 1, maxCapacity: 5, targetUtilizationPercent: 20 },
+        },
+      ],
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    const desiredCounts = Object.fromEntries(
+      Object.entries(template.findResources('AWS::ECS::Service')).map(([id, r]) => [
+        id.replace(/^BackEnd/, '').replace(/FargateService.*$/, ''),
+        r.Properties.DesiredCount,
+      ])
+    );
+    expect(desiredCounts).toStrictEqual({ '': undefined, FixedWorker: 3, ScaledWorker: undefined });
+
+    template.hasResourceProperties('AWS::ApplicationAutoScaling::ScalableTarget', {
+      MinCapacity: 2,
+      MaxCapacity: 4,
+      ScheduledActions: [
+        {
+          ScheduledActionName: 'WeekdayUp',
+          Schedule: 'cron(0 7 ? * MON-FRI *)',
+          Timezone: 'America/New_York',
+          ScalableTargetAction: { MinCapacity: 4, MaxCapacity: 4 },
+        },
+        {
+          ScheduledActionName: 'WeekdayDown',
+          Schedule: 'cron(0 22 ? * MON-FRI *)',
+          ScalableTargetAction: { MinCapacity: 2, MaxCapacity: 2 },
+        },
+      ],
+    });
+    // Only the worker has a CPU policy; the primary is schedule-only
+    template.resourceCountIs('AWS::ApplicationAutoScaling::ScalingPolicy', 1);
+    template.hasResourceProperties('AWS::ApplicationAutoScaling::ScalingPolicy', {
+      TargetTrackingScalingPolicyConfiguration: Match.objectLike({ TargetValue: 20 }),
+    });
+  });
+
+  test.each([
+    [
+      { minCapacity: 5, maxCapacity: 2, targetUtilizationPercent: 50 },
+      'minCapacity (5) must not exceed maxCapacity (2)',
+    ],
+    [{ minCapacity: 1, maxCapacity: 2 }, 'must specify targetUtilizationPercent, schedules, or both'],
+    [
+      {
+        minCapacity: 1,
+        maxCapacity: 2,
+        schedules: [
+          { id: 'A', schedule: 'cron(0 7 * * ? *)', minCapacity: 2 },
+          { id: 'A', schedule: 'cron(0 8 * * ? *)', minCapacity: 1 },
+        ],
+      },
+      "duplicate schedule id 'A'",
+    ],
+    [
+      {
+        minCapacity: 1,
+        maxCapacity: 2,
+        schedules: [{ id: 'A', schedule: 'cron(0 7 * * ? *)', minCapacity: 3, maxCapacity: 2 }],
+      },
+      "schedule 'A' minCapacity must not exceed maxCapacity",
+    ],
+  ])('Invalid fargateAutoScaling %j', async (fargateAutoScaling, message) => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumInvalidAutoscalingStack',
+      fargateAutoScaling,
+    } as unknown as MedplumSourceInfraConfig);
+    expect(() => new MedplumStack(new App(), config)).toThrow(message);
+  });
+
   test('Custom security groups', async () => {
     const filename = await writeConfig('./medplum.custom-security-groups.config.json', {
       ...baseConfig,
