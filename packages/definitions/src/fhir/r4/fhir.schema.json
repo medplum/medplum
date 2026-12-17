@@ -62975,8 +62975,15 @@
           "$ref": "#/definitions/string"
         },
         "audience": {
-          "description": "Expected audience for tokens issued by the external Identity Provider.",
+          "description": "@deprecated Use audiences instead. Expected audience for tokens issued by the external Identity Provider.",
           "$ref": "#/definitions/string"
+        },
+        "audiences": {
+          "description": "Accepted audiences for tokens issued by the external Identity Provider. A token is accepted if its aud claim contains any of these values.",
+          "items": {
+            "$ref": "#/definitions/string"
+          },
+          "type": "array"
         },
         "jwksUrl": {
           "description": "Remote URL for the external Identity Provider JWKS endpoint.",
