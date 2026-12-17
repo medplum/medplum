@@ -25,11 +25,7 @@ export interface MedplumServerConfig {
   supportEmail: string;
   approvedSenderEmails?: string;
   database: MedplumDatabaseConfig;
-  /** @deprecated Will be removed in Medplum v6. Specify `database.host` and `database.ssl.require` as needed. */
-  databaseProxyEndpoint?: string;
   readonlyDatabase?: MedplumDatabaseConfig;
-  /** @deprecated Will be removed in Medplum v6. Specify `readonlyDatabase.host` and `readonlyDatabase.ssl.require` as needed. */
-  readonlyDatabaseProxyEndpoint?: string;
   redis: MedplumRedisConfig;
   /**
    * Optional separate Redis config for caching (resource cache, keyvalue store, server registry, etc.).

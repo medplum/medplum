@@ -59,7 +59,8 @@ export class BackEnd extends Construct {
   mtlsDnsRecord?: route53.ARecord;
   regionParameter: ssm.StringParameter;
   databaseSecretsParameter: ssm.StringParameter;
-  databaseProxyEndpointParameter?: ssm.StringParameter;
+  databaseHostParameter?: ssm.StringParameter;
+  databaseSslRequireParameter?: ssm.StringParameter;
   redisSecretsParameter: ssm.StringParameter;
   botLambdaRoleParameter: ssm.StringParameter;
   workersParameter?: ssm.StringParameter;
@@ -716,11 +717,18 @@ export class BackEnd extends Construct {
     });
 
     if (this.rdsProxy) {
-      this.databaseProxyEndpointParameter = new ssm.StringParameter(this, 'DatabaseProxyEndpointParameter', {
+      // Override the cluster host from DatabaseSecrets so the server connects through the proxy
+      this.databaseHostParameter = new ssm.StringParameter(this, 'DatabaseHostParameter', {
         tier: ssm.ParameterTier.STANDARD,
-        parameterName: `/medplum/${name}/databaseProxyEndpoint`,
-        description: 'Database proxy endpoint',
-        stringValue: this.rdsProxy?.endpoint,
+        parameterName: `/medplum/${name}/database.host`,
+        description: 'Database host (RDS Proxy endpoint)',
+        stringValue: this.rdsProxy.endpoint,
+      });
+      this.databaseSslRequireParameter = new ssm.StringParameter(this, 'DatabaseSslRequireParameter', {
+        tier: ssm.ParameterTier.STANDARD,
+        parameterName: `/medplum/${name}/database.ssl.require`,
+        description: 'Require SSL for the RDS Proxy connection',
+        stringValue: 'true',
       });
     }
 
