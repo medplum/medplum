@@ -1,6 +1,6 @@
 {
   "name": "@medplum/e2e",
-  "version": "5.3.0",
+  "version": "5.3.1",
   "description": "End-to-end tests for Medplum",
   "keywords": [
     "e2e",
@@ -27,8 +27,8 @@
     "test:smoke": "npx playwright test smoke/medplum.smoke.test.ts --reporter=list,html"
   },
   "devDependencies": {
-    "@medplum/core": "5.3.0",
-    "@medplum/fhirtypes": "5.3.0",
+    "@medplum/core": "5.3.1",
+    "@medplum/fhirtypes": "5.3.1",
     "@playwright/test": "1.66.0"
   },
   "engines": {
