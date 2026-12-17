@@ -75,7 +75,7 @@ describe('AuditEvent utils', () => {
       { reference: 'Practitioner/123', display: 'Test User' },
       undefined,
       AuditEventOutcome.Success,
-      { resource }
+      { resources: [resource] }
     );
     logAuditEvent(auditEvent);
 
@@ -99,7 +99,7 @@ describe('AuditEvent utils', () => {
       { reference: 'Practitioner/123', display: 'Test User' },
       undefined,
       AuditEventOutcome.Success,
-      { resource: { reference: 'Patient/123', display: 'Alice Smith' } }
+      { resources: [{ reference: 'Patient/123', display: 'Alice Smith' }] }
     );
     expect(auditEvent.meta?.project).toBe(project.id);
     expect(auditEvent.agent?.[0].who).toMatchObject({ reference: 'Practitioner/123', display: undefined });
@@ -136,7 +136,7 @@ describe('AuditEvent utils', () => {
       { reference: 'Practitioner/123', display: 'Test User' },
       undefined,
       AuditEventOutcome.Success,
-      { resource, entityDetail: [{ type: 'reason', valueString: 'backfill' }] }
+      { resources: [resource], entityDetail: [{ type: 'reason', valueString: 'backfill' }] }
     );
 
     expect(auditEvent.entity).toStrictEqual([
