@@ -118,23 +118,36 @@ export function hasClientSecret(client: ClientApplication | undefined): boolean 
 }
 
 /**
- * Checks a presented client secret against the client's current secret and its retiring secret, if that has not
- * expired. A retiring secret without an expiry predates hashing and works until it is removed.
+ * Returns true if the client has a retiring secret that still works: one without an expiry, which predates hashing or
+ * was rotated out with the current secret, or one whose expiry is in the future.
+ * @param client - The client application.
+ * @returns True if the client has a working retiring secret.
+ */
+export function hasActiveRetiringSecret(client: ClientApplication): boolean {
+  if (!client.retiringSecretHash && !client.retiringSecret) {
+    return false;
+  }
+  const expires = client.retiringSecretExpires;
+  return !expires || new Date(expires).getTime() > Date.now();
+}
+
+/**
+ * Checks a presented client secret against the client's current secret and its retiring secret, if that still works.
+ * Both are always compared, so that timing does not reveal whether a retiring secret exists.
  * @param client - The client application.
  * @param presented - The secret presented by the caller.
  * @returns True if the secret matches.
  */
 export function verifyClientSecret(client: ClientApplication, presented: string | undefined): boolean {
-  if (verifySecret(presented, { hash: client.secretHash, plaintext: client.secret }, 'ClientApplication.secret')) {
-    return true;
-  }
-  const expires = client.retiringSecretExpires;
-  if (expires && new Date(expires).getTime() <= Date.now()) {
-    return false;
-  }
-  return verifySecret(
+  const current = verifySecret(
+    presented,
+    { hash: client.secretHash, plaintext: client.secret },
+    'ClientApplication.secret'
+  );
+  const retiring = verifySecret(
     presented,
     { hash: client.retiringSecretHash, plaintext: client.retiringSecret },
     'ClientApplication.retiringSecret'
   );
+  return current || (retiring && hasActiveRetiringSecret(client));
 }

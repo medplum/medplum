@@ -24,7 +24,7 @@ describe('ClientSecretPage', () => {
       renderAppRoutes(medplum, `/ClientApplication/${client.id}/secret`);
     });
     expect(await screen.findByText('Client secret')).toBeInTheDocument();
-    expect(screen.queryByText(/still works today/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/revokes the previous secret/)).not.toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Rotate secret' }));
@@ -39,5 +39,45 @@ describe('ClientSecretPage', () => {
     expect(screen.getByText(/The previous secret keeps working until/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Rotate secret' })).not.toBeInTheDocument();
     postSpy.mockRestore();
+  });
+
+  test('Warns and forces when the retiring secret still works', async () => {
+    const client = await medplum.createResource<ClientApplication>({
+      resourceType: 'ClientApplication',
+      secretHash: 'v1:new',
+      retiringSecretHash: 'v1:old',
+      retiringSecretExpires: '2099-01-01T00:00:00.000Z',
+    });
+    const postSpy = vi.spyOn(medplum, 'post').mockResolvedValueOnce({ ...client, secret: 'newer-secret' });
+
+    await act(async () => {
+      renderAppRoutes(medplum, `/ClientApplication/${client.id}/secret`);
+    });
+    expect(await screen.findByText('Rotating again revokes the previous secret')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate secret' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Rotate secret' }).at(-1) as HTMLElement);
+    });
+
+    expect(postSpy.mock.calls[0][1]).toMatchObject({ parameter: [{ name: 'force', valueBoolean: true }] });
+    postSpy.mockRestore();
+  });
+
+  test('Expired retiring secret and missing secret', async () => {
+    const client = await medplum.createResource<ClientApplication>({
+      resourceType: 'ClientApplication',
+      retiringSecretHash: 'v1:old',
+      retiringSecretExpires: '2000-01-01T00:00:00.000Z',
+    });
+
+    await act(async () => {
+      renderAppRoutes(medplum, `/ClientApplication/${client.id}/secret`);
+    });
+    expect(await screen.findByText(/This client has no secret/)).toBeInTheDocument();
+    expect(screen.queryByText(/revokes the previous secret/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Generate secret' })).toBeInTheDocument();
   });
 });

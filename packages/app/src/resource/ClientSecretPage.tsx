@@ -6,6 +6,7 @@ import { showNotification } from '@mantine/notifications';
 import { formatDateTime, normalizeErrorString } from '@medplum/core';
 import type { ClientApplication } from '@medplum/fhirtypes';
 import { Document, Loading, useMedplum, useResource } from '@medplum/react';
+import { IconAlertTriangle } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { useState } from 'react';
 import { useParams } from 'react-router';
@@ -18,41 +19,61 @@ export function ClientSecretPage(): JSX.Element {
   const [rotated, setRotated] = useState<ClientApplication>();
   const [opened, { open, close }] = useDisclosure(false);
   const [loading, setLoading] = useState(false);
+  const [now] = useState(() => Date.now());
 
   if (!client) {
     return <Loading />;
   }
 
   const current = rotated ?? client;
+  const hasSecret = !!(current.secretHash || current.secret);
   const retiringExpires = current.retiringSecretExpires;
-  const hasRetiringSecret = !!(current.retiringSecretHash || current.retiringSecret);
+  const retiringActive =
+    !!(current.retiringSecretHash || current.retiringSecret) &&
+    (!retiringExpires || new Date(retiringExpires).getTime() > now);
+  const action = hasSecret ? 'Rotate secret' : 'Generate secret';
 
   function rotate(): void {
     setLoading(true);
     medplum
       .post<ClientApplication>(medplum.fhirUrl('ClientApplication', id, '$rotate-secret'), {
         resourceType: 'Parameters',
-        parameter: [],
+        parameter: retiringActive ? [{ name: 'force', valueBoolean: true }] : [],
       })
-      .then((result) => {
-        medplum.invalidateSearches('ClientApplication');
+      .then(async (result) => {
         setRotated(result);
         close();
+        // Refresh the cached client and its history for the other tabs. The re-read carries no plaintext secret.
+        medplum.invalidateSearches('ClientApplication');
+        medplum.invalidateUrl(medplum.fhirUrl('ClientApplication', id, '_history'));
+        await medplum.readResource('ClientApplication', id, { cache: 'reload' });
       })
       .catch((err) => showNotification({ color: 'red', message: normalizeErrorString(err), autoClose: false }))
       .finally(() => setLoading(false));
   }
 
+  const retiringWarning = (
+    <Alert color="red" icon={<IconAlertTriangle />} title="Rotating again revokes the previous secret">
+      The previous secret still works
+      {retiringExpires ? ` until ${formatDateTime(retiringExpires)}` : ' until it is removed'}. Rotating again revokes
+      it immediately, so any application still using it fails to authenticate.
+    </Alert>
+  );
+
   return (
     <Document>
       <Stack>
         <Title>Client secret</Title>
-        <Text>
-          Medplum stores only a hash of the client secret, so it cannot be shown again. If the secret is lost, rotate it
-          to get a new one.
-        </Text>
-        {hasRetiringSecret && retiringExpires && (
-          <Text>The previous secret keeps working until {formatDateTime(retiringExpires)}.</Text>
+        {hasSecret ? (
+          <Text>
+            Medplum stores only a hash of the client secret, so it cannot be shown again. If the secret is lost, rotate
+            it to get a new one.
+          </Text>
+        ) : (
+          <Text>
+            This client has no secret. Clients that authenticate only with a signed JWT or mTLS, or that are used only
+            by Bots, do not need one.
+          </Text>
         )}
         {rotated?.secret ? (
           <>
@@ -61,28 +82,37 @@ export function ClientSecretPage(): JSX.Element {
             </Alert>
             <CopyableValue label="Client ID" value={id} />
             <CopyableValue label="New client secret" value={rotated.secret} />
+            {retiringActive && retiringExpires && (
+              <Text>The previous secret keeps working until {formatDateTime(retiringExpires)}.</Text>
+            )}
           </>
         ) : (
-          <Group>
-            <Button onClick={open}>Rotate secret</Button>
-          </Group>
+          <>
+            {retiringActive && retiringWarning}
+            <Group>
+              <Button color={retiringActive ? 'red' : undefined} onClick={open}>
+                {action}
+              </Button>
+            </Group>
+          </>
         )}
       </Stack>
-      <Modal opened={opened} onClose={close} title="Rotate client secret?">
+      <Modal opened={opened} onClose={close} title={`${action}?`}>
         <Stack>
-          <Text>
-            A new secret is generated and shown once. The current secret keeps working for 7 days, so that your
-            applications can be updated.
-          </Text>
-          {hasRetiringSecret && (
-            <Text fw={500}>The previous secret, which still works today, stops working immediately.</Text>
+          {retiringActive ? (
+            retiringWarning
+          ) : (
+            <Text>
+              A new secret is generated and shown once.
+              {hasSecret && ' The current secret keeps working for 7 days, so that your applications can be updated.'}
+            </Text>
           )}
           <Group justify="flex-end">
             <Button variant="default" onClick={close}>
               Cancel
             </Button>
-            <Button loading={loading} onClick={rotate}>
-              Rotate secret
+            <Button color={retiringActive ? 'red' : undefined} loading={loading} onClick={rotate}>
+              {action}
             </Button>
           </Group>
         </Stack>
