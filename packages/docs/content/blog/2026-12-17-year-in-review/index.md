@@ -6,11 +6,9 @@ authors: reshma
 blog_tags: [community, fhir-datastore]
 ---
 
-Our favorite part of building Medplum is seeing what you build with it.
+Thank you to everyone who made 2026 such a great year for Medplum. We loved meeting so many of you at PlumCon, at our hackathon with Y Combinator, and at events throughout the year.
 
-At [PlumCon](/blog/plumcon-2026-materials#community-demos) alone, teams showed us how they use our open-source FHIR platform to run pathology labs, turn conversations into clinical notes, and help physicians review a patient’s genome alongside their medical history.
-
-Those three demos offer just a glimpse of what our customers and the wider Medplum community built this year.
+At [PlumCon](/blog/plumcon-2026-materials#community-demos) alone, teams showed us how they use Medplum to run pathology labs, turn conversations into clinical notes, and help physicians review a patient’s genome alongside their medical history. That’s just a glimpse of what this community built on our open-source FHIR platform this year.
 
 <!--more-->
 
@@ -82,6 +80,13 @@ SOFTWARE.
   height: 100%;
   width: auto;
   max-width: 100%;
+}
+.yr-video {
+  margin-bottom: 2rem;
+  border-radius: 12px;
+}
+.yr-video iframe {
+  border: 0;
 }
 .yr-photo {
   container-type: inline-size;
@@ -385,15 +390,15 @@ a.yr-action:hover {
 {{< /card >}}
 {{< card class="stats-bento-item yr-tile yr-docker yr-feature" >}}
 <div class="yr-scene">{{< inline-svg src="docker.svg" width="126" >}}</div>
-<div class="stats-bento-value yr-count">3×</div>
+<div class="stats-bento-value yr-count">2.4M</div>
 <div class="stats-bento-label yr-label">Total Pulls on Docker Hub</div>
-<p class="stats-bento-description yr-detail">From 500K+ to 1.5M+ <span class="yr-phrase">in a year</span></p>
+<p class="stats-bento-description yr-detail">3× growth between PlumCons</p>
 {{< /card >}}
 {{< card class="stats-bento-item yr-tile yr-builders" >}}
 <div class="yr-scene">{{< inline-svg src="builders.svg" width="126" >}}</div>
-<div class="stats-bento-value yr-count">82</div>
-<div class="stats-bento-label yr-label">Open-Source Contributors</div>
-<p class="stats-bento-description yr-detail">Up from 49 in 2025</p>
+<div class="stats-bento-value yr-count">221</div>
+<div class="stats-bento-label yr-label">Total GitHub Contributors</div>
+<p class="stats-bento-description yr-detail">82 active in 2026</p>
 {{< /card >}}
 {{< card class="stats-bento-item yr-tile yr-versions yr-feature" >}}
 <div class="yr-scene">{{< inline-svg src="versions.svg" width="126" >}}</div>
@@ -410,17 +415,30 @@ a.yr-action:hover {
 </div>
 </section>
 
-## What You Built
+## What Our Community Built
 
-<span class="yr-glyph" aria-hidden="true">{{< icon "outline/file-invoice" >}}</span>**A teledermatology practice with billing built into the chart.** [Piction Health](/solutions#pictionhealth) runs on Medplum Provider. From a single visit record, the team checks insurance eligibility, captures charges, and submits claims through Candid Health.
+<span class="yr-glyph" aria-hidden="true">{{< icon "outline/users-group" >}}</span>**A shared chart for PACE teams.** [Seen Health](/blog/plumcon-2026-materials#fireside-chat-realtime-applications-in-healthcare-pace) built an EHR on Medplum for the Program of All-Inclusive Care for the Elderly (PACE). Members of a patient’s care team can edit the same chart together in real time.
 
-<span class="yr-glyph" aria-hidden="true">{{< icon "outline/heartbeat" >}}</span>**A single patient timeline for obesity care.** In [Orbit](/blog/everself-case-study), Everself’s custom EHR, dietitians and physicians see readings from a patient’s smart scale alongside prescriptions, lab results, and messages exchanged between visits.
+<div class="responsive-iframe-wrapper yr-video">
+  <iframe
+    src="https://www.youtube-nocookie.com/embed/2me9-79aNYA"
+    title="Technology That Makes Care More Human | Seen Health"
+    loading="lazy"
+    referrerpolicy="strict-origin-when-cross-origin"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+    allowfullscreen
+  ></iframe>
+</div>
 
-<span class="yr-glyph" aria-hidden="true">{{< icon "outline/phone-call" >}}</span>**A shared worklist for post-discharge calls.** Guideway Care rolled out [Awell Panels](/blog/awell-panels-case-study) on self-hosted Medplum across a national network, expanding from two hospitals to 180 in nine months. Care teams and a voice AI agent reached 56% of discharged patients, up from just under 30%.
+<span class="yr-glyph" aria-hidden="true">{{< icon "outline/file-invoice" >}}</span>**Teledermatology with billing built into the chart.** [Piction Health](/solutions#pictionhealth) uses Medplum Provider to check eligibility, capture charges, and submit claims through Candid Health from a single visit record.
 
-<span class="yr-glyph" aria-hidden="true">{{< icon "outline/building-hospital" >}}</span>**A multilingual hospital system built on FHIR.** [MediMind](/blog/medimind-case-study) migrated records for about 1.1 million patients. Clinicians in the Republic of Georgia can view the same chart in Georgian, Russian, or English.
+<span class="yr-glyph" aria-hidden="true">{{< icon "outline/heartbeat" >}}</span>**A single timeline for obesity care.** Everself built [Orbit](/blog/everself-case-study) so dietitians and physicians can see smart scale readings alongside prescriptions, lab results, and patient messages.
 
-## What We Shipped
+<span class="yr-glyph" aria-hidden="true">{{< icon "outline/phone-call" >}}</span>**A shared worklist for post-discharge calls.** Guideway Care expanded [Awell Panels](/blog/awell-panels-case-study) on self-hosted Medplum from two hospitals to 180 in nine months. Care teams and a voice AI agent reached 56% of discharged patients, up from just under 30%.
+
+<span class="yr-glyph" aria-hidden="true">{{< icon "outline/building-hospital" >}}</span>**A multilingual hospital system built on FHIR.** [MediMind](/blog/medimind-case-study) migrated records for about 1.1 million patients. Clinicians in the Republic of Georgia can read each chart in Georgian, Russian, or English.
+
+## Platform Highlights
 
 By December 14, we’d shipped [75 releases](https://github.com/medplum/medplum/releases), one every five days on average. The challenges our [forward-deployed engineers](/blog/fde) tackled alongside your teams helped shape our roadmap. Here are a few highlights, with more in our [monthly updates](/blog/tags/monthly-update).
 
@@ -434,14 +452,6 @@ Medplum supports [multi-tenant deployments](/docs/tenancy-design) serving millio
 
 We’re also developing [database sharding](/blog/october-2026-update#enterprise-scale-database-and-self-hosting) to support even larger deployments. Stay tuned for updates.
 
-### Scheduling
-
-Our [FHIR Scheduling API entered beta](/blog/scheduling-beta) this year. Teams can build patient self-scheduling and staff booking tools around the same calendars and rules, even across locations and [time zones](/docs/scheduling/timezones).
-
-With [multi-resource booking](/docs/scheduling/appointment-book), staff can find a shared opening and reserve clinicians, rooms, and equipment together. Practices set availability, visit lengths, and [overbooking limits](/docs/scheduling/defining-availability#overbooking) by visit type or resource.
-
-We also released [React components for enterprise scheduling](/docs/scheduling/react-components) in alpha. Developers can embed complete workspaces for booking and administration or build their own with calendars, booking forms, and availability editors.
-
 ### Compliance and Security
 
 We earned [HITRUST e1 certification](/blog/hitrust-e1-certification) for the Medplum platform on AWS. Teams pursuing their own certification can use [evidence of our controls](/docs/compliance/hitrust) in their assessments.
@@ -450,13 +460,21 @@ Admins can now [require multi-factor authentication](/docs/auth/mfa#requiring-mf
 
 Patient records can remain sensitive for decades. Medplum Cloud supports [hybrid post-quantum TLS](/blog/post-quantum-cryptography) to help keep data sent today private as quantum computing advances. Compatible clients use it automatically.
 
+### Scheduling
+
+Our [FHIR Scheduling API entered beta](/blog/scheduling-beta) this year. Teams can build patient self-scheduling and staff booking tools around the same calendars and rules, even across locations and [time zones](/docs/scheduling/timezones).
+
+With [multi-resource booking](/docs/scheduling/appointment-book), staff can find a shared opening and reserve clinicians, rooms, and equipment together. Practices set availability, visit lengths, and [overbooking limits](/docs/scheduling/defining-availability#overbooking) by visit type or resource.
+
+We also released [React components for enterprise scheduling](/docs/scheduling/react-components) in alpha. Developers can embed complete workspaces for booking and administration or build their own with calendars, booking forms, and availability editors.
+
 ### Medplum Provider
 
 [Medplum Provider](/docs/provider) gives practices an end-to-end EHR out of the box. Care teams can register patients, schedule appointments, [document visits](/docs/provider/visits), and [coordinate follow-up](/docs/provider/tasks) in one place.
 
 Our integrations let clinicians [send prescriptions](/docs/provider/medications), [order labs and imaging](/docs/provider/labs), and review results right in the chart.
 
-Charges flow from the visit into the claim. With our expanded [Candid Health integration](/docs/provider/submitting-claims), Enterprise customers can check insurance eligibility, submit claims, and track their status in Provider.
+We expanded Provider’s billing capabilities across the claims lifecycle, from insurance eligibility checks and charge capture to claim submission and status tracking. Teams can submit professional claims directly from Provider through [Candid Health](/docs/provider/submitting-claims) or [Stedi](/docs/integration/stedi).
 
 Teams building a custom EHR can start with a [standalone copy of Provider](/docs/provider#building-a-custom-ehr) and adapt the open-source code to their clinical workflows.
 
@@ -467,7 +485,7 @@ Teams building a custom EHR can start with a [standalone copy of Provider](/docs
 - **Developer Experience.** Our new [decision guides](/blog/ai-coding-agents-on-medplum) help developers and their coding agents plan workflows from patient intake to care coordination. The Medplum CLI can now [generate TypeScript types from FHIR profiles](/docs/fhir-datastore/profiles#typescript-types-for-profiles) to catch errors as teams write code.
 - **Prior Authorization.** Coverage Requirements Discovery lets clinicians check a payer’s requirements as they place an order. Medplum v5 earned [Drummond FHIRplace Silver validation](/blog/fhirplace-silver-crd-2026) for both provider and payer roles.
 
-## Our Open-Source Community
+## Our Community
 
 We co-hosted the [Agentic Healthcare Hackathon](/blog/yc-medplum-hackathon-2026-recap) with Y Combinator in San Francisco. **160+ builders** spent a Saturday creating tools to connect healthcare AI agents, help patients prepare for visits, and explore care options and costs.
 
@@ -489,9 +507,9 @@ A month later, we gathered for our [second PlumCon](/blog/plumcon-2026-materials
   <figcaption>PlumCon · San Francisco · September 3, 2026</figcaption>
 </figure>
 
-Through December 14, **82 contributors** helped build [Medplum](https://github.com/medplum/medplum), up from 49 over the same period last year. Together, we merged **2,247 pull requests**, up 56% year over year, and closed **531 issues**.
+By December 14, we’d merged **2,247 pull requests** in the [Medplum repository](https://github.com/medplum/medplum), up 56% year over year. Those contributions came from **82 people**, up from 49 over the same period last year. Together, we also closed **531 issues**.
 
-Downloads of [@medplum/core on npm](https://www.npmjs.com/package/@medplum/core?activeTab=versions) jumped from 1.7 million to 8.9 million over the same period. Total pulls of our [server image](https://hub.docker.com/r/medplum/medplum-server) on Docker Hub tripled between PlumCons, from over 500,000 in 2025 to over 1.5 million this September. By December, the total had passed **2.3 million**.
+Downloads of [@medplum/core on npm](https://www.npmjs.com/package/@medplum/core?activeTab=versions) jumped from 1.7 million to 8.9 million over the same period. Total pulls of our [server image](https://hub.docker.com/r/medplum/medplum-server) on Docker Hub tripled between PlumCons, from over 500,000 in 2025 to over 1.5 million this September. By December, the total had reached nearly **2.4 million**.
 
 Every demo you shared, pull request you reviewed, and question you answered made it easier for the next team to get started. Thank you for building Medplum with us.
 
