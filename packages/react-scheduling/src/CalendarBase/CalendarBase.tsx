@@ -547,7 +547,11 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
               date={controller.getDate() ?? new Date()}
               range={
                 controller.view && viewType !== 'dayGridMonth'
-                  ? daysOnShow(controller.view.currentStart, controller.view.currentEnd, viewType === 'timeGridWeekdays')
+                  ? daysOnShow(
+                      controller.view.currentStart,
+                      controller.view.currentEnd,
+                      viewType === 'timeGridWeekdays'
+                    )
                   : undefined
               }
               onChangeMonth={showMonth}
