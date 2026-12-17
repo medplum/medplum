@@ -21,7 +21,7 @@ export function MonthYearGrid(props: MonthYearGridProps): JSX.Element {
   const selectedYear = month.getFullYear();
   const thisYear = new Date().getFullYear();
   // A month outside the default range stretches the strip to include it.
-  const firstYear = minDate ? minDate.getFullYear() : thisYear - 2;
+  const firstYear = minDate ? minDate.getFullYear() : Math.min(thisYear - 2, selectedYear);
   const lastYear = Math.max(thisYear + 5, selectedYear);
   const minMonth = minDate && new Date(minDate.getFullYear(), minDate.getMonth(), 1);
   const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'short' });

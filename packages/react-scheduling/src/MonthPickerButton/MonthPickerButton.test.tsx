@@ -28,6 +28,14 @@ describe('MonthPickerButton', () => {
     expect(screen.getByRole('button', { name: 'Feb' })).toBeInTheDocument();
   });
 
+  test('Marks a year from long ago', () => {
+    render(<MonthPickerButton label="June 2015" date={new Date(2015, 5, 15)} onChange={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'June 2015' }));
+
+    expect(screen.getByRole('button', { name: '2015' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   test('Nothing before the minimum', () => {
     const onChange = vi.fn();
     const { rerender } = render(

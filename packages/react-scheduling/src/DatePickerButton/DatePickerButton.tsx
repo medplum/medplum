@@ -1,17 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ButtonProps } from '@mantine/core';
-import { Button, Divider, Group, Popover } from '@mantine/core';
+import { Divider, Group } from '@mantine/core';
 import type { DayProps } from '@mantine/dates';
 import { DatePicker } from '@mantine/dates';
 import '@mantine/dates/styles.css';
-import { IconChevronDown } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 import type { JSX, ReactNode } from 'react';
-import { useState } from 'react';
 import { MonthYearGrid } from '../MonthPickerButton/MonthYearGrid';
+import { PopoverButton } from '../MonthPickerButton/PopoverButton';
 import type { DateTimeRange } from '../types';
-import classes from './DatePickerButton.module.css';
 
 export interface DatePickerButtonProps {
   readonly label: ReactNode;
@@ -27,8 +25,7 @@ export interface DatePickerButtonProps {
 }
 
 export function DatePickerButton(props: DatePickerButtonProps): JSX.Element {
-  const { label, date, range, size = 'compact-sm', onChangeMonth, onPickDay } = props;
-  const [opened, setOpened] = useState(false);
+  const { label, date, range, size, onChangeMonth, onPickDay } = props;
 
   function getRangeDayProps(day: string): Partial<DayProps> {
     if (!range) {
@@ -46,20 +43,9 @@ export function DatePickerButton(props: DatePickerButtonProps): JSX.Element {
   }
 
   return (
-    <Popover opened={opened} onChange={setOpened} position="bottom-start" shadow="md" trapFocus>
-      <Popover.Target>
-        <Button
-          variant="subtle"
-          color="gray"
-          size={size}
-          classNames={{ label: classes.label }}
-          rightSection={<IconChevronDown size={14} />}
-          onClick={() => setOpened((o) => !o)}
-        >
-          {label}
-        </Button>
-      </Popover.Target>
-      <Popover.Dropdown p="xs">
+    // Every pick moves the calendar and leaves the popover open, so it can be paged through.
+    <PopoverButton label={label} size={size}>
+      {() => (
         <Group align="flex-start" gap="xs" wrap="nowrap">
           <MonthYearGrid month={date} onPickYear={onChangeMonth} onPickMonth={onChangeMonth} />
           <Divider orientation="vertical" />
@@ -80,7 +66,7 @@ export function DatePickerButton(props: DatePickerButtonProps): JSX.Element {
             getDayProps={getRangeDayProps}
           />
         </Group>
-      </Popover.Dropdown>
-    </Popover>
+      )}
+    </PopoverButton>
   );
 }
