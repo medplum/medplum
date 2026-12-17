@@ -29,11 +29,12 @@ export async function binaryPresignedUrlHandler(req: FhirRequest): Promise<FhirR
   const id = req.params.id;
   const params = parseInputParameters<PresignedUrlParams>(operation, req);
 
-  const resource = await repo.readResource<Binary>('Binary', id);
+  // Extended mode returns meta.project, so presigning does not read the Binary again
+  const resource = await repo.withOverrideConfig({ extendedMode: true }).readResource<Binary>('Binary', id);
   if (params.upload && !(await repo.canPerformInteractionById(AccessPolicyInteraction.UPDATE, 'Binary', id))) {
     throw new OperationOutcomeError(forbidden);
   }
 
-  const url = await getPresignedUrl(resource, params);
+  const url = await getPresignedUrl(repo, resource, params);
   return [allOk, buildOutputParameters(operation, { url })];
 }
