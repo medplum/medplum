@@ -698,7 +698,7 @@ describe('Agent WebSockets', () => {
     let linkingAccessToken: string;
 
     beforeAll(async () => {
-      const shared = await createTestProject({ withAccessToken: true });
+      const shared = await createTestProject({ withAccessToken: true, project: { exportedResourceType: ['Agent'] } });
       sharedAccessToken = shared.accessToken;
       linkingAccessToken = await initTestAuth({
         project: { link: [{ project: createReference(shared.project) }] },

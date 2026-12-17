@@ -3018,7 +3018,10 @@ describe('AccessPolicy', () => {
 
   test('PUT over a deleted resource cannot move it to another project', () =>
     withTestContext(async () => {
-      const { project: linkedProject, repo: linkedRepo } = await createTestProject({ withRepo: true });
+      const { project: linkedProject, repo: linkedRepo } = await createTestProject({
+        withRepo: true,
+        project: { exportedResourceType: ['Communication'] },
+      });
       const { repo } = await createTestProject({
         project: { link: [{ project: createReference(linkedProject) }] },
         withRepo: true,
@@ -4601,7 +4604,10 @@ describe('AccessPolicy', () => {
 
   test('getRepoForProject is limited to the project and its linked projects', () =>
     withTestContext(async () => {
-      const { project: linkedProject, repo: linkedRepo } = await createTestProject({ withRepo: true });
+      const { project: linkedProject, repo: linkedRepo } = await createTestProject({
+        withRepo: true,
+        project: { exportedResourceType: ['Binary'] },
+      });
       const { repo: otherRepo } = await createTestProject({ withRepo: true });
       const { project, repo } = await createTestProject({
         project: { link: [{ project: createReference(linkedProject) }] },

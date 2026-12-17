@@ -28,7 +28,9 @@ describe('readMembershipReference', () => {
     withTestContext(async () => {
       const { project } = await createTestProject();
       const { project: otherProject } = await createTestProject();
-      const { project: linkedProject } = await createTestProject();
+      const { project: linkedProject } = await createTestProject({
+        project: { exportedResourceType: ['Practitioner', 'AccessPolicy'] },
+      });
       const linkingProject = await systemRepo.updateResource({
         ...project,
         link: [{ project: createReference(linkedProject) }],

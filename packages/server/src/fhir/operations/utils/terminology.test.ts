@@ -149,7 +149,10 @@ describe('findTerminologyResource', () => {
   test('Project preference holds however many resources share the URL', () =>
     withTestContext(async () => {
       const url = 'http://example.com/cs-' + randomUUID();
-      const { project: other, repo: otherRepo } = await createTestProject({ withRepo: true });
+      const { project: other, repo: otherRepo } = await createTestProject({
+        withRepo: true,
+        project: { exportedResourceType: ['CodeSystem'] },
+      });
       for (let i = 0; i < 30; i++) {
         await createCodeSystem(otherRepo, { url });
       }
