@@ -22,7 +22,7 @@ export interface EligibilityServiceTypeSelectProps {
 
 /**
  * Picks which of the recorded X12 service types one eligibility check asks about. It offers only the service types
- * saved on the Billing Settings Eligibility tab and flags an empty pick, since a check must ask about something.
+ * saved on the Eligibility page of the billing settings and flags an empty pick, since a check must ask about something.
  * @param props - The EligibilityServiceTypeSelect React props.
  * @returns The EligibilityServiceTypeSelect React node.
  */

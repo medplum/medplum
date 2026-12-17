@@ -3,7 +3,7 @@
 import { createReference } from '@medplum/core';
 import type { Appointment, Slot } from '@medplum/fhirtypes';
 import { DrAliceSmith, DrAliceSmithSchedule } from '@medplum/mock';
-import { availableTimeToBusinessHoursEntry, filterBookedSlots } from './CalendarBase.utils';
+import { availableTimeToBusinessHoursEntry, filterBookedSlots, splitAtMidnight } from './CalendarBase.utils';
 
 describe('availableTimeToBusinessHoursEntry', () => {
   test('converts a simple weekday range', () => {
@@ -141,5 +141,23 @@ describe('filterBookedSlots', () => {
     ];
 
     expect(filterBookedSlots(slots, appointments)).toEqual([slots[0], slots[2]]);
+  });
+});
+
+describe('splitAtMidnight', () => {
+  test('cuts a range at every midnight it crosses, and not at one it ends on', () => {
+    const at = (day: number, hour: number): Date => new Date(2030, 0, day, hour);
+    expect(
+      splitAtMidnight([
+        { start: at(2, 20), end: at(5, 4) },
+        { start: at(6, 9), end: at(7, 0) },
+      ])
+    ).toEqual([
+      { start: at(2, 20), end: at(3, 0) },
+      { start: at(3, 0), end: at(4, 0) },
+      { start: at(4, 0), end: at(5, 0) },
+      { start: at(5, 0), end: at(5, 4) },
+      { start: at(6, 9), end: at(7, 0) },
+    ]);
   });
 });

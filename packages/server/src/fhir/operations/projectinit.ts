@@ -14,6 +14,7 @@ import type {
 } from '@medplum/fhirtypes';
 import { randomUUID } from 'node:crypto';
 import { createClient } from '../../admin/client';
+import { logUnverifiedEmailMatch } from '../../admin/invite';
 import { createUser } from '../../auth/newuser';
 import { createProfile, createProjectMembership } from '../../auth/utils';
 import { getConfig } from '../../config/loader';
@@ -21,7 +22,7 @@ import { requireSuperAdmin } from '../../context';
 import { getLogger } from '../../logger';
 import { getUserByEmailWithoutProject } from '../../oauth/utils';
 import type { DefaultAccessPolicyProfileType } from '../default-access-policies';
-import { DEFAULT_ACCESS_POLICIES } from '../default-access-policies';
+import { DEFAULT_ACCESS_POLICIES, getDefaultAccessPolicy } from '../default-access-policies';
 import type { SystemRepository } from '../repo';
 import { getShardSystemRepo } from '../repo';
 import { PLACEHOLDER_SHARD_ID } from '../sharding';
@@ -67,10 +68,12 @@ export async function projectInitHandler(req: FhirRequest): Promise<FhirResponse
   const params = parseInputParameters<ProjectInitParameters>(projectInitOperation, req);
 
   let ownerRef: Reference | undefined;
+  let existingOwnerByEmail: WithId<User> | undefined;
   if (params.owner) {
     ownerRef = params.owner;
   } else if (params.ownerEmail) {
     let user = await getUserByEmailWithoutProject(params.ownerEmail);
+    existingOwnerByEmail = user;
     user ??= await createUser({
       email: params.ownerEmail,
       password: randomUUID(),
@@ -88,7 +91,10 @@ export async function projectInitHandler(req: FhirRequest): Promise<FhirResponse
       return [badRequest('Project owner must not belong to another Project')];
     }
   }
-  const { project } = await createProject(params.name, owner);
+  const { project, membership } = await createProject(params.name, owner);
+  if (existingOwnerByEmail && membership) {
+    logUnverifiedEmailMatch(existingOwnerByEmail, membership, 'project-init');
+  }
   return [created, buildOutputParameters(projectInitOperation, project)];
 }
 
@@ -136,7 +142,7 @@ export async function createProject(
       // Pre-generate the project ID so the default access policies (which reference the project via
       // meta.project) can be created first, then the Project can be created in a single write with its
       // default policies already set.
-      const projectId = txRepo.generateId();
+      const projectId = txRepo.generateId('Project');
 
       const defaultAccessPolicies = await createDefaultAccessPolicies(txRepo, projectId);
 
@@ -174,7 +180,11 @@ export async function createProject(
           admin.lastName,
           admin.email
         );
-        const membership = await createProjectMembership(txRepo, admin, project, profile, { admin: true });
+        // Same default as an invited admin, so the owner's access is explicit rather than the absence of a policy
+        const membership = await createProjectMembership(txRepo, admin, project, profile, {
+          admin: true,
+          accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        });
         return { project, profile, membership, client };
       }
       return { project, client };

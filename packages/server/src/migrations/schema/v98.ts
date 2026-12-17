@@ -38,4 +38,4 @@ export async function run(client: PoolClient): Promise<void> {
     "kind" TEXT NOT NULL,
     PRIMARY KEY (mapping, uri, type, value, kind)
   )`);
-}
+};

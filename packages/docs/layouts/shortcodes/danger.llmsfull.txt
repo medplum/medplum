@@ -1,0 +1,6 @@
+{{- /* Plain text for /llms-full.txt: a ::: admonition block */ -}}
+:::danger{{ with .Get "title" }}[{{ . }}]{{ end }}
+
+{{ trim .Inner "\n" }}
+
+:::

@@ -14,6 +14,7 @@ import type { Bundle, Reference, SearchParameter, ServiceRequest, Specimen } fro
 import { MockClient } from '@medplum/mock';
 import type { ReadStream } from 'ssh2';
 import { default as SftpClient } from 'ssh2-sftp-client';
+import type { FileInfo } from 'ssh2-sftp-client';
 import { Readable } from 'stream';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { handler, processOruMessage } from './receive-oru-message';
@@ -363,7 +364,7 @@ describe('Read from Partner Lab', () => {
         return [
           { name: '111111.oru', type: '-' },
           { name: '222222.oru', type: '-' },
-        ] as SftpClient.FileInfo[];
+        ] as FileInfo[];
       }
 
       return [];

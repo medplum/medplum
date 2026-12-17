@@ -14,8 +14,11 @@ import type {
   ServiceRequest,
   Task,
 } from '@medplum/fhirtypes';
-import { indexSearchParameterBundle } from '../types';
+import { evalFhirPathTyped } from '../fhirpath/parse';
+import { toTypedValue } from '../fhirpath/utils';
+import { indexSearchParameter, indexSearchParameterBundle } from '../types';
 import { indexStructureDefinitionBundle } from '../typeschema/types';
+import { getSearchParameterDetails } from './details';
 import { matchesSearchRequest } from './match';
 import type { SearchRequest } from './search';
 import { Operator, parseSearchRequest } from './search';
@@ -296,6 +299,59 @@ describe('Search matching', () => {
         filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://foobar.com' }],
       })
     ).toBe(false);
+  });
+
+  test('URI filter with canonical version', () => {
+    const activityDefinition: ActivityDefinition = {
+      resourceType: 'ActivityDefinition',
+      url: 'http://example.com',
+      version: '1.0.0',
+    } as ActivityDefinition;
+
+    expect(
+      matchesSearchRequest(activityDefinition, {
+        resourceType: 'ActivityDefinition',
+        filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://example.com|1.0.0' }],
+      })
+    ).toBe(true);
+    expect(
+      matchesSearchRequest(activityDefinition, {
+        resourceType: 'ActivityDefinition',
+        filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://example.com|2.0.0' }],
+      })
+    ).toBe(false);
+    expect(
+      matchesSearchRequest(activityDefinition, {
+        resourceType: 'ActivityDefinition',
+        filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://foobar.com|1.0.0' }],
+      })
+    ).toBe(false);
+
+    // Lists: any value matches; values without a version match on the url alone
+    const listMatch = (value: string, operator: Operator = Operator.EQUALS): boolean =>
+      matchesSearchRequest(activityDefinition, {
+        resourceType: 'ActivityDefinition',
+        filters: [{ code: 'url', operator, value }],
+      });
+    expect(listMatch('http://foobar.com|1.0.0,http://example.com|1.0.0')).toBe(true);
+    expect(listMatch('http://foobar.com|1.0.0,http://example.com|2.0.0')).toBe(false);
+    expect(listMatch('http://foobar.com|1.0.0,http://example.com')).toBe(true);
+
+    // :not negates the whole search
+    expect(listMatch('http://example.com|1.0.0', Operator.NOT)).toBe(false);
+    expect(listMatch('http://example.com|2.0.0', Operator.NOT)).toBe(true);
+    expect(listMatch('http://foobar.com|1.0.0,http://example.com|1.0.0', Operator.NOT)).toBe(false);
+
+    // An escaped comma in the canonical stays part of a single value
+    expect(
+      matchesSearchRequest(
+        { ...activityDefinition, url: 'http://example.com/a,b' },
+        {
+          resourceType: 'ActivityDefinition',
+          filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://example.com/a\\,b|1.0.0' }],
+        }
+      )
+    ).toBe(true);
   });
 
   describe('Token', () => {
@@ -1138,5 +1194,41 @@ describe('Search matching', () => {
       filters: [{ code: 'near', operator: Operator.EQUALS, value: 'foo' }],
     };
     expect(matchesSearchRequest(resource, search1)).toBe(false);
+  });
+
+  test('Re-indexed search parameter uses new expression', () => {
+    const patient: Patient = { resourceType: 'Patient', gender: 'female', birthDate: '2000-01-01' };
+    const search: SearchRequest = {
+      resourceType: 'Patient',
+      filters: [{ code: 'x-reindexed', operator: Operator.EQUALS, value: 'female' }],
+    };
+    const searchParam: SearchParameter = {
+      resourceType: 'SearchParameter',
+      url: 'https://example.com/SearchParameter/x-reindexed',
+      name: 'x-reindexed',
+      status: 'active',
+      description: 'Re-indexed search parameter',
+      code: 'x-reindexed',
+      base: ['Patient'],
+      type: 'token',
+      expression: 'Patient.gender',
+    };
+
+    indexSearchParameter(searchParam);
+    expect(matchesSearchRequest(patient, search)).toBe(true);
+    // Populates the cached search parameter details for the original expression
+    const details1 = getSearchParameterDetails('Patient', searchParam);
+    expect(evalFhirPathTyped(details1.parsedExpression, [toTypedValue(patient)]).map((v) => v.value)).toStrictEqual([
+      'female',
+    ]);
+
+    const updated: SearchParameter = { ...searchParam, expression: 'Patient.birthDate' };
+    indexSearchParameter(updated);
+    expect(matchesSearchRequest(patient, search)).toBe(false);
+    // Stale details would still evaluate the original expression
+    const details2 = getSearchParameterDetails('Patient', updated);
+    expect(evalFhirPathTyped(details2.parsedExpression, [toTypedValue(patient)]).map((v) => v.value)).toStrictEqual([
+      '2000-01-01',
+    ]);
   });
 });

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Coding, Extension, Period, Quantity } from '@medplum/fhirtypes';
+import { getPrimitiveExtensionKey } from '../element-keys';
 import type { TypedValue } from '../types';
 import { PropertyType, getElementDefinition, isResource } from '../types';
 import type { InternalSchemaElement } from '../typeschema/types';
@@ -59,11 +60,13 @@ export function toJsBoolean(obj: TypedValue[]): boolean {
 export function singleton(collection: TypedValue[], type?: string): TypedValue | undefined {
   if (collection.length === 0) {
     return undefined;
-  } else if (collection.length === 1 && (!type || collection[0].type === type)) {
-    return collection[0];
+  } else if (collection.length > 1) {
+    const ofTypePhrase = type ? `(${type})` : '';
+    throw new Error(`Expected singleton${ofTypePhrase}, but found ${collection.length} values`);
+  } else if (type && collection[0].type !== type) {
+    throw new Error(`Expected singleton(${type}), but found ${collection[0].type} value`);
   } else {
-    const ofTypePhrase = type ? ` of type ${type}` : '';
-    throw new Error(`Expected singleton${ofTypePhrase}, but found ${JSON.stringify(collection)}`);
+    return collection[0];
   }
 }
 
@@ -140,31 +143,15 @@ export function getTypedPropertyValueWithSchema(
   }
 
   // The path parameter can be in both "value[x]" form and "valueBoolean" form.
-  // So we need to use the element path to find the type.
-  let resultValue: any = undefined;
-  let resultType = 'undefined';
-  let primitiveExtension: Extension[] | undefined = undefined;
+  // So we need to use the element path to find the property key and type.
+  const propertyKey = findPropertyKey(value, getElementPropertyKeys(element));
+  if (!propertyKey) {
+    return undefined;
+  }
 
-  const lastPathSegmentIndex = element.path.lastIndexOf('.');
-  const lastPathSegment = element.path.substring(lastPathSegmentIndex + 1);
-  let lastPathSegmentTrimmed = lastPathSegment;
-  let choiceOfType = false;
-  if (lastPathSegment.endsWith('[x]')) {
-    lastPathSegmentTrimmed = lastPathSegment.substring(0, lastPathSegment.length - 3);
-    choiceOfType = true;
-  }
-  for (const type of types) {
-    let candidatePath = lastPathSegmentTrimmed;
-    if (choiceOfType) {
-      candidatePath += capitalize(type.code);
-    }
-    resultValue = value[candidatePath];
-    primitiveExtension = value['_' + candidatePath];
-    if (resultValue !== undefined || primitiveExtension !== undefined) {
-      resultType = type.code;
-      break;
-    }
-  }
+  let resultValue: any = value[propertyKey.name];
+  const primitiveExtension: Extension[] | undefined = value[propertyKey.extName];
+  const resultType = propertyKey.type;
 
   // When checking for primitive extensions, we must use the "resolved" path.
   // In the case of [x] choice-of-type, the type must be resolved to a single type.
@@ -189,10 +176,6 @@ export function getTypedPropertyValueWithSchema(
     return undefined;
   }
 
-  if (resultType === 'Element' || resultType === 'BackboneElement') {
-    resultType = element.type[0].code;
-  }
-
   if (Array.isArray(resultValue)) {
     return resultValue.map((element) => toTypedValueWithType(element, resultType));
   } else {
@@ -205,6 +188,99 @@ function toTypedValueWithType(value: any, type: string): TypedValue {
     type = value.resourceType;
   }
   return { type, value };
+}
+
+interface ElementPropertyKey {
+  /** Resolved type code, with Element and BackboneElement resolved to the element's first type */
+  readonly type: string;
+  /** JSON property name, e.g. "given" or "valueString" */
+  readonly name: string;
+  /** Primitive extension property name, e.g. "_given" or "_valueString" */
+  readonly extName: string;
+}
+
+interface ElementPropertyKeys {
+  /** Set for elements that are not choice-of-type */
+  readonly single?: ElementPropertyKey;
+  /** Set for choice-of-type elements with few types, in declared type order */
+  readonly candidates?: readonly ElementPropertyKey[];
+  /** Set for choice-of-type elements with many types; both "valueString" and "_valueString" map to the same key */
+  readonly byName?: Map<string, ElementPropertyKey>;
+}
+
+/**
+ * Choice-of-type elements with at most this many types probe each candidate name in declared order.
+ * Larger ones scan the object's keys instead. In R4, choice elements allow at most 12 types, except for
+ * ~50-type elements such as Extension.value[x], whose holding objects are small.
+ */
+const MAX_PROBED_CANDIDATES = 16;
+
+// Building property name strings on every lookup is expensive, so compute them once per element.
+// Schema elements are not mutated after parsing, so entries never go stale.
+const elementPropertyKeysCache = new WeakMap<InternalSchemaElement, ElementPropertyKeys>();
+
+function getElementPropertyKeys(element: InternalSchemaElement): ElementPropertyKeys {
+  let keys = elementPropertyKeysCache.get(element);
+  if (!keys) {
+    keys = buildElementPropertyKeys(element);
+    elementPropertyKeysCache.set(element, keys);
+  }
+  return keys;
+}
+
+function buildElementPropertyKeys(element: InternalSchemaElement): ElementPropertyKeys {
+  const firstType = element.type[0].code;
+  const lastPathSegment = element.path.substring(element.path.lastIndexOf('.') + 1);
+  if (!lastPathSegment.endsWith('[x]')) {
+    return {
+      single: { type: firstType, name: lastPathSegment, extName: getPrimitiveExtensionKey(lastPathSegment) },
+    };
+  }
+  const baseName = lastPathSegment.slice(0, -3);
+  const candidates: ElementPropertyKey[] = [];
+  const byName = new Map<string, ElementPropertyKey>();
+  for (const { code } of element.type) {
+    const name = baseName + capitalize(code);
+    if (!byName.has(name)) {
+      const type = code === 'Element' || code === 'BackboneElement' ? firstType : code;
+      const key = { type, name, extName: getPrimitiveExtensionKey(name) };
+      candidates.push(key);
+      byName.set(name, key);
+      byName.set(key.extName, key);
+    }
+  }
+  return candidates.length > MAX_PROBED_CANDIDATES ? { byName } : { candidates };
+}
+
+/**
+ * Finds the property key present in the value.
+ * Valid FHIR has at most one choice-of-type property per element. If several are present, the first declared type wins,
+ * except for elements with more than MAX_PROBED_CANDIDATES types, where the first matching object key wins.
+ * @param value - The object holding the property.
+ * @param keys - The candidate property keys of the element.
+ * @returns The matching property key, if any.
+ */
+function findPropertyKey(value: Record<string, unknown>, keys: ElementPropertyKeys): ElementPropertyKey | undefined {
+  const single = keys.single;
+  if (single) {
+    return value[single.name] !== undefined || value[single.extName] !== undefined ? single : undefined;
+  }
+  const candidates = keys.candidates;
+  if (candidates) {
+    for (const key of candidates) {
+      if (value[key.name] !== undefined || value[key.extName] !== undefined) {
+        return key;
+      }
+    }
+    return undefined;
+  }
+  const byName = keys.byName as Map<string, ElementPropertyKey>;
+  for (const key in value) {
+    if (byName.has(key) && value[key] !== undefined) {
+      return byName.get(key);
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -241,16 +317,19 @@ export function getTypedPropertyValueWithoutSchema(
     // id + identifier = not ok, because "entifier" is not a valid type
     // resource + resourceType = not ok, because "type" is not a valid type
     const trimmedPath = path.endsWith('[x]') ? path.substring(0, path.length - 3) : path;
-    for (const propertyType of Object.values(PropertyType)) {
-      const propertyName = trimmedPath + capitalize(propertyType);
-      if (propertyName in input) {
-        const propertyValue = (input as { [key: string]: unknown })[propertyName];
-        if (Array.isArray(propertyValue)) {
-          result = propertyValue.map((v) => ({ type: propertyType, value: v }));
-        } else {
-          result = { type: propertyType, value: propertyValue };
+    const propertyTypesBySuffix = getPropertyTypesBySuffix();
+    for (const key in input) {
+      if (key.startsWith(trimmedPath)) {
+        const propertyType = propertyTypesBySuffix.get(key.slice(trimmedPath.length));
+        if (propertyType) {
+          const propertyValue: unknown = input[key];
+          if (Array.isArray(propertyValue)) {
+            result = propertyValue.map((v) => ({ type: propertyType, value: v }));
+          } else {
+            result = { type: propertyType, value: propertyValue };
+          }
+          break;
         }
-        break;
       }
     }
   }
@@ -266,6 +345,26 @@ export function getTypedPropertyValueWithoutSchema(
   return result;
 }
 
+let propertyTypesBySuffixCache: Map<string, string> | undefined;
+
+/**
+ * Returns a map from capitalized property type to property type, e.g. "Quantity" in "valueQuantity" to "Quantity".
+ * Built lazily because PropertyType is not yet initialized when this module is first evaluated.
+ * @returns Map from choice-of-type property name suffix to property type.
+ */
+function getPropertyTypesBySuffix(): Map<string, string> {
+  if (!propertyTypesBySuffixCache) {
+    propertyTypesBySuffixCache = new Map();
+    for (const propertyType of Object.values(PropertyType)) {
+      const suffix = capitalize(propertyType);
+      if (!propertyTypesBySuffixCache.has(suffix)) {
+        propertyTypesBySuffixCache.set(suffix, propertyType);
+      }
+    }
+  }
+  return propertyTypesBySuffixCache;
+}
+
 /**
  * Removes duplicates in array using FHIRPath equality rules.
  * @param arr - The input array.
@@ -273,17 +372,23 @@ export function getTypedPropertyValueWithoutSchema(
  */
 export function removeDuplicates(arr: TypedValue[]): TypedValue[] {
   const result: TypedValue[] = [];
-  for (const i of arr) {
-    let found = false;
-    for (const j of result) {
-      if (toJsBoolean(fhirPathEquals(i, j))) {
-        found = true;
-        break;
+  const seenPrimitives = new Set<string | boolean>();
+  const others: TypedValue[] = [];
+  for (const item of arr) {
+    const value = item.value?.valueOf();
+    // Strings and booleans only equal identical primitives, so a Set suffices; other values need pairwise fhirPathEquals
+    if (typeof value === 'string' || typeof value === 'boolean') {
+      if (seenPrimitives.has(value)) {
+        continue;
       }
+      seenPrimitives.add(value);
+    } else {
+      if (others.some((other) => toJsBoolean(fhirPathEquals(item, other)))) {
+        continue;
+      }
+      others.push(item);
     }
-    if (!found) {
-      result.push(i);
-    }
+    result.push(item);
   }
   return result;
 }
@@ -363,9 +468,14 @@ export function fhirPathArrayEquivalent(x: TypedValue[], y: TypedValue[]): Typed
   if (x.length !== y.length) {
     return booleanToTypedValue(false);
   }
-  x.sort(fhirPathEquivalentCompare);
-  y.sort(fhirPathEquivalentCompare);
-  return booleanToTypedValue(x.every((val, index) => toJsBoolean(fhirPathEquivalent(val, y[index]))));
+  const xSorted = x.toSorted(fhirPathEquivalentCompare);
+  const ySorted = y.toSorted(fhirPathEquivalentCompare);
+  for (let i = 0; i < xSorted.length; i++) {
+    if (!toJsBoolean(fhirPathEquivalent(xSorted[i], ySorted[i]))) {
+      return booleanToTypedValue(false);
+    }
+  }
+  return booleanToTypedValue(true);
 }
 
 /**
@@ -614,8 +724,16 @@ function assignPrimitiveExtension(target: any, primitiveExtension: any): any {
  * @param source - An object to be assigned to `target`.
  * @returns The `target` value with the properties of `source` assigned to it.
  */
-function safeAssign(target: any, source: any): any {
-  delete source.__proto__; //eslint-disable-line no-proto
-  delete source.constructor;
-  return Object.assign(target, source);
+function safeAssign(target: unknown, source: Record<string, unknown>): object {
+  // Copy object targets and box primitives so neither the caller's value nor `source` is modified
+  const result = isObject(target) ? { ...target } : Object(target);
+  if (!Object.hasOwn(source, '__proto__') && !Object.hasOwn(source, 'constructor')) {
+    return Object.assign(result, source);
+  }
+  for (const key of Object.keys(source)) {
+    if (key !== '__proto__' && key !== 'constructor') {
+      result[key] = source[key];
+    }
+  }
+  return result;
 }

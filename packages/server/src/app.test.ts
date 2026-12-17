@@ -3,9 +3,10 @@
 import { badRequest, ContentType, getReferenceString, unsupportedMediaType } from '@medplum/core';
 import type { OperationOutcome, Patient } from '@medplum/fhirtypes';
 import express, { json } from 'express';
+import { setImmediate } from 'node:timers/promises';
 import request from 'supertest';
 import type { Mock, MockInstance } from 'vitest';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import { inviteUser } from './admin/invite';
 import { initApp, JSON_TYPE, shutdownApp } from './app';
 import { getConfig, loadTestConfig } from './config/loader';
@@ -14,6 +15,7 @@ import { getProjectSystemRepo } from './fhir/repo';
 import { GLOBAL_SHARD_ID } from './fhir/sharding';
 import { globalLogger } from './logger';
 import { generateAccessToken } from './oauth/keys';
+import * as oauthMiddleware from './oauth/middleware';
 import { getRateLimitRedis } from './redis';
 import type { TestRedisConfig } from './test.setup';
 import { createTestProject, deleteRedisKeys, getSuperAdminAccessToken, initTestAuth } from './test.setup';
@@ -291,10 +293,10 @@ describe('App', () => {
         .send(patient);
       expect(res1).toHaveStatus(201);
       expect(res1.body).toMatchObject(patient);
-      expect(process.stdout.write).toHaveBeenCalledTimes(1);
 
-      const logLine = (process.stdout.write as Mock).mock.calls[0][0];
-      const logObj = JSON.parse(logLine);
+      const logLines = stdOutSpy.mock.calls.filter((call) => call[0].includes('Request served'));
+      expect(logLines).toHaveLength(1);
+      const logObj = JSON.parse(logLines[0][0]);
       expect(logObj).toMatchObject({ profile: `${getReferenceString(client)} (as ${getReferenceString(profile)})` });
     });
 
@@ -311,6 +313,53 @@ describe('App', () => {
       expect(logLines).toHaveLength(1);
       const logObj = JSON.parse(logLines[0][0]);
       expect(logObj).toMatchObject({ method: 'POST', path: '/fhir/R4/Patient', status: 400 });
+    });
+
+    test('Logs caller identity when the client disconnects', async () => {
+      app.get('/test/hang', () => undefined);
+      const { accessToken, project, membership } = await createTestProject({ withAccessToken: true, withClient: true });
+      (process.stdout.write as Mock).mockClear();
+
+      await expect(
+        request(app)
+          .get('/test/hang')
+          .set('Authorization', 'Bearer ' + accessToken)
+          .timeout(100)
+      ).rejects.toThrow('Timeout');
+
+      const logObj = await vi.waitFor(() => {
+        const line = stdOutSpy.mock.calls.find((call) => call[0].includes('Request served'));
+        expect(line).toBeDefined();
+        return JSON.parse(line?.[0]);
+      });
+      expect(logObj).toMatchObject({
+        path: '/test/hang',
+        status: 408,
+        requestId: expect.any(String),
+        projectId: project.id,
+        profile: membership.profile.reference,
+      });
+    });
+
+    test('Logs request ID when the client disconnects during authentication', async () => {
+      const auth = Promise.withResolvers<undefined>();
+      const authSpy = vi.spyOn(oauthMiddleware, 'authenticateTokenImpl').mockReturnValue(auth.promise);
+      onTestFinished(() => authSpy.mockRestore());
+
+      await expect(request(app).get('/').set('X-Medplum-Log-Tag', 'my-end-user-1234').timeout(100)).rejects.toThrow(
+        'Timeout'
+      );
+
+      const logObj = await vi.waitFor(() => {
+        const line = stdOutSpy.mock.calls.find((call) => call[0].includes('Request served'));
+        expect(line).toBeDefined();
+        return JSON.parse(line?.[0]);
+      });
+      expect(logObj).toMatchObject({ status: 408, requestId: expect.any(String), logTag: 'my-end-user-1234' });
+
+      // Settle authentication so the request finishes before the app shuts down
+      auth.reject(new Error('Test authentication failure'));
+      await setImmediate();
     });
 
     test('Logs authentication error', async () => {
@@ -414,7 +463,7 @@ describe('App', () => {
       const logLines = stdOutSpy.mock.calls.filter((call) => call[0].includes('Request served'));
       expect(logLines).toHaveLength(1);
       const logObj = JSON.parse(logLines[0][0]);
-      expect(logObj).toMatchObject({ status: 400 });
+      expect(logObj).toMatchObject({ status: 400, requestId: res.headers['x-request-id'] });
       expect(logObj.logTag).toBeUndefined();
     });
 
@@ -589,6 +638,78 @@ describe('App', () => {
 
     expect(await request(app).post('/auth/mfa/verify').send({})).toHaveStatus(400);
     expect(await request(app).post('/auth/mfa/verify').send({})).toHaveStatus(429);
+
+    await deleteRedisKeys(getRateLimitRedis(), rateLimitRedisConfig.keyPrefix);
+    expect(await shutdownApp()).toBeUndefined();
+  });
+
+  test.each([
+    ['/auth/login', '/AUTH/LOGIN'],
+    ['/auth/login', '/auth/login/'],
+    ['/auth/login', '/API/Projects/123/Auth/Login/'],
+    ['/auth/newuser', '/Auth/NewUser'],
+    ['/auth/mfa/verify', '/AUTH/MFA/VERIFY/'],
+  ])('Rate limit for %s also applies to %s', async (path, variant) => {
+    const app = express();
+    const config = await loadTestConfig();
+    config.defaultRateLimit = 100;
+    config.defaultLoginRateLimit = 1;
+    config.defaultMfaRateLimit = 1;
+
+    const rateLimitRedisConfig = config.rateLimitRedis as TestRedisConfig;
+    rateLimitRedisConfig.keyPrefix = 'path-variant-rate-limit:';
+    await initApp(app, config);
+
+    expect(await request(app).post(path).send({})).toHaveStatus(400);
+    expect(await request(app).post(variant).send({})).toHaveStatus(429);
+
+    await deleteRedisKeys(getRateLimitRedis(), rateLimitRedisConfig.keyPrefix);
+    expect(await shutdownApp()).toBeUndefined();
+  });
+
+  test.each([
+    { name: 'prefix with trailing dot', exemptIps: ['203.0.113.'], ip: '203.0.113.7', path: '/auth/login', allowed: 2 },
+    {
+      name: 'prefix without trailing dot',
+      exemptIps: ['203.0.113'],
+      ip: '203.0.113.7',
+      path: '/auth/login',
+      allowed: 2,
+    },
+    { name: 'exact IP', exemptIps: ['203.0.113.7'], ip: '203.0.113.7', path: '/auth/login', allowed: 2 },
+    { name: 'wildcard', exemptIps: ['*'], ip: '203.0.113.7', path: '/auth/login', allowed: 2 },
+    {
+      name: 'any listed entry',
+      exemptIps: ['198.51.100.', '203.0.113.7'],
+      ip: '203.0.113.7',
+      path: '/auth/login',
+      allowed: 2,
+    },
+    { name: 'newuser path', exemptIps: ['203.0.113.'], ip: '203.0.113.7', path: '/auth/newuser', allowed: 2 },
+    { name: 'newproject path', exemptIps: ['203.0.113.'], ip: '203.0.113.7', path: '/auth/newproject', allowed: 2 },
+    { name: 'non-matching prefix', exemptIps: ['203.0.113.'], ip: '198.51.100.7', path: '/auth/login', allowed: 1 },
+    { name: 'partial octet prefix', exemptIps: ['203.0.11'], ip: '203.0.113.7', path: '/auth/login', allowed: 1 },
+    { name: 'different exact IP', exemptIps: ['203.0.113.7'], ip: '203.0.113.70', path: '/auth/login', allowed: 1 },
+    { name: 'no exemptions configured', exemptIps: undefined, ip: '203.0.113.7', path: '/auth/login', allowed: 1 },
+    { name: 'MFA path', exemptIps: ['203.0.113.'], ip: '203.0.113.7', path: '/auth/mfa/verify', allowed: 1 },
+  ])('Login rate limit exemption: $name', async ({ exemptIps, ip, path, allowed }) => {
+    const app = express();
+    const config = await loadTestConfig();
+    config.defaultRateLimit = 100;
+    config.defaultLoginRateLimit = 1;
+    config.defaultMfaRateLimit = 1;
+    config.defaultAuthRateLimit = 2;
+    config.loginRateLimitExemptIps = exemptIps;
+
+    const rateLimitRedisConfig = config.rateLimitRedis as TestRedisConfig;
+    rateLimitRedisConfig.keyPrefix = 'login-exempt-rate-limit:';
+    await initApp(app, config);
+
+    for (let i = 0; i < allowed; i++) {
+      const res = await request(app).post(path).set('X-Forwarded-For', ip).send({});
+      expect(res.status).not.toBe(429);
+    }
+    expect(await request(app).post(path).set('X-Forwarded-For', ip).send({})).toHaveStatus(429);
 
     await deleteRedisKeys(getRateLimitRedis(), rateLimitRedisConfig.keyPrefix);
     expect(await shutdownApp()).toBeUndefined();

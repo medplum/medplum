@@ -15,7 +15,7 @@ import {
   SubClinicProviderFixtures,
   SurgicalFixtures,
 } from '../stories/scheduling';
-import { clickAutocompleteOption, settleAutocomplete, typeInAutocomplete } from './asyncAutocomplete';
+import { clickAutocompleteOption, removePill, settleAutocomplete, typeInAutocomplete } from './asyncAutocomplete';
 import { act, fireEvent, screen, within } from './render';
 
 // Drives the booking form the way a user does, for the tests of both the proposal
@@ -206,12 +206,51 @@ export async function chooseSite(query: string, name: string): Promise<void> {
   await settleAutocomplete();
 }
 
-/** Opens the time search, which is what sends the `$find` request. */
-export async function openTimeFinder(): Promise<void> {
+/**
+ * Moves the service facility field to another site. Holding one value hides its search
+ * box, so the pill comes off first, as it does for a user.
+ * @param from - The site chosen now.
+ * @param query - What to type for the new one.
+ * @param name - The new site, as the field lists it.
+ */
+export async function changeSite(from: string, query: string, name: string): Promise<void> {
+  await removePill(from);
+  await chooseSite(query, name);
+}
+
+/**
+ * The link beside a typed time's length, which opens the field it is changed in, or null when
+ * no time can be typed.
+ * @returns The button, or null.
+ */
+export function durationEditorButton(): HTMLElement | null {
+  return screen.queryByRole('button', { name: 'Change duration' });
+}
+
+/** Opens the field a typed time's length is changed in. */
+export async function openDurationEditor(): Promise<void> {
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: /find a time|change time/i }));
+    fireEvent.click(durationEditorButton() as HTMLElement);
   });
-  await settleAutocomplete();
+}
+
+/**
+ * The field a typed time's length is changed in, or null while it is closed.
+ * @returns The field, or null.
+ */
+export function durationField(): HTMLInputElement | null {
+  return screen.queryByLabelText<HTMLInputElement>('Custom duration (minutes)');
+}
+
+/**
+ * Types a typed time's length into its field, opening it first if need be.
+ * @param minutes - The length, as typed.
+ */
+export async function typeDuration(minutes: string): Promise<void> {
+  if (!durationField()) {
+    await openDurationEditor();
+  }
+  fireEvent.change(durationField() as HTMLInputElement, { target: { value: minutes } });
 }
 
 /**
@@ -359,8 +398,9 @@ export function hasPill(name: string | RegExp): boolean {
 }
 
 /**
- * The field holding the chosen time, or null while no time has been chosen — there is
- * no field at all before one is picked, so its absence is an assertion of its own.
+ * The field holding the chosen time, or null while no time has been chosen — without
+ * `canBypassSchedulingRules` there is no field at all before one is picked, so its absence
+ * is an assertion of its own.
  *
  * @returns The field, or null.
  */
@@ -369,14 +409,12 @@ export function chosenTimeField(): HTMLInputElement | null {
 }
 
 /**
- * The field a time is typed into, told from the chosen time's read-only one of the same name.
+ * The field a time is typed into, which takes the place of the chosen time's read-only one
+ * when the user may type a time.
  * @returns The field.
  */
 export function typedTimeField(): HTMLInputElement {
-  const [typed] = screen
-    .getAllByLabelText<HTMLInputElement>('Date & time')
-    .filter((input) => !input.hasAttribute('readonly'));
-  return typed;
+  return screen.getByLabelText<HTMLInputElement>(/^Date & Time/);
 }
 
 /**
@@ -434,14 +472,6 @@ export function lastFindEnd(get: MockInstance<MedplumClient['get']>): string | u
 }
 
 /**
- * The action that finds a time, under whichever of its three labels.
- * @returns The button.
- */
-export function finderButton(): HTMLElement {
-  return screen.getByRole('button', { name: /find a time|change time|close time finder/i });
-}
-
-/**
  * The action that writes the booking.
  * @returns The button.
  */
@@ -490,7 +520,6 @@ export async function choosePatient(query: string, detail: string): Promise<void
 export async function fillBooking(): Promise<void> {
   await chooseImagingService();
   await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
-  await openTimeFinder();
   await chooseFirstOfferedTime();
   await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
 }
@@ -505,7 +534,6 @@ export async function fillBooking(): Promise<void> {
 export async function fillAuthorizedBooking(): Promise<void> {
   await chooseAuthorizedService();
   await chooseActor(/provider/i, 'chen', 'Dr. Wei Chen');
-  await openTimeFinder();
   await chooseFirstOfferedTime();
   await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
 }

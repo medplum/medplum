@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import { getMarker } from '../fhirlexer/tokenize';
 import { tokenize } from './tokenize';
 
 describe('Tokenizer', () => {
@@ -29,6 +30,18 @@ describe('Tokenizer', () => {
       { id: '+', value: '+' },
       { id: 'Number', value: '2' },
       { id: 'Comment' },
+    ]);
+  });
+
+  test('Token positions', () => {
+    const str = "a = 'x'\n  .b\n\n1 days";
+    expect(tokenize(str).map((t) => ({ ...t, ...getMarker(str, t.index) }))).toMatchObject([
+      { value: 'a', index: 0, line: 1, column: 0 },
+      { value: '=', index: 2, line: 1, column: 2 },
+      { value: 'x', index: 4, line: 1, column: 4 },
+      { value: '.', index: 10, line: 2, column: 2 },
+      { value: 'b', index: 11, line: 2, column: 3 },
+      { id: 'Quantity', value: '1 days', index: 14, line: 4, column: 0 },
     ]);
   });
 

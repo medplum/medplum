@@ -5,28 +5,26 @@ import {
   ContentType,
   createReference,
   DEFAULT_MAX_SEARCH_COUNT,
-  isGone,
-  isNotFound,
+  isValidCronString,
   normalizeErrorString,
-  normalizeOperationOutcome,
   resolveId,
 } from '@medplum/core';
 import type { Bot, Cron, Project, ProjectMembership, Resource, ResourceType, Timing } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import { Queue, Worker } from 'bullmq';
-import { isValidCron } from 'cron-validator';
 import { executeBot } from '../bots/execute';
 import { canProjectReadBot } from '../bots/utils';
 import { findProjectMembership, getInactiveReason } from '../fhir/projectmembership';
 import type { Repository } from '../fhir/repo';
 import { getShardSystemRepo } from '../fhir/repo';
 import { getLogger, globalLogger } from '../logger';
+import { readIfPresent } from '../util/not-found';
 import type { ProjectJobTarget } from './base';
 import { getJobSystemRepo, getProjectJobTarget } from './base';
 import type { WorkerInitializer, WorkerInitializerOptions } from './utils';
 import { defaultQueueOptions, getWorkerBullmqConfig, queueRegistry, trackJobMetrics } from './utils';
 
-const daysOfWeekConversion = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+export const daysOfWeekConversion = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
 // A lone ascending `_lastUpdated` sort opts the reload into cursor pagination, which has no `maxSearchOffset` cap
 const CURSOR_SORT_RULES = [{ code: '_lastUpdated' }];
@@ -218,7 +216,7 @@ function getCronString(resource: Bot | Cron): string | undefined {
  * @returns The cron string, or undefined if the job should not be scheduled.
  */
 function getCronStringForCron(cron: Cron): string | undefined {
-  if (!cron.active || isPastEndTime(cron) || !isValidCron(cron.cronString)) {
+  if (!cron.active || isPastEndTime(cron) || !isValidCronString(cron.cronString)) {
     return undefined;
   }
 
@@ -237,7 +235,7 @@ function getCronStringForBot(bot: Bot | undefined): string | undefined {
     }
   }
 
-  if (bot?.cronString && isValidCron(bot.cronString)) {
+  if (bot?.cronString && isValidCronString(bot.cronString)) {
     return bot.cronString;
   }
 
@@ -286,26 +284,6 @@ export function convertTimingToCron(timing: Timing): string | undefined {
     dayOfWeek = daysCronFormat.join(',');
   }
   return `${minute} ${hour} ${dayOfMonth} ${month} ${dayOfWeek}`;
-}
-
-/**
- * Reads a resource a registered job depends on, treating one that is gone as `undefined`.
- *
- * A deleted resource never comes back, so the caller can stop the job; any other failure
- * propagates, so a transient read error retries rather than costing the schedule.
- * @param read - Reads the resource.
- * @returns The resource, or undefined if it no longer exists.
- */
-async function readIfPresent<T extends Resource>(read: () => Promise<WithId<T>>): Promise<WithId<T> | undefined> {
-  try {
-    return await read();
-  } catch (err: unknown) {
-    const outcome = normalizeOperationOutcome(err);
-    if (isNotFound(outcome) || isGone(outcome)) {
-      return undefined;
-    }
-    throw err;
-  }
 }
 
 async function unregisterCronJob(cron: WithId<Cron>, reason: string): Promise<void> {

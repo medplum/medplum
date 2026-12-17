@@ -8,6 +8,7 @@ import {
   DEFAULT_SEARCH_COUNT,
   deriveIdentifierSearchParameter,
   EMPTY,
+  expandCanonicalVersionFilter,
   FhirFilterComparison,
   FhirFilterConnective,
   FhirFilterNegation,
@@ -18,6 +19,7 @@ import {
   getSearchParameter,
   invalidSearchOperator,
   isChainedSearchFilter,
+  isNumericSearchValue,
   isUUID,
   OperationOutcomeError,
   Operator,
@@ -45,6 +47,7 @@ import type { Repository } from './repo';
 import { repoAccess } from './repository/access-tracker';
 import { parseHistoryContent } from './repository/row-builder';
 import { getFullUrl } from './response';
+import { flagBinaryUrlFree } from './rewrite';
 import type { ColumnSearchParameterImplementation } from './searchparameter';
 import { getSearchParameterImplementation, SearchStrategies } from './searchparameter';
 import type { Expression, Operator as SQL } from './sql';
@@ -76,6 +79,12 @@ const maxSearchResults = DEFAULT_MAX_SEARCH_COUNT;
  * is relevant primarily to the deprecated v1 cursor format, but is enforced for v2 cursors as well.
  */
 export const minCursorBasedSearchPageSize = 20;
+
+const searchInteractions: readonly AccessPolicyInteraction[] = Object.freeze([AccessPolicyInteraction.SEARCH]);
+const searchResultInteractions: readonly AccessPolicyInteraction[] = Object.freeze([
+  AccessPolicyInteraction.READ,
+  AccessPolicyInteraction.SEARCH,
+]);
 
 type SearchRequestWithCountAndOffset<T extends Resource = Resource> = SearchRequest<T> & {
   count: number;
@@ -218,6 +227,7 @@ export async function searchByReferenceImpl<T extends Resource>(
   }
   for (const row of rows) {
     const resource = JSON.parse(row.content) as WithId<T>;
+    flagBinaryUrlFree(row.content, resource);
     removeResourceFields(resource, repo, searchRequest);
     // "ref" is the index into `referenceValues` assigned in the loop above
     results[referenceValues[row.ref]].push(resource);
@@ -368,6 +378,7 @@ async function getSearchEntries<T extends Resource>(
   for (let i = 0; i < rowCount; i++) {
     const row = rows[i];
     const parsed = parseHistoryContent(row.content);
+    flagBinaryUrlFree(row.content, parsed);
     if (!parsed.meta?.deleted) {
       resources.push(parsed as WithId<T>);
     } else {
@@ -461,7 +472,7 @@ function getBaseSelectQueryForResourceType(
   if (!searchRequest.filters?.some((f) => f.code === '_deleted')) {
     repo.addDeletedFilter(builder);
   }
-  repo.addSecurityFilters(builder, resourceType, AccessPolicyInteraction.SEARCH);
+  repo.addSecurityFilters(builder, resourceType, searchInteractions);
   addSearchFilters(repo, builder, resourceType, searchRequest, opts?.trackedResourceTypes);
   if (opts?.resourceTypeQueryCallback) {
     opts.resourceTypeQueryCallback(resourceType, builder);
@@ -474,7 +485,7 @@ function getBaseSelectQueryForResourceType(
 }
 
 function removeResourceFields(resource: Resource, repo: Repository, searchRequest: SearchRequest): void {
-  repo.removeHiddenFields(resource);
+  repo.removeHiddenFields(resource, searchResultInteractions);
   if (searchRequest.fields) {
     const schema = getDataType(resource.resourceType);
     subsetResource(
@@ -511,6 +522,10 @@ function getIncludeOptions(repo: Repository): IncludeOptions {
     // Run sub-searches through the query pipeline directly rather than re-entering
     // `Repository.search()`, which would additionally build bundle links for every sub-search.
     executeSearch: async (searchRequest: SearchRequest): Promise<WithId<Resource>[]> => {
+      // Canonical `_include` target types come from the search parameter definition rather than the request
+      if (!repo.supportsInteraction(AccessPolicyInteraction.SEARCH, searchRequest.resourceType)) {
+        return [];
+      }
       const trackedResourceTypes = new Set<ResourceType>();
       const query = getSelectQueryForSearch(repo, searchRequest, { trackedResourceTypes });
       const result = await getSearchEntries(
@@ -939,6 +954,15 @@ function buildSearchFilterExpression(
     return specialParamExpression;
   }
 
+  const canonical = expandCanonicalVersionFilter(resourceType, filter);
+  if (canonical) {
+    const build = (f: Filter): Expression =>
+      buildSearchFilterExpression(repo, selectQuery, resourceType, table, f, trackedResourceTypes);
+    return canonical.connective === 'or'
+      ? new Disjunction(canonical.groups.map((group) => new Conjunction(group.map(build))))
+      : new Conjunction(canonical.groups.map((group) => new Disjunction(group.map(build))));
+  }
+
   let param = getSearchParameter(resourceType, filter.code);
   if (!param?.code) {
     throw new OperationOutcomeError(badRequest(`Unknown search parameter: ${filter.code}`));
@@ -1031,6 +1055,8 @@ function buildNormalSearchFilterExpression(
       return buildDateSearchFilter(table, impl, filter);
     case 'quantity':
       return buildQuantitySearchFilter(table, impl, filter);
+    case 'number':
+      return buildNumberSearchFilter(impl, filter);
     default: {
       const values = splitSearchOnComma(filter.value).map(
         (v) => new Condition(new Column(undefined, impl.columnName), fhirOperatorToSqlOperator(filter.operator), v)
@@ -1491,6 +1517,24 @@ export function buildDateSearchFilter(
 }
 
 /**
+ * Builds a number search filter.
+ * @param impl - The search parameter implementation info.
+ * @param filter - The search filter.
+ * @returns The select query condition.
+ */
+function buildNumberSearchFilter(impl: ColumnSearchParameterImplementation, filter: Filter): Expression {
+  if (!isNumericSearchValue('number', filter.value)) {
+    throw new OperationOutcomeError(badRequest('Invalid number value: ' + filter.value));
+  }
+
+  const values = splitSearchOnComma(filter.value).map(
+    (v) => new Condition(new Column(undefined, impl.columnName), fhirOperatorToSqlOperator(filter.operator), v)
+  );
+  const expr = new Disjunction(values);
+  return impl.array ? new ArraySubquery(new Column(undefined, impl.columnName), expr) : expr;
+}
+
+/**
  * Builds a quantity search filter.
  * @param table - The resource table name.
  * @param impl - The search parameter implementation info.
@@ -1503,7 +1547,7 @@ function buildQuantitySearchFilter(
   filter: Filter
 ): Expression {
   const [number, _system, _code] = splitN(filter.value, '|', 3);
-  if (!number) {
+  if (!isNumericSearchValue('quantity', filter.value)) {
     throw new OperationOutcomeError(badRequest('Invalid quantity value: ' + filter.value));
   }
 

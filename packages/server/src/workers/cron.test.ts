@@ -19,6 +19,7 @@ import type {
   Practitioner,
   Project,
   ProjectMembership,
+  Timing,
 } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import { randomUUID } from 'crypto';
@@ -34,7 +35,7 @@ import { createTestProject, withTestContext } from '../test.setup';
 import type { CronJobData } from './cron';
 import { buildCronJobData, convertTimingToCron, execBot, getCronQueue } from './cron';
 import { getDispatchQueue } from './dispatch';
-import { findAndExecDispatchJob } from './test-utils';
+import { findAndExecDispatchJob, writeLegacyBotCronTiming } from './test-utils';
 
 describe('Cron Worker', () => {
   let botProject: Project;
@@ -56,27 +57,25 @@ describe('Cron Worker', () => {
     await shutdownApp();
   });
 
-  test('should add a job to the queue when a bot with cronTiming is created', async () => {
-    // Add the bot and check that a job was added to the queue.
-    const queue = getCronQueue() as any;
-    queue.upsertJobScheduler.mockClear();
-    const bot = await withTestContext(() =>
-      botRepo.createResource<Bot>({
-        resourceType: 'Bot',
-        name: 'bot-1',
-        cronTiming: {
-          repeat: {
-            period: 30,
-            periodUnit: 'd',
-            dayOfWeek: ['mon', 'wed', 'fri'],
-          },
-        },
-      })
-    );
-    expect(bot).toBeDefined();
-    await findAndExecDispatchJob(bot, 'create');
-    expect(queue.upsertJobScheduler).toHaveBeenCalled();
-  });
+  test('Rejects writing the deprecated cronTiming, but saves a stored one unchanged', () =>
+    withTestContext(async () => {
+      const cronTiming: Timing = { repeat: { period: 2, periodUnit: 'd' } };
+      await expect(botRepo.createResource<Bot>({ resourceType: 'Bot', name: 'bot-1', cronTiming })).rejects.toThrow(
+        'Bot.cronTiming is deprecated'
+      );
+
+      const bot = await botRepo.createResource<Bot>({ resourceType: 'Bot', name: 'bot-1' });
+      await expect(botRepo.updateResource<Bot>({ ...bot, cronTiming })).rejects.toThrow('Bot.cronTiming is deprecated');
+
+      // A Bot stored before the deprecation keeps saving until migration v58 moves it onto cronString
+      const legacy = await writeLegacyBotCronTiming(bot, cronTiming);
+      await expect(botRepo.updateResource<Bot>({ ...legacy, description: 'edited' })).resolves.toMatchObject({
+        cronTiming,
+      });
+      await expect(botRepo.updateResource<Bot>({ ...legacy, cronTiming: undefined })).resolves.not.toHaveProperty(
+        'cronTiming'
+      );
+    }));
 
   test('should add a job to the queue when a bot with cronString added', async () => {
     // Add the bot and check that a job was added to the queue.
@@ -94,21 +93,13 @@ describe('Cron Worker', () => {
     expect(queue.upsertJobScheduler).toHaveBeenCalled();
   });
 
-  test('should not add a job to the queue when a bot with cronString', async () => {
-    // Add the bot and check that a job was added to the queue.
-    const queue = getCronQueue() as any;
-    queue.upsertJobScheduler.mockClear();
-    const bot = await withTestContext(() =>
-      botRepo.createResource<Bot>({
-        resourceType: 'Bot',
-        name: 'bot-1',
-        cronString: 'testing',
-      })
-    );
-    expect(bot).toBeDefined();
-    await findAndExecDispatchJob(bot, 'create');
-    expect(queue.upsertJobScheduler).not.toHaveBeenCalled();
-  });
+  test.each(['testing', '*/10 * * * * *'])('should reject a bot with an invalid cronString: %s', (cronString) =>
+    withTestContext(async () => {
+      await expect(botRepo.createResource<Bot>({ resourceType: 'Bot', name: 'bot-1', cronString })).rejects.toThrow(
+        'Constraint bot-1 not met'
+      );
+    })
+  );
 
   test('should not have added a job to the queue due to a cron not created', async () => {
     // Add the bot and check that a job was added to the queue.
@@ -134,26 +125,14 @@ describe('Cron Worker', () => {
       const bot = await botRepo.createResource<Bot>({
         resourceType: 'Bot',
         name: 'bot-1',
-        cronTiming: {
-          repeat: {
-            period: 30,
-            periodUnit: 'd',
-            dayOfWeek: ['mon', 'wed', 'fri'],
-          },
-        },
+        cronString: '*/48 * * * 1,3,5',
       });
       await findAndExecDispatchJob(bot, 'create');
 
       await botRepo.updateResource({
         resourceType: 'Bot',
         id: bot.id,
-        cronTiming: {
-          repeat: {
-            period: 10,
-            periodUnit: 'd',
-            dayOfWeek: ['mon'],
-          },
-        },
+        cronString: '0 */3 * * 1',
       });
 
       expect(bot).toBeDefined();
@@ -177,13 +156,7 @@ describe('Cron Worker', () => {
       await botRepo.updateResource({
         resourceType: 'Bot',
         id: bot.id,
-        cronTiming: {
-          repeat: {
-            period: 10,
-            periodUnit: 'd',
-            dayOfWeek: ['mon'],
-          },
-        },
+        cronString: '0 */3 * * 1',
       });
 
       await findAndExecDispatchJob(bot, 'create');
@@ -212,13 +185,7 @@ describe('Cron Worker', () => {
       const bot = await repo.createResource<Bot>({
         resourceType: 'Bot',
         name: 'bot-1',
-        cronTiming: {
-          repeat: {
-            period: 30,
-            periodUnit: 'd',
-            dayOfWeek: ['mon', 'wed', 'fri'],
-          },
-        },
+        cronString: '*/48 * * * 1,3,5',
       });
       expect(bot).toBeDefined();
       await findAndExecDispatchJob(bot, 'create');
@@ -233,13 +200,7 @@ describe('Cron Worker', () => {
       const bot = await botRepo.createResource<Bot>({
         resourceType: 'Bot',
         name: 'bot-1',
-        cronTiming: {
-          repeat: {
-            period: 30,
-            periodUnit: 'd',
-            dayOfWeek: ['mon', 'wed', 'fri'],
-          },
-        },
+        cronString: '*/48 * * * 1,3,5',
       });
       await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
@@ -372,12 +333,14 @@ describe('Cron resource', () => {
       );
     }));
 
-  test.each(['not a cron expression', '10-2 * * * *'])('An invalid cronString is rejected: %s', (cronString) =>
-    withTestContext(async () => {
-      await expect(repo.createResource<Cron>({ ...validCron(), cronString })).rejects.toThrow(
-        `Invalid cron expression: '${cronString}'`
-      );
-    })
+  test.each(['not a cron expression', '10-2 * * * *', '*/10 * * * * *', '@secondly'])(
+    'An invalid cronString is rejected: %s',
+    (cronString) =>
+      withTestContext(async () => {
+        await expect(repo.createResource<Cron>({ ...validCron(), cronString })).rejects.toThrow(
+          `Invalid cron expression: '${cronString}'`
+        );
+      })
   );
 
   test('An inactive Cron schedules nothing', () =>

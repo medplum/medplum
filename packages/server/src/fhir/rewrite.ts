@@ -32,6 +32,20 @@ export const RewriteMode = {
 } as const;
 export type RewriteMode = (typeof RewriteMode)[keyof typeof RewriteMode];
 
+const binaryUrlFree = new WeakSet<object>();
+
+/**
+ * Cheap pre-parse check on the raw JSON text of a stored resource.
+ * Must be called with the exact text that `resource` was parsed from, before `resource` is mutated.
+ * @param content - The raw JSON text of the resource.
+ * @param resource - The object parsed from `content`.
+ */
+export function flagBinaryUrlFree(content: string | null | undefined, resource: object): void {
+  if (!content || (!content.includes('Binary/') && !content.includes(getConfig().storageBaseUrl))) {
+    binaryUrlFree.add(resource);
+  }
+}
+
 /**
  * Rewrites an object to replace any attachment references with signed URLs.
  *
@@ -68,7 +82,7 @@ function containsBinaryUrl(input: unknown): boolean {
     return input.some(containsBinaryUrl);
   }
 
-  if ((input as Resource).resourceType === 'Binary') {
+  if (binaryUrlFree.has(input) || (input as Resource).resourceType === 'Binary') {
     return false;
   }
 
@@ -121,6 +135,10 @@ class Rewriter {
     }
 
     if (typeof input === 'object') {
+      if (binaryUrlFree.has(input)) {
+        return input;
+      }
+
       if ((input as unknown as Resource).resourceType === 'Binary') {
         // Be careful to never rewrite URLs within a Binary resource.
         // Even though Binary does not have a URL property,

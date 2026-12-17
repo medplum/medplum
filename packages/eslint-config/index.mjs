@@ -22,6 +22,15 @@ const medplumPlugin = {
   },
 };
 
+// A later config block's options for a rule replace an earlier one's rather than merging. Every block
+// that sets no-restricted-imports on server files must include this pattern, and one that sets
+// no-restricted-syntax there must repeat the Response.locals selectors below.
+const SET_RESPONSE_REQUEST_CONTEXT_PATTERN = {
+  regex: '(^|/)response-locals$',
+  importNames: ['setResponseRequestContext'],
+  message: 'Only attachRequestContext sets the response request context',
+};
+
 /**
  * Core config applies to all source files.
  * TypeScript-specific rules are in the tsConfig below.
@@ -143,7 +152,7 @@ export const coreConfig = {
  * @type {import("@eslint/config-helpers").ConfigWithExtends}
  */
 export const tsConfig = {
-  files: ['**/*.ts', '**/*.tsx'],
+  files: ['**/*.ts', '**/*.tsx', '**/*.mts'],
   extends: [
     tseslint.configs.recommended,
     {
@@ -191,7 +200,7 @@ export const tsConfig = {
     '@typescript-eslint/no-unsafe-enum-comparison': 'error',
     '@typescript-eslint/prefer-for-of': 'error',
     '@typescript-eslint/prefer-includes': 'error',
-    '@typescript-eslint/prefer-function-type': 'off', // Docusaurus doesn't play nice with function type style
+    '@typescript-eslint/prefer-function-type': 'error',
     '@typescript-eslint/prefer-literal-enum-member': 'error',
     '@typescript-eslint/prefer-optional-chain': 'error',
     '@typescript-eslint/prefer-reduce-type-parameter': 'error',
@@ -279,10 +288,7 @@ export const medplumEslintConfig = [
       'coverage',
       'dist',
       'node_modules',
-      'packages/docs/build/',
-      'packages/docs/markdown-to-mdx.cjs',
-      'packages/docs/docusaurus.config.js',
-      'packages/docs/sidebars.js',
+      'packages/docs/public/',
       'packages/eslint-config/index.cjs',
       'packages/expo-medplum-polyfills/build',
       'packages/generator/output/',
@@ -313,6 +319,14 @@ export const medplumEslintConfig = [
     },
   },
   {
+    // attachRequestContext is the one place a request's context is set on its response.
+    files: ['packages/server/src/**/*.ts'],
+    ignores: ['packages/server/src/context.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [SET_RESPONSE_REQUEST_CONTEXT_PATTERN] }],
+    },
+  },
+  {
     // Workers act as a job's user only via runJobInAuthenticatedContext. runInAuthenticatedContext
     // alone would retry a job whose auth state was revoked instead of failing it; the other imports
     // skip the revocation check entirely.
@@ -338,7 +352,26 @@ export const medplumEslintConfig = [
               importNames: ['requestContextStore'],
               message: 'Use runJobInAuthenticatedContext or tryRunInRequestContext',
             },
+            SET_RESPONSE_REQUEST_CONTEXT_PATTERN,
           ],
+        },
+      ],
+    },
+  },
+  {
+    // Response.locals is untyped, so each key is read and written only through typed accessors.
+    files: ['packages/server/src/**/*.ts'],
+    ignores: ['packages/server/src/response-locals.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "MemberExpression[property.name='locals'], MemberExpression[property.value='locals']",
+          message: 'Use the accessors in packages/server/src/response-locals.ts',
+        },
+        {
+          selector: "ObjectPattern > Property[key.name='locals']",
+          message: 'Use the accessors in packages/server/src/response-locals.ts',
         },
       ],
     },
@@ -347,10 +380,10 @@ export const medplumEslintConfig = [
    * vite.config.ts and vitest.config.ts are often outside package tsconfig include (e.g. rootDir src);
    * skip type-aware parsing.
    *
-   * we don't need type checking for vite.config.ts or vitest.config.ts files
+   * we don't need type checking for vite.config.{ts,mts} or vitest.config.{ts,mts} files
    */
   {
-    files: ['**/vite.config.ts', '**/vite.*.config.ts', '**/vitest.config.ts'],
+    files: ['**/vite.config.{ts,mts}', '**/vite.*.config.ts', '**/vitest.config.{ts,mts}'],
     extends: [tseslint.configs.disableTypeChecked],
   },
 ];

@@ -11,7 +11,6 @@ import {
   EMPTY,
   forbidden,
   isResourceType,
-  notFound,
   OperationOutcomeError,
   parseSearchRequest,
 } from '@medplum/core';
@@ -22,6 +21,7 @@ import { getAuthenticatedContext } from '../../context';
 import { getAsyncJobTracking } from '../../workers/base';
 import { addSetAccountsJobData } from '../../workers/set-accounts';
 import { CancelledError } from '../../workers/utils';
+import { FhirQuotaCost } from '../fhirquota';
 import type { Repository, SystemRepository } from '../repo';
 import { makeOperationDefinition } from './definitions';
 import { searchPatientCompartment } from './patienteverything';
@@ -146,15 +146,12 @@ export async function setResourceAccounts(
     throw new OperationOutcomeError(forbidden);
   }
 
-  // Use extended mode to read the resource, ensuring we get access to the full `meta.accounts`
+  // Read the target through the user's repository, so another Project's resource is not found, and in full
+  // (extended mode, no hidden-field removal), so the system write keeps fields hidden from the user,
+  // including `meta.accounts`.
   const systemRepo = repo.getSystemRepo();
   const userRepo = repo.withOverrideConfig({ extendedMode: true });
-
-  const target = await systemRepo.readResource(resourceType, id);
-  // Ensure user's repo can read this resource as well
-  if (!userRepo.canPerformInteraction(AccessPolicyInteraction.READ, target)) {
-    throw new OperationOutcomeError(notFound);
-  }
+  const target = await userRepo.readCompleteResource(resourceType, id);
   const accounts = params.accounts;
   const oldAccounts = target.meta?.accounts;
 
@@ -167,7 +164,8 @@ export async function setResourceAccounts(
   if (!userRepo.canPerformInteraction(AccessPolicyInteraction.UPDATE, target)) {
     throw new OperationOutcomeError(forbidden);
   }
-  await getAuthenticatedContext().fhirRateLimiter?.recordWrite();
+  // System repo writes skip quota accounting, so charge the user's repo, which also exempts async jobs
+  await userRepo.recordFhirQuota(FhirQuotaCost.WRITE);
   await systemRepo.updateResource(target);
   let count = 1; // Target resource is updated already
 
@@ -196,7 +194,7 @@ export async function setResourceAccounts(
         // read with system repo to restore hidden fields
         const resource = await systemRepo.readResource(entry.resource.resourceType, entry.resource.id);
         if (userRepo.canPerformInteraction(AccessPolicyInteraction.UPDATE, resource)) {
-          await updateCompartmentResource(systemRepo, resource, additions, removals);
+          await updateCompartmentResource(userRepo, systemRepo, resource, additions, removals);
           count++;
         }
       }
@@ -216,6 +214,7 @@ export async function setResourceAccounts(
 }
 
 async function updateCompartmentResource<T extends Resource>(
+  userRepo: Repository,
   systemRepo: SystemRepository,
   resource: T,
   additions: Reference[],
@@ -240,7 +239,7 @@ async function updateCompartmentResource<T extends Resource>(
     account: accountList?.[0],
   };
   // Use system repo to force update meta.accounts
-  await getAuthenticatedContext().fhirRateLimiter?.recordWrite();
+  await userRepo.recordFhirQuota(FhirQuotaCost.WRITE);
   return systemRepo.updateResource(resource);
 }
 

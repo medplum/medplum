@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { SEARCH_PARAMETER_BUNDLE_FILES, readJson } from '@medplum/definitions';
 import type { Bundle, Patient, SearchParameter } from '@medplum/fhirtypes';
+import { OperationOutcomeError, getStatus } from '../outcomes';
 import { indexSearchParameterBundle } from '../types';
 import { indexStructureDefinitionBundle } from '../typeschema/types';
-import type { SearchRequest } from './search';
+import type { Filter, SearchRequest } from './search';
 import {
   Operator,
   escapeSearchValue,
+  expandCanonicalVersionFilter,
   formatSearchQuery,
   isChainedSearchFilter,
   parseSearchRequest,
@@ -97,6 +99,28 @@ describe('Search Utils', () => {
       expect(parseSearchRequest(url)).toMatchObject(expected);
       expect(parseSearchRequest(new URL('http://example.com/' + url))).toMatchObject(expected);
     }
+  });
+
+  test.each([
+    ['Observation?value-quantity=undefined', 'Invalid format for quantity search parameter: undefined'],
+    ['RiskAssessment?probability=undefined', 'Invalid format for number search parameter: undefined'],
+  ])('%s returns 400 invalid', (url, message) => {
+    let thrown: unknown;
+    try {
+      parseSearchRequest(url);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(OperationOutcomeError);
+    const outcome = (thrown as OperationOutcomeError).outcome;
+    expect(getStatus(outcome)).toBe(400);
+    expect(outcome.issue).toEqual([
+      {
+        severity: 'error',
+        code: 'invalid',
+        details: { text: message },
+      },
+    ]);
   });
 
   test('parseSearchRequest with query dictionary', () => {
@@ -556,6 +580,95 @@ describe('Search Utils', () => {
     };
     const actual = parseXFhirQuery(query, { '%patient': { type: 'Patient', value: patient } });
     expect(actual).toStrictEqual(expected);
+  });
+
+  test.each<[string, string]>([
+    ['parameter injection via &', 'x&_count=1000'],
+    ['elements injection via &', 'x&_elements=id'],
+    ['include injection via &', 'x&_include=*'],
+    ['semicolon separator', 'x;_count=1000'],
+    ['newline-separated parameter', 'x\n&_count=1000'],
+    ['value/key separator via =', 'x=y'],
+    ['query delimiter via ?', 'x?_count=1000'],
+    ['fragment delimiter via #', 'x#&_count=1000'],
+    ['pre-encoded ampersand is not double-decoded', 'x%26_count=1000'],
+    ['pre-encoded percent is not double-decoded', '%2526'],
+    ['plus is not decoded as space', 'x+y'],
+    ['space', 'x y'],
+    ['comma', 'x,y'],
+    ['nested subexpression is not re-evaluated', '{{ %attack }}'],
+    ['non-ASCII', 'Zoë 💥'],
+  ])('parseXFhirQuery value is escaped: %s', (_name, attack) => {
+    const variables = { '%attack': { type: 'string', value: attack } };
+
+    const actual = parseXFhirQuery('Patient?name={{ %attack }}&_count=10', variables);
+    expect(actual).toStrictEqual({
+      resourceType: 'Patient',
+      filters: [{ code: 'name', operator: Operator.EQUALS, value: attack }],
+      count: 10,
+    });
+
+    // Also when the value is embedded within a larger literal, and in the first position
+    const embedded = parseXFhirQuery('Patient?name=pre-{{ %attack }}-post&active=true', variables);
+    expect(embedded).toStrictEqual({
+      resourceType: 'Patient',
+      filters: [
+        { code: 'name', operator: Operator.EQUALS, value: `pre-${attack}-post` },
+        { code: 'active', operator: Operator.EQUALS, value: 'true' },
+      ],
+    });
+  });
+
+  const u = (value: string, operator: Operator = Operator.EQUALS): Filter => ({ code: 'url', operator, value });
+  const v = (value: string, operator: Operator = Operator.EQUALS): Filter => ({ code: 'version', operator, value });
+
+  test.each<[string, string, Filter, ReturnType<typeof expandCanonicalVersionFilter>]>([
+    [
+      'url|version',
+      'Questionnaire',
+      u('http://x/q|1.0.0'),
+      { connective: 'or', groups: [[u('http://x/q'), v('1.0.0')]] },
+    ],
+    [
+      'list with and without versions',
+      'Questionnaire',
+      u('foo,bar|v1,baz|v3'),
+      { connective: 'or', groups: [[u('foo')], [u('bar'), v('v1')], [u('baz'), v('v3')]] },
+    ],
+    [
+      ':not negates the whole search',
+      'Questionnaire',
+      u('foo,bar|v1', Operator.NOT),
+      {
+        connective: 'and',
+        groups: [[u('foo', Operator.NOT)], [u('bar', Operator.NOT), v('v1', Operator.NOT)]],
+      },
+    ],
+    [
+      'other operators apply to the url',
+      'Questionnaire',
+      u('http://x/q|1.0.0', Operator.ABOVE),
+      { connective: 'or', groups: [[u('http://x/q', Operator.ABOVE), v('1.0.0')]] },
+    ],
+    [
+      'escaped comma stays in the url',
+      'Questionnaire',
+      u('http://x/a\\,b|1'),
+      { connective: 'or', groups: [[u('http://x/a\\,b'), v('1')]] },
+    ],
+    [
+      'empty version or url keeps the value whole',
+      'Questionnaire',
+      u('foo|,bar|v1,|v2'),
+      { connective: 'or', groups: [[u('foo|')], [u('bar'), v('v1')], [u('|v2')]] },
+    ],
+    ['no version', 'Questionnaire', u('http://x/q'), undefined],
+    ['no version in a list', 'Questionnaire', u('foo,bar'), undefined],
+    ['other parameters', 'Questionnaire', { code: 'identifier', operator: Operator.EQUALS, value: 'a|b' }, undefined],
+    ['resource type without a version parameter', 'Patient', u('http://x/q|1.0.0'), undefined],
+    [':missing', 'Questionnaire', u('true|x', Operator.MISSING), undefined],
+  ])('expandCanonicalVersionFilter: %s', (_name, resourceType, filter, expected) => {
+    expect(expandCanonicalVersionFilter(resourceType, filter)).toStrictEqual(expected);
   });
 
   test('Split search value on comma', () => {
