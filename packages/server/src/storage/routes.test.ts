@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ContentType } from '@medplum/core';
 import type { Binary } from '@medplum/fhirtypes';
-import { randomUUID } from 'crypto';
+import { createSign, randomUUID } from 'crypto';
 import express from 'express';
 import type { Server } from 'http';
 import { request as httpRequest } from 'http';
@@ -174,6 +174,16 @@ describe('Storage Routes', () => {
     let projectId: string;
     let projectBinary: Binary;
 
+    // Signs the URL as the server does, so a test can build URLs the server does not issue
+    function signUrl(url: URL, prefix: string): string {
+      url.searchParams.delete('Signature');
+      const signature = createSign('sha256')
+        .update(prefix + url.toString())
+        .sign({ key: config.signingKey as string, passphrase: config.signingKeyPassphrase }, 'base64');
+      url.searchParams.set('Signature', signature);
+      return toPath(url.toString());
+    }
+
     beforeAll(async () => {
       const { project, repo } = await createTestProject({ withRepo: true });
       projectId = project.id;
@@ -209,7 +219,42 @@ describe('Storage Routes', () => {
       expect(parsed.searchParams.get('Project')).toBe('');
     });
 
-    test('GET success with Project param', async () => {
+    test('GET success for a binary without a project', async () => {
+      expect(binary.meta?.project).toBeUndefined();
+      const url = await getBinaryStorage().getPresignedUrl(binary);
+      const res = await request(server).get(toPath(url));
+      expect(res).toHaveStatus(200);
+    });
+
+    test('GET with empty Project fails for a binary with a project', async () => {
+      const url = new URL(await getBinaryStorage().getPresignedUrl(projectBinary));
+      url.searchParams.set('Project', '');
+      const res = await request(server).get(signUrl(url, 'GET '));
+      expect(res).toHaveStatus(401);
+    });
+
+    test('GET with a Project fails for a binary without a project', async () => {
+      const url = await getBinaryStorage().getPresignedUrl({ ...binary, meta: { ...binary.meta, project: projectId } });
+      const res = await request(server).get(toPath(url));
+      expect(res).toHaveStatus(401);
+    });
+
+    test('GET signed URL without Project fails', async () => {
+      const url = new URL(await getBinaryStorage().getPresignedUrl(projectBinary));
+      url.searchParams.delete('Project');
+      const res = await request(server).get(signUrl(url, 'GET '));
+      expect(res).toHaveStatus(400);
+      expect(res.text).toBe('Missing Project');
+    });
+
+    test('GET signature without HTTP method fails', async () => {
+      const url = new URL(await getBinaryStorage().getPresignedUrl(projectBinary));
+      const res = await request(server).get(signUrl(url, ''));
+      expect(res).toHaveStatus(401);
+      expect(res.text).toBe('Invalid signature');
+    });
+
+    test('GET success for a binary with a project', async () => {
       const url = await getBinaryStorage().getPresignedUrl(projectBinary);
       const res = await request(server).get(toPath(url));
       expect(res).toHaveStatus(200);
