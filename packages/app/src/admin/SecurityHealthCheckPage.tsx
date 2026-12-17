@@ -279,7 +279,9 @@ function ClientsPanel({ clients, secretMaxAgeDays }: ClientsPanelProps): JSX.Ele
     <Stack>
       <Text size="sm" c="dimmed">
         Client applications should have an access policy with IP restrictions, should not be able to write Bots, and
-        should rotate their secret at least every {secretMaxAgeDays} days.
+        should rotate their secret at least every {secretMaxAgeDays} days. IP restricted means the access policy blocks
+        every address it does not allow. It does not check how wide the allowed ranges are, so review each client's IP
+        access rules.
       </Text>
       <Table>
         <Table.Thead>
