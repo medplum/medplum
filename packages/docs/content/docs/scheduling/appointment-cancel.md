@@ -167,8 +167,26 @@ FHIR does not allow empty strings, so `comment` cannot clear the notes. Pass `re
 }
 ```
 
+### Preventing Conflicting Cancellations
+
+If another user may have changed the Appointment since you read it, send its version in the `If-Match` header. The Appointment is canceled only if it is still at that version; otherwise the request fails with `412 Precondition Failed` and nothing is changed. This also turns a repeated submission of the same cancellation into a `412`, since the first one moved the Appointment to a new version.
+
+```bash
+curl -X POST 'https://api.medplum.com/fhir/R4/Appointment/my-appointment-id/$cancel' \
+  -H "Authorization: Bearer MY_ACCESS_TOKEN" \
+  -H 'If-Match: W/"<versionId>"'
+```
+
+```typescript
+const appointment = await medplum.readResource('Appointment', 'my-appointment-id');
+await medplum.post(medplum.fhirUrl('Appointment', appointment.id, '$cancel'), undefined, undefined, {
+  headers: { 'If-Match': `W/"${appointment.meta?.versionId}"` },
+});
+```
+
 ### Constraints
 
+- If an `If-Match` header is sent, the Appointment must still be at that version.
 - The Appointment must have `status: booked` or `status: pending`. All other statuses are rejected.
 - All `Slot` resources referenced by `Appointment.slot` must exist and be readable by the caller.
 
@@ -210,11 +228,12 @@ All `Slot` resources that were referenced by the Appointment are deleted and do 
 `$cancel` performs the following steps atomically inside a database transaction, ensuring safety when concurrent scheduling requests are received.
 
 1. Reads the Appointment identified by the URL `id`
-2. Loads all `Slot` resources listed in `Appointment.slot`
-3. Validates that the Appointment's `status` is `booked` or `pending`
-4. Sets the Appointment's `status` to `cancelled`, along with `cancelationReason` and `comment` if they were provided, and saves it
-5. Deletes all referenced Slots
-6. Returns the updated Appointment
+2. If an `If-Match` header was sent, validates that the Appointment is still at that version
+3. Loads all `Slot` resources listed in `Appointment.slot`
+4. Validates that the Appointment's `status` is `booked` or `pending`
+5. Sets the Appointment's `status` to `cancelled`, along with `cancelationReason` and `comment` if they were provided, and saves it
+6. Deletes all referenced Slots
+7. Returns the updated Appointment
 
 ## Error Responses
 
@@ -224,6 +243,17 @@ All `Slot` resources that were referenced by the Appointment are deleted and do 
 {
   "resourceType": "OperationOutcome",
   "issue": [{ "severity": "error", "code": "not-found", "details": { "text": "Not found" } }]
+}
+```
+
+### Appointment Changed Since It Was Read
+
+Returned with `412 Precondition Failed` when the `If-Match` version is not the Appointment's current version.
+
+```json
+{
+  "resourceType": "OperationOutcome",
+  "issue": [{ "severity": "error", "code": "processing", "details": { "text": "Precondition Failed" } }]
 }
 ```
 

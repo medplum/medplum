@@ -17,6 +17,9 @@ export * from './storage';
 export * from './waf';
 
 export async function main(context?: Record<string, string>): Promise<void> {
+  console.warn(
+    '@medplum/cdk is deprecated and will not receive new features. Medplum is moving its infrastructure as code to Terraform.'
+  );
   const app = new App({ context });
 
   const configFileName = app.node.tryGetContext('config');

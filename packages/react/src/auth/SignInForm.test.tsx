@@ -280,6 +280,10 @@ describe('SignInForm', () => {
     });
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   test('Renders', async () => {
     await setup();
     const input = screen.getByText('Sign in to Medplum');
@@ -288,16 +292,12 @@ describe('SignInForm', () => {
 
   test('Requests login status only for a login ID', async () => {
     const getSpy = vi.spyOn(medplum, 'get');
-    try {
-      await setup({ login: '../../fhir/R4/Patient' });
-      expect(getSpy).not.toHaveBeenCalled();
+    await setup({ login: '../../fhir/R4/Patient' });
+    expect(getSpy).not.toHaveBeenCalled();
 
-      const loginId = crypto.randomUUID();
-      await setup({ login: loginId });
-      expect(getSpy).toHaveBeenCalledWith('auth/login/' + loginId);
-    } finally {
-      getSpy.mockRestore();
-    }
+    const loginId = crypto.randomUUID();
+    await setup({ login: loginId });
+    expect(getSpy).toHaveBeenCalledWith('auth/login/' + loginId);
   });
 
   test('Does not request login status for the login it is already signed in with', async () => {
@@ -305,18 +305,14 @@ describe('SignInForm', () => {
     await medplum.signOut();
     medplum.setAccessToken(createFakeJwt({ login_id: loginId }));
     const getSpy = vi.spyOn(medplum, 'get');
-    try {
-      await act(async () => {
-        render(
-          <MedplumProvider medplum={medplum}>
-            <SignInForm login={loginId} projectId="new" />
-          </MedplumProvider>
-        );
-      });
-      expect(getSpy).not.toHaveBeenCalledWith('auth/login/' + loginId);
-    } finally {
-      getSpy.mockRestore();
-    }
+    await act(async () => {
+      render(
+        <MedplumProvider medplum={medplum}>
+          <SignInForm login={loginId} projectId="new" />
+        </MedplumProvider>
+      );
+    });
+    expect(getSpy).not.toHaveBeenCalledWith('auth/login/' + loginId);
   });
 
   test('Submit success', async () => {
@@ -818,7 +814,6 @@ describe('SignInForm', () => {
 
   test('Redirect to external auth', async () => {
     const assignSpy = vi.spyOn(locationUtils, 'assign').mockImplementation(() => {});
-
     await setup({});
 
     await act(async () => {
@@ -837,7 +832,6 @@ describe('SignInForm', () => {
 
   test('Redirect to external auth -- server without start endpoint', async () => {
     const assignSpy = vi.spyOn(locationUtils, 'assign').mockImplementation(() => {});
-
     await setup({});
 
     await act(async () => {
@@ -850,7 +844,9 @@ describe('SignInForm', () => {
       fireEvent.click(screen.getByText('Continue'));
     });
 
-    await waitFor(() => expect(assignSpy).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(assignSpy).toHaveBeenLastCalledWith(expect.stringContaining('https://legacy.example.com/authorize'))
+    );
     const url = new URL(assignSpy.mock.lastCall?.[0] as string);
     expect(url.origin + url.pathname).toBe('https://legacy.example.com/authorize');
     expect(JSON.parse(url.searchParams.get('state') as string)).toMatchObject({ domain: 'legacy.example.com' });

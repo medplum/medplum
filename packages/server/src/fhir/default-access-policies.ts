@@ -15,6 +15,7 @@ import type {
   Expression,
   Project,
   ProjectDefaultAccessPolicies,
+  ProjectMembership,
   Reference,
   ResourceType,
 } from '@medplum/fhirtypes';
@@ -180,6 +181,27 @@ export function getDefaultAccessPolicy(
   profileType: DefaultAccessPolicyProfileType
 ): Reference<AccessPolicy> | undefined {
   return project.defaultAccessPolicies?.find((p) => p.profileType === profileType)?.accessPolicy;
+}
+
+/**
+ * Returns true if the membership names an access policy, in `accessPolicy` or `access`.
+ * @param membership - The project membership.
+ * @returns True if the membership has an access policy.
+ */
+export function hasAccessPolicy(membership: ProjectMembership): boolean {
+  return !!membership.accessPolicy || !!membership.access?.length;
+}
+
+/**
+ * Returns true if the project may keep memberships without an access policy, which then have unrestricted access.
+ * Read from the `legacyAllowNoAccessPolicy` entry in `Project.systemSetting`, which only super admins can set.
+ * Post-deploy migration v60 sets it on every project that had a membership without an access policy.
+ * PENDING{v7}: delete along with the setting.
+ * @param project - The project.
+ * @returns True if memberships without an access policy are allowed.
+ */
+export function isLegacyAllowNoAccessPolicy(project: Project): boolean {
+  return project.systemSetting?.find((s) => s.name === 'legacyAllowNoAccessPolicy')?.valueBoolean === true;
 }
 
 /**

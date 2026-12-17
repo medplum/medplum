@@ -5,7 +5,9 @@
   {{ range $badges }}
     <div class="compliance-badge">
       <div class="compliance-badge-logo">
-        <img src="{{ .image | default "/img/compliance/soc.png" }}" alt="{{ .label }}" loading="lazy" {{ with .logoMaxHeight }}style="max-height: {{ . }}px"{{ end }} />
+        {{- $src := .image | default "/img/compliance/soc.png" }}
+        {{- $file := path.Join "static" $src }}
+        <img src="{{ $src }}" alt="{{ .label }}"{{ with partialCached "image-size" $file $file }} width="{{ .width }}" height="{{ .height }}"{{ end }} loading="lazy" {{ with .logoMaxHeight }}style="max-height: {{ . }}px"{{ end }} />
       </div>
       <span class="compliance-badge-label">{{ .label }}</span>
     </div>

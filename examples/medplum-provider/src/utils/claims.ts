@@ -72,6 +72,11 @@ export function getClaimChargeItemIds(claim: Claim): string[] {
     .map((ref) => ref.slice('ChargeItem/'.length));
 }
 
+const ICD10_CM = `${HTTP_HL7_ORG}/fhir/sid/icd-10-cm`;
+
+/** A claim line can point at no more than four diagnoses (CMS-1500 Box 24E). */
+const MAX_DIAGNOSIS_POINTERS = 4;
+
 export interface BuildClaimArgs {
   patient: WithId<Patient>;
   encounter: WithId<Encounter>;
@@ -147,10 +152,7 @@ export function getCptChargeItems(
   return cptChargeItems.map((chargeItem: ChargeItem, index: number) => {
     const modifiers = getChargeItemModifiers(chargeItem);
     const units = chargeItem.quantity?.value ?? 1;
-    const pointers = (chargeItem.reason ?? [])
-      .map((r) => diagnoses.find((d) => d.diagnosisCodeableConcept?.coding?.[0]?.code === r.coding?.[0]?.code))
-      .map((d) => d?.sequence)
-      .filter((s): s is number => s !== undefined);
+    const pointers = getDiagnosisPointers(chargeItem, diagnoses);
     const net = chargeItem.priceOverride;
     const line: ClaimItem = {
       sequence: index + 1,
@@ -172,9 +174,26 @@ export function getCptChargeItems(
   });
 }
 
+/**
+ * Maps a charge item's `reason` codes to the claim's diagnosis sequences, without repeats and at most four.
+ * @param chargeItem - The charge item.
+ * @param diagnoses - The claim's diagnoses.
+ * @returns The line's diagnosis pointers.
+ */
+function getDiagnosisPointers(chargeItem: ChargeItem, diagnoses: ClaimDiagnosis[]): number[] {
+  const pointers = (chargeItem.reason ?? [])
+    .flatMap((reason) => reason.coding ?? [])
+    .map((coding) =>
+      diagnoses.find((d) => coding.code && d.diagnosisCodeableConcept?.coding?.[0]?.code === coding.code)
+    )
+    .map((d) => d?.sequence)
+    .filter((s): s is number => s !== undefined);
+  return [...new Set(pointers)].slice(0, MAX_DIAGNOSIS_POINTERS);
+}
+
 export function createDiagnosisArray(conditions: Condition[]): ClaimDiagnosis[] {
   return conditions.map((condition, index) => {
-    const icd10Coding = condition.code?.coding?.find((c) => c.system === `${HTTP_HL7_ORG}/fhir/sid/icd-10-cm`);
+    const icd10Coding = condition.code?.coding?.find((c) => c.system === ICD10_CM);
     return {
       diagnosisCodeableConcept: {
         coding: icd10Coding

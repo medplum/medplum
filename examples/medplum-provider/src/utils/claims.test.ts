@@ -4,7 +4,7 @@ import type { WithId } from '@medplum/core';
 import { CPT, HTTP_HL7_ORG, createReference } from '@medplum/core';
 import type { ChargeItem, Condition, Coverage, Encounter, Patient, Practitioner } from '@medplum/fhirtypes';
 import { describe, expect, test } from 'vitest';
-import { buildClaimFromEncounter, getCptChargeItems } from './claims';
+import { buildClaimFromEncounter, createDiagnosisArray, getCptChargeItems } from './claims';
 
 describe('claims utils', () => {
   const patient: WithId<Patient> = { resourceType: 'Patient', id: 'patient-1' };
@@ -79,6 +79,36 @@ describe('claims utils', () => {
           net: { value: 42 },
         })
       );
+    });
+
+    test('points each line at the claim diagnoses named by its charge item reason', () => {
+      const icd10cm = `${HTTP_HL7_ORG}/fhir/sid/icd-10-cm`;
+      const codes = ['R51', 'J00', 'E11.9', 'I10', 'K21.9'];
+      const conditions: Condition[] = codes.map((code) => ({
+        resourceType: 'Condition',
+        subject: { reference: 'Patient/patient-1' },
+        code: { coding: [{ system: icd10cm, code }] },
+      }));
+      const withReason = (reasonCodes: string[] | undefined): ChargeItem => ({
+        ...chargeItems[0],
+        reason: reasonCodes?.map((code) => ({ coding: [{ system: icd10cm, code }] })),
+      });
+
+      const items = getCptChargeItems(
+        [
+          withReason(['J00', 'R51', 'J00', 'Z00.00']),
+          withReason([...codes].reverse()),
+          withReason(['Z00.00']),
+          withReason(undefined),
+        ],
+        { reference: 'Encounter/enc-1' },
+        createDiagnosisArray(conditions)
+      );
+
+      expect(items[0].diagnosisSequence).toEqual([2, 1]);
+      expect(items[1].diagnosisSequence).toEqual([5, 4, 3, 2]);
+      expect(items[2]).not.toHaveProperty('diagnosisSequence');
+      expect(items[3]).not.toHaveProperty('diagnosisSequence');
     });
   });
 

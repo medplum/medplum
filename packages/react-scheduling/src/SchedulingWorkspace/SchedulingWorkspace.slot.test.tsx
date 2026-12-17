@@ -220,6 +220,8 @@ describe('SchedulingWorkspace blocked time details', () => {
     await userEvent.click(save());
     expect(await pane.findByText('This blocked time changed since you opened it')).toBeInTheDocument();
     expect((await medplum.repo.readResource<Slot>('Slot', BLOCKED_SLOT.id)).comment).toBe('Staff meeting');
+    // Saving again would be refused again, so Reload is the only way on.
+    expect(save()).toBeDisabled();
 
     // Reloading shows the newer version, which can then be edited.
     await userEvent.click(pane.getByRole('button', { name: 'Reload' }));

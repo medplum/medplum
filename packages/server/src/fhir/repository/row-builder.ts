@@ -127,10 +127,13 @@ export function buildDeletedResourceRow(
 
   return columns;
 }
-export function buildResourceRow(resource: Resource, version: number): Record<string, any> {
+export function buildResourceRow(
+  resource: Resource,
+  version: number,
+  content: string = stringify(resource)
+): Record<string, any> {
   const resourceType = resource.resourceType;
   const meta = resource.meta as Meta;
-  const content = stringify(resource);
 
   const row: Record<string, any> = {
     id: resource.id,

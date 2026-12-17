@@ -1946,6 +1946,7 @@ describe('AppointmentProposalForm', () => {
       await clickBook();
       expect(bookButton()).toBeDisabled();
 
+      await removePill(codePill(ProcedureCodes[0]));
       await enterCode(/procedure code/i, ProcedureCodes[1]);
 
       expect(bookButton()).toBeEnabled();
@@ -1984,6 +1985,18 @@ describe('AppointmentProposalForm', () => {
         { coding: [ProcedureCodes[0]] },
         { coding: [ProcedureCodes[1]] },
       ]);
+    });
+
+    test('Takes one code per row, so another procedure goes in a row of its own', async () => {
+      setupWithCodeValueSets();
+      await fillAuthorizedBooking();
+      await enterAuthorizationDetails();
+
+      expect(screen.queryByRole('searchbox', { name: /procedure codes/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('searchbox', { name: /diagnosis codes/i })).not.toBeInTheDocument();
+
+      await addRow('procedure');
+      expect(field(/procedure 2/i)).toBeInTheDocument();
     });
 
     test('Still books on one of each, so the second code is never owed', async () => {

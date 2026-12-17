@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { MedplumClient, WithId } from '@medplum/core';
+import type { MedplumClient, PatchOperation, WithId } from '@medplum/core';
 import { createReference, getReferenceString, HTTP_HL7_ORG } from '@medplum/core';
-import type { ChargeItem, CodeableConcept, Encounter } from '@medplum/fhirtypes';
+import type { ChargeItem, CodeableConcept, Encounter, Reference, ServiceRequest } from '@medplum/fhirtypes';
 
 export const CHARGE_ITEM_MODIFIER_URL = `${HTTP_HL7_ORG}/fhir/StructureDefinition/chargeitem-modifier`;
 /** A charge item's place among the visit's service lines. */
@@ -89,4 +89,51 @@ export function getChargeItemModifiers(chargeItem: ChargeItem): CodeableConcept[
     .flatMap((e) => e.valueCodeableConcept?.coding ?? [])
     .map((coding) => ({ coding: [coding] }));
   return modifiers.length ? modifiers : undefined;
+}
+
+/**
+ * Repoints the encounter ChargeItem created from the draft ServiceRequest to the submitted lab
+ * order, and replaces its `reason` with the order's `reasonCode` so claim lines can compute their
+ * diagnosis pointers. A leftover reason is cleared, since it would produce wrong pointers.
+ *
+ * @param medplum - The Medplum client.
+ * @param encounter - The encounter the ChargeItem belongs to.
+ * @param previousServiceRequestRef - Reference string of the draft ServiceRequest the ChargeItem was created from.
+ * @param labOrder - The submitted lab order ServiceRequest.
+ * @returns The updated ChargeItem, or undefined when none matched.
+ */
+export async function relinkChargeItemToLabOrder(
+  medplum: MedplumClient,
+  encounter: Reference<Encounter>,
+  previousServiceRequestRef: string | undefined,
+  labOrder: ServiceRequest
+): Promise<WithId<ChargeItem> | undefined> {
+  if (!previousServiceRequestRef || !labOrder.id) {
+    return undefined;
+  }
+  const chargeItems = await medplum.searchResources('ChargeItem', `context=${encounter.reference}`, {
+    cache: 'no-cache',
+  });
+  const chargeItem = chargeItems.find((item) =>
+    item.supportingInformation?.some((ref) => ref.reference === previousServiceRequestRef)
+  );
+  if (!chargeItem) {
+    return undefined;
+  }
+  const ops: PatchOperation[] = [
+    { op: 'test', path: '/meta/versionId', value: chargeItem.meta?.versionId },
+    {
+      op: 'add',
+      path: '/supportingInformation',
+      value: chargeItem.supportingInformation?.map((ref) =>
+        ref.reference === previousServiceRequestRef ? { reference: getReferenceString(labOrder) } : ref
+      ),
+    },
+  ];
+  if (labOrder.reasonCode?.length) {
+    ops.push({ op: 'add', path: '/reason', value: labOrder.reasonCode });
+  } else if (chargeItem.reason) {
+    ops.push({ op: 'remove', path: '/reason' });
+  }
+  return medplum.patchResource('ChargeItem', chargeItem.id, ops);
 }
