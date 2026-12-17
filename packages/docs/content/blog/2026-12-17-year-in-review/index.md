@@ -170,6 +170,11 @@ SOFTWARE.
 .yr-stats .yr-feature .yr-count {
   color: var(--yr-accent);
 }
+/* Match the cap height of the B to the digits in Poppins Semibold. */
+.yr-stats .yr-suffix {
+  font-size: 1.047em;
+  line-height: 1;
+}
 .yr-stats .yr-label {
   display: block;
   font-size: clamp(0.99rem, 2.76cqi, 1.24rem);
@@ -378,7 +383,7 @@ a.yr-action:hover {
 <div class="stats-bento">
 {{< card class="stats-bento-item yr-tile yr-cloud yr-feature" >}}
 <div class="yr-scene">{{< inline-svg src="cloud.svg" width="126" >}}</div>
-<div class="stats-bento-value yr-count">25B</div>
+<div class="stats-bento-value yr-count">25<span class="yr-suffix">B</span></div>
 <div class="stats-bento-label yr-label">FHIR Interactions</div>
 <p class="stats-bento-description yr-detail">47,000 a minute on Medplum Cloud</p>
 {{< /card >}}
