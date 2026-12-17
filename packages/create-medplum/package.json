@@ -1,6 +1,6 @@
 {
   "name": "create-medplum",
-  "version": "5.2.19",
+  "version": "5.3.0",
   "description": "Medplum NPM Initializer",
   "keywords": [
     "medplum",

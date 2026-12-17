@@ -53,7 +53,7 @@ Below is a brief interview with the Codex engineering leadership Zane Silver and
 Video - 7 mins 51 seconds
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/ZCmGlio07GY?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/ZCmGlio07GY?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 **Background (Zane):** Let me just give you quick refresher of what we're doing here at Codex.

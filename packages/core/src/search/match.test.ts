@@ -301,6 +301,59 @@ describe('Search matching', () => {
     ).toBe(false);
   });
 
+  test('URI filter with canonical version', () => {
+    const activityDefinition: ActivityDefinition = {
+      resourceType: 'ActivityDefinition',
+      url: 'http://example.com',
+      version: '1.0.0',
+    } as ActivityDefinition;
+
+    expect(
+      matchesSearchRequest(activityDefinition, {
+        resourceType: 'ActivityDefinition',
+        filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://example.com|1.0.0' }],
+      })
+    ).toBe(true);
+    expect(
+      matchesSearchRequest(activityDefinition, {
+        resourceType: 'ActivityDefinition',
+        filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://example.com|2.0.0' }],
+      })
+    ).toBe(false);
+    expect(
+      matchesSearchRequest(activityDefinition, {
+        resourceType: 'ActivityDefinition',
+        filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://foobar.com|1.0.0' }],
+      })
+    ).toBe(false);
+
+    // Lists: any value matches; values without a version match on the url alone
+    const listMatch = (value: string, operator: Operator = Operator.EQUALS): boolean =>
+      matchesSearchRequest(activityDefinition, {
+        resourceType: 'ActivityDefinition',
+        filters: [{ code: 'url', operator, value }],
+      });
+    expect(listMatch('http://foobar.com|1.0.0,http://example.com|1.0.0')).toBe(true);
+    expect(listMatch('http://foobar.com|1.0.0,http://example.com|2.0.0')).toBe(false);
+    expect(listMatch('http://foobar.com|1.0.0,http://example.com')).toBe(true);
+
+    // :not negates the whole search
+    expect(listMatch('http://example.com|1.0.0', Operator.NOT)).toBe(false);
+    expect(listMatch('http://example.com|2.0.0', Operator.NOT)).toBe(true);
+    expect(listMatch('http://foobar.com|1.0.0,http://example.com|1.0.0', Operator.NOT)).toBe(false);
+
+    // An escaped comma in the canonical stays part of a single value
+    expect(
+      matchesSearchRequest(
+        { ...activityDefinition, url: 'http://example.com/a,b' },
+        {
+          resourceType: 'ActivityDefinition',
+          filters: [{ code: 'url', operator: Operator.EQUALS, value: 'http://example.com/a\\,b|1.0.0' }],
+        }
+      )
+    ).toBe(true);
+  });
+
   describe('Token', () => {
     test('equals', () => {
       expect(

@@ -134,6 +134,13 @@ export function AIRealTimeQuestionnaireForm(props: AIRealTimeQuestionnaireFormPr
       inputRef.current = next;
       setTranscript(next);
       onTranscript?.(next, trimmed);
+      if (statusRef.current !== 'speech_started') {
+        flushTranscriptRef
+          .current()
+          .catch((err) =>
+            showNotification({ color: 'red', message: `Error flushing transcript: ${normalizeErrorString(err)}` })
+          );
+      }
     },
   });
 
@@ -256,8 +263,16 @@ export function AIRealTimeQuestionnaireForm(props: AIRealTimeQuestionnaireFormPr
 
   const handleStartDictation = useCallback((): void => {
     setExpanded(true);
+    const warmup: Parameters['parameter'] = [{ name: 'warmup', valueBoolean: true }];
+    if (questionnaireRef.current) {
+      warmup.push({ name: 'questionnaire', valueString: JSON.stringify(questionnaireRef.current) });
+    }
+    if (aiModel) {
+      warmup.push({ name: 'model', valueString: aiModel });
+    }
+    medplum.executeBot(botIdentifier, { resourceType: 'Parameters', parameter: warmup }).catch(() => undefined);
     start().catch((err) => console.error('Error starting voice input:', err));
-  }, [start]);
+  }, [medplum, start, aiModel]);
 
   const handleStopDictation = useCallback((): void => {
     setIsStopping(true);

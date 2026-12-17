@@ -2571,6 +2571,7 @@ describe('OAuth2 Token', () => {
       { issuer: externalAuthIssuer, clientId: externalAuthConfigClientId, identityProvider: externalIdentityProvider },
     ];
 
+    fetchMock.mockImplementation(() => mockFetchJson({ email }));
     const res = await request(app).post('/oauth2/token').type('form').send({
       grant_type: OAuthGrantType.TokenExchange,
       subject_token_type: OAuthTokenType.AccessToken,
@@ -2581,13 +2582,13 @@ describe('OAuth2 Token', () => {
     expect(res).toHaveStatus(400);
     expect(res.body.error).toBe('invalid_request');
     expect(res.body.error_description).toBe('Invalid membership');
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   test('Token exchange rejects membership without project for server external auth provider', async () => {
     config.externalAuthProviders = [
       { issuer: externalAuthIssuer, clientId: externalAuthConfigClientId, identityProvider: externalIdentityProvider },
     ];
+    fetchMock.mockImplementation(() => mockFetchJson({ email }));
     const membershipId = randomUUID();
     const readResourceSpy = vi.spyOn(Repository.prototype, 'readResource').mockResolvedValueOnce({
       resourceType: 'ProjectMembership',
@@ -2609,7 +2610,33 @@ describe('OAuth2 Token', () => {
     expect(res).toHaveStatus(400);
     expect(res.body.error).toBe('invalid_request');
     expect(res.body.error_description).toBe('Invalid membership');
-    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test('Token exchange rejects a membership of another user', async () => {
+    config.externalAuthProviders = [
+      { issuer: externalAuthIssuer, clientId: externalAuthConfigClientId, identityProvider: externalIdentityProvider },
+    ];
+    fetchMock.mockImplementation(() => mockFetchJson({ email }));
+    const { project: otherProject } = await createTestProject();
+    const { membership } = await inviteUser({
+      project: otherProject,
+      resourceType: 'Practitioner',
+      firstName: 'Another',
+      lastName: 'User',
+      email: `another-${randomUUID()}@${domain}`,
+      sendEmail: false,
+    });
+
+    const res = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: OAuthGrantType.TokenExchange,
+      subject_token_type: OAuthTokenType.AccessToken,
+      client_id: externalAuthConfigClientId,
+      subject_token: 'opaque-token',
+      membership_id: membership.id,
+    });
+    expect(res).toHaveStatus(400);
+    expect(res.body.error).toBe('invalid_request');
+    expect(res.body.error_description).toBe('Invalid membership');
   });
 
   test('Token exchange GCIP success', async () => {
@@ -2646,6 +2673,21 @@ describe('OAuth2 Token', () => {
       fetchUrl = input.url;
     }
     expect(new URL(fetchUrl).searchParams.get('key')).toBe('test-api-key');
+  });
+
+  test('Token exchange GCIP unverified email', async () => {
+    fetchMock.mockImplementation(() =>
+      mockFetchJson({ users: [{ email, emailVerified: false, localId: 'firebase-user-id' }] })
+    );
+
+    const res = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: OAuthGrantType.TokenExchange,
+      subject_token_type: OAuthTokenType.AccessToken,
+      client_id: gcipAuthClient.id,
+      subject_token: 'firebase-token',
+    });
+    expect(res).toHaveStatus(400);
+    expect(res.body.error_description).toBe('External identity provider reported unverified email address');
   });
 
   test('Token exchange GCIP subject success', async () => {
@@ -2994,7 +3036,7 @@ describe('OAuth2 Token', () => {
       });
     expect(res).toHaveStatus(400);
     expect(res.body.error).toStrictEqual('invalid_request');
-    expect(res.body.error_description).toBe('Error reading client: Not found');
+    expect(res.body.error_description).toBe('Invalid client');
   });
 
   test('mTLS error missing trust store', async () => {

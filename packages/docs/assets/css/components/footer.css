@@ -1,5 +1,5 @@
 /* Ported from src/theme/Footer/styles.module.css in the medplum repo. */
-/* Padding, title, and copyright colors come from infima's .footer rules and the --ifm-footer-* variables in main.scss. */
+/* Padding, title, and copyright colors come from infima's .footer rules and the --ifm-footer-* variables in main.css. */
 
 .footer {
   background-color: var(--oc-black);
@@ -75,7 +75,7 @@
 
 .footer-bottom-link {
   padding-right: 1.25rem;
-  color: var(--oc-gray-7);
+  color: var(--oc-gray-6);
 }
 
 .footer-separator {

@@ -9,15 +9,16 @@ import {
   extractServiceTypeReferences,
   getExtension,
   isDefined,
-  isReference,
   MEDPLUM_VERSION,
   OccurrenceChangedExtensionURI,
   OperationOutcomeError,
+  preconditionFailed,
   RecurrenceIdExtensionURI,
   serviceTypeOffersService,
   setPrimaryProvider,
 } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
+import { parseIfMatchHeader } from '@medplum/fhir-router';
 import type { Appointment, AppointmentParticipant, Reference, Schedule, Slot } from '@medplum/fhirtypes';
 import assert from 'node:assert';
 import { getAuthenticatedContext } from '../../context';
@@ -29,9 +30,11 @@ import { alignmentFromParameters, isAlignedToGrid } from './utils/alignment';
 import { buildOutputParameters, parseInputParameters } from './utils/parameters';
 import {
   assertAllLoaded,
+  assertScheduleReference,
   buildAppointmentSlots,
   getSchedulingParametersGroup,
   getSlotWriterRepo,
+  markSlotsTentative,
   validateAllAvailability,
 } from './utils/scheduling';
 import { extractCommonParameters } from './utils/scheduling-parameters';
@@ -106,6 +109,7 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
   const ctx = getAuthenticatedContext();
   const params = parseInputParameters<RescheduleParameters>(rescheduleOperation, req);
   const appointmentId = req.params.id;
+  const ifMatch = parseIfMatchHeader(req.headers?.['if-match']);
 
   const startDate = new Date(params.start);
   if (Number.isNaN(startDate.valueOf())) {
@@ -114,9 +118,7 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
 
   const scheduleRefs: (Reference<Schedule> & { reference: string })[] = [];
   for (const [index, ref] of (arrayify(params.schedule) ?? []).entries()) {
-    if (!isReference<Schedule>(ref, 'Schedule')) {
-      throw new OperationOutcomeError(badRequest('Invalid schedule reference', `Parameters.schedule[${index}]`));
-    }
+    assertScheduleReference(ref, `Parameters.schedule[${index}]`);
     scheduleRefs.push(ref);
   }
   // A Schedule named more than once holds its time once, as $book does for repeated
@@ -126,6 +128,9 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
   const updatedResources = await ctx.repo.withTransaction(
     async (txRepo) => {
       const existingAppointment = await txRepo.readResource<Appointment>('Appointment', appointmentId);
+      if (ifMatch && existingAppointment.meta?.versionId !== ifMatch) {
+        throw new OperationOutcomeError(preconditionFailed);
+      }
       if (existingAppointment.status !== 'pending' && existingAppointment.status !== 'booked') {
         throw new OperationOutcomeError(
           badRequest(`Appointment cannot be rescheduled in '${existingAppointment.status}' status`)
@@ -168,7 +173,12 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
       });
 
       const commonParameters = extractCommonParameters([...parameterGroup.values()]);
-      if (!isAlignedToGrid(startDate, alignmentFromParameters(commonParameters))) {
+      // The availability-start grid depends on stored free Slots, so validateAllAvailability checks it instead
+      const [firstParameters] = parameterGroup.values();
+      if (
+        firstParameters.get('alignmentAnchor') !== 'availability-start' &&
+        !isAlignedToGrid(startDate, alignmentFromParameters(commonParameters))
+      ) {
         throw new OperationOutcomeError(
           badRequest('Start time is not aligned to the scheduling grid', 'Parameters.start')
         );
@@ -183,11 +193,7 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
 
       // A 'pending' appointment holds its time tentatively; keep that after the move
       if (existingAppointment.status === 'pending') {
-        for (const slot of slots) {
-          if (slot.status === 'busy') {
-            slot.status = 'busy-tentative';
-          }
-        }
+        markSlotsTentative(slots);
       }
 
       const existingSlots = await txRepo

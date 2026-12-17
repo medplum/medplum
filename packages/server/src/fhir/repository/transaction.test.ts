@@ -838,10 +838,8 @@ describe('FHIR Repo Transactions', () => {
       const allowTx1Commit = Promise.withResolvers<undefined>();
       const allowTx2Commit = Promise.withResolvers<undefined>();
 
-      const search1 = vi.fn();
-      const create1 = vi.fn();
-      const search2 = vi.fn();
-      const create2 = vi.fn();
+      // Patients each attempt's search found, in attempt order; an attempt creates the patient when it found none.
+      const found: Record<'tx1' | 'tx2', number[]> = { tx1: [], tx2: [] };
 
       // 1. tx1 begins a transaction, searches for and creates the missing patient.
       // 2. tx1 held open
@@ -850,10 +848,9 @@ describe('FHIR Repo Transactions', () => {
 
       const tx1 = repo.clone().withTransaction(
         async (txRepo) => {
-          search1();
           const existing = await txRepo.searchResources(parseSearchRequest(criteria));
+          found.tx1.push(existing.length);
           if (!existing.length) {
-            create1();
             await txRepo.createResource(resource);
           }
           tx1CreateFinished.resolve(undefined);
@@ -869,10 +866,9 @@ describe('FHIR Repo Transactions', () => {
 
       const tx2 = repo.clone().withTransaction(
         async (txRepo) => {
-          search2();
           const existing = await txRepo.searchResources(parseSearchRequest(criteria));
+          found.tx2.push(existing.length);
           if (!existing.length) {
-            create2();
             await txRepo.createResource(resource);
           }
           tx2CreateFinished.resolve(undefined);
@@ -902,18 +898,17 @@ describe('FHIR Repo Transactions', () => {
 
       if (isolation === 'serializable') {
         await expect(repo.searchResources(parseSearchRequest(criteria))).resolves.toHaveLength(1);
-        expect(search1).toHaveBeenCalledTimes(winner === 'first' ? 1 : 2);
-        expect(search2).toHaveBeenCalledTimes(winner === 'second' ? 1 : 2);
-        // create only called on first attempt regardless of winning; second attempt finds the existing patient
-        expect(create1).toHaveBeenCalledTimes(1);
-        expect(create2).toHaveBeenCalledTimes(1);
+        const [winnerFound, loserFound] = winner === 'first' ? [found.tx1, found.tx2] : [found.tx2, found.tx1];
+        // Only the last attempt of each transaction committed. Earlier attempts vary: serializable conflicts with
+        // other test files' Patient writes can abort either transaction mid-statement, and the retry then runs
+        // before the winner has committed, so it creates again before being rolled back.
+        // The winner's committed attempt created the patient; the loser's found it instead of creating another.
+        expect(winnerFound.at(-1)).toStrictEqual(0);
+        expect(loserFound.at(-1)).toStrictEqual(1);
       } else {
         // repeatable read does not protect against the both txns making the same search; only serializable does
         await expect(repo.searchResources(parseSearchRequest(criteria))).resolves.toHaveLength(2);
-        expect(search1).toHaveBeenCalledTimes(1);
-        expect(search2).toHaveBeenCalledTimes(1);
-        expect(create1).toHaveBeenCalledTimes(1);
-        expect(create2).toHaveBeenCalledTimes(1);
+        expect(found).toStrictEqual({ tx1: [0], tx2: [0] });
       }
     })
   );

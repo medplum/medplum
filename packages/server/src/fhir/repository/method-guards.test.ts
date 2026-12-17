@@ -55,6 +55,7 @@ const unguardedMembers = new Set<PropertyKey>([
  */
 const knownPrivateMembers = new Set<PropertyKey>([
   'resourceCap',
+  'fhirRateLimiter',
   'getProjectById',
   'readResourceImpl',
   'readResourceFromDatabase',
@@ -66,6 +67,7 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'handleStorage',
   'writeToDatabase',
   'checkExistingResource',
+  'readDeletedVersion',
   'canUpdateExisting',
   'isNotModified',
   'getPermittedProjectIds',
@@ -193,6 +195,11 @@ const guardedInvocations: MethodInvocation[] = [
       }),
   },
   { name: 'recordFhirQuota', kind: 'method', invoke: (repo) => repo.recordFhirQuota(1) },
+  {
+    name: 'withPrepaidFhirQuota',
+    kind: 'method',
+    invoke: (repo) => repo.withPrepaidFhirQuota(1, async () => undefined),
+  },
 
   // Reads
   {
@@ -219,6 +226,11 @@ const guardedInvocations: MethodInvocation[] = [
     name: 'readVersion',
     kind: 'method',
     invoke: (repo) => repo.readVersion<Patient>('Patient', guardedPatient.id, NIL),
+  },
+  {
+    name: 'readCompleteResource',
+    kind: 'method',
+    invoke: (repo) => repo.readCompleteResource<Patient>('Patient', guardedPatient.id),
   },
   {
     name: 'canPerformInteractionById',

@@ -2582,10 +2582,14 @@
           {
             "id": "Bot.cron[x]",
             "path": "Bot.cron[x]",
-            "definition": "A schedule for the bot to be executed. A string schedule is a five-field cron expression; bots run at most once a minute, so a seconds field is not supported.",
+            "definition": "A schedule for the bot to be executed. A string schedule is a five-field cron expression; bots run at most once a minute, so a seconds field is not supported. The Timing schedule, cronTiming, is deprecated and will be removed in v6; use cronString instead.",
             "min": 0,
             "max": "1",
             "type": [{
+              "extension": [{
+                "url": "http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status",
+                "valueCode": "deprecated"
+              }],
               "code": "Timing"
             }, {
               "code": "string"

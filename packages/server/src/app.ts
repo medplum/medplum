@@ -18,17 +18,13 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { adminRouter } from './admin/routes';
+import { AI_GATEWAY_PATHS, createAiGatewayRouter } from './ai/gateway';
 import { asyncBatchHandler } from './async-batch';
 import { authRouter } from './auth/routes';
 import { cdsRouter } from './cds/routes';
 import { getConfig } from './config/loader';
 import type { ServerConfig } from './config/utils';
-import {
-  attachRequestContext,
-  AuthenticatedRequestContext,
-  closeRequestContext,
-  tryGetRequestContext,
-} from './context';
+import { attachRequestContext, AuthenticatedRequestContext, closeRequestContext } from './context';
 import { corsOptions } from './cors';
 import { closeDatabase, initDatabase } from './database';
 import { dicomRouter } from './dicom/routes';
@@ -55,6 +51,7 @@ import { openApiHandler } from './openapi';
 import { cleanupOtelHeartbeat, initOtelHeartbeat } from './otel/otel';
 import { closeRateLimiter, rateLimitHandler } from './ratelimit';
 import { closeRedis, initRedis } from './redis';
+import { getResponseRequestContext, setRawBody } from './response-locals';
 import { scimRouter } from './scim/routes';
 import { seedDatabase } from './seed';
 import { initServerRegistryHeartbeatListener } from './server-registry';
@@ -105,7 +102,7 @@ function standardHeaders(_req: Request, res: Response, next: NextFunction): void
   // Disable browser features
   res.set(
     'Permissions-Policy',
-    'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()'
+    'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()'
   );
 
   // Never send the Referer header
@@ -239,6 +236,10 @@ export async function initApp(app: Express, config: ServerConfig): Promise<http.
     ['/storage', '/api/storage', '/projects/:projectId/storage', '/api/projects/:projectId/storage'],
     storageRouter
   );
+  // The AI gateway parses its own bodies, which are often larger than maxJsonSize
+  if (config.aiGatewayEnabled) {
+    app.use(AI_GATEWAY_PATHS, createAiGatewayRouter());
+  }
 
   // Handle async batch by enqueueing job
   app.post(
@@ -254,7 +255,7 @@ export async function initApp(app: Express, config: ServerConfig): Promise<http.
       type: JSON_TYPE,
       limit: config.maxJsonSize,
       verify: (_req, res, buf) => {
-        (res as Response).locals.rawBody = buf;
+        setRawBody(res as Response, buf);
       },
     })
   );
@@ -350,9 +351,10 @@ const loggingMiddleware = (req: Request, res: Response, next: NextFunction): voi
   const start = new Date();
 
   res.on('close', () => {
-    const ctx = tryGetRequestContext();
+    const ctx = getResponseRequestContext(res);
     const duration = Date.now() - start.valueOf();
-    getLogger().info('Request served', {
+    // Not getLogger(): on client disconnect, 'close' fires outside the request's async context
+    (ctx?.logger ?? globalLogger).info('Request served', {
       durationMs: duration,
       ip: req.ip,
       method: req.method,

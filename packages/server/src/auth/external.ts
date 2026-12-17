@@ -105,10 +105,13 @@ export async function externalStartHandler(req: Request, res: Response): Promise
     }
   }
 
-  // Client identity providers always use the per-client callback
+  // Client identity providers use the per-client callback, unless allowed on the shared callback
   let callbackClientId: string | undefined;
-  if (loginRequest.clientId && (await getClientApplication(loginRequest.clientId)).identityProvider) {
-    callbackClientId = loginRequest.clientId;
+  if (loginRequest.clientId) {
+    const client = await getClientApplication(loginRequest.clientId);
+    if (client.identityProvider && !(await isLegacyExternalAuthAllowed(client))) {
+      callbackClientId = loginRequest.clientId;
+    }
   }
 
   let domainConfig: DomainConfiguration | undefined;
@@ -116,7 +119,7 @@ export async function externalStartHandler(req: Request, res: Response): Promise
     domainConfig = await getDomainConfiguration(loginRequest.domain);
   }
 
-  const { idp } = await getIdentityProvider(loginRequest, domainConfig, callbackClientId);
+  const { idp, client } = await getIdentityProvider(loginRequest, domainConfig, callbackClientId);
   if (!idp?.authorizeUrl || !idp.clientId) {
     sendOutcome(res, badRequest('Identity provider not found'));
     return;
@@ -144,10 +147,7 @@ export async function externalStartHandler(req: Request, res: Response): Promise
   url.searchParams.set('client_id', idp.clientId);
   url.searchParams.set('redirect_uri', getExternalCallbackUrl(req, callbackClientId));
   // Matches the scope sent by `getExternalAuthRedirectUri` (client) and `isExternalAuth` (domain)
-  url.searchParams.set(
-    'scope',
-    (callbackClientId === undefined ? undefined : loginRequest.scope) ?? 'openid profile email'
-  );
+  url.searchParams.set('scope', (client?.identityProvider ? loginRequest.scope : undefined) ?? 'openid profile email');
   url.searchParams.set('state', state);
   if (idpVerifier) {
     url.searchParams.set('code_challenge', hashCode(idpVerifier));
@@ -241,15 +241,6 @@ export async function externalCallbackHandler(req: Request, res: Response): Prom
       return;
     }
     throw err;
-  }
-
-  if (identity.email && isExternalEmailUnverified(userInfo)) {
-    getLogger().warn('External identity provider reported unverified email', {
-      clientId: client?.id,
-      projectId: client?.meta?.project,
-      domain: domainConfig?.domain,
-      issuer: idp.issuer,
-    });
   }
 
   if (body.domain && !identity.email?.endsWith('@' + body.domain.toLowerCase())) {
@@ -423,6 +414,9 @@ export async function resolveExternalLoginIdentity(
     }
     if (!email) {
       throw new OperationOutcomeError(badRequest('External token does not contain email address'));
+    }
+    if (isExternalEmailUnverified(userInfo)) {
+      throw new OperationOutcomeError(badRequest('External identity provider reported unverified email address'));
     }
     return { email };
   }

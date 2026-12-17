@@ -8,6 +8,9 @@ import {
   crawlTypedValueAsync,
   createReference,
   createStructureIssue,
+  deepEquals,
+  isEmpty,
+  isObject,
   isResourceType,
   normalizeErrorString,
   OperationOutcomeError,
@@ -89,19 +92,84 @@ export function collectReferences(resource: Resource): Record<string, TypedValue
   return collector.getReferences();
 }
 
-export async function validateResourceReferences<T extends Resource>(repo: Repository, resource: T): Promise<void> {
+/**
+ * Serializes a value with object keys sorted and empty properties dropped, both of which deepEquals ignores.
+ * @param value - The value to serialize.
+ * @returns The JSON string.
+ */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    isObject(v) && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .filter((k) => !isEmpty(v[k]))
+            .sort((x, y) => (x < y ? -1 : 1))
+            .map((k) => [k, v[k]])
+        )
+      : v
+  );
+}
+
+/**
+ * Returns the JSON paths of the top-level elements, and entries of top-level arrays, that the existing version holds
+ * unchanged. Array entries are matched by serialized value at any position, in linear time.
+ * @param resource - The resource being written.
+ * @param existing - The current version of the resource.
+ * @returns Paths such as `ProjectMembership.profile` or `ProjectMembership.access[3]`.
+ */
+function getUnchangedPaths(resource: Resource, existing: Resource): Set<string> {
+  const unchanged = new Set<string>();
+  const previousByKey = existing as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(resource)) {
+    const previous = previousByKey[key];
+    if (Array.isArray(value) && Array.isArray(previous)) {
+      const previousEntries = new Set(previous.map(canonicalJson));
+      value.forEach((entry, i) => {
+        if (previousEntries.has(canonicalJson(entry))) {
+          unchanged.add(`${resource.resourceType}.${key}[${i}]`);
+        }
+      });
+    } else if (deepEquals(value, previous)) {
+      unchanged.add(`${resource.resourceType}.${key}`);
+    }
+  }
+  return unchanged;
+}
+
+const topLevelPath = /^\w+\.\w+(?:\[\d+\])?/;
+function isUnchangedReference(unchanged: Set<string>, path: string): boolean {
+  const match = topLevelPath.exec(path);
+  return !!match && unchanged.has(match[0]);
+}
+
+/**
+ * Checks that the references in a resource can be read by the repository's user.
+ * @param repo - The repository writing the resource.
+ * @param resource - The resource being written.
+ * @param existing - If set, only references in top-level elements or array entries that differ from this version are
+ * checked.
+ */
+export async function validateResourceReferences<T extends Resource>(
+  repo: Repository,
+  resource: T,
+  existing?: T
+): Promise<void> {
   const references = collectReferences(resource);
   const userReferences: TypedValueWithPath[] = [];
   const systemReferences: TypedValueWithPath[] = [];
   const validateSystemReferences = repo.isSuperAdmin();
+  const unchanged = existing && getUnchangedPaths(resource, existing);
 
   for (const path of Object.keys(references)) {
+    const values = unchanged
+      ? references[path].filter((r) => !isUnchangedReference(unchanged, r.path))
+      : references[path];
     if (SYSTEM_REFERENCE_PATHS.includes(path)) {
       if (validateSystemReferences) {
-        systemReferences.push(...references[path]);
+        systemReferences.push(...values);
       }
     } else {
-      userReferences.push(...references[path]);
+      userReferences.push(...values);
     }
   }
 

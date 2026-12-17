@@ -1,22 +1,26 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { TypedValueWithPath, ValidatorOptions } from '@medplum/core';
+import type { Filter, TypedValueWithPath, ValidatorOptions, WithId } from '@medplum/core';
 import {
   AccessPolicyInteraction,
   badRequest,
+  deepEquals,
   getReferenceString,
   isResource,
   isValidCronString,
   OperationOutcomeError,
   Operator,
+  resolveId,
   validateResource,
 } from '@medplum/core';
 import type {
+  Bot,
   CodeableConcept,
   Coding,
   Cron,
   DicomInstance,
   OperationOutcomeIssue,
+  Project,
   ProjectMembership,
   Reference,
   Resource,
@@ -24,12 +28,20 @@ import type {
   ValueSet,
 } from '@medplum/fhirtypes';
 import { getConfig } from '../../config/loader';
+import { syntheticR4Project } from '../../constants';
 import { getLogger } from '../../logger';
 import { recordHistogramValue } from '../../otel/otel';
+import { LogThrottle } from '../../util/logthrottle';
+import { readIfPresent } from '../../util/not-found';
+import { getAllowedProjects } from '../accesspolicy';
+import { hasAccessPolicy, isLegacyAllowNoAccessPolicy } from '../default-access-policies';
 import { validateResourceWithJsonSchema } from '../jsonschema';
 import { findTerminologyResource } from '../operations/utils/terminology';
 import { validateCodingInValueSet } from '../operations/valuesetvalidatecode';
 import type { Repository } from '../repo';
+import { getGlobalSystemRepo, getPermittedProjectIds } from '../repo';
+
+const membershipAccessPolicyLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
 
 /**
  * Validates a resource against the current project configuration.
@@ -46,6 +58,10 @@ export async function validateRepositoryResource(
   resource: Resource,
   existing?: Resource
 ): Promise<void> {
+  if (resource.resourceType === 'Bot') {
+    validateBotCronTiming(resource, existing as Bot | undefined);
+  }
+
   if (resource.resourceType === 'Cron') {
     validateCronString(resource);
     await validateCronReferences(repo, resource);
@@ -53,6 +69,7 @@ export async function validateRepositoryResource(
 
   if (resource.resourceType === 'ProjectMembership') {
     await validateProjectMembershipUser(repo, resource, existing as ProjectMembership | undefined);
+    await validateProjectMembershipAccessPolicy(repo, resource, existing as ProjectMembership | undefined);
   }
 
   if (resource.resourceType === 'DicomInstance') {
@@ -74,6 +91,23 @@ export async function validateRepositoryResource(
         err,
       });
     }
+  }
+}
+
+/**
+ * Rejects setting the deprecated `Bot.cronTiming`, which v6 removes.
+ *
+ * An unchanged `cronTiming` still saves, so a Bot that post-deploy migration v58 has not yet moved
+ * onto `cronString` stays editable, and removing it is always allowed.
+ * PENDING{v6}: delete along with `Bot.cronTiming`.
+ * @param bot - The Bot being written.
+ * @param existing - On update, the stored version of the Bot.
+ */
+function validateBotCronTiming(bot: Bot, existing: Bot | undefined): void {
+  if (bot.cronTiming && !deepEquals(bot.cronTiming, existing?.cronTiming)) {
+    throw new OperationOutcomeError(
+      badRequest('Bot.cronTiming is deprecated and will be removed in v6; use cronString instead', 'Bot.cronTiming')
+    );
   }
 }
 
@@ -182,6 +216,49 @@ async function validateProjectMembershipUser(
   }
 }
 
+/**
+ * Warns about a `ProjectMembership` written without an access policy, which then has unrestricted access.
+ *
+ * v6 rejects these writes, except in projects with the `legacyAllowNoAccessPolicy` system setting. Removing the
+ * access policy from a membership that had one is rejected even there: it silently grants unrestricted access.
+ * PENDING{v6}: throw `badRequest` in place of each warning.
+ * @param repo - The repository writing the ProjectMembership.
+ * @param membership - The ProjectMembership being written.
+ * @param existing - On update, the stored version of the ProjectMembership.
+ */
+async function validateProjectMembershipAccessPolicy(
+  repo: Repository,
+  membership: ProjectMembership,
+  existing: ProjectMembership | undefined
+): Promise<void> {
+  if (hasAccessPolicy(membership)) {
+    return;
+  }
+
+  const projectId = resolveId(membership.project) as string;
+  if (existing && hasAccessPolicy(existing)) {
+    membershipAccessPolicyLogThrottle.maybeLog(`removed:${projectId}`, (suppressed) =>
+      getLogger().warn('ProjectMembership access policy removed', {
+        project: projectId,
+        membership: membership.id,
+        suppressed,
+      })
+    );
+    return;
+  }
+
+  const project = await readIfPresent(() => repo.getSystemRepo().readResource<Project>('Project', projectId));
+  if (project && !isLegacyAllowNoAccessPolicy(project)) {
+    membershipAccessPolicyLogThrottle.maybeLog(`missing:${projectId}`, (suppressed) =>
+      getLogger().warn('ProjectMembership written without an access policy', {
+        project: projectId,
+        membership: membership.id,
+        suppressed,
+      })
+    );
+  }
+}
+
 export async function validateRepositoryResourceStrictly(repo: Repository, resource: Resource): Promise<void> {
   const logger = getLogger();
   const start = process.hrtime.bigint();
@@ -234,9 +311,27 @@ async function validateProfiles(
   options?: ValidatorOptions
 ): Promise<void> {
   const logger = getLogger();
+
+  // Super admins are not restricted by the repository, so scope profile lookup to the resource's project
+  let projectIds: string[] | undefined;
+  if (repo.isSuperAdmin()) {
+    const projects: WithId<Project>[] = [];
+    const projectId = resource.meta?.project ?? repo.currentProject()?.id;
+    if (projectId) {
+      // Project lives on the global shard, which may differ from the shard of any transaction open on `repo`
+      using globalRepo = getGlobalSystemRepo();
+      const [project] = await globalRepo.readReferences<Project>([{ reference: `Project/${projectId}` }]);
+      if (isResource(project)) {
+        projects.push(...(await getAllowedProjects(project, globalRepo)));
+      }
+    }
+    projects.push(syntheticR4Project);
+    projectIds = getPermittedProjectIds(projects, 'StructureDefinition');
+  }
+
   for (const url of profileUrls) {
     const loadStart = process.hrtime.bigint();
-    const profile = await loadProfile(repo, url);
+    const profile = await loadProfile(repo, url, projectIds);
     const loadTime = Number(process.hrtime.bigint() - loadStart);
     if (!profile) {
       logger.warn('Unknown profile referenced', {
@@ -310,17 +405,20 @@ async function validateTerminology(
   }
 }
 
-async function loadProfile(repo: Repository, url: string): Promise<StructureDefinition | undefined> {
+async function loadProfile(
+  repo: Repository,
+  url: string,
+  projectIds: string[] | undefined
+): Promise<StructureDefinition | undefined> {
+  const filters: Filter[] = [{ code: 'url', operator: Operator.EQUALS, value: url }];
+  if (projectIds) {
+    filters.push({ code: '_project', operator: Operator.EQUALS, value: projectIds.join(',') });
+  }
+
   // Descending version sort approximates version resolution for some cases
   return repo.searchOne<StructureDefinition>({
     resourceType: 'StructureDefinition',
-    filters: [
-      {
-        code: 'url',
-        operator: Operator.EQUALS,
-        value: url,
-      },
-    ],
+    filters,
     sortRules: [
       {
         code: 'version',

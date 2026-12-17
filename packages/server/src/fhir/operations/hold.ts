@@ -8,7 +8,7 @@ import { withPath } from '../../util/withpath';
 import { makeOperationDefinition } from './definitions';
 import { buildOutputParameters, parseInputParameters } from './utils/parameters';
 import { expandRecurrence } from './utils/recurrence';
-import { createProposedAppointments } from './utils/scheduling';
+import { createProposedAppointments, markSlotsTentative } from './utils/scheduling';
 
 const holdOperation = makeOperationDefinition(
   { scope: 'type', resource: 'Appointment' },
@@ -49,11 +49,7 @@ export async function appointmentHoldHandler(req: FhirRequest): Promise<FhirResp
       appointment.status = 'pending';
 
       // $hold creates slots with "busy-tentative" status
-      for (const slot of slots) {
-        if (slot.status === 'busy') {
-          slot.status = 'busy-tentative';
-        }
-      }
+      markSlotsTentative(slots);
     }
   );
 

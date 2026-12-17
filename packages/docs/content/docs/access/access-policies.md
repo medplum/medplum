@@ -153,6 +153,7 @@ The `interaction` array can contain any of the supported interaction types:
 Some FHIR interactions are used in concert by the server, and so should be considered together:
 
 - [Upserts](/docs/fhir-datastore/working-with-fhir#upsert) require `search` to identify existing resources, in addition to both `create` and `update`
+- A `PUT` to a deleted resource restores it: it requires `update` access to the last version before the deletion, and `create` access to the restored resource
 - `search` access may be required as part of a `create` or `update` if the resource contains any [Conditional references](/docs/migration/convert-to-fhir#linking-data-using-conditional-references), in order to resolve references to individual resources
 - `read` access to referenced resource types is required in `create` and `update` interactions, if [`Project.checkReferencesOnWrite`](/docs/api/fhir/medplum/project) is set
 - `history` and `vread` are often specified together, to grant access to the entire [version history](/docs/fhir-datastore/resource-history) of resources
@@ -576,7 +577,9 @@ Limit that user with resource `criteria` and a parameter on their [`ProjectMembe
 }
 ```
 
-The default Patient and RelatedPerson policies follow this shape for the clinical resource types in the FHIR Patient compartment. `Patient` is matched by id. `Communication` is matched on `sender` and `recipient`, because those are the references that place it in the FHIR Patient compartment. The other clinical types are matched with `_compartment=%patient`, as `Observation` and `Condition` are above.
+The default Patient and RelatedPerson policies follow this shape for the clinical resource types in the FHIR Patient compartment. `Patient` is matched by id. `Communication` is matched on `sender` and `recipient`, with the limits described below. The other clinical types are matched with `_compartment=%patient`, as `Observation` and `Condition` are above.
+
+On a `Communication` the patient received, they can only set `received` and move `status` to `completed`, which marks a message read or closes a thread. On a thread they received, the `sent` time can also be set to any time that is not in the future, so inboxes can track new replies, and `extension` can be updated, so per-participant read state can be recorded on the thread. Changes to other fields of a received `Communication` are not saved. A caregiver sends messages as their own `RelatedPerson` and must name the patient on each one. They can read messages the patient sent, but can change them only as a recipient would, and only when the patient is also a recipient. Messages sent by either one cannot name any other Patient.
 
 `RelatedPerson` records are read-only in both policies, so a patient or caregiver cannot add a contact or change which Patient one points at. The one exception is that a caregiver can update their own `RelatedPerson` profile, as long as its `patient` stays the same.
 

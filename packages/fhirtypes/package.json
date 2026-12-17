@@ -1,6 +1,6 @@
 {
   "name": "@medplum/fhirtypes",
-  "version": "5.2.19",
+  "version": "5.3.0",
   "description": "Medplum FHIR Type Definitions",
   "keywords": [
     "medplum",

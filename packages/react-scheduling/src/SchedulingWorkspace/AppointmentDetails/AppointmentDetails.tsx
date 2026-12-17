@@ -314,6 +314,7 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
             setEditing(false);
             return onUpdated?.(updated);
           }}
+          onCancel={() => setEditing(false)}
         >
           <Button variant="default" onClick={() => setEditing(false)}>
             Back to Appointment Details

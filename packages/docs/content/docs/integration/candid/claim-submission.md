@@ -15,21 +15,21 @@ The following diagram shows the resources involved in submitting a claim to Cand
 
 ```mermaid
 flowchart TD
-    Claim["<div style='text-align: center;'><strong>Claim</strong></div>"]
+    Claim["<strong>Claim</strong>"]
 
-    Patient["<div style='text-align: center;'><strong>Patient</strong></div>"]
+    Patient["<strong>Patient</strong>"]
 
-    Practitioner["<div style='text-align: center;'><strong>Practitioner (Rendering Provider)</strong></div><div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi<br><u>qualification[0].code</u>:<br>  system: http://nucc.org/provider-taxonomy</div>"]
+    Practitioner["<strong>Practitioner (Rendering Provider)</strong><br/><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi<br><u>qualification[0].code</u>:<br>  system: http://nucc.org/provider-taxonomy"]
 
-    BillingOrg["<div style='text-align: center;'><strong>Organization (Billing Provider)</strong></div><div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi<br>  system: http://hl7.org/fhir/sid/us-ein</div>"]
+    BillingOrg["<strong>Organization (Billing Provider)</strong><br/><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi<br>  system: http://hl7.org/fhir/sid/us-ein"]
 
-    PayerOrg["<div style='text-align: center;'><strong>Organization (Payer)</strong></div><div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>identifier</u>:<br>  system: https://www.cms.gov/payer-id</div>"]
+    PayerOrg["<strong>Organization (Payer)</strong><br/><u>identifier</u>:<br>  system: https://www.cms.gov/payer-id"]
 
-    Coverage["<div style='text-align: center;'><strong>Coverage</strong></div><div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>subscriberId</u>: MEM123456789</div>"]
+    Coverage["<strong>Coverage</strong><br/><u>subscriberId</u>: MEM123456789"]
 
-    Encounter["<div style='text-align: center;'><strong>Encounter</strong></div>"]
+    Encounter["<strong>Encounter</strong>"]
 
-    Location["<div style='text-align: center;'><strong>Location (Service Facility)</strong></div>"]
+    Location["<strong>Location (Service Facility)</strong>"]
 
     Claim -->|patient| Patient
     Claim -->|provider| BillingOrg
