@@ -74,7 +74,16 @@
   background-color: var(--mantine-primary-color-filled);
 }
 
-/* Once columns have fixed widths, truncate header titles instead of overflowing into the next column. */
+/*
+ * Once columns have fixed widths, cells wrap inside their column and clip what cannot wrap, so
+ * multi-line and block content (addresses, badges) stays readable. Header titles get an ellipsis.
+ */
+.table[data-fixed-layout] th,
+.table[data-fixed-layout] td {
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
 .table[data-fixed-layout] .control {
   max-width: 100%;
 }

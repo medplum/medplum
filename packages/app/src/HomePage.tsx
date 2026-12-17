@@ -51,6 +51,7 @@ export function HomePage(): JSX.Element {
       <Divider mb="md" />
       <SearchControl
         checkboxesEnabled={true}
+        resizableColumns={true}
         search={search}
         onClick={(e) => navigate(`/${e.resource.resourceType}/${e.resource.id}`)?.catch(console.error)}
         onAuxClick={(e) => window.open(`/${e.resource.resourceType}/${e.resource.id}`, '_blank')}

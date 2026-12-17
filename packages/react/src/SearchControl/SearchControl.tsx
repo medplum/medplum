@@ -36,7 +36,7 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import type { JSX, KeyboardEvent, MouseEvent, ReactNode } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Container } from '../Container/Container';
 import { Modal } from '../Modal/Modal';
 import { OperationOutcomeAlert } from '../OperationOutcomeAlert/OperationOutcomeAlert';
@@ -103,6 +103,8 @@ export interface SearchControlProps {
   readonly hideToolbar?: boolean;
   /** Hides the per-column filter description row under the column headers. */
   readonly hideFilters?: boolean;
+  /** Lets users drag (or use arrow keys on) header edges to resize columns for the session. */
+  readonly resizableColumns?: boolean;
   readonly onLoad?: (e: SearchLoadEvent) => void;
   readonly onChange?: (e: SearchChangeEvent) => void;
   readonly onClick?: (e: SearchClickEvent) => void;
@@ -165,13 +167,12 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
     ...fields.map((field) => fieldColumnKey(field.name)),
     ...(props.additionalColumns ?? []).map((col) => extraColumnKey(col.name)),
   ];
-  const {
-    widths: columnWidths,
-    activeKey,
-    tableStyle,
-    getHandleProps,
-    getColumnStyle,
-  } = useColumnResize(columnKeys, memoizedSearch.resourceType);
+  // Called unconditionally for the rules of hooks; without handles no width is ever set.
+  const resize = useColumnResize(columnKeys, memoizedSearch.resourceType);
+  const { widths: columnWidths, activeKey, getHandleProps, getValueNow } = resize;
+  const resizable = props.resizableColumns;
+  // Gated so turning the prop off after a resize cannot leave a fixed layout with no handles to undo it.
+  const tableStyle = resizable ? resize.tableStyle : undefined;
 
   const total = memoizedSearch.total ?? 'accurate';
 
@@ -447,12 +448,18 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
       )}
       <div className={classes.tableScroll}>
         <Table className={classes.table} style={tableStyle} data-fixed-layout={tableStyle ? true : undefined}>
+          {tableStyle && (
+            <colgroup>
+              {columnKeys.map((key) => (
+                <col key={key} style={{ width: columnWidths[key] }} />
+              ))}
+            </colgroup>
+          )}
           <Table.Thead>
             <Table.Tr>
               {checkboxColumn && (
                 <Table.Th
                   className={classes.checkboxCell}
-                  style={getColumnStyle(CHECKBOX_COLUMN_KEY)}
                   data-column-key={CHECKBOX_COLUMN_KEY}
                   data-checkbox-cell
                   data-testid="all-checkbox-cell"
@@ -476,8 +483,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                 return (
                   <Table.Th
                     key={field.name}
-                    className={classes.resizableHeader}
-                    style={getColumnStyle(fieldColumnKey(field.name))}
+                    className={resizable ? classes.resizableHeader : undefined}
                     data-column-key={fieldColumnKey(field.name)}
                     aria-sort={sortRule && (sortRule.descending ? 'descending' : 'ascending')}
                   >
@@ -516,39 +522,42 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                         {buildFieldNameString(field.name)}
                       </ColumnTitle>
                     )}
-                    <ColumnResizeHandle
-                      columnKey={fieldColumnKey(field.name)}
-                      label={buildFieldNameString(field.name)}
-                      width={columnWidths[fieldColumnKey(field.name)]}
-                      active={activeKey === fieldColumnKey(field.name)}
-                      handleProps={getHandleProps(fieldColumnKey(field.name))}
-                    />
+                    {resizable && (
+                      <ColumnResizeHandle
+                        columnKey={fieldColumnKey(field.name)}
+                        label={buildFieldNameString(field.name)}
+                        valueNow={getValueNow(fieldColumnKey(field.name))}
+                        active={activeKey === fieldColumnKey(field.name)}
+                        handleProps={getHandleProps(fieldColumnKey(field.name))}
+                      />
+                    )}
                   </Table.Th>
                 );
               })}
               {props.additionalColumns?.map((col) => (
                 <Table.Th
                   key={col.name}
-                  className={classes.resizableHeader}
-                  style={getColumnStyle(extraColumnKey(col.name))}
+                  className={resizable ? classes.resizableHeader : undefined}
                   data-column-key={extraColumnKey(col.name)}
                 >
                   <ColumnTitle className={classes.staticColumnTitle}>{col.name}</ColumnTitle>
-                  <ColumnResizeHandle
-                    columnKey={extraColumnKey(col.name)}
-                    label={col.name}
-                    width={columnWidths[extraColumnKey(col.name)]}
-                    active={activeKey === extraColumnKey(col.name)}
-                    handleProps={getHandleProps(extraColumnKey(col.name))}
-                  />
+                  {resizable && (
+                    <ColumnResizeHandle
+                      columnKey={extraColumnKey(col.name)}
+                      label={col.name}
+                      valueNow={getValueNow(extraColumnKey(col.name))}
+                      active={activeKey === extraColumnKey(col.name)}
+                      handleProps={getHandleProps(extraColumnKey(col.name))}
+                    />
+                  )}
                 </Table.Th>
               ))}
             </Table.Tr>
             {!props.hideFilters && (
               <Table.Tr>
-                {checkboxColumn && <Table.Th style={getColumnStyle(CHECKBOX_COLUMN_KEY)} />}
+                {checkboxColumn && <Table.Th />}
                 {fields.map((field) => (
-                  <Table.Th key={field.name} style={getColumnStyle(fieldColumnKey(field.name))}>
+                  <Table.Th key={field.name}>
                     {field.searchParams && (
                       <FilterDescription
                         resourceType={resourceType}
@@ -559,7 +568,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                   </Table.Th>
                 ))}
                 {props.additionalColumns?.map((col) => (
-                  <Table.Th key={col.name} style={getColumnStyle(extraColumnKey(col.name))} />
+                  <Table.Th key={col.name} />
                 ))}
               </Table.Tr>
             )}
@@ -585,7 +594,6 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                     {checkboxColumn && (
                       <Table.Td
                         className={classes.checkboxCell}
-                        style={getColumnStyle(CHECKBOX_COLUMN_KEY)}
                         data-checkbox-cell
                         data-testid="row-checkbox-cell"
                         onClick={(e) => handleCheckboxCellClick(e, () => setRowSelected(resource.id as string))}
@@ -603,14 +611,10 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                       </Table.Td>
                     )}
                     {fields.map((field) => (
-                      <Table.Td key={field.name} style={getColumnStyle(fieldColumnKey(field.name))}>
-                        {renderValue(resource, field)}
-                      </Table.Td>
+                      <Table.Td key={field.name}>{renderValue(resource, field)}</Table.Td>
                     ))}
                     {props.additionalColumns?.map((col) => (
-                      <Table.Td key={col.name} style={getColumnStyle(extraColumnKey(col.name))}>
-                        {col.renderCell(resource)}
-                      </Table.Td>
+                      <Table.Td key={col.name}>{col.renderCell(resource)}</Table.Td>
                     ))}
                   </Table.Tr>
                 )
@@ -712,40 +716,22 @@ function extraColumnKey(name: string): string {
 function ColumnResizeHandle(props: {
   readonly columnKey: string;
   readonly label: string;
-  /** Width the user has set for the column, if any. */
-  readonly width: number | undefined;
+  readonly valueNow: number | undefined;
   readonly active: boolean;
   readonly handleProps: ColumnResizeHandleProps;
 }): JSX.Element {
-  // A focusable separator needs aria-valuenow, so track the header's rendered width until the user sets one.
-  const ref = useRef<HTMLDivElement>(null);
-  const [measuredWidth, setMeasuredWidth] = useState<number>();
-  useEffect(() => {
-    const th = ref.current?.closest('th');
-    if (!th) {
-      return undefined;
-    }
-    const observer = new ResizeObserver(() => setMeasuredWidth(th.getBoundingClientRect().width));
-    observer.observe(th);
-    return () => observer.disconnect();
-  }, []);
-  const width = props.width ?? measuredWidth;
-
   return (
     <div
-      ref={ref}
       className={classes.resizeHandle}
       data-testid={`column-resize-${props.columnKey}`}
       data-active={props.active || undefined}
       role="separator"
       aria-orientation="vertical"
       aria-label={`Resize ${props.label} column`}
-      aria-valuenow={
-        width === undefined ? undefined : Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, Math.round(width)))
-      }
+      aria-valuenow={props.valueNow}
       aria-valuemin={MIN_COLUMN_WIDTH}
       aria-valuemax={MAX_COLUMN_WIDTH}
-      title="Drag to resize column, double-click to reset"
+      title="Drag to resize column, double-click to reset all columns"
       tabIndex={0}
       {...props.handleProps}
     />
