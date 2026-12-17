@@ -662,6 +662,7 @@ describe('Database migrations', () => {
 
       const membership1 = await shardSystemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: (await getSuperAdminTestProject()).membership.accessPolicy,
         project: createReference(project),
         user: createReference(user1),
         profile: createReference(practitioner1),

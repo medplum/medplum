@@ -56,7 +56,7 @@ import { tryLogin } from '../oauth/utils';
 import type { TestProjectOptions } from '../test.setup';
 import { addTestClient, createTestProject, withTestContext } from '../test.setup';
 import { buildAccessPolicy, getRepoForLogin, getRepoForProject } from './accesspolicy';
-import { DEFAULT_ACCESS_POLICIES } from './default-access-policies';
+import { DEFAULT_ACCESS_POLICIES, getDefaultAccessPolicy } from './default-access-policies';
 import type { SystemRepository } from './repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from './repo';
 import type { RepositoryContext } from './repository/repository-context';
@@ -981,6 +981,7 @@ describe('AccessPolicy', () => {
 
         const membership = await systemRepo.createResource<ProjectMembership>({
           resourceType: 'ProjectMembership',
+          accessPolicy: getDefaultAccessPolicy(testProject, 'Admin'),
           project: { reference: 'Project/' + testProject.id },
           profile: createReference(client),
           user: createReference(client),
@@ -2786,7 +2787,7 @@ describe('AccessPolicy', () => {
 
   test('Project admin with access policy', () =>
     withTestContext(async () => {
-      const project = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Test Project' });
+      const project = (await createTestProject()).project;
 
       const adminRepo = getRepository({
         projects: [project],
@@ -2873,6 +2874,11 @@ describe('AccessPolicy', () => {
     [true, 'unassigned'],
   ] as const)('AccessPolicy management with admin=%s and %s policy', (admin, grant) =>
     withTestContext(async () => {
+      // Only a project with the legacy setting can have a membership without an access policy
+      const { project: testProject } = await createTestProject({
+        project:
+          grant === 'unassigned' ? { systemSetting: [{ name: 'legacyAllowNoAccessPolicy', valueBoolean: true }] } : {},
+      });
       const policy = await systemRepo.createResource<AccessPolicy>({
         resourceType: 'AccessPolicy',
         meta: { project: testProject.id },
@@ -2895,9 +2901,8 @@ describe('AccessPolicy', () => {
       const broadened: AccessPolicy = { ...policy, resource: [{ resourceType: '*' }] };
 
       await expect(repo.readResource('AccessPolicy', policy.id)).resolves.toBeDefined();
-      await expect(repo.searchResources<AccessPolicy>({ resourceType: 'AccessPolicy' })).resolves.toMatchObject([
-        { id: policy.id },
-      ]);
+      const policies = await repo.searchResources<AccessPolicy>({ resourceType: 'AccessPolicy' });
+      expect(policies.map((p) => p.id)).toContain(policy.id);
 
       if (admin) {
         await expect(repo.updateResource(broadened)).resolves.toMatchObject({ resource: [{ resourceType: '*' }] });
@@ -2941,14 +2946,13 @@ describe('AccessPolicy', () => {
 
   test('Project admin cannot delete project', () =>
     withTestContext(async () => {
-      const project = await systemRepo.createResource<Project>({
-        resourceType: 'Project',
-        name: 'Test Project',
-        systemSecret: [{ name: 'mySecret', valueString: 'foo' }],
-      });
+      const project = (
+        await createTestProject({ project: { systemSecret: [{ name: 'mySecret', valueString: 'foo' }] } })
+      ).project;
 
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -2975,14 +2979,13 @@ describe('AccessPolicy', () => {
 
   test('Project admin cannot modify protected fields', () =>
     withTestContext(async () => {
-      const project = await systemRepo.createResource<Project>({
-        resourceType: 'Project',
-        name: 'Test Project',
-        systemSecret: [{ name: 'mySecret', valueString: 'foo' }],
-      });
+      const project = (
+        await createTestProject({ project: { systemSecret: [{ name: 'mySecret', valueString: 'foo' }] } })
+      ).project;
 
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3019,7 +3022,7 @@ describe('AccessPolicy', () => {
       expect(check3.meta?.versionId).toStrictEqual(check2.meta?.versionId);
       expect(check3.active).toBeUndefined();
       expect(check3.superAdmin).toBeUndefined();
-      expect(check3.features).toBeUndefined();
+      expect(check3.features).toStrictEqual(project.features);
       expect(check3.systemSetting).toBeUndefined();
       expect(check3.systemSecret).toBeUndefined();
 
@@ -3342,11 +3345,12 @@ describe('AccessPolicy', () => {
 
   test('Project admin can create ProjectMembership but not User, and can update and delete them', () =>
     withTestContext(async () => {
-      const project = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Test Project' });
+      const project = (await createTestProject()).project;
       expect(project.checkReferencesOnWrite).toBeUndefined();
       const otherProject = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Other' });
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
         user: { reference: 'User/' + randomUUID() },
         project: createReference(project),
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3383,6 +3387,7 @@ describe('AccessPolicy', () => {
         project: createReference(project),
         user: createReference(user),
         profile: createReference(profile),
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
       };
 
       // A membership can only be created in the admin's own project; the project reference is not readable either
@@ -3518,14 +3523,11 @@ describe('AccessPolicy', () => {
 
   test('Project admin membership updates check only changed references when project sets checkReferencesOnWrite', () =>
     withTestContext(async () => {
-      const project = await systemRepo.createResource<Project>({
-        resourceType: 'Project',
-        name: 'Test Project',
-        checkReferencesOnWrite: true,
-      });
+      const project = (await createTestProject({ project: { checkReferencesOnWrite: true } })).project;
       const otherProject = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Other' });
       const adminMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
         user: { reference: 'User/' + randomUUID() },
         project: createReference(project),
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3676,6 +3678,7 @@ describe('AccessPolicy', () => {
       });
       const botMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
         project: createReference(project),
         user: createReference(bot),
         profile: createReference(bot),
@@ -3700,10 +3703,11 @@ describe('AccessPolicy', () => {
 
   test('Project admin can modify meta.account', () =>
     withTestContext(async () => {
-      const project = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Test Project' });
+      const project = (await createTestProject()).project;
 
       const adminMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3712,6 +3716,7 @@ describe('AccessPolicy', () => {
 
       const nonAdminMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3808,10 +3813,11 @@ describe('AccessPolicy', () => {
 
   test('Project admin can set multiple accounts', () =>
     withTestContext(async () => {
-      const project = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Test Project' });
+      const project = (await createTestProject()).project;
 
       const adminMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3820,6 +3826,7 @@ describe('AccessPolicy', () => {
 
       const nonAdminMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },

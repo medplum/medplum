@@ -19,6 +19,7 @@ import { inviteUser } from '../admin/invite';
 import { initApp, shutdownApp } from '../app';
 import { registerNew } from '../auth/register';
 import { loadTestConfig } from '../config/loader';
+import { getDefaultAccessPolicy } from '../fhir/default-access-policies';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
 import { addTestClient, addTestUser, withTestContext } from '../test.setup';
@@ -356,6 +357,7 @@ describe('SCIM Routes', () => {
       });
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
         project: createReference(project),
         user: createReference(user),
         profile: createReference(profile),

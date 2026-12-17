@@ -10,6 +10,7 @@ import {
   getReferenceString,
   Logger,
   normalizeErrorString,
+  Operator,
 } from '@medplum/core';
 import type {
   AccessPolicy,
@@ -1835,7 +1836,7 @@ describe('Admin Invite', () => {
 
   test('Invite Patient applies the Patient default access policy when no explicit policy', () =>
     withTestContext(async () => {
-      const { project } = await createTestProject();
+      const { project } = await createTestProject({ project: { defaultAccessPolicies: undefined } });
       const systemRepo = await getProjectSystemRepo(project);
       const defaultAccessPolicy = await systemRepo.createResource<AccessPolicy>({
         resourceType: 'AccessPolicy',
@@ -1862,7 +1863,7 @@ describe('Admin Invite', () => {
 
   test('Invite Patient uses explicit access policy over the Patient default access policy', () =>
     withTestContext(async () => {
-      const { project } = await createTestProject();
+      const { project } = await createTestProject({ project: { defaultAccessPolicies: undefined } });
       const systemRepo = await getProjectSystemRepo(project);
       const defaultAccessPolicy = await systemRepo.createResource<AccessPolicy>({
         resourceType: 'AccessPolicy',
@@ -1894,25 +1895,35 @@ describe('Admin Invite', () => {
       expect(membership.accessPolicy?.reference).toBe(getReferenceString(explicitAccessPolicy));
     }));
 
-  test('Invite Patient without explicit policy and no Patient default access policy', () =>
+  test('Invite Patient without explicit policy and no default policy is rejected', () =>
     withTestContext(async () => {
-      const { project } = await createTestProject();
+      const { project } = await createTestProject({ project: { defaultAccessPolicies: undefined } });
+      const email = randomUUID() + '@example.com';
 
-      const { membership } = await inviteUser({
-        project,
-        resourceType: 'Patient',
-        firstName: 'Bob',
-        lastName: 'Jones',
-        externalId: randomUUID(),
-        sendEmail: false,
-      });
+      await expect(
+        inviteUser({
+          project,
+          resourceType: 'Patient',
+          firstName: 'Bob',
+          lastName: 'Jones',
+          email,
+          sendEmail: false,
+        })
+      ).rejects.toThrow('ProjectMembership must have an access policy');
 
-      expect(membership.accessPolicy).toBeUndefined();
+      // The invite fails before it writes the User
+      const systemRepo = await getProjectSystemRepo(project);
+      await expect(
+        systemRepo.searchOne({
+          resourceType: 'User',
+          filters: [{ code: 'email', operator: Operator.EXACT, value: email }],
+        })
+      ).resolves.toBeUndefined();
     }));
 
   test('Invite Practitioner does not apply the Patient default access policy', () =>
     withTestContext(async () => {
-      const { project } = await createTestProject();
+      const { project } = await createTestProject({ project: { defaultAccessPolicies: undefined } });
       const systemRepo = await getProjectSystemRepo(project);
       const defaultAccessPolicy = await systemRepo.createResource<AccessPolicy>({
         resourceType: 'AccessPolicy',
@@ -1925,21 +1936,21 @@ describe('Admin Invite', () => {
         defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(defaultAccessPolicy) }],
       });
 
-      const { membership } = await inviteUser({
-        project: projectWithDefault,
-        resourceType: 'Practitioner',
-        firstName: 'Bob',
-        lastName: 'Jones',
-        externalId: randomUUID(),
-        sendEmail: false,
-      });
-
-      expect(membership.accessPolicy).toBeUndefined();
+      await expect(
+        inviteUser({
+          project: projectWithDefault,
+          resourceType: 'Practitioner',
+          firstName: 'Bob',
+          lastName: 'Jones',
+          externalId: randomUUID(),
+          sendEmail: false,
+        })
+      ).rejects.toThrow('ProjectMembership must have an access policy');
     }));
 
   test('Invite RelatedPerson does not apply the Patient default access policy', () =>
     withTestContext(async () => {
-      const { project } = await createTestProject();
+      const { project } = await createTestProject({ project: { defaultAccessPolicies: undefined } });
       const systemRepo = await getProjectSystemRepo(project);
       const defaultAccessPolicy = await systemRepo.createResource<AccessPolicy>({
         resourceType: 'AccessPolicy',
@@ -1963,19 +1974,19 @@ describe('Admin Invite', () => {
         defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(defaultAccessPolicy) }],
       });
 
-      const { membership } = await inviteUser({
-        project: projectWithDefault,
-        resourceType: 'RelatedPerson',
-        firstName: 'Bob',
-        lastName: 'Jones',
-        externalId: randomUUID(),
-        sendEmail: false,
-        membership: {
-          profile: createReference(relatedPerson),
-        },
-      });
-
-      expect(membership.accessPolicy).toBeUndefined();
+      await expect(
+        inviteUser({
+          project: projectWithDefault,
+          resourceType: 'RelatedPerson',
+          firstName: 'Bob',
+          lastName: 'Jones',
+          externalId: randomUUID(),
+          sendEmail: false,
+          membership: {
+            profile: createReference(relatedPerson),
+          },
+        })
+      ).rejects.toThrow('ProjectMembership must have an access policy');
     }));
 
   test('Invite RelatedPerson provisions profile with patient', () =>
@@ -2265,16 +2276,16 @@ describe('Admin Invite', () => {
         ],
       });
 
-      const { membership } = await inviteUser({
-        project: projectWithRelatedPersonOnly,
-        resourceType: 'Patient',
-        firstName: 'Bob',
-        lastName: 'Jones',
-        externalId: randomUUID(),
-        sendEmail: false,
-      });
-
-      expect(membership.accessPolicy).toBeUndefined();
+      await expect(
+        inviteUser({
+          project: projectWithRelatedPersonOnly,
+          resourceType: 'Patient',
+          firstName: 'Bob',
+          lastName: 'Jones',
+          externalId: randomUUID(),
+          sendEmail: false,
+        })
+      ).rejects.toThrow('ProjectMembership must have an access policy');
     }));
 
   test('Invite RelatedPerson applies defaultAccessPolicies with patient parameter', () =>
@@ -2374,7 +2385,7 @@ describe('Admin Invite', () => {
       expect(membership.accessPolicy?.reference).toBe(getReferenceString(practitionerPolicy));
     }));
 
-  test('Invite admin Practitioner applies no policy when there is no Admin default', () =>
+  test('Invite admin Practitioner is rejected when there is no Admin default', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
@@ -2399,20 +2410,20 @@ describe('Admin Invite', () => {
         ],
       });
 
-      const { membership } = await inviteUser({
-        project: projectWithoutAdminDefault,
-        resourceType: 'Practitioner',
-        firstName: 'Bob',
-        lastName: 'Jones',
-        externalId: randomUUID(),
-        sendEmail: false,
-        admin: true,
-      });
-
-      expect(membership.accessPolicy).toBeUndefined();
+      await expect(
+        inviteUser({
+          project: projectWithoutAdminDefault,
+          resourceType: 'Practitioner',
+          firstName: 'Bob',
+          lastName: 'Jones',
+          externalId: randomUUID(),
+          sendEmail: false,
+          admin: true,
+        })
+      ).rejects.toThrow('ProjectMembership must have an access policy');
     }));
 
-  test('Invite non-admin Practitioner applies no policy when there is no Practitioner default', () =>
+  test('Invite non-admin Practitioner is rejected when there is no Practitioner default', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
@@ -2437,16 +2448,44 @@ describe('Admin Invite', () => {
         ],
       });
 
-      const { membership } = await inviteUser({
-        project: projectWithoutPractitionerDefault,
+      await expect(
+        inviteUser({
+          project: projectWithoutPractitionerDefault,
+          resourceType: 'Practitioner',
+          firstName: 'Bob',
+          lastName: 'Jones',
+          externalId: randomUUID(),
+          sendEmail: false,
+        })
+      ).rejects.toThrow('ProjectMembership must have an access policy');
+    }));
+
+  test('Invite upsert without a policy keeps the existing policy', () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject({ project: { defaultAccessPolicies: undefined } });
+      const systemRepo = await getProjectSystemRepo(project);
+      const accessPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: project.id },
+        resource: [{ resourceType: 'Patient' }],
+      });
+      const invite = {
+        project,
         resourceType: 'Practitioner',
         firstName: 'Bob',
         lastName: 'Jones',
-        externalId: randomUUID(),
+        email: randomUUID() + '@example.com',
         sendEmail: false,
-      });
+      } as const;
 
-      expect(membership.accessPolicy).toBeUndefined();
+      const { membership } = await inviteUser({
+        ...invite,
+        membership: { accessPolicy: createReference(accessPolicy) },
+      });
+      const { membership: updated } = await inviteUser({ ...invite, upsert: true });
+
+      expect(updated.id).toBe(membership.id);
+      expect(updated.accessPolicy?.reference).toBe(getReferenceString(accessPolicy));
     }));
 
   test('Invite with allowed email domain succeeds', async () => {

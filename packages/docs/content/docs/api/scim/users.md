@@ -46,7 +46,7 @@ For example, consider this `Patient`:
 
 The SCIM `userName` property will be the system generated FHIR resource ID. This can be used in combination with the SCIM `userType` to identify the FHIR resource for the user.
 
-Creating a `Patient` requires a patient access policy on the project: the `Patient` entry in [`Project.defaultAccessPolicies`](/docs/access/access-policies#default-access-policies). The created membership receives that policy. SCIM returns an error when that entry is absent.
+Creating a `Patient` requires a patient access policy on the project: the `Patient` entry in [`Project.defaultAccessPolicies`](/docs/access/access-policies#default-access-policies). The created membership receives that policy. SCIM returns an error when that entry is absent. Likewise, creating a `Practitioner` uses the project's `Practitioner` default access policy, and SCIM returns `400 Bad Request` when the project has none. See [Every membership needs an access policy](/docs/access/access-policies#required).
 
 ## Create a user
 

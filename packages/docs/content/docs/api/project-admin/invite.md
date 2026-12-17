@@ -51,6 +51,10 @@ Invite a new user to the project. This will perform the following actions:
 | `forceNewMembership`    | If `true`, creates an additional [`ProjectMembership`](/docs/api/fhir/medplum/projectmembership) instead of checking for an existing membership by User and project. For email-based invites, User matching still uses email and identity scope; [profile selection](#profile-selection) is unchanged. |
 | `mfaRequired`           | If `true`, requires the user to set up Multi-Factor Authentication (MFA) during their first login. See [MFA documentation](/docs/auth/mfa) for more details.                                                                                                                                                                                                                         |
 
+### Access policy
+
+The new membership must have an access policy. Set it in `membership.accessPolicy` or `membership.access`. If you do not set one, the invite uses the project's [default access policy](/docs/access/access-policies#default-access-policies) for the invited profile type: `Admin` for admin Practitioners, `Practitioner` for other Practitioners, `Patient`, or `RelatedPerson`. If the project has no matching default, the invite fails with `400 Bad Request` and creates no User or profile. With `upsert`, an existing membership keeps its access policy when the invite does not set one. See [Every membership needs an access policy](/docs/access/access-policies#required).
+
 ### Profile selection
 
 Here, a **profile** is the Patient, Practitioner, or RelatedPerson resource referenced by `ProjectMembership.profile`. The invite selects this resource separately from the User's sign-in identity:

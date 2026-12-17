@@ -23,6 +23,7 @@ import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { getAuthTokens, tryLogin } from '../../oauth/utils';
 import { createTestProject, getSuperAdminTestProject, withTestContext } from '../../test.setup';
+import { getDefaultAccessPolicy } from '../default-access-policies';
 import type { Repository } from '../repo';
 import { getGlobalSystemRepo, getProjectSystemRepo } from '../repo';
 
@@ -306,6 +307,7 @@ describe('User/$update-email', () => {
       });
       await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
         project: createReference(project),
         user: createReference(user),
         profile: createReference(profile),

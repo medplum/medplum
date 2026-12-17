@@ -294,41 +294,24 @@ describe('Anonymous webhooks', () => {
   });
 
   test('Bot without access policy', async () => {
-    const res1 = await request(app)
-      .post('/admin/projects/' + project.id + '/bot')
-      .set('Authorization', 'Bearer ' + accessToken)
-      .type('json')
-      .send({
-        name: 'Alice personal bot',
-        description: 'Alice bot description',
-      });
-    expect(res1).toHaveStatus(201);
-    expect(res1.body.resourceType).toBe('Bot');
-    expect(res1.body.id).toBeDefined();
-
-    const botWithoutPublicWebhook = res1.body as WithId<Bot>;
-
-    const res2 = await request(app)
-      .get(`/fhir/R4/ProjectMembership?profile=Bot/${botWithoutPublicWebhook.id}`)
-      .set('Authorization', 'Bearer ' + accessToken);
-    expect(res2).toHaveStatus(200);
-    expect(res2.body.entry).toBeDefined();
-    expect(res2.body.entry.length).toBe(1);
-
-    const projectMembership = res2.body.entry[0].resource as WithId<ProjectMembership>;
-
-    const res3 = await request(app)
-      .patch(`/fhir/R4/Bot/${botWithoutPublicWebhook.id}`)
-      .set('Authorization', 'Bearer ' + accessToken)
-      .set('Content-Type', ContentType.JSON_PATCH)
-      .send([
-        {
-          op: 'add',
-          path: '/publicWebhook',
-          value: true,
-        },
-      ]);
-    expect(res3).toHaveStatus(200);
+    // Only a project with the legacy setting can have a membership without an access policy
+    const { project: legacyProject } = await createTestProject({
+      project: { systemSetting: [{ name: 'legacyAllowNoAccessPolicy', valueBoolean: true }] },
+    });
+    const systemRepo = await getProjectSystemRepo(legacyProject);
+    const legacyBot = await systemRepo.createResource<Bot>({
+      resourceType: 'Bot',
+      meta: { project: legacyProject.id },
+      name: 'Legacy bot',
+      runtimeVersion: 'vmcontext',
+      publicWebhook: true,
+    });
+    const projectMembership = await systemRepo.createResource<ProjectMembership>({
+      resourceType: 'ProjectMembership',
+      project: createReference(legacyProject),
+      user: createReference(legacyBot),
+      profile: createReference(legacyBot),
+    });
 
     const res4 = await request(app)
       .post(`/webhook/${projectMembership.id}`)

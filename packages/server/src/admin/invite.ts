@@ -38,7 +38,7 @@ import { getConfig } from '../config/loader';
 import { getAuthenticatedContext, tryGetRequestContext } from '../context';
 import { sendEmail } from '../email/email';
 import { getAllowedProjects, getRepoForProjects, readReferenceInProjects } from '../fhir/accesspolicy';
-import { getDefaultAccessPolicy } from '../fhir/default-access-policies';
+import { assertNoAccessPolicyAllowed, getDefaultAccessPolicy, hasAccessPolicy } from '../fhir/default-access-policies';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
 import { sendFhirResponse } from '../fhir/response';
@@ -133,6 +133,11 @@ async function inviteUserImpl(
     throw new OperationOutcomeError(badRequest('Email domain is not allowed for this project', 'email'));
   }
 
+  // Fail before the User and profile writes. On upsert, an existing membership can keep its policy.
+  if (!request.upsert && !hasInviteAccessPolicy(request)) {
+    assertNoAccessPolicyAllowed(project);
+  }
+
   let existingUser = false;
   let passwordResetUrl: string | undefined;
 
@@ -210,6 +215,26 @@ async function inviteUserImpl(
   }
 
   return { user, profile, membership };
+}
+
+/**
+ * Returns true if the invite names an access policy, or the project has a default policy for the invited member.
+ * @param request - The invite request.
+ * @returns True if the new membership can get an access policy.
+ */
+function hasInviteAccessPolicy(request: ServerInviteRequest): boolean {
+  const { project, membership } = request;
+  if (hasAccessPolicy(request) || (membership && hasAccessPolicy(membership))) {
+    return true;
+  }
+  switch (request.resourceType) {
+    case 'Patient':
+      return !!getDefaultAccessPolicy(project, 'Patient');
+    case 'Practitioner':
+      return !!getDefaultAccessPolicy(project, (membership?.admin ?? request.admin) ? 'Admin' : 'Practitioner');
+    default:
+      return !!getDefaultAccessPolicy(project, request.resourceType);
+  }
 }
 
 /**
@@ -601,9 +626,14 @@ async function upsertProjectMembership(
 
         // Update the existing membership
         // Be careful to preserve the critical properties: id, project, user, and profile
+        // An invite without a policy keeps the existing one
+        const policy = hasAccessPolicy(partialMembership)
+          ? undefined
+          : { accessPolicy: existingMembership.accessPolicy, access: existingMembership.access };
         return txRepo.updateResource<ProjectMembership>({
           ...existingMembership,
           ...partialMembership,
+          ...policy,
           resourceType: 'ProjectMembership',
           id: existingMembership.id,
           project: createReference(project),

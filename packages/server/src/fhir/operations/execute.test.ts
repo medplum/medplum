@@ -39,6 +39,7 @@ import {
   waitForAsyncJob,
   withTestContext,
 } from '../../test.setup';
+import { getDefaultAccessPolicy } from '../default-access-policies';
 import { getProjectSystemRepo } from '../repo';
 
 const botCodes = [
@@ -1019,6 +1020,7 @@ describe('Execute', () => {
         await systemRepo.createResource<ProjectMembership>({
           resourceType: 'ProjectMembership',
           project: createReference(project2),
+          accessPolicy: getDefaultAccessPolicy(project2, 'Admin'),
           user: createReference(bot),
           profile: createReference(bot),
         });

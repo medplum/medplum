@@ -23,7 +23,7 @@ import type {
 import type { NextFunction, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { getConfig } from './config/loader';
-import { getRepoForLogin } from './fhir/accesspolicy';
+import { getRepoForLogin, membershipWithoutAccessPolicy } from './fhir/accesspolicy';
 import { FhirRateLimiter, getFhirQuotaConfig } from './fhir/fhirquota';
 import { getInactiveReason } from './fhir/projectmembership';
 import type { Repository, SuperAdminRepository, SystemRepository } from './fhir/repo';
@@ -219,6 +219,9 @@ async function authenticateContext(
     const { requestId, traceId } = unauthenticatedCtx;
     return { ctx: new AuthenticatedRequestContext(requestId, traceId, result.authState, result.repo, { logTag }) };
   } catch (err) {
+    if (err instanceof OperationOutcomeError && err.outcome === membershipWithoutAccessPolicy) {
+      return { ctx: unauthenticatedCtx, err };
+    }
     unauthenticatedCtx.logger.error('Authentication error', {
       err: String(err),
       stack: err instanceof Error ? err.stack : undefined,

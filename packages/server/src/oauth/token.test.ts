@@ -23,6 +23,7 @@ import { setPassword } from '../auth/setpassword';
 import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
 import { AUTH_CODE_EXPIRATION_MS } from '../constants';
+import { getDefaultAccessPolicy } from '../fhir/default-access-policies';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from '../fhir/repo';
 import { getCacheRedis } from '../redis';
@@ -533,6 +534,7 @@ describe('OAuth2 Token', () => {
     await withTestContext(() =>
       getGlobalSystemRepo().createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(otherProject, 'Admin'),
         project: createReference(otherProject),
         user: createReference(client),
         profile: createReference(client),
@@ -572,6 +574,7 @@ describe('OAuth2 Token', () => {
     await withTestContext(() =>
       systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getDefaultAccessPolicy(otherProject, 'Admin'),
         project: createReference(otherProject),
         user: createReference(client),
         profile: createReference(client),
@@ -2944,7 +2947,7 @@ describe('OAuth2 Token', () => {
 
   test('Refresh tokens disabled for super admins', async () => {
     // Create a super admin project
-    const { project: superAdminProject } = await getSuperAdminTestProject();
+    const { project: superAdminProject, membership } = await getSuperAdminTestProject();
 
     // Create a test user
     const email = `test-${randomUUID()}@example.com`;
@@ -2956,6 +2959,7 @@ describe('OAuth2 Token', () => {
       lastName: 'Test',
       email,
       password,
+      membership: { accessPolicy: membership.accessPolicy },
     });
 
     const res = await request(app).post('/auth/login').type('json').send({

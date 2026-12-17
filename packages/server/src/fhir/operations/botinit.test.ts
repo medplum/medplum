@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { badRequest, ContentType, createReference, getReferenceString, Operator, streamToBuffer } from '@medplum/core';
 import type { AccessPolicy, Binary, Bot, ProjectMembership } from '@medplum/fhirtypes';
+import { randomUUID } from 'crypto';
 import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
@@ -229,6 +230,32 @@ describe('Bot $init', () => {
       filters: [{ code: 'profile', operator: Operator.EQUALS, value: 'Bot/' + res2.body.id }],
     });
     expect(membership2?.accessPolicy?.reference).toBe(getReferenceString(customPolicy));
+  });
+
+  test('Rejects a bot without an access policy when the project has no Bot default', async () => {
+    const { project, accessToken } = await createTestProject({
+      project: { defaultAccessPolicies: undefined },
+      membership: { admin: true },
+      withAccessToken: true,
+    });
+    const name = 'No policy bot ' + randomUUID();
+
+    const res = await request(app)
+      .post('/fhir/R4/Bot/$init')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .type('json')
+      .send({ name });
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('ProjectMembership must have an access policy');
+
+    // The Bot is not created without its membership
+    const systemRepo = await getProjectSystemRepo(project);
+    await expect(
+      systemRepo.searchOne<Bot>({
+        resourceType: 'Bot',
+        filters: [{ code: 'name', operator: Operator.EXACT, value: name }],
+      })
+    ).resolves.toBeUndefined();
   });
 });
 

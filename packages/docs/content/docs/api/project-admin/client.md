@@ -26,6 +26,8 @@ Creates a new [ClientApplication](/docs/api/fhir/medplum/clientapplication). Pos
 }
 ```
 
+If you leave out `accessPolicy`, the client's membership gets the project's `ClientApplication` [default access policy](/docs/access/access-policies#default-access-policies). If the project has no `ClientApplication` default, the request fails with `400 Bad Request`.
+
 ### Example request
 
 {{< tabs groupId="language" >}}

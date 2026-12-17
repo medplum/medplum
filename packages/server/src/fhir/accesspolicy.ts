@@ -5,6 +5,7 @@ import {
   badRequest,
   createReference,
   EMPTY,
+  forbidden,
   getReferenceString,
   isNotFound,
   isResource,
@@ -22,6 +23,7 @@ import type {
   Bot,
   ClientApplication,
   Expression,
+  OperationOutcome,
   Project,
   ProjectMembership,
   ProjectMembershipAccess,
@@ -30,7 +32,6 @@ import type {
 } from '@medplum/fhirtypes';
 import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
-import { LogThrottle } from '../util/logthrottle';
 import { hasAccessPolicy, isLegacyAllowNoAccessPolicy } from './default-access-policies';
 import { membershipProfileTypes, readMembershipReference } from './projectmembership';
 import type { SystemRepository } from './repo';
@@ -40,7 +41,10 @@ import { applySmartScopes, parseSmartScopes } from './smart';
 
 export type PopulatedAccessPolicy = AccessPolicy & { resource: AccessPolicyResource[] };
 
-const membershipWithoutAccessPolicyLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
+export const membershipWithoutAccessPolicy: OperationOutcome = {
+  ...forbidden,
+  issue: [{ ...forbidden.issue[0], details: { text: 'ProjectMembership has no access policy' } }],
+};
 
 /**
  * Creates a repository object for the user auth state.
@@ -217,15 +221,15 @@ export async function getAccessPolicyForLogin(authState: AuthState): Promise<Acc
   }
 
   const membership = authState.onBehalfOfMembership ?? authState.membership;
-  if (!hasAccessPolicy(membership) && !isLegacyAllowNoAccessPolicy(project)) {
-    // PENDING{v6}: reject with 403
-    membershipWithoutAccessPolicyLogThrottle.maybeLog(project.id, (suppressed) =>
-      getLogger().warn('ProjectMembership has no access policy', {
-        project: project.id,
-        membership: membership.id,
-        suppressed,
-      })
-    );
+  if (!hasAccessPolicy(membership)) {
+    // A super admin can act on behalf of a member of another project
+    const membershipProject =
+      membership.project.reference === getReferenceString(project)
+        ? project
+        : await getGlobalSystemRepo().readReference<Project>(membership.project);
+    if (!isLegacyAllowNoAccessPolicy(membershipProject)) {
+      throw new OperationOutcomeError(membershipWithoutAccessPolicy);
+    }
   }
 
   let accessPolicy = await buildAccessPolicy(membership);
@@ -292,8 +296,7 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
   }
 
   if (!membership?.access?.length && !membership.accessPolicy) {
-    // Preserve legacy behavior of null access policy
-    // TODO: This should be removed in future release when access policies are required
+    // Only reached in projects with the legacyAllowNoAccessPolicy setting. PENDING{v7}: delete along with the setting.
     resourcePolicies.push({ resourceType: '*' });
   }
 

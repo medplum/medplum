@@ -85,7 +85,7 @@ Do not build a passthrough proxy that forwards any path, method, or body supplie
 
 Medplum checks every delegated FHIR request against the delegated membership's access policy. That policy is the main control on what the end user can see and change.
 
-- Assign an explicit [access policy](/docs/access/access-policies) to every membership you delegate to. A `ProjectMembership` without an access policy has full read and write access to the project's resources, including `ClientApplication` resources and their secrets.
+- Assign a restrictive [access policy](/docs/access/access-policies) to every membership you delegate to. A broad policy such as the `Admin` default has full read and write access to the project's resources, including `ClientApplication` resources and their secrets.
 - Exclude `ClientApplication`, `Bot`, and other configuration resources from end-user policies. If a role needs to read `ClientApplication`, add `secret` and `retiringSecret` to [hidden fields](/docs/access/access-policies#hidden-elements).
 - Do not delegate end-user requests to Project Admin memberships. A delegated admin membership has admin rights, including on the `/admin/` endpoints.
 

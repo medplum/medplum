@@ -17,7 +17,7 @@ This document describes the core concepts of Medplum Access Controls. Security a
 
 Resources belong to a Project, a top-level container. An application can represent multiple customer organizations or service lines within one project, with access policies enforcing their permissions. Self-hosted applications can also use [a project per customer](/docs/access/projects#project-per-customer-tenancy).
 
-Every user account can have one or more "Project Memberships". A project membership represents access to resources within a project. The user can either be granted access to all resources within the project, or limited access through policy criteria, including criteria that match Patient or tenant references in `meta.compartment`.
+Every user account can have one or more "Project Memberships". A project membership represents access to resources within a project. Each membership must have an access policy. The policy can grant access to all resources within the project, or limited access through policy criteria, including criteria that match Patient or tenant references in `meta.compartment`. See [Every membership needs an access policy](#required).
 
 ## Access Policies
 
@@ -32,6 +32,20 @@ Access policies allow you to:
 - Grant read/write access to any property
 
 Access policies can grant access to resources in a Patient's FHIR compartment, or to resources with an approved tenant reference in `meta.compartment`.
+
+### Every membership needs an access policy {#required}
+
+Every [`ProjectMembership`](/docs/api/fhir/medplum/projectmembership) must have an access policy, in `accessPolicy` or in `access`. Medplum rejects a write of a membership that has neither with `400 Bad Request`. Medplum also rejects an update that removes the access policy from a membership. A full `PUT` of a membership that leaves out `accessPolicy` and `access` removes the policy, so send the complete resource.
+
+When you [invite a user](/docs/api/project-admin/invite), [create a Bot](/docs/api/project-admin/bot), or [create a ClientApplication](/docs/api/project-admin/client) without an access policy, Medplum uses the project's [default access policy](#default-access-policies) for that profile type. If the project has no default for that type, the request fails with `400 Bad Request`. To give a member full access, use the project's `Admin` default, or an access policy with `"resource": [{ "resourceType": "*" }]`.
+
+{{< note title="Changed in Medplum 6.0" >}}
+
+Before Medplum 6.0, a membership without an access policy had unrestricted access. Medplum 5.3 added the `legacyAllowNoAccessPolicy` [system setting](/docs/self-hosting/project-settings#project-system-settings) to each project that had a membership without an access policy. In a project with this setting, a membership without an access policy keeps unrestricted access, and you can still write new ones. In all other projects, requests from a membership without an access policy get `403 Forbidden` with the message `ProjectMembership has no access policy`.
+
+To upgrade a project, give each membership an access policy. Then a super admin can remove `legacyAllowNoAccessPolicy` from `Project.systemSetting`. Only super admins can set or remove this setting. On hosted Medplum, contact Medplum support.
+
+{{< /note >}}
 
 ## Examples
 
@@ -707,13 +721,15 @@ New projects are created with a set of **default access policies**, one per prof
 | Profile type        | Default policy grants                                                                                                                                                                                                                                            |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Practitioner`      | Read/write access to all resource types, **except** read-only access to a curated set of knowledge, terminology, and conformance resource types, plus read-only `Bot` and `ClientApplication` with `ClientApplication` secrets hidden, and create-only `Binary`. |
-| `Admin`             | Full read/write access to all resource types (equivalent to having no access policy).                                                                                                                                                                            |
+| `Admin`             | Full read/write access to all resource types.                                                                                                                                                                                                                    |
 | `Patient`           | Access scoped to the Patient's own FHIR compartment. `%patient` is the Patient profile. `RelatedPerson` records are read-only. See [Patient access](#patient-access).                                                                                            |
 | `RelatedPerson`     | Access scoped to the associated Patient's FHIR compartment. The invite stores that Patient on the membership. `RelatedPerson` records are read-only, except the caregiver's own profile. See [Caregiver access](#caregiver-access).                              |
 | `Bot`               | Read/write access to all resource types, **except** read-only access to `AccessPolicy`, `Bot`, and `ClientApplication`, create-only `Binary`, and no access to `ClientApplication` secrets.                                                                      |
 | `ClientApplication` | Read/write access to all resource types, **except** read-only access to `AccessPolicy`, `Bot`, and `ClientApplication`, create-only `Binary`, and no access to `ClientApplication` secrets.                                                                      |
 
-When you [invite a user](/docs/app/invite) without specifying an access policy, Medplum applies the matching default for that profile type. Practitioners invited with the **admin** flag receive the `Admin` default; all other practitioners receive the `Practitioner` default. Likewise, when you [create a Bot](/docs/bots/bot-basics) or [create a ClientApplication](/docs/auth/client-credentials) without specifying an access policy, it receives the `Bot` or `ClientApplication` default. This includes the default client created with each new project.
+When you [invite a user](/docs/app/invite) without specifying an access policy, Medplum applies the matching default for that profile type. Practitioners invited with the **admin** flag receive the `Admin` default; all other practitioners receive the `Practitioner` default. Likewise, when you [create a Bot](/docs/bots/bot-basics) or [create a ClientApplication](/docs/auth/client-credentials) without specifying an access policy, it receives the `Bot` or `ClientApplication` default. This includes the default client created with each new project. The owner of a new project receives the `Admin` default.
+
+If the project has no default for the profile type, specify an access policy in the request. Otherwise the request fails, because [every membership needs an access policy](#required).
 
 {{< note title="Deploying Bots with a ClientApplication" >}}
 

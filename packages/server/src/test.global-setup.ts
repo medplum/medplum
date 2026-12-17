@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { createReference } from '@medplum/core';
-import type { ClientApplication, Login, Project, ProjectMembership } from '@medplum/fhirtypes';
+import type { AccessPolicy, ClientApplication, Login, Project, ProjectMembership } from '@medplum/fhirtypes';
 import { randomUUID } from 'node:crypto';
 import type { TestProject } from 'vitest/node';
 import { initAppServices, shutdownApp } from './app';
@@ -59,11 +59,19 @@ export default async function setup({ provide }: TestProject): Promise<void> {
     },
   });
 
+  const accessPolicy = await systemRepo.createResource<AccessPolicy>({
+    resourceType: 'AccessPolicy',
+    meta: { project: project.id },
+    name: 'Unrestricted Test Access',
+    resource: [{ resourceType: '*' }],
+  });
+
   const membership = await systemRepo.createResource<ProjectMembership>({
     resourceType: 'ProjectMembership',
     user: createReference(client),
     profile: createReference(client),
     project: createReference(project),
+    accessPolicy: createReference(accessPolicy),
   });
 
   const scope = 'openid';
