@@ -34,7 +34,7 @@
     "ssh2": "1.17.0",
     "ssh2-sftp-client": "13.0.1",
     "twilio": "6.4.1",
-    "undici": "7.30.5"
+    "undici": "8.14.1"
   },
   "devDependencies": {
     "@types/node-fetch": "2.6.13"
@@ -52,7 +52,7 @@
     "ssh2": "^1.11.0",
     "ssh2-sftp-client": "^12.0.0",
     "twilio": "^5.9.0",
-    "undici": "^7.0.0"
+    "undici": "^8.0.0"
   },
   "engines": {
     "node": ">=24.2.0"
