@@ -29,7 +29,6 @@ const PUBLIC_EMAIL_DOMAINS = new Set([
 ]);
 
 /**
- * One security finding.
  * - `code` names the check that produced it, such as `client-no-policy`.
  * - `membership` is the membership the finding is about, when it is about one.
  */
@@ -61,7 +60,6 @@ export interface PatientSearchResult {
 }
 
 /**
- * Inputs to the project security analysis.
  * - `memberships` are the project's non-Patient memberships.
  * - `accessPolicies` are the policies that could be read, from the project and its linked projects.
  * - `secretRotations` maps a ClientApplication reference string to when its current secret was set.
@@ -108,7 +106,7 @@ export interface ClientEntry {
 }
 
 /**
- * Lists every client application membership with its access policy, IP restriction, Bot write access and secret age.
+ * Lists every client application membership.
  * @param input - The project resources to analyze.
  * @returns Client entries, riskiest first: no policy, then no IP restriction, then by name.
  */
@@ -230,11 +228,6 @@ function capPerCheck(findings: SecurityFinding[], truncated: Set<string>): Secur
   return result;
 }
 
-/**
- * Keeps the first `MAX_FINDINGS` findings and summarizes the rest.
- * @param findings - Findings sorted by severity.
- * @returns At most `MAX_FINDINGS` findings, plus one summary finding when any were dropped.
- */
 function capTotal(findings: SecurityFinding[]): SecurityFinding[] {
   if (findings.length <= MAX_FINDINGS) {
     return findings;
@@ -397,11 +390,6 @@ function checkPatients(input: SecurityCheckInput): SecurityFinding[] {
   ];
 }
 
-/**
- * Flags projects with more staff admins than the thresholds allow.
- * @param memberships - Active project memberships.
- * @returns A single finding when there are too many staff admins, otherwise none.
- */
 function checkAdmins(memberships: ProjectMembership[]): SecurityFinding[] {
   const staff = memberships.filter((m) => getProfileType(m.profile) === 'Practitioner');
   const staffAdminCount = staff.filter((m) => m.admin).length;
@@ -423,9 +411,8 @@ function checkAdmins(memberships: ProjectMembership[]): SecurityFinding[] {
 }
 
 /**
- * Checks staff email addresses.
- * - Flags staff users on public email providers, whether or not the project has a domain lock.
- * - Suggests a domain lock when staff company addresses share one or two domains and no lock is set.
+ * Flags staff users on public email providers, even when the project has a domain lock, and suggests a domain lock
+ * when staff company addresses share one or two domains and no lock is set.
  * @param project - The project, with its settings.
  * @param memberships - Active project memberships.
  * @param users - The project's staff users.
@@ -596,6 +583,9 @@ function getUnresolvedPolicyFinding(
 /**
  * Returns true when the first wildcard IP access rule is a block rule.
  * Rules are evaluated across policies in membership order, first match wins, as in `checkIpAccessRules`.
+ * Heuristic only: allow rules before the block are not weighed, and `matchesIpAccessRule` matches dotted prefixes,
+ * so `allow 52` then `block *` counts as restricted while admitting 52.0.0.0/8. Flagging very short allow prefixes is
+ * a candidate for a later iteration.
  * @param policies - The membership's access policies, in membership order.
  * @returns True if the first wildcard rule blocks.
  */
