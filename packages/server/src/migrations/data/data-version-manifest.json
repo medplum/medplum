@@ -234,5 +234,9 @@
   "v59": {
     "serverVersion": "5.3.0",
     "requiredBefore": "6.0.0"
+  },
+  "v60": {
+    "serverVersion": "5.3.0",
+    "requiredBefore": "6.0.0"
   }
 }
