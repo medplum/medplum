@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { createReference, DEFAULT_MAX_SEARCH_COUNT, Operator } from '@medplum/core';
+import { ContentType, createReference, DEFAULT_MAX_SEARCH_COUNT, Operator } from '@medplum/core';
 import type {
   AccessPolicy,
   AsyncJob,
   Binary,
+  ClientApplication,
   DocumentReference,
+  Parameters,
   Patient,
   Practitioner,
   Project,
@@ -22,6 +24,7 @@ import { getBinaryStorage } from '../../storage/loader';
 import { addTestUser, createTestProject, waitForAsyncJob, withTestContext } from '../../test.setup';
 import { readStreamToString } from '../../util/streams';
 import { getProjectSystemRepo, Repository } from '../repo';
+import { MAX_FILTERED_SEARCH_PAGES } from './project-security-health-check';
 import type { SecurityReport } from './utils/security-health-check';
 import { SECRET_MAX_AGE_DAYS } from './utils/security-health-check';
 
@@ -197,7 +200,20 @@ describe('Project $security-health-check', () => {
     expect(job.status).toBe('completed');
     const binary = await readSavedBinary(project.id, job);
     expect(binary.securityContext?.reference).toBe(`ProjectMembership/${adminMembership.id}`);
-    expect(await getBinaryStatus(binary, adminToken)).toBe(200);
+
+    const reference = job.output?.parameter?.[0]?.valueReference?.reference;
+    const readAttachmentUrl = async (accessToken: string): Promise<string | undefined> => {
+      const res = await request(app).get(`/fhir/R4/${reference}`).set('Authorization', `Bearer ${accessToken}`);
+      expect(res.status).toBe(200);
+      return (res.body as DocumentReference).content[0].attachment.url;
+    };
+
+    const url = new URL((await readAttachmentUrl(adminToken)) as string);
+    const downloadRes = await request(app)
+      .get(url.pathname + url.search)
+      .set('Host', url.host);
+    expect(downloadRes.status).toBe(200);
+    expect((JSON.parse(downloadRes.text) as SecurityReport).findings.length).toBeGreaterThan(0);
 
     const other = await withTestContext(() =>
       createTestProject({
@@ -206,6 +222,7 @@ describe('Project $security-health-check', () => {
         project: { link: [{ project: createReference(project) }] },
       })
     );
+    expect(await readAttachmentUrl(other.accessToken)).toBe(`Binary/${binary.id}`);
     expect(await getBinaryStatus(binary, other.accessToken)).toBe(404);
   });
 
@@ -271,6 +288,89 @@ describe('Project $security-health-check', () => {
       report.findings.find((f) => f.membership?.reference === `ProjectMembership/${membership.id}`)?.title;
     expect(titleOf(unlinkedMembership)).toBe(`Patient "${unlinkedMembership.profile.reference}" has no access policy`);
     expect(titleOf(linkedMembership)).toBe('Patient "Lee Linked" has no access policy');
+  });
+
+  test('Counts secret age from the last rotation', async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const start = new Date('2026-01-01T00:00:00Z').getTime();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(start);
+      const checked = await withTestContext(() => createTestProject({ withClient: true, membership: { admin: true } }));
+      const systemRepo = await getProjectSystemRepo(checked.project);
+      const addAdmin = async (): Promise<string> => {
+        const { accessToken, membership } = await withTestContext(() => addTestUser(checked.project));
+        await systemRepo.updateResource<ProjectMembership>({ ...membership, admin: true });
+        return accessToken;
+      };
+
+      vi.setSystemTime(start + 200 * day);
+      const rotateRes = await request(app)
+        .post(`/fhir/R4/ClientApplication/${checked.client.id}/$rotate-secret`)
+        .set('Authorization', `Bearer ${await addAdmin()}`)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({
+          resourceType: 'Parameters',
+          parameter: [{ name: 'secret', valueString: checked.client.secret }],
+        } satisfies Parameters);
+      expect(rotateRes.status).toBe(200);
+      expect((rotateRes.body as ClientApplication).meta?.lastUpdated).toBe(new Date(start + 200 * day).toISOString());
+
+      vi.setSystemTime(start + 210 * day);
+      const job = await runCheck(checked.project.id, await addAdmin());
+      expect(job.status).toBe('completed');
+      const report = await readSavedReport(checked.project.id, job);
+      expect(report.clients).toEqual([expect.objectContaining({ secretAgeDays: 10 })]);
+      expect(report.findings.filter((f) => f.code === 'client-secret-age')).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('Reports an incomplete scan for unresolved patient policies', async () => {
+    const original = Repository.prototype.search;
+    let filteredPages = 0;
+    const search = vi.spyOn(Repository.prototype, 'search').mockImplementation(async function (
+      this: Repository,
+      searchRequest
+    ) {
+      const isFilteredScan = searchRequest.filters?.some(
+        (f) => f.code === 'access-policy' && f.operator === Operator.MISSING && f.value === 'false'
+      );
+      if (!isFilteredScan) {
+        return original.call(this, searchRequest);
+      }
+      filteredPages++;
+      return {
+        resourceType: 'Bundle',
+        type: 'searchset',
+        entry: [],
+        link: [{ relation: 'next', url: 'https://example.com/fhir/R4/ProjectMembership?access-policy:missing=false' }],
+      };
+    });
+    try {
+      const job = await runCheck(project.id, adminToken);
+      expect(job.status).toBe('completed');
+      expect(filteredPages).toBe(MAX_FILTERED_SEARCH_PAGES);
+      const report = await readSavedReport(project.id, job);
+      expect(report.findings.filter((f) => f.code === 'patient-policy-unresolved')).toEqual([
+        expect.objectContaining({ title: 'Not every patient access policy was evaluated', severity: 'medium' }),
+      ]);
+    } finally {
+      search.mockRestore();
+    }
+  });
+
+  test('Forbidden for admins who cannot read saved reports', async () => {
+    const { accessToken, membership } = await withTestContext(() =>
+      addTestUser(project, { accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'Patient' }] } })
+    );
+    const systemRepo = await getProjectSystemRepo(project);
+    await systemRepo.updateResource<ProjectMembership>({ ...membership, admin: true });
+    const res = await request(app)
+      .post(`/fhir/R4/Project/${project.id}/$security-health-check`)
+      .set('Authorization', `Bearer ${accessToken}`);
+    expect(res.status).toBe(403);
   });
 
   test('Forbidden for non-admins', async () => {
