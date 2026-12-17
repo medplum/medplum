@@ -53,10 +53,12 @@ export interface SecretRotation {
 /**
  * Patient memberships found by one targeted search.
  * - `memberships` holds at most `MAX_FINDINGS_PER_CHECK` results; `hasMore` is true when the search found more.
+ * - `incomplete` is true when the search stopped before reading every patient membership.
  */
 export interface PatientSearchResult {
   readonly memberships: ProjectMembership[];
   readonly hasMore: boolean;
+  readonly incomplete?: boolean;
 }
 
 /**
@@ -218,7 +220,17 @@ export function analyzeProjectSecurity(input: SecurityCheckInput): SecurityFindi
   if (input.patientsWithUnresolvedPolicy.hasMore) {
     truncated.add('patient-policy-unresolved');
   }
-  return capTotal(sortFindings(capPerCheck(sortFindings(findings), truncated)));
+  const capped = capPerCheck(sortFindings(findings), truncated);
+  if (input.patientsWithUnresolvedPolicy.incomplete) {
+    capped.push({
+      code: 'patient-policy-unresolved',
+      severity: 'medium',
+      title: 'Not every patient access policy was evaluated',
+      description:
+        'This check stopped before reading every patient membership with an access policy, so it may have missed patients whose access policy could not be read. Fix any listed issues and run the check again.',
+    });
+  }
+  return capTotal(sortFindings(capped));
 }
 
 /**

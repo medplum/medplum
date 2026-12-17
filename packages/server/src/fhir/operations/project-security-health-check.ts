@@ -3,6 +3,7 @@
 import type { Filter, SearchRequest, WithId } from '@medplum/core';
 import {
   accepted,
+  AccessPolicyInteraction,
   concatUrls,
   ContentType,
   createReference,
@@ -40,7 +41,7 @@ import { hasSmartResourceScopes } from '../../auth/utils';
 import { getConfig } from '../../config/loader';
 import { getAuthenticatedContext } from '../../context';
 import { getBinaryStorage } from '../../storage/loader';
-import { readMembershipReference } from '../projectmembership';
+import { getAllowedProjects, getRepoForProjects } from '../accesspolicy';
 import type { SystemRepository } from '../repo';
 import { getProjectSystemRepo } from '../repo';
 import { makeOperationDefinition } from './definitions';
@@ -64,6 +65,7 @@ import {
 
 const HISTORY_PAGE_SIZE = 100;
 const MAX_CONCURRENT_READS = 5;
+export const MAX_FILTERED_SEARCH_PAGES = 10;
 const PERSON_PROFILE_TYPES: readonly ResourceType[] = ['Patient', 'Practitioner', 'RelatedPerson'];
 
 export const SECURITY_REPORT_TYPE_TEXT = 'Security health check report';
@@ -169,7 +171,8 @@ function getReportSecurityContext(
 }
 
 /**
- * Returns true if the caller may check the project: a super admin, or an admin of that project.
+ * Returns true if the caller may check the project: a super admin, or an admin of that project who can read the
+ * saved report's DocumentReference and Binary.
  * Logins limited by SMART resource scopes are refused, because the report reads beyond those scopes.
  * @param projectId - The project to check.
  * @returns True if the caller may check the project.
@@ -179,7 +182,15 @@ function canCheckProject(projectId: string): boolean {
   if (hasSmartResourceScopes(ctx.login)) {
     return false;
   }
-  return ctx.repo.isSuperAdmin() || (ctx.repo.isProjectAdmin() && projectId === ctx.project.id);
+  if (ctx.repo.isSuperAdmin()) {
+    return true;
+  }
+  return (
+    ctx.repo.isProjectAdmin() &&
+    projectId === ctx.project.id &&
+    ctx.repo.supportsInteraction(AccessPolicyInteraction.READ, 'DocumentReference') &&
+    ctx.repo.supportsInteraction(AccessPolicyInteraction.READ, 'Binary')
+  );
 }
 
 /**
@@ -334,8 +345,10 @@ async function searchAll<T extends Resource>(
  * @param systemRepo - The system repository.
  * @param projectFilter - The filter for the project's memberships.
  * @param filters - The access policy filters.
- * @param keep - Keeps only the memberships it accepts, paging on in full-size pages until enough are found.
- * @returns Up to `MAX_FINDINGS_PER_CHECK` memberships, and whether the search found more.
+ * @param keep - Keeps only the memberships it accepts, paging on in full-size pages until enough are found or
+ * `MAX_FILTERED_SEARCH_PAGES` pages have been read.
+ * @returns Up to `MAX_FINDINGS_PER_CHECK` memberships, whether the search found more, and whether it stopped before
+ * reading every membership.
  */
 async function searchActivePatientMemberships(
   systemRepo: SystemRepository,
@@ -355,7 +368,10 @@ async function searchActivePatientMemberships(
     sortRules: [{ code: '_lastUpdated' }],
     count: keep ? DEFAULT_MAX_SEARCH_COUNT : MAX_FINDINGS_PER_CHECK + 1,
   };
-  while (searchRequest && memberships.length <= MAX_FINDINGS_PER_CHECK) {
+  for (let pages = 0; searchRequest && memberships.length <= MAX_FINDINGS_PER_CHECK; pages++) {
+    if (keep && pages === MAX_FILTERED_SEARCH_PAGES) {
+      return { memberships, hasMore: false, incomplete: true };
+    }
     const bundle: Bundle<ProjectMembership> = await systemRepo.search(searchRequest);
     const page = bundle.entry?.map((e) => e.resource as ProjectMembership) ?? [];
     memberships.push(...(keep ? page.filter(keep) : page));
@@ -370,6 +386,7 @@ async function searchActivePatientMemberships(
 
 /**
  * Reads the User for each staff membership, including server-scoped users that project admins cannot search.
+ * Users are read through the system repository, because a server-scoped User belongs to no project.
  * @param systemRepo - The system repository.
  * @param memberships - The project's memberships.
  * @returns The staff users that could be read.
@@ -387,9 +404,9 @@ async function readStaffUsers(systemRepo: SystemRepository, memberships: Project
 
 /**
  * Reads the current Patient, Practitioner and RelatedPerson profile of each membership.
- * Profiles are read in one batch. A profile outside the project is kept only if `readMembershipReference` allows it,
- * so it must belong to a linked project.
- * @param systemRepo - The system repository.
+ * Profiles are read in one batch through a repository limited to the project and its linked projects, so a profile
+ * from any other project is left out.
+ * @param systemRepo - The system repository, used to read the linked projects.
  * @param project - The checked project.
  * @param memberships - The memberships to read profiles for.
  * @returns The profiles that could be read.
@@ -409,28 +426,9 @@ async function readPersonProfiles(
   if (references.length === 0) {
     return [];
   }
-  const results = await systemRepo.readReferences<PersonProfile>(references);
-  const profiles: WithId<PersonProfile>[] = [];
-  for (const [index, result] of results.entries()) {
-    if (result instanceof Error) {
-      continue;
-    }
-    if (result.meta?.project === project.id) {
-      profiles.push(result);
-      continue;
-    }
-    const allowed = await readMembershipReference<PersonProfile>(
-      systemRepo,
-      createReference(project),
-      references[index],
-      PERSON_PROFILE_TYPES,
-      { allowLinkedProjects: true }
-    ).catch(() => undefined);
-    if (allowed) {
-      profiles.push(allowed);
-    }
-  }
-  return profiles;
+  using repo = getRepoForProjects(await getAllowedProjects(project, systemRepo));
+  const results = await repo.readReferences<PersonProfile>(references);
+  return results.filter((r): r is WithId<PersonProfile> => !(r instanceof Error));
 }
 
 /**
@@ -484,7 +482,7 @@ async function getSecretRotationTimes(
   clients: WithId<ClientApplication>[]
 ): Promise<Map<string, SecretRotation>> {
   const result = new Map<string, SecretRotation>();
-  const queue = clients.filter((client) => client.secret);
+  const queue = clients.filter((client) => getSecretValue(client));
   const worker = async (): Promise<void> => {
     for (let client = queue.shift(); client; client = queue.shift()) {
       const rotation = await findSecretRotation(systemRepo, client);
@@ -515,7 +513,7 @@ async function findSecretRotation(
       return toSecretRotation(setAt, true);
     }
     const versions = entries.map((e) => e.resource).filter((v): v is ClientApplication => !!v);
-    const changed = versions.findIndex((v) => v.secret !== client.secret);
+    const changed = versions.findIndex((v) => getSecretValue(v) !== getSecretValue(client));
     const holding = changed === -1 ? versions : versions.slice(0, changed);
     setAt = holding.at(-1)?.meta?.lastUpdated ?? setAt;
     if (changed !== -1 || entries.length < HISTORY_PAGE_SIZE) {
@@ -548,6 +546,15 @@ async function readHistoryPage(
     }
     return undefined;
   }
+}
+
+/**
+ * Returns the stored value that changes whenever the client's secret is rotated.
+ * @param client - The client application, or one of its versions.
+ * @returns The stored secret value, or undefined if the client has none.
+ */
+function getSecretValue(client: ClientApplication): string | undefined {
+  return client.secret;
 }
 
 function toSecretRotation(setAt: string | undefined, atLeast: boolean): SecretRotation | undefined {
