@@ -1,7 +1,6 @@
 #!/bin/sh
 
-# Installs the npm version pinned by the root package.json `packageManager` field, verified against its sha512 hash.
-# Run from the repository root. Used by .github/actions/install-npm and the server Dockerfile.
+# Installs the npm version pinned by `packageManager` in ./package.json, verified against its sha512 hash.
 
 # Fail on error
 set -e

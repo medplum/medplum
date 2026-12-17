@@ -34,18 +34,15 @@ done
 # Use the Github gh tool to make sure the user is logged in
 gh auth status
 
-# Only a human may approve dependency install scripts (see "Dependency install scripts" in
-# packages/docs/content/docs/contributing/package-json.md). Let this script finish the install with
-# unreviewed scripts blocked instead of failing. CI `npm ci` stays strict, so the PR stays red until
-# someone reviews them.
+# Only a human may approve install scripts, so finish the install with unreviewed scripts blocked.
+# CI `npm ci` stays strict, so the PR stays red until someone reviews them.
 export npm_config_strict_allow_scripts=false
 
-# Remove allowScripts entries that no longer match an installed package. This only removes trust.
+# Safe for the bot: prune only removes allowScripts entries, never adds trust.
 prune_install_scripts() {
     npm install-scripts prune
 }
 
-# Comment on the PR with the dependency install scripts that need a human review
 report_pending_install_scripts() {
     local pending
     pending=$(npm install-scripts ls --json | node -e "
