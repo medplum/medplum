@@ -39,7 +39,7 @@ export function DatePickerButton(props: DatePickerButtonProps): JSX.Element {
                 onPickDay(dayjs(d).toDate());
               }
             }}
-            // The year strip and month grid pick the month, so the header label doesn't open year or decade views.
+            // The year header and month grid pick the month, so the header label doesn't open year or decade views.
             maxLevel="month"
             // Weeks start on Sunday, like the calendar's.
             firstDayOfWeek={0}
