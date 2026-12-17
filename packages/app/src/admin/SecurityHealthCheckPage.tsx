@@ -382,10 +382,10 @@ const PAGE_LINKS: Record<string, string> = {
 /**
  * Returns true for findings about admin privileges, which are also shown on the Admins tab.
  * @param finding - A security finding.
- * @returns True for the staff admin count and client admin findings.
+ * @returns True for the staff admin count, client admin and patient admin findings.
  */
 function isAdminFinding(finding: SecurityFinding): boolean {
-  return finding.code === 'staff-admins' || finding.code === 'client-admin';
+  return finding.code === 'staff-admins' || finding.code === 'client-admin' || finding.code === 'patient-admin';
 }
 
 /**
