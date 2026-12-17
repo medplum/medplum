@@ -1254,7 +1254,7 @@
           {
             "id" : "ClientApplication.retiringSecretHash",
             "path" : "ClientApplication.retiringSecretHash",
-            "definition" : "Hash of the previous client secret during rotation. It stops working at retiringSecretExpires.",
+            "definition" : "Hash of the previous client secret during rotation. If retiringSecretExpires is set, it stops working then.",
             "min" : 0,
             "max" : "1",
             "type" : [{

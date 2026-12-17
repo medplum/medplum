@@ -136,8 +136,8 @@ export interface ClientApplication {
   secretHash?: string;
 
   /**
-   * Hash of the previous client secret during rotation. It stops working
-   * at retiringSecretExpires.
+   * Hash of the previous client secret during rotation. If
+   * retiringSecretExpires is set, it stops working then.
    */
   retiringSecretHash?: string;
 

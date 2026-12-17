@@ -61988,7 +61988,7 @@
           "$ref": "#/definitions/string"
         },
         "retiringSecretHash": {
-          "description": "Hash of the previous client secret during rotation. It stops working at retiringSecretExpires.",
+          "description": "Hash of the previous client secret during rotation. If retiringSecretExpires is set, it stops working then.",
           "$ref": "#/definitions/string"
         },
         "retiringSecretExpires": {
