@@ -48,13 +48,13 @@ The app runs on `http://localhost:3000` and connects to `https://api.medplum.com
 
 ### Things to try
 
-| Action                                          | Result                                                                   |
-| ----------------------------------------------- | ------------------------------------------------------------------------ |
-| Last name `smith`, state `NY`                   | Cards for matching providers                                             |
-| State `NY` only                                 | "Lookup failed": NPPES requires another search field                     |
-| NPI `123`                                       | "Lookup failed": the bot requires a 10-digit NPI                         |
-| **Select** a card, pick a patient, **Submit**   | "Referral saved"; the saved resources are logged in the browser console  |
-| Refer the same patient to the same doctor again | "Already referred" warning, and the button reads "Send another referral" |
+| Action                                                                 | Result                                                                   |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Last name `smith`, state `NY`                                          | Cards for matching providers                                             |
+| State `NY` only                                                        | "Lookup failed": NPPES requires another search field                     |
+| NPI `123`                                                              | "Lookup failed": the bot requires a 10-digit NPI                         |
+| **Select** a card, pick a patient, **Review referral**, then **Refer** | "Referral saved"; the saved resources are logged in the browser console  |
+| Refer the same patient to the same doctor again                        | "Already referred" warning, and the button reads "Send another referral" |
 
 ## How saving works
 
@@ -71,7 +71,7 @@ The app runs on `http://localhost:3000` and connects to `https://api.medplum.com
 - **Refresh saved doctors from NPPES.** An existing `Practitioner` is never updated, so NPPES changes (such as a new address) don't reach it. Patch only the NPPES-derived fields to keep it current without overwriting other data.
 - **Care teams instead of `generalPractitioner`.** Switch "my patients" to `CareTeam` to support patients shared by several clinicians. Only `getMyPatients` in `src/referral.ts` needs to change.
 - **Server-side referrals and access control.** Move saving into a bot that re-fetches the doctor by NPI and uses the caller from `event.requester`, and use an `AccessPolicy` so practitioners cannot write these resources directly.
-- **Organizations and credentials.** Map organizations (NPI-2) to `Organization`, and credentials and licenses to `Practitioner.qualification`.
+- **Organizations.** Map organizations (NPI-2) to `Organization`.
 
 ## About Medplum
 
