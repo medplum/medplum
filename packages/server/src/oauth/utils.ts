@@ -1223,8 +1223,13 @@ export function isExternalEmailUnverified(userInfo: Record<string, unknown>): bo
  * or against its user info endpoint when no JWKS URL is configured.
  * @param idp - The external identity provider.
  * @param token - The external token.
+ * @param audience - The accepted audience(s). Defaults to the identity provider's configured audience.
  */
-export async function verifyExternalToken(idp: IdentityProvider, token: string): Promise<void> {
+export async function verifyExternalToken(
+  idp: IdentityProvider,
+  token: string,
+  audience: string | string[] | undefined = idp.audience
+): Promise<void> {
   if (!idp.jwksUrl) {
     if (!idp.userInfoUrl) {
       throw new OperationOutcomeError(badRequest('Missing user info URL - check your identity provider configuration'));
@@ -1236,7 +1241,67 @@ export async function verifyExternalToken(idp: IdentityProvider, token: string):
     throw new OperationOutcomeError(badRequest('Missing issuer - check your identity provider configuration'));
   }
   const jwks = createRemoteJWKSet(new URL(idp.jwksUrl), { [customFetch]: safeFetch });
-  await jwtVerify(token, jwks, { issuer: idp.issuer, audience: idp.audience });
+  await jwtVerify(token, jwks, { issuer: idp.issuer, audience });
+}
+
+/**
+ * Returns the public URL of the request, without its query string or optional `/api` mount prefix.
+ * It is built from the configured base URL, never from the Host header.
+ * @param req - The incoming HTTP request.
+ * @returns The request URL.
+ */
+function getExternalRequestUrl(req: Request): string {
+  let path = req.originalUrl.split('?', 1)[0];
+  if (path === '/api' || path.startsWith('/api/')) {
+    path = path.substring('/api'.length);
+  }
+  // Plain concatenation: the URL must keep the literal request path, without normalization
+  return getConfig().baseUrl.replace(/\/+$/, '') + path;
+}
+
+/**
+ * Returns the audiences an identity-less external bearer token may carry on this request.
+ *
+ * The configured audience is always accepted. When it is a URL on this server, the URL of a request at
+ * or under it is also accepted. CDS Hooks clients address each token to the service endpoint they call
+ * (`aud` = the service URL), so one client configured with the project's `cds-services` URL accepts
+ * a token only on the endpoint that token was issued for.
+ *
+ * @param audience - The audience configured on the client application.
+ * @param req - The incoming HTTP request.
+ * @returns The accepted audiences, or undefined if no audience is configured.
+ */
+export function getExternalBearerAudiences(
+  audience: string | undefined,
+  req: Request | undefined
+): string[] | undefined {
+  if (!audience) {
+    return undefined;
+  }
+  if (!req) {
+    return [audience];
+  }
+  const requestUrl = getExternalRequestUrl(req);
+  const base = audience.endsWith('/') ? audience.slice(0, -1) : audience;
+  if (requestUrl === base || requestUrl === base + '/') {
+    return [audience, requestUrl];
+  }
+  if (!requestUrl.startsWith(base + '/')) {
+    return [audience];
+  }
+  // Only plain path segments below the audience: no dot segments, empty segments, or percent-encoding
+  const segments = requestUrl.substring(base.length + 1).split('/');
+  if (segments.every((segment) => /^[\w~-][\w.~-]*$/.test(segment))) {
+    return [audience, requestUrl];
+  }
+  return [audience];
+}
+
+function audienceMatches(aud: JWTPayload['aud'], accepted: string[] | undefined): boolean {
+  if (!accepted || aud === undefined) {
+    return false;
+  }
+  return Array.isArray(aud) ? aud.some((a) => accepted.includes(a)) : accepted.includes(aud);
 }
 
 interface ValidationAssertion {
@@ -1587,7 +1652,11 @@ async function tryExternalAuth(
   }
 
   const redis = getCacheRedis();
-  const redisKey = `medplum:ext-auth:${issuer}:${projectId ?? ''}:${hashCode(accessToken)}`;
+  // A token addressed to this request URL may have been accepted for that URL alone (see getExternalBearerAudiences),
+  // so its cached login must not be found by a request to any other URL.
+  const requestUrl = req ? getExternalRequestUrl(req) : undefined;
+  const urlKey = requestUrl && audienceMatches(claims.aud, [requestUrl]) ? hashCode(requestUrl) + ':' : '';
+  const redisKey = `medplum:ext-auth:${issuer}:${projectId ?? ''}:${urlKey}${hashCode(accessToken)}`;
   const cachedValue = await redis.get(redisKey);
   let login: Login;
   let project: WithId<Project> | undefined;
@@ -1628,7 +1697,7 @@ async function tryExternalAuthLogin(
 
   // Verify the token against the external IDP.
   try {
-    await verifyExternalToken(idp, accessToken);
+    await verifyExternalToken(idp, accessToken, client ? getExternalBearerAudiences(idp.audience, req) : idp.audience);
   } catch (err: any) {
     getLogger().warn('Failed to verify external token', err);
     return undefined;
@@ -1679,11 +1748,7 @@ async function tryExternalAuthLogin(
     }
     client = await getExternalBearerClient(projectId, claims.iss);
     // The server-wide provider verified the token; the client's audience binds it to this project.
-    const audience = client?.identityProvider?.audience;
-    if (
-      client &&
-      !(audience && (Array.isArray(claims.aud) ? claims.aud.includes(audience) : claims.aud === audience))
-    ) {
+    if (client && !audienceMatches(claims.aud, getExternalBearerAudiences(client.identityProvider?.audience, req))) {
       getLogger().warn('External token audience does not match ClientApplication', {
         issuer: claims.iss,
         projectId,

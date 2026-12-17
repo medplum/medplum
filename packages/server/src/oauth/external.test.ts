@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ProfileResource, WithId } from '@medplum/core';
-import { encodeBase64Url, getReferenceString } from '@medplum/core';
+import { concatUrls, encodeBase64Url, getReferenceString } from '@medplum/core';
 import type { ClientApplication, Practitioner, Project, ProjectMembership } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
+import type { Request } from 'express';
 import express from 'express';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
@@ -16,6 +17,7 @@ import type { SystemRepository } from '../fhir/repo';
 import { getProjectSystemRepo } from '../fhir/repo';
 import { addTestUser, createTestProject } from '../test.setup';
 import { mockFetchJson } from '../test.setup.fetch';
+import { getExternalBearerAudiences } from './utils';
 
 // RFC 7662 - External auth
 
@@ -343,6 +345,142 @@ describe('External auth', () => {
       expect(resolved).toHaveStatus(200);
       expect(resolved.body.sub).toBe(client.id);
     });
+  });
+
+  test('CDS Hooks token is accepted only at the service URL in its audience', async () => {
+    const keyPair = await generateKeyPair('ES384');
+    const publicJwk = await exportJWK(keyPair.publicKey);
+    const issuer = 'https://cds-client.example.com';
+    const { client, project } = await createTestProject({ withClient: true });
+    const baseUrl = getConfig().baseUrl;
+    const cdsServicesUrl = concatUrls(baseUrl, `projects/${project.id}/cds-services`);
+    const projectRepo = await getProjectSystemRepo(project);
+    await projectRepo.updateResource<ClientApplication>({
+      ...client,
+      identityProvider: {
+        issuer,
+        jwksUrl: 'https://cds-client.example.com/jwks.json',
+        audience: cdsServicesUrl,
+      },
+    });
+
+    // CDS Hooks clients have no subject, and address each token to the endpoint they call
+    const signForAudience = (aud: string): Promise<string> =>
+      new SignJWT({})
+        .setProtectedHeader({ alg: 'ES384' })
+        .setIssuer(issuer)
+        .setAudience(aud)
+        .setJti(randomUUID())
+        .setIssuedAt()
+        .setExpirationTime('5m')
+        .sign(keyPair.privateKey);
+
+    await withExternalAuthProviders(undefined, async () => {
+      fetchMock.mockImplementation(() => mockFetchJson({ keys: [publicJwk] }));
+      try {
+        // Discovery: the token's audience is the configured URL itself
+        const discovery = await request(app)
+          .get(`/projects/${project.id}/cds-services`)
+          .set('Authorization', 'Bearer ' + (await signForAudience(cdsServicesUrl)));
+        expect(discovery).toHaveStatus(200);
+        expect(discovery.body.services).toStrictEqual([]);
+
+        // Service call: authenticated (the service does not exist, so 404 rather than 401)
+        const serviceA = randomUUID();
+        const serviceB = randomUUID();
+        const tokenA = await signForAudience(`${cdsServicesUrl}/${serviceA}`);
+        for (let i = 0; i < 2; i++) {
+          // The second request is served from the login cache
+          const res = await request(app)
+            .post(`/projects/${project.id}/cds-services/${serviceA}`)
+            .set('Authorization', 'Bearer ' + tokenA)
+            .send({ hook: 'order-sign', hookInstance: randomUUID(), context: {} });
+          expect(res).toHaveStatus(404);
+        }
+
+        // The same token, cached or not, is rejected by every other endpoint
+        const otherService = await request(app)
+          .post(`/projects/${project.id}/cds-services/${serviceB}`)
+          .set('Authorization', 'Bearer ' + tokenA)
+          .send({ hook: 'order-sign', hookInstance: randomUUID(), context: {} });
+        expect(otherService).toHaveStatus(401);
+
+        const discoveryWithServiceToken = await request(app)
+          .get(`/projects/${project.id}/cds-services`)
+          .set('Authorization', 'Bearer ' + tokenA);
+        expect(discoveryWithServiceToken).toHaveStatus(401);
+
+        const fhir = await request(app)
+          .get(`/projects/${project.id}/fhir/R4/Patient`)
+          .set('Authorization', 'Bearer ' + tokenA);
+        expect(fhir).toHaveStatus(401);
+
+        // A request URL outside the configured audience is never accepted as an audience
+        const fhirUrl = concatUrls(baseUrl, `projects/${project.id}/fhir/R4/Patient`);
+        const fhirAudience = await request(app)
+          .get(`/projects/${project.id}/fhir/R4/Patient`)
+          .set('Authorization', 'Bearer ' + (await signForAudience(fhirUrl)));
+        expect(fhirAudience).toHaveStatus(401);
+
+        // A token for one project's services is not accepted by another project's services
+        const other = await createTestProject({ withClient: true });
+        const otherRepo = await getProjectSystemRepo(other.project);
+        await otherRepo.updateResource<ClientApplication>({
+          ...other.client,
+          identityProvider: {
+            issuer,
+            jwksUrl: 'https://cds-client.example.com/jwks.json',
+            audience: concatUrls(baseUrl, `projects/${other.project.id}/cds-services`),
+          },
+        });
+        const otherProject = await request(app)
+          .post(`/projects/${other.project.id}/cds-services/${serviceA}`)
+          .set('Authorization', 'Bearer ' + tokenA)
+          .send({ hook: 'order-sign', hookInstance: randomUUID(), context: {} });
+        expect(otherProject).toHaveStatus(401);
+      } finally {
+        fetchMock.mockReset();
+      }
+    });
+  });
+
+  test('External bearer audiences', () => {
+    const baseUrl = getConfig().baseUrl;
+    const audience = concatUrls(baseUrl, 'projects/123/cds-services');
+    const req = (originalUrl: string): Request => ({ originalUrl }) as Request;
+
+    expect(getExternalBearerAudiences(undefined, req('/projects/123/cds-services'))).toBeUndefined();
+    expect(getExternalBearerAudiences(audience, undefined)).toStrictEqual([audience]);
+    expect(getExternalBearerAudiences('https://api.example.com', req('/projects/123/cds-services'))).toStrictEqual([
+      'https://api.example.com',
+    ]);
+
+    // The configured URL itself, with or without the /api mount prefix and query string
+    expect(getExternalBearerAudiences(audience, req('/projects/123/cds-services'))).toStrictEqual([audience, audience]);
+    expect(getExternalBearerAudiences(audience, req('/api/projects/123/cds-services?x=1'))).toStrictEqual([
+      audience,
+      audience,
+    ]);
+
+    // Plain path segments below it
+    expect(getExternalBearerAudiences(audience, req('/projects/123/cds-services/abc-123'))).toStrictEqual([
+      audience,
+      audience + '/abc-123',
+    ]);
+
+    // Anything else accepts only the configured audience
+    for (const url of [
+      '/projects/123/cds-services-other',
+      '/projects/1234/cds-services/abc',
+      '/projects/123/fhir/R4/Patient',
+      '/projects/123/cds-services/../fhir/R4/Patient',
+      '/projects/123/cds-services/./abc',
+      '/projects/123/cds-services//abc',
+      '/projects/123/cds-services/%2e%2e/abc',
+      '/projects/123/cds-services/.hidden',
+    ]) {
+      expect(getExternalBearerAudiences(audience, req(url))).toStrictEqual([audience]);
+    }
   });
 
   test('Remote call to userinfo fails', async () => {
