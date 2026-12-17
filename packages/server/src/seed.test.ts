@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { Project } from '@medplum/fhirtypes';
+import { Operator } from '@medplum/core';
+import type { ClientApplication, Project } from '@medplum/fhirtypes';
 import express from 'express';
 import request from 'supertest';
 import type { Mock } from 'vitest';
@@ -180,10 +181,16 @@ describe('Seed', () => {
     });
     expect(userTokenRes).toHaveStatus(200);
 
+    // Look up the seeded client: on an already-seeded database, `config` has fresh random client credentials
+    const client = await getGlobalSystemRepo().searchOne<ClientApplication>({
+      resourceType: 'ClientApplication',
+      filters: [{ code: 'name', operator: Operator.EXACT, value: 'Default Super Admin Client' }],
+    });
+    expect(client).toBeDefined();
     const clientTokenRes = await request(app).post('/oauth2/token').type('form').send({
       grant_type: 'client_credentials',
-      client_id: config.defaultSuperAdminClientId,
-      client_secret: config.defaultSuperAdminClientSecret,
+      client_id: client?.id,
+      client_secret: client?.secret,
     });
     expect(clientTokenRes).toHaveStatus(200);
 
