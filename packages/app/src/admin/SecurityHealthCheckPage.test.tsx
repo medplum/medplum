@@ -4,6 +4,7 @@ import type { AsyncJob, DocumentReference, Project } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { renderAppRoutes, screen, userEvent } from '../test-utils/render';
 import type { SecurityReport } from './security/useSecurityHealthCheck';
+import { SECURITY_REPORT_TYPE } from './security/useSecurityHealthCheck';
 
 const EMPTY_REPORT: SecurityReport = {
   checkedAt: '2026-11-01T00:00:00.000Z',
@@ -121,7 +122,7 @@ async function setup(
       resourceType: 'DocumentReference',
       meta: { project: 'p123', author: { reference: author } },
       status: 'current',
-      type: { text: 'Security health check report' },
+      type: { coding: [SECURITY_REPORT_TYPE] },
       date: report.checkedAt,
       content: [{ attachment: { contentType: 'application/json', url } }],
     });
