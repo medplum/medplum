@@ -4,7 +4,7 @@ import type { MedplumClient } from '@medplum/core';
 import { normalizeErrorString } from '@medplum/core';
 import type { AccessPolicy, AsyncJob, DocumentReference, ProjectMembership, Reference } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getProjectId } from '../../utils';
 
 export type SecuritySeverity = 'critical' | 'high' | 'medium' | 'low';
@@ -70,53 +70,113 @@ export interface SecurityHealthCheckState {
   readonly run: () => void;
 }
 
+const SECURITY_REPORT_TYPE_TEXT = 'Security health check report';
+
 /**
- * Runs the security health check on the server and shows the report it saved.
- * Nothing runs until `run` is called.
+ * Shows the project's latest saved security report, and runs the security health check on the server to save a
+ * new one.
+ * The latest report is read when the component mounts. A read or run still in progress is cancelled when `run` is
+ * called or the component unmounts.
  * @returns The loading state, report, error and a callback to run the check.
  */
 export function useSecurityHealthCheck(): SecurityHealthCheckState {
   const medplum = useMedplum();
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<SecurityReport>();
   const [error, setError] = useState<string>();
+  const controllerRef = useRef<AbortController>(undefined);
+
+  const start = useCallback((task: (signal: AbortSignal) => Promise<SecurityReport | undefined>) => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    const { signal } = controller;
+    task(signal)
+      .then((report) => {
+        if (!signal.aborted && report) {
+          setResult(report);
+        }
+      })
+      .catch((err) => {
+        if (!signal.aborted) {
+          setError(normalizeErrorString(err));
+        }
+      })
+      .finally(() => {
+        if (!signal.aborted) {
+          setLoading(false);
+        }
+      });
+  }, []);
+
+  useEffect(() => {
+    start((signal) => readLatestReport(medplum, getProjectId(medplum), signal));
+    return () => controllerRef.current?.abort();
+  }, [medplum, start]);
 
   const run = useCallback(() => {
     setLoading(true);
     setError(undefined);
-    runCheck(medplum, getProjectId(medplum))
-      .then(setResult)
-      .catch((err) => setError(normalizeErrorString(err)))
-      .finally(() => setLoading(false));
-  }, [medplum]);
+    start((signal) => runCheck(medplum, getProjectId(medplum), signal));
+  }, [medplum, start]);
 
   return { loading, result, error, run };
 }
 
-async function runCheck(medplum: MedplumClient, projectId: string): Promise<SecurityReport> {
+/**
+ * Reads the project's most recent saved report, if the server wrote it.
+ * `meta.author` is set by the server and never taken from a request, so a DocumentReference that a user created or
+ * changed is not taken for a report. Its Binary can be changed only by those who can read it: the project's admins.
+ * @param medplum - The Medplum client.
+ * @param projectId - The project.
+ * @param signal - Cancels the reads.
+ * @returns The report, or undefined when the project has no saved report.
+ */
+async function readLatestReport(
+  medplum: MedplumClient,
+  projectId: string,
+  signal: AbortSignal
+): Promise<SecurityReport | undefined> {
+  const doc = await medplum.searchOne(
+    'DocumentReference',
+    { _project: projectId, 'type:text': SECURITY_REPORT_TYPE_TEXT, _sort: '-date' },
+    { signal }
+  );
+  if (doc?.meta?.author?.reference !== 'system') {
+    return undefined;
+  }
+  return readAttachment(medplum, doc, signal);
+}
+
+async function runCheck(medplum: MedplumClient, projectId: string, signal: AbortSignal): Promise<SecurityReport> {
   const job = await medplum.startAsyncRequest<AsyncJob>(
     medplum.fhirUrl('Project', projectId, '$security-health-check').toString(),
-    { pollStatusOnAccepted: true }
+    { pollStatusOnAccepted: true, signal }
   );
   const report = job.output?.parameter?.find((p) => p.name === 'report')?.valueReference;
   if (job.status !== 'completed' || !report) {
     throw new Error('Security check failed');
   }
-  return readReport(medplum, report as Reference<DocumentReference>);
+  const doc = await medplum.readReference(report as Reference<DocumentReference>, { signal });
+  return readAttachment(medplum, doc, signal);
 }
 
 /**
- * Reads a saved report: the DocumentReference, then its JSON attachment.
+ * Reads a saved report's JSON attachment.
  * @param medplum - The Medplum client.
- * @param report - The saved report's DocumentReference.
+ * @param doc - The saved report's DocumentReference.
+ * @param signal - Cancels the read.
  * @returns The report.
  */
-async function readReport(medplum: MedplumClient, report: Reference<DocumentReference>): Promise<SecurityReport> {
-  const doc = await medplum.readReference(report);
+async function readAttachment(
+  medplum: MedplumClient,
+  doc: DocumentReference,
+  signal: AbortSignal
+): Promise<SecurityReport> {
   const url = doc.content[0]?.attachment.url;
   if (!url) {
     throw new Error('Security check saved no report');
   }
-  const blob = await medplum.download(url);
+  const blob = await medplum.download(url, { signal });
   return JSON.parse(await blob.text()) as SecurityReport;
 }
