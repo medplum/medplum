@@ -210,6 +210,11 @@ export interface ReadResourceOptions extends InteractionOptions {
   checkCacheOnly?: boolean;
 }
 
+export interface RepositoryUpdateOptions extends UpdateResourceOptions {
+  /** Writes a new version even when the resource is unchanged, e.g. when only a Binary's stored content changes. */
+  forceNewVersion?: boolean;
+}
+
 export interface ResendSubscriptionsOptions extends InteractionOptions {
   interaction?: BackgroundJobInteraction;
   subscription?: string;
@@ -1129,7 +1134,7 @@ export class Repository extends FhirRepository implements Disposable {
     }
   }
 
-  async updateResource<T extends Resource>(resource: T, options?: UpdateResourceOptions): Promise<WithId<T>> {
+  async updateResource<T extends Resource>(resource: T, options?: RepositoryUpdateOptions): Promise<WithId<T>> {
     await this.recordFhirQuota(FhirQuotaCost.WRITE);
 
     const startTime = Date.now();
@@ -1191,7 +1196,7 @@ export class Repository extends FhirRepository implements Disposable {
   private async updateResourceImpl<T extends Resource>(
     resource: T,
     create: boolean,
-    options?: UpdateResourceOptions
+    options?: RepositoryUpdateOptions
   ): Promise<WithId<T>> {
     // Promote before pre-commit validation and existing-resource reads.
     this.setMode(RepositoryMode.WRITER);
@@ -1310,7 +1315,7 @@ export class Repository extends FhirRepository implements Disposable {
       });
     }
 
-    if (this.isNotModified(existing, result)) {
+    if (!options?.forceNewVersion && this.isNotModified(existing, result)) {
       return this.redactWriteResult(existing, interaction, restoredFields);
     }
 
