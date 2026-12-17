@@ -34,11 +34,11 @@ export async function binaryPresignedUrlHandler(req: FhirRequest): Promise<FhirR
   let resource = await extendedRepo.readResource<Binary>('Binary', id);
   if (params.upload) {
     // Like a raw PUT, an upload writes a new version, so the full write checks run and earlier content is kept.
+    // The previous content is copied forward so the new version stays readable until the upload replaces it.
     // ifMatch keeps this write-back of the read copy from reverting a concurrent update.
     resource = await extendedRepo.updateResource(resource, {
       ifMatch: resource.meta?.versionId,
       forceNewVersion: true,
-      skipBinaryCopy: true,
     });
   }
 
