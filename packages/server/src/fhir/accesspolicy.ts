@@ -467,20 +467,23 @@ const fieldPathPart = /^_?[A-Za-z][A-Za-z0-9]*(\[x\])?$/;
  * entry's criteria. The system rules' `_project` criteria match `meta.project`, which the server assigns after that, so
  * a body without `meta.project` would keep the fields. Write constraints are checked on the resource as stored.
  * @param fields - The entry's readonly and hidden fields.
- * @returns One write constraint per field the client can set.
+ * @returns One write constraint covering every field the client can set, or none if there are no such fields.
  */
 function emptyOnCreateConstraints(fields: string[]): Expression[] {
-  const constraints: Expression[] = [];
+  const paths = new Set<string>();
   for (const field of fields) {
     const parts = field.split('.');
     // The server assigns id and meta on create. Other paths name no element, so there is nothing to remove.
     if (parts[0] === 'id' || parts[0] === 'meta' || !parts.every((part) => fieldPathPart.test(part))) {
       continue;
     }
-    const path = parts.map((part) => '`' + part.replace('[x]', '') + '`').join('.');
-    constraints.push({ language: 'text/fhirpath', expression: `%before.exists() or ${path}.empty()` });
+    paths.add(parts.map((part) => '`' + part.replace('[x]', '') + '`').join('.'));
   }
-  return constraints;
+  if (paths.size === 0) {
+    return [];
+  }
+  const empty = Array.from(paths, (path) => `${path}.empty()`).join(' and ');
+  return [{ language: 'text/fhirpath', expression: `%before.exists() or (${empty})` }];
 }
 
 /**
