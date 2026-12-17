@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ButtonProps } from '@mantine/core';
 import type { JSX, ReactNode } from 'react';
+import { useState } from 'react';
 import { MonthYearGrid } from './MonthYearGrid';
 import { PopoverButton } from './PopoverButton';
 
@@ -17,20 +18,19 @@ export interface MonthPickerButtonProps {
 
 export function MonthPickerButton(props: MonthPickerButtonProps): JSX.Element {
   const { label, date, minDate, size, onChange } = props;
+  const [opened, setOpened] = useState(false);
 
   return (
-    <PopoverButton label={label} size={size}>
-      {(close) => (
-        <MonthYearGrid
-          month={date}
-          minDate={minDate}
-          onPickYear={onChange}
-          onPickMonth={(month) => {
-            onChange(month);
-            close();
-          }}
-        />
-      )}
+    <PopoverButton label={label} size={size} opened={opened} onChange={setOpened}>
+      <MonthYearGrid
+        month={date}
+        minDate={minDate}
+        onPickYear={onChange}
+        onPickMonth={(month) => {
+          onChange(month);
+          setOpened(false);
+        }}
+      />
     </PopoverButton>
   );
 }
