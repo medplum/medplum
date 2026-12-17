@@ -1,6 +1,6 @@
 {
   "name": "root",
-  "version": "5.2.21",
+  "version": "5.3.0",
   "private": true,
   "workspaces": [
     "packages/*",
