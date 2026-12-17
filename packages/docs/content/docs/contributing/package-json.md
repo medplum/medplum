@@ -78,7 +78,7 @@ npm 12 does not run dependency install scripts (`preinstall`, `install`, `postin
 
 The `allowScripts` field in the root `package.json` records the decision for each dependency that has an install script:
 
-- `"name": false` denies the scripts of every version of the package. This is the default answer. Most packages work without their install script, because they ship prebuilt binaries or have a JavaScript fallback.
+- `"name": false` denies the scripts of every version of the package. Use it when the runtime does not use what the script makes. For example, the package already ships prebuilt binaries for the platforms that Medplum supports, or the script only prints a message.
 - `"name@1.2.3": true` allows the scripts of one exact version. A version upgrade removes the approval, so each new version needs a new review.
 
 The root `.npmrc` sets `strict-allow-scripts=true`. If a dependency has an install script that `allowScripts` does not cover, `npm ci` and `npm i` fail with `ESTRICTALLOWSCRIPTS`. This applies on developer machines and in CI.
@@ -88,9 +88,10 @@ When an install fails with `ESTRICTALLOWSCRIPTS`, do these steps:
 1. Run `npm ci --no-strict-allow-scripts`. This installs the packages but does not run the unreviewed scripts.
 2. Run `npm install-scripts ls` to show the packages and scripts that need a decision.
 3. Run `npm explain <pkg>` to find the dependency that brings in the package.
-4. Run `npm install-scripts deny <pkg>`. Then run `npm ci` and the tests of the packages that use it. If they pass, stop here.
-5. If the package needs its install script, read the script for that exact version in `node_modules/<pkg>`. For an upgrade, run `npm diff --diff=<pkg>@<old> --diff=<pkg>@<new>` and read the changes to the script and to the files it runs.
-6. Run `npm install-scripts approve <pkg>`. This writes an entry pinned to the installed version. In the pull request description, list each approval and what the script does.
+4. Read the script and find what it makes. Most scripts download a binary, compile native code, or check for a prebuilt binary.
+5. If the runtime does not use what the script makes, run `npm install-scripts deny <pkg>`. Passing tests are not enough. A package can fall back to slower JavaScript code when its native build is missing.
+6. If the runtime uses what the script makes, review the script for that exact version in `node_modules/<pkg>`. For an upgrade, run `npm diff --diff=<pkg>@<old> --diff=<pkg>@<new>` and read the changes to the script and to the files it runs.
+7. Run `npm install-scripts approve <pkg>`. This writes an entry pinned to the installed version. In the pull request description, list each approval and what the script does.
 
 Reject the approval if the script reads environment variables or credentials that it does not need, downloads code from a host that the package does not document, or contains minified or obfuscated code.
 

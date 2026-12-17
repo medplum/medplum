@@ -21,13 +21,13 @@
   "allowScripts": {
     "bcrypt": false,
     "core-js-pure": false,
-    "cpu-features": false,
+    "cpu-features@0.0.10": true,
     "esbuild": false,
     "fsevents": false,
     "hugo-bin@0.169.2": true,
     "msgpackr-extract": false,
     "protobufjs": false,
-    "ssh2": false
+    "ssh2@1.17.0": true
   },
   "prettier": {
     "plugins": [
