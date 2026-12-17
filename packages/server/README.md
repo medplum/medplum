@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 24+
+- Node.js
 - npm 10+
 - Postgres 13+
 - Redis 6+
