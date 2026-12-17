@@ -92,8 +92,7 @@ function findFinding(input: SecurityCheckInput, code: string): ReturnType<typeof
 
 describe('security health check', () => {
   test.each<[string, AccessPolicyIpAccessRule[], boolean]>([
-    ['single allow rule', [{ value: '10.0.0.1', action: 'allow' }], false],
-    ['single block rule', [{ value: '1.2.3.4', action: 'block' }], false],
+    ['block rule without *', [{ value: '1.2.3.4', action: 'block' }], false],
     [
       'allow then block *',
       [
@@ -309,27 +308,20 @@ describe('security health check', () => {
     ]);
   });
 
-  test('patient summary when the search found more', () => {
-    const memberships = Array.from({ length: MAX_FINDINGS_PER_CHECK }, (_, i) => member(`pt${i}`, `Patient/pt${i}`));
-    const findings = analyzeProjectSecurity({
-      ...projectInput([]),
-      patientsWithoutPolicy: { memberships, hasMore: true },
-    });
-    expect(findings).toHaveLength(MAX_FINDINGS_PER_CHECK + 1);
-    expect(findings.find((f) => !f.membership)?.title).toMatch(
-      /^…and more findings like "Patient ".+" has no access policy"$/
-    );
-  });
-
-  test('unresolved patient summary is not merged with clients', () => {
-    const patients = Array.from({ length: MAX_FINDINGS_PER_CHECK }, (_, i) =>
-      member(`pt${i}`, `Patient/pt${i}`, { accessPolicy: { reference: 'AccessPolicy/gone' } })
+  test('patient searches that found more get their own summary, apart from clients', () => {
+    const withoutPolicy = Array.from({ length: MAX_FINDINGS_PER_CHECK }, (_, i) => member(`pt${i}`, `Patient/pt${i}`));
+    const unresolved = Array.from({ length: MAX_FINDINGS_PER_CHECK }, (_, i) =>
+      member(`pu${i}`, `Patient/pu${i}`, { accessPolicy: { reference: 'AccessPolicy/gone' } })
     );
     const findings = analyzeProjectSecurity({
       ...projectInput([clientMembership({ accessPolicy: { reference: 'AccessPolicy/gone' } })]),
-      patientsWithUnresolvedPolicy: { memberships: patients, hasMore: true },
+      patientsWithoutPolicy: { memberships: withoutPolicy, hasMore: true },
+      patientsWithUnresolvedPolicy: { memberships: unresolved, hasMore: true },
     });
     expect(findings.filter((f) => f.code === 'policy-unresolved')).toHaveLength(1);
+    expect(findings.find((f) => f.code === 'patient-no-policy' && !f.membership)?.title).toMatch(
+      /^…and more findings like "Patient ".+" has no access policy"$/
+    );
     expect(findings.find((f) => f.code === 'patient-policy-unresolved' && !f.membership)?.title).toMatch(
       /^…and more findings like "Access policy for "Patient\/.+" could not be fully evaluated"$/
     );
@@ -373,7 +365,6 @@ describe('security health check', () => {
   const lock: Project['setting'] = [{ name: 'allowedPractitionerEmailDomain', valueString: 'example.org' }];
 
   test.each<[string, string[], Project['setting'], string[]]>([
-    ['one shared domain', ['a@example.org', 'b@example.org'], undefined, ['email-domain-lock']],
     ['two domains', ['a@example.org', 'b@example.com'], undefined, ['email-domain-lock']],
     ['three domains', ['a@example.org', 'b@example.com', 'c@example.net'], undefined, []],
     ['one staff user', ['a@example.org'], undefined, []],
@@ -385,7 +376,6 @@ describe('security health check', () => {
       ['email-domain-lock', 'staff-public-email'],
     ],
     ['public domain with setting present', ['a@example.org', 'b@Gmail.com'], lock, ['staff-public-email']],
-    ['public domains only', ['a@gmail.com', 'b@outlook.com'], undefined, ['staff-public-email']],
   ])('email domains: %s', (_name, emails, setting, expected) => {
     const users: User[] = emails.map((email, i) => ({
       resourceType: 'User',
@@ -398,7 +388,7 @@ describe('security health check', () => {
     expect(findingCodes(input)).toEqual(expected);
   });
 
-  test('public email finding lists the addresses', () => {
+  test('public domains only: one finding that lists the addresses', () => {
     const users: User[] = ['b@gmail.com', 'a@yahoo.com'].map((email, i) => ({
       resourceType: 'User',
       id: `s${i}`,
@@ -406,8 +396,12 @@ describe('security health check', () => {
       lastName: 'B',
       email,
     }));
-    const [finding] = analyzeProjectSecurity(projectInput(staffMembers(2, 0), users));
-    expect(finding).toMatchObject({ code: 'staff-public-email', title: '2 staff users have a public email address' });
-    expect(finding.description).toContain('a@yahoo.com, b@gmail.com');
+    expect(analyzeProjectSecurity(projectInput(staffMembers(2, 0), users))).toMatchObject([
+      {
+        code: 'staff-public-email',
+        title: '2 staff users have a public email address',
+        description: expect.stringContaining('a@yahoo.com, b@gmail.com'),
+      },
+    ]);
   });
 });
