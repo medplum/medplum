@@ -322,23 +322,26 @@ describe('CalendarBase', () => {
       expect(screen.getByLabelText('View')).toHaveValue('timeGridDay');
     });
 
-    test('marks only the weekdays on show in the Weekdays view', async () => {
-      setup({ eventSources: [], initialView: 'timeGridWeekdays' });
-      const dayOfWeek = (offset: number): HTMLElement => {
-        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + offset);
-        return screen.getByRole('button', {
-          name: `${d.getDate()} ${d.toLocaleString('en-US', { month: 'long' })} ${d.getFullYear()}`,
-        });
-      };
+    test.each([
+      ['dayGridMonth', '6 June 2026', { start: new Date(2026, 5, 1), end: new Date(2026, 6, 1) }],
+      ['timeGridWeek', '27 May 2026', { start: new Date(2026, 4, 24), end: new Date(2026, 4, 31) }],
+      // Weekdays has no weekend columns, so a Saturday or Sunday shows the weekdays of its week.
+      ['timeGridWeekdays', '30 May 2026', { start: new Date(2026, 4, 24), end: new Date(2026, 4, 31) }],
+      ['timeGridWeekdays', '24 May 2026', { start: new Date(2026, 4, 24), end: new Date(2026, 4, 31) }],
+    ] as const)(
+      '%s shows the period holding %s, picked and marked in the title picker',
+      async (initialView, day, period) => {
+        const onRangeChange = vi.fn();
+        setup({ eventSources: [], onRangeChange, initialView, initialDate: '2026-05-13' });
 
-      await userEvent.click(screen.getByRole('button', { name: /\d{4}/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'May 2026' }));
+        await userEvent.click(screen.getByRole('button', { name: day }));
 
-      expect(dayOfWeek(0)).not.toHaveAttribute('data-in-range');
-      expect(dayOfWeek(1)).toHaveAttribute('data-selected');
-      expect(dayOfWeek(3)).toHaveAttribute('data-in-range');
-      expect(dayOfWeek(5)).toHaveAttribute('data-selected');
-      expect(dayOfWeek(6)).not.toHaveAttribute('data-in-range');
-    });
+        expect(onRangeChange.mock.lastCall?.[1].period).toStrictEqual(period);
+        expect(screen.getByLabelText('View')).toHaveValue(initialView);
+        expect(screen.getByRole('button', { name: day })).toHaveAttribute('data-selected');
+      }
+    );
 
     test('navigates to previous period when clicking prev button', async () => {
       const onRangeChange = vi.fn();
