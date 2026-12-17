@@ -35,7 +35,7 @@ async function runCheck(projectId: string, accessToken: string): Promise<AsyncJo
   return waitForAsyncJob(res.headers['content-location'], app, accessToken);
 }
 
-async function readSavedReport(projectId: string, job: AsyncJob): Promise<SecurityReport> {
+async function readSavedBinary(projectId: string, job: AsyncJob): Promise<WithId<Binary>> {
   expect(job.output?.parameter).toHaveLength(1);
   const reference = job.output?.parameter?.find((p) => p.name === 'report')?.valueReference?.reference;
   const systemRepo = await getProjectSystemRepo(projectId);
@@ -43,13 +43,23 @@ async function readSavedReport(projectId: string, job: AsyncJob): Promise<Securi
   const binary = await systemRepo.readReference<Binary>({ reference: doc.content[0].attachment.url });
   expect(doc.meta?.project).toBe(projectId);
   expect(binary.meta?.project).toBe(projectId);
-  expect(binary.securityContext?.reference).toBe(`Project/${projectId}`);
+  return binary;
+}
+
+async function readSavedReport(projectId: string, job: AsyncJob): Promise<SecurityReport> {
+  const binary = await readSavedBinary(projectId, job);
   return JSON.parse(await readStreamToString(await getBinaryStorage().readBinary(binary))) as SecurityReport;
+}
+
+async function getBinaryStatus(binary: WithId<Binary>, accessToken: string): Promise<number> {
+  const res = await request(app).get(`/fhir/R4/Binary/${binary.id}`).set('Authorization', `Bearer ${accessToken}`);
+  return res.status;
 }
 
 describe('Project $security-health-check', () => {
   let project: WithId<Project>;
   let adminToken: string;
+  let adminMembership: ProjectMembership;
   let ownerMembership: ProjectMembership;
   let patientMembership: ProjectMembership;
   let wildcardPatientMembership: ProjectMembership;
@@ -63,11 +73,13 @@ describe('Project $security-health-check', () => {
 
     await withTestContext(async () => {
       const result = await createTestProject({
+        withClient: true,
         withAccessToken: true,
         membership: { admin: true },
       });
       project = result.project;
       adminToken = result.accessToken;
+      adminMembership = result.membership;
 
       const systemRepo = await getProjectSystemRepo(project);
 
@@ -178,6 +190,34 @@ describe('Project $security-health-check', () => {
 
     expect(report.clients).toHaveLength(1);
     expect(report.clients[0]).toMatchObject({ name: 'Test Client Application', hasPolicy: false, secretAgeDays: 0 });
+  });
+
+  test('Report attachment is readable by the project admins only', async () => {
+    const job = await runCheck(project.id, adminToken);
+    expect(job.status).toBe('completed');
+    const binary = await readSavedBinary(project.id, job);
+    expect(binary.securityContext?.reference).toBe(`ProjectMembership/${adminMembership.id}`);
+    expect(await getBinaryStatus(binary, adminToken)).toBe(200);
+
+    const other = await withTestContext(() =>
+      createTestProject({
+        withAccessToken: true,
+        membership: { admin: true },
+        project: { link: [{ project: createReference(project) }] },
+      })
+    );
+    expect(await getBinaryStatus(binary, other.accessToken)).toBe(404);
+  });
+
+  test('Report attachment started by a super admin is readable by the project admins', async () => {
+    const superAdmin = await withTestContext(() =>
+      createTestProject({ superAdmin: true, withAccessToken: true, membership: { admin: true } })
+    );
+    const job = await runCheck(project.id, superAdmin.accessToken);
+    expect(job.status).toBe('completed');
+    const binary = await readSavedBinary(project.id, job);
+    expect(binary.securityContext?.reference).toBe(`ProjectMembership/${adminMembership.id}`);
+    expect(await getBinaryStatus(binary, adminToken)).toBe(200);
   });
 
   test('Scans for unresolved patient policies in full-size pages', async () => {

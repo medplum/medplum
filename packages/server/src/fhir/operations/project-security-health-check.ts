@@ -110,11 +110,12 @@ export async function projectSecurityHealthCheckHandler(req: FhirRequest): Promi
   const author = isReference<Practitioner>(ctx.profile, 'Practitioner')
     ? { reference: ctx.profile.reference }
     : undefined;
+  const caller = ctx.membership;
   const { baseUrl } = getConfig();
   const exec = new AsyncJobExecutor(ctx.repo);
   await exec.init(concatUrls(baseUrl, 'fhir/R4' + req.pathname));
   exec.start(async (): Promise<Parameters> => {
-    const doc = await runSecurityHealthCheck(projectId, author);
+    const doc = await runSecurityHealthCheck(projectId, caller, author);
     return buildOutputParameters(operation, { report: createReference(doc) });
   });
   return [accepted(exec.getContentLocation(baseUrl))];
@@ -123,11 +124,13 @@ export async function projectSecurityHealthCheckHandler(req: FhirRequest): Promi
 /**
  * Runs the security health check for a project and saves the report.
  * @param projectId - The project to check.
+ * @param caller - The membership of the user who started the check.
  * @param author - The Practitioner who started the check, if any.
  * @returns The saved report's DocumentReference.
  */
 async function runSecurityHealthCheck(
   projectId: string,
+  caller: WithId<ProjectMembership>,
   author: Reference<Practitioner> | undefined
 ): Promise<WithId<DocumentReference>> {
   const systemRepo = await getProjectSystemRepo(projectId);
@@ -140,7 +143,29 @@ async function runSecurityHealthCheck(
     admins: listAdmins(input),
     clients: listClients(input),
   };
-  return saveReport(systemRepo, project, report, author);
+  const securityContext = getReportSecurityContext(project, caller, input.memberships);
+  return saveReport(systemRepo, project, report, securityContext, author);
+}
+
+/**
+ * Picks the membership the report's Binary uses as its security context, so the project's admins can read it.
+ * It is the caller's membership when the caller belongs to the project, otherwise one of the project's active
+ * admin memberships, otherwise the caller's membership.
+ * @param project - The checked project.
+ * @param caller - The membership of the user who started the check.
+ * @param memberships - The project's memberships.
+ * @returns The security context reference.
+ */
+function getReportSecurityContext(
+  project: WithId<Project>,
+  caller: WithId<ProjectMembership>,
+  memberships: ProjectMembership[]
+): Reference<ProjectMembership> {
+  if (resolveId(caller.project) === project.id) {
+    return createReference(caller);
+  }
+  const admin = memberships.find((m) => m.admin && m.active !== false);
+  return createReference(admin ?? caller);
 }
 
 /**
@@ -159,10 +184,12 @@ function canCheckProject(projectId: string): boolean {
 
 /**
  * Saves a report as a DocumentReference with a JSON attachment.
- * The attachment Binary uses the Project as its security context. The DocumentReference holds no findings.
+ * The attachment Binary is readable only by those who can read `securityContext`. The DocumentReference holds no
+ * findings.
  * @param systemRepo - The system repository.
  * @param project - The checked project.
  * @param report - The report.
+ * @param securityContext - The membership that controls who can read the attachment.
  * @param author - The Practitioner who ran the check, if any.
  * @returns The saved DocumentReference.
  */
@@ -170,6 +197,7 @@ async function saveReport(
   systemRepo: SystemRepository,
   project: WithId<Project>,
   report: SecurityReport,
+  securityContext: Reference<ProjectMembership>,
   author: Reference<Practitioner> | undefined
 ): Promise<WithId<DocumentReference>> {
   const meta = { project: project.id };
@@ -180,7 +208,7 @@ async function saveReport(
     resourceType: 'Binary',
     meta,
     contentType: ContentType.JSON,
-    securityContext: createReference(project),
+    securityContext,
   });
   await getBinaryStorage().writeBinary(binary, filename, ContentType.JSON, Readable.from(content));
   return systemRepo.createResource<DocumentReference>({
