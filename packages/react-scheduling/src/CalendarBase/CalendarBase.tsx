@@ -172,25 +172,6 @@ function isWeekend(date: Date): boolean {
   return date.getDay() === 0 || date.getDay() === 6;
 }
 
-// The days a view shows, `end` exclusive. Weekdays pages by whole weeks, so its period still
-// runs Sunday to Saturday; drop the weekend days it has no columns for.
-function daysOnShow(start: Date, end: Date, weekdaysOnly: boolean): DateTimeRange {
-  if (!weekdaysOnly) {
-    return { start, end };
-  }
-  const first = new Date(start);
-  while (isWeekend(first)) {
-    first.setDate(first.getDate() + 1);
-  }
-  const last = new Date(end);
-  last.setDate(last.getDate() - 1);
-  while (isWeekend(last)) {
-    last.setDate(last.getDate() - 1);
-  }
-  last.setDate(last.getDate() + 1);
-  return { start: first, end: last };
-}
-
 function slotTitle(slot: Slot): string {
   if (slot.status === 'free') {
     return 'Available';
@@ -302,23 +283,34 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
   const controller = useCalendarController();
   const viewType = controller.view?.type;
 
-  const showDay = useCallback(
-    (date: Date): void => {
-      // Views like 4 Day start at the date they're paged to, which would shift days already in view.
-      const view = controller.view;
-      if (view && date >= view.activeStart && date < view.activeEnd) {
-        return;
-      }
-      // Weekdays has no column for a weekend day, so show the whole week instead.
-      if (controller.view?.type === 'timeGridWeekdays' && isWeekend(date)) {
-        controller.changeView('timeGridWeek');
-      }
-      controller.gotoDate(date);
-    },
+  useImperativeHandle(
+    ref,
+    () => ({
+      gotoDate: (date) => {
+        // Views like 4 Day start at the date they're paged to, which would shift days already in view.
+        const view = controller.view;
+        if (view && date >= view.activeStart && date < view.activeEnd) {
+          return;
+        }
+        // Weekdays has no column for a weekend day, so show the whole week instead.
+        if (controller.view?.type === 'timeGridWeekdays' && isWeekend(date)) {
+          controller.changeView('timeGridWeek');
+        }
+        controller.gotoDate(date);
+      },
+      next: () => controller.next(),
+    }),
     [controller]
   );
 
-  useImperativeHandle(ref, () => ({ gotoDate: showDay, next: () => controller.next() }), [controller, showDay]);
+  // Weekdays shows a picked weekend day's week but moves its own date off the weekend, so the picker
+  // marks the day picked for as long as it is in the period on show.
+  const [pickedDay, setPickedDay] = useState<Date>();
+  const view = controller.view;
+  const markedDay =
+    pickedDay && view && pickedDay >= view.currentStart && pickedDay < view.currentEnd
+      ? pickedDay
+      : (controller.getDate() ?? new Date());
 
   function showMonth(month: Date): void {
     // Weekdays has no column for a weekend 1st, and a Saturday's week falls in the month
@@ -544,18 +536,13 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
                   {controller.view?.title}
                 </Text>
               }
-              date={controller.getDate() ?? new Date()}
-              range={
-                controller.view && viewType !== 'dayGridMonth'
-                  ? daysOnShow(
-                      controller.view.currentStart,
-                      controller.view.currentEnd,
-                      viewType === 'timeGridWeekdays'
-                    )
-                  : undefined
-              }
+              date={markedDay}
               onChangeMonth={showMonth}
-              onPickDay={showDay}
+              // Month, Week and Weekdays go to the month or week holding the day; Day and 4 Day start on it.
+              onPickDay={(day) => {
+                setPickedDay(day);
+                controller.gotoDate(day);
+              }}
             />
             {loading && <Loader size="sm" />}
           </Group>

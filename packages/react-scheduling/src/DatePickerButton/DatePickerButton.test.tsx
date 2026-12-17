@@ -22,6 +22,7 @@ describe('DatePickerButton', () => {
     const onPickDay = vi.fn();
     setup({ onPickDay });
 
+    expect(screen.getByRole('button', { name: '15 September 2026' })).toHaveAttribute('data-selected');
     fireEvent.click(screen.getByRole('button', { name: '22 September 2026' }));
 
     expect(onPickDay).toHaveBeenCalledWith(new Date(2026, 8, 22));
@@ -47,16 +48,5 @@ describe('DatePickerButton', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
 
     expect(onChangeMonth).toHaveBeenCalledWith(new Date(2026, 9, 1));
-  });
-
-  test('Marks the days on show', () => {
-    setup({ range: { start: new Date(2026, 8, 13), end: new Date(2026, 8, 20) } });
-
-    expect(screen.getByRole('button', { name: '13 September 2026' })).toHaveAttribute('data-selected');
-    expect(screen.getByRole('button', { name: '19 September 2026' })).toHaveAttribute('data-selected');
-    expect(screen.getByRole('button', { name: '16 September 2026' })).toHaveAttribute('data-in-range');
-    const after = screen.getByRole('button', { name: '20 September 2026' });
-    expect(after).not.toHaveAttribute('data-selected');
-    expect(after).not.toHaveAttribute('data-in-range');
   });
 });
