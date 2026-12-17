@@ -11,14 +11,16 @@ if (!existsSync(path.join(import.meta.dirname, '.env'))) {
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  envPrefix: ['MEDPLUM_', 'GOOGLE_', 'RECAPTCHA_'],
+  envPrefix: ['MEDPLUM_', 'GOOGLE_', 'RECAPTCHA_', 'FOOMEDICAL_PROJECT_ID'],
   plugins: [react()],
   server: {
     port: 3000,
   },
   test: {
-    maxWorkers: process.env.TEST_MAX_WORKERS ?? '50%',
+    maxWorkers: process.env.TEST_MAX_WORKERS ?? '75%',
     environment: 'jsdom',
+    // Node 26 defines a localStorage global that hides jsdom's (vitest#10867); remove with Vitest 5 (#11478)
+    execArgv: ['--no-experimental-webstorage'],
     setupFiles: ['./src/test.setup.ts'],
     globals: true,
     testTimeout: 120000,

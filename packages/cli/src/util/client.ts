@@ -1,31 +1,38 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClientOptions } from '@medplum/core';
-import { MedplumClient } from '@medplum/core';
+import { MEDPLUM_VERSION, MedplumClient } from '@medplum/core';
 import { FileSystemStorage } from '../storage';
 import type { Profile } from '../utils';
+import { getProfileName } from '../utils';
 
-export async function createMedplumClient(
-  options: MedplumClientOptions & { profile?: string },
-  setupCredentials = true
-): Promise<MedplumClient> {
-  const profileName = options.profile ?? 'default';
+export const CLI_USER_AGENT = `medplum-cli/${MEDPLUM_VERSION}`;
+
+export type CliClientOptions = MedplumClientOptions & { profile?: string; authType?: string };
+
+export async function createMedplumClient(options: CliClientOptions, setupCredentials = true): Promise<MedplumClient> {
+  const profileName = getProfileName(options);
 
   const storage = new FileSystemStorage(profileName);
-  const profile = storage.getObject('options') as Profile;
+  const profile = storage.getObject<Profile>('options');
   if (profileName !== 'default' && !profile) {
     throw new Error(`Profile "${profileName}" does not exist`);
   }
 
-  const { baseUrl, fhirUrlPath, accessToken, tokenUrl, authorizeUrl, clientId, clientSecret } = getClientValues(
-    options,
-    storage
-  );
+  const { baseUrl, fhirUrlPath, accessToken, tokenUrl, authorizeUrl, clientId, clientSecret, authType } =
+    getClientValues(options, profile);
   const fetchApi = options.fetch ?? fetch;
 
   // Validate base URL if non-default is specified
   if (options.baseUrl && options.baseUrl !== 'https://api.medplum.com/') {
     await validateBaseUrl(options.baseUrl, fetchApi);
+  }
+
+  // When logging in, discard any stored session so MedplumClient does not try to resume it.
+  // Resuming an expired session fails in the background and clears the profile storage.
+  // A caller-provided storage is never resumed from, so the stored session is left alone.
+  if (!setupCredentials && !options.storage) {
+    storage.setObject('activeLogin', undefined);
   }
 
   const medplumClient = new MedplumClient({
@@ -34,9 +41,10 @@ export async function createMedplumClient(
     tokenUrl,
     fhirUrlPath,
     authorizeUrl,
-    storage,
-    onUnauthenticated,
+    storage: options.storage ?? storage,
+    onUnauthenticated: options.onUnauthenticated ?? onUnauthenticated,
     verbose: options.verbose,
+    defaultHeaders: { 'User-Agent': CLI_USER_AGENT },
   });
 
   // In most commands, we want to automatically set up credentials.
@@ -49,7 +57,7 @@ export async function createMedplumClient(
     } else if (clientId && clientSecret) {
       // If the client ID and secret are provided, use them.
       medplumClient.setBasicAuth(clientId, clientSecret);
-      if (profile?.authType !== 'basic') {
+      if (authType !== 'basic') {
         // Unless the user explicitly specified basic auth, start the client login.
         await medplumClient.startClientLogin(clientId, clientSecret);
       }
@@ -59,19 +67,32 @@ export async function createMedplumClient(
   return medplumClient;
 }
 
-function getClientValues(options: MedplumClientOptions, storage: FileSystemStorage): MedplumClientOptions {
-  const storageOptions = storage.getObject('options') as MedplumClientOptions;
-  const baseUrl =
-    options.baseUrl ?? storageOptions?.baseUrl ?? process.env['MEDPLUM_BASE_URL'] ?? 'https://api.medplum.com/';
-  const fhirUrlPath = options.fhirUrlPath ?? storageOptions?.fhirUrlPath ?? process.env['MEDPLUM_FHIR_URL_PATH'];
-  const accessToken = options.accessToken ?? storageOptions?.accessToken ?? process.env['MEDPLUM_CLIENT_ACCESS_TOKEN'];
-  const tokenUrl = options.tokenUrl ?? storageOptions?.tokenUrl ?? process.env['MEDPLUM_TOKEN_URL'];
-  const authorizeUrl = options.authorizeUrl ?? storageOptions?.authorizeUrl ?? process.env['MEDPLUM_AUTHORIZE_URL'];
+/**
+ * Resolves each setting from, highest precedence first:
+ * 1. Command line flags
+ * 2. The profile named with `-p` / `--profile`
+ * 3. Environment variables
+ * 4. The profile named by `MEDPLUM_PROFILE`, or the `default` profile
+ * 5. Built-in defaults
+ * @param options - The command line options.
+ * @param profile - The saved settings of the selected profile, if any.
+ * @returns The resolved client settings.
+ */
+function getClientValues(options: CliClientOptions, profile: Profile | undefined): CliClientOptions {
+  const [explicitProfile, implicitProfile] = options.profile ? [profile, undefined] : [undefined, profile];
+  const get = (key: keyof Profile & keyof CliClientOptions, envName?: string): string | undefined =>
+    options[key] ?? explicitProfile?.[key] ?? (envName ? process.env[envName] : undefined) ?? implicitProfile?.[key];
 
-  const clientId = options.clientId ?? storageOptions?.clientId ?? process.env['MEDPLUM_CLIENT_ID'];
-  const clientSecret = options.clientSecret ?? storageOptions?.clientSecret ?? process.env['MEDPLUM_CLIENT_SECRET'];
-
-  return { baseUrl, fhirUrlPath, accessToken, tokenUrl, authorizeUrl, clientId, clientSecret };
+  return {
+    baseUrl: get('baseUrl', 'MEDPLUM_BASE_URL') ?? 'https://api.medplum.com/',
+    fhirUrlPath: get('fhirUrlPath', 'MEDPLUM_FHIR_URL_PATH'),
+    accessToken: get('accessToken', 'MEDPLUM_CLIENT_ACCESS_TOKEN'),
+    tokenUrl: get('tokenUrl', 'MEDPLUM_TOKEN_URL'),
+    authorizeUrl: get('authorizeUrl', 'MEDPLUM_AUTHORIZE_URL'),
+    clientId: get('clientId', 'MEDPLUM_CLIENT_ID'),
+    clientSecret: get('clientSecret', 'MEDPLUM_CLIENT_SECRET'),
+    authType: get('authType'),
+  };
 }
 
 async function validateBaseUrl(
@@ -80,7 +101,7 @@ async function validateBaseUrl(
 ): Promise<void> {
   try {
     const url = new URL('healthcheck', baseUrl).toString();
-    const response = await fetchApi(url);
+    const response = await fetchApi(url, { headers: { 'User-Agent': CLI_USER_AGENT } });
     if (!response.ok) {
       throw new Error(`Healthcheck returned status ${response.status}`);
     }

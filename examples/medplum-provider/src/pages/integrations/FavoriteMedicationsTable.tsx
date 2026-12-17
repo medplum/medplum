@@ -4,7 +4,7 @@ import { Card, LoadingOverlay, Table, Text } from '@mantine/core';
 import { getCodeBySystem, NDC, RXNORM } from '@medplum/core';
 import { getMedicationName } from '@medplum/dosespot-react';
 import type { MedicationKnowledge } from '@medplum/fhirtypes';
-import React from 'react';
+import type React from 'react';
 
 interface FavoriteMedicationsTableProps {
   clinicFavoriteMedications: MedicationKnowledge[] | undefined;

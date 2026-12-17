@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { ActionIcon, Box, Button, Checkbox, Group, Input, Pill, Stack, Text } from '@mantine/core';
+import { ActionIcon, Box, Checkbox, Group, Input, Pill, Stack, Text } from '@mantine/core';
 import type { SchedulingRequirement } from '@medplum/core';
 import { REQUIRES_DIAGNOSIS_CODE, REQUIRES_MEDICAL_NECESSITY_CODE, REQUIRES_PROCEDURE_CODE } from '@medplum/core';
 import type { CodeableConcept, ValueSetExpansionContains } from '@medplum/fhirtypes';
 import type { AsyncAutocompleteOption } from '@medplum/react';
 import { CodeableConceptInput } from '@medplum/react';
-import { IconCheck, IconPlus, IconX } from '@tabler/icons-react';
+import { IconCheck, IconX } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { useState } from 'react';
+import { AddRowButton } from './AddRowButton';
 import classes from './AppointmentFinder.module.css';
 import type { BookingRequirementValues } from './AppointmentFinder.requirements';
 import { toCodedConcept } from './AppointmentFinder.requirements';
@@ -102,8 +103,12 @@ interface ConceptRowsProps {
 /**
  * A list of concepts, one row each, similar to the way `ResourceForm` edits a `CodeableConcept[]`.
  *
- * The pills in a row are that one concept's codings, so a concept recorded with several codes
- * shows and edits all of them. A row left untouched records its concept exactly as it was held.
+ * Each row takes one code, and another procedure or diagnosis goes in a row of its own. A field's
+ * value set draws from one code system, CPT or ICD-10-CM by default, where a second code always
+ * names a second procedure or diagnosis. As a second coding in the same concept it would claim to
+ * be the first one said again, e.g. `96365` and `96366` in one row would be one infusion
+ * rather than the first hour and an additional hour. A row held with several codings still shows
+ * all of them, and a row left untouched records its concept exactly as it was held.
  *
  * @param props - The React props.
  * @returns The rows, and the controls that add and remove them.
@@ -146,11 +151,9 @@ function ConceptRows(props: ConceptRowsProps): JSX.Element {
               }
               required
               withAsterisk={!several}
-              placeholder={
-                row.concept?.coding?.length
-                  ? `Another code for this ${lowercaseRowLabel}`
-                  : (row.concept?.text ?? `Search ${lowercaseRowLabel} codes`)
-              }
+              placeholder={row.concept?.text ?? `Search ${lowercaseRowLabel} codes`}
+              maxValues={1}
+              clearable={false}
               itemComponent={RequirementCodeItem}
               pillComponent={RequirementCodePill}
               binding={binding}
@@ -177,15 +180,10 @@ function ConceptRows(props: ConceptRowsProps): JSX.Element {
       ))}
 
       {!!rows.at(-1)?.concept && (
-        <Button
-          variant="subtle"
-          size="compact-sm"
-          leftSection={<IconPlus size={14} stroke={1.8} />}
-          style={{ alignSelf: 'flex-start' }}
+        <AddRowButton
+          label={`Add another ${lowercaseRowLabel}`}
           onClick={() => change([...rows, createConceptRow()])}
-        >
-          Add another {lowercaseRowLabel}
-        </Button>
+        />
       )}
 
       {error && (

@@ -8,12 +8,13 @@ import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
+import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
 import { createTestProject } from '../test.setup';
 
 const cjsCode = `
 exports.handler = async function (medplum, event) {
   console.log(JSON.stringify(event));
-  return event.headers["x-test-return-event"] ? { input: event.input } : event.input;
+  return event.headers["x-test-return-event"] ? { input: event.input, authorization: event.headers.authorization } : event.input;
 };
 `;
 
@@ -36,7 +37,7 @@ describe('Anonymous webhooks', () => {
   let accessToken: string;
   let bot: WithId<Bot>;
   let botMembership: WithId<ProjectMembership>;
-  let binaryResponseBot: WithId<Bot>;
+  let rawBodyBotMembership: WithId<ProjectMembership>;
   let binaryResponseBotMembership: WithId<ProjectMembership>;
 
   beforeAll(async () => {
@@ -58,102 +59,51 @@ describe('Anonymous webhooks', () => {
     adminMembership = testSetup.membership;
     accessToken = testSetup.accessToken;
 
-    // Create the bot
+    [bot, botMembership] = await createWebhookBot('Alice personal bot', cjsCode);
+    [, rawBodyBotMembership] = await createWebhookBot('Raw body bot', cjsCode, { rawBody: true });
+    [, binaryResponseBotMembership] = await createWebhookBot('Binary response bot', binaryResponseCode);
+  });
+
+  async function createWebhookBot(
+    name: string,
+    code: string,
+    settings?: Partial<Bot>
+  ): Promise<[WithId<Bot>, WithId<ProjectMembership>]> {
     const res1 = await request(app)
-      .post('/admin/projects/' + testSetup.project.id + '/bot')
+      .post('/admin/projects/' + project.id + '/bot')
       .set('Authorization', 'Bearer ' + accessToken)
       .type('json')
-      .send({
-        name: 'Alice personal bot',
-        description: 'Alice bot description',
-        accessPolicy: createReference(testSetup.accessPolicy),
-      });
+      .send({ name, description: `${name} description`, accessPolicy: createReference(accessPolicy) });
     expect(res1).toHaveStatus(201);
-    expect(res1.body.resourceType).toBe('Bot');
-    expect(res1.body.id).toBeDefined();
-    bot = res1.body as WithId<Bot>;
+    const newBot = res1.body as WithId<Bot>;
 
-    // Deploy the bot
     const res2 = await request(app)
-      .post(`/fhir/R4/Bot/${bot.id}/$deploy`)
+      .post(`/fhir/R4/Bot/${newBot.id}/$deploy`)
       .set('Content-Type', ContentType.FHIR_JSON)
       .set('Authorization', 'Bearer ' + accessToken)
-      .send({
-        code: cjsCode,
-      });
+      .send({ code });
     expect(res2).toHaveStatus(200);
 
-    // Get the bot ProjectMembership
     const res3 = await request(app)
-      .get(`/fhir/R4/ProjectMembership?profile=Bot/${bot.id}`)
-      .set('Authorization', 'Bearer ' + accessToken);
-    expect(res3).toHaveStatus(200);
-    expect(res3.body.entry).toBeDefined();
-    expect(res3.body.entry.length).toBe(1);
-    botMembership = res3.body.entry[0].resource as WithId<ProjectMembership>;
-
-    // Create a bot that returns a binary response with specified content type
-    const res4 = await request(app)
-      .post('/admin/projects/' + testSetup.project.id + '/bot')
-      .set('Authorization', 'Bearer ' + accessToken)
-      .type('json')
-      .send({
-        name: 'Binary response bot',
-        description: 'Binary response bot description',
-        accessPolicy: createReference(testSetup.accessPolicy),
-      });
-    expect(res4).toHaveStatus(201);
-    expect(res4.body.resourceType).toBe('Bot');
-    expect(res4.body.id).toBeDefined();
-    binaryResponseBot = res4.body as WithId<Bot>;
-
-    // Deploy the binary response bot
-    const res5 = await request(app)
-      .post(`/fhir/R4/Bot/${binaryResponseBot.id}/$deploy`)
-      .set('Content-Type', ContentType.FHIR_JSON)
-      .set('Authorization', 'Bearer ' + accessToken)
-      .send({
-        code: binaryResponseCode,
-      });
-    expect(res5).toHaveStatus(200);
-
-    // Get the bot ProjectMembership for the binary response bot
-    const res6 = await request(app)
-      .get(`/fhir/R4/ProjectMembership?profile=Bot/${binaryResponseBot.id}`)
-      .set('Authorization', 'Bearer ' + accessToken);
-    expect(res6).toHaveStatus(200);
-    expect(res6.body.entry).toBeDefined();
-    expect(res6.body.entry.length).toBe(1);
-    binaryResponseBotMembership = res6.body.entry[0].resource as WithId<ProjectMembership>;
-
-    // Update the bot to opt-in to public webhook access
-    const res7 = await request(app)
-      .patch(`/fhir/R4/Bot/${bot.id}`)
+      .patch(`/fhir/R4/Bot/${newBot.id}`)
       .set('Authorization', 'Bearer ' + accessToken)
       .set('Content-Type', ContentType.JSON_PATCH)
-      .send([
-        {
+      .send(
+        Object.entries({ publicWebhook: true, ...settings }).map(([key, value]) => ({
           op: 'add',
-          path: '/publicWebhook',
-          value: true,
-        },
-      ]);
-    expect(res7).toHaveStatus(200);
+          path: '/' + key,
+          value,
+        }))
+      );
+    expect(res3).toHaveStatus(200);
 
-    // Do the same for the binary response bot
-    const res8 = await request(app)
-      .patch(`/fhir/R4/Bot/${binaryResponseBot.id}`)
-      .set('Content-Type', ContentType.FHIR_JSON)
-      .set('Authorization', 'Bearer ' + accessToken)
-      .send([
-        {
-          op: 'add',
-          path: '/publicWebhook',
-          value: true,
-        },
-      ]);
-    expect(res8).toHaveStatus(200);
-  });
+    const res4 = await request(app)
+      .get(`/fhir/R4/ProjectMembership?profile=Bot/${newBot.id}`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res4).toHaveStatus(200);
+    expect(res4.body.entry).toHaveLength(1);
+    return [newBot, res4.body.entry[0].resource as WithId<ProjectMembership>];
+  }
 
   afterAll(async () => {
     await shutdownApp();
@@ -173,33 +123,19 @@ describe('Anonymous webhooks', () => {
     }
   );
 
-  test('Persists the raw-input setting and selects the input representation', async () => {
+  test('Bot.rawBody selects raw or parsed JSON input', async () => {
     const rawBody = '{ "value": 1.00 }\n';
-    try {
-      for (const enabled of [false, true]) {
-        const update = await request(app)
-          .patch(`/fhir/R4/Bot/${bot.id}`)
-          .set('Authorization', 'Bearer ' + accessToken)
-          .set('Content-Type', ContentType.JSON_PATCH)
-          .send([{ op: 'add', path: '/rawBody', value: enabled }]);
-        expect(update).toHaveStatus(200);
-        expect(update.body.rawBody).toBe(enabled);
-
-        const response = await request(app)
-          .post(`/webhook/${botMembership.id}`)
-          .set('Content-Type', ContentType.JSON)
-          .set('x-test-return-event', 'true')
-          .send(rawBody);
-        expect(response).toHaveStatus(200);
-        expect(response.body).toEqual(enabled ? { input: rawBody } : { input: { value: 1 } });
-      }
-    } finally {
-      const reset = await request(app)
-        .patch(`/fhir/R4/Bot/${bot.id}`)
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.JSON_PATCH)
-        .send([{ op: 'remove', path: '/rawBody' }]);
-      expect(reset).toHaveStatus(200);
+    for (const [membership, input] of [
+      [botMembership, { value: 1 }],
+      [rawBodyBotMembership, rawBody],
+    ] as const) {
+      const res = await request(app)
+        .post(`/webhook/${membership.id}`)
+        .set('Content-Type', ContentType.JSON)
+        .set('x-test-return-event', 'true')
+        .send(rawBody);
+      expect(res).toHaveStatus(200);
+      expect(res.body).toEqual({ input });
     }
   });
 
@@ -207,40 +143,41 @@ describe('Anonymous webhooks', () => {
     const res = await request(app)
       .post(`/webhook/${botMembership.id}`)
       .set('Content-Type', ContentType.TEXT)
+      .set('Authorization', 'Bearer webhook-secret')
       .set('x-test-return-event', 'true')
       .send('hello');
     expect(res).toHaveStatus(200);
     expect(res.type).toBe(ContentType.TEXT);
-    expect(JSON.parse(res.text)).toEqual({ input: 'hello' });
+    expect(JSON.parse(res.text)).toEqual({ input: 'hello', authorization: 'Bearer webhook-secret' });
   });
 
   test('Falls back to parsed body when rawBody is enabled but content type is not JSON', async () => {
-    try {
-      const update = await request(app)
-        .patch(`/fhir/R4/Bot/${bot.id}`)
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.JSON_PATCH)
-        .send([{ op: 'add', path: '/rawBody', value: true }]);
-      expect(update).toHaveStatus(200);
-
-      const res = await request(app)
-        .post(`/webhook/${botMembership.id}`)
-        .set('Content-Type', ContentType.TEXT)
-        .set('x-test-return-event', 'true')
-        .send('hello');
-      expect(res).toHaveStatus(200);
-      expect(JSON.parse(res.text)).toEqual({ input: 'hello' });
-    } finally {
-      const reset = await request(app)
-        .patch(`/fhir/R4/Bot/${bot.id}`)
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.JSON_PATCH)
-        .send([{ op: 'remove', path: '/rawBody' }]);
-      expect(reset).toHaveStatus(200);
-    }
+    const res = await request(app)
+      .post(`/webhook/${rawBodyBotMembership.id}`)
+      .set('Content-Type', ContentType.FORM_URL_ENCODED)
+      .set('x-test-return-event', 'true')
+      .send('value=1.00');
+    expect(res).toHaveStatus(200);
+    expect(JSON.parse(res.text)).toEqual({ input: { value: '1.00' } });
   });
 
-  test('Does not capture raw body for authenticated execute', async () => {
+  test('Request headers passed to bot without login cookies', async () => {
+    const code = 'exports.handler = async (medplum, event) => event.headers;';
+    const [, membership] = await createWebhookBot('Headers bot', code);
+    const res = await request(app)
+      .post(`/webhook/${membership.id}`)
+      .set('Content-Type', ContentType.JSON)
+      .set('Authorization', 'Bearer webhook-secret')
+      .set('Cookie', 'medplum-123=abc; session=def; medplum-456=ghi')
+      .set('X-Test', 'test')
+      .send({});
+    expect(res).toHaveStatus(200);
+    expect(res.body['x-test']).toBe('test');
+    expect(res.body.authorization).toBe('Bearer webhook-secret');
+    expect(res.body.cookie).toBe('session=def');
+  });
+
+  test('Authenticated execute parses the body by default (rawBody not set)', async () => {
     const res = await request(app)
       .post(`/fhir/R4/Bot/${bot.id}/$execute`)
       .set('Authorization', 'Bearer ' + accessToken)
@@ -266,8 +203,7 @@ describe('Anonymous webhooks', () => {
       .set('Content-Type', ContentType.TEXT)
       .set('x-signature', 'signature')
       .send('input');
-    expect(res).toHaveStatus(403);
-    expect(res.text).toStrictEqual('ProjectMembership must be for a Bot resource');
+    expect(res).toHaveStatus(404);
   });
 
   test('Success with default result', async () => {
@@ -277,6 +213,17 @@ describe('Anonymous webhooks', () => {
       .set('x-signature', 'signature')
       .send('input');
     expect(res).toHaveStatus(200);
+  });
+
+  test('Deleted membership', async () => {
+    const [, membership] = await createWebhookBot('Deleted membership bot', cjsCode);
+    await (await getProjectSystemRepo(project)).deleteResource('ProjectMembership', membership.id);
+    const res = await request(app)
+      .post(`/webhook/${membership.id}`)
+      .set('Content-Type', ContentType.TEXT)
+      .set('x-signature', 'signature')
+      .send('input');
+    expect(res).toHaveStatus(404);
   });
 
   test('Success with OperationOutcome', async () => {
@@ -389,5 +336,66 @@ describe('Anonymous webhooks', () => {
       .send('input');
     expect(res4).toHaveStatus(403);
     expect(res4.text).toStrictEqual('ProjectMembership must have an Access Policy');
+  });
+
+  async function createLinkedBotMembership(
+    botProject: WithId<Project>,
+    linkedBot: WithId<Bot>
+  ): Promise<WithId<ProjectMembership>> {
+    const { project: memberProject, accessPolicy: memberPolicy } = await createTestProject({
+      project: { link: [{ project: createReference(botProject) }] },
+      accessPolicy: { resource: [{ resourceType: '*' }] },
+    });
+    return getGlobalSystemRepo().createResource<ProjectMembership>({
+      resourceType: 'ProjectMembership',
+      project: createReference(memberProject),
+      user: createReference(linkedBot),
+      profile: createReference(linkedBot),
+      accessPolicy: createReference(memberPolicy),
+    });
+  }
+
+  test('Bot in linked project that exports Bot', async () => {
+    const membership = await createLinkedBotMembership(project, bot);
+    const input = { test: 'linked' };
+    const res = await request(app)
+      .post(`/webhook/${membership.id}`)
+      .set('Content-Type', ContentType.JSON)
+      .set('x-signature', 'signature')
+      .send(JSON.stringify(input));
+    expect(res).toHaveStatus(200);
+    expect(res.body).toEqual(input);
+  });
+
+  test('Bot in linked project that does not export Bot', async () => {
+    const { project: botProject } = await createTestProject({ project: { exportedResourceType: ['Patient'] } });
+    const hiddenBot = await (
+      await getProjectSystemRepo(botProject)
+    ).createResource<Bot>({
+      resourceType: 'Bot',
+      meta: { project: botProject.id },
+      name: 'Hidden bot',
+      publicWebhook: true,
+    });
+    const membership = await createLinkedBotMembership(botProject, hiddenBot);
+    const res = await request(app)
+      .post(`/webhook/${membership.id}`)
+      .set('Content-Type', ContentType.JSON)
+      .set('x-signature', 'signature')
+      .send(JSON.stringify({ test: 'hidden' }));
+    expect(res).toHaveStatus(404);
+    expect(res.body).not.toEqual({ test: 'hidden' });
+  });
+
+  test('Deleted bot', async () => {
+    const [deletedBot, membership] = await createWebhookBot('Deleted bot', cjsCode);
+    await (await getProjectSystemRepo(project)).deleteResource('Bot', deletedBot.id);
+    const res = await request(app)
+      .post(`/webhook/${membership.id}`)
+      .set('Content-Type', ContentType.JSON)
+      .set('x-signature', 'signature')
+      .send(JSON.stringify({ test: 'deleted' }));
+    expect(res).toHaveStatus(404);
+    expect(res.body).not.toEqual({ test: 'deleted' });
   });
 });

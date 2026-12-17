@@ -7,8 +7,12 @@ import {
   isDefined,
   MEDPLUM_VERSION,
   parseSearchRequest,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingBookedByOperationURI,
+  SchedulingParametersURI,
   SchedulingSlotCapacityURI,
+  TIME_UNAVAILABLE_CODE,
+  TimezoneExtensionURI,
   toServiceTypeCodeableConcepts,
 } from '@medplum/core';
 import type {
@@ -18,6 +22,7 @@ import type {
   CodeableConcept,
   Extension,
   HealthcareService,
+  Organization,
   Patient,
   Practitioner,
   Resource,
@@ -769,7 +774,16 @@ describe('Appointment/$book', () => {
 
     expect(response.body).toMatchObject({
       resourceType: 'OperationOutcome',
-      issue: [{ severity: 'error', code: 'invalid', details: { text: 'Requested time slot is not available' } }],
+      issue: [
+        {
+          severity: 'error',
+          code: 'invalid',
+          details: {
+            coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
+            text: 'Requested time slot is not available',
+          },
+        },
+      ],
     });
     expect(response).toHaveStatus(400);
 
@@ -1883,6 +1897,50 @@ describe('Appointment/$book', () => {
     expect(alignedResponse).toHaveStatus(201);
   });
 
+  test("with alignmentAnchor 'availability-start', books the times $find offers and no others", async () => {
+    const extension = makeSchedulingExtension({ service: officeVisitService });
+    extension.extension.push({ url: 'alignmentAnchor', valueCode: 'availability-start' });
+    const schedule = await makeSchedule({ actor: practitioner1, extension: [extension] });
+    const tuesdayAt = (time: string): string => new Date(`2026-01-27T${time}:00.000-05:00`).toISOString();
+    // Touches no hours, so it starts its own grid at 5:20pm
+    await systemRepo.createResource<Slot>({
+      resourceType: 'Slot',
+      meta: { project: project.project.id },
+      schedule: createReference(schedule),
+      status: 'free',
+      start: tuesdayAt('17:20'),
+      end: tuesdayAt('19:00'),
+    });
+
+    const findResponse = await request
+      .get('/fhir/R4/Appointment/$find')
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .query({
+        start: tuesdayAt('15:00'),
+        end: tuesdayAt('19:00'),
+        'service-type-reference': `HealthcareService/${officeVisitService.id}`,
+        schedule: `Schedule/${schedule.id}`,
+      });
+    expect(findResponse).toHaveStatus(200);
+    const proposals = (findResponse.body as Bundle<Appointment>).entry?.map((entry) => entry.resource as Appointment);
+    expect(proposals?.map((proposal) => proposal.start)).toEqual(['15:00', '16:00', '17:20'].map(tuesdayAt));
+
+    const book = (appointment: Appointment): ReturnType<typeof request.post> =>
+      request
+        .post('/fhir/R4/Appointment/$book')
+        .set('Authorization', `Bearer ${project.accessToken}`)
+        .send({ resourceType: 'Parameters', parameter: [{ name: 'appointment', resource: appointment }] });
+
+    // 6pm is free, but not on the free Slot's grid
+    const [start, end] = [tuesdayAt('18:00'), tuesdayAt('19:00')];
+    const offGrid = { ...proposals?.[2], start, end, contained: [{ ...proposals?.[2].contained?.[0], start, end }] };
+    const offGridResponse = await book(offGrid as Appointment);
+    expect(offGridResponse).toHaveStatus(400);
+    expect(offGridResponse.body.issue[0].details.text).toBe('Slot start time is not aligned to the scheduling grid');
+
+    expect(await book(proposals?.[2] as Appointment)).toHaveStatus(201);
+  });
+
   describe('when HealthcareService.type has multiple codes', () => {
     const initialConsult = { coding: [{ system: 'https://example.com/visit-type', code: 'initial-consult' }] };
     const telehealth = { coding: [{ system: 'https://example.com/modality', code: 'telehealth' }] };
@@ -2630,6 +2688,8 @@ describe('scheduling flow integration test', () => {
     // @see https://www.medplum.com/docs/access/access-policies#patient-access
     const minimalPolicy: AccessPolicy = {
       resourceType: 'AccessPolicy',
+      // Like the default patient policy, put what the patient creates in their account
+      compartment: { reference: '%patient' },
       resource: [
         {
           resourceType: 'Practitioner',
@@ -2763,6 +2823,135 @@ describe('scheduling flow integration test', () => {
     // explicit check against a possible problem: creating the Slot does not
     // set `meta.author` to the creating Patient, which could leak PHI.
     expect(otherPatientResponse.body.entry[0].resource.meta).not.toHaveProperty('author');
+
+    // Extended mode returns `meta.author` and `meta.account(s)` to any caller, and MedplumClient
+    // sends it by default.
+    const otherPatientExtendedResponse = await request
+      .get('/fhir/R4/Slot')
+      .query({ schedule: getReferenceString(schedule) })
+      .set('Authorization', `Bearer ${otherPatient.accessToken}`)
+      .set('X-Medplum', 'extended')
+      .send();
+
+    expect(otherPatientExtendedResponse).toHaveStatus(200);
+    expect(otherPatientExtendedResponse.body.entry).toHaveLength(1);
+    const extendedMeta = otherPatientExtendedResponse.body.entry[0].resource.meta;
+    expect(extendedMeta).toHaveProperty('author', { reference: 'system' });
+    expect(extendedMeta).not.toHaveProperty('onBehalfOf');
+    expect(extendedMeta).not.toHaveProperty('account');
+    expect(extendedMeta).not.toHaveProperty('accounts');
+  });
+
+  test('booking a slot as staff with a tenant access policy', async () => {
+    const tenant = await systemRepo.createResource<Organization>({
+      resourceType: 'Organization',
+      meta: { project: project.project.id },
+      name: 'Tenant',
+    });
+    const tenantCompartment = `_compartment=${getReferenceString(tenant)}`;
+
+    const practitioner = await systemRepo.createResource<Practitioner>({
+      resourceType: 'Practitioner',
+      meta: { project: project.project.id },
+      extension: [{ url: TimezoneExtensionURI, valueCode: 'America/Phoenix' }],
+    });
+
+    const schedule = await systemRepo.createResource<Schedule>({
+      resourceType: 'Schedule',
+      meta: { project: project.project.id },
+      actor: [createReference(practitioner)],
+      serviceType: toServiceTypeCodeableConcepts(service),
+      extension: [
+        {
+          url: SchedulingParametersURI,
+          extension: [
+            { url: 'service', valueReference: createReference(service) },
+            {
+              url: 'availability',
+              extension: [
+                {
+                  url: 'availableTime',
+                  extension: [
+                    { url: 'daysOfWeek', valueCode: 'wed' },
+                    { url: 'availableStartTime', valueTime: '09:00:00' },
+                    { url: 'availableEndTime', valueTime: '17:00:00' },
+                  ],
+                },
+              ],
+            },
+            { url: 'duration', valueDuration: { value: 60, unit: 'min' } },
+          ],
+        },
+      ],
+    });
+
+    const patient = await systemRepo.createResource<Patient>({
+      resourceType: 'Patient',
+      meta: { project: project.project.id },
+    });
+
+    // The documented tenant pattern: what the user creates goes in the tenant's account,
+    // and their rules only match resources in it.
+    const { accessToken, profile } = await addTestUser(project.project, {
+      resourceType: 'Practitioner',
+      accessPolicy: {
+        resourceType: 'AccessPolicy',
+        compartment: createReference(tenant),
+        resource: [
+          { resourceType: 'Practitioner', interaction: ['read'] },
+          { resourceType: 'HealthcareService', interaction: ['read'] },
+          { resourceType: 'Schedule', interaction: ['read'] },
+          { resourceType: 'Slot', criteria: `Slot?${tenantCompartment}`, interaction: ['create', 'search'] },
+          { resourceType: 'Appointment', criteria: `Appointment?${tenantCompartment}`, interaction: ['create'] },
+        ],
+      },
+    });
+
+    const start = '2026-01-28T16:00:00Z'; // 09:00 America/Phoenix (UTC-7)
+    const end = '2026-01-28T17:00:00Z';
+
+    const response = await request
+      .post('/fhir/R4/Appointment/$book')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [
+          {
+            name: 'appointment',
+            resource: {
+              resourceType: 'Appointment',
+              start,
+              end,
+              status: 'proposed',
+              serviceType: toServiceTypeCodeableConcepts(service),
+              participant: [
+                { actor: createReference(patient), status: 'accepted' },
+                { actor: createReference(practitioner), status: 'accepted' },
+              ],
+              contained: [
+                {
+                  resourceType: 'Slot',
+                  schedule: createReference(schedule),
+                  start,
+                  end,
+                  status: 'busy',
+                  serviceType: [officeVisitConcept],
+                } satisfies Slot,
+              ],
+            } satisfies Appointment,
+          },
+        ],
+      });
+
+    expect(response).toHaveStatus(201);
+    const slots = ((response.body as Bundle).entry ?? [])
+      .map((entry) => entry.resource)
+      .filter(isDefined)
+      .filter(isSlot);
+    expect(slots).toHaveLength(1);
+    const slot = await systemRepo.readResource<Slot>('Slot', slots[0].id as string);
+    expect(slot.meta?.accounts).toStrictEqual([{ reference: getReferenceString(tenant) }]);
+    expect(slot.meta?.author?.reference).toBe(getReferenceString(profile));
   });
 
   test('booking a slot as a patient who cannot read Schedule.actor', async () => {

@@ -9,4 +9,4 @@ import type { PoolClient } from 'pg';
 
 // prettier-ignore
 export async function run(_client: PoolClient): Promise<void> {
-}
+};

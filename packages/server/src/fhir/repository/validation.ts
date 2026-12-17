@@ -1,33 +1,47 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { TypedValueWithPath, ValidatorOptions } from '@medplum/core';
+import type { Filter, TypedValueWithPath, ValidatorOptions, WithId } from '@medplum/core';
 import {
+  AccessPolicyInteraction,
   badRequest,
+  deepEquals,
   getReferenceString,
   isResource,
+  isValidCronString,
   OperationOutcomeError,
   Operator,
+  resolveId,
   validateResource,
 } from '@medplum/core';
 import type {
+  Bot,
   CodeableConcept,
   Coding,
   Cron,
+  DicomInstance,
   OperationOutcomeIssue,
+  Project,
+  ProjectMembership,
   Reference,
   Resource,
   StructureDefinition,
   ValueSet,
 } from '@medplum/fhirtypes';
-import { isValidCron } from 'cron-validator';
 import { getConfig } from '../../config/loader';
+import { syntheticR4Project } from '../../constants';
 import { getLogger } from '../../logger';
 import { recordHistogramValue } from '../../otel/otel';
+import { LogThrottle } from '../../util/logthrottle';
+import { readIfPresent } from '../../util/not-found';
+import { getAllowedProjects } from '../accesspolicy';
+import { hasAccessPolicy, isLegacyAllowNoAccessPolicy } from '../default-access-policies';
 import { validateResourceWithJsonSchema } from '../jsonschema';
 import { findTerminologyResource } from '../operations/utils/terminology';
 import { validateCodingInValueSet } from '../operations/valuesetvalidatecode';
 import type { Repository } from '../repo';
-import { cacheProfile, getCachedProfile } from './profile-cache';
+import { getGlobalSystemRepo, getPermittedProjectIds } from '../repo';
+
+const membershipAccessPolicyLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
 
 /**
  * Validates a resource against the current project configuration.
@@ -37,11 +51,29 @@ import { cacheProfile, getCachedProfile } from './profile-cache';
  * Returns silently on success.
  * @param repo - The repository to use for validation.
  * @param resource - The candidate resource to validate.
+ * @param existing - On update, the stored version of the resource.
  */
-export async function validateRepositoryResource(repo: Repository, resource: Resource): Promise<void> {
+export async function validateRepositoryResource(
+  repo: Repository,
+  resource: Resource,
+  existing?: Resource
+): Promise<void> {
+  if (resource.resourceType === 'Bot') {
+    validateBotCronTiming(resource, existing as Bot | undefined);
+  }
+
   if (resource.resourceType === 'Cron') {
     validateCronString(resource);
     await validateCronReferences(repo, resource);
+  }
+
+  if (resource.resourceType === 'ProjectMembership') {
+    await validateProjectMembershipUser(repo, resource, existing as ProjectMembership | undefined);
+    await validateProjectMembershipAccessPolicy(repo, resource, existing as ProjectMembership | undefined);
+  }
+
+  if (resource.resourceType === 'DicomInstance') {
+    await validateDicomInstanceRaw(repo, resource, existing as DicomInstance | undefined);
   }
 
   if (repo.getConfig().strictMode) {
@@ -63,15 +95,31 @@ export async function validateRepositoryResource(repo: Repository, resource: Res
 }
 
 /**
+ * Rejects setting the deprecated `Bot.cronTiming`, which v6 removes.
+ *
+ * An unchanged `cronTiming` still saves, so a Bot that post-deploy migration v58 has not yet moved
+ * onto `cronString` stays editable, and removing it is always allowed.
+ * PENDING{v6}: delete along with `Bot.cronTiming`.
+ * @param bot - The Bot being written.
+ * @param existing - On update, the stored version of the Bot.
+ */
+function validateBotCronTiming(bot: Bot, existing: Bot | undefined): void {
+  if (bot.cronTiming && !deepEquals(bot.cronTiming, existing?.cronTiming)) {
+    throw new OperationOutcomeError(
+      badRequest('Bot.cronTiming is deprecated and will be removed in v6; use cronString instead', 'Bot.cronTiming')
+    );
+  }
+}
+
+/**
  * Rejects a `Cron` whose schedule cannot be parsed.
  *
- * A cron expression resists being stated as a FHIRPath constraint -- an inverted range such as
- * `10-2` is well formed but invalid -- and constraints only warn outside strict mode. Checking here
- * means a schedule the worker cannot use fails the write instead of silently never firing.
+ * The `cron-4` constraint states the same rule, but constraints only warn outside strict mode.
+ * Checking here means a schedule the worker cannot use fails the write instead of silently never firing.
  * @param cron - The Cron resource being written.
  */
 function validateCronString(cron: Cron): void {
-  if (cron.cronString && !isValidCron(cron.cronString)) {
+  if (cron.cronString && !isValidCronString(cron.cronString)) {
     throw new OperationOutcomeError(badRequest(`Invalid cron expression: '${cron.cronString}'`, 'Cron.cronString'));
   }
 }
@@ -102,6 +150,112 @@ async function validateCronReferences(repo: Repository, cron: Cron): Promise<voi
       const { reference, path } = checks[i];
       throw new OperationOutcomeError(badRequest(`Cannot resolve '${reference.reference}'`, path));
     }
+  }
+}
+
+/**
+ * Rejects a `DicomInstance` whose `raw` file the author cannot read.
+ *
+ * The DICOM worker reads `raw` with the access of the instance's project rather than the author's, and
+ * stores the extracted frames for readers of the instance.
+ * @param repo - The repository writing the DicomInstance, carrying the author's access.
+ * @param instance - The DicomInstance being written.
+ * @param existing - On update, the stored version of the DicomInstance.
+ */
+async function validateDicomInstanceRaw(
+  repo: Repository,
+  instance: DicomInstance,
+  existing: DicomInstance | undefined
+): Promise<void> {
+  const reference = instance.raw;
+  if (repo.isSuperAdmin() || !reference?.reference || reference.reference === existing?.raw?.reference) {
+    return;
+  }
+
+  const binaryId = reference.reference.startsWith('Binary/') ? reference.reference.slice('Binary/'.length) : undefined;
+  if (binaryId && (await repo.canPerformInteractionById(AccessPolicyInteraction.READ, 'Binary', binaryId))) {
+    return;
+  }
+
+  // STOW-RS stores the file with a security context naming the instance before the instance exists, so the
+  // check above fails on create. A file of the same project bound to this instance is as readable as the
+  // instance itself once written.
+  const [binary] = await repo.getSystemRepo().readReferences([reference]);
+  if (
+    !isResource(binary, 'Binary') ||
+    binary.meta?.project !== instance.meta?.project ||
+    binary.securityContext?.reference !== getReferenceString(instance)
+  ) {
+    throw new OperationOutcomeError(badRequest(`Cannot resolve '${reference.reference}'`, 'DicomInstance.raw'));
+  }
+}
+
+/**
+ * Rejects a `ProjectMembership` whose `user` the author cannot read.
+ *
+ * The server follows `ProjectMembership.user` with system access (`/auth/me`, SCIM, MFA, client credentials),
+ * so a membership must not name an account outside its author's reach. Users of other projects and
+ * server-scoped Users join a project by invite, which writes with the system repository.
+ * @param repo - The repository writing the ProjectMembership, carrying the author's access.
+ * @param membership - The ProjectMembership being written.
+ * @param existing - On update, the stored version of the ProjectMembership.
+ */
+async function validateProjectMembershipUser(
+  repo: Repository,
+  membership: ProjectMembership,
+  existing: ProjectMembership | undefined
+): Promise<void> {
+  const reference = membership.user;
+  if (repo.isSuperAdmin() || !reference?.reference || reference.reference === existing?.user?.reference) {
+    return;
+  }
+
+  const [user] = await repo.readReferences([reference]);
+  if (!isResource(user)) {
+    throw new OperationOutcomeError(badRequest(`Cannot resolve '${reference.reference}'`, 'ProjectMembership.user'));
+  }
+}
+
+/**
+ * Warns about a `ProjectMembership` written without an access policy, which then has unrestricted access.
+ *
+ * v6 rejects these writes, except in projects with the `legacyAllowNoAccessPolicy` system setting. Removing the
+ * access policy from a membership that had one is rejected even there: it silently grants unrestricted access.
+ * PENDING{v6}: throw `badRequest` in place of each warning.
+ * @param repo - The repository writing the ProjectMembership.
+ * @param membership - The ProjectMembership being written.
+ * @param existing - On update, the stored version of the ProjectMembership.
+ */
+async function validateProjectMembershipAccessPolicy(
+  repo: Repository,
+  membership: ProjectMembership,
+  existing: ProjectMembership | undefined
+): Promise<void> {
+  if (hasAccessPolicy(membership)) {
+    return;
+  }
+
+  const projectId = resolveId(membership.project) as string;
+  if (existing && hasAccessPolicy(existing)) {
+    membershipAccessPolicyLogThrottle.maybeLog(`removed:${projectId}`, (suppressed) =>
+      getLogger().warn('ProjectMembership access policy removed', {
+        project: projectId,
+        membership: membership.id,
+        suppressed,
+      })
+    );
+    return;
+  }
+
+  const project = await readIfPresent(() => repo.getSystemRepo().readResource<Project>('Project', projectId));
+  if (project && !isLegacyAllowNoAccessPolicy(project)) {
+    membershipAccessPolicyLogThrottle.maybeLog(`missing:${projectId}`, (suppressed) =>
+      getLogger().warn('ProjectMembership written without an access policy', {
+        project: projectId,
+        membership: membership.id,
+        suppressed,
+      })
+    );
   }
 }
 
@@ -157,9 +311,27 @@ async function validateProfiles(
   options?: ValidatorOptions
 ): Promise<void> {
   const logger = getLogger();
+
+  // Super admins are not restricted by the repository, so scope profile lookup to the resource's project
+  let projectIds: string[] | undefined;
+  if (repo.isSuperAdmin()) {
+    const projects: WithId<Project>[] = [];
+    const projectId = resource.meta?.project ?? repo.currentProject()?.id;
+    if (projectId) {
+      // Project lives on the global shard, which may differ from the shard of any transaction open on `repo`
+      using globalRepo = getGlobalSystemRepo();
+      const [project] = await globalRepo.readReferences<Project>([{ reference: `Project/${projectId}` }]);
+      if (isResource(project)) {
+        projects.push(...(await getAllowedProjects(project, globalRepo)));
+      }
+    }
+    projects.push(syntheticR4Project);
+    projectIds = getPermittedProjectIds(projects, 'StructureDefinition');
+  }
+
   for (const url of profileUrls) {
     const loadStart = process.hrtime.bigint();
-    const profile = await loadProfile(repo, url);
+    const profile = await loadProfile(repo, url, projectIds);
     const loadTime = Number(process.hrtime.bigint() - loadStart);
     if (!profile) {
       logger.warn('Unknown profile referenced', {
@@ -233,29 +405,20 @@ async function validateTerminology(
   }
 }
 
-async function loadProfile(repo: Repository, url: string): Promise<StructureDefinition | undefined> {
-  const context = repo.getConfig();
-  // Profile fetching/caching should be pushed to a lower level of Repository; as it is, if `repo` has an
-  // AccessPolicy on StructureDefinition hiding fields (that would be a strange choice, but possible), then caching
-  // it here would impact other repositories in the project with different AccessPolicies.
-  if (context.projects?.length) {
-    // Try loading from cache, using all available Project IDs
-    const cachedProfile = await getCachedProfile(context.projects, url);
-    if (cachedProfile) {
-      return cachedProfile;
-    }
+async function loadProfile(
+  repo: Repository,
+  url: string,
+  projectIds: string[] | undefined
+): Promise<StructureDefinition | undefined> {
+  const filters: Filter[] = [{ code: 'url', operator: Operator.EQUALS, value: url }];
+  if (projectIds) {
+    filters.push({ code: '_project', operator: Operator.EQUALS, value: projectIds.join(',') });
   }
 
-  // Fall back to loading from the DB; descending version sort approximates version resolution for some cases
-  const profile = await repo.searchOne<StructureDefinition>({
+  // Descending version sort approximates version resolution for some cases
+  return repo.searchOne<StructureDefinition>({
     resourceType: 'StructureDefinition',
-    filters: [
-      {
-        code: 'url',
-        operator: Operator.EQUALS,
-        value: url,
-      },
-    ],
+    filters,
     sortRules: [
       {
         code: 'version',
@@ -267,9 +430,4 @@ async function loadProfile(repo: Repository, url: string): Promise<StructureDefi
       },
     ],
   });
-
-  if (context.projects?.length && profile) {
-    await cacheProfile(profile);
-  }
-  return profile;
 }

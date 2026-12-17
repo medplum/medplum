@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ClientApplication, IdentityProvider, Project, ProjectSetting } from '@medplum/fhirtypes';
-import type { KeepJobs } from 'bullmq';
+import type { KeepJobs, RateLimiterOptions } from 'bullmq';
 
 export interface MedplumServerConfig {
   port: number;
@@ -16,6 +16,8 @@ export interface MedplumServerConfig {
   appBaseUrl: string;
   logLevel?: string;
   binaryStorage?: string;
+  /** Directory containing the GeoIP `asn.mmdb` and `country.mmdb` databases. Defaults to `packages/server/geoip`. */
+  geoipDir?: string;
   storageBaseUrl: string;
   signingKey?: string;
   signingKeyId?: string;
@@ -23,10 +25,10 @@ export interface MedplumServerConfig {
   supportEmail: string;
   approvedSenderEmails?: string;
   database: MedplumDatabaseConfig;
-  /** @deprecated specify `database.host` and `database.ssl.require` as needed */
+  /** @deprecated Will be removed in Medplum v6. Specify `database.host` and `database.ssl.require` as needed. */
   databaseProxyEndpoint?: string;
   readonlyDatabase?: MedplumDatabaseConfig;
-  /** @deprecated specify `readonlyDatabase.host` and `readonlyDatabase.ssl.require` as needed */
+  /** @deprecated Will be removed in Medplum v6. Specify `readonlyDatabase.host` and `readonlyDatabase.ssl.require` as needed. */
   readonlyDatabaseProxyEndpoint?: string;
   redis: MedplumRedisConfig;
   /**
@@ -53,6 +55,7 @@ export interface MedplumServerConfig {
    * Separating background job queues from other purposes can improve performance under high load by isolating job queue operations.
    */
   backgroundJobsRedis?: MedplumRedisConfig;
+  shards?: Record<string, MedplumShardConfig>;
   emailProvider?: 'none' | 'awsses' | 'smtp';
   smtp?: MedplumSmtpConfig;
   /** Allow projects to configure their own SMTP transport via Project.secret entries. Default is `true`. */
@@ -70,13 +73,14 @@ export interface MedplumServerConfig {
   sseCustomerKey?: string;
   botLambdaRoleArn: string;
   botLambdaLayerName: string;
-  botCustomFunctionsEnabled?: boolean;
   /** Write each bot invocation's input to binary storage (e.g. S3) for debugging and analytics. Default is `true`. */
   storeBotInput?: boolean;
   logRequests?: boolean;
   logAuditEvents?: boolean;
   saveAuditEvents?: boolean;
   registerEnabled?: boolean;
+  /** When `false`, new users can still register but cannot create new projects. Default is `true`. */
+  newProjectRegistrationEnabled?: boolean;
   bcryptHashSalt: number;
   introspectionEnabled?: boolean;
   keepAliveTimeout?: number;
@@ -87,6 +91,11 @@ export interface MedplumServerConfig {
   heartbeatEnabled?: boolean;
   accurateCountThreshold: number;
   maxSearchOffset?: number;
+  /**
+   * Milliseconds subtracted from the time a bulk export starts reading to produce its `transactionTime`.
+   * Covers `lastUpdated` values assigned before their transaction committed, and read replica lag. Default is 60000.
+   */
+  bulkExportTransactionTimeMarginMs?: number;
   base64BinaryMaxBytes?: number;
   inlineAttachmentsMaxTotalBytes?: number;
   defaultSuperAdminEmail?: string;
@@ -103,9 +112,18 @@ export interface MedplumServerConfig {
   defaultAuthRateLimit?: number;
   defaultLoginRateLimit?: number;
   defaultMfaRateLimit?: number;
+  /**
+   * IP addresses exempt from the login rate limit. Requests from these addresses to login endpoints count
+   * against the auth rate limit instead. Entries use `AccessPolicy.ipAccessRule` syntax: exact IP, dotted prefix, or `*`
+   * (`*` exempts every IP from the login rate limit).
+   */
+  loginRateLimitExemptIps?: string[];
   /** Number of FHIR interaction rate limit units per minute users can consume by default; overridable by Project settings */
   defaultFhirQuota?: number;
-  /** Milliseconds of delay added per quota unit in async context, in lieu of consuming quota units. */
+  /**
+   * @deprecated Ignored. Async work no longer consumes FHIR quota or self-throttles; limit async load with
+   * `workers.bullmq.<workerName>.limiter` or `workers.bullmq.<workerName>.globalConcurrency` instead.
+   */
   asyncDelayScaling?: number;
   /** Optional config for global default for `maxUserWebSocketSubscriptions`; overridable by Project setting: `maxUserWebSocketSubscriptions` */
   defaultMaxUserWebSocketSubscriptions?: number;
@@ -144,7 +162,10 @@ export interface MedplumServerConfig {
    */
   cacheResourcesOnWrite?: boolean;
 
-  /** Flag to enable pre-commit subscriptions for the interceptor pattern (default: false) */
+  /**
+   * Flag to enable pre-commit subscriptions for the interceptor pattern (default: false)
+   * @deprecated Pre-commit subscriptions will be removed in the next major version.
+   */
   preCommitSubscriptionsEnabled?: boolean;
 
   /**
@@ -164,6 +185,9 @@ export interface MedplumServerConfig {
 
   /** Optional flag to enable the MCP server beta */
   mcpEnabled?: boolean;
+
+  /** Optional flag to enable the AI gateway */
+  aiGatewayEnabled?: boolean;
 
   /** Optional config for Fission.io bots */
   fission?: MedplumFissionConfig;
@@ -401,6 +425,13 @@ export interface MedplumBullmqConfig {
    */
   globalConcurrency?: number;
   /**
+   * Rate limit for a queue: at most `max` jobs are started per `duration` milliseconds (cluster-wide).
+   * Unlike `concurrency` (which is per-worker), this limit is enforced globally via Redis.
+   * When omitted, any previously-set global rate limit is removed.
+   * @see {@link https://docs.bullmq.io/guide/queues/global-rate-limit}
+   */
+  limiter?: RateLimiterOptions;
+  /**
    * Duration of the job lock in milliseconds while a worker is processing.
    * @see {@link https://docs.bullmq.io/guide/workers/stalled-jobs}
    */
@@ -425,6 +456,7 @@ export type WorkerName =
   | 'cron'
   | 'reindex'
   | 'batch'
+  | 'bulk-export'
   | 'post-deploy-migration'
   | 'set-accounts'
   | 'lambda-cleaner'
@@ -451,4 +483,11 @@ export interface MedplumFissionConfig {
   readonly environmentName: string;
   readonly routerHost: string;
   readonly routerPort: number;
+}
+
+export interface MedplumShardConfig {
+  /** Place new projects on this shard. Only one shard may set this; when none do, new projects go on the global shard. */
+  isDefaultShard?: boolean;
+  database: MedplumDatabaseConfig;
+  readonlyDatabase?: MedplumDatabaseConfig;
 }

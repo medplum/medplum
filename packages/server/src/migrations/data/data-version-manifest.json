@@ -128,52 +128,68 @@
     "requiredBefore": "5.1.0"
   },
   "v33": {
-    "serverVersion": "5.1.7"
+    "serverVersion": "5.1.7",
+    "requiredBefore": "6.0.0"
   },
   "v34": {
-    "serverVersion": "5.1.9"
+    "serverVersion": "5.1.9",
+    "requiredBefore": "6.0.0"
   },
   "v35": {
-    "serverVersion": "5.1.10"
+    "serverVersion": "5.1.10",
+    "requiredBefore": "6.0.0"
   },
   "v36": {
-    "serverVersion": "5.1.12"
+    "serverVersion": "5.1.12",
+    "requiredBefore": "6.0.0"
   },
   "v37": {
-    "serverVersion": "5.1.12"
+    "serverVersion": "5.1.12",
+    "requiredBefore": "6.0.0"
   },
   "v38": {
-    "serverVersion": "5.1.13"
+    "serverVersion": "5.1.13",
+    "requiredBefore": "6.0.0"
   },
   "v39": {
-    "serverVersion": "5.1.23"
+    "serverVersion": "5.1.23",
+    "requiredBefore": "6.0.0"
   },
   "v40": {
-    "serverVersion": "5.1.24"
+    "serverVersion": "5.1.24",
+    "requiredBefore": "6.0.0"
   },
   "v41": {
-    "serverVersion": "5.1.27"
+    "serverVersion": "5.1.27",
+    "requiredBefore": "6.0.0"
   },
   "v42": {
-    "serverVersion": "5.1.30"
+    "serverVersion": "5.1.30",
+    "requiredBefore": "6.0.0"
   },
   "v43": {
-    "serverVersion": "5.1.32"
+    "serverVersion": "5.1.32",
+    "requiredBefore": "6.0.0"
   },
   "v44": {
-    "serverVersion": "5.1.33"
+    "serverVersion": "5.1.33",
+    "requiredBefore": "6.0.0"
   },
   "v45": {
-    "serverVersion": "5.1.37"
+    "serverVersion": "5.1.37",
+    "requiredBefore": "6.0.0"
   },
   "v46": {
-    "serverVersion": "5.1.39"
+    "serverVersion": "5.1.39",
+    "requiredBefore": "6.0.0"
   },
   "v47": {
-    "serverVersion": "5.1.40"
+    "serverVersion": "5.1.40",
+    "requiredBefore": "6.0.0"
   },
   "v48": {
-    "serverVersion": "5.1.42"
+    "serverVersion": "5.1.42",
+    "requiredBefore": "6.0.0"
   },
   "v49": {
     "serverVersion": "5.1.43",
@@ -184,9 +200,43 @@
     "requiredBefore": "5.2.0"
   },
   "v51": {
-    "serverVersion": "5.2.1"
+    "serverVersion": "5.2.1",
+    "requiredBefore": "6.0.0"
   },
   "v52": {
-    "serverVersion": "5.2.2"
+    "serverVersion": "5.2.2",
+    "requiredBefore": "6.0.0"
+  },
+  "v53": {
+    "serverVersion": "5.2.11",
+    "requiredBefore": "6.0.0"
+  },
+  "v54": {
+    "serverVersion": "5.2.12",
+    "requiredBefore": "6.0.0"
+  },
+  "v55": {
+    "serverVersion": "5.2.14",
+    "requiredBefore": "6.0.0"
+  },
+  "v56": {
+    "serverVersion": "5.2.14",
+    "requiredBefore": "6.0.0"
+  },
+  "v57": {
+    "serverVersion": "5.2.16",
+    "requiredBefore": "6.0.0"
+  },
+  "v58": {
+    "serverVersion": "5.3.0",
+    "requiredBefore": "6.0.0"
+  },
+  "v59": {
+    "serverVersion": "5.3.0",
+    "requiredBefore": "6.0.0"
+  },
+  "v60": {
+    "serverVersion": "5.3.0",
+    "requiredBefore": "6.0.0"
   }
 }

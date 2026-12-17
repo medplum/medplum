@@ -1832,4 +1832,4 @@ export async function run(client: PoolClient): Promise<void> {
   await fns.query(client, actions, 'ALTER TABLE IF EXISTS "Agent" ADD COLUMN IF NOT EXISTS "___tagSort" TEXT');
   await fns.query(client, actions, 'ALTER TABLE IF EXISTS "Agent" ADD COLUMN IF NOT EXISTS "__identifierSort" TEXT');
   await fns.query(client, actions, 'ALTER TABLE IF EXISTS "Agent" ADD COLUMN IF NOT EXISTS "___compartmentIdentifierSort" TEXT');
-}
+};

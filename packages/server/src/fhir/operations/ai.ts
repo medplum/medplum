@@ -4,8 +4,11 @@ import { allOk, badRequest, forbidden, isOk, normalizeErrorString, OperationOutc
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { OperationDefinitionParameter, ParametersParameter } from '@medplum/fhirtypes';
 import type { Response as ExpressResponse, Request } from 'express';
+import { isSupportedAiCaller } from '../../ai/access';
 import type { AiApi, AiContext, AiResult } from '../../ai/openai';
 import { callOpenAi, streamOpenAi } from '../../ai/openai';
+import { getAiProvider } from '../../ai/provider';
+import type { AiProvider } from '../../ai/types';
 import { getAuthenticatedContext } from '../../context';
 import { getLogger } from '../../logger';
 import { sendOutcome } from '../outcomes';
@@ -131,15 +134,19 @@ export async function aiOperation(
     return [forbidden];
   }
 
-  const apiKey = ctx.project.secret?.find((s) => s.name === 'OPENAI_API_KEY')?.valueString;
-  if (!apiKey) {
-    return [badRequest('OpenAI API key not configured in project secrets')];
+  if (!isSupportedAiCaller(ctx.profile.reference, ctx.login)) {
+    return [forbidden];
   }
 
-  let baseUrl = ctx.project.secret?.find((s) => s.name === 'LLM_BASE_URL')?.valueString ?? 'https://api.openai.com/v1';
-  // Strip any trailing slashes without a regex to avoid backtracking concerns
-  while (baseUrl.endsWith('/')) {
-    baseUrl = baseUrl.slice(0, -1);
+  const provider = getAiProvider(ctx.project);
+  if (!provider?.openai) {
+    return [
+      badRequest(
+        provider
+          ? "The project's AI provider does not support the OpenAI Chat Completions API"
+          : 'No AI provider is configured for this project'
+      ),
+    ];
   }
 
   const params = parseInputParameters<AIOperationParameters>(operation, req);
@@ -182,8 +189,7 @@ export async function aiOperation(
     temperature: params.temperature,
     reasoningEffort: params.reasoning_effort,
     api: params.api,
-    apiKey,
-    baseUrl,
+    transport: provider.openai,
   };
 
   if (acceptsStreaming) {
@@ -197,7 +203,7 @@ export async function aiOperation(
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders();
 
-    await streamToClient(context, res);
+    await streamToClient(context, provider, res);
     res.end();
 
     // Return undefined for streaming - response already sent
@@ -207,7 +213,14 @@ export async function aiOperation(
   try {
     return buildParametersResponse(await callOpenAi(context));
   } catch (error) {
-    return [badRequest('Failed to call AI API: ' + (error as Error).message)];
+    const providerError = provider.toError(error);
+    const details = { model: context.model, status: providerError.status, error };
+    if (providerError.misconfigured) {
+      getLogger().error('AI request failed', details);
+    } else {
+      getLogger().warn('AI request failed', details);
+    }
+    return [badRequest('Failed to call AI API: ' + providerError.message)];
   }
 }
 
@@ -225,9 +238,10 @@ export async function aiOperation(
  * on a stream that never terminates. Failures are reported in-band as an `{ error }` frame and
  * the stream is always closed with `[DONE]`.
  * @param context - The request and its credentials
+ * @param provider - The project's AI provider, which converts its errors for the client
  * @param res - Express response to write SSE data to
  */
-async function streamToClient(context: AiContext, res: ExpressResponse): Promise<void> {
+async function streamToClient(context: AiContext, provider: AiProvider, res: ExpressResponse): Promise<void> {
   try {
     await streamOpenAi(context, (event) => {
       let frame: Record<string, unknown>;
@@ -247,7 +261,7 @@ async function streamToClient(context: AiContext, res: ExpressResponse): Promise
     });
   } catch (error) {
     getLogger().error('AI streaming failed', { error });
-    res.write(`data: ${JSON.stringify({ error: normalizeErrorString(error) })}\n\n`);
+    res.write(`data: ${JSON.stringify({ error: provider.toError(error).message })}\n\n`);
   }
   res.write('data: [DONE]\n\n');
   res.flush();
