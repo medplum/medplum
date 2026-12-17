@@ -70,7 +70,11 @@ export interface SecurityHealthCheckState {
   readonly run: () => void;
 }
 
-const SECURITY_REPORT_TYPE_TEXT = 'Security health check report';
+/** The `DocumentReference.type` code the server gives a saved security report. */
+export const SECURITY_REPORT_TYPE = {
+  system: 'https://medplum.com/fhir/CodeSystem/document-type',
+  code: 'security-health-check-report',
+} as const;
 
 /**
  * Shows the project's latest saved security report, and runs the security health check on the server to save a
@@ -139,7 +143,11 @@ async function readLatestReport(
 ): Promise<SecurityReport | undefined> {
   const doc = await medplum.searchOne(
     'DocumentReference',
-    { _project: projectId, 'type:text': SECURITY_REPORT_TYPE_TEXT, _sort: '-date' },
+    {
+      _project: projectId,
+      type: `${SECURITY_REPORT_TYPE.system}|${SECURITY_REPORT_TYPE.code}`,
+      _sort: '-date',
+    },
     { signal }
   );
   if (doc?.meta?.author?.reference !== 'system') {
