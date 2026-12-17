@@ -591,22 +591,6 @@
             }
           },
           {
-            "id" : "Project.defaultPatientAccessPolicy",
-            "path" : "Project.defaultPatientAccessPolicy",
-            "definition" : "@deprecated Use defaultAccessPolicies instead. The default access policy for patients using open registration.",
-            "min" : 0,
-            "max" : "1",
-            "type" : [{
-              "code" : "Reference",
-              "targetProfile" : ["https://medplum.com/fhir/StructureDefinition/AccessPolicy"]
-            }],
-            "base" : {
-              "path" : "Project.defaultPatientAccessPolicy",
-              "min" : 0,
-              "max" : "1"
-            }
-          },
-          {
             "id" : "Project.setting",
             "path" : "Project.setting",
             "definition" : "Option or parameter that can be adjusted within the Medplum Project to customize its behavior.",

@@ -1831,7 +1831,7 @@ describe('Admin Invite', () => {
     expect(normalizeErrorString(res2.body)).toStrictEqual('User is already a member of this project');
   });
 
-  test('Invite Patient applies defaultPatientAccessPolicy when no explicit policy', () =>
+  test('Invite Patient applies the Patient default access policy when no explicit policy', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
@@ -1843,7 +1843,7 @@ describe('Admin Invite', () => {
       });
       const projectWithDefault = await systemRepo.updateResource({
         ...project,
-        defaultPatientAccessPolicy: createReference(defaultAccessPolicy),
+        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(defaultAccessPolicy) }],
       });
 
       const { membership } = await inviteUser({
@@ -1858,7 +1858,7 @@ describe('Admin Invite', () => {
       expect(membership.accessPolicy?.reference).toBe(getReferenceString(defaultAccessPolicy));
     }));
 
-  test('Invite Patient uses explicit access policy over defaultPatientAccessPolicy', () =>
+  test('Invite Patient uses explicit access policy over the Patient default access policy', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
@@ -1876,7 +1876,7 @@ describe('Admin Invite', () => {
       });
       const projectWithDefault = await systemRepo.updateResource({
         ...project,
-        defaultPatientAccessPolicy: createReference(defaultAccessPolicy),
+        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(defaultAccessPolicy) }],
       });
 
       const { membership } = await inviteUser({
@@ -1892,7 +1892,7 @@ describe('Admin Invite', () => {
       expect(membership.accessPolicy?.reference).toBe(getReferenceString(explicitAccessPolicy));
     }));
 
-  test('Invite Patient without explicit policy and no defaultPatientAccessPolicy', () =>
+  test('Invite Patient without explicit policy and no Patient default access policy', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
 
@@ -1908,7 +1908,7 @@ describe('Admin Invite', () => {
       expect(membership.accessPolicy).toBeUndefined();
     }));
 
-  test('Invite Practitioner does not apply defaultPatientAccessPolicy', () =>
+  test('Invite Practitioner does not apply the Patient default access policy', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
@@ -1920,7 +1920,7 @@ describe('Admin Invite', () => {
       });
       const projectWithDefault = await systemRepo.updateResource({
         ...project,
-        defaultPatientAccessPolicy: createReference(defaultAccessPolicy),
+        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(defaultAccessPolicy) }],
       });
 
       const { membership } = await inviteUser({
@@ -1935,7 +1935,7 @@ describe('Admin Invite', () => {
       expect(membership.accessPolicy).toBeUndefined();
     }));
 
-  test('Invite RelatedPerson does not apply defaultPatientAccessPolicy', () =>
+  test('Invite RelatedPerson does not apply the Patient default access policy', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
@@ -1958,7 +1958,7 @@ describe('Admin Invite', () => {
       });
       const projectWithDefault = await systemRepo.updateResource({
         ...project,
-        defaultPatientAccessPolicy: createReference(defaultAccessPolicy),
+        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(defaultAccessPolicy) }],
       });
 
       const { membership } = await inviteUser({
@@ -2244,60 +2244,27 @@ describe('Admin Invite', () => {
       expect(profile.resourceType).toStrictEqual('Practitioner');
     }));
 
-  test('Invite Patient prefers defaultAccessPolicies over legacy defaultPatientAccessPolicy', () =>
+  test('Invite Patient ignores default access policies for other profile types', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
-      const legacyPolicy = await systemRepo.createResource<AccessPolicy>({
+      const relatedPersonPolicy = await systemRepo.createResource<AccessPolicy>({
         resourceType: 'AccessPolicy',
-        name: 'Legacy Patient Policy',
+        name: 'RelatedPerson Policy',
         resource: [{ resourceType: 'Patient' }],
       });
-      const newPolicy = await systemRepo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        name: 'New Patient Policy',
-        resource: [{ resourceType: 'Patient' }],
-      });
-      const projectWithBoth = await systemRepo.updateResource({
+      const projectWithRelatedPersonOnly = await systemRepo.updateResource({
         ...project,
-        defaultPatientAccessPolicy: createReference(legacyPolicy),
-        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(newPolicy) }],
-      });
-
-      const { membership } = await inviteUser({
-        project: projectWithBoth,
-        resourceType: 'Patient',
-        firstName: 'Bob',
-        lastName: 'Jones',
-        externalId: randomUUID(),
-        sendEmail: false,
-      });
-
-      expect(membership.accessPolicy?.reference).toBe(getReferenceString(newPolicy));
-    }));
-
-  test('Invite Patient falls back to legacy defaultPatientAccessPolicy when not in defaultAccessPolicies', () =>
-    withTestContext(async () => {
-      const { project } = await createTestProject();
-      const systemRepo = await getProjectSystemRepo(project);
-      const legacyPolicy = await systemRepo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        name: 'Legacy Patient Policy',
-        resource: [{ resourceType: 'Patient' }],
-      });
-      const projectWithLegacyOnly = await systemRepo.updateResource({
-        ...project,
-        defaultPatientAccessPolicy: createReference(legacyPolicy),
         defaultAccessPolicies: [
           {
             profileType: 'RelatedPerson',
-            accessPolicy: createReference(legacyPolicy),
+            accessPolicy: createReference(relatedPersonPolicy),
           },
         ],
       });
 
       const { membership } = await inviteUser({
-        project: projectWithLegacyOnly,
+        project: projectWithRelatedPersonOnly,
         resourceType: 'Patient',
         firstName: 'Bob',
         lastName: 'Jones',
@@ -2305,7 +2272,7 @@ describe('Admin Invite', () => {
         sendEmail: false,
       });
 
-      expect(membership.accessPolicy?.reference).toBe(getReferenceString(legacyPolicy));
+      expect(membership.accessPolicy).toBeUndefined();
     }));
 
   test('Invite RelatedPerson applies defaultAccessPolicies with patient parameter', () =>

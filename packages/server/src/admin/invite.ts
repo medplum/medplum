@@ -38,7 +38,7 @@ import { getConfig } from '../config/loader';
 import { getAuthenticatedContext, tryGetRequestContext } from '../context';
 import { sendEmail } from '../email/email';
 import { getAllowedProjects, getRepoForProjects, readReferenceInProjects } from '../fhir/accesspolicy';
-import { getDefaultAccessPolicy, getDefaultPatientAccessPolicy } from '../fhir/default-access-policies';
+import { getDefaultAccessPolicy } from '../fhir/default-access-policies';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
 import { sendFhirResponse } from '../fhir/response';
@@ -496,7 +496,7 @@ async function upsertProjectMembership(
   // Patients only. RelatedPerson and Practitioner invites are unchanged.
   // Also applies on upsert when no policy is provided in the request.
   if (request.resourceType === 'Patient' && !partialMembership.accessPolicy && !partialMembership.access?.length) {
-    const defaultPolicy = getDefaultPatientAccessPolicy(project);
+    const defaultPolicy = getDefaultAccessPolicy(project, 'Patient');
     if (defaultPolicy) {
       partialMembership.accessPolicy = defaultPolicy;
     }

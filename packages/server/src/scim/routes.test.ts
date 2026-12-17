@@ -54,7 +54,10 @@ describe('SCIM Routes', () => {
     // Update project with default access policy
     await systemRepo.updateResource({
       ...registration.project,
-      defaultPatientAccessPolicy: createReference(accessPolicy),
+      defaultAccessPolicies: [
+        ...(registration.project.defaultAccessPolicies?.filter((p) => p.profileType !== 'Patient') ?? []),
+        { profileType: 'Patient', accessPolicy: createReference(accessPolicy) },
+      ],
     });
   });
 

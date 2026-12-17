@@ -99,11 +99,9 @@ describe('Project $init', () => {
     expect(isUUID(project.id)).toBe(true);
     expect(project.owner).toStrictEqual(createReference(owner));
 
-    // Open patient registration is disabled by default
     const updatedProject = await withTestContext(() =>
       getGlobalSystemRepo().readResource<Project>('Project', project.id)
     );
-    expect(updatedProject.defaultPatientAccessPolicy).toBeUndefined();
 
     // Every profile type gets its own default policy instance
     const defaults = updatedProject.defaultAccessPolicies ?? [];
