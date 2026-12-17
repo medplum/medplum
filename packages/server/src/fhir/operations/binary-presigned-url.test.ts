@@ -6,10 +6,12 @@ import type { Binary, Parameters } from '@medplum/fhirtypes';
 import express from 'express';
 import type { Server } from 'node:http';
 import request from 'supertest';
+import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import type { ServerConfig } from '../../config/utils';
 import { addTestUser, createTestProject, initTestAuth } from '../../test.setup';
+import { getProjectSystemRepo, Repository } from '../repo';
 
 const app = express();
 
@@ -105,6 +107,103 @@ describe('Binary/$presigned-url', () => {
       .auth(accessToken, { type: 'bearer' })
       .send();
     expect(writeUrlRes).toHaveStatus(403);
+  });
+
+  test('Upload link writes a new version and runs writeConstraint', async () => {
+    const testAgent = request(server);
+    config.storageBaseUrl = testAgent.get('/').url + 'storage/';
+
+    const createRes = await testAgent
+      .post('/fhir/R4/Binary')
+      .auth(accessToken, { type: 'bearer' })
+      .set('Content-Type', 'text/plain')
+      .send('original');
+    expect(createRes).toHaveStatus(201);
+    const binary = createRes.body as WithId<Binary>;
+
+    const writeUrlRes = await testAgent
+      .get(`/fhir/R4/Binary/${binary.id}/$presigned-url?upload=true`)
+      .auth(accessToken, { type: 'bearer' });
+    expect(writeUrlRes).toHaveStatus(200);
+    const writeUrl = new URL((writeUrlRes.body as Parameters).parameter?.[0]?.valueUri as string);
+    expect(writeUrl.pathname).not.toContain(binary.meta?.versionId as string);
+
+    const uploadRes = await testAgent
+      .put(writeUrl.pathname + writeUrl.search)
+      .set('Content-Type', 'text/plain')
+      .send('replaced');
+    expect(uploadRes).toHaveStatus(200);
+
+    const historyRes = await testAgent
+      .get(`/fhir/R4/Binary/${binary.id}/_history/${binary.meta?.versionId}`)
+      .auth(accessToken, { type: 'bearer' });
+    expect(historyRes.text).toBe('original');
+    const updatedRes = await testAgent.get(`/fhir/R4/Binary/${binary.id}`).auth(accessToken, { type: 'bearer' });
+    expect(updatedRes.text).toBe('replaced');
+
+    const { project } = await createTestProject();
+    const member = await addTestUser(project, {
+      accessPolicy: {
+        resourceType: 'AccessPolicy',
+        resource: [
+          {
+            resourceType: 'Binary',
+            writeConstraint: [{ language: 'text/fhirpath', expression: '%before.exists().not()' }],
+          },
+        ],
+      },
+    });
+    const memberBinaryRes = await testAgent
+      .post('/fhir/R4/Binary')
+      .auth(member.accessToken, { type: 'bearer' })
+      .set('Content-Type', 'text/plain')
+      .send('original');
+    expect(memberBinaryRes).toHaveStatus(201);
+    const constrainedRes = await testAgent
+      .get(`/fhir/R4/Binary/${memberBinaryRes.body.id}/$presigned-url?upload=true`)
+      .auth(member.accessToken, { type: 'bearer' });
+    expect(constrainedRes).toHaveStatus(403);
+  });
+
+  test('Upload link does not revert a concurrent update', async () => {
+    const createRes = await request(server)
+      .post('/fhir/R4/Binary')
+      .auth(accessToken, { type: 'bearer' })
+      .set('Content-Type', 'text/plain')
+      .send('original');
+    expect(createRes).toHaveStatus(201);
+    const binary = createRes.body as WithId<Binary>;
+
+    // Commit another update right after the operation reads the Binary
+    let armed = true;
+    const readResource = Repository.prototype.readResource;
+    const readSpy = vi.spyOn(Repository.prototype, 'readResource').mockImplementation(async function (
+      this: Repository,
+      ...args
+    ) {
+      const result = await readResource.apply(this, args);
+      if (armed && args[0] === 'Binary' && args[1] === binary.id) {
+        armed = false;
+        const systemRepo = await getProjectSystemRepo(result.meta?.project as string);
+        await systemRepo.updateResource<Binary>({ ...(result as Binary), contentType: 'application/json' });
+      }
+      return result;
+    });
+    try {
+      const res = await request(server)
+        .get(`/fhir/R4/Binary/${binary.id}/$presigned-url?upload=true`)
+        .auth(accessToken, { type: 'bearer' });
+      expect(res).toHaveStatus(412);
+    } finally {
+      readSpy.mockRestore();
+    }
+    expect(armed).toBe(false);
+
+    const currentRes = await request(server)
+      .get(`/fhir/R4/Binary/${binary.id}`)
+      .auth(accessToken, { type: 'bearer' })
+      .set('Accept', 'application/fhir+json');
+    expect((currentRes.body as Binary).contentType).toBe('application/json');
   });
 
   test('Linked project cannot generate upload link', async () => {
