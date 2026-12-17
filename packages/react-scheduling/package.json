@@ -68,6 +68,7 @@
   "devDependencies": {
     "@fullcalendar/react": "7.1.5",
     "@mantine/core": "8.3.18",
+    "@mantine/dates": "8.3.18",
     "@mantine/hooks": "8.3.18",
     "@mantine/notifications": "8.3.18",
     "@medplum/core": "5.2.21",
@@ -87,6 +88,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
     "clsx": "2.1.1",
+    "dayjs": "1.11.23",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sinon": "22.1.0",
