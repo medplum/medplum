@@ -44,7 +44,7 @@ For example, this policy limits an admin to managing non-admin Practitioner memb
     { "resourceType": "*" },
     {
       "resourceType": "ProjectMembership",
-      "criteria": "ProjectMembership?profile-type=Practitioner&admin=false",
+      "criteria": "ProjectMembership?profile-type=Practitioner&admin:not=true",
       "readonlyFields": ["admin", "accessPolicy", "access"]
     },
     { "resourceType": "AccessPolicy", "readonly": true }
@@ -54,9 +54,13 @@ For example, this policy limits an admin to managing non-admin Practitioner memb
 
 An entry whose `compartment` has no single literal `reference` (such as `Patient/123`) grants nothing for that type.
 
-**Known limitation:** some admin endpoints check only the `admin` flag and write with system privileges, so explicit entries do not restrict them:
+Use `admin:not=true` rather than `admin=false`: memberships created without an `admin` value, such as those from [invites](/docs/app/invite) that do not set it, do not match `admin=false`.
 
-- Not restricted at all: [inviting users](/docs/app/invite), `POST /admin/projects/setpassword`, `User/$update-email`, [on-behalf-of](/docs/auth/on-behalf-of) requests, and creating Bots and ClientApplications.
+An admin cannot create a resource that sets one of an explicit entry's `readonlyFields` or `hiddenFields` (other than `id` and `meta`). The fields are removed when the request body sets `meta.project` to the admin's project; otherwise, the create is rejected.
+
+**Known limitation:** some admin endpoints check only the `admin` flag and then bypass the access policy, so explicit entries do not restrict them:
+
+- Not restricted at all: [inviting users](/docs/app/invite), `POST /admin/projects/setpassword`, `User/$update-email`, [on-behalf-of](/docs/auth/on-behalf-of) requests, creating Bots and ClientApplications, the [SCIM Users](/docs/api/scim/users) endpoints, and [`$expunge`](/docs/api/fhir/operations/expunge) of a single resource.
 - Restricted only for reading the target: removing a member with a project-scoped User, `members/:id/mfa/reset`, `members/:id/resetpassword`, and `User/$rescope`. The target must be readable under the narrowed grant, but read access is enough to perform these actions.
 
 {{< /note >}}

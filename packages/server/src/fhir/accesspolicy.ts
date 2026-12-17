@@ -449,10 +449,38 @@ function intersectAdminRule(
     result.hiddenFields = hiddenFields;
   }
   const writeConstraint = [...(systemRule.writeConstraint ?? []), ...(explicit.writeConstraint ?? [])];
+  if (interaction.includes('create')) {
+    writeConstraint.push(...emptyOnCreateConstraints([...readonlyFields, ...hiddenFields]));
+  }
   if (writeConstraint.length > 0) {
     result.writeConstraint = writeConstraint;
   }
   return result;
+}
+
+// One element name per path part, with an optional choice type suffix or primitive extension prefix
+const fieldPathPart = /^_?[A-Za-z][A-Za-z0-9]*(\[x\])?$/;
+
+/**
+ * Returns write constraints that require the fields to be absent from a created resource.
+ * On create, the repository removes an entry's readonly and hidden fields only if the request body already matches the
+ * entry's criteria. The system rules' `_project` criteria match `meta.project`, which the server assigns after that, so
+ * a body without `meta.project` would keep the fields. Write constraints are checked on the resource as stored.
+ * @param fields - The entry's readonly and hidden fields.
+ * @returns One write constraint per field the client can set.
+ */
+function emptyOnCreateConstraints(fields: string[]): Expression[] {
+  const constraints: Expression[] = [];
+  for (const field of fields) {
+    const parts = field.split('.');
+    // The server assigns id and meta on create. Other paths name no element, so there is nothing to remove.
+    if (parts[0] === 'id' || parts[0] === 'meta' || !parts.every((part) => fieldPathPart.test(part))) {
+      continue;
+    }
+    const path = parts.map((part) => '`' + part.replace('[x]', '') + '`').join('.');
+    constraints.push({ language: 'text/fhirpath', expression: `%before.exists() or ${path}.empty()` });
+  }
+  return constraints;
 }
 
 /**

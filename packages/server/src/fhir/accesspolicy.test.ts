@@ -3448,12 +3448,13 @@ describe('AccessPolicy', () => {
           resource: [
             {
               resourceType: 'ProjectMembership',
-              criteria: 'ProjectMembership?profile-type=Practitioner&admin=false',
+              criteria: 'ProjectMembership?profile-type=Practitioner&admin:not=true',
               readonlyFields: ['admin', 'accessPolicy', 'access'],
             },
             { resourceType: 'AccessPolicy', readonly: true },
             { resourceType: 'User', readonly: true },
             { resourceType: 'Patient', readonly: true },
+            { resourceType: 'Practitioner', readonly: true },
           ],
         },
       });
@@ -3465,6 +3466,12 @@ describe('AccessPolicy', () => {
         user: { reference: 'User/' + randomUUID() },
         profile: { reference: 'Practitioner/' + randomUUID() },
         admin: false,
+      });
+      const practNoAdmin = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: { reference: 'User/' + randomUUID() },
+        profile: { reference: 'Practitioner/' + randomUUID() },
       });
       const practAdmin = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
@@ -3490,12 +3497,13 @@ describe('AccessPolicy', () => {
 
       // Only non-admin Practitioner memberships are visible
       const memberships = await repo.searchResources<ProjectMembership>({ resourceType: 'ProjectMembership' });
-      expect(memberships.map((m) => m.id)).toContainExactly([pract.id]);
+      expect(memberships.map((m) => m.id)).toContainExactly([pract.id, practNoAdmin.id]);
       await expect(repo.readResource('ProjectMembership', practAdmin.id)).rejects.toThrow();
 
-      // Allowed updates succeed; admin=false survives the readonly field restore
+      // Allowed updates succeed
       const updated = await repo.updateResource<ProjectMembership>({ ...pract, externalId: randomUUID() });
       expect(updated.meta?.versionId).not.toStrictEqual(pract.meta?.versionId);
+      await expect(repo.updateResource({ ...practNoAdmin, externalId: randomUUID() })).resolves.toBeDefined();
 
       // Readonly field change is a no-op
       const promoted = await repo.updateResource<ProjectMembership>({ ...updated, admin: true });
@@ -3519,6 +3527,28 @@ describe('AccessPolicy', () => {
         })
       ).rejects.toThrow('Forbidden');
       await expect(repo.deleteResource('ProjectMembership', practAdmin.id)).rejects.toThrow();
+
+      // Readonly fields on create are removed when the body names the project, and rejected when the server assigns it
+      const practitioner = await systemRepo.createResource<Practitioner>({
+        resourceType: 'Practitioner',
+        meta: { project: project.id },
+      });
+      const newMembership: ProjectMembership = {
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: createReference(user),
+        profile: createReference(practitioner),
+      };
+      await expect(
+        repo.createResource<ProjectMembership>({ ...newMembership, accessPolicy: createReference(accessPolicy) })
+      ).rejects.toThrow('Forbidden');
+      const cleared = await repo.createResource<ProjectMembership>({
+        ...newMembership,
+        meta: { project: project.id },
+        accessPolicy: createReference(accessPolicy),
+      });
+      expect(cleared.accessPolicy).toBeUndefined();
+      await expect(repo.createResource<ProjectMembership>(newMembership)).resolves.toBeDefined();
 
       // Read-only AccessPolicy: the admin cannot widen their own policy
       const policy = await repo.readResource<AccessPolicy>('AccessPolicy', accessPolicy.id);
