@@ -47,6 +47,9 @@ jobs:
           echo "TURBO_TEAM=${{ secrets.TURBO_TEAM }}" >> $GITHUB_ENV
           echo "TURBO_CACHE=remote:rw" >> $GITHUB_ENV
 
+      - name: Install npm from packageManager
+        uses: ./.github/actions/install-npm
+
       - name: Install dependencies
         run: npm ci
 
