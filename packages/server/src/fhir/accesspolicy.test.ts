@@ -2695,15 +2695,28 @@ describe('AccessPolicy', () => {
         })
       );
 
-      test('Patient links may reference only the patient', () =>
+      test('Patient links are not saved', () =>
         withTestContext(async () => {
           const repo = await login(profileType);
           const stored = await repo.readReference(patient);
 
-          await expect(
-            repo.updateResource({ ...stored, link: [{ other: otherPatient, type: 'seealso' }] })
-          ).rejects.toThrow('Forbidden');
-          await expect(repo.updateResource({ ...stored, active: true })).resolves.toBeDefined();
+          const updated = await repo.updateResource({ ...stored, link: [{ other: otherPatient, type: 'seealso' }] });
+          expect(updated.link).toBeUndefined();
+        }));
+
+      test('Patient with links set by staff can update the rest of their record', () =>
+        withTestContext(async () => {
+          const links: Patient['link'] = [{ other: otherPatient, type: 'replaces' }];
+          const stored = await adminRepo.updateResource({ ...(await adminRepo.readReference(patient)), link: links });
+          const repo = await login(profileType);
+
+          const updated = await repo.updateResource({
+            ...stored,
+            link: [],
+            telecom: [{ system: 'phone', value: '555-0100' }],
+          });
+          expect(updated.telecom).toStrictEqual([{ system: 'phone', value: '555-0100' }]);
+          expect(updated.link).toStrictEqual(links);
         }));
     });
 

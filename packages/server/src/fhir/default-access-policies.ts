@@ -297,11 +297,9 @@ function patientCompartmentResources(communication: AccessPolicyResource[]): Acc
   const carePatients = noNewPatientReferenced(['subject', 'participant.member']);
   const coveragePatients = noNewPatientReferenced(['policyHolder', 'subscriber', 'beneficiary', 'payor']);
   return [
-    {
-      resourceType: 'Patient',
-      criteria: 'Patient?_id=%patient.id',
-      writeConstraint: [onlyPatientReferenced('link.other')],
-    },
+    // Links to other Patient records, such as those added when duplicates are merged, are managed by staff. A patient
+    // can still update the rest of their record while it has links.
+    { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id', readonlyFields: ['link'] },
     {
       resourceType: 'AllergyIntolerance',
       criteria: 'AllergyIntolerance?_compartment=%patient',
