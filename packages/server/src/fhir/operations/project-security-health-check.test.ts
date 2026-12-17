@@ -24,7 +24,7 @@ import { getBinaryStorage } from '../../storage/loader';
 import { addTestUser, createTestProject, waitForAsyncJob, withTestContext } from '../../test.setup';
 import { readStreamToString } from '../../util/streams';
 import { getProjectSystemRepo, Repository } from '../repo';
-import { MAX_FILTERED_SEARCH_PAGES } from './project-security-health-check';
+import { MAX_FILTERED_SEARCH_PAGES, SECURITY_REPORT_TYPE } from './project-security-health-check';
 import type { SecurityReport } from './utils/security-health-check';
 import { SECRET_MAX_AGE_DAYS } from './utils/security-health-check';
 
@@ -45,6 +45,7 @@ async function readSavedBinary(projectId: string, job: AsyncJob): Promise<WithId
   const doc = await systemRepo.readReference<DocumentReference>({ reference });
   const binary = await systemRepo.readReference<Binary>({ reference: doc.content[0].attachment.url });
   expect(doc.meta?.project).toBe(projectId);
+  expect(doc.type).toEqual(SECURITY_REPORT_TYPE);
   expect(binary.meta?.project).toBe(projectId);
   return binary;
 }
