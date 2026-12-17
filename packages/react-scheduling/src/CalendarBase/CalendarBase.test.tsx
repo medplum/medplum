@@ -305,6 +305,41 @@ describe('CalendarBase', () => {
       expect(range.end.getTime()).toBeGreaterThan(target.getTime());
     });
 
+    test('jumps to the day picked from the title', async () => {
+      const onRangeChange = vi.fn();
+      setup({ eventSources: [], onRangeChange, initialView: 'timeGridDay' });
+      const day = now.getDate() === 15 ? 16 : 15;
+      const target = new Date(now.getFullYear(), now.getMonth(), day);
+
+      await userEvent.click(screen.getByRole('button', { name: /\d{4}/ }));
+      await userEvent.click(
+        screen.getByRole('button', {
+          name: `${day} ${target.toLocaleString('en-US', { month: 'long' })} ${target.getFullYear()}`,
+        })
+      );
+
+      expect(onRangeChange.mock.lastCall?.[0].start.getTime()).toBe(target.getTime());
+      expect(screen.getByLabelText('View')).toHaveValue('timeGridDay');
+    });
+
+    test('marks only the weekdays on show in the Weekdays view', async () => {
+      setup({ eventSources: [], initialView: 'timeGridWeekdays' });
+      const dayOfWeek = (offset: number): HTMLElement => {
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + offset);
+        return screen.getByRole('button', {
+          name: `${d.getDate()} ${d.toLocaleString('en-US', { month: 'long' })} ${d.getFullYear()}`,
+        });
+      };
+
+      await userEvent.click(screen.getByRole('button', { name: /\d{4}/ }));
+
+      expect(dayOfWeek(0)).not.toHaveAttribute('data-in-range');
+      expect(dayOfWeek(1)).toHaveAttribute('data-selected');
+      expect(dayOfWeek(3)).toHaveAttribute('data-in-range');
+      expect(dayOfWeek(5)).toHaveAttribute('data-selected');
+      expect(dayOfWeek(6)).not.toHaveAttribute('data-in-range');
+    });
+
     test('navigates to previous period when clicking prev button', async () => {
       const onRangeChange = vi.fn();
       setup({ eventSources: [], onRangeChange });
