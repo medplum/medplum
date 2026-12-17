@@ -24,6 +24,7 @@ import type {
   Bundle,
   BundleEntry,
   ClientApplication,
+  CodeableConcept,
   DocumentReference,
   Parameters,
   Patient,
@@ -68,7 +69,17 @@ const MAX_CONCURRENT_READS = 5;
 export const MAX_FILTERED_SEARCH_PAGES = 10;
 const PERSON_PROFILE_TYPES: readonly ResourceType[] = ['Patient', 'Practitioner', 'RelatedPerson'];
 
-export const SECURITY_REPORT_TYPE_TEXT = 'Security health check report';
+/** The `DocumentReference.type` of a saved security report. */
+export const SECURITY_REPORT_TYPE: CodeableConcept = {
+  coding: [
+    {
+      system: 'https://medplum.com/fhir/CodeSystem/document-type',
+      code: 'security-health-check-report',
+      display: 'Security health check report',
+    },
+  ],
+  text: 'Security health check report',
+};
 
 type PersonProfile = Patient | Practitioner | RelatedPerson;
 
@@ -226,7 +237,7 @@ async function saveReport(
     resourceType: 'DocumentReference',
     meta,
     status: 'current',
-    type: { text: SECURITY_REPORT_TYPE_TEXT },
+    type: SECURITY_REPORT_TYPE,
     date: checkedAt,
     author: author ? [author] : undefined,
     content: [
