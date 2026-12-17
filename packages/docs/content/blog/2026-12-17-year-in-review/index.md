@@ -64,6 +64,16 @@ SOFTWARE.
   min-width: 0;
   padding: clamp(32px, 5.7cqi, 46px) var(--yr-inset);
 }
+/* Align illustrations, numbers, labels and descriptions across each row when labels wrap. */
+@supports (grid-template-rows: subgrid) {
+  .yr-stats .yr-tile {
+    display: grid;
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+}
 .yr-stats .card.yr-tile {
   border: 0;
   border-radius: 0;
@@ -148,20 +158,17 @@ SOFTWARE.
   }
 }
 .yr-stats .yr-count {
-  display: flex;
-  align-items: baseline;
   white-space: nowrap;
   color: var(--yr-value);
-  font-size: clamp(2.65rem, 9.9cqi, 4.95rem);
-  line-height: 1.08;
+  font-size: clamp(2.35rem, 8.85cqi, 4.45rem);
+  font-weight: 600;
+  font-variant-numeric: normal;
+  letter-spacing: normal;
+  line-height: 1.12;
   margin-bottom: 16px;
 }
 .yr-stats .yr-feature .yr-count {
   color: var(--yr-accent);
-}
-.yr-stats .yr-tile:nth-child(-n + 3) .yr-count {
-  font-size: clamp(2.35rem, 8.45cqi, 4.23rem);
-  line-height: 1.2;
 }
 .yr-stats .yr-label {
   display: block;
@@ -212,12 +219,8 @@ SOFTWARE.
     display: block;
   }
   .yr-stats .yr-count {
-    font-size: clamp(2rem, 13.85cqi, 4.2rem);
+    font-size: min(12.45cqi, 3.72rem);
     margin-bottom: 12px;
-  }
-  .yr-stats .yr-tile:nth-child(-n + 3) .yr-count {
-    font-size: min(12.1cqi, 3.6rem);
-    line-height: 1.2;
   }
   .yr-stats .yr-label {
     font-size: clamp(0.865rem, 4.15cqi, 1.14rem);
@@ -230,9 +233,6 @@ SOFTWARE.
 @container (width <= 290px) {
   .yr-stats .stats-bento {
     --yr-inset: 10px;
-  }
-  .yr-stats .yr-count {
-    font-size: 13.35cqi;
   }
   .yr-stats .yr-label {
     font-size: 0.84rem;
