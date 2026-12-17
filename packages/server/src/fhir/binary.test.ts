@@ -37,6 +37,10 @@ describe('Binary', () => {
     expect(res).toHaveStatus(201);
 
     const binary = res.body;
+    // The presigned URL carries the project, which the response itself omits outside extended mode
+    expect(new URL(binary.url).searchParams.get('Project')).toBeTruthy();
+    expect(binary.meta.project).toBeUndefined();
+
     const res2 = await request(app)
       .get('/fhir/R4/Binary/' + binary.id)
       .set('Authorization', 'Bearer ' + accessToken);

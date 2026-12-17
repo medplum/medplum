@@ -203,10 +203,10 @@ describe('Storage Routes', () => {
       expect(projectIdx).toBeLessThan(signatureIdx);
     });
 
-    test('Presigned URL omits Project when binary has no project', async () => {
+    test('Presigned URL has an empty Project when binary has no project', async () => {
       const url = await getBinaryStorage().getPresignedUrl(binary);
       const parsed = new URL(url);
-      expect(parsed.searchParams.get('Project')).toBeNull();
+      expect(parsed.searchParams.get('Project')).toBe('');
     });
 
     test('GET success with Project param', async () => {
