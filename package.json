@@ -18,6 +18,17 @@
     "sort-package-json": "sort-package-json package.json \"packages/*/package.json\" \"examples/*/package.json\"",
     "test": "turbo run test --filter=!@medplum/docs"
   },
+  "allowScripts": {
+    "bcrypt": false,
+    "core-js-pure": false,
+    "cpu-features": false,
+    "esbuild": false,
+    "fsevents": false,
+    "hugo-bin@0.169.2": true,
+    "msgpackr-extract": false,
+    "protobufjs": false,
+    "ssh2": false
+  },
   "prettier": {
     "plugins": [
       "prettier-plugin-organize-imports"
@@ -64,7 +75,7 @@
     "vitest": "4.1.12",
     "vitest-websocket-mock": "0.5.0"
   },
-  "packageManager": "npm@11.21.3+sha512.e427fe8c4f9772d6e11ffce338ea970be8adcbb79e73f4e4938425dfcb5feb0fb586da76c183c7984e1cd51d44b370d8db6ec0735e3e48bae5609c2406271b4e",
+  "packageManager": "npm@12.2.3+sha512.a2f98d4517bbe89bdca7513a88e78f43a1fd66be1730eaea81f69e18d86d46f3f75d29762e8fdaf42d4de7f8d194b2ebb2a09e9bfa268067591e96796baca7d5",
   "engines": {
     "node": ">=24.2.0 <25.0.0 || >=26.0.0 <27.0.0"
   }
