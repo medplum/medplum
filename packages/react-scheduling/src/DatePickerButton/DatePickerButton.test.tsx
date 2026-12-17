@@ -35,7 +35,7 @@ describe('DatePickerButton', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Mar' }));
     expect(onChangeMonth).toHaveBeenLastCalledWith(new Date(2026, 2, 1));
-    fireEvent.click(screen.getByRole('button', { name: '2027' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next year' }));
     expect(onChangeMonth).toHaveBeenLastCalledWith(new Date(2027, 8, 1));
 
     expect(screen.getByRole('button', { name: 'Mar' })).toBeInTheDocument();
