@@ -69,12 +69,16 @@ const REPORT: SecurityReport = {
  * DocumentReference whose attachment downloads as the next report.
  * @param reports - The reports to save, in order.
  * @param jobStatuses - The final job statuses, in order; `completed` when none is left.
- * @returns The client and the `startAsyncRequest` spy.
+ * @returns The client, the `startAsyncRequest` spy, and a helper that saves a report as if an earlier check had.
  */
 async function setup(
   reports: SecurityReport[],
   jobStatuses: AsyncJob['status'][] = []
-): Promise<{ medplum: MockClient; startAsyncRequest: ReturnType<typeof vi.spyOn> }> {
+): Promise<{
+  medplum: MockClient;
+  startAsyncRequest: ReturnType<typeof vi.spyOn>;
+  saveReport: (report: SecurityReport, author: string) => Promise<void>;
+}> {
   const medplum = new MockClient({ seedDefaultData: false });
   await medplum.updateResource<Project>({ resourceType: 'Project', id: 'p123', name: 'Test Project' });
   medplum.setActiveLoginOverride({
@@ -110,7 +114,19 @@ async function setup(
       },
     };
   });
-  return { medplum, startAsyncRequest };
+  const saveReport = async (report: SecurityReport, author: string): Promise<void> => {
+    const url = `Binary/saved-${saved.size}`;
+    saved.set(url, report);
+    await medplum.createResource<DocumentReference>({
+      resourceType: 'DocumentReference',
+      meta: { project: 'p123', author: { reference: author } },
+      status: 'current',
+      type: { text: 'Security health check report' },
+      date: report.checkedAt,
+      content: [{ attachment: { contentType: 'application/json', url } }],
+    });
+  };
+  return { medplum, startAsyncRequest, saveReport };
 }
 
 describe('SecurityHealthCheckPage', () => {
@@ -125,6 +141,7 @@ describe('SecurityHealthCheckPage', () => {
     expect(await screen.findByText(CLIENT_ADMIN_TITLE)).toBeInTheDocument();
     expect(startAsyncRequest).toHaveBeenCalledWith(expect.stringContaining('$security-health-check'), {
       pollStatusOnAccepted: true,
+      signal: expect.any(AbortSignal),
     });
     expect(screen.getByText(/^Last checked/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View' })).toHaveAttribute('href', '/admin/clients/m1');
@@ -142,6 +159,71 @@ describe('SecurityHealthCheckPage', () => {
     expect(screen.getByText('Owner')).toBeInTheDocument();
     expect(screen.getByText('Inactive')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Olive Owner' })).toHaveAttribute('href', '/admin/users/m2');
+  });
+
+  test('shows the latest saved report when the page opens', async () => {
+    const { medplum, startAsyncRequest, saveReport } = await setup([]);
+    await saveReport(EMPTY_REPORT, 'system');
+    await saveReport({ ...REPORT, checkedAt: '2026-11-02T00:00:00.000Z' }, 'system');
+    renderAppRoutes(medplum, '/admin/security');
+    expect(await screen.findByText(CLIENT_ADMIN_TITLE)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
+    expect(startAsyncRequest).not.toHaveBeenCalled();
+  });
+
+  test('ignores a saved report the server did not write', async () => {
+    const { medplum, saveReport } = await setup([]);
+    await saveReport(REPORT, 'Practitioner/123');
+    renderAppRoutes(medplum, '/admin/security');
+    expect(await screen.findByText("Run a check to see this project's findings.")).toBeInTheDocument();
+    expect(screen.queryByText(CLIENT_ADMIN_TITLE)).not.toBeInTheDocument();
+  });
+
+  test('shows patient admin warnings on the Admins tab', async () => {
+    const title = 'Patient "Paula Patient" is a project admin';
+    const { medplum } = await setup([
+      {
+        ...EMPTY_REPORT,
+        findings: [
+          {
+            code: 'patient-admin',
+            severity: 'critical',
+            title,
+            description: 'Remove admin from this membership.',
+            membership: { reference: 'ProjectMembership/m3' },
+            target: { reference: 'Patient/pa1' },
+          },
+        ],
+        admins: [
+          {
+            membership: { reference: 'ProjectMembership/m3' },
+            profile: { reference: 'Patient/pa1' },
+            name: 'Paula Patient',
+            owner: false,
+            active: true,
+            accessPolicy: [],
+          },
+        ],
+      },
+    ]);
+    renderAppRoutes(medplum, '/admin/security');
+    await userEvent.click(await screen.findByRole('button', { name: 'Run check' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Admins (1)' }));
+    expect(await screen.findByRole('alert', { name: title })).toBeInTheDocument();
+  });
+
+  test('cancels a running check when the page closes', async () => {
+    const { medplum, startAsyncRequest } = await setup([]);
+    let signal: AbortSignal | undefined;
+    startAsyncRequest.mockImplementation(async (_url: string, options: { signal: AbortSignal }) => {
+      signal = options.signal;
+      return new Promise(() => {});
+    });
+    const { unmount } = renderAppRoutes(medplum, '/admin/security');
+    await userEvent.click(await screen.findByRole('button', { name: 'Run check' }));
+    expect(signal?.aborted).toBe(false);
+    unmount();
+    expect(signal?.aborted).toBe(true);
   });
 
   test('runs a new check', async () => {
