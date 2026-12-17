@@ -64,16 +64,6 @@ SOFTWARE.
   min-width: 0;
   padding: clamp(32px, 5.7cqi, 46px) var(--yr-inset);
 }
-/* Align illustrations, numbers, labels and descriptions across each row when labels wrap. */
-@supports (grid-template-rows: subgrid) {
-  .yr-stats .yr-tile {
-    display: grid;
-    grid-row: span 4;
-    grid-template-rows: subgrid;
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-  }
-}
 .yr-stats .card.yr-tile {
   border: 0;
   border-radius: 0;
@@ -397,7 +387,7 @@ a.yr-action:hover {
 <div class="yr-scene">{{< inline-svg src="docker.svg" width="126" >}}</div>
 <div class="stats-bento-value yr-count">2.4M</div>
 <div class="stats-bento-label yr-label">Total Pulls on Docker Hub</div>
-<p class="stats-bento-description yr-detail">3× growth between PlumCons</p>
+<p class="stats-bento-description yr-detail">1.5M+ at PlumCon, about 3× year over year</p>
 {{< /card >}}
 {{< card class="stats-bento-item yr-tile yr-builders" >}}
 <div class="yr-scene">{{< inline-svg src="builders.svg" width="126" >}}</div>
@@ -514,7 +504,7 @@ A month later, we gathered for our [second PlumCon](/blog/plumcon-2026-materials
 
 By December 14, we’d merged **2,247 pull requests** in the [Medplum repository](https://github.com/medplum/medplum), up 56% year over year. Those contributions came from **82 people**, up from 49 over the same period last year. Together, we also closed **531 issues**.
 
-Downloads of [@medplum/core on npm](https://www.npmjs.com/package/@medplum/core?activeTab=versions) jumped from 1.7 million to 8.9 million over the same period. Total pulls of our [server image](https://hub.docker.com/r/medplum/medplum-server) on Docker Hub tripled between PlumCons, from over 500,000 in 2025 to over 1.5 million this September. By December, the total had reached nearly **2.4 million**.
+Downloads of [@medplum/core on npm](https://www.npmjs.com/package/@medplum/core?activeTab=versions) jumped from 1.7 million to 8.9 million over the same period. Total pulls of our [server image](https://hub.docker.com/r/medplum/medplum-server) on Docker Hub roughly tripled between PlumCons, from over 500,000 in 2025 to over 1.5 million this September. By December, the total had reached nearly **2.4 million**.
 
 Every demo you shared, pull request you reviewed, and question you answered made it easier for the next team to get started. Thank you for building Medplum with us.
 
