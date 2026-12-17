@@ -46,16 +46,27 @@ function fhirPath(expression: string): Expression {
   return { language: 'text/fhirpath', expression };
 }
 
+// Every Patient referenced in `paths` must be the patient
+function onlyPatientReferenced(paths: string): Expression {
+  return fhirPath(`(${paths}).where(reference.startsWith('Patient/') or type = 'Patient').all(reference = '%patient')`);
+}
+
+// Every Patient referenced in `paths` must be the patient, or already referenced in `paths` before the write. A create
+// has no previous version, so there every Patient must be the patient.
+function noNewPatientReferenced(paths: string[]): Expression {
+  const before = paths.map((path) => `%before.${path}`).join(' | ');
+  return fhirPath(
+    `(${paths.join(' | ')}).where(reference.startsWith('Patient/') or type = 'Patient')` +
+      `.all(reference = '%patient' or reference in (${before}).reference)`
+  );
+}
+
 // Messages the user sends, which may not name any other Patient
 function sentCommunication(criteria: string): AccessPolicyResource {
   return {
     resourceType: 'Communication',
     criteria,
-    writeConstraint: [
-      fhirPath(
-        `(sender | recipient | subject).where(reference.startsWith('Patient/') or type = 'Patient').all(reference = '%patient')`
-      ),
-    ],
+    writeConstraint: [onlyPatientReferenced('sender | recipient | subject')],
   };
 }
 
@@ -280,27 +291,76 @@ function writableExcept(options: {
 }
 
 function patientCompartmentResources(communication: AccessPolicyResource[]): AccessPolicyResource[] {
+  // Appointments, coverages and care teams can name other Patients, such as others at a group appointment or a policy
+  // holder. A write may keep the Patients already on the record, but any other Patient must be the patient.
+  const appointmentPatients = noNewPatientReferenced(['participant.actor']);
+  const carePatients = noNewPatientReferenced(['subject', 'participant.member']);
+  const coveragePatients = noNewPatientReferenced(['policyHolder', 'subscriber', 'beneficiary', 'payor']);
   return [
-    { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id' },
-    { resourceType: 'AllergyIntolerance', criteria: 'AllergyIntolerance?_compartment=%patient' },
-    { resourceType: 'Appointment', criteria: 'Appointment?_compartment=%patient' },
-    { resourceType: 'CarePlan', criteria: 'CarePlan?_compartment=%patient' },
-    { resourceType: 'CareTeam', criteria: 'CareTeam?_compartment=%patient' },
+    {
+      resourceType: 'Patient',
+      criteria: 'Patient?_id=%patient.id',
+      writeConstraint: [onlyPatientReferenced('link.other')],
+    },
+    {
+      resourceType: 'AllergyIntolerance',
+      criteria: 'AllergyIntolerance?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('patient | recorder | asserter')],
+    },
+    {
+      resourceType: 'Appointment',
+      criteria: 'Appointment?_compartment=%patient',
+      writeConstraint: [appointmentPatients],
+    },
+    {
+      resourceType: 'CarePlan',
+      criteria: 'CarePlan?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject | activity.detail.performer')],
+    },
+    { resourceType: 'CareTeam', criteria: 'CareTeam?_compartment=%patient', writeConstraint: [carePatients] },
     ...communication,
-    { resourceType: 'Condition', criteria: 'Condition?_compartment=%patient' },
-    { resourceType: 'Coverage', criteria: 'Coverage?_compartment=%patient' },
+    {
+      resourceType: 'Condition',
+      criteria: 'Condition?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject | asserter')],
+    },
+    { resourceType: 'Coverage', criteria: 'Coverage?_compartment=%patient', writeConstraint: [coveragePatients] },
     { resourceType: 'DiagnosticReport', criteria: 'DiagnosticReport?_compartment=%patient' },
-    { resourceType: 'DocumentReference', criteria: 'DocumentReference?_compartment=%patient' },
+    {
+      resourceType: 'DocumentReference',
+      criteria: 'DocumentReference?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject | author')],
+    },
     { resourceType: 'Encounter', criteria: 'Encounter?_compartment=%patient' },
     { resourceType: 'Goal', criteria: 'Goal?_compartment=%patient' },
     { resourceType: 'Immunization', criteria: 'Immunization?_compartment=%patient' },
     { resourceType: 'MedicationRequest', criteria: 'MedicationRequest?_compartment=%patient' },
     { resourceType: 'MedicationStatement', criteria: 'MedicationStatement?_compartment=%patient' },
-    { resourceType: 'Observation', criteria: 'Observation?_compartment=%patient' },
-    { resourceType: 'Procedure', criteria: 'Procedure?_compartment=%patient' },
-    { resourceType: 'QuestionnaireResponse', criteria: 'QuestionnaireResponse?_compartment=%patient' },
+    {
+      resourceType: 'Observation',
+      criteria: 'Observation?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject | performer')],
+    },
+    {
+      resourceType: 'Procedure',
+      criteria: 'Procedure?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject | performer.actor')],
+    },
+    {
+      resourceType: 'QuestionnaireResponse',
+      criteria: 'QuestionnaireResponse?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject | author')],
+    },
     { resourceType: 'RelatedPerson', criteria: 'RelatedPerson?_compartment=%patient', readonly: true },
-    { resourceType: 'ServiceRequest', criteria: 'ServiceRequest?_compartment=%patient' },
-    { resourceType: 'Task', criteria: 'Task?_compartment=%patient' },
+    {
+      resourceType: 'ServiceRequest',
+      criteria: 'ServiceRequest?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject | performer')],
+    },
+    {
+      resourceType: 'Task',
+      criteria: 'Task?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('for | focus')],
+    },
   ];
 }

@@ -36,6 +36,7 @@ import type {
   Questionnaire,
   Reference,
   RelatedPerson,
+  Resource,
   ServiceRequest,
   SmartAppLaunch,
   StructureDefinition,
@@ -2372,6 +2373,32 @@ describe('AccessPolicy', () => {
       await expect(repo.updateResource({ ...other, active: false })).rejects.toThrow('Forbidden');
     }));
 
+  // Logs in with a default policy, with `patient` as the policy's %patient
+  async function loginWithDefaultPolicy(
+    adminRepo: Repository,
+    profileType: 'Patient' | 'RelatedPerson',
+    profile: ProjectMembership['profile'],
+    patient: Reference<Patient>
+  ): Promise<Repository> {
+    const accessPolicy = await adminRepo.createResource<AccessPolicy>({
+      resourceType: 'AccessPolicy',
+      ...DEFAULT_ACCESS_POLICIES[profileType](),
+    });
+    const membership = await systemRepo.createResource<ProjectMembership>({
+      resourceType: 'ProjectMembership',
+      user: { reference: 'User/' + randomUUID() },
+      project: createReference(testProject),
+      profile,
+      access: [{ policy: createReference(accessPolicy), parameter: [{ name: 'patient', valueReference: patient }] }],
+    });
+    return getRepoForLogin({
+      login: { resourceType: 'Login' } as Login,
+      membership,
+      project: testProject,
+      userConfig: {} as UserConfiguration,
+    });
+  }
+
   describe('Default policy Communication access', () => {
     let adminRepo: Repository;
     let patient: Reference<Patient>;
@@ -2385,27 +2412,11 @@ describe('AccessPolicy', () => {
       practitioner = createReference(await adminRepo.createResource<Practitioner>({ resourceType: 'Practitioner' }));
     });
 
-    async function login(
+    function login(
       profileType: 'Patient' | 'RelatedPerson',
       profile: ProjectMembership['profile']
     ): Promise<Repository> {
-      const accessPolicy = await adminRepo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        ...DEFAULT_ACCESS_POLICIES[profileType](),
-      });
-      const membership = await systemRepo.createResource<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        user: { reference: 'User/' + randomUUID() },
-        project: createReference(testProject),
-        profile,
-        access: [{ policy: createReference(accessPolicy), parameter: [{ name: 'patient', valueReference: patient }] }],
-      });
-      return getRepoForLogin({
-        login: { resourceType: 'Login' } as Login,
-        membership,
-        project: testProject,
-        userConfig: {} as UserConfiguration,
-      });
+      return loginWithDefaultPolicy(adminRepo, profileType, profile, patient);
     }
 
     function message(
@@ -2519,6 +2530,198 @@ describe('AccessPolicy', () => {
 
         const fromPatient = await adminRepo.createResource(message(patient, [practitioner]));
         await expect(repo.updateResource({ ...fromPatient, status: 'completed' })).rejects.toThrow('Forbidden');
+      }));
+  });
+
+  describe('Default policy Patient references', () => {
+    let adminRepo: Repository;
+    let patient: Reference<Patient>;
+    let otherPatient: Reference<Patient>;
+
+    beforeEach(async () => {
+      adminRepo = getRepository({ projects: [testProject], strictMode: true, extendedMode: true });
+      patient = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
+      otherPatient = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
+    });
+
+    // Logs in as the patient, or as a caregiver of the patient
+    async function login(profileType: 'Patient' | 'RelatedPerson'): Promise<Repository> {
+      const profile =
+        profileType === 'Patient'
+          ? patient
+          : createReference(await adminRepo.createResource<RelatedPerson>({ resourceType: 'RelatedPerson', patient }));
+      return loginWithDefaultPolicy(adminRepo, profileType, profile, patient);
+    }
+
+    // Each builds a resource with `subject` in the type's subject or patient element, and `other` in another element
+    // that may reference a Patient
+    const onlyPatient: [string, (subject: Reference<Patient>, other: Reference<Patient>) => Resource][] = [
+      [
+        'AllergyIntolerance',
+        (subject, other) => ({
+          resourceType: 'AllergyIntolerance',
+          clinicalStatus: {
+            coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', code: 'active' }],
+          },
+          patient: subject,
+          asserter: other,
+        }),
+      ],
+      [
+        'CarePlan',
+        (subject, other) => ({
+          resourceType: 'CarePlan',
+          status: 'active',
+          intent: 'plan',
+          subject,
+          activity: [{ detail: { status: 'scheduled', performer: [other] } }],
+        }),
+      ],
+      ['Condition', (subject, other) => ({ resourceType: 'Condition', subject, asserter: other })],
+      [
+        'DocumentReference',
+        (subject, other) => ({
+          resourceType: 'DocumentReference',
+          status: 'current',
+          subject,
+          author: [other],
+          content: [{ attachment: { contentType: 'text/plain' } }],
+        }),
+      ],
+      [
+        'Observation',
+        (subject, other) => ({
+          resourceType: 'Observation',
+          status: 'final',
+          code: { text: 'x' },
+          subject,
+          performer: [other],
+        }),
+      ],
+      [
+        'Procedure',
+        (subject, other) => ({
+          resourceType: 'Procedure',
+          status: 'completed',
+          subject,
+          performer: [{ actor: other }],
+        }),
+      ],
+      [
+        'QuestionnaireResponse',
+        (subject, other) => ({ resourceType: 'QuestionnaireResponse', status: 'completed', subject, author: other }),
+      ],
+      [
+        'ServiceRequest',
+        (subject, other) => ({
+          resourceType: 'ServiceRequest',
+          status: 'active',
+          intent: 'order',
+          subject,
+          performer: [other],
+        }),
+      ],
+      [
+        'Task',
+        (subject, other) => ({
+          resourceType: 'Task',
+          status: 'requested',
+          intent: 'order',
+          for: subject,
+          focus: other,
+        }),
+      ],
+    ];
+
+    // Each builds a resource that references every Patient in `patients`, the first as its subject or beneficiary
+    const existingPatients: [string, (patients: Reference<Patient>[]) => Resource][] = [
+      [
+        'Appointment',
+        (patients) => ({
+          resourceType: 'Appointment',
+          status: 'proposed',
+          participant: patients.map((actor) => ({ actor, status: 'accepted' })),
+        }),
+      ],
+      [
+        'CareTeam',
+        (patients) => ({
+          resourceType: 'CareTeam',
+          subject: patients[0],
+          participant: patients.slice(1).map((member) => ({ member })),
+        }),
+      ],
+      [
+        'Coverage',
+        (patients) => ({
+          resourceType: 'Coverage',
+          status: 'active',
+          beneficiary: patients[0],
+          payor: [patients[0]],
+          subscriber: patients[1],
+          policyHolder: patients[2],
+        }),
+      ],
+    ];
+
+    describe.each(['Patient', 'RelatedPerson'] as const)('as %s', (profileType) => {
+      test.each(onlyPatient)('%s may reference only the patient', (_resourceType, build) =>
+        withTestContext(async () => {
+          const repo = await login(profileType);
+
+          await expect(repo.createResource(build(patient, patient))).resolves.toBeDefined();
+          await expect(repo.createResource(build(patient, otherPatient))).rejects.toThrow('Forbidden');
+          await expect(repo.createResource(build(otherPatient, patient))).rejects.toThrow('Forbidden');
+          await expect(
+            repo.createResource(build(patient, { type: 'Patient', identifier: { value: 'other' } }))
+          ).rejects.toThrow('Forbidden');
+        })
+      );
+
+      test.each(existingPatients)('%s may keep Patients already referenced', (_resourceType, build) =>
+        withTestContext(async () => {
+          const repo = await login(profileType);
+          const thirdPatient = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
+
+          await expect(repo.createResource(build([patient]))).resolves.toBeDefined();
+          await expect(repo.createResource(build([patient, otherPatient]))).rejects.toThrow('Forbidden');
+
+          const shared = await adminRepo.createResource(build([patient, otherPatient]));
+          const updated = await repo.updateResource({ ...shared, language: 'en' });
+          expect(updated.language).toBe('en');
+          await expect(
+            repo.updateResource({ ...build([patient, otherPatient, thirdPatient]), id: updated.id })
+          ).rejects.toThrow('Forbidden');
+        })
+      );
+
+      test('Patient links may reference only the patient', () =>
+        withTestContext(async () => {
+          const repo = await login(profileType);
+          const stored = await repo.readReference(patient);
+
+          await expect(
+            repo.updateResource({ ...stored, link: [{ other: otherPatient, type: 'seealso' }] })
+          ).rejects.toThrow('Forbidden');
+          await expect(repo.updateResource({ ...stored, active: true })).resolves.toBeDefined();
+        }));
+    });
+
+    test('Patient with a Patient account can create resources', () =>
+      withTestContext(async () => {
+        const guarantor = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
+        const stored = await systemRepo.readReference(patient);
+        await systemRepo.updateResource({ ...stored, meta: { ...stored.meta, accounts: [guarantor] } });
+        const repo = await login('Patient');
+
+        await expect(
+          repo.createResource<Observation>({
+            resourceType: 'Observation',
+            status: 'final',
+            code: { text: 'x' },
+            subject: patient,
+          })
+        ).resolves.toBeDefined();
       }));
   });
 
