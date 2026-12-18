@@ -75,7 +75,7 @@ medplum.graphql = vi.fn((query: string) => {
     ];
   }
   return Promise.resolve({ data });
-});
+}) as typeof medplum.graphql;
 
 const navigateMock = vi.fn();
 

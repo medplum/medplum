@@ -2197,7 +2197,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
       }
     }`.replaceAll(/\s+/g, ' ');
 
-        const response = (await this.graphql(query)) as SchemaGraphQLResponse;
+        const response = await this.graphql<SchemaGraphQLResponse>(query);
 
         indexStructureDefinitionBundle(response.data.StructureDefinitionList);
 
@@ -3121,7 +3121,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * Example:
    *
    * ```typescript
-   * const result = await medplum.graphql(`{
+   * const result = await medplum.graphql<{ data: { Patient: Patient } }>(`{
    *   Patient(id: "123") {
    *     resourceType
    *     id
@@ -3137,7 +3137,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * Advanced queries such as named operations and variable substitution are supported:
    *
    * ```typescript
-   * const result = await medplum.graphql(
+   * const result = await medplum.graphql<{ data: { Patient: Patient } }>(
    *   `query GetPatientById($patientId: ID!) {
    *     Patient(id: $patientId) {
    *       resourceType
@@ -3163,13 +3163,13 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns The GraphQL result.
    */
-  graphql(
+  graphql<T = unknown>(
     query: string,
     operationName?: string | null,
-    variables?: any,
+    variables?: unknown,
     options?: MedplumRequestOptions
-  ): Promise<any> {
-    return this.post(this.fhirUrl('$graphql'), { query, operationName, variables }, ContentType.JSON, options);
+  ): Promise<T> {
+    return this.post<T>(this.fhirUrl('$graphql'), { query, operationName, variables }, ContentType.JSON, options);
   }
 
   /**

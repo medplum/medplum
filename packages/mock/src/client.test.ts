@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { LoginState, NewPatientRequest, NewProjectRequest, NewUserRequest } from '@medplum/core';
+import type { LoginState, NewPatientRequest, NewProjectRequest, NewUserRequest, WithId } from '@medplum/core';
 import {
   allOk,
   badRequest,
@@ -847,7 +847,7 @@ describe('MockClient', () => {
   test('GraphQL', async () => {
     const medplum = new MockClient();
 
-    const result = await medplum.graphql(`
+    const result = await medplum.graphql<{ data: { PatientList: WithId<Patient>[] } }>(`
       query {
         PatientList {
           resourceType
@@ -861,10 +861,10 @@ describe('MockClient', () => {
     `);
     expect(result).toBeDefined();
 
-    const homer = result.data.PatientList.find((p: any) => p.id === HomerSimpson.id);
+    const homer = result.data.PatientList.find((p) => p.id === HomerSimpson.id);
     expect(homer).toBeDefined();
-    expect(homer.name[0].given[0]).toStrictEqual('Homer');
-    expect(homer.name[0].family).toStrictEqual('Simpson');
+    expect(homer?.name?.[0]?.given?.[0]).toStrictEqual('Homer');
+    expect(homer?.name?.[0]?.family).toStrictEqual('Simpson');
   });
 
   test('.mock.setProfile()', async () => {
