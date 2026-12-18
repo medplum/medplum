@@ -217,13 +217,18 @@ describe('Project $security-health-check', () => {
     expect(downloadRes.status).toBe(200);
     expect((JSON.parse(downloadRes.text) as SecurityReport).findings.length).toBeGreaterThan(0);
 
-    const other = await withTestContext(() =>
-      createTestProject({
+    const other = await withTestContext(async () => {
+      const systemRepo = await getProjectSystemRepo(project);
+      project = await systemRepo.updateResource<Project>({
+        ...project,
+        exportedResourceType: ['DocumentReference', 'Binary'],
+      });
+      return createTestProject({
         withAccessToken: true,
         membership: { admin: true },
         project: { link: [{ project: createReference(project) }] },
-      })
-    );
+      });
+    });
     expect(await readAttachmentUrl(other.accessToken)).toBe(`Binary/${binary.id}`);
     expect(await getBinaryStatus(binary, other.accessToken)).toBe(404);
   });
@@ -259,7 +264,7 @@ describe('Project $security-health-check', () => {
     const { unlinkedMembership, linkedMembership } = await withTestContext(async () => {
       const systemRepo = await getProjectSystemRepo(project);
       const unlinked = await createTestProject();
-      const linked = await createTestProject();
+      const linked = await createTestProject({ project: { exportedResourceType: ['Patient'] } });
       project = await systemRepo.updateResource<Project>({
         ...project,
         link: [{ project: createReference(linked.project) }],
