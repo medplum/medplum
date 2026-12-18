@@ -4,7 +4,7 @@ import type { WithId } from '@medplum/core';
 import { CPT, HTTP_HL7_ORG, createReference } from '@medplum/core';
 import type { ChargeItem, Condition, Coverage, Encounter, Patient, Practitioner } from '@medplum/fhirtypes';
 import { describe, expect, test } from 'vitest';
-import { buildClaimFromEncounter, getCptChargeItems } from './claims';
+import { buildClaimFromEncounter, createDiagnosisArray, getCptChargeItems } from './claims';
 
 describe('claims utils', () => {
   const patient: WithId<Patient> = { resourceType: 'Patient', id: 'patient-1' };
@@ -102,7 +102,7 @@ describe('claims utils', () => {
           withReason(undefined),
         ],
         { reference: 'Encounter/enc-1' },
-        conditions
+        createDiagnosisArray(conditions)
       );
 
       expect(items[0].diagnosisSequence).toEqual([2, 1]);

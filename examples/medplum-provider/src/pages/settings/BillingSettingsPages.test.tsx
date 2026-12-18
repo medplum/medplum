@@ -13,13 +13,12 @@ import type {
   Resource,
 } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
-import { MedplumProvider } from '@medplum/react';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import userEvent from '@testing-library/user-event';
-import { createMemoryRouter, Navigate, RouterProvider } from 'react-router';
+import type { JSX } from 'react';
+import type { createMemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { render } from '../../test-utils/render';
 import {
   BILLING_ORGANIZATION_IDENTIFIER_VALUE,
   BILLING_PRACTITIONER_IDENTIFIER_VALUE,
@@ -47,12 +46,36 @@ import {
   CHC_PAYER_ID_SYSTEM,
 } from '../../utils/candid';
 import {
-  BillingOrganizationsPage,
-  BillingPractitionersPage,
-  BillingSettingsLayout,
-  EnrolledPayersPage,
-  PayerDirectoryPage,
+  BillingOrganizationsSettingsPage,
+  BillingPayersSettingsPage,
+  BillingPractitionersSettingsPage,
+  ChargeItemsSettingsPage,
 } from './BillingSettingsPages';
+import { renderSettingsPage } from './settingsTestUtils';
+
+const ORGANIZATIONS = '/settings/billing/organizations';
+const PRACTITIONERS = '/settings/billing/practitioners';
+const PAYERS = '/settings/billing/payers';
+const CHARGE_ITEMS = '/settings/billing/charge-items';
+
+/** The page each billing settings route renders, as App mounts them. */
+const PAGES: Record<string, JSX.Element> = {
+  [ORGANIZATIONS]: <BillingOrganizationsSettingsPage />,
+  [PRACTITIONERS]: <BillingPractitionersSettingsPage />,
+  [PAYERS]: <BillingPayersSettingsPage />,
+  [CHARGE_ITEMS]: <ChargeItemsSettingsPage />,
+};
+
+type TestRouter = ReturnType<typeof createMemoryRouter>;
+
+/**
+ * The URL the router is on, with the search params that name the open resource.
+ * @param router - The test router.
+ * @returns The path and search string.
+ */
+function currentUrl(router: TestRouter): string {
+  return router.state.location.pathname + router.state.location.search;
+}
 
 const payersBot: WithId<Bot> = { resourceType: 'Bot', id: 'bot-payers', name: 'Candid Get Payers' };
 const createProviderBot: WithId<Bot> = {
@@ -240,7 +263,7 @@ function searchQueries(searchSpy: ReturnType<typeof vi.spyOn>, identifierSystem:
     .filter((params: URLSearchParams) => (params.get('identifier') ?? '').startsWith(identifierSystem));
 }
 
-describe('Billing settings pages', () => {
+describe('BillingSettingsPages', () => {
   let medplum: MockClient;
 
   const mockSearches = (
@@ -328,6 +351,10 @@ describe('Billing settings pages', () => {
     mockSearches();
   });
 
+  const openPayerDirectory = async (user: UserEvent): Promise<void> => {
+    await user.click(await screen.findByRole('button', { name: 'New Organization' }));
+  };
+
   const fillPhoneAndAddress = async (user: UserEvent, dialog: HTMLElement, phone = '6175550142'): Promise<void> => {
     await user.type(within(dialog).getByLabelText(/Phone/), phone);
     await user.type(within(dialog).getByPlaceholderText('Line 1'), '456 Medical Center Drive');
@@ -344,98 +371,95 @@ describe('Billing settings pages', () => {
     await user.type(within(dialog).getByPlaceholderText('Postal Code'), '02101');
   };
 
-  const setup = (
-    tab = 'Organizations'
-  ): ReturnType<typeof render> & { router: ReturnType<typeof createMemoryRouter> } => {
-    const router = createMemoryRouter(
-      [
-        {
-          path: '/Settings/Billing',
-          element: <BillingSettingsLayout />,
-          children: [
-            { path: 'Organizations/:id?', element: <BillingOrganizationsPage /> },
-            { path: 'Practitioners/:id?', element: <BillingPractitionersPage /> },
-            { path: 'Payers/Organization/:id?', element: <EnrolledPayersPage /> },
-            { path: 'Directory', element: <PayerDirectoryPage /> },
-            { index: true, element: <Navigate to="/Settings/Billing/Organizations" replace /> },
-            { path: '*', element: <Navigate to="/Settings/Billing/Organizations" replace /> },
-          ],
-        },
-      ],
-      { initialEntries: [`/Settings/Billing/${tab}`] }
-    );
-    const result = render(
-      <MedplumProvider medplum={medplum} navigate={router.navigate}>
-        <RouterProvider router={router} />
-      </MedplumProvider>
-    );
-    return { ...result, router };
+  /**
+   * Renders the billing settings page a URL routes to, at that URL, so its `?id=` search param opens a resource.
+   * @param url - The page URL, with any search params.
+   * @returns The render result and the router.
+   */
+  const setup = (url = ORGANIZATIONS): ReturnType<typeof renderSettingsPage> => {
+    const path = url.split('?')[0];
+    return renderSettingsPage(medplum, PAGES[path], url, path);
   };
 
   test.each([
-    ['Organizations', 'Billing Organizations'],
-    ['Practitioners', 'Billing Practitioners'],
-    ['Payers/Organization', 'Enrolled Payers'],
-    ['Directory', 'Payer Directory'],
-  ])('renders the %s section', async (path, title) => {
+    [ORGANIZATIONS, 'Billing Organizations'],
+    [PRACTITIONERS, 'Billing Practitioners'],
+    [PAYERS, 'Payers'],
+    [CHARGE_ITEMS, 'Charge Items'],
+  ])('renders the page at %s', async (url, title) => {
     mockBots();
-    setup(path);
-
-    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
-    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    await setup(url);
+    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
   });
 
-  test('shows the section in the URL as the browser history moves', async () => {
-    mockBots();
-    const { router } = setup('Practitioners');
+  test('closes the open organization with Escape, clearing the id search param', async () => {
+    const user = userEvent.setup();
+    mockBots({ createProvider: true });
+    const { router } = await setup(`${ORGANIZATIONS}?id=new`);
 
-    await act(async () => router.navigate('/Settings/Billing/Payers/Organization'));
-    expect(screen.getByRole('heading', { level: 1, name: 'Enrolled Payers' })).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Add billing organization' })).toBeInTheDocument();
 
-    await act(async () => router.navigate(-1));
-    expect(screen.getByRole('heading', { level: 1, name: 'Billing Practitioners' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(currentUrl(router)).toBe(ORGANIZATIONS));
   });
 
-  test.each(['', 'unknown'])('redirects path "%s" to organizations', async (path) => {
-    mockBots();
-    const { router } = setup(path);
+  test('opens the payer directory in a modal from the add button', async () => {
+    const user = userEvent.setup();
+    mockBots({ payers: true });
+    const { router } = await setup(PAYERS);
 
-    expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations');
+    await user.click(await screen.findByRole('button', { name: 'New Organization' }));
+    expect(currentUrl(router)).toBe(`${PAYERS}?id=new`);
+    const dialog = await screen.findByRole('dialog', { name: 'Import Payers from Directory' });
+    const searchBox = await within(dialog).findByLabelText('Search the Payer Directory');
+    await waitFor(() => expect(searchBox).toHaveFocus());
+    expect(screen.getByTestId('search-control')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /Import selected/ })).not.toBeInTheDocument();
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Billing Organizations' })).toBeInTheDocument();
-    expect(await screen.findByText('No results')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(currentUrl(router)).toBe(PAYERS);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  test('deep links to the payer directory modal', async () => {
+    mockBots({ payers: true });
+    await setup(`${PAYERS}?id=new`);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Import Payers from Directory' });
+    expect(await within(dialog).findByLabelText('Search the Payer Directory')).toBeInTheDocument();
   });
 
   test('puts the open organization in the URL and closes it by leaving that URL', async () => {
     const user = userEvent.setup();
     mockSearches({ organizations: [billingOrg] });
     mockBots({ createProvider: true });
-    const { router } = setup();
+    const { router } = await setup();
 
     await user.click(await screen.findByText('Test Medical Practice LLC'));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Edit billing organization' })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations/org-practice');
+    expect(currentUrl(router)).toBe(`${ORGANIZATIONS}?id=org-practice`);
 
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations');
+    expect(currentUrl(router)).toBe(ORGANIZATIONS);
 
     await act(async () => router.navigate(-1));
     expect(await screen.findByRole('heading', { name: 'Edit billing organization' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: 'New...' }));
-    expect(await screen.findByRole('heading', { name: 'New billing organization' })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations/new');
+    await user.click(screen.getByRole('button', { name: 'New Organization' }));
+    expect(await screen.findByRole('heading', { name: 'Add billing organization' })).toBeInTheDocument();
+    expect(currentUrl(router)).toBe(`${ORGANIZATIONS}?id=new`);
   });
 
   test('opens the organization from a direct link, reading it by ID', async () => {
     mockBots();
     const readSpy = vi.spyOn(medplum, 'readResource').mockResolvedValue(billingOrg);
 
-    setup('Organizations/org-practice');
+    await setup(`${ORGANIZATIONS}?id=org-practice`);
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Edit billing organization' })).toBeInTheDocument();
@@ -450,7 +474,7 @@ describe('Billing settings pages', () => {
     mockBots({ createProvider: true });
     vi.spyOn(medplum, 'updateResource').mockResolvedValue(renamed);
     const readSpy = vi.spyOn(medplum, 'readResource').mockResolvedValue(renamed);
-    const { router } = setup();
+    const { router } = await setup();
 
     await user.click(await screen.findByText('Test Medical Practice LLC'));
     const dialog = await screen.findByRole('dialog');
@@ -459,7 +483,7 @@ describe('Billing settings pages', () => {
     await user.type(nameInput, 'Renamed Practice LLC');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations');
+    expect(currentUrl(router)).toBe(ORGANIZATIONS);
 
     await act(async () => router.navigate(-1));
     const reopened = await screen.findByRole('dialog');
@@ -471,9 +495,9 @@ describe('Billing settings pages', () => {
     mockBots();
     vi.spyOn(medplum, 'readResource').mockRejectedValue(new Error('Not found'));
     const showSpy = vi.spyOn(notifications, 'show');
-    const { router } = setup('Organizations/missing');
+    const { router } = await setup(`${ORGANIZATIONS}?id=missing`);
 
-    await waitFor(() => expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations'));
+    await waitFor(() => expect(currentUrl(router)).toBe(ORGANIZATIONS));
     expect(showSpy).toHaveBeenCalledWith(expect.objectContaining({ message: 'Not found' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -481,17 +505,17 @@ describe('Billing settings pages', () => {
   test('opens a new organization from a direct link', async () => {
     mockBots({ createProvider: true });
 
-    setup('Organizations/new');
+    await setup(`${ORGANIZATIONS}?id=new`);
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'New billing organization' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Add billing organization' })).toBeInTheDocument();
   });
 
   test('lists billing organizations, filtering on the provider-app marker identifier', async () => {
     const searchSpy = mockSearches({ organizations: [billingOrg] });
     mockBots({ payers: true });
 
-    setup();
+    await setup();
 
     expect(await screen.findByText('Test Medical Practice LLC')).toBeInTheDocument();
     expect(screen.getByText('3564119220')).toBeInTheDocument();
@@ -508,7 +532,7 @@ describe('Billing settings pages', () => {
     const searchSpy = mockSearches({ organizations: manyOrganizations() });
     mockBots({ payers: true });
 
-    setup();
+    await setup();
 
     expect(await screen.findByText('PRACTICE 00')).toBeInTheDocument();
     expect(screen.getByText('PRACTICE 09')).toBeInTheDocument();
@@ -530,12 +554,12 @@ describe('Billing settings pages', () => {
     mockBots({ payers: true, createProvider: true });
     vi.spyOn(medplum, 'createResource').mockResolvedValue(billingOrg);
 
-    setup();
+    await setup();
 
     expect(await screen.findByText('No results')).toBeInTheDocument();
 
     mockSearches({ organizations: [billingOrg] });
-    await user.click(screen.getByRole('button', { name: 'New...' }));
+    await user.click(screen.getByRole('button', { name: 'New Organization' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText(/^Name/), 'Test Medical Practice LLC');
     await user.type(within(dialog).getByLabelText(/NPI/), '3564119220');
@@ -550,7 +574,7 @@ describe('Billing settings pages', () => {
     mockSearches({ organizations: [{ ...billingOrg, identifier: [] }] });
     mockBots({ payers: true });
 
-    setup();
+    await setup();
 
     expect(await screen.findByText(/Missing NPI/)).toBeInTheDocument();
   });
@@ -560,9 +584,9 @@ describe('Billing settings pages', () => {
     mockBots({ payers: true, createProvider: true });
     const createSpy = vi.spyOn(medplum, 'createResource').mockResolvedValue(billingOrg);
 
-    setup();
+    await setup();
 
-    await user.click(await screen.findByRole('button', { name: 'New...' }));
+    await user.click(await screen.findByRole('button', { name: 'New Organization' }));
 
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText(/^Name/), 'Test Medical Practice LLC');
@@ -594,9 +618,9 @@ describe('Billing settings pages', () => {
     mockBots({ payers: true, createProvider: true });
     const createSpy = vi.spyOn(medplum, 'createResource');
 
-    setup();
+    await setup();
 
-    await user.click(await screen.findByRole('button', { name: 'New...' }));
+    await user.click(await screen.findByRole('button', { name: 'New Organization' }));
 
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText(/^Name/), 'Bad Org');
@@ -619,7 +643,7 @@ describe('Billing settings pages', () => {
     mockBots({ payers: true, createProvider: true });
     const updateSpy = vi.spyOn(medplum, 'updateResource').mockResolvedValue(existing);
 
-    setup();
+    await setup();
 
     await user.click(await screen.findByText('Test Medical Practice LLC'));
 
@@ -648,7 +672,7 @@ describe('Billing settings pages', () => {
     mockSearches({ organizations: [billingOrg] });
     mockBots({ payers: true, createProvider: true });
 
-    setup();
+    await setup();
 
     await user.click(await screen.findByText('Test Medical Practice LLC'));
     let dialog = await screen.findByRole('dialog');
@@ -661,9 +685,9 @@ describe('Billing settings pages', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: 'New...' }));
+    await user.click(screen.getByRole('button', { name: 'New Organization' }));
     dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'New billing organization' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Add billing organization' })).toBeInTheDocument();
     expect(within(dialog).getByLabelText(/^Name/)).toHaveValue('');
     expect(within(dialog).getByLabelText(/NPI/)).toHaveValue('');
     expect(within(dialog).getByPlaceholderText('City')).toHaveValue('');
@@ -676,16 +700,26 @@ describe('Billing settings pages', () => {
      * @returns The picker dialog, with the clinic selected.
      */
     const pickClinic = async (user: UserEvent): Promise<HTMLElement> => {
-      await user.click(await screen.findByRole('button', { name: 'Add existing...' }));
-      const dialog = await screen.findByRole('dialog');
+      const dialog = await openExistingTab(user);
       await user.type(within(dialog).getByRole('searchbox'), 'Down');
       await user.click(await screen.findByRole('option', { name: /Downtown Clinic/, hidden: true }));
       return dialog;
     };
 
     /**
-     * The picker is still closing while the set-up modal opens, so two dialogs overlap for a moment; find the
-     * set-up modal by its heading.
+     * Opens the add organization modal from the list and switches it to the Add Existing tab.
+     * @param user - The user event instance.
+     * @returns The add organization dialog.
+     */
+    const openExistingTab = async (user: UserEvent): Promise<HTMLElement> => {
+      await user.click(await screen.findByRole('button', { name: 'New Organization' }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('tab', { name: 'Add Existing' }));
+      return dialog;
+    };
+
+    /**
+     * Finds the set-up modal by its heading, once the picked organization has opened in it.
      * @returns The set-up dialog.
      */
     const findSetupDialog = async (): Promise<HTMLElement> => {
@@ -698,12 +732,12 @@ describe('Billing settings pages', () => {
       const searchSpy = vi.spyOn(medplum, 'searchResources');
       mockSearches({ otherOrganizations: [clinicOrg] });
       mockBots({ createProvider: true });
-      const { router } = setup();
+      const { router } = await setup();
 
-      await user.click(await screen.findByRole('button', { name: 'Add existing...' }));
-      const dialog = await screen.findByRole('dialog');
-      expect(within(dialog).getByRole('heading', { name: 'Add existing organization' })).toBeInTheDocument();
-      expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations/existing');
+      const dialog = await openExistingTab(user);
+      expect(within(dialog).getByRole('heading', { name: 'Add billing organization' })).toBeInTheDocument();
+      expect(within(dialog).getByRole('tab', { name: 'Add Existing' })).toHaveAttribute('aria-selected', 'true');
+      expect(currentUrl(router)).toBe(`${ORGANIZATIONS}?id=existing`);
       expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeDisabled();
 
       await user.type(within(dialog).getByRole('searchbox'), 'Down');
@@ -721,22 +755,73 @@ describe('Billing settings pages', () => {
     test('opens the picker from a direct link and closes it by leaving that URL', async () => {
       const user = userEvent.setup();
       mockBots({ createProvider: true });
-      const { router } = setup('Organizations/existing');
+      const { router } = await setup(`${ORGANIZATIONS}?id=existing`);
 
       const dialog = await screen.findByRole('dialog');
-      expect(within(dialog).getByRole('heading', { name: 'Add existing organization' })).toBeInTheDocument();
+      expect(within(dialog).getByRole('tab', { name: 'Add Existing' })).toHaveAttribute('aria-selected', 'true');
 
       await user.click(within(dialog).getByRole('button', { name: 'Close' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-      expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations');
+      expect(currentUrl(router)).toBe(ORGANIZATIONS);
+    });
+
+    test('switches between a new and an existing organization with tabs in one modal', async () => {
+      const user = userEvent.setup();
+      mockSearches({ otherOrganizations: [clinicOrg] });
+      mockBots({ createProvider: true });
+      const { router } = await setup();
+
+      await user.click(await screen.findByRole('button', { name: 'New Organization' }));
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByRole('tab', { name: 'New' })).toHaveAttribute('aria-selected', 'true');
+      expect(within(dialog).getByLabelText(/^Name/)).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: 'Save' })).toBeInTheDocument();
+
+      const bodyHeight = (): string | undefined =>
+        dialog
+          .closest<HTMLElement>('[style*="--medplum-modal-body-height"]')
+          ?.style.getPropertyValue('--medplum-modal-body-height');
+      expect(bodyHeight()).toBe('70vh');
+
+      await user.click(within(dialog).getByRole('tab', { name: 'Add Existing' }));
+      expect(currentUrl(router)).toBe(`${ORGANIZATIONS}?id=existing`);
+      expect(bodyHeight()).toBe('70vh');
+      expect(within(dialog).getByRole('searchbox')).toBeInTheDocument();
+      expect(within(dialog).queryByLabelText(/^Name/)).not.toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeDisabled();
+
+      await user.type(within(dialog).getByRole('searchbox'), 'Down');
+      await user.click(await screen.findByRole('option', { name: /Downtown Clinic/, hidden: true }));
+      expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeEnabled();
+
+      await user.click(within(dialog).getByRole('tab', { name: 'New' }));
+      expect(currentUrl(router)).toBe(`${ORGANIZATIONS}?id=new`);
+      expect(within(dialog).getByLabelText(/^Name/)).toHaveValue('');
+
+      await user.click(within(dialog).getByRole('tab', { name: 'Add Existing' }));
+      expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeDisabled();
+    });
+
+    test('opens the picked organization for set-up in the same modal, without the tabs', async () => {
+      const user = userEvent.setup();
+      mockSearches({ otherOrganizations: [clinicOrg] });
+      mockBots({ createProvider: true });
+      await setup();
+
+      const picker = await pickClinic(user);
+      await user.click(within(picker).getByRole('button', { name: 'Continue' }));
+
+      const dialog = await findSetupDialog();
+      expect(dialog).toBe(picker);
+      expect(within(dialog).queryByRole('tab')).not.toBeInTheDocument();
     });
 
     test('warns instead of opening the picker when the create-provider bot is not deployed', async () => {
       mockBots();
       const showSpy = vi.spyOn(notifications, 'show');
-      const { router } = setup('Organizations/existing');
+      const { router } = await setup(`${ORGANIZATIONS}?id=existing`);
 
-      await waitFor(() => expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations'));
+      await waitFor(() => expect(currentUrl(router)).toBe(ORGANIZATIONS));
       expect(showSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'Cannot set up a billing organization' }));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
@@ -746,13 +831,13 @@ describe('Billing settings pages', () => {
       mockSearches({ otherOrganizations: [clinicOrg] });
       mockBots({ createProvider: true });
       const readSpy = vi.spyOn(medplum, 'readResource');
-      const { router } = setup();
+      const { router } = await setup();
 
       const picker = await pickClinic(user);
       await user.click(within(picker).getByRole('button', { name: 'Continue' }));
 
       const dialog = await findSetupDialog();
-      expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations/org-clinic');
+      expect(currentUrl(router)).toBe(`${ORGANIZATIONS}?id=org-clinic`);
       expect(readSpy).not.toHaveBeenCalled();
       expect(within(dialog).getByLabelText(/^Name/)).toHaveValue('Downtown Clinic');
       expect(within(dialog).getByPlaceholderText('City')).toHaveValue('Boston');
@@ -773,7 +858,7 @@ describe('Billing settings pages', () => {
       const createSpy = vi.spyOn(medplum, 'createResource');
       const showSpy = vi.spyOn(notifications, 'show');
 
-      setup();
+      await setup();
 
       const picker = await pickClinic(user);
       await user.click(within(picker).getByRole('button', { name: 'Continue' }));
@@ -804,7 +889,7 @@ describe('Billing settings pages', () => {
       mockSearches({ otherOrganizations: [clinicOrg] });
       mockBots({ createProvider: true });
 
-      setup();
+      await setup();
 
       const picker = await pickClinic(user);
       expect(within(picker).getByRole('button', { name: 'Continue' })).toBeEnabled();
@@ -816,8 +901,7 @@ describe('Billing settings pages', () => {
       await user.click(within(picker).getByRole('button', { name: 'Close' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
-      await user.click(screen.getByRole('button', { name: 'Add existing...' }));
-      const reopened = await screen.findByRole('dialog');
+      const reopened = await openExistingTab(user);
       expect(within(reopened).queryByText('Downtown Clinic')).not.toBeInTheDocument();
       expect(within(reopened).getByRole('button', { name: 'Continue' })).toBeDisabled();
     });
@@ -832,7 +916,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true });
       vi.spyOn(medplum, 'readResource').mockResolvedValue(noPhone);
 
-      setup('Organizations/org-no-phone');
+      await setup(`${ORGANIZATIONS}?id=org-no-phone`);
 
       const dialog = await screen.findByRole('dialog');
       expect(
@@ -852,7 +936,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true });
       vi.spyOn(medplum, 'readResource').mockResolvedValue(complete);
 
-      setup('Organizations/org-complete');
+      await setup(`${ORGANIZATIONS}?id=org-complete`);
 
       const dialog = await screen.findByRole('dialog');
       expect(within(dialog).getByRole('heading', { name: 'Set up billing organization' })).toBeInTheDocument();
@@ -868,7 +952,7 @@ describe('Billing settings pages', () => {
     const searchSpy = mockSearches({ payers: [importedPayerOrg] });
     mockBots({ payers: true });
 
-    setup('Payers/Organization');
+    await setup(PAYERS);
 
     expect(await screen.findByText('AETNA')).toBeInTheDocument();
     expect(screen.getByText('60054')).toBeInTheDocument();
@@ -881,23 +965,23 @@ describe('Billing settings pages', () => {
     const user = userEvent.setup();
     mockSearches({ payers: [importedPayerOrg] });
     mockBots({ payers: true });
-    const { router } = setup('Payers/Organization');
+    const { router } = await setup(PAYERS);
 
     await user.click(await screen.findByText('AETNA'));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'AETNA' })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/Settings/Billing/Payers/Organization/org-aetna');
+    expect(currentUrl(router)).toBe(`${PAYERS}?id=org-aetna`);
 
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(router.state.location.pathname).toBe('/Settings/Billing/Payers/Organization');
+    expect(currentUrl(router)).toBe(PAYERS);
   });
 
   test('opens the imported payer from a direct link, reading it by ID', async () => {
     mockBots({ payers: true });
     const readSpy = vi.spyOn(medplum, 'readResource').mockResolvedValue(importedPayerOrg);
 
-    setup('Payers/Organization/org-aetna');
+    await setup(`${PAYERS}?id=org-aetna`);
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'AETNA' })).toBeInTheDocument();
@@ -910,7 +994,7 @@ describe('Billing settings pages', () => {
     mockSearches({ payers: [importedPayerOrg] });
     mockBots({ payers: true });
 
-    setup('Payers/Organization');
+    await setup(PAYERS);
 
     await user.click(await screen.findByText('AETNA'));
 
@@ -925,9 +1009,9 @@ describe('Billing settings pages', () => {
     const createSpy = vi.spyOn(medplum, 'createResource').mockResolvedValue(billingOrg);
     const executeSpy = vi.spyOn(medplum, 'executeBot').mockResolvedValue({});
 
-    setup();
+    await setup();
 
-    await user.click(await screen.findByRole('button', { name: 'New...' }));
+    await user.click(await screen.findByRole('button', { name: 'New Organization' }));
 
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText(/^Name/), 'Test Medical Practice LLC');
@@ -957,7 +1041,7 @@ describe('Billing settings pages', () => {
     mockBots({ payers: true });
     const updateSpy = vi.spyOn(medplum, 'updateResource');
 
-    setup();
+    await setup();
 
     await user.click(await screen.findByText('Test Medical Practice LLC'));
     const dialog = await screen.findByRole('dialog');
@@ -975,9 +1059,9 @@ describe('Billing settings pages', () => {
     const user = userEvent.setup();
     mockBots({ payers: true });
     const showSpy = vi.spyOn(notifications, 'show');
-    const { router } = setup();
+    const { router } = await setup();
 
-    await user.click(await screen.findByRole('button', { name: 'New...' }));
+    await user.click(await screen.findByRole('button', { name: 'New Organization' }));
 
     await waitFor(() =>
       expect(showSpy).toHaveBeenCalledWith(
@@ -985,7 +1069,7 @@ describe('Billing settings pages', () => {
       )
     );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await waitFor(() => expect(router.state.location.pathname).toBe('/Settings/Billing/Organizations'));
+    await waitFor(() => expect(currentUrl(router)).toBe(ORGANIZATIONS));
   });
 
   test('keeps the organization when Candid registration fails', async () => {
@@ -995,9 +1079,9 @@ describe('Billing settings pages', () => {
     const createSpy = vi.spyOn(medplum, 'createResource').mockResolvedValue(billingOrg);
     vi.spyOn(medplum, 'executeBot').mockRejectedValue(new Error('NPI already registered'));
 
-    setup();
+    await setup();
 
-    await user.click(await screen.findByRole('button', { name: 'New...' }));
+    await user.click(await screen.findByRole('button', { name: 'New Organization' }));
 
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText(/^Name/), 'Test Medical Practice LLC');
@@ -1028,7 +1112,7 @@ describe('Billing settings pages', () => {
     const updateSpy = vi.spyOn(medplum, 'updateResource').mockResolvedValue(registered);
     const executeSpy = vi.spyOn(medplum, 'executeBot');
 
-    setup();
+    await setup();
 
     await user.click(await screen.findByText('Test Medical Practice LLC'));
 
@@ -1052,7 +1136,7 @@ describe('Billing settings pages', () => {
       .spyOn(medplum, 'updateResource')
       .mockRejectedValue(new Error('Missing required property (Organization.address.postalCode)'));
 
-    setup();
+    await setup();
 
     await user.click(await screen.findByText('Test Medical Practice LLC'));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }));
@@ -1070,12 +1154,15 @@ describe('Billing settings pages', () => {
   });
 
   test('shows a notice and no search box when the payers bot is not deployed', async () => {
+    const user = userEvent.setup();
     const searchOneSpy = mockBots();
 
-    setup('Directory');
+    await setup(PAYERS);
+
+    await openPayerDirectory(user);
 
     expect(await screen.findByText(/payer directory bot is not deployed/)).toBeInTheDocument();
-    expect(screen.queryByLabelText('Search the payer directory')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Search the Payer Directory')).not.toBeInTheDocument();
     expect(searchOneSpy).toHaveBeenCalledWith(
       'Bot',
       expect.objectContaining({
@@ -1097,8 +1184,10 @@ describe('Billing settings pages', () => {
       );
     const createSpy = vi.spyOn(medplum, 'createResource');
 
-    setup('Directory');
-    await user.type(await screen.findByLabelText('Search the payer directory'), 'cigna');
+    await setup(PAYERS);
+
+    await openPayerDirectory(user);
+    await user.type(await screen.findByLabelText('Search the Payer Directory'), 'cigna');
     await user.click(screen.getByRole('button', { name: /Search/ }));
 
     expect(await screen.findByText('CIGNA')).toBeInTheDocument();
@@ -1126,7 +1215,9 @@ describe('Billing settings pages', () => {
       makeSearchResult([makeDirectoryPayer('uuid-aetna', '60054', 'AETNA')])
     );
 
-    setup('Directory');
+    await setup(PAYERS);
+
+    await openPayerDirectory(user);
     await user.click(await screen.findByRole('button', { name: /Search/ }));
 
     expect(await screen.findByLabelText('Imported')).toBeInTheDocument();
@@ -1150,7 +1241,9 @@ describe('Billing settings pages', () => {
       ])
     );
 
-    setup('Directory');
+    await setup(PAYERS);
+
+    await openPayerDirectory(user);
     await user.click(await screen.findByRole('button', { name: /Search/ }));
 
     expect(await screen.findByText('MEDICARE OF TEXAS')).toBeInTheDocument();
@@ -1183,11 +1276,13 @@ describe('Billing settings pages', () => {
       ])
     );
 
-    setup('Directory');
+    await setup(PAYERS);
+
+    await openPayerDirectory(user);
     await user.click(await screen.findByRole('button', { name: /Search/ }));
     await user.click(await screen.findByText('AETNA'));
 
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: 'AETNA' });
     expect(within(dialog).getByText('60054')).toBeInTheDocument();
     expect(within(dialog).getByText('Aetna Affiliated')).toBeInTheDocument();
     expect(within(dialog).getByText('PO BOX 981106, EL PASO, TX 79998-1106')).toBeInTheDocument();
@@ -1209,7 +1304,9 @@ describe('Billing settings pages', () => {
         }) as any
     );
 
-    setup('Directory');
+    await setup(PAYERS);
+
+    await openPayerDirectory(user);
     const searchButton = await screen.findByRole('button', { name: /Search/ });
 
     await user.click(searchButton);
@@ -1229,36 +1326,15 @@ describe('Billing settings pages', () => {
     mockBots({ payers: true });
     const executeSpy = vi.spyOn(medplum, 'executeBot').mockImplementation(() => new Promise(() => {}) as any);
 
-    setup('Directory');
-    const input = await screen.findByLabelText('Search the payer directory');
+    await setup(PAYERS);
+
+    await openPayerDirectory(user);
+    const input = await screen.findByLabelText('Search the Payer Directory');
 
     await user.type(input, 'cigna{Enter}');
     await user.type(input, '{Enter}');
 
     expect(executeSpy).toHaveBeenCalledTimes(1);
-  });
-
-  test('retires the extra page when the directory has no further results', async () => {
-    const user = userEvent.setup();
-    mockBots({ payers: true });
-    const firstBatch = Array.from({ length: 20 }, (_, i) =>
-      makeDirectoryPayer(`uuid-${i}`, `${i}`, `PAYER ${String(i).padStart(2, '0')}`)
-    );
-    vi.spyOn(medplum, 'executeBot')
-      .mockResolvedValueOnce(makeSearchResult(firstBatch, 'tok-2'))
-      .mockResolvedValue(makeSearchResult([], 'tok-3'));
-
-    setup('Directory');
-    await user.click(await screen.findByRole('button', { name: /Search/ }));
-    expect(await screen.findByText('PAYER 00')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: '2' }));
-
-    // Nothing came back, so the page-2 button is gone instead of repeating the empty fetch
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: '2' })).not.toBeInTheDocument();
-    });
-    expect(screen.getByText('PAYER 00')).toBeInTheDocument();
   });
 
   test('clears the search input, results, and selection with the in-field clear button', async () => {
@@ -1268,8 +1344,10 @@ describe('Billing settings pages', () => {
       makeSearchResult([makeDirectoryPayer('uuid-cigna', '62308', 'CIGNA')])
     );
 
-    setup('Directory');
-    const input = await screen.findByLabelText('Search the payer directory');
+    await setup(PAYERS);
+
+    await openPayerDirectory(user);
+    const input = await screen.findByLabelText('Search the Payer Directory');
     // No clear button until there is something to clear
     expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument();
 
@@ -1294,7 +1372,7 @@ describe('Billing settings pages', () => {
       .spyOn(medplum, 'patchResource')
       .mockResolvedValue({ ...importedPayerOrg, name: 'AETNA HEALTH' });
 
-    setup('Payers/Organization');
+    await setup(PAYERS);
 
     await user.click(await screen.findByText('AETNA'));
     mockSearches({ payers: [{ ...importedPayerOrg, name: 'AETNA HEALTH' }] });
@@ -1322,7 +1400,7 @@ describe('Billing settings pages', () => {
     );
     const patchSpy = vi.spyOn(medplum, 'patchResource').mockResolvedValue({ ...importedPayerOrg, active: false });
 
-    setup('Payers/Organization');
+    await setup(PAYERS);
 
     await user.click(await screen.findByText('AETNA'));
     await user.click(await screen.findByRole('button', { name: /Refresh from directory/ }));
@@ -1338,7 +1416,7 @@ describe('Billing settings pages', () => {
     mockSearches({ payers: [{ ...importedPayerOrg, active: false }] });
     mockBots({ payers: true });
 
-    setup('Payers/Organization');
+    await setup(PAYERS);
 
     expect(await screen.findByText('Inactive')).toBeInTheDocument();
   });
@@ -1352,7 +1430,7 @@ describe('Billing settings pages', () => {
     mockSearches({ payers: manyPayers });
     mockBots({ payers: true });
 
-    setup('Payers/Organization');
+    await setup(PAYERS);
 
     expect(await screen.findByText('PAYER 00')).toBeInTheDocument();
     expect(screen.getByText('PAYER 09')).toBeInTheDocument();
@@ -1365,44 +1443,78 @@ describe('Billing settings pages', () => {
     expect(screen.queryByText('PAYER 00')).not.toBeInTheDocument();
   });
 
-  test('navigates result pages with the pagination control, fetching new batches only when needed', async () => {
+  test('loads every match before showing results, so the page count is exact from the first page', async () => {
     const user = userEvent.setup();
     mockBots({ payers: true });
-    // 20 results fill display page 1; the next-page token makes page 2 reachable
-    const firstBatch = Array.from({ length: 20 }, (_, i) =>
+    const payers = Array.from({ length: 45 }, (_, i) =>
       makeDirectoryPayer(`uuid-${i}`, `${i}`, `PAYER ${String(i).padStart(2, '0')}`)
     );
     const executeSpy = vi
       .spyOn(medplum, 'executeBot')
-      .mockResolvedValueOnce(makeSearchResult(firstBatch, 'tok-2'))
-      .mockResolvedValueOnce(makeSearchResult([makeDirectoryPayer('uuid-20', '20', 'PAYER 20')]));
+      .mockResolvedValueOnce(makeSearchResult(payers.slice(0, 30), 'tok-2'))
+      .mockResolvedValueOnce(makeSearchResult(payers.slice(30)));
 
-    setup('Directory');
+    await setup(PAYERS);
+
+    await openPayerDirectory(user);
     await user.click(await screen.findByRole('button', { name: /Search/ }));
     expect(await screen.findByText('PAYER 00')).toBeInTheDocument();
-    // One loaded page plus one reachable via the next-page token
-    expect(screen.getByRole('button', { name: '2' })).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: '2' }));
-
-    expect(await screen.findByText('PAYER 20')).toBeInTheDocument();
-    // The table shows one page at a time
-    expect(screen.queryByText('PAYER 00')).not.toBeInTheDocument();
-    expect(executeSpy).toHaveBeenLastCalledWith(
+    expect(executeSpy).toHaveBeenNthCalledWith(1, 'bot-payers', { searchTerm: '', limit: 100 }, 'application/json');
+    expect(executeSpy).toHaveBeenNthCalledWith(
+      2,
       'bot-payers',
-      expect.objectContaining({ pageToken: 'tok-2' }),
+      { searchTerm: '', limit: 70, pageToken: 'tok-2' },
       'application/json'
     );
-    // No further pages beyond the loaded ones
-    expect(screen.queryByRole('button', { name: '3' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '3' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '4' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Showing the first 100 matches/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '3' }));
+    expect(await screen.findByText('PAYER 40')).toBeInTheDocument();
+    expect(screen.queryByText('PAYER 00')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '4' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '1' }));
     expect(await screen.findByText('PAYER 00')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: '2' }));
-    expect(await screen.findByText('PAYER 20')).toBeInTheDocument();
-    // Loaded pages are not refetched: one search call + one batch fetch total
     expect(executeSpy).toHaveBeenCalledTimes(2);
+  });
+
+  test('caps a search at 100 matches and says so', async () => {
+    const user = userEvent.setup();
+    mockBots({ payers: true });
+    const payers = Array.from({ length: 100 }, (_, i) =>
+      makeDirectoryPayer(`uuid-${i}`, `${i}`, `PAYER ${String(i).padStart(3, '0')}`)
+    );
+    const executeSpy = vi.spyOn(medplum, 'executeBot').mockResolvedValueOnce(makeSearchResult(payers, 'tok-2'));
+
+    await setup(PAYERS);
+
+    await openPayerDirectory(user);
+    await user.click(await screen.findByRole('button', { name: /Search/ }));
+    expect(await screen.findByText('PAYER 000')).toBeInTheDocument();
+    expect(executeSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Showing the first 100 matches/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '5' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '6' })).not.toBeInTheDocument();
+  });
+
+  test('stops loading when the directory returns an empty page with a cursor', async () => {
+    const user = userEvent.setup();
+    mockBots({ payers: true });
+    const executeSpy = vi
+      .spyOn(medplum, 'executeBot')
+      .mockResolvedValueOnce(makeSearchResult([makeDirectoryPayer('uuid-cigna', '62308', 'CIGNA')], 'tok-2'))
+      .mockResolvedValue(makeSearchResult([], 'tok-3'));
+
+    await setup(PAYERS);
+
+    await openPayerDirectory(user);
+    await user.click(await screen.findByRole('button', { name: /Search/ }));
+    expect(await screen.findByText('CIGNA')).toBeInTheDocument();
+    expect(executeSpy).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/Showing the first 100 matches/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '2' })).not.toBeInTheDocument();
   });
 
   describe('billing practitioners', () => {
@@ -1410,7 +1522,7 @@ describe('Billing settings pages', () => {
       mockSearches({ practitioners: [drSmith], roles: [smithBillsUnderPractice] });
       mockBots({ createProvider: true });
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       expect(await screen.findByText('Alice Smith')).toBeInTheDocument();
       expect(screen.getByText('1234567893')).toBeInTheDocument();
@@ -1421,17 +1533,17 @@ describe('Billing settings pages', () => {
       const user = userEvent.setup();
       mockSearches({ practitioners: [drSmith], roles: [smithBillsUnderPractice] });
       mockBots();
-      const { router } = setup('Practitioners');
+      const { router } = await setup(PRACTITIONERS);
 
       await screen.findByText('Test Medical Practice LLC');
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');
       expect(within(dialog).getByLabelText(/NPI/)).toHaveValue('1234567893');
-      expect(router.state.location.pathname).toBe('/Settings/Billing/Practitioners/prac-smith');
+      expect(currentUrl(router)).toBe(`${PRACTITIONERS}?id=prac-smith`);
 
       await user.click(within(dialog).getByRole('button', { name: 'Close' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-      expect(router.state.location.pathname).toBe('/Settings/Billing/Practitioners');
+      expect(currentUrl(router)).toBe(PRACTITIONERS);
     });
 
     test('opens the practitioner from a direct link, reading them and their active roles', async () => {
@@ -1443,10 +1555,10 @@ describe('Billing settings pages', () => {
       const readSpy = vi.spyOn(medplum, 'readResource').mockResolvedValue(drSmith);
       vi.spyOn(medplum, 'readReference').mockResolvedValue(billingOrg);
 
-      setup('Practitioners/prac-smith');
+      await setup(`${PRACTITIONERS}?id=prac-smith`);
 
       const dialog = await screen.findByRole('dialog');
-      expect(await within(dialog).findByLabelText(/NPI/)).toHaveValue('1234567893');
+      expect(within(dialog).getByLabelText(/NPI/)).toHaveValue('1234567893');
       expect(await within(dialog).findByText('Test Medical Practice LLC')).toBeInTheDocument();
       expect(readSpy).toHaveBeenCalledExactlyOnceWith('Practitioner', 'prac-smith');
       expect(medplum.searchResources).toHaveBeenCalledWith(
@@ -1459,7 +1571,7 @@ describe('Billing settings pages', () => {
       const searchSpy = mockSearches({ practitioners: [drSmith], roles: [smithBillsUnderPractice] });
       mockBots({ payers: true });
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       expect(await screen.findByText('Test Medical Practice LLC')).toBeInTheDocument();
       const practitionerSearches = (searchSpy.mock.calls as unknown[][]).filter((call) => call[0] === 'Practitioner');
@@ -1488,7 +1600,7 @@ describe('Billing settings pages', () => {
       });
       mockBots();
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       expect(await screen.findByText('Second Practice')).toBeInTheDocument();
       expect(screen.getAllByText('Test Medical Practice LLC')).toHaveLength(1);
@@ -1517,7 +1629,7 @@ describe('Billing settings pages', () => {
       vi.spyOn(medplum, 'updateResource').mockResolvedValue(drSmith);
       const patchSpy = vi.spyOn(medplum, 'patchResource').mockResolvedValue(smithBillsUnderPractice);
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await screen.findByText('Second Practice');
       await user.click(await screen.findByText('Alice Smith'));
@@ -1540,7 +1652,7 @@ describe('Billing settings pages', () => {
       mockSearches({ practitioners: [drJones] });
       mockBots({ createProvider: true });
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       expect(await screen.findByText(/Missing NPI/)).toBeInTheDocument();
       expect(screen.getByText('Individually')).toBeInTheDocument();
@@ -1550,7 +1662,7 @@ describe('Billing settings pages', () => {
       mockSearches({ practitioners: [drSmith, drDiaz, drJones], roles: [smithBillsUnderPractice] });
       mockBots({ payers: true });
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       expect(await screen.findByText('Alice Smith')).toBeInTheDocument();
       expect(await screen.findByText('Cara Diaz')).toBeInTheDocument();
@@ -1565,7 +1677,7 @@ describe('Billing settings pages', () => {
       const updateSpy = vi.spyOn(medplum, 'updateResource').mockResolvedValue(drJones);
       const createSpy = vi.spyOn(medplum, 'createResource').mockResolvedValue(smithBillsUnderPractice);
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Bob Jones'));
 
@@ -1613,7 +1725,7 @@ describe('Billing settings pages', () => {
       const createSpy = vi.spyOn(medplum, 'createResource');
       const deleteSpy = vi.spyOn(medplum, 'deleteResource');
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');
@@ -1655,7 +1767,7 @@ describe('Billing settings pages', () => {
       vi.spyOn(medplum, 'updateResource').mockResolvedValue(drSmith);
       const patchSpy = vi.spyOn(medplum, 'patchResource').mockResolvedValue(smithBillsUnderPractice);
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
 
@@ -1679,7 +1791,7 @@ describe('Billing settings pages', () => {
       const updateSpy = vi.spyOn(medplum, 'updateResource').mockResolvedValue(drJones);
       const executeSpy = vi.spyOn(medplum, 'executeBot').mockResolvedValue({});
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Bob Jones'));
 
@@ -1716,7 +1828,7 @@ describe('Billing settings pages', () => {
       mockBots({ payers: true, createProvider: true });
       const updateSpy = vi.spyOn(medplum, 'updateResource').mockResolvedValue(twoNames);
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await screen.findByText('Test Medical Practice LLC');
       await user.click(await screen.findByText(/Alice Smith/));
@@ -1745,7 +1857,7 @@ describe('Billing settings pages', () => {
       mockBots({ payers: true, createProvider: true });
       const updateSpy = vi.spyOn(medplum, 'updateResource');
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Cara'));
 
@@ -1769,7 +1881,7 @@ describe('Billing settings pages', () => {
       mockBots({ payers: true, createProvider: true });
       const updateSpy = vi.spyOn(medplum, 'updateResource');
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Bob Jones'));
 
@@ -1809,7 +1921,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true, listProviders: true });
       const executeSpy = vi.spyOn(medplum, 'executeBot').mockResolvedValue(makeProviderSearchResult([candidOrg]));
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
 
@@ -1824,7 +1936,7 @@ describe('Billing settings pages', () => {
       const updateSpy = vi.spyOn(medplum, 'updateResource').mockResolvedValue(unstamped);
       const executeSpy = vi.spyOn(medplum, 'executeBot').mockResolvedValue(makeProviderSearchResult([candidOrg]));
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
       const dialog = await screen.findByRole('dialog');
@@ -1849,7 +1961,7 @@ describe('Billing settings pages', () => {
       vi.spyOn(medplum, 'updateResource').mockResolvedValue(unstamped);
       const executeSpy = vi.spyOn(medplum, 'executeBot').mockResolvedValue(makeProviderSearchResult([candidOrg]));
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
       const dialog = await screen.findByRole('dialog');
@@ -1873,7 +1985,7 @@ describe('Billing settings pages', () => {
       const updateSpy = vi.spyOn(medplum, 'updateResource').mockResolvedValue(unstamped);
       const executeSpy = vi.spyOn(medplum, 'executeBot').mockResolvedValue(makeProviderSearchResult([candidOrg]));
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
       const dialog = await screen.findByRole('dialog');
@@ -1898,7 +2010,7 @@ describe('Billing settings pages', () => {
         .mockResolvedValueOnce(makeProviderSearchResult([candidOrg]))
         .mockResolvedValue(makeProviderSearchResult([]));
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
       const dialog = await screen.findByRole('dialog');
@@ -1927,7 +2039,7 @@ describe('Billing settings pages', () => {
         .spyOn(medplum, 'executeBot')
         .mockResolvedValue(makeProviderSearchResult([candidPractitioner]));
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');
@@ -1959,7 +2071,7 @@ describe('Billing settings pages', () => {
         .spyOn(medplum, 'executeBot')
         .mockResolvedValue(makeProviderSearchResult([candidPractitioner]));
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');
@@ -1988,7 +2100,7 @@ describe('Billing settings pages', () => {
       mockBots();
       const updateSpy = vi.spyOn(medplum, 'updateResource');
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');
@@ -2011,7 +2123,7 @@ describe('Billing settings pages', () => {
         .spyOn(medplum, 'executeBot')
         .mockResolvedValue(makeProviderSearchResult([candidPractitioner]));
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');
@@ -2034,7 +2146,7 @@ describe('Billing settings pages', () => {
       vi.spyOn(medplum, 'updateResource').mockResolvedValue(unstamped);
       const executeSpy = vi.spyOn(medplum, 'executeBot').mockResolvedValue(makeProviderSearchResult([]));
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
       const dialog = await screen.findByRole('dialog');
@@ -2056,7 +2168,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true, listProviders: true });
       vi.spyOn(medplum, 'executeBot').mockRejectedValue(new Error('Candid credentials missing'));
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
 
@@ -2071,7 +2183,7 @@ describe('Billing settings pages', () => {
         .spyOn(medplum, 'executeBot')
         .mockResolvedValue(makeProviderSearchResult([candidOrg, candidPractitioner]));
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
 
@@ -2085,7 +2197,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true, listProviders: true });
       const executeSpy = vi.spyOn(medplum, 'executeBot').mockResolvedValue(makeProviderSearchResult([candidOrg]));
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Bob Jones'));
       const dialog = await screen.findByRole('dialog');
@@ -2103,7 +2215,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true });
       const executeSpy = vi.spyOn(medplum, 'executeBot');
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
 
@@ -2169,7 +2281,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true, listProviders: true, getContracts: true });
       const executeSpy = mockCandid([candidOrg], [makeContract('AETNA'), makeContract('CIGNA'), makeContract('AETNA')]);
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
 
@@ -2185,7 +2297,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true, listProviders: true, getContracts: true });
       mockCandid([candidOrg], []);
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
 
@@ -2205,7 +2317,7 @@ describe('Billing settings pages', () => {
         ]
       );
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
 
@@ -2218,7 +2330,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true, listProviders: true, getContracts: true });
       mockCandid([candidOrg], new Error('Candid credentials missing'));
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
 
@@ -2233,7 +2345,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true, listProviders: true });
       const executeSpy = mockCandid([candidOrg], [makeContract('AETNA')]);
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
 
@@ -2249,7 +2361,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true, listProviders: true, getContracts: true });
       const executeSpy = mockCandid([], [makeContract('AETNA')]);
 
-      setup();
+      await setup();
 
       await user.click(await screen.findByText('Test Medical Practice LLC'));
 
@@ -2266,7 +2378,7 @@ describe('Billing settings pages', () => {
       vi.spyOn(medplum, 'readReference').mockResolvedValue(stampedOrg);
       const executeSpy = mockCandid([candidOrg], [makeContract('AETNA')]);
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
 
@@ -2282,7 +2394,7 @@ describe('Billing settings pages', () => {
       mockBots({ createProvider: true, listProviders: true, getContracts: true });
       const executeSpy = mockCandid([candidPractitioner], []);
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Cara Diaz'));
 
@@ -2386,7 +2498,7 @@ describe('Billing settings pages', () => {
       const executeSpy = mockCandid([candidPractitioner]);
       const showSpy = vi.spyOn(notifications, 'show');
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');
@@ -2422,7 +2534,7 @@ describe('Billing settings pages', () => {
       const executeSpy = mockCandid([]);
       const showSpy = vi.spyOn(notifications, 'show');
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Bob Jones'));
       const dialog = await screen.findByRole('dialog');
@@ -2446,7 +2558,7 @@ describe('Billing settings pages', () => {
       const executeSpy = mockCandid([candidPractitioner]);
       const showSpy = vi.spyOn(notifications, 'show');
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');
@@ -2487,7 +2599,7 @@ describe('Billing settings pages', () => {
       const executeSpy = mockCandid([candidPractitioner]);
       const showSpy = vi.spyOn(notifications, 'show');
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');
@@ -2516,7 +2628,7 @@ describe('Billing settings pages', () => {
       mockCandid([candidPractitioner], new Error('Contract update rejected'));
       const showSpy = vi.spyOn(notifications, 'show');
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');
@@ -2545,7 +2657,7 @@ describe('Billing settings pages', () => {
       await seed({ organizations: [billingOrg] });
       const executeSpy = mockCandid([candidPractitioner]);
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');
@@ -2563,7 +2675,7 @@ describe('Billing settings pages', () => {
       await seed({ organizations: [stampedOrg], linkBot: false });
       const executeSpy = mockCandid([candidPractitioner]);
 
-      setup('Practitioners');
+      await setup(PRACTITIONERS);
 
       await user.click(await screen.findByText('Alice Smith'));
       const dialog = await screen.findByRole('dialog');

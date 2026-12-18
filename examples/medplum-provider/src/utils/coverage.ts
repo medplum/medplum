@@ -43,3 +43,16 @@ export async function createSelfPayCoverage(medplum: MedplumClient, patient: Wit
     },
   });
 }
+
+/**
+ * A coverage's name for a picker: its payor and plan.
+ * @param coverage - The coverage.
+ * @returns The label.
+ */
+export function getCoveragePickerLabel(coverage: Coverage): string {
+  const payor = coverage.payor?.[0]?.display;
+  const plan = coverage.class?.find((c) => c.type?.coding?.[0]?.code === 'plan')?.name;
+  return [payor ?? coverage.type?.text ?? coverage.type?.coding?.[0]?.display ?? 'Coverage', plan]
+    .filter(Boolean)
+    .join(' · ');
+}

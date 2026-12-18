@@ -37,3 +37,6 @@ export function formatStediClaimStatus(coding: Coding): string {
       return coding.code ?? 'Unknown';
   }
 }
+
+/** Stedi's portal page for payments, where each payment links to its 835 ERA. Stedi has no documented link to one ERA. */
+export const STEDI_PAYMENTS_URL = 'https://portal.stedi.com/app/healthcare/payments';

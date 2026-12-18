@@ -95,15 +95,63 @@ describe('EncountersPage', () => {
     const encounter = await createVisit(patient);
     setup(encounter.id);
 
-    expect(await screen.findByText('Note & Tasks')).toBeInTheDocument();
-    expect(screen.getByText('Details & Billing')).toBeInTheDocument();
+    expect(await screen.findByText('Notes & Tasks')).toBeInTheDocument();
+    expect(screen.getByText('Billing & Details')).toBeInTheDocument();
   });
 
   test('Auto-selects the first encounter and opens its chart', async () => {
     await createVisit(patient);
     setup();
 
-    expect(await screen.findByText('Note & Tasks')).toBeInTheDocument();
+    expect(await screen.findByText('Notes & Tasks')).toBeInTheDocument();
+  });
+
+  test('Upcoming lists every visit that is not finished', async () => {
+    await createVisit(patient, { type: [{ text: 'Planned Visit' }], status: 'planned' });
+    await createVisit(patient, { type: [{ text: 'Past Visit' }], status: 'finished' });
+    setup();
+
+    expect(await screen.findByRole('tab', { name: 'Upcoming', selected: true })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /Planned Visit/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Past Visit/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Finished' })).toHaveAttribute(
+      'href',
+      `/Patient/${patient.id}/Encounter?status=finished`
+    );
+  });
+
+  test('Filters Upcoming by status, then clears the filter', async () => {
+    const user = userEvent.setup();
+    await createVisit(patient, { type: [{ text: 'Planned Visit' }], status: 'planned' });
+    await createVisit(patient, { type: [{ text: 'Current Visit' }], status: 'in-progress' });
+    setup();
+    expect(await screen.findByRole('link', { name: /Current Visit/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Filter visits' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Planned' }));
+
+    // The list reloads after the filter changes, so wait for the filtered rows rather than the old row leaving. Rows
+    // are matched as links, since the selected visit's name also shows in its chart.
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: /Planned Visit/ })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /Current Visit/ })).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Filter visits' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Clear All Filters' }));
+
+    expect(await screen.findByRole('link', { name: /Current Visit/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Planned Visit/ })).toBeInTheDocument();
+  });
+
+  test('Finished lists only finished visits', async () => {
+    await createVisit(patient, { type: [{ text: 'Planned Visit' }], status: 'planned' });
+    await createVisit(patient, { type: [{ text: 'Past Visit' }], status: 'finished' });
+    renderAt(`/Patient/${patient.id}/Encounter?status=finished`);
+
+    expect(await screen.findByRole('tab', { name: 'Finished', selected: true })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /Past Visit/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Planned Visit/ })).not.toBeInTheDocument();
   });
 
   test('Shows the empty state when the patient has no encounters', async () => {
