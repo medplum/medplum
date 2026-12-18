@@ -151,12 +151,6 @@ export interface Project {
       'validate-terminology' | 'range-search' | 'log-streaming' | 'async-batch' | 'archive')[];
 
   /**
-   * @deprecated Use defaultAccessPolicies instead. The default access
-   * policy for patients using open registration.
-   */
-  defaultPatientAccessPolicy?: Reference<AccessPolicy>;
-
-  /**
    * Option or parameter that can be adjusted within the Medplum Project to
    * customize its behavior.
    */
