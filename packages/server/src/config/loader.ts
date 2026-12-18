@@ -240,6 +240,9 @@ export async function loadTestConfig(opts?: { sharded?: boolean }): Promise<Serv
   config.defaultSuperAdminClientId = randomUUID();
   config.defaultSuperAdminClientSecret = randomUUID();
   config.mtlsCertHeader = 'x-mtls-cert';
+  // Test files run at the same time on one database. Their SERIALIZABLE transactions (for example, the
+  // conditional User create in inviteUser) conflict far more often than production traffic does.
+  config.transactionAttempts = 5;
 
   if (opts?.sharded) {
     if (!config.shards) {

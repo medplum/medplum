@@ -986,7 +986,7 @@ describe('FHIR Repo Transactions', () => {
       createError: () =>
         new OperationOutcomeError(conflict('transaction conflict', PostgresError.SerializationFailure)),
       succeedsOnRetry: false,
-      expectedCalls: 3,
+      expectedCalls: 5,
       expectedError: 'transaction conflict',
     },
   ])('$name', ({ createError, succeedsOnRetry, expectedCalls, expectedError, expectedResult }) =>
@@ -1033,8 +1033,8 @@ describe('FHIR Repo Transactions', () => {
       succeedsOnRetry: false,
       catchNestedError: false,
       expectedError: 'transaction conflict',
-      expectedTxCalls: 3,
-      expectedOuterCalls: 3,
+      expectedTxCalls: 5,
+      expectedOuterCalls: 5,
     },
     {
       name: 'Nested transaction does not retry independently',

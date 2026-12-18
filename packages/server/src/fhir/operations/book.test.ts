@@ -82,8 +82,6 @@ describe('Appointment/$book', () => {
 
   beforeAll(async () => {
     const config = await loadTestConfig();
-    // try to be more resilient to concurrent tests touching the same tables
-    config.transactionAttempts = 5;
     await initApp(app, config);
     project = await createTestProject({ withAccessToken: true, withRepo: true });
     systemRepo = project.repo.getSystemRepo();
@@ -2417,8 +2415,6 @@ describe('scheduling flow integration test', () => {
 
   beforeAll(async () => {
     const config = await loadTestConfig();
-    // try to be more resilient to concurrent tests touching the same tables
-    config.transactionAttempts = 5;
     await initApp(app, config);
     project = await createTestProject({ withAccessToken: true, withRepo: true });
     systemRepo = project.repo.getSystemRepo();
