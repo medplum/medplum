@@ -174,9 +174,10 @@ describe('useBookingDraft', () => {
 
       await enterManualTime(result, '2026-08-19T14:00:00.000Z', 60);
       expect(result.current.manualTimeNotOffered).toBe(false);
-      // `$find` trims the 10-minute buffer before and the 15-minute one after off the window.
-      expect(lastFindParams(get)?.get('start')).toBe('2026-08-19T13:50:00.000Z');
-      expect(lastFindParams(get)?.get('end')).toBe('2026-08-19T15:15:00.000Z');
+      // The visit's own window, though this visit type keeps buffers on both sides.
+      expect(lastFindParams(get)?.get('start')).toBe('2026-08-19T14:00:00.000Z');
+      expect(lastFindParams(get)?.get('end')).toBe('2026-08-19T15:00:00.000Z');
+      expect(lastFindParams(get)?.get('_count')).toBe('1');
 
       await enterManualTime(result, '2026-08-19T14:07:00.000Z', 60);
       expect(result.current.manualTimeNotOffered).toBe(true);
