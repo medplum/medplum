@@ -54,7 +54,7 @@ import { DatabaseMode, getDatabasePool } from '../database';
 import { getLogger, globalLogger } from '../logger';
 import { tryLogin } from '../oauth/utils';
 import type { TestProjectOptions } from '../test.setup';
-import { addTestUser, createTestProject, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, withTestContext } from '../test.setup';
 import { buildAccessPolicy, getRepoForLogin, getRepoForProject } from './accesspolicy';
 import { DEFAULT_ACCESS_POLICIES } from './default-access-policies';
 import type { SystemRepository } from './repo';
@@ -4235,8 +4235,8 @@ describe('AccessPolicy', () => {
       });
       expect(project.link).toBeUndefined();
 
-      // Create another user
-      const { profile } = await addTestUser(project);
+      // Create another client
+      const { client } = await addTestClient(project);
 
       // Create access policy to enforce
       const accessPolicy = await systemRepo.createResource<AccessPolicy>({
@@ -4262,7 +4262,7 @@ describe('AccessPolicy', () => {
       // Repos for the test user
 
       const repoWithoutAccessPolicy = getRepository({
-        author: createReference(profile),
+        author: createReference(client),
         projects: [project],
         projectAdmin: false,
         strictMode: true,
@@ -4270,7 +4270,7 @@ describe('AccessPolicy', () => {
       });
 
       const repoWithAccessPolicy = getRepository({
-        author: createReference(profile),
+        author: createReference(client),
         projects: [project],
         projectAdmin: false,
         strictMode: true,
@@ -4548,7 +4548,7 @@ describe('AccessPolicy', () => {
     });
 
     async function getMemberRepo(resource: AccessPolicyResource, scope?: string): Promise<Repository> {
-      const { membership } = await addTestUser(testProject, {
+      const { membership } = await addTestClient(testProject, {
         accessPolicy: { resourceType: 'AccessPolicy', resource: [resource] },
       });
       return getRepoForLogin({

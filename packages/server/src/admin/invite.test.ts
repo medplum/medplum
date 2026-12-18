@@ -41,6 +41,7 @@ import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
 import { GLOBAL_SHARD_ID } from '../fhir/sharding';
 import { SelectQuery } from '../fhir/sql';
 import {
+  addTestClient,
   addTestUser,
   createTestProject,
   getSuperAdminAccessToken,
@@ -472,8 +473,8 @@ describe('Admin Invite', () => {
       })
     );
 
-    // Second, Alice invites Bob to project
-    const bobRegistration = await addTestUser(aliceRegistration.project);
+    // Second, Alice adds Bob to project
+    const bobRegistration = await addTestClient(aliceRegistration.project);
 
     // Third, Bob tries to invite Carol to Alice's project
     // In this example, Bob is not an admin of Alice's project

@@ -23,7 +23,7 @@ import { DatabaseMode, getDatabasePool } from '../../database';
 import type { FileSystemStorage } from '../../storage/filesystem';
 import { getBinaryStorage } from '../../storage/loader';
 import {
-  addTestUser,
+  addTestClient,
   createTestProject,
   initTestAuth,
   streamToString,
@@ -207,7 +207,7 @@ describe('Export', () => {
       `AsyncJob/${new URL(initRes.headers['content-location']).pathname.split('/').filter(Boolean).at(-1)}`
     );
 
-    const restrictedUser = await addTestUser(testProject.project, {
+    const restrictedUser = await addTestClient(testProject.project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
         resource: [{ resourceType: 'Binary', interaction: ['read'] }],

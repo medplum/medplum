@@ -9,7 +9,7 @@ import request from 'supertest';
 import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
-import { addTestUser, createTestProject, getSuperAdminTestProject, withTestContext } from '../../test.setup';
+import { addTestClient, createTestProject, getSuperAdminTestProject, withTestContext } from '../../test.setup';
 import type { Repository } from '../repo';
 import { getProjectSystemRepo } from '../repo';
 import { asyncJobCancelHandler } from './asyncjobcancel';
@@ -191,9 +191,9 @@ describe('AsyncJob/$cancel', () => {
 
   describe('Access', () => {
     let project: WithId<Project>;
-    let requester: Awaited<ReturnType<typeof addTestUser>>;
-    let otherMember: Awaited<ReturnType<typeof addTestUser>>;
-    let readOnlyMember: Awaited<ReturnType<typeof addTestUser>>;
+    let requester: Awaited<ReturnType<typeof addTestClient>>;
+    let otherMember: Awaited<ReturnType<typeof addTestClient>>;
+    let readOnlyMember: Awaited<ReturnType<typeof addTestClient>>;
     let linkedToken: string;
 
     beforeAll(async () => {
@@ -201,11 +201,11 @@ describe('AsyncJob/$cancel', () => {
         project: { exportedResourceType: ['AsyncJob'] },
         membership: { admin: true },
       }));
-      requester = await addTestUser(project);
-      otherMember = await addTestUser(project, {
+      requester = await addTestClient(project);
+      otherMember = await addTestClient(project, {
         accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: '*' }] },
       });
-      readOnlyMember = await addTestUser(project, {
+      readOnlyMember = await addTestClient(project, {
         accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'AsyncJob', readonly: true }] },
       });
       // Admin status does not carry across the project link
@@ -239,14 +239,14 @@ describe('AsyncJob/$cancel', () => {
     }
 
     test('Requester can cancel', async () => {
-      const job = await createJob(createReference(requester.profile));
+      const job = await createJob(createReference(requester.client));
       const res = await cancel(requester.accessToken, job);
       expect(res).toHaveStatus(200);
       await expectStatus(job, 'cancelled');
     });
 
     test('Forbidden with read-only AsyncJob access', async () => {
-      const job = await createJob(createReference(readOnlyMember.profile));
+      const job = await createJob(createReference(readOnlyMember.client));
       const res = await cancel(readOnlyMember.accessToken, job);
       expect(res).toHaveStatus(403);
       expect(res.body).toMatchObject(forbidden);
@@ -254,7 +254,7 @@ describe('AsyncJob/$cancel', () => {
     });
 
     test('Forbidden for an admin of a linked project', async () => {
-      const job = await createJob(createReference(requester.profile));
+      const job = await createJob(createReference(requester.client));
       const res = await cancel(linkedToken, job);
       expect(res).toHaveStatus(403);
       expect(res.body).toMatchObject(forbidden);
@@ -262,7 +262,7 @@ describe('AsyncJob/$cancel', () => {
     });
 
     test('Non-requester with write access can cancel, and is logged', async () => {
-      const job = await createJob(createReference(requester.profile));
+      const job = await createJob(createReference(requester.client));
       // Each request logs with its own Logger instance, so spy on the prototype
       const infoSpy = vi.spyOn(Logger.prototype, 'info');
       try {
@@ -270,8 +270,8 @@ describe('AsyncJob/$cancel', () => {
         expect(res).toHaveStatus(200);
         expect(infoSpy).toHaveBeenCalledWith('AsyncJob cancelled', {
           asyncJobId: job.id,
-          requester: getReferenceString(requester.profile),
-          canceller: getReferenceString(otherMember.profile),
+          requester: getReferenceString(requester.client),
+          canceller: getReferenceString(otherMember.client),
         });
       } finally {
         infoSpy.mockRestore();

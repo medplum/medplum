@@ -215,63 +215,73 @@ describe('MFA', () => {
     mockSESv2Client.on(SendEmailCommand).resolves({ MessageId: 'ID_TEST_123' });
   });
 
-  test.each([
-    ['GET', '/auth/mfa/status', {}, 403],
-    ['POST', '/auth/mfa/enroll', {}, 403],
-    ['POST', '/auth/mfa/send-email-challenge', {}, 403],
-    ['POST', '/auth/mfa/disable', {}, 403],
-    ['POST', '/auth/changepassword', { oldPassword: 'old-password', newPassword: 'new-password-123' }, 403],
-    ['POST', '/auth/revoke', { loginId: randomUUID() }, 404],
-  ])('%s %s requires a user login', async (method, url, body, issuedTokenStatus) => {
-    const { client, project } = await withTestContext(() =>
-      createTestProject({ withClient: true, membership: { admin: true } })
-    );
-    const { profile } = await withTestContext(() => addTestUser(project));
-    const basicAuth = 'Basic ' + Buffer.from(client.id + ':' + client.secret).toString('base64');
-    const send = (): request.Test =>
-      method === 'GET' ? request(app).get(url) : request(app).post(url).type('json').send(body);
+  describe('Requires a user login', () => {
+    let client: WithId<ClientApplication>;
+    let profileReference: string;
+    let membership: WithId<ProjectMembership>;
 
-    const res1 = await send()
-      .set('Authorization', basicAuth)
-      .set('X-Medplum-On-Behalf-Of', getReferenceString(profile));
-    expect(res1).toHaveStatus(403);
+    beforeAll(async () => {
+      const testProject = await withTestContext(() =>
+        createTestProject({ withClient: true, membership: { admin: true } })
+      );
+      client = testProject.client;
+      profileReference = getReferenceString((await withTestContext(() => addTestUser(testProject.project))).profile);
 
-    // Token issued by the project for a user who also has their own project
-    const email = `user${randomUUID()}@example.com`;
-    const { membership } = await withTestContext(async () => {
-      await registerNew({
-        firstName: 'Other',
-        lastName: 'User',
-        projectName: 'Other Project',
-        email,
-        password: randomUUID(),
-      });
-      return inviteUser({
-        project,
-        resourceType: 'Practitioner',
-        firstName: 'Other',
-        lastName: 'User',
-        email,
-        sendEmail: false,
-      });
+      // A project member who also has their own project
+      const email = `user${randomUUID()}@example.com`;
+      ({ membership } = await withTestContext(async () => {
+        await registerNew({
+          firstName: 'Other',
+          lastName: 'User',
+          projectName: 'Other Project',
+          email,
+          password: randomUUID(),
+        });
+        return inviteUser({
+          project: testProject.project,
+          resourceType: 'Practitioner',
+          firstName: 'Other',
+          lastName: 'User',
+          email,
+          sendEmail: false,
+        });
+      }));
     });
-    const res2 = await request(app)
-      .post('/auth/preauthorize')
-      .set('Authorization', basicAuth)
-      .set('X-Medplum-On-Behalf-Of', getReferenceString(membership))
-      .type('json')
-      .send({ clientId: client.id });
-    expect(res2).toHaveStatus(200);
-    const res3 = await request(app).post('/oauth2/token').type('form').send({
-      grant_type: OAuthGrantType.PreAuthorizedCode,
-      client_id: client.id,
-      'pre-authorized_code': res2.body.preAuthorizedCode,
-    });
-    expect(res3).toHaveStatus(200);
 
-    const res4 = await send().set('Authorization', `Bearer ${res3.body.access_token}`);
-    expect(res4).toHaveStatus(issuedTokenStatus);
-    expect(res4.body.enrollUri).toBeUndefined();
+    test.each([
+      ['GET', '/auth/mfa/status', {}, 403],
+      ['POST', '/auth/mfa/enroll', {}, 403],
+      ['POST', '/auth/mfa/send-email-challenge', {}, 403],
+      ['POST', '/auth/mfa/disable', {}, 403],
+      ['POST', '/auth/changepassword', { oldPassword: 'old-password', newPassword: 'new-password-123' }, 403],
+      ['POST', '/auth/revoke', { loginId: randomUUID() }, 404],
+    ])('%s %s requires a user login', async (method, url, body, issuedTokenStatus) => {
+      const basicAuth = 'Basic ' + Buffer.from(client.id + ':' + client.secret).toString('base64');
+      const send = (): request.Test =>
+        method === 'GET' ? request(app).get(url) : request(app).post(url).type('json').send(body);
+
+      const res1 = await send().set('Authorization', basicAuth).set('X-Medplum-On-Behalf-Of', profileReference);
+      expect(res1).toHaveStatus(403);
+
+      // Token issued by the project for a user who also has their own project
+      const res2 = await request(app)
+        .post('/auth/preauthorize')
+        .set('Authorization', basicAuth)
+        .set('X-Medplum-On-Behalf-Of', getReferenceString(membership))
+        .type('json')
+        .send({ clientId: client.id });
+      expect(res2).toHaveStatus(200);
+      const res3 = await request(app).post('/oauth2/token').type('form').send({
+        grant_type: OAuthGrantType.PreAuthorizedCode,
+        client_id: client.id,
+        'pre-authorized_code': res2.body.preAuthorizedCode,
+      });
+      expect(res3).toHaveStatus(200);
+
+      const res4 = await send().set('Authorization', `Bearer ${res3.body.access_token}`);
+      expect(res4).toHaveStatus(issuedTokenStatus);
+      expect(res4.body.enrollUri).toBeUndefined();
+    });
   });
 
   test('Status requires a login in the project that owns the user', async () => {

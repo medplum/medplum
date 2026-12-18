@@ -12,7 +12,7 @@ import { initApp, shutdownApp } from '../app';
 import { registerNew } from '../auth/register';
 import { loadTestConfig } from '../config/loader';
 import { DatabaseMode, getDatabasePool } from '../database';
-import { addTestUser, bundleContains, createTestProject, initTestAuth, withTestContext } from '../test.setup';
+import { addTestClient, bundleContains, createTestProject, initTestAuth, withTestContext } from '../test.setup';
 import { getSubscriptionQueue } from '../workers/subscription';
 
 const app = express();
@@ -1054,7 +1054,7 @@ describe('FHIR Routes', () => {
       });
       expect(adminRegistration).toBeDefined();
 
-      const normalRegistration = await addTestUser(adminRegistration.project);
+      const normalRegistration = await addTestClient(adminRegistration.project);
       expect(normalRegistration).toBeDefined();
 
       const membership = normalRegistration.membership;
