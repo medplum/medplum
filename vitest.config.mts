@@ -9,7 +9,7 @@ export default defineConfig({
       // app keeps dev (vite.config.ts) and test (vitest.config.ts) configs separate
       '!packages/app/vite.config.ts',
       'examples/*/vite{,st}.config.ts',
-      // Nested projects aren't expanded here, so they are named for --merge-reports
+      // Labels core-node and server-serial results in --merge-reports output
       { test: { name: '@medplum/core-node', root: 'packages/core', include: [] } },
       { test: { name: '@medplum/server-serial', root: 'packages/server', include: [] } },
     ],
