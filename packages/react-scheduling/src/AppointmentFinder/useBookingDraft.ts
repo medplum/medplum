@@ -214,9 +214,11 @@ export interface BookingDraft {
   /** What a typed time runs into. */
   readonly conflicts: readonly BookingConflict[];
   /**
-   * True when `$find`, asked about the manually entered time itself, doesn't offer it, so booking
-   * it overrides the scheduling rules. False until `$find` answers, and when the request fails
-   * for any reason other than a schedule's rules refusing the time.
+   * True when the manually entered time isn't one `$find` offers, so booking it overrides the
+   * scheduling rules. Only `canBypassSchedulingRules` lets a time be entered, so it is always false
+   * without it. A length other than the visit type's is flagged without asking; otherwise it stays
+   * false until `$find` answers, and when the request fails for any reason other than a schedule's
+   * rules refusing the time.
    */
   readonly manualTimeNotOffered: boolean;
   /** Whether the draft holds answers beyond the ones it opened with. */

@@ -29,7 +29,8 @@ export interface ManualTimeNotOfferedOptions {
  * the days on show and stops at its count.
  *
  * @param options - The typed time, and what it is booked for and held on.
- * @returns True once `$find` has answered without offering the time, or refused to search it.
+ * @returns True for a length other than the visit type's, or once `$find` has answered without
+ *   offering the time or refused to search it.
  */
 export function useManualTimeNotOffered(options: ManualTimeNotOfferedOptions): boolean {
   const { proposal, service, combination, visitTypeDurationMinutes, ignoreAppointment } = options;
