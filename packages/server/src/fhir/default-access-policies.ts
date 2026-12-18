@@ -70,9 +70,9 @@ function sentCommunication(criteria: string): AccessPolicyResource {
   };
 }
 
-function communicationReadonlyFields(writableFields: string[]): string[] {
+function readonlyFieldsExcept(resourceType: ResourceType, writableFields: string[]): string[] {
   const fields: string[] = [];
-  for (const [field, element] of Object.entries(getDataType('Communication').elements)) {
+  for (const [field, element] of Object.entries(getDataType(resourceType).elements)) {
     if (field === 'id') {
       continue;
     }
@@ -93,7 +93,7 @@ function receivedCommunication(criteria: string, writableFields: string[]): Acce
     resourceType: 'Communication',
     criteria,
     interaction: [...readInteractions, AccessPolicyInteraction.UPDATE],
-    readonlyFields: communicationReadonlyFields(writableFields),
+    readonlyFields: readonlyFieldsExcept('Communication', writableFields),
     writeConstraint: [
       // sender is also readonly, but a sender changed on the user's own message makes it fall through to these entries
       fhirPath('(%before.sender.empty() and %after.sender.empty()) or %before.sender = %after.sender'),
@@ -118,6 +118,38 @@ function receivedCommunications(): AccessPolicyResource[] {
       'extension',
     ]),
     receivedCommunication('Communication?recipient=%patient&part-of:missing=false', ['status', 'received']),
+  ];
+}
+
+// Documents can be read, and created by the user about the patient, but not changed once uploaded. Each entry is limited
+// to its interactions, so the update entry's readonly fields apply only to updates.
+function documentReferences(): AccessPolicyResource[] {
+  const criteria = 'DocumentReference?_compartment=%patient';
+  const createConstraint = [
+    onlyPatientReferenced('subject | author'),
+    fhirPath(`author.all(reference = '%profile' or reference = '%patient')`),
+    fhirPath('authenticator.empty()'),
+  ];
+  return [
+    { resourceType: 'DocumentReference', criteria, readonly: true },
+    {
+      resourceType: 'DocumentReference',
+      criteria,
+      interaction: [AccessPolicyInteraction.CREATE],
+      writeConstraint: createConstraint,
+    },
+    // The one update attaches the file to a document the user just created, as medplum.createDocumentReference does
+    {
+      resourceType: 'DocumentReference',
+      criteria,
+      interaction: [AccessPolicyInteraction.UPDATE],
+      readonlyFields: readonlyFieldsExcept('DocumentReference', ['content']),
+      writeConstraint: [
+        fhirPath(`%before.meta.author.reference = '%profile' or %before.meta.onBehalfOf.reference = '%profile'`),
+        fhirPath('%before.content.attachment.url.empty() and %before.content.attachment.data.empty()'),
+        ...createConstraint,
+      ],
+    },
   ];
 }
 
@@ -324,11 +356,7 @@ function patientCompartmentResources(communication: AccessPolicyResource[]): Acc
     },
     { resourceType: 'Coverage', criteria: 'Coverage?_compartment=%patient', writeConstraint: [coveragePatients] },
     { resourceType: 'DiagnosticReport', criteria: 'DiagnosticReport?_compartment=%patient' },
-    {
-      resourceType: 'DocumentReference',
-      criteria: 'DocumentReference?_compartment=%patient',
-      writeConstraint: [onlyPatientReferenced('subject | author')],
-    },
+    ...documentReferences(),
     { resourceType: 'Encounter', criteria: 'Encounter?_compartment=%patient' },
     { resourceType: 'Goal', criteria: 'Goal?_compartment=%patient' },
     { resourceType: 'Immunization', criteria: 'Immunization?_compartment=%patient' },

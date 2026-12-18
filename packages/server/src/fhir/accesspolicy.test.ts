@@ -25,6 +25,7 @@ import type {
   Condition,
   Cron,
   Device,
+  DocumentReference,
   Login,
   Observation,
   Organization,
@@ -2736,6 +2737,103 @@ describe('AccessPolicy', () => {
           })
         ).resolves.toBeDefined();
       }));
+  });
+
+  describe('Default policy DocumentReference access', () => {
+    let adminRepo: Repository;
+    let patient: Reference<Patient>;
+    let practitioner: Reference<Practitioner>;
+
+    beforeEach(async () => {
+      adminRepo = getRepository({ projects: [testProject], strictMode: true, extendedMode: true });
+      patient = createReference(await adminRepo.createResource<Patient>({ resourceType: 'Patient' }));
+      practitioner = createReference(await adminRepo.createResource<Practitioner>({ resourceType: 'Practitioner' }));
+    });
+
+    // Logs in as the patient, or as a caregiver of the patient, and returns the user's profile
+    async function login(
+      profileType: 'Patient' | 'RelatedPerson'
+    ): Promise<{ repo: Repository; self: Reference<Patient | RelatedPerson> }> {
+      const self =
+        profileType === 'Patient'
+          ? patient
+          : createReference(await adminRepo.createResource<RelatedPerson>({ resourceType: 'RelatedPerson', patient }));
+      return { repo: await loginWithDefaultPolicy(adminRepo, profileType, self, patient), self };
+    }
+
+    // A document as medplum.createDocumentReference first creates it, before the file is attached
+    function document(extra?: Partial<DocumentReference>): DocumentReference {
+      return {
+        resourceType: 'DocumentReference',
+        status: 'current',
+        subject: patient,
+        content: [{ attachment: { contentType: 'application/pdf' } }],
+        ...extra,
+      };
+    }
+
+    const uploaded: DocumentReference['content'] = [
+      { attachment: { contentType: 'application/pdf', url: 'https://example.com/report.pdf' } },
+    ];
+
+    test.each(['Patient', 'RelatedPerson'] as const)(
+      '%s creates documents about the patient, authored by the user or the patient',
+      (profileType) =>
+        withTestContext(async () => {
+          const { repo, self } = await login(profileType);
+
+          await expect(repo.createResource(document({ author: [self] }))).resolves.toBeDefined();
+          await expect(repo.createResource(document({ author: [patient] }))).resolves.toBeDefined();
+          await expect(repo.createResource(document({ author: [self, practitioner] }))).rejects.toThrow('Forbidden');
+          await expect(repo.createResource(document({ author: [{ display: 'Dr. Smith' }] }))).rejects.toThrow(
+            'Forbidden'
+          );
+          await expect(repo.createResource(document({ author: [self], authenticator: practitioner }))).rejects.toThrow(
+            'Forbidden'
+          );
+        })
+    );
+
+    test.each(['Patient', 'RelatedPerson'] as const)(
+      '%s attaches the file to a document they created, once',
+      (profileType) =>
+        withTestContext(async () => {
+          const { repo, self } = await login(profileType);
+          const created = await repo.createResource(document({ author: [self], description: 'Lab report' }));
+
+          const finished = await repo.updateResource({
+            ...created,
+            meta: { ...created.meta, tag: [{ code: 'x' }] },
+            description: 'Changed',
+            author: [patient],
+            _status: { extension: [{ url: 'https://example.com/x', valueString: 'x' }] },
+            content: uploaded,
+          } as DocumentReference);
+          expect(finished.content).toStrictEqual(uploaded);
+          expect(finished.description).toBe('Lab report');
+          expect(finished.author).toStrictEqual([self]);
+          expect(finished.meta?.tag).toBeUndefined();
+          expect((finished as DocumentReference & { _status?: unknown })._status).toBeUndefined();
+
+          await expect(
+            repo.updateResource({ ...finished, content: [{ attachment: { url: 'https://example.com/other.pdf' } }] })
+          ).rejects.toThrow('Forbidden');
+          await expect(repo.deleteResource('DocumentReference', finished.id)).rejects.toThrow('Forbidden');
+        })
+    );
+
+    test.each(['Patient', 'RelatedPerson'] as const)(
+      '%s cannot update or delete documents from the care team',
+      (profileType) =>
+        withTestContext(async () => {
+          const { repo } = await login(profileType);
+          const shared = await adminRepo.createResource(document({ author: [practitioner] }));
+
+          await expect(repo.updateResource({ ...shared, content: uploaded })).rejects.toThrow('Forbidden');
+          await expect(repo.deleteResource('DocumentReference', shared.id)).rejects.toThrow('Forbidden');
+          await expect(repo.readResource('DocumentReference', shared.id)).resolves.toBeDefined();
+        })
+    );
   });
 
   test('String parameters', () =>
