@@ -9,9 +9,13 @@ import { calculateAge, getExtensions, isEmpty, resolveId } from '../utils';
 import { DotAtom, SymbolAtom } from './atoms';
 import { parseDateString } from './date';
 import {
+  addStringLength,
   booleanToTypedValue,
+  checkCollectionSize,
+  checkStringLength,
   fhirPathIs,
   isQuantity,
+  remainingStringLength,
   removeDuplicates,
   singleton,
   toJsBoolean,
@@ -347,7 +351,14 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns A collection containing only those elements in the input collection for which the stated criteria expression evaluates to true.
    */
   select: (context: AtomContext, input: TypedValue[], criteria: Atom): TypedValue[] => {
-    return input.flatMap((e) => criteria.eval({ parent: context, variables: { $this: e } }, [e]));
+    const result: TypedValue[] = [];
+    for (const e of input) {
+      for (const item of criteria.eval({ parent: context, variables: { $this: e } }, [e])) {
+        result.push(item);
+      }
+      checkCollectionSize(result.length);
+    }
+    return result;
   },
 
   /**
@@ -569,6 +580,7 @@ export const functions: Record<string, FhirPathFunction> = {
       return input;
     }
     const otherArray = other.eval(context, getRootInput(context));
+    checkCollectionSize(input.length + otherArray.length);
     return removeDuplicates([...input, ...otherArray]);
   },
 
@@ -590,6 +602,7 @@ export const functions: Record<string, FhirPathFunction> = {
       return input;
     }
     const otherArray = other.eval(context, getRootInput(context));
+    checkCollectionSize(input.length + otherArray.length);
     return [...input, ...otherArray];
   },
 
@@ -1035,11 +1048,11 @@ export const functions: Record<string, FhirPathFunction> = {
    * If the item is not one of the above types, the result is false.
    *
    * See: https://hl7.org/fhirpath/#tostring-string
-   * @param _context - The evaluation context.
+   * @param context - The evaluation context.
    * @param input - The input collection.
    * @returns The string representation of the input.
    */
-  toString: (_context: AtomContext, input: TypedValue[]): TypedValue[] => {
+  toString: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
     if (input.length === 0) {
       return [];
     }
@@ -1047,10 +1060,11 @@ export const functions: Record<string, FhirPathFunction> = {
     if (value === null || value === undefined) {
       return [];
     }
-    if (isQuantity(value)) {
-      return [{ type: PropertyType.string, value: `${value.value} '${value.unit}'` }];
+    const str = isQuantity(value) ? `${value.value} '${value.unit}'` : (value as boolean | number | string).toString();
+    if (str !== value) {
+      addStringLength(context, str.length);
     }
-    return [{ type: PropertyType.string, value: (value as boolean | number | string).toString() }];
+    return [{ type: PropertyType.string, value: str }];
   },
 
   /**
@@ -1298,7 +1312,16 @@ export const functions: Record<string, FhirPathFunction> = {
    */
   replace: (context: AtomContext, input: TypedValue[], patternAtom: Atom, substitionAtom: Atom): TypedValue[] => {
     return applyStringFunc(
-      (str, pattern, substition) => str.replaceAll(pattern as string, substition as string),
+      (str, pattern, substition) => {
+        const patternStr = String(pattern);
+        const substitionStr = String(substition);
+        checkReplaceResultLength(context, str, substitionStr, false, () => {
+          const count = countOccurrences(str, patternStr);
+          const length = count * patternStr.length;
+          return { count, matchedLength: length, groupLength: length };
+        });
+        return str.replaceAll(patternStr, substitionStr);
+      },
       context,
       input,
       patternAtom,
@@ -1339,13 +1362,29 @@ export const functions: Record<string, FhirPathFunction> = {
    */
   replaceMatches: (context: AtomContext, input: TypedValue[], regexAtom: Atom, substitionAtom: Atom): TypedValue[] => {
     return applyStringFunc(
-      (str, pattern, substition) =>
-        str.replaceAll(
-          new RegExp(pattern as string, 'g'),
-          // The substition string may contain ${...} placeholders. Replace them with $<...>
-          // See https://build.fhir.org/ig/HL7/FHIRPath/#replacematchesregex--string-substitution-string--string
-          (substition as string).replaceAll(/\$\{(\w+)\}/g, '$<$1>')
-        ),
+      (str, pattern, substition) => {
+        const regex = new RegExp(pattern as string, 'g');
+        // The substition string may contain ${...} placeholders. Replace them with $<...>
+        // See https://build.fhir.org/ig/HL7/FHIRPath/#replacematchesregex--string-substitution-string--string
+        const substitionStr = (substition as string).replaceAll(/\$\{(\w+)\}/g, '$<$1>');
+        checkReplaceResultLength(context, str, substitionStr, true, () => {
+          let count = 0;
+          let matchedLength = 0;
+          let groupLength = 0;
+          for (const match of str.matchAll(regex)) {
+            count++;
+            matchedLength += match[0].length;
+            // A group inside a lookaround can extend past the match, so bound references by the longest group
+            let longest = 0;
+            for (const group of match) {
+              longest = Math.max(longest, group?.length ?? 0);
+            }
+            groupLength += longest;
+          }
+          return { count, matchedLength, groupLength };
+        });
+        return str.replaceAll(regex, substitionStr);
+      },
       context,
       input,
       regexAtom,
@@ -1371,7 +1410,14 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns Array of characters.
    */
   toChars: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
-    return applyStringFunc((str) => (str ? str.split('') : undefined), context, input);
+    return applyStringFunc(
+      (str) => {
+        checkCollectionSize(str.length);
+        return str ? str.split('') : undefined;
+      },
+      context,
+      input
+    );
   },
 
   /*
@@ -1406,7 +1452,16 @@ export const functions: Record<string, FhirPathFunction> = {
     if (typeof separator !== 'string') {
       throw new TypeError('Separator must be a string.');
     }
-    return [{ type: PropertyType.string, value: input.map((i) => i.value?.toString() ?? '').join(separator) }];
+    const strings = input.map((i) => i.value?.toString() ?? '');
+    // Joining a single string passes it through
+    if (strings.length > 1) {
+      let length = separator.length * (strings.length - 1);
+      for (const str of strings) {
+        length += str.length;
+      }
+      addStringLength(context, length);
+    }
+    return [{ type: PropertyType.string, value: strings.join(separator) }];
   },
 
   /*
@@ -1984,7 +2039,73 @@ function applyStringFunc<T>(
   if (Array.isArray(result)) {
     return result.map(toTypedValue);
   }
+  if (typeof result === 'string' && result !== value) {
+    addStringLength(context, result.length);
+  }
   return [toTypedValue(result)];
+}
+
+/**
+ * Returns the number of non-overlapping occurrences that `String.replaceAll` would replace.
+ * @param str - The string to search.
+ * @param pattern - The literal pattern. The empty pattern matches before every character, and at the end.
+ * @returns The number of occurrences.
+ */
+function countOccurrences(str: string, pattern: string): number {
+  if (!pattern) {
+    return str.length + 1;
+  }
+  let count = 0;
+  for (let i = str.indexOf(pattern); i !== -1; i = str.indexOf(pattern, i + pattern.length)) {
+    count++;
+  }
+  return count;
+}
+
+/**
+ * Throws if the result of a replace could exceed the remaining length of strings the evaluation can create.
+ * Computed before replacing, because the substitution can expand to the matched text or its groups (`$&`, `$1`, `$<name>`)
+ * or to the text around it (`$\``, `$'`), so the result can be much longer than the substitution itself.
+ * Matches are only counted when the worst case could exceed the limit. A replace without matches passes the input through.
+ * @param context - The evaluation context.
+ * @param str - The input string.
+ * @param substitution - The substitution string.
+ * @param isRegex - True if the pattern is a regular expression, whose substitution can reference its groups.
+ * @param countMatches - Returns the number of matches, their total length, and the total length of the longest group (including the whole match) in each match.
+ */
+function checkReplaceResultLength(
+  context: AtomContext,
+  str: string,
+  substitution: string,
+  isRegex: boolean,
+  countMatches: () => { count: number; matchedLength: number; groupLength: number }
+): void {
+  let groupRefs = 0;
+  let contextRefs = 0;
+  for (let i = substitution.indexOf('$'); i !== -1; i = substitution.indexOf('$', i + 1)) {
+    const next = substitution[i + 1];
+    if (next === '$') {
+      // `$$` is a literal `$`
+      i++;
+    } else if (next === "'" || next === '`') {
+      contextRefs++;
+    } else if (next === '&' || (isRegex && (next === '<' || (next >= '0' && next <= '9')))) {
+      groupRefs++;
+    }
+  }
+  // Each replacement is at most the substitution, plus each of its references expanded
+  const resultLength = (count: number, matchedLength: number, groupLength: number): number =>
+    str.length - matchedLength + count * (substitution.length + contextRefs * str.length) + groupRefs * groupLength;
+  // At most one match per position plus the end. Literal matches do not overlap, but a group in a lookaround
+  // can extend to the end of the string from every position.
+  const worstGroupLength = isRegex ? (str.length + 1) * str.length : str.length;
+  if (resultLength(str.length + 1, 0, groupRefs > 0 ? worstGroupLength : 0) <= remainingStringLength(context)) {
+    return;
+  }
+  const matches = countMatches();
+  if (matches.count > 0) {
+    checkStringLength(context, resultLength(matches.count, matches.matchedLength, matches.groupLength));
+  }
 }
 
 function applyMathFunc(

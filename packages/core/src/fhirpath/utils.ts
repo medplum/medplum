@@ -2,11 +2,80 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Coding, Extension, Period, Quantity } from '@medplum/fhirtypes';
 import { getPrimitiveExtensionKey } from '../element-keys';
+import type { AtomContext } from '../fhirlexer/parse';
 import type { TypedValue } from '../types';
 import { PropertyType, getElementDefinition, isResource } from '../types';
 import type { InternalSchemaElement } from '../typeschema/types';
 import { validationRegexes } from '../typeschema/validation';
 import { capitalize, isCodeableConcept, isCoding, isEmpty } from '../utils';
+
+/**
+ * Maximum total length of the strings that one FHIRPath evaluation can create.
+ * Only new strings count: strings that pass through from the input, at any length, are not limited.
+ * Prevents small expressions from building huge strings, and then repeatedly scanning them.
+ */
+export const MAX_CREATED_STRING_LENGTH = 10_000_000;
+
+/**
+ * Maximum number of items in a collection that a FHIRPath expression can create.
+ * Prevents small expressions from building huge collections, and then repeatedly iterating over them.
+ */
+export const MAX_COLLECTION_SIZE = 100_000;
+
+/** Total length of the strings created so far, keyed by the root context of each evaluation. */
+const createdStringLengths = new WeakMap<AtomContext, number>();
+
+function getRootContext(context: AtomContext): AtomContext {
+  let root = context;
+  while (root.parent) {
+    root = root.parent;
+  }
+  return root;
+}
+
+/**
+ * Returns the total length of the strings that the current evaluation can still create.
+ * @param context - The evaluation context.
+ * @returns The remaining length.
+ */
+export function remainingStringLength(context: AtomContext): number {
+  return MAX_CREATED_STRING_LENGTH - (createdStringLengths.get(getRootContext(context)) ?? 0);
+}
+
+/**
+ * Throws if the current evaluation cannot create a string of the given length.
+ * Use to check an upper bound before building a string whose exact length is not known yet.
+ * @param context - The evaluation context.
+ * @param length - The length of the string that would be created.
+ */
+export function checkStringLength(context: AtomContext, length: number): void {
+  if (length > remainingStringLength(context)) {
+    throw new Error(`Created strings exceed the maximum total length of ${MAX_CREATED_STRING_LENGTH}`);
+  }
+}
+
+/**
+ * Records a string created by the current evaluation, and throws if it exceeds the remaining length.
+ * Strings that are passed through unchanged must not be recorded.
+ * @param context - The evaluation context.
+ * @param length - The length of the created string.
+ */
+export function addStringLength(context: AtomContext, length: number): void {
+  checkStringLength(context, length);
+  const root = getRootContext(context);
+  createdStringLengths.set(root, (createdStringLengths.get(root) ?? 0) + length);
+}
+
+/**
+ * Throws if a collection created by a FHIRPath expression would exceed the maximum size.
+ * Call before building the collection, using its computed or upper-bound size.
+ * @param size - The number of items in the collection that would be created.
+ */
+export function checkCollectionSize(size: number): void {
+  if (size > MAX_COLLECTION_SIZE) {
+    throw new Error(`Collection size exceeds the maximum of ${MAX_COLLECTION_SIZE}`);
+  }
+}
 
 /**
  * Returns a single element array with a typed boolean value.
