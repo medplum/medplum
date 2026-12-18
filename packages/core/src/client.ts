@@ -2485,11 +2485,8 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
 
     let result = await this.put<WithId<T> | undefined>(url, resource, undefined, options);
     const wasModified = result !== undefined;
-    if (!result) {
-      // On 304 not modified, result will be undefined
-      // Return the user input instead
-      result = resource as WithId<T>;
-    }
+    // On 304 Not Modified there is no body: return the user input instead
+    result ??= resource as WithId<T>;
     this.cacheResource(result, options);
     this.invalidateUrl(this.fhirResourceUrl(resource.resourceType, resource.id as string, '_history'));
     this.invalidateSearches(resource.resourceType);
@@ -2881,11 +2878,8 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
       options
     );
     const wasModified = result !== undefined;
-    if (!result) {
-      // On 304 not modified, result will be undefined
-      // Return the user input instead
-      result = resource as WithId<T>;
-    }
+    // On 304 Not Modified there is no body: return the user input instead
+    result ??= resource as WithId<T>;
     this.cacheResource(result, options);
     this.invalidateUrl(this.fhirResourceUrl(resource.resourceType, resource.id, '_history'));
     this.invalidateSearches(resource.resourceType);
