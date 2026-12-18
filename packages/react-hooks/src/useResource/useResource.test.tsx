@@ -72,6 +72,12 @@ describe('useResource', () => {
       expect(el.innerHTML).toBe('');
     });
 
+    test('Treats empty reference as no value', async () => {
+      await setup(<TestComponent value={{ reference: '' }} />);
+      expect(screen.getByTestId('loading').innerHTML).toBe('false');
+      expect(screen.getByTestId('outcome').innerHTML).toBe('');
+    });
+
     test('Renders resource', async () => {
       await setup(<TestComponent value={HomerSimpson} />);
       const el = screen.getByTestId('test-component');
@@ -128,6 +134,46 @@ describe('useResource', () => {
       await waitFor(() => expect(screen.getByTestId('outcome').innerHTML).toBe('not-found'));
       expect(screen.getByTestId('loading').innerHTML).toBe('false');
       expect(screen.getByTestId('test-component').innerHTML).toBe('');
+    });
+
+    test('Never returns the previous input result', async () => {
+      const medplum = new MockClient({ cacheTime });
+      const renders: { input?: string; resource?: string; loading: boolean; code?: string }[] = [];
+      function Probe({ input }: { input?: string }): null {
+        const [resource, loading, outcome] = useResource(input ? { reference: input } : undefined);
+        renders.push({
+          input,
+          resource: resource && getReferenceString(resource),
+          loading,
+          code: outcome?.issue?.[0]?.code,
+        });
+        return null;
+      }
+      const { rerender } = render(
+        <MedplumProvider medplum={medplum}>
+          <Probe />
+        </MedplumProvider>
+      );
+      async function switchTo(input: string): Promise<void> {
+        rerender(
+          <MedplumProvider medplum={medplum}>
+            <Probe input={input} />
+          </MedplumProvider>
+        );
+        await waitFor(() => expect(renders[renders.length - 1].loading).toBe(false));
+      }
+
+      await switchTo(`Patient/${HomerSimpson.id}`);
+      await switchTo('Patient/not-found');
+      await switchTo(`Practitioner/${DrAliceSmith.id}`);
+
+      const stale = renders.filter(
+        (r) =>
+          (r.resource && r.resource !== r.input) ||
+          (r.code === 'not-found' && r.input !== 'Patient/not-found') ||
+          (r.input && !r.resource && !r.loading && !r.code)
+      );
+      expect(stale).toEqual([]);
     });
 
     test('Clears resource while loading a different reference', async () => {

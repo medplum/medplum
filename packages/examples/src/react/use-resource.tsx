@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Alert, Button, Loader, Text } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
-import { getDisplayString, isNotFound, isOk, normalizeErrorString } from '@medplum/core';
+import { getDisplayString, isGone, isNotFound, isOk, normalizeErrorString } from '@medplum/core';
 import type { Encounter, Patient, Practitioner, Reference, Task } from '@medplum/fhirtypes';
 import { OperationOutcomeAlert, ResourceTable } from '@medplum/react';
 import { useResource } from '@medplum/react-hooks';
@@ -30,14 +30,14 @@ export function PatientDetails({ patient }: { patient: Reference<Patient> }): JS
 export function TaskOwner({ task }: { task: Task }): JSX.Element {
   const [owner, loading] = useResource(task.owner);
 
+  if (!task.owner) {
+    return <Text c="dimmed">Unassigned</Text>;
+  }
   if (owner) {
     return <Text>{getDisplayString(owner)}</Text>;
   }
-  if (loading) {
-    // The reference's display is a copy saved with the Task; show it until the owner is read
-    return <Text c="dimmed">{task.owner?.display ?? 'Loading...'}</Text>;
-  }
-  return <Text c="dimmed">Unassigned</Text>;
+  // The reference's display is a copy saved with the Task: use it while loading, or if the read failed
+  return <Text c="dimmed">{task.owner.display ?? (loading ? 'Loading...' : 'Unknown owner')}</Text>;
 }
 // end-block optional
 
@@ -48,7 +48,7 @@ export function PractitionerName({ practitioner }: { practitioner: Reference<Pra
   if (loading) {
     return <Loader size="xs" />;
   }
-  if (outcome && isNotFound(outcome)) {
+  if (outcome && (isNotFound(outcome) || isGone(outcome))) {
     return <Text c="dimmed">Practitioner no longer available</Text>;
   }
   if (outcome && !isOk(outcome)) {
