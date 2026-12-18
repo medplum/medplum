@@ -422,6 +422,20 @@ describe('Export', () => {
       expect(exportWriteResourceSpy).toHaveBeenCalled();
     }));
 
+  test('Expunges the files of an export cancelled while running', async () =>
+    withTestContext(async () => {
+      const exporter = new BulkExporter(systemRepo);
+      const job = await exporter.start('http://example.com');
+      await exporter.writeResource(await systemRepo.createResource<Patient>({ resourceType: 'Patient' }));
+      await systemRepo.updateResource<AsyncJob>({ ...job, status: 'cancelled' });
+
+      const { project } = await createTestProject();
+      expect(await exporter.close(project)).toMatchObject({ status: 'active' });
+      const binary = (await exporter.getWriter('Patient')).binary;
+      await expect(systemRepo.readResource('Binary', binary.id)).rejects.toThrow('Not found');
+      await expect(getBinaryStorage().readBinary(binary)).rejects.toThrow();
+    }));
+
   test('closeWriter removes only specified resource type from tracking', async () =>
     withTestContext(async () => {
       const exporter = new BulkExporter(systemRepo);
