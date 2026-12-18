@@ -46,6 +46,7 @@ async function readSavedBinary(projectId: string, job: AsyncJob): Promise<WithId
   const binary = await systemRepo.readReference<Binary>({ reference: doc.content[0].attachment.url });
   expect(doc.meta?.project).toBe(projectId);
   expect(doc.type).toEqual(SECURITY_REPORT_TYPE);
+  expect(doc.meta?.author?.reference).toBe('system');
   expect(binary.meta?.project).toBe(projectId);
   return binary;
 }
