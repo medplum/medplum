@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import { badRequest } from '@medplum/core';
 import type { AsyncJob, DocumentReference, Project } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { renderAppRoutes, screen, userEvent } from '../test-utils/render';
@@ -65,9 +66,12 @@ const REPORT: SecurityReport = {
   ],
 };
 
+const JOB_ERROR = 'Project has too many memberships to check';
+
 /**
  * Serves one check per `startAsyncRequest` call: a job with the next status and, when it completed, a saved
- * DocumentReference whose attachment downloads as the next report.
+ * DocumentReference whose attachment downloads as the next report. A job that did not complete records `JOB_ERROR`
+ * as its outcome.
  * Reports are written straight to the mock repository, as the server job writes them, so the client's cache does not
  * see the write.
  * @param reports - The reports to save, in order.
@@ -111,7 +115,11 @@ async function setup(
   const startAsyncRequest = vi.spyOn(medplum, 'startAsyncRequest').mockImplementation(async () => {
     const status = jobStatuses.shift() ?? 'completed';
     if (status !== 'completed') {
-      return { resourceType: 'AsyncJob', status };
+      return {
+        resourceType: 'AsyncJob',
+        status,
+        output: { resourceType: 'Parameters', parameter: [{ name: 'outcome', resource: badRequest(JOB_ERROR) }] },
+      };
     }
     const doc = await saveReport(reports.shift() as SecurityReport, 'system');
     return {
@@ -166,6 +174,22 @@ describe('SecurityHealthCheckPage', () => {
     expect(await screen.findByText(CLIENT_ADMIN_TITLE)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
     expect(startAsyncRequest).not.toHaveBeenCalled();
+  });
+
+  test('asks for a new check when the saved report cannot be read', async () => {
+    const { medplum, saveReport } = await setup([REPORT]);
+    await saveReport(EMPTY_REPORT, 'system');
+    vi.mocked(medplum.download).mockRejectedValueOnce(new Error('Not found'));
+    renderAppRoutes(medplum, '/admin/security');
+    expect(
+      await screen.findByText(
+        "The last saved report could not be read. Run a new check to see this project's findings."
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Security check failed')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Run check' }));
+    expect(await screen.findByText(CLIENT_ADMIN_TITLE)).toBeInTheDocument();
   });
 
   test('shows the new report when the page opens again', async () => {
@@ -249,14 +273,15 @@ describe('SecurityHealthCheckPage', () => {
     expect(await screen.findByText('No members have admin privileges.')).toBeInTheDocument();
   });
 
-  test('shows an error when the check fails and runs again', async () => {
+  test('shows the job error when the check fails and runs again', async () => {
     const { medplum } = await setup([EMPTY_REPORT], ['error']);
     renderAppRoutes(medplum, '/admin/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Run check' }));
-    expect(await screen.findByText('Security check failed', { selector: 'div' })).toBeInTheDocument();
+    expect(await screen.findByText(JOB_ERROR)).toBeInTheDocument();
+    expect(screen.getByText('Security check failed')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Run check' }));
     expect(await screen.findByText('No issues found')).toBeInTheDocument();
-    expect(screen.queryByText('Security check failed', { selector: 'div' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Security check failed')).not.toBeInTheDocument();
   });
 });
