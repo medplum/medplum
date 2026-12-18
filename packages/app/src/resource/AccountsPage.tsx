@@ -10,7 +10,7 @@ import { useNavigate, useParams } from 'react-router';
 
 export function AccountsPage(): JSX.Element | null {
   const { resourceType, id } = useParams() as { resourceType: ResourceType; id: string };
-  const resource = useResource({ reference: resourceType + '/' + id });
+  const [resource] = useResource({ reference: resourceType + '/' + id });
   const navigate = useNavigate();
 
   const handleSaved = useCallback(() => {

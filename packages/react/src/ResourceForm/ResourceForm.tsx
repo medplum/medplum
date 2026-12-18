@@ -36,7 +36,7 @@ export interface ResourceFormProps {
 export function ResourceForm(props: ResourceFormProps): JSX.Element {
   const { outcome } = props;
   const medplum = useMedplum();
-  const defaultValue = useResource(props.defaultValue);
+  const [defaultValue] = useResource(props.defaultValue);
   const resourceType = defaultValue?.resourceType as ResourceType;
   const [schemaLoaded, setSchemaLoaded] = useState(false);
   const [value, setValue] = useState<Resource>();

@@ -48,9 +48,9 @@ interface ProgressStep {
 export function LabOrderDetails(props: LabOrderDetailsProps): JSX.Element {
   const { order, onChange, onResume, selectedReport } = props;
   const medplum = useMedplum();
-  const patient = useResource(order.subject);
-  const requester = useResource(order.requester);
-  const selectedReportResource = useResource(selectedReport);
+  const [patient] = useResource(order.subject);
+  const [requester] = useResource(order.requester);
+  const [selectedReportResource] = useResource(selectedReport);
   const [diagnosticReports, setDiagnosticReports] = useState<DiagnosticReport[]>([]);
   const [reportsFetched, setReportsFetched] = useState(false);
   const [orderDocs, setOrderDocs] = useState<LabOrderDocuments>(EMPTY_LAB_ORDER_DOCUMENTS);

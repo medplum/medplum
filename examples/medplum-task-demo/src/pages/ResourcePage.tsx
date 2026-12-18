@@ -24,7 +24,7 @@ export function ResourcePage(): JSX.Element | null {
   const { resourceType, id } = useParams();
   const navigate = useMedplumNavigate();
   const reference = { reference: resourceType + '/' + id };
-  const resource = useResource(reference);
+  const [resource] = useResource(reference);
   let tabs = ['Details', 'Timeline', 'History'];
   // Special Case for Diagnostic Reporets
   if (resourceType === 'DiagnosticReport') {

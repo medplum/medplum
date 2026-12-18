@@ -13,7 +13,7 @@ import { cleanResource } from './utils';
 export function JsonPage(): JSX.Element | null {
   const medplum = useMedplum();
   const { resourceType, id } = useParams() as { resourceType: ResourceType; id: string };
-  const resource = useResource({ reference: resourceType + '/' + id });
+  const [resource] = useResource({ reference: resourceType + '/' + id });
   const navigate = useNavigate();
   const [outcome, setOutcome] = useState<OperationOutcome | undefined>();
 

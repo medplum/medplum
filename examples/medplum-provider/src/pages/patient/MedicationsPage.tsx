@@ -168,7 +168,7 @@ export function MedicationsPage(): JSX.Element {
   /** MR id whose "remove from cart" request is in flight (drives the row spinner). */
   const [removingId, setRemovingId] = useState<string | undefined>();
 
-  const patient = usePatient();
+  const [patient] = usePatient();
   const patientReference = `Patient/${patientId}`;
   const membership = medplum.getProjectMembership();
   const hasDoseSpot = hasDoseSpotIdentifier(membership);

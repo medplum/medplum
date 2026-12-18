@@ -2,20 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Alert, Group, Input, Loader, Stack, Title } from '@mantine/core';
 import { EMPTY, getExtensionValue, SchedulingEncounterCodingURI, SchedulingPlanDefinitionURI } from '@medplum/core';
-import type {
-  Coding,
-  Extension,
-  HealthcareService,
-  OperationOutcome,
-  PlanDefinition,
-  Reference,
-  ResourceType,
-} from '@medplum/fhirtypes';
+import type { Coding, Extension, HealthcareService, PlanDefinition, Reference, ResourceType } from '@medplum/fhirtypes';
 import { CodingInput, Form, OperationOutcomeAlert, ReferenceInput, SubmitButton } from '@medplum/react';
 import { useMedplum, useResource } from '@medplum/react-hooks';
 import { IconAlertCircle } from '@tabler/icons-react';
 import type { JSX } from 'react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useParams } from 'react-router';
 import { ReleaseStageBanner } from '../../components/ReleaseStageBanner';
 import { showErrorNotification, showSuccessNotification } from '../../utils/notifications';
@@ -117,13 +109,7 @@ function HealthcareServiceSchedulingForm({ service }: HealthcareServiceSchedulin
 
 export function ResourceSchedulingPage(): JSX.Element | null {
   const { resourceType, id } = useParams() as { resourceType: ResourceType | undefined; id: string | undefined };
-  const [outcome, setOutcome] = useState<OperationOutcome | undefined>();
-  const resource = useResource({ reference: `${resourceType}/${id}` }, setOutcome);
-  const loading = !resource && !outcome;
-
-  useEffect(() => {
-    setOutcome(undefined);
-  }, [resourceType, id]);
+  const [resource, loading, outcome] = useResource({ reference: `${resourceType}/${id}` });
 
   if (resourceType !== 'HealthcareService') {
     return (

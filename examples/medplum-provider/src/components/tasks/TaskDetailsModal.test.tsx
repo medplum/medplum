@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
+import { allOk } from '@medplum/core';
 import type { Patient, Task } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
@@ -41,7 +42,7 @@ describe('TaskDetailsModal', () => {
   };
 
   const setup = (onUpdateTask?: (task: WithId<Task>) => void): ReturnType<typeof render> => {
-    vi.spyOn(usePatientModule, 'usePatient').mockReturnValue(mockPatient);
+    vi.spyOn(usePatientModule, 'usePatient').mockReturnValue([mockPatient, false, allOk]);
 
     return render(
       <MemoryRouter initialEntries={['/Patient/patient-123/Encounter/encounter-123/Task/task-123']}>

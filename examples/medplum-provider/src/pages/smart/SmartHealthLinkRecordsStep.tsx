@@ -50,7 +50,7 @@ export function SmartHealthLinkRecordsStep(props: SmartHealthLinkRecordsStepProp
     importing,
     onImport,
   } = props;
-  const sharedPatient = useResource<Patient>(props.sharedPatient);
+  const [sharedPatient] = useResource<Patient>(props.sharedPatient);
 
   const destinationPatient = createNewPatient ? sharedPatient : selectedPatient;
   if (!destinationPatient) {

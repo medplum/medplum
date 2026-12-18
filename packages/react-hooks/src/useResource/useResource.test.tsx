@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { createReference } from '@medplum/core';
-import type { OperationOutcome, Reference, Resource, ServiceRequest } from '@medplum/fhirtypes';
-import { HomerSimpson, MockClient } from '@medplum/mock';
+import { createReference, getReferenceString } from '@medplum/core';
+import type { Reference, Resource, ServiceRequest } from '@medplum/fhirtypes';
+import { DrAliceSmith, HomerSimpson, MockClient } from '@medplum/mock';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { JSX, ReactNode } from 'react';
 import { useRef, useState } from 'react';
@@ -12,13 +12,12 @@ import { useResource } from './useResource';
 
 interface TestComponentProps {
   value?: Reference | Resource;
-  setOutcome?: (outcome: OperationOutcome) => void;
   /** Optional max render count before failing the test. Defaults to 5 */
   maxRenders?: number;
 }
 
 function TestComponent(props: TestComponentProps): JSX.Element {
-  const resource = useResource(props.value, props.setOutcome);
+  const [resource, loading, outcome] = useResource(props.value);
   const renderCount = useRef(0);
   const maxRenders = props.maxRenders ?? 5;
   if (typeof maxRenders === 'number' && maxRenders > 0) {
@@ -26,7 +25,13 @@ function TestComponent(props: TestComponentProps): JSX.Element {
       throw new Error(`Rendered too many times: ${renderCount.current}`);
     }
   }
-  return <div data-testid="test-component">{JSON.stringify(resource)}</div>;
+  return (
+    <>
+      <div data-testid="test-component">{JSON.stringify(resource)}</div>
+      <div data-testid="loading">{String(loading)}</div>
+      <div data-testid="outcome">{outcome?.issue?.[0]?.code}</div>
+    </>
+  );
 }
 
 describe('useResource', () => {
@@ -97,10 +102,62 @@ describe('useResource', () => {
       expect(el.innerHTML).toBe('');
     });
 
+    test('Loading until reference is read', async () => {
+      const medplum = new MockClient({ cacheTime });
+      render(
+        <MedplumProvider medplum={medplum}>
+          <TestComponent value={createReference(HomerSimpson)} />
+        </MedplumProvider>
+      );
+      expect(screen.getByTestId('loading').innerHTML).toBe('true');
+      expect(screen.getByTestId('test-component').innerHTML).toBe('');
+
+      await waitFor(() => expect(screen.getByTestId('loading').innerHTML).toBe('false'));
+      expect(screen.getByTestId('test-component').innerHTML).toContain(HomerSimpson.id);
+      expect(screen.getByTestId('outcome').innerHTML).toBe('informational');
+    });
+
+    test('Not loading for resource value', async () => {
+      await setup(<TestComponent value={HomerSimpson} />);
+      expect(screen.getByTestId('loading').innerHTML).toBe('false');
+      expect(screen.getByTestId('outcome').innerHTML).toBe('informational');
+    });
+
     test('Set outcome on error', async () => {
-      const setOutcome = vi.fn();
-      await setup(<TestComponent value={{ reference: 'Patient/not-found' }} setOutcome={setOutcome} />);
-      await waitFor(() => expect(setOutcome).toHaveBeenCalled());
+      await setup(<TestComponent value={{ reference: 'Patient/not-found' }} />);
+      await waitFor(() => expect(screen.getByTestId('outcome').innerHTML).toBe('not-found'));
+      expect(screen.getByTestId('loading').innerHTML).toBe('false');
+      expect(screen.getByTestId('test-component').innerHTML).toBe('');
+    });
+
+    test('Clears resource while loading a different reference', async () => {
+      const medplum = new MockClient({ cacheTime });
+      function TestComponentWrapper(): JSX.Element {
+        const [reference, setReference] = useState(getReferenceString(HomerSimpson));
+        return (
+          <>
+            <button onClick={() => setReference(getReferenceString(DrAliceSmith))}>Click</button>
+            <TestComponent value={{ reference }} />
+          </>
+        );
+      }
+      render(
+        <MedplumProvider medplum={medplum}>
+          <TestComponentWrapper />
+        </MedplumProvider>
+      );
+      await waitFor(() => expect(screen.getByTestId('test-component').innerHTML).toContain('Patient'));
+
+      const readReference = vi.spyOn(medplum, 'readReference');
+      act(() => {
+        fireEvent.click(screen.getByText('Click'));
+      });
+      expect(screen.getByTestId('loading').innerHTML).toBe('true');
+      expect(screen.getByTestId('test-component').innerHTML).toBe('');
+
+      await waitFor(() => expect(screen.getByTestId('test-component').innerHTML).toContain('Practitioner'));
+      expect(screen.getByTestId('loading').innerHTML).toBe('false');
+      expect(readReference).toHaveBeenCalledTimes(1);
     });
 
     test('Responds to value change', async () => {

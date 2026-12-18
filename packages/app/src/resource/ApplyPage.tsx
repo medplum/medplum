@@ -8,7 +8,7 @@ import { PlanDefinitionApplyForm } from './PlanDefinitionApplyForm';
 
 export function ApplyPage(): JSX.Element | null {
   const { resourceType, id } = useParams() as { resourceType: ResourceType; id: string };
-  const resource = useResource({ reference: resourceType + '/' + id });
+  const [resource] = useResource({ reference: resourceType + '/' + id });
 
   if (!resource) {
     return null;

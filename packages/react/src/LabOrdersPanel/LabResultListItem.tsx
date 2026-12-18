@@ -17,7 +17,7 @@ interface LabResultListItemProps {
 
 export function LabResultListItem(props: LabResultListItemProps): JSX.Element {
   const { report, selected, to } = props;
-  const performer = useResource(report.performer?.[0]);
+  const [performer] = useResource(report.performer?.[0]);
   const subText = getSubText(report, performer);
   const isFinalized = FINALIZED_REPORT_STATUSES.has(report.status);
   const date = formatDate(report.issued || report.effectiveDateTime || report.meta?.lastUpdated);
@@ -78,7 +78,7 @@ const getDisplayText = (report: DiagnosticReport): string => {
   return report.code?.coding?.[0]?.display || 'Lab Result';
 };
 
-const getSubText = (report: DiagnosticReport, performer: ReturnType<typeof useResource>): string => {
+const getSubText = (report: DiagnosticReport, performer: ReturnType<typeof useResource>[0]): string => {
   if (performer?.resourceType === 'Practitioner') {
     return `Performed by ${formatHumanName(performer.name?.[0])}`;
   }

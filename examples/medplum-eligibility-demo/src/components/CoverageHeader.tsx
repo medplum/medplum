@@ -12,7 +12,7 @@ interface CoverageHeaderProps {
 }
 
 export function CoverageHeader(props: CoverageHeaderProps): JSX.Element {
-  const payor = useResource(props.payor);
+  const [payor] = useResource(props.payor);
 
   return (
     <div className={styles.coverageHeader}>

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Loader, Paper, ScrollArea } from '@mantine/core';
 import { getReferenceString, isOk } from '@medplum/core';
-import type { OperationOutcome } from '@medplum/fhirtypes';
 import {
   createPharmaciesSection,
   Document,
@@ -27,8 +26,7 @@ export function PatientPage(): JSX.Element {
   const navigate = useNavigate();
   const medplum = useMedplum();
   const membership = medplum.getProjectMembership();
-  const [outcome, setOutcome] = useState<OperationOutcome>();
-  const patient = usePatient({ setOutcome });
+  const [patient, , outcome] = usePatient();
   const [isLabsModalOpen, setIsLabsModalOpen] = useState(false);
   const { headerMenuItems, actionsModals, openEditModal } = usePatientActionsMenu(patient);
   const PharmacyDialogComponent = usePharmacyDialog();

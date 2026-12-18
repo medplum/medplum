@@ -73,13 +73,13 @@ The search hooks debounce query changes by default. Their `enabled` option can d
 
 | Need                                           | Interface                                                            |
 | ---------------------------------------------- | -------------------------------------------------------------------- |
-| Resolve a resource reference for display       | `useResource(reference, setOutcome)`                                 |
+| Resolve a resource reference for display       | [`useResource(reference)`](/docs/react/use-resource)                 |
 | Render one page of matching resources          | `useSearchResources(resourceType, query)`                            |
 | Inspect search metadata or follow paging links | `useSearch(resourceType, query)` or `medplum.search()`               |
 | Read a known resource for an operation         | `medplum.readResource(resourceType, id)`                             |
 | Save a resource                                | `medplum.createResource()`, `updateResource()`, or `patchResource()` |
 
-`useResource` can resolve a reference from the client's cache. It does not establish a live subscription. Likewise, search results need an explicit refresh strategy when another screen or user changes the data.
+`useResource` returns the resource, a loading flag, and an `OperationOutcome`, and can resolve a reference from the client's cache. It does not establish a live subscription. See [useResource Hook](/docs/react/use-resource) for loading and error recipes. Likewise, search results need an explicit refresh strategy when another screen or user changes the data.
 
 ## Build forms around a save operation
 

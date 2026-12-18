@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Button, Paper, ScrollArea, Title } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
-import { getReferenceString, isGone, normalizeErrorString } from '@medplum/core';
-import type { OperationOutcome, Resource, ResourceType, ServiceRequest } from '@medplum/fhirtypes';
+import { getReferenceString, isGone, isOk, normalizeErrorString } from '@medplum/core';
+import type { Resource, ResourceType, ServiceRequest } from '@medplum/fhirtypes';
 import {
   Document,
   InfoBarSkeleton,
@@ -14,7 +14,7 @@ import {
   useResource,
 } from '@medplum/react';
 import type { JSX } from 'react';
-import { useState } from 'react';
+import { useReducer } from 'react';
 import { Outlet, useParams } from 'react-router';
 import { QuickServiceRequests } from '../components/QuickServiceRequests';
 import { QuickStatus } from '../components/QuickStatus';
@@ -87,8 +87,8 @@ export function ResourcePage(): JSX.Element | null {
   const medplum = useMedplum();
   const { resourceType, id } = useParams() as { resourceType: ResourceType; id: string };
   const reference = { reference: resourceType + '/' + id };
-  const [outcome, setOutcome] = useState<OperationOutcome | undefined>();
-  const value = useResource(reference, setOutcome);
+  const [value, , outcome] = useResource(reference);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
   const isAdmin = medplum.isProjectAdmin() || medplum.isSuperAdmin();
   const tabs = getTabs(resourceType, { isAdmin });
 
@@ -106,7 +106,8 @@ export function ResourcePage(): JSX.Element | null {
     medplum
       .updateResource(cleanResource(newResource))
       .then(() => {
-        setOutcome(undefined);
+        // `reference` is a new object each render, so a rerender makes useResource re-check the cache
+        rerender();
         showNotification({ color: 'green', message: 'Success' });
       })
       .catch((err) => {
@@ -114,7 +115,7 @@ export function ResourcePage(): JSX.Element | null {
       });
   }
 
-  if (outcome) {
+  if (outcome && !isOk(outcome)) {
     if (isGone(outcome)) {
       return (
         <Document>
