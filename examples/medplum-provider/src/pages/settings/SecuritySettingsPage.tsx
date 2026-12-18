@@ -56,7 +56,7 @@ export function SecuritySettingsPage(): JSX.Element {
 
   const loadSessions = useCallback(() => {
     medplum
-      .get('auth/me', { cache: 'no-cache' })
+      .get<{ security?: { sessions?: UserSession[] } }>('auth/me', { cache: 'no-cache' })
       .then((details) => setSessions(details.security?.sessions ?? []))
       .catch(showErrorNotification);
   }, [medplum]);
