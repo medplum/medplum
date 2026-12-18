@@ -234,12 +234,12 @@ export function MedicationsPage(): JSX.Element {
         await medplum.executeBot(DOSESPOT_PATIENT_SYNC_BOT, { patientId: patient.id });
         await Promise.all([
           medplum.executeBot(DOSESPOT_PRESCRIPTIONS_SYNC_BOT, {
-            patientId: patient.id as string,
+            patientId: patient.id,
             start: today,
             end: today,
           }),
           medplum.executeBot(DOSESPOT_MEDICATION_HISTORY_BOT, {
-            patientId: patient.id as string,
+            patientId: patient.id,
             start: today,
             end: today,
           }),
