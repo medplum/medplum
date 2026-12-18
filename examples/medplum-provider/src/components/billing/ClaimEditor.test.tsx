@@ -141,7 +141,7 @@ describe('ClaimEditor', () => {
     const user = userEvent.setup();
     const onChange = setup();
 
-    await user.click(screen.getByRole('button', { name: 'Add a Service Line' }));
+    await user.click(screen.getByRole('button', { name: 'Add a Line' }));
     expect(screen.getByPlaceholderText('Search CPT codes')).toHaveFocus();
     // The new line records who added it.
     expect(getLineAuthor(last(onChange).item?.[1] as ClaimItem).author?.reference).toMatch(/^Practitioner\//);
@@ -261,8 +261,8 @@ describe('ClaimEditor', () => {
     const user = userEvent.setup();
     const onChange = setup();
 
-    await user.click(screen.getByRole('button', { name: 'Add a Service Line' }));
-    const region = screen.getByRole('region', { name: 'Service Lines' });
+    await user.click(screen.getByRole('button', { name: 'Add a Line' }));
+    const region = screen.getByRole('region', { name: 'Procedures, Services, and Supplies' });
     region.querySelectorAll<HTMLElement>('[data-drag-item]').forEach((card, i) => {
       card.getBoundingClientRect = () => new DOMRect(0, i * 100, 300, 90);
     });
@@ -338,7 +338,12 @@ describe('ClaimEditor', () => {
     render(
       <MemoryRouter>
         <MedplumProvider medplum={medplum}>
-          <ClaimLinesEditor lineName="Charge Item" claim={{ ...baseClaim, item: [line] }} onChange={vi.fn()} />
+          <ClaimLinesEditor
+            lineName="Charge Item"
+            title="Charge Items"
+            claim={{ ...baseClaim, item: [line] }}
+            onChange={vi.fn()}
+          />
         </MedplumProvider>
       </MemoryRouter>
     );

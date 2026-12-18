@@ -102,7 +102,6 @@ export const VisitDetailsPanel = (props: VisitDetailsPanelProps): JSX.Element =>
 
   return (
     <DetailSection
-      gap="sm"
       title="Visit Details"
       description={
         hasSubmittedClaim ? 'Changes apply to open claims. Submitted claims need a corrected claim.' : undefined

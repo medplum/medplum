@@ -6,15 +6,14 @@ import { useMedplum } from '@medplum/react';
 import type { JSX } from 'react';
 import { Fragment, useEffect, useState } from 'react';
 import { BillingNavDivider, BillingNavGroup, BillingNavLink } from './BillingNavLink';
-import { AGING_BUCKETS, ALL_ISSUES_QUEUE_ID, CLAIM_QUEUES, isAgingQueue } from './claimQueues';
-import type { AgingTotal } from './useClaimsAging';
+import type { ClaimIssueScan } from './claimIssues';
+import { ALL_OPEN_QUEUE_ID, CLAIM_QUEUES, getClaimQueue, getScannedQueueIds, isAgingQueue } from './claimQueues';
 
 export interface ClaimQueueNavProps {
   readonly baseUrl: string;
   readonly queueId: string;
-  readonly agingTotals: AgingTotal[] | undefined;
-  /** The number of claims in All Issues, once the open claims have been checked. */
-  readonly issueCount: number | undefined;
+  /** The open claims' issues, once checked, which count the scanned queues. */
+  readonly issues: ClaimIssueScan | undefined;
   readonly onNavigate: (queueId: string) => void;
   /** Bump to reload the counts. */
   readonly version: number;
@@ -26,30 +25,28 @@ export interface ClaimQueueNavProps {
  * @returns The ClaimQueueNav React node.
  */
 export function ClaimQueueNav(props: ClaimQueueNavProps): JSX.Element {
-  const { baseUrl, queueId, agingTotals, issueCount, onNavigate, version } = props;
+  const { baseUrl, queueId, issues, onNavigate, version } = props;
   const counts = useQueueCounts(version);
+  // The aging buckets are picked from the summary above the All Open list, not the sidebar.
+  const queues = CLAIM_QUEUES.filter((queue) => !isAgingQueue(queue));
+  // An aging bucket narrows All Open, so All Open stays highlighted while one is picked.
+  const activeId = isAgingQueue(getClaimQueue(queueId)) ? ALL_OPEN_QUEUE_ID : queueId;
 
   return (
     <Stack gap={2} component="nav" aria-label="Claim queues">
-      {CLAIM_QUEUES.map((queue, i) => {
-        const showGroup = queue.group && CLAIM_QUEUES[i - 1]?.group !== queue.group;
-        const agingIndex = AGING_BUCKETS.findIndex((b) => b.id === queue.id);
-        let count: number | undefined = counts[queue.id];
-        if (isAgingQueue(queue)) {
-          count = agingTotals?.[agingIndex]?.count;
-        } else if (queue.id === ALL_ISSUES_QUEUE_ID) {
-          count = issueCount;
-        }
+      {queues.map((queue, i) => {
+        const showGroup = queue.group && queues[i - 1]?.group !== queue.group;
+        const count = queue.scanned ? issues && getScannedQueueIds(queue, issues).length : counts[queue.id];
         return (
           <Fragment key={queue.id}>
-            {showGroup && (queue.group === 'Aging' || queue.group === 'Pre-Submission') && <BillingNavDivider />}
+            {showGroup && queue.group === 'Pre-Submission' && <BillingNavDivider />}
             {showGroup && <BillingNavGroup>{queue.group}</BillingNavGroup>}
             <BillingNavLink
               href={`${baseUrl}/${queue.id}`}
               label={queue.label}
               dotColor={queue.color}
               count={count}
-              active={queue.id === queueId}
+              active={queue.id === activeId}
               onNavigate={() => onNavigate(queue.id)}
             />
           </Fragment>

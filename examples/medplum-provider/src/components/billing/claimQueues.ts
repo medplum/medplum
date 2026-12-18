@@ -4,6 +4,8 @@ import type { Filter } from '@medplum/core';
 import { Operator } from '@medplum/core';
 import { toLocalCalendarDate } from '../../utils/candid';
 import type { DotColor } from './BillingNavLink';
+import type { ClaimIssueScan } from './claimIssues';
+import type { ClaimIssueCode } from './preSubmitChecks';
 
 /**
  * A claims worklist queue. A queue is a fixed set of search filters on Claim, so it reads and pages like any
@@ -20,6 +22,19 @@ export interface ClaimQueue {
   readonly missing?: string;
   /** Set when the queue's claims are found by checking each open claim in the browser, not by a search. */
   readonly scanned?: boolean;
+  /** For a scanned queue, the one issue its claims have; without it, the queue has every claim with an issue. */
+  readonly issueCode?: ClaimIssueCode;
+}
+
+/**
+ * The claims in a scanned queue: every claim with an issue, or those with the queue's issue.
+ * @param queue - The scanned queue.
+ * @param scan - The open claims' issues.
+ * @returns The claims' IDs, oldest first.
+ */
+export function getScannedQueueIds(queue: ClaimQueue, scan: ClaimIssueScan): string[] {
+  const code = queue.issueCode;
+  return code ? scan.ids.filter((id) => scan.byClaim[id]?.some((issue) => issue.code === code)) : scan.ids;
 }
 
 /** An accounts receivable aging bucket: open claims created between `minDays` and `maxDays` days ago. */
@@ -94,8 +109,8 @@ export function getClaimIdFilter(ids: string[]): Filter {
 }
 
 export const CLAIM_QUEUES: ClaimQueue[] = [
+  { id: ALL_OPEN_QUEUE_ID, label: 'All Open Claims', color: 'dark', filters: () => [OPEN] },
   { id: ALL_ISSUES_QUEUE_ID, label: 'All Issues', color: ['yellow', 'red'], scanned: true },
-  { id: ALL_OPEN_QUEUE_ID, label: 'All Open', color: 'dark', filters: () => [OPEN] },
   ...AGING_BUCKETS.map((bucket, i): ClaimQueue => ({
     id: bucket.id,
     label: bucket.label,
@@ -143,11 +158,12 @@ export const CLAIM_QUEUES: ClaimQueue[] = [
     missing: 'Claims the payer denied. This needs a search parameter for the payer status.',
   },
   {
-    id: 'patient-balance',
-    label: 'Patient Balance Remaining',
+    id: 'balance-remaining',
+    label: 'Balance Remaining',
     group: 'After Payment',
     color: 'yellow',
-    missing: 'Claims with a patient share still owed. This needs a patient responsibility model.',
+    scanned: true,
+    issueCode: 'patient-balance',
   },
   {
     id: 'paid-incorrectly',

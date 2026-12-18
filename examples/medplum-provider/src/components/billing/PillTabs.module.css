@@ -5,7 +5,7 @@
 
 .root :global(.mantine-Tabs-tab) {
   height: 32px;
-  padding-inline: calc(0.875rem * var(--mantine-scale));
+  padding-inline: var(--mantine-spacing-sm);
   padding-block: 0;
   border-radius: var(--mantine-radius-xl);
   font-size: var(--mantine-font-size-sm);

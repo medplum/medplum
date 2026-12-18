@@ -6,7 +6,8 @@ import type { Claim, ClaimResponse } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react';
 import { useEffect, useState } from 'react';
 import { showErrorNotification } from '../../utils/notifications';
-import { isPatientBalanceCollected } from './claimActions';
+import { isPatientBalanceWrittenOff } from './claimActions';
+import { loadClaimInvoices } from './claimInvoices';
 import { getClaimStatus, isRemitResponse } from './claimStatus';
 import type { ClaimIssue } from './preSubmitChecks';
 import { getPreSubmitIssues } from './preSubmitChecks';
@@ -71,12 +72,13 @@ export function getClaimIssues(claim: WithId<Claim>, responses: ClaimResponse[])
       break;
   }
   const owed = getPatientResponsibility(responses.filter(isRemitResponse));
-  if (owed && owed > 0 && !isPatientBalanceCollected(claim.id)) {
+  if (owed && owed > 0 && !isPatientBalanceWrittenOff(claim.id)) {
     issues.push({
       code: 'patient-balance',
       label: 'Patient owes',
       color: 'yellow',
       detail: `The patient owes ${formatMoney({ value: owed, currency: 'USD' })} after the payer's adjudication.`,
+      amount: owed,
     });
   }
   return issues;
@@ -132,10 +134,22 @@ export async function scanClaimIssues(medplum: MedplumClient): Promise<ClaimIssu
     }
   }
 
+  const owing = claims.filter((claim) =>
+    getClaimIssues(claim, responses[claim.id] ?? []).some((issue) => issue.code === 'patient-balance')
+  );
+  const invoices = await loadClaimInvoices(
+    medplum,
+    owing.map((claim) => claim.id)
+  );
+
   const byClaim: Record<string, ClaimIssue[]> = {};
   const ids: string[] = [];
   for (const claim of claims) {
-    const issues = getClaimIssues(claim, responses[claim.id] ?? []);
+    // A patient who paid their invoice owes nothing more.
+    const paid = invoices[claim.id]?.status === 'balanced';
+    const issues = getClaimIssues(claim, responses[claim.id] ?? []).filter(
+      (issue) => !paid || issue.code !== 'patient-balance'
+    );
     if (issues.length) {
       byClaim[claim.id] = issues;
       ids.push(claim.id);

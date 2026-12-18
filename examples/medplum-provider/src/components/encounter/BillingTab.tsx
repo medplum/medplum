@@ -571,7 +571,7 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
   );
 
   return (
-    <Stack gap="md">
+    <Stack gap="sm">
       {chartNoteStatus === ChartNoteStatus.SignedAndLocked && (
         <VisitClaimsSection
           claims={visitClaims}
@@ -682,6 +682,7 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
           />
           <ClaimLinesEditor
             lineName="Charge Item"
+            title="Charge Items"
             claim={sheet}
             onChange={changeSheet}
             lineNotice={(item) =>

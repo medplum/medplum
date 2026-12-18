@@ -9,8 +9,10 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { withRemitDeposit } from '../../components/billing/remitDeposit';
 import { render } from '../../test-utils/render';
 import { CANDID_CLAIM_STATUS_SYSTEM, SOURCE_CLAIM_STATUS_EXTENSION_URL, toLocalCalendarDate } from '../../utils/candid';
+import { STEDI_CLAIM_IDENTIFIER_SYSTEM, STEDI_PAYMENTS_URL } from '../../utils/stedi';
 import { BillingPage } from './BillingPage';
 
 function daysAgo(days: number): string {
@@ -71,12 +73,14 @@ describe('BillingPage', () => {
     expect(screen.getByRole('tab', { name: 'Claims' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('link', { name: 'Remits' })).toHaveAttribute('href', '/Billing/Remits');
     expect(screen.getByRole('link', { name: 'Configuration' })).toHaveAttribute('href', '/settings/billing');
-    for (const group of ['Aging', 'Pre-Submission', 'Submitted to Payer', 'After Payment']) {
+    for (const group of ['Pre-Submission', 'Submitted to Payer', 'After Payment']) {
       expect(within(nav()).getByText(group)).toBeInTheDocument();
     }
+    expect(within(nav()).queryByText('Aging')).not.toBeInTheDocument();
+    expect(within(nav()).queryByRole('link', { name: /0–30 Days/ })).not.toBeInTheDocument();
     const allOpen = within(nav()).getByRole('link', { name: /All Open/ });
     expect(allOpen).toHaveAttribute('aria-current', 'page');
-    await waitFor(() => expect(allOpen).toHaveTextContent('All Open1'));
+    await waitFor(() => expect(allOpen).toHaveTextContent('All Open Claims1'));
     expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
   });
 
@@ -99,7 +103,7 @@ describe('BillingPage', () => {
     expect(screen.queryByRole('button', { name: 'New claim' })).not.toBeInTheDocument();
   });
 
-  test('aging cards and aging links select the same bucket', async () => {
+  test('aging cards pick a bucket under All Open', async () => {
     await medplum.createResource(newClaim({ created: daysAgo(45), total: { value: 80, currency: 'USD' } }));
     const user = userEvent.setup();
     const { router } = setup('/Billing/Claims/all');
@@ -109,7 +113,7 @@ describe('BillingPage', () => {
     expect(card).toHaveTextContent('1 Claim');
     await user.click(card);
     expect(router.state.location.pathname).toBe('/Billing/Claims/aging-31-60');
-    expect(within(nav()).getByRole('link', { name: /31–60 Days/ })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav()).getByRole('link', { name: /All Open/ })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('button', { name: /31–60 Days/ })).toHaveAttribute('aria-pressed', 'true');
 
     await user.click(screen.getByRole('button', { name: /31–60 Days/ }));
@@ -307,10 +311,10 @@ describe('BillingPage', () => {
     setup('/Billing/Claims/all');
 
     const links = within(nav()).getAllByRole('link');
-    expect(links[0]).toHaveTextContent('All Issues');
-    expect(links[1]).toHaveTextContent('All Open');
-    await waitFor(() => expect(links[0]).toHaveTextContent('All Issues2'));
-    await user.click(links[0]);
+    expect(links[0]).toHaveTextContent('All Open');
+    expect(links[1]).toHaveTextContent('All Issues');
+    await waitFor(() => expect(links[1]).toHaveTextContent('All Issues2'));
+    await user.click(links[1]);
 
     const table = await screen.findByRole('table');
     await waitFor(() => expect(table.querySelectorAll('tbody tr')).toHaveLength(2));
@@ -369,8 +373,9 @@ describe('BillingPage', () => {
       setup('/Billing/Remits');
 
       const remitNav = screen.getByRole('navigation', { name: 'Remittance views' });
-      expect(within(remitNav).getByText('By Status')).toBeInTheDocument();
-      expect(within(remitNav).getByRole('link', { name: /All Remittances/ })).toHaveAttribute('aria-current', 'page');
+      expect(within(remitNav).getByText('Posting')).toBeInTheDocument();
+      expect(within(remitNav).getByText('Deposit')).toBeInTheDocument();
+      expect(within(remitNav).getByRole('link', { name: /All Open Remittances/ })).toHaveAttribute('aria-current', 'page');
       expect(await screen.findByText(/EFT 1AET928451/)).toBeInTheDocument();
       expect(screen.getByText('Partially posted', { selector: '.mantine-Badge-label' })).toBeInTheDocument();
       expect(screen.getByText('Posting error', { selector: '.mantine-Badge-label' })).toBeInTheDocument();
@@ -403,6 +408,61 @@ describe('BillingPage', () => {
       expect(screen.queryByText(/EFT 1UHC329014/)).not.toBeInTheDocument();
     });
 
+    test('shows a remittance without a posting outcome as Not posted, under its own view', async () => {
+      await medplum.createResource<PaymentReconciliation>({
+        resourceType: 'PaymentReconciliation',
+        status: 'active',
+        created: daysAgo(1),
+        paymentDate: daysAgo(1),
+        paymentIssuer: { display: 'Humana' },
+        paymentIdentifier: { value: 'EFT 1HUM555001' },
+        paymentAmount: { value: 75, currency: 'USD' },
+      });
+      setup('/Billing/Remits/not-posted');
+
+      expect(await screen.findByText(/EFT 1HUM555001/)).toBeInTheDocument();
+      expect(screen.getByText('Not posted', { selector: '.mantine-Badge-label' })).toBeInTheDocument();
+      expect(screen.queryByText(/EFT 1AET928451/)).not.toBeInTheDocument();
+    });
+
+    test('lists remits that need someone under All Issues, with what needs doing', async () => {
+      setup('/Billing/Remits/all-issues');
+
+      const table = await screen.findByRole('table');
+      expect(within(table).getByRole('columnheader', { name: /Issues/ })).toBeInTheDocument();
+      expect(
+        await within(table).findAllByText('Partially posted', { selector: '.mantine-Badge-label' })
+      ).not.toHaveLength(0);
+      const remitNav = screen.getByRole('navigation', { name: 'Remittance views' });
+      expect(within(remitNav).getByRole('link', { name: /All Issues/ })).toBeInTheDocument();
+    });
+
+    test('lists remits by deposit status, with Posting and Deposit columns', async () => {
+      await medplum.createResource<PaymentReconciliation>(
+        withRemitDeposit(
+          {
+            resourceType: 'PaymentReconciliation',
+            status: 'active',
+            outcome: 'complete',
+            created: daysAgo(2),
+            paymentDate: daysAgo(2),
+            paymentIssuer: { display: 'Cigna' },
+            paymentIdentifier: { value: 'EFT 1CIG777001' },
+            paymentAmount: { value: 120, currency: 'USD' },
+          },
+          { status: 'deposited', date: daysAgo(1), source: 'Stedi' }
+        )
+      );
+      setup('/Billing/Remits/deposited');
+
+      expect(await screen.findByText(/EFT 1CIG777001/)).toBeInTheDocument();
+      expect(screen.queryByText(/EFT 1AET928451/)).not.toBeInTheDocument();
+      expect(screen.getByRole('columnheader', { name: /Posting/ })).toBeInTheDocument();
+      expect(screen.getByText('Deposited', { selector: '.mantine-Badge-label' })).toBeInTheDocument();
+      const remitNav = screen.getByRole('navigation', { name: 'Remittance views' });
+      await waitFor(() => expect(within(remitNav).getByRole('link', { name: /Deposited/ })).toHaveTextContent('1'));
+    });
+
     test('shows unmatched lines as callouts under Partially posted', async () => {
       setup('/Billing/Remits/partial');
 
@@ -425,11 +485,47 @@ describe('BillingPage', () => {
       const { router } = setup(`/Billing/Remits/all/${remit.id}`);
 
       const drawer = await screen.findByRole('dialog', { name: 'Remittance' });
-      expect(await within(drawer).findByText('Aetna', { selector: 'p' })).toBeInTheDocument();
+      expect((await within(drawer).findAllByText('Aetna', { selector: 'p' }))[0]).toBeInTheDocument();
       expect(within(drawer).getByText('Unmatched', { selector: '.mantine-Badge-label' })).toBeInTheDocument();
-      expect(screen.getAllByRole('table')).toHaveLength(2);
-      await user.click(within(drawer).getByRole('button', { name: 'Homer Simpson' }));
+      // The claims it paid are a search of those claims, and clicking one opens it.
+      const claims = within(drawer).getByRole('region', { name: 'Payments & Adjustments' });
+      await user.click(await within(claims).findByText('$1,282.18'));
       expect(router.state.location.pathname).toBe(`/Billing/Claims/all/${claim.id}`);
+    });
+
+    test('has Overview and Notes & Activity tabs, with notes in the timeline', async () => {
+      const user = userEvent.setup();
+      setup(`/Billing/Remits/all/${remit.id}`);
+
+      expect(await screen.findByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+      await user.click(screen.getByRole('tab', { name: 'Notes & Activity' }));
+      expect(await screen.findByText('Remit received')).toBeInTheDocument();
+      expect(screen.queryByText('Details')).not.toBeInTheDocument();
+
+      await user.type(screen.getByRole('textbox'), 'Called the payer{Enter}');
+      expect(await screen.findByText('Called the payer')).toBeInTheDocument();
+    });
+
+    test('links to where its claims were submitted', async () => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null);
+      await medplum.createResource<ClaimResponse>({
+        resourceType: 'ClaimResponse',
+        status: 'active',
+        use: 'claim',
+        type: { text: 'professional' },
+        outcome: 'queued',
+        created: daysAgo(5),
+        insurer: { display: 'Aetna' },
+        patient: claim.patient,
+        request: { reference: `Claim/${claim.id}` },
+        identifier: [{ system: STEDI_CLAIM_IDENTIFIER_SYSTEM, value: 'stedi-1' }],
+      });
+      const user = userEvent.setup();
+      setup(`/Billing/Remits/all/${remit.id}`);
+
+      await user.click(await screen.findByRole('button', { name: 'Open in Stedi' }));
+      expect(open).toHaveBeenCalledWith(STEDI_PAYMENTS_URL, '_blank');
+      open.mockRestore();
     });
 
     test('closes the remittance drawer back to the view it was opened from', async () => {
@@ -437,7 +533,7 @@ describe('BillingPage', () => {
       const { router } = setup(`/Billing/Remits/partial/${remit.id}`);
 
       const drawer = await screen.findByRole('dialog', { name: 'Remittance' });
-      expect(await within(drawer).findByText('Aetna', { selector: 'p' })).toBeInTheDocument();
+      expect((await within(drawer).findAllByText('Aetna', { selector: 'p' }))[0]).toBeInTheDocument();
       await user.click(within(drawer).getByRole('button', { name: 'Close' }));
       expect(router.state.location.pathname).toBe('/Billing/Remits/partial');
     });

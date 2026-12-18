@@ -1,14 +1,12 @@
-/* Stays at the top of the visit while its tabs scroll. */
-.root {
+/* The breadcrumb bar stays at the top of the visit while it scrolls. */
+.bar {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 3;
+  background-color: var(--mantine-color-body);
 }
 
-.header {
-  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
-}
-
-.title {
-  min-width: 0;
+/* The tabs (see StickyTabs.module.css) stick under the bar: 56px plus its 1px divider. */
+.tabs {
+  top: 57px;
 }

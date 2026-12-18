@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { ActionIcon, Anchor, Group, Tabs, Tooltip } from '@mantine/core';
+import { ActionIcon, Anchor, Divider, Group, Tabs, Tooltip } from '@mantine/core';
 import { useElementSize } from '@mantine/hooks';
 import { isAuxClick } from '@medplum/react';
 import { IconPlus, IconSettings } from '@tabler/icons-react';
@@ -107,13 +107,12 @@ export function BillingPage(): JSX.Element {
               ))}
             </Tabs.List>
           </Tabs>
-          <Group gap="xs" wrap="nowrap">
+          <Group gap={8} wrap="nowrap">
             <Tooltip label="Configuration" position="bottom" openDelay={500}>
               <ActionIcon
                 component="a"
                 href={SETTINGS_URL}
                 variant="transparent"
-                color="gray"
                 radius="xl"
                 size={32}
                 className="outline-icon-button"
@@ -143,6 +142,7 @@ export function BillingPage(): JSX.Element {
             )}
           </Group>
         </Group>
+        <Divider mx="xs" color="gray.2" />
         <NewClaimModal
           opened={newClaimOpen}
           onClose={() => setNewClaimOpen(false)}
@@ -156,8 +156,7 @@ export function BillingPage(): JSX.Element {
             <ClaimQueueNav
               baseUrl={CLAIMS_URL}
               queueId={queueId}
-              agingTotals={agingTotals}
-              issueCount={issues?.ids.length}
+              issues={issues}
               version={version}
               onNavigate={(id) => go(`${CLAIMS_URL}/${id}`)}
             />

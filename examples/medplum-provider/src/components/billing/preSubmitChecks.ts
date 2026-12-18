@@ -20,6 +20,8 @@ export interface ClaimIssue {
   readonly color: string;
   /** What exactly is wrong, for a tooltip or the claim's Next Steps. */
   readonly detail: string;
+  /** The amount at issue, e.g. what the patient owes. */
+  readonly amount?: number;
 }
 
 /**

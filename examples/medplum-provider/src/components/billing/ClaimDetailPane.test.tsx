@@ -14,7 +14,6 @@ import {
   CANDID_CLAIM_STATUS_SYSTEM,
   CANDID_CLAIM_URL_BOT_IDENTIFIER,
   CANDID_ENCOUNTER_ID_SYSTEM,
-  CANDID_GET_ENCOUNTER_BOT_IDENTIFIER,
   SOURCE_CLAIM_STATUS_EXTENSION_URL,
 } from '../../utils/candid';
 import { ClaimDetailPane } from './ClaimDetailPane';
@@ -124,6 +123,8 @@ describe('ClaimDetailPane', () => {
     const nextStep = await screen.findByRole('region', { name: 'Ready to submit' });
     expect(within(nextStep).getByText('Next Steps')).toBeInTheDocument();
     expect(subtitle(/^DOS /)).toBeInTheDocument();
+    expect(screen.getByText('Claim')).toBeInTheDocument();
+    expect(subtitle(/ · DOS \d/)).toBeInTheDocument();
     expect(screen.getByText('Ready', { selector: '.mantine-Button-label' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'More actions' }));
     expect((await screen.findByText('Open Visit')).closest('a')).toHaveAttribute(
@@ -187,10 +188,10 @@ describe('ClaimDetailPane', () => {
       `/Patient/${HomerSimpson.id}/Encounter/e1`
     );
     expect(screen.getByRole('button', { name: 'Add a Diagnosis' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Service Lines' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Procedures, Services, and Supplies' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Edit|Save changes/ })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Add a Service Line' }));
+    await user.click(screen.getByRole('button', { name: 'Add a Line' }));
     await user.click(screen.getByRole('button', { name: 'Remove line 2' }));
     const price = screen.getByRole('textbox', { name: 'Unit Price' });
     await user.clear(price);
@@ -198,7 +199,9 @@ describe('ClaimDetailPane', () => {
     const units = screen.getByRole('textbox', { name: 'Units' });
     await user.clear(units);
     await user.type(units, '2');
-    expect(within(screen.getByRole('region', { name: 'Service Lines' })).getByText('$200.00')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('region', { name: 'Procedures, Services, and Supplies' })).getByText('$200.00')
+    ).toBeInTheDocument();
 
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     await waitFor(async () => expect((await medplum.readResource('Claim', claim.id)).total?.value).toBe(200));
@@ -217,8 +220,28 @@ describe('ClaimDetailPane', () => {
     await openLines();
     expect(await screen.findByText('Hypertension')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add a Diagnosis' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Add a Service Line' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add a Line' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Reorder / })).not.toBeInTheDocument();
+  });
+
+  test('copies an ID when it is clicked', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const claim = await createClaim({});
+    setup(claim.id);
+
+    const ids = await screen.findByRole('region', { name: 'Identifiers' });
+    const id = within(ids).getByRole('button', { name: `Copy ${claim.id}` });
+    await userEvent.hover(id);
+    expect(await screen.findByText('Copy ID')).toBeInTheDocument();
+    await userEvent.click(id);
+    expect(writeText).toHaveBeenCalledWith(claim.id);
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
+
+    // Leaving resets it, so the next hover offers to copy again.
+    await userEvent.unhover(id);
+    await userEvent.hover(id);
+    expect(await screen.findByText('Copy ID')).toBeInTheDocument();
   });
 
   test('shows the lines with what the payer allowed and paid', async () => {
@@ -253,13 +276,24 @@ describe('ClaimDetailPane', () => {
     expect(within(row).getByText('$196.40')).toBeInTheDocument();
     expect(within(row).getByText(/PR-3/)).toBeInTheDocument();
     await openOverview();
-    expect(screen.getByText('Amount Paid').nextElementSibling).toHaveTextContent('$176.40');
-    expect(screen.getByText('Payment Date').nextElementSibling).toHaveTextContent('10/6/2026');
+    expect(screen.getByText('10/6/2026 · $176.40 paid on this claim')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Edit claim' })).not.toBeInTheDocument();
-    expect(within(actions()).getByRole('button', { name: 'Send statement' })).toBeDisabled();
+    const user = userEvent.setup();
+    const writeOff = (): HTMLElement => within(actions()).getByRole('button', { name: 'Write Off' });
+    expect(writeOff()).toBeEnabled();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await user.click(within(actions()).getByRole('button', { name: 'Copy Payment Link' }));
+    expect(await within(actions()).findByRole('button', { name: 'Copied!' }, { timeout: 3000 })).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/\/Invoice\/.+$/));
+    expect(within(actions()).queryByRole('link', { name: 'View Invoice' })).not.toBeInTheDocument();
+    expect(writeOff()).toBeEnabled();
+    expect(
+      await within(actions()).findByRole('button', { name: 'Copy Payment Link' }, { timeout: 3000 })
+    ).toBeInTheDocument();
 
-    await userEvent.setup().click(within(actions()).getByRole('button', { name: 'Mark collected' }));
-    expect(await screen.findByRole('region', { name: 'Paid' })).toBeInTheDocument();
+    await user.click(writeOff());
+    expect(await screen.findByRole('region', { name: 'Paid' })).toHaveTextContent('balance was written off');
   });
 
   test('lists what to fix on a draft claim before it can be submitted', async () => {
@@ -321,13 +355,11 @@ describe('ClaimDetailPane', () => {
     });
     setup(claim.id);
 
-    expect(await screen.findByRole('link', { name: /Open remittance/ })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 'Aetna · EFT 1AET928451' })).toHaveAttribute(
       'href',
       `/Billing/Remits/all/${remit.id}`
     );
-    expect(screen.getByText('Aetna · EFT 1AET928451')).toBeInTheDocument();
-    expect(screen.getByText('Paid on This Claim').nextElementSibling).toHaveTextContent('$194.40');
-    expect(screen.getByText('Payment ID').nextElementSibling).toHaveTextContent('EFT 1AET928451');
+    expect(screen.getByText(/\$194\.40 paid on this claim/)).toBeInTheDocument();
   });
 
   test('flags diagnosis pointer problems', async () => {
@@ -401,7 +433,7 @@ describe('ClaimDetailPane', () => {
     setup(claim.id);
 
     expect(await screen.findByRole('region', { name: 'Paid' })).toBeInTheDocument();
-    expect(subtitle(/^Aetna • DOS 9\/4\/2026$/)).toBeInTheDocument();
+    expect(subtitle(/^Aetna · DOS 9\/4\/2026$/)).toBeInTheDocument();
     await openLines();
     const row = screen.getByText('99214').closest('tr') as HTMLElement;
     expect(within(row).getByText('$589.20')).toBeInTheDocument();
@@ -411,7 +443,7 @@ describe('ClaimDetailPane', () => {
     expect(within(diagnoses).getByText('Hypertension')).toBeInTheDocument();
     expect(within(diagnoses).queryByText('Not on any line')).not.toBeInTheDocument();
     await openOverview();
-    expect(screen.getAllByText('Amount Paid')).toHaveLength(3);
+    expect(screen.getAllByText(/paid on this claim/)).toHaveLength(3);
     expect(screen.getByText('PCN').nextElementSibling).toHaveTextContent('PCN123');
     expect(screen.getByText('Candid Encounter ID').nextElementSibling).toHaveTextContent('enc-1');
 
@@ -420,47 +452,17 @@ describe('ClaimDetailPane', () => {
     expect(screen.getByText('Status: Submitted To Payer')).toBeInTheDocument();
   });
 
-  test('refreshes the status from Candid', async () => {
-    const claim = await createClaim({ identifier: [{ system: CANDID_ENCOUNTER_ID_SYSTEM, value: 'enc-1' }] });
-    await createResponse(claim, candidStatus('submitted_to_payer'));
-    await medplum.createResource<Bot>({
-      resourceType: 'Bot',
-      name: 'get encounter',
-      identifier: [CANDID_GET_ENCOUNTER_BOT_IDENTIFIER],
-    });
-    const executeBot = vi.spyOn(medplum, 'executeBot').mockResolvedValue({});
-    const user = userEvent.setup();
-    setup(claim.id);
-
-    const alert = await screen.findByRole('region', { name: 'With the payer' });
-    expect(alert).toHaveTextContent('Clearinghouse status: Submitted To Payer.');
-    await user.click(within(actions()).getByRole('button', { name: 'Refresh Status' }));
-    await waitFor(() =>
-      expect(executeBot).toHaveBeenCalledWith(expect.any(String), { encounterId: 'enc-1' }, 'application/json')
-    );
-  });
-
-  test('reports a refresh when the status bot is missing', async () => {
-    const claim = await createClaim({ identifier: [{ system: CANDID_ENCOUNTER_ID_SYSTEM, value: 'enc-1' }] });
-    await createResponse(claim, candidStatus('rejected'));
-    const user = userEvent.setup();
-    setup(claim.id);
-
-    expect(await screen.findByRole('region', { name: 'Rejected before adjudication' })).toBeInTheDocument();
-    await openLines();
-    expect(screen.getByRole('region', { name: 'Service Lines' })).toBeInTheDocument();
-    await user.click(within(actions()).getByRole('button', { name: 'Refresh Status' }));
-    expect(await screen.findByText('The Candid status bot is not deployed in this project')).toBeInTheDocument();
-  });
-
-  test('sets a follow-up from the payer callout', async () => {
+  test('sets a follow-up from the More actions menu, with no refresh or follow-up buttons', async () => {
     const claim = await createClaim({});
     await createResponse(claim, {});
     const user = userEvent.setup();
     setup(claim.id);
 
     expect(await screen.findByRole('region', { name: 'With the payer' })).toBeInTheDocument();
-    await user.click(within(actions()).getByRole('button', { name: 'Set Follow-Up' }));
+    expect(screen.queryByRole('button', { name: 'Refresh Status' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Claim actions' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Set Follow-Up' }));
     const dialog = await screen.findByRole('dialog', { name: 'Set Follow-Up' });
     const save = within(dialog).getByRole('button', { name: 'Set Follow-Up' });
     expect(save).toBeDisabled();
@@ -468,7 +470,6 @@ describe('ClaimDetailPane', () => {
     await user.click(save);
 
     expect(await screen.findByText(/Appeal sent/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Change Follow-Up' })).toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: 'Notes & Activity' }));
     expect(screen.getByText(/Follow-up set for/)).toBeInTheDocument();
     expect(screen.getByText('Submitted to the clearinghouse')).toBeInTheDocument();
@@ -506,7 +507,7 @@ describe('ClaimDetailPane', () => {
     const tabs = await screen.findAllByRole('tab');
     expect(tabs.map((t) => t.textContent)).toEqual(['Overview', 'Lines & Details', 'Insurance', 'Notes & Activity']);
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('Remittance')).toBeInTheDocument();
+    expect(screen.getByText('Remittances')).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('Add a note...')).not.toBeInTheDocument();
 
     await user.click(screen.getByText('Notes & Activity'));

@@ -142,7 +142,7 @@ export const SignAddendum = ({ provenances, chartNoteStatus, encounter }: SignAd
   }
 
   return (
-    <Card withBorder shadow="sm" p="md" className={sectionClasses.card}>
+    <Card withBorder shadow="sm" p="lg" className={sectionClasses.card}>
       <Stack gap="md">
         {provenanceDisplays.map((display, index) => (
           <Stack key={`prov-${index}`}>

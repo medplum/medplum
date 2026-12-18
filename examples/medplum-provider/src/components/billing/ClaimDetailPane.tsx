@@ -5,7 +5,9 @@ import {
   Anchor,
   Badge,
   Button,
+  Card,
   Divider,
+  Flex,
   Group,
   Menu,
   Stack,
@@ -13,48 +15,53 @@ import {
   Tabs,
   Text,
   Timeline,
+  Title,
   Tooltip,
 } from '@mantine/core';
+import { useTimeout } from '@mantine/hooks';
 import type { WithId } from '@medplum/core';
 import { formatDate, formatDateTime, formatMoney } from '@medplum/core';
-import type { Annotation, Claim, ClaimResponse, PaymentReconciliation } from '@medplum/fhirtypes';
+import type { Annotation, Claim, ClaimResponse, Invoice, PaymentReconciliation } from '@medplum/fhirtypes';
 import { Loading, ResourceName, useMedplum } from '@medplum/react';
 import {
   IconAlertTriangle,
-  IconArrowRight,
   IconArrowsSplit2,
   IconBan,
   IconCheck,
+  IconChevronRight,
   IconClock,
   IconDots,
   IconExternalLink,
   IconFileDiff,
-  IconRefresh,
   IconSend,
   IconTrash,
   IconX,
 } from '@tabler/icons-react';
 import type { JSX, ReactNode } from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { CANDID_CLAIM_URL_BOT_IDENTIFIER, CANDID_ENCOUNTER_ID_SYSTEM, isCandidClaimResponse } from '../../utils/candid';
+import { useStuck } from '../../hooks/useStuck';
+import { CANDID_ENCOUNTER_ID_SYSTEM, isCandidClaimResponse, openCandidClaim } from '../../utils/candid';
 import { showErrorNotification, showSuccessNotification } from '../../utils/notifications';
+import stickyTabs from '../StickyTabs.module.css';
+import { TruncatedText } from '../TruncatedText';
 import type { ClaimFollowUp } from './claimActions';
 import {
   addClaimNote,
   getClaimFollowUp,
   getClaimNotes,
-  markPatientBalanceCollected,
-  refreshClaim,
+  isPatientBalanceWrittenOff,
+  markPatientBalanceWrittenOff,
   setClaimFollowUp,
   submitClaim,
 } from './claimActions';
 import { getClaimEncounter } from './claimConditions';
 import classes from './ClaimDetailPane.module.css';
-import { getLineCharge } from './claimEditing';
+import { getClaimNumber, getLineCharge, isPatientControlNumber } from './claimEditing';
 import { ClaimDiagnosesEditor, ClaimLinesEditor, ClaimVisitDetails } from './ClaimEditor';
 import { ClaimFollowUpModal } from './ClaimFollowUpModal';
 import { ClaimInsurance } from './ClaimInsurance';
+import { buildPatientInvoice, getInvoicePayment, INVOICE_STATUS, loadClaimInvoices } from './claimInvoices';
 import { getClaimIssues, getPatientResponsibility } from './claimIssues';
 import { ClaimNoteInput } from './ClaimNoteInput';
 import type { ClaimDisplayStatus } from './claimStatus';
@@ -67,10 +74,12 @@ import {
   sumAdjudicationAmount,
 } from './claimStatus';
 import { getSplitBlocker } from './claimSync';
-import { DetailSection, MetaItem } from './DetailSection';
+import { CopyableId, DetailSection, MetaItem } from './DetailSection';
+import sectionClasses from './DetailSection.module.css';
 import { canDiscardClaim } from './discardClaim';
 import { DiscardClaimModal } from './DiscardClaimModal';
 import { exportClaimAsCms1500, ExportClaimSubmenu, MENU_ICON_COLOR, UnavailableReason } from './ExportClaimSubmenu';
+import { IconLinkDollar } from './IconLinkDollar';
 import pillTabs from './PillTabs.module.css';
 import type { ClaimIssue } from './preSubmitChecks';
 import { RelatedClaims } from './RelatedClaims';
@@ -79,6 +88,9 @@ import { useClaimAutosave } from './useClaimAutosave';
 import { findClaimRemittances } from './visitDetails';
 
 type DetailTab = 'overview' | 'lines' | 'insurance' | 'activity';
+
+const BREADCRUMB_TEXT_COLOR = 'light-dark(var(--mantine-color-gray-9), var(--mantine-color-white))';
+const BREADCRUMB_ICON_COLOR = 'var(--mantine-color-gray-7)';
 
 export interface ClaimDetailPaneProps {
   readonly claimId: string;
@@ -111,7 +123,14 @@ export function ClaimDetailPane(props: ClaimDetailPaneProps): JSX.Element {
   const [discarding, setDiscarding] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [invoice, setInvoice] = useState<WithId<Invoice>>();
+  const [paymentLink, setPaymentLink] = useState<PaymentLinkState>('idle');
+  const copiedTimeout = useTimeout(() => setPaymentLink('idle'), COPIED_TIMEOUT_MS);
   const autosave = useClaimAutosave(onChanged);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  // The tabs stick to the top of the body as it scrolls; they get a shadow only while stuck.
+  const tabsStuck = useStuck(sentinelRef, bodyRef, 'top');
 
   useEffect(() => {
     let active = true;
@@ -130,6 +149,16 @@ export function ClaimDetailPane(props: ClaimDetailPaneProps): JSX.Element {
         }
       })
       .catch(showErrorNotification);
+    return () => {
+      active = false;
+    };
+  }, [medplum, claimId, version]);
+
+  useEffect(() => {
+    let active = true;
+    loadClaimInvoices(medplum, [claimId])
+      .then((found) => active && setInvoice(found[claimId]))
+      .catch(console.error);
     return () => {
       active = false;
     };
@@ -187,67 +216,95 @@ export function ClaimDetailPane(props: ClaimDetailPaneProps): JSX.Element {
       await submitClaim(medplum, claim);
     }, 'Claim submitted to Candid');
 
+  const issues = getClaimIssues(claim, responses);
+  const owed = issues.find((i) => i.code === 'patient-balance')?.amount;
   const nextAction = getNextAction({
     response,
     status,
-    issues: getClaimIssues(claim, responses),
+    issues,
     followUp,
     busy,
+    invoice,
     onSubmit: nextActionSubmit,
-    onRefresh: () => run(() => refreshClaim(medplum, claim), 'Status refreshed from Candid'),
-    onFollowUp: () => setFollowUpOpen(true),
-    onCollected: () => {
-      markPatientBalanceCollected(claim.id);
+    paymentLink,
+    onCopyPaymentLink: () => {
+      setPaymentLink('loading');
+      copiedTimeout.clear();
+      const copy = async (): Promise<void> => {
+        // The link takes a moment to make, so the spinner always shows for that long.
+        const [target] = await Promise.all([
+          invoice ?? medplum.createResource(buildPatientInvoice(claim, owed ?? 0)),
+          new Promise<void>((resolve) => {
+            setTimeout(resolve, PAYMENT_LINK_DELAY_MS);
+          }),
+        ]);
+        await navigator.clipboard.writeText(getPaymentLink(target));
+        setInvoice(target);
+        setPaymentLink('copied');
+        copiedTimeout.start();
+        onChanged();
+      };
+      copy().catch((err) => {
+        setPaymentLink('idle');
+        showErrorNotification(err);
+      });
+    },
+    writtenOff: isPatientBalanceWrittenOff(claim.id),
+    onWriteOff: () => {
+      markPatientBalanceWrittenOff(claim.id);
       setVersion((v) => v + 1);
       onChanged();
     },
   });
 
+  const patientName = claim.patient ? <ResourceName value={claim.patient} inherit /> : 'Claim';
+  const serviceDate = getServiceDate(claim);
+
   return (
     <div className={classes.root}>
-      <Stack className={classes.header} gap="md">
-        <Group justify="space-between" wrap="nowrap" gap="sm" align="center">
-          <Stack gap={0} className={classes.title}>
-            <Text size="xl" fw={800} truncate>
-              <ResourceName value={claim.patient} inherit />
-            </Text>
-            <Text size="sm" c="gray.7" truncate>
-              {[getPayerName(responses), getServiceDate(claim)].filter(Boolean).join(' • ')}
-            </Text>
-          </Stack>
-          <Group gap="xs" wrap="nowrap">
-            {status.stage !== 'ready' && status.stage !== 'needs-fixing' && status.stage !== 'voided' && (
-              <Tooltip label="Refresh Status" position="bottom" openDelay={500}>
-                <ActionIcon
-                  variant="transparent"
-                  radius="xl"
-                  size={32}
-                  className="outline-icon-button"
-                  aria-label="Refresh Status"
-                  loading={busy}
-                  onClick={() => run(() => refreshClaim(medplum, claim), 'Status refreshed from Candid')}
-                >
-                  <IconRefresh size={16} />
-                </ActionIcon>
-              </Tooltip>
-            )}
-            <ClaimMoreMenu
-              claim={claim}
-              response={responses.find(isCandidClaimResponse) ?? null}
-              encounterUrl={onVisit ? undefined : encounterUrl}
-              billingUrl={onVisit ? `/Billing/Claims/all/${claim.id}` : undefined}
-              onFollowUp={() => setFollowUpOpen(true)}
-              onDiscard={canDiscardClaim(claim, responses) ? () => setDiscarding(true) : undefined}
-              onSubmit={editable ? nextActionSubmit : undefined}
-              onSplit={() => setSplitting(true)}
-              splitBlocker={getSplitBlocker(claim, editable)}
-              onExport={() =>
-                autosave
-                  .flush()
-                  .then(() => exportClaimAsCms1500(medplum, claim))
-                  .catch(showErrorNotification)
-              }
-            />
+      <Flex justify="space-between" align="center" gap="md" pt="sm" pr="xs" pb="sm" pl={22}>
+        <Group gap={4} wrap="nowrap" miw={0}>
+          <Text fz={14} lh="22px" fw={450} c={BREADCRUMB_TEXT_COLOR} style={{ flexShrink: 0 }}>
+            Claim
+          </Text>
+          <IconChevronRight size={14} color={BREADCRUMB_ICON_COLOR} style={{ flexShrink: 0 }} aria-hidden />
+          <TruncatedText fz={14} lh="22px" fw={450} c={BREADCRUMB_TEXT_COLOR}>
+            {patientName}
+            {serviceDate && ` · ${serviceDate}`}
+          </TruncatedText>
+        </Group>
+        <Group gap={8} wrap="nowrap">
+          <Button
+            component="div"
+            variant="light"
+            color={status.color}
+            radius="xl"
+            size="sm"
+            h={32}
+            px="sm"
+            fw={500}
+            title={status.detail}
+          >
+            {toTitleCase(status.label)}
+          </Button>
+          <ClaimMoreMenu
+            claim={claim}
+            response={responses.find(isCandidClaimResponse) ?? null}
+            encounterUrl={onVisit ? undefined : encounterUrl}
+            billingUrl={onVisit ? `/Billing/Claims/all/${claim.id}` : undefined}
+            onFollowUp={() => setFollowUpOpen(true)}
+            onDiscard={canDiscardClaim(claim, responses) ? () => setDiscarding(true) : undefined}
+            onSubmit={editable ? nextActionSubmit : undefined}
+            onSplit={() => setSplitting(true)}
+            splitBlocker={getSplitBlocker(claim, editable)}
+            onExport={() =>
+              autosave
+                .flush()
+                .then(() => exportClaimAsCms1500(medplum, claim))
+                .catch(showErrorNotification)
+            }
+          />
+          <Tooltip label="Close" position="bottom" openDelay={500}>
             <ActionIcon
               variant="transparent"
               radius="xl"
@@ -258,10 +315,17 @@ export function ClaimDetailPane(props: ClaimDetailPaneProps): JSX.Element {
             >
               <IconX size={16} />
             </ActionIcon>
-          </Group>
+          </Tooltip>
         </Group>
-        <Divider />
-        <Group justify="space-between" align="center" wrap="nowrap">
+      </Flex>
+      <Divider mx="xs" />
+      <div ref={bodyRef} className={classes.body}>
+        {/* Marks where the tabs start; once it scrolls past the top, the tabs are stuck and get a shadow. */}
+        <div ref={sentinelRef} />
+        <div
+          className={`${stickyTabs.root} ${stickyTabs.inPaddedBody} ${stickyTabs.atTop}`}
+          data-stuck={tabsStuck || undefined}
+        >
           <Tabs
             value={tab}
             onChange={(value) => value && setTab(value as DetailTab)}
@@ -275,52 +339,65 @@ export function ClaimDetailPane(props: ClaimDetailPaneProps): JSX.Element {
               <Tabs.Tab value="activity">Notes & Activity</Tabs.Tab>
             </Tabs.List>
           </Tabs>
-          <Button component="div" variant="light" color={status.color} radius="xl" size="sm" title={status.detail}>
-            {toTitleCase(status.label)}
-          </Button>
-        </Group>
-        <Divider />
-      </Stack>
-      <Stack className={classes.body} gap="md">
-        {tab === 'overview' && (
-          <>
-            <ClaimTotals claim={claim} remits={remits}>
-              <RemittanceDetails claimId={claimId} remits={remits} remittances={remittances} />
-            </ClaimTotals>
-            <DetailSection title="Next Steps" label={nextAction.title}>
-              {nextAction.message}
-            </DetailSection>
-            <RelatedClaims claim={claim} onOpenClaim={onOpenClaim} />
-            <ClaimIdentifiers claim={claim} />
-          </>
-        )}
-        {tab === 'lines' && (
-          <>
-            <ClaimVisitDetails claim={claim} showVisitLink={!onVisit} />
-            {editable ? (
+        </div>
+        <div className={classes.content}>
+          {/* Cards sit 14px inside the body's lg padding, sides and bottom, sm apart; lg under the tab strip */}
+          <Stack gap="sm" px={14} pt={14} pb={14} w="100%">
+            {tab === 'overview' && (
               <>
-                <ClaimDiagnosesEditor claim={claim} onChange={editClaim} />
-                <ClaimLinesEditor claim={claim} onChange={editClaim} />
-              </>
-            ) : (
-              <>
-                <ClaimDiagnoses claim={claim} />
-                <ClaimLines claim={claim} remits={remits} />
+                {/* The title shows on the first tab only, lined up with the cards; the others are just their cards. */}
+                <Stack gap={0} pb="sm">
+                  <Title order={4} fw={800}>
+                    {patientName}
+                  </Title>
+                  <Text c="gray.7">{[getPayerName(responses), serviceDate].filter(Boolean).join(' · ')}</Text>
+                </Stack>
+                <ClaimTotals claim={claim} remits={remits} invoice={invoice} />
+                <RemittanceDetails claimId={claimId} remits={remits} remittances={remittances} />
+                <DetailSection title="Next Steps" label={nextAction.title}>
+                  {nextAction.message}
+                </DetailSection>
+                <RelatedClaims claim={claim} onOpenClaim={onOpenClaim} />
+                <ClaimIdentifiers claim={claim} />
               </>
             )}
-          </>
-        )}
-        {tab === 'insurance' && <ClaimInsurance claim={claim} />}
-        {tab === 'activity' && <ClaimActivity claim={claim} responses={responses} notes={notes} followUp={followUp} />}
-      </Stack>
+            {tab === 'lines' && (
+              <>
+                <ClaimVisitDetails claim={claim} showVisitLink={!onVisit} />
+                {editable ? (
+                  <>
+                    <ClaimDiagnosesEditor claim={claim} onChange={editClaim} />
+                    <ClaimLinesEditor claim={claim} onChange={editClaim} />
+                  </>
+                ) : (
+                  <>
+                    <ClaimDiagnoses claim={claim} />
+                    <ClaimLines claim={claim} remits={remits} />
+                  </>
+                )}
+              </>
+            )}
+            {tab === 'insurance' && <ClaimInsurance claim={claim} />}
+            {tab === 'activity' && (
+              <Card withBorder shadow="sm" p="lg" className={sectionClasses.card}>
+                <ClaimActivity claim={claim} responses={responses} notes={notes} followUp={followUp} />
+              </Card>
+            )}
+          </Stack>
+        </div>
+      </div>
       {(tab === 'overview' || tab === 'lines') && nextAction.actions && (
-        <Stack gap="sm" className={classes.footer} role="group" aria-label="Claim actions">
-          {nextAction.actions}
-        </Stack>
+        <div className={classes.footer}>
+          <Stack gap="sm" className={classes.content} role="group" aria-label="Claim actions">
+            {nextAction.actions}
+          </Stack>
+        </div>
       )}
       {tab === 'activity' && (
         <div className={classes.footer}>
-          <ClaimNoteInput autoFocus onAdd={(note) => setNotes(addClaimNote(claimId, note))} />
+          <div className={classes.content}>
+            <ClaimNoteInput autoFocus onAdd={(note) => setNotes(addClaimNote(claimId, note))} />
+          </div>
         </div>
       )}
       <SplitClaimModal
@@ -379,18 +456,8 @@ function ClaimMoreMenu(props: {
   const candidLink = !!response && isCandidClaimResponse(response);
 
   const openInCandid = async (): Promise<void> => {
-    if (!response) {
-      return;
-    }
-    const bot = await medplum.searchOne('Bot', {
-      identifier: `${CANDID_CLAIM_URL_BOT_IDENTIFIER.system}|${CANDID_CLAIM_URL_BOT_IDENTIFIER.value}`,
-    });
-    if (!bot?.id) {
-      throw new Error('The Candid claim link bot is not deployed in this project');
-    }
-    const result = (await medplum.executeBot(bot.id, response, 'application/fhir+json')) as { url?: string };
-    if (result?.url) {
-      window.open(result.url, '_blank');
+    if (response) {
+      await openCandidClaim(medplum, response);
     }
   };
 
@@ -485,10 +552,55 @@ interface NextActionProps {
   readonly issues: ClaimIssue[];
   readonly followUp?: ClaimFollowUp;
   readonly busy: boolean;
+  /** The invoice for the patient's balance, once there is one. */
+  readonly invoice?: Invoice;
   readonly onSubmit: () => void;
-  readonly onRefresh: () => void;
-  readonly onFollowUp: () => void;
-  readonly onCollected: () => void;
+  /** Where the Copy Payment Link button is: idle, making the link, or showing that it copied. */
+  readonly paymentLink: PaymentLinkState;
+  /** Creates the invoice if there isn't one, then copies its payment link. */
+  readonly onCopyPaymentLink: () => void;
+  /** Whether the patient's balance was written off. */
+  readonly writtenOff: boolean;
+  readonly onWriteOff: () => void;
+}
+
+type PaymentLinkState = 'idle' | 'loading' | 'copied';
+
+/** How long the Copy Payment Link button spins before the link is copied. */
+const PAYMENT_LINK_DELAY_MS = 1500;
+/** How long "Copied!" shows before the button resets, as on the SMART Health Link copy button. */
+const COPIED_TIMEOUT_MS = 2000;
+
+/**
+ * The link a patient follows to pay an invoice. There's no payment page yet, so it links to the invoice in this app.
+ * @param invoice - The invoice.
+ * @returns The link.
+ */
+function getPaymentLink(invoice: WithId<Invoice>): string {
+  return `${window.location.origin}/Invoice/${invoice.id}`;
+}
+
+/**
+ * The Copy Payment Link button: it spins while the link is made, then says "Copied!" with a check until it resets.
+ * @param props - The button's state and click handler.
+ * @param props.state - Idle, making the link, or copied.
+ * @param props.onClick - Makes and copies the link.
+ * @returns The button.
+ */
+function CopyPaymentLinkButton(props: { readonly state: PaymentLinkState; readonly onClick: () => void }): JSX.Element {
+  const copied = props.state === 'copied';
+  return (
+    <Button
+      size="md"
+      radius="md"
+      fullWidth
+      loading={props.state === 'loading'}
+      leftSection={copied ? <IconCheck size={18} /> : <IconLinkDollar size={18} />}
+      onClick={copied ? undefined : props.onClick}
+    >
+      {copied ? 'Copied!' : 'Copy Payment Link'}
+    </Button>
+  );
 }
 
 interface NextAction {
@@ -505,12 +617,24 @@ interface NextAction {
  * @returns The alert and the actions.
  */
 function getNextAction(props: NextActionProps): NextAction {
-  const { response, status, issues, followUp, busy, onSubmit, onRefresh, onFollowUp, onCollected } = props;
+  const {
+    response,
+    status,
+    issues,
+    followUp,
+    busy,
+    invoice,
+    paymentLink,
+    onSubmit,
+    onCopyPaymentLink,
+    writtenOff,
+    onWriteOff,
+  } = props;
   const comingSoon = (...labels: string[]): ReactNode => (
     <Group grow gap="sm">
       {labels.map((label) => (
         <Tooltip label="Coming soon" key={label}>
-          <Button variant="default" disabled>
+          <Button size="md" radius="md" variant="default" disabled>
             {label}
           </Button>
         </Tooltip>
@@ -545,7 +669,7 @@ function getNextAction(props: NextActionProps): NextAction {
           </Stack>
         ),
         actions: (
-          <Button fullWidth disabled>
+          <Button size="md" radius="md" fullWidth leftSection={<IconSend size={18} />} disabled>
             Submit to Candid
           </Button>
         ),
@@ -558,7 +682,14 @@ function getNextAction(props: NextActionProps): NextAction {
         ),
         actions: (
           <>
-            <Button fullWidth loading={busy} onClick={onSubmit}>
+            <Button
+              size="md"
+              radius="md"
+              fullWidth
+              leftSection={<IconSend size={18} />}
+              loading={busy}
+              onClick={onSubmit}
+            >
               Submit to Candid
             </Button>
           </>
@@ -574,13 +705,6 @@ function getNextAction(props: NextActionProps): NextAction {
               The payer never processed it, so it isn't a denial. Fix it and resubmit before the filing limit.
             </Text>
           </Stack>
-        ),
-        actions: (
-          <>
-            <Button fullWidth variant="default" loading={busy} onClick={onRefresh}>
-              Refresh Status
-            </Button>
-          </>
         ),
       };
     case 'denied':
@@ -607,23 +731,44 @@ function getNextAction(props: NextActionProps): NextAction {
         actions: comingSoon('Appeal underpayment', 'Accept as paid'),
       };
     case 'paid':
+      if (invoice?.status === 'balanced') {
+        return {
+          title: 'Paid',
+          message: (
+            <Stack gap={4}>
+              <Text size="sm">The payer finalized this claim, and the patient paid their balance.</Text>
+              <InvoiceLine invoice={invoice} />
+            </Stack>
+          ),
+        };
+      }
       if (balance) {
         return {
           title: 'Patient balance',
-          message: <Text size="sm">The payer finalized this claim. {balance.detail}</Text>,
+          message: (
+            <Stack gap={4}>
+              <Text size="sm">The payer finalized this claim. {balance.detail}</Text>
+            </Stack>
+          ),
           actions: (
             <>
-              <Button fullWidth onClick={onCollected}>
-                Mark collected
+              <CopyPaymentLinkButton state={paymentLink} onClick={onCopyPaymentLink} />
+              <Button size="md" radius="md" variant="default" fullWidth onClick={onWriteOff}>
+                Write Off
               </Button>
-              {comingSoon('Send statement')}
             </>
           ),
         };
       }
       return {
         title: 'Paid',
-        message: <Text size="sm">The payer finalized this claim.</Text>,
+        message: (
+          <Text size="sm">
+            {writtenOff
+              ? "The payer finalized this claim, and the patient's balance was written off."
+              : "The payer finalized this claim, and the patient didn't owe anything."}
+          </Text>
+        ),
       };
     case 'awaiting-remit':
       return {
@@ -635,16 +780,6 @@ function getNextAction(props: NextActionProps): NextAction {
             </Text>
             {followUpLine}
           </Stack>
-        ),
-        actions: (
-          <Group grow gap="sm">
-            <Button variant="default" loading={busy} onClick={onRefresh}>
-              Refresh Status
-            </Button>
-            <Button variant="default" onClick={onFollowUp}>
-              {followUp ? 'Change Follow-Up' : 'Set Follow-Up'}
-            </Button>
-          </Group>
         ),
       };
     case 'voided':
@@ -664,18 +799,34 @@ function getNextAction(props: NextActionProps): NextAction {
             {followUpLine}
           </Stack>
         ),
-        actions: (
-          <Group grow gap="sm">
-            <Button variant="default" loading={busy} onClick={onRefresh}>
-              Refresh Status
-            </Button>
-            <Button variant="default" onClick={onFollowUp}>
-              {followUp ? 'Change Follow-Up' : 'Set Follow-Up'}
-            </Button>
-          </Group>
-        ),
       };
   }
+}
+
+/**
+ * When a claim's patient balance was invoiced, for how much, and where the invoice stands.
+ * @param props - The invoice.
+ * @param props.invoice - The invoice.
+ * @returns The line.
+ */
+function InvoiceLine(props: { readonly invoice: Invoice }): JSX.Element {
+  const { invoice } = props;
+  const payment = getInvoicePayment(invoice);
+  const amount = invoice.totalGross ? formatMoney(invoice.totalGross) : '';
+  return (
+    <Group gap="xs" wrap="nowrap">
+      <Text size="sm">
+        {payment
+          ? `Patient paid ${amount}${payment.date ? ` on ${formatDate(payment.date)}` : ''}${payment.stripe ? ' via Stripe' : ''}`
+          : `Invoiced ${amount} on ${formatDate(invoice.date)}${invoice.paymentTerms ? ` · ${invoice.paymentTerms}` : ''}`}
+      </Text>
+      {!payment && (
+        <Badge color={INVOICE_STATUS[invoice.status].color} variant="light">
+          {INVOICE_STATUS[invoice.status].label}
+        </Badge>
+      )}
+    </Group>
+  );
 }
 
 function money(value: number | undefined): string {
@@ -685,22 +836,36 @@ function money(value: number | undefined): string {
 function ClaimTotals(props: {
   readonly claim: Claim;
   readonly remits: ClaimResponse[];
-  readonly children?: ReactNode;
+  readonly invoice?: Invoice;
 }): JSX.Element {
-  const { claim, remits } = props;
+  const { claim, remits, invoice } = props;
+  const patientPaid = invoice && getInvoicePayment(invoice) ? invoice.totalGross?.value : undefined;
   const items = remits.flatMap((r) => r.item ?? []);
   const sum = (...categories: string[]): number | undefined => sumAdjudicationAmount(items, ...categories);
   const payments = remits.map((r) => r.payment?.amount?.value).filter((v) => v !== undefined);
   const paid = payments.length ? payments.reduce((a, b) => a + b, 0) : sum('benefit');
   return (
     <DetailSection title="Totals">
-      <div className={classes.metaGrid}>
+      <div className={classes.totalsGrid}>
         <MetaItem label="Billed" value={money(claim.total?.value)} />
         <MetaItem label="Allowed" value={money(sum('eligible'))} />
         <MetaItem label="Paid" value={money(paid)} />
-        <MetaItem label="Patient" value={money(getPatientResponsibility(remits))} />
+        <MetaItem
+          label="Patient"
+          value={
+            patientPaid === undefined ? (
+              money(getPatientResponsibility(remits))
+            ) : (
+              <>
+                {money(patientPaid)}
+                <Text component="span" size="xs" c="green.7" fw={500} display="block">
+                  Paid by patient
+                </Text>
+              </>
+            )
+          }
+        />
       </div>
-      {props.children}
     </DetailSection>
   );
 }
@@ -714,7 +879,7 @@ function ClaimLines(props: { readonly claim: Claim; readonly remits: ClaimRespon
       title="Service Lines"
       description={`${lines.length} ${lines.length === 1 ? 'line' : 'lines'}, with the payer's adjudication`}
     >
-      <Table horizontalSpacing="sm" verticalSpacing="xs" className={classes.table}>
+      <Table horizontalSpacing="sm" verticalSpacing="md" className={classes.table}>
         <Table.Thead>
           <Table.Tr>
             <Table.Th>Code</Table.Th>
@@ -845,48 +1010,49 @@ function RemittanceDetails(props: {
   const payments = remits.map((r) => r.payment).filter((p) => p !== undefined);
   const hasAny = !!remittances?.length || payments.length > 0;
   return (
-    <Stack gap="sm" component="section" aria-label="Remittance" className={classes.subsection}>
-      <div>
-        <Text size="sm" fw={700}>
-          Remittance
-        </Text>
-        {!hasAny && (
-          <Text size="sm" c="dimmed">
-            No remittance yet. When the 835 arrives, its payment shows here.
-          </Text>
-        )}
-      </div>
+    <DetailSection
+      title="Remittances"
+      description={hasAny ? undefined : 'No remittance yet. When the 835 arrives, its payment shows here.'}
+    >
       {remittances?.length
         ? remittances.map((remit) => {
             const lines = (remit.detail ?? []).filter((d) => d.request?.reference === `Claim/${claimId}`);
             const amount = lines.reduce((sum, d) => sum + (d.amount?.value ?? 0), 0);
             return (
-              <Stack gap="xs" key={remit.id}>
-                <Group justify="space-between" wrap="nowrap">
-                  <Text size="sm" fw={600} truncate>
-                    {[remit.paymentIssuer?.display, remit.paymentIdentifier?.value].filter(Boolean).join(' · ') ||
-                      'Remittance'}
-                  </Text>
-                  <Anchor component={Link} to={`/Billing/Remits/all/${remit.id}`} size="sm" style={{ flexShrink: 0 }}>
-                    Open remittance <IconArrowRight size={14} style={{ verticalAlign: -2 }} />
-                  </Anchor>
-                </Group>
-                <div className={classes.metaGrid}>
-                  <MetaItem label="Paid on This Claim" value={money(amount)} />
-                  <MetaItem label="Payment Date" value={remit.paymentDate ? formatDate(remit.paymentDate) : '—'} />
-                  <MetaItem label="Payment ID" value={remit.paymentIdentifier?.value ?? '—'} />
-                </div>
+              <Stack gap={0} key={remit.id}>
+                <Anchor component={Link} to={`/Billing/Remits/all/${remit.id}`} size="sm" fw={500}>
+                  {[remit.paymentIssuer?.display, remit.paymentIdentifier?.value].filter(Boolean).join(' · ') ||
+                    'Remittance'}
+                </Anchor>
+                <Text size="xs" c="dimmed">
+                  {[
+                    remit.paymentDate ? formatDate(remit.paymentDate) : undefined,
+                    `${money(amount)} paid on this claim`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
               </Stack>
             );
           })
-        : payments.map((payment, i) => (
-            <div className={classes.metaGrid} key={payment.identifier?.value ?? i}>
-              <MetaItem label="Amount Paid" value={formatMoney(payment.amount)} />
-              <MetaItem label="Payment Date" value={payment.date ? formatDate(payment.date) : '—'} />
-              <MetaItem label="Payment ID" value={payment.identifier?.value ?? '—'} />
-            </div>
-          ))}
-    </Stack>
+        : remits
+            .filter((r) => r.payment)
+            .map((r, i) => (
+              <Stack gap={0} key={r.payment?.identifier?.value ?? i}>
+                <Text size="sm" fw={500}>
+                  {[r.insurer?.display, r.payment?.identifier?.value].filter(Boolean).join(' · ') || 'Payment'}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {[
+                    r.payment?.date ? formatDate(r.payment.date) : undefined,
+                    `${formatMoney(r.payment?.amount)} paid on this claim`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              </Stack>
+            ))}
+    </DetailSection>
   );
 }
 
@@ -900,28 +1066,30 @@ const IDENTIFIER_LABELS: Record<string, string> = {
  * The IDs to quote when calling the clearinghouse or payer: the PCN, the clearinghouse's own IDs and the Medplum ID.
  * @param props - The component props.
  * @param props.claim - The claim.
- * @returns The identifiers section.
+ * @returns The IDs card.
  */
 function ClaimIdentifiers(props: { readonly claim: WithId<Claim> }): JSX.Element {
   const { claim } = props;
   const pcn = getClaimNumber(claim);
   const others = (claim.identifier ?? []).filter((id) => id.value && !isPatientControlNumber(id.system));
   return (
-    <section aria-label="Identifiers" className={`${classes.metaGrid} ${classes.subsection} ${classes.pinnedBottom}`}>
-      <MetaItem label="Medplum ID" value={claim.id} />
-      {others.map((id) => (
-        <MetaItem
-          key={`${id.system}|${id.value}`}
-          label={IDENTIFIER_LABELS[id.system ?? ''] ?? 'Identifier'}
-          value={id.value}
-        />
-      ))}
-      <MetaItem label="PCN" value={pcn ?? '—'} />
-    </section>
+    <DetailSection title="IDs" label="Identifiers">
+      <div className={sectionClasses.idGrid}>
+        <MetaItem label="Medplum ID" value={<CopyableId value={claim.id} />} />
+        {others.map((id) => (
+          <MetaItem
+            key={`${id.system}|${id.value}`}
+            label={IDENTIFIER_LABELS[id.system ?? ''] ?? 'Identifier'}
+            value={<CopyableId value={id.value as string} />}
+          />
+        ))}
+        <MetaItem label="PCN" value={pcn ? <CopyableId value={pcn} /> : '—'} />
+      </div>
+    </DetailSection>
   );
 }
 
-interface ActivityEvent {
+export interface ActivityEvent {
   readonly title: string;
   readonly time?: string;
   readonly color?: string;
@@ -964,12 +1132,22 @@ function ClaimActivity(props: {
   if (followUp) {
     events.unshift({ title: `Follow-up set for ${formatDate(followUp.date)}`, color: 'grape', body: followUp.note });
   }
+  return <ActivityTimeline events={events} />;
+}
+
+/**
+ * A newest-first timeline of events, as on a claim's or a remit's Notes & Activity tab.
+ * @param props - The events.
+ * @param props.events - The events, already in order.
+ * @returns The timeline.
+ */
+export function ActivityTimeline(props: { readonly events: ActivityEvent[] }): JSX.Element {
+  const { events } = props;
   return (
     <Timeline
       bulletSize={14}
       lineWidth={1}
       active={events.length}
-      mt="calc(var(--mantine-spacing-xl) - var(--mantine-spacing-md))"
       styles={{ itemTitle: { marginBottom: 'calc(var(--mantine-spacing-xs) / 2.5)' } }}
     >
       {events.map((e, i) => (
@@ -1018,19 +1196,6 @@ function getServiceDate(claim: Claim): string | undefined {
 
 function getPayerName(responses: ClaimResponse[]): string | undefined {
   return responses.findLast((r) => r.insurer?.display)?.insurer?.display;
-}
-
-function isPatientControlNumber(system: string | undefined): boolean {
-  return !!system?.endsWith('patient-control-number');
-}
-
-/**
- * The patient control number (PCN): the claim's own number, which the clearinghouse and payer send back.
- * @param claim - The claim.
- * @returns The PCN, if the claim has one.
- */
-function getClaimNumber(claim: Claim): string | undefined {
-  return claim.identifier?.find((id) => isPatientControlNumber(id.system))?.value;
 }
 
 function getResponseMessage(response: ClaimResponse | undefined): string | undefined {

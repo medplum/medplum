@@ -95,7 +95,7 @@
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
-  color: light-dark(var(--mantine-color-gray-6), var(--mantine-color-gray-6));
+  color: light-dark(var(--mantine-color-gray-7), var(--mantine-color-gray-6));
 }
 
 .divider {

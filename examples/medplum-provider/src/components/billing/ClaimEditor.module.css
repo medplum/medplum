@@ -6,7 +6,7 @@
 .pair {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--mantine-spacing-sm);
+  gap: var(--mantine-spacing-md) var(--mantine-spacing-sm);
 }
 
 /* Read-only fields, two to a row. */
@@ -18,19 +18,24 @@
 
 .line {
   container-type: inline-size;
+}
+
+/* Sits between lines, outside them, so it stays put while a line is dragged. lg above and below it. */
+.lineDivider {
+  margin-block: calc(var(--mantine-spacing-lg) - var(--mantine-spacing-md));
   border-color: light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-4));
-  border-radius: 8px;
-  box-shadow: none;
 }
 
 .lineFields {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--mantine-spacing-sm);
+  gap: var(--mantine-spacing-md) var(--mantine-spacing-sm);
 }
 
+/* lg above and below the line over the total. */
 .total {
-  padding-top: var(--mantine-spacing-md);
+  margin-top: calc(var(--mantine-spacing-lg) - var(--mantine-spacing-md));
+  padding-top: var(--mantine-spacing-lg);
   border-top: 1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4));
 }
 
@@ -42,11 +47,85 @@
   min-width: 2rem;
 }
 
+/* The same size as the row's avatar and x, and like the x it gets a background on hover. */
 .letter {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 4px 0;
+  border-radius: var(--mantine-radius-xl);
   font-size: var(--mantine-font-size-sm);
-  font-weight: 500;
-  line-height: 36px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* A line's number sits sm left of its procedure code; the line's other rows line up with the code. */
+.line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--mantine-spacing-sm);
+}
+
+.lineSpan {
+  grid-column: 1 / -1;
+}
+
+.lineMarker {
+  grid-column: 1;
+  align-self: end;
+}
+
+.lineCol {
+  grid-column: 2;
+}
+
+/* A reorderable row's letter or number, which turns into a grip while the row is hovered or the handle focused. */
+.marker {
+  position: relative;
+  color: inherit;
+}
+
+.marker:hover {
+  background-color: var(--mantine-color-gray-light-hover);
+}
+
+.markerLabel,
+.markerGrip {
+  transition: opacity 150ms ease;
+}
+
+.markerGrip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+}
+
+.diagnosisRow:hover .markerLabel,
+.line:hover .markerLabel,
+.marker:focus-visible .markerLabel,
+[data-dragging] .markerLabel {
+  opacity: 0;
+}
+
+.diagnosisRow:hover .markerGrip,
+.line:hover .markerGrip,
+.marker:focus-visible .markerGrip,
+[data-dragging] .markerGrip {
+  opacity: 1;
+}
+
+/* While another row is dragged, the rows it passes keep their letters. */
+[data-drag-active]:not([data-dragging]) .markerLabel {
+  opacity: 1;
+}
+
+[data-drag-active]:not([data-dragging]) .markerGrip {
+  opacity: 0;
 }
 
 /* Row buttons sit md from their input, though the row's other gaps are sm. */
@@ -151,11 +230,15 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: start;
-  gap: var(--mantine-spacing-sm);
+  gap: var(--mantine-spacing-md) var(--mantine-spacing-sm);
 }
 
+/* Each diagnosis is a row of the grid, so hovering anywhere on it, gaps included, counts as hovering the row. */
 .diagnosisRow {
-  display: contents;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
 }
 
 .colLetter {
@@ -265,29 +348,35 @@
 
 /*
  * While a row is dragged it follows the pointer and the rows it passes slide out of its way, each moved by its
- * --drag-y. A diagnosis row has no box of its own, so its cells move.
+ * --drag-y.
  */
 .line[data-drag-active],
-.diagnosisRow[data-drag-active] > * {
+.diagnosisRow[data-drag-active] {
   transform: translateY(var(--drag-y, 0));
   transition: transform 150ms ease;
   user-select: none;
 }
 
 .line[data-dragging],
-.diagnosisRow[data-dragging] > * {
+.diagnosisRow[data-dragging] {
   position: relative;
   z-index: 1;
   transition: none;
 }
 
-.line[data-dragging] {
-  box-shadow: var(--mantine-shadow-md);
-}
-
-/* The dragged diagnosis's cells get a background, so the rows it passes don't show through. */
-.diagnosisRow[data-dragging] > * {
+/*
+ * The dragged row's card: sm larger than the row on every side, so its inputs and buttons aren't at the card's edge,
+ * and solid, so the rows it passes don't show through. It sits behind the row's content without moving it.
+ */
+.line[data-dragging]::before,
+.diagnosisRow[data-dragging]::before {
+  content: '';
+  position: absolute;
+  inset: calc(var(--mantine-spacing-sm) * -1);
+  z-index: -1;
+  border-radius: var(--mantine-radius-md);
   background: var(--mantine-color-body);
+  box-shadow: var(--mantine-shadow-md);
 }
 
 .line[data-dragging] .dragHandle,
@@ -297,7 +386,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .line[data-drag-active],
-  .diagnosisRow[data-drag-active] > * {
+  .diagnosisRow[data-drag-active] {
     transition: none;
   }
 }

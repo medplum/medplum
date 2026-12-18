@@ -4,6 +4,9 @@ import { Drawer } from '@mantine/core';
 import type { JSX, ReactNode } from 'react';
 import classes from './WorklistDrawer.module.css';
 
+/** The widest the drawer gets: a detail's 750px content column plus lg (20px) padding each side. */
+const DRAWER_MAX_WIDTH = 790;
+
 export interface WorklistDrawerProps {
   readonly opened: boolean;
   /** The drawer's accessible name, e.g. "Claim". */
@@ -17,14 +20,15 @@ export interface WorklistDrawerProps {
 }
 
 /**
- * A worklist item's detail in a drawer over the list, leaving the list's first 300px in view. Like a modal, its
+ * A worklist item's detail in a drawer over the list, leaving the list's first 300px in view, and no wider than its content needs. Like a modal, its
  * overlay blocks the page behind it, and a click on the overlay closes it.
  * @param props - The WorklistDrawer React props.
  * @returns The WorklistDrawer React node.
  */
 export function WorklistDrawer(props: WorklistDrawerProps): JSX.Element {
   const { opened, label, areaWidth, onClose, children } = props;
-  const width = props.width || (areaWidth ? Math.max(areaWidth - 300, 400) : undefined);
+  const fullWidth = props.width || (areaWidth ? Math.max(areaWidth - 300, 400) : undefined);
+  const width = Math.min(fullWidth ?? DRAWER_MAX_WIDTH, DRAWER_MAX_WIDTH);
 
   return (
     <Drawer.Root

@@ -213,3 +213,21 @@ export function splitClaim(
     split: finishClaimEdit(split),
   };
 }
+
+/**
+ * Whether an identifier system is a claim's patient control number.
+ * @param system - The identifier system.
+ * @returns True for a patient control number.
+ */
+export function isPatientControlNumber(system: string | undefined): boolean {
+  return !!system?.endsWith('patient-control-number');
+}
+
+/**
+ * The patient control number (PCN): the claim's own number, which the clearinghouse and payer send back.
+ * @param claim - The claim.
+ * @returns The PCN, if the claim has one.
+ */
+export function getClaimNumber(claim: Claim): string | undefined {
+  return claim.identifier?.find((id) => isPatientControlNumber(id.system))?.value;
+}

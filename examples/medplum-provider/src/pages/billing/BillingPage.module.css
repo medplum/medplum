@@ -25,10 +25,10 @@
 }
 
 .sidebarHeader {
-  height: 64px;
+  /* Matches the list header on Tasks and Messages: 56px, xs at the sides, with an inset divider below. */
+  min-height: 56px;
   flex: none;
-  padding: var(--mantine-spacing-md);
-  border-bottom: 1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4));
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-xs);
 }
 
 .sidebarNav {

@@ -185,7 +185,7 @@ function FeeScheduleSection(props: {
         </Group>
       }
     >
-      <Table horizontalSpacing="sm" verticalSpacing="xs" className={classes.table}>
+      <Table horizontalSpacing="sm" verticalSpacing="md" className={classes.table}>
         <Table.Thead>
           <Table.Tr>
             <Table.Th>Code</Table.Th>

@@ -138,9 +138,6 @@ export function ClaimActionsModal(props: ClaimActionsModalProps): JSX.Element {
           {skipped.length > 0 && (
             <ClaimList title="Skipped" claims={skipped} reason={(c) => reason(c as WithId<Claim>)} />
           )}
-          <Text size="xs" c="dimmed">
-            Each claim runs on its own, so one failure doesn't stop the rest.
-          </Text>
         </Stack>
       )}
     </Modal>

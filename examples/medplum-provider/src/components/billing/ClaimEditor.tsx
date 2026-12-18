@@ -5,8 +5,8 @@ import {
   Anchor,
   Badge,
   Button,
-  Card,
   Combobox,
+  Divider,
   Group,
   HoverCard,
   Menu,
@@ -15,10 +15,10 @@ import {
   PillsInput,
   ScrollArea,
   SegmentedControl,
-  Stack,
   Text,
   TextInput,
   Tooltip,
+  UnstyledButton,
   useCombobox,
 } from '@mantine/core';
 import { useElementSize } from '@mantine/hooks';
@@ -60,6 +60,7 @@ import type { JSX, MouseEvent, ReactNode, SyntheticEvent } from 'react';
 import {
   createContext,
   forwardRef,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -130,7 +131,7 @@ export function ClaimVisitDetails(props: { readonly claim: Claim; readonly showV
   const serviceDate = encounter?.period?.start ?? claim.billablePeriod?.start ?? claim.item?.[0]?.servicedDate;
 
   return (
-    <DetailSection gap="sm" title="Visit Details">
+    <DetailSection title="Visit Details">
       <div className={classes.metaGrid}>
         <MetaItem label="Visit Type" value={encounterRef ? getEncounterTitle(encounter) : '—'} />
         <MetaItem label="Date of Service" value={serviceDate ? formatDate(serviceDate) : '—'} />
@@ -314,7 +315,6 @@ export function ClaimDiagnosesEditor(
   return (
     <UsedCodesContext.Provider value={usedCodes}>
       <DetailSection
-        gap="sm"
         title="Diagnoses"
         description={readOnly && !diagnoses.length ? 'No diagnoses were added before the note was locked.' : undefined}
       >
@@ -328,7 +328,14 @@ export function ClaimDiagnosesEditor(
                   className={classes.diagnosisRow}
                   {...reorder.getItemProps(index)}
                 >
-                  <Text className={`${classes.letter} ${classes.colLetter}`}>{toDiagnosisLetter(d.sequence)}</Text>
+                  <div className={classes.colLetter}>
+                    <RowMarker
+                      label={toDiagnosisLetter(d.sequence)}
+                      name={coding?.code ?? 'diagnosis'}
+                      handle={!readOnly && diagnoses.length > 1 ? reorder.getHandleProps(index) : undefined}
+                      dragging={reorder.dragging}
+                    />
+                  </div>
                   <div className={classes.colInput}>
                     <DiagnosisInput
                       name={`diagnosis-${d.sequence}`}
@@ -377,8 +384,6 @@ export function ClaimDiagnosesEditor(
                     {!readOnly && (
                       <RowActions
                         name={coding?.code ?? 'diagnosis'}
-                        handle={diagnoses.length > 1 ? reorder.getHandleProps(index) : undefined}
-                        dragging={reorder.dragging}
                         onRemove={() => changeDiagnoses(removeDiagnosis(claim, d.sequence))}
                       />
                     )}
@@ -434,18 +439,26 @@ export function ClaimDiagnosesEditor(
 /**
  * The claim's service lines: each one's procedure code, modifiers, diagnosis pointers, units and unit price, with the
  * total to bill under them.
- * @param props - The ClaimEditor React props, and what to call a line: "Service Line" by default, or "Charge Item" on the
+ * @param props - The ClaimEditor React props, and what to call a line: "Line" by default, or "Charge Item" on the
  * visit.
  * @returns The service lines section.
  */
 export function ClaimLinesEditor(
   props: ClaimEditorProps & {
     readonly lineName?: string;
+    /** The section's title. */
+    readonly title?: string;
     /** A notice at the top of a line, e.g. that its charge item isn't on a claim. */
     readonly lineNotice?: (item: ClaimItem) => ReactNode;
   }
 ): JSX.Element {
-  const { claim, onChange, lineName = 'Service Line', lineNotice } = props;
+  const {
+    claim,
+    onChange,
+    lineName = 'Line',
+    title = 'Procedures, Services, and Supplies',
+    lineNotice,
+  } = props;
   const medplum = useMedplum();
   const profile = useMedplumProfile();
   const [focusNewLine, focusLineOnRender] = useFocusOnAdd();
@@ -478,176 +491,183 @@ export function ClaimLinesEditor(
   });
 
   return (
-    <DetailSection gap="sm" title={`${lineName}s`}>
-      {lines.map((item, index) => {
-        const coding = item.productOrService?.coding?.[0];
-        const units = item.quantity?.value ?? 1;
-        const unitPrice = getLineUnitPrice(item);
-        return (
-          <Card
-            key={`${item.sequence}-${coding?.code ?? 'new'}`}
-            withBorder
-            p="md"
-            className={classes.line}
-            {...reorder.getItemProps(index)}
-          >
-            <Stack gap="sm">
-              {lineNotice?.(item)}
-              <div ref={focusLineOnRender}>
-                <OtherLinesContext.Provider value={getOtherLineCodes(lines, item.sequence)}>
-                  <CodingInput
-                    name={`line-${item.sequence}-code`}
-                    path="item.productOrService"
-                    label="Procedure Code (CPT/HCPCS)"
-                    clearable={false}
-                    itemComponent={ProcedureCodeOption}
-                    pillComponent={CodeNamePill}
-                    binding={CPT_BINDING}
-                    placeholder="Search CPT codes"
-                    withHelpText={false}
-                    defaultValue={coding}
-                    onChange={(next) =>
-                      change(item, { productOrService: next ? { coding: [next], text: next.display } : {} })
-                    }
-                  />
-                </OtherLinesContext.Provider>
-              </div>
-              <MeasuredRow className={classes.lineFields}>
-                {(rowWidth) => (
-                  <>
-                    <AsyncAutocomplete<ValueSetExpansionContains>
-                      name={`line-${item.sequence}-modifiers`}
-                      label="Modifiers"
-                      clearable={false}
-                      creatable={false}
-                      toOption={toModifierOption}
-                      loadOptions={loadModifiers}
-                      placeholder={item.modifier?.length ? undefined : 'Select a modifier…'}
-                      maxValues={4}
-                      width={rowWidth}
-                      position="bottom-start"
-                      itemComponent={ModifierOption}
-                      pillComponent={CodePill}
-                      defaultValue={(item.modifier ?? [])
-                        .map((m) => m.coding?.[0])
-                        .filter((c) => c !== undefined)
-                        .map(codingToValueSetElement)}
-                      onChange={(values) =>
-                        change(item, {
-                          modifier: values.length
-                            ? values.map((v) => ({ coding: [valueSetElementToCoding(v)] }))
-                            : undefined,
-                        })
-                      }
-                    />
-                    <AsyncAutocomplete<ClaimDiagnosis>
-                      key={diagnosisKey}
-                      name={`line-${item.sequence}-pointers`}
-                      label="Diagnosis Pointers"
-                      placeholder={item.diagnosisSequence?.length ? undefined : 'Select a dx pointer…'}
-                      maxValues={MAX_DIAGNOSIS_POINTERS}
-                      clearable={false}
-                      creatable={false}
-                      width={rowWidth}
-                      position="bottom-end"
-                      toOption={toPointerOption}
-                      loadOptions={loadPointers}
-                      itemComponent={PointerOption}
-                      pillComponent={CodePill}
-                      defaultValue={diagnoses.filter((d) => item.diagnosisSequence?.includes(d.sequence))}
-                      onChange={(selected) =>
-                        change(item, {
-                          diagnosisSequence: selected.length
-                            ? selected.map((d) => d.sequence).sort((x, y) => x - y)
-                            : undefined,
-                        })
-                      }
-                    />
-                  </>
-                )}
-              </MeasuredRow>
-              <div className={classes.lineFields}>
-                <div className={classes.lineFields}>
-                  <NumberInput
-                    label="Unit Price"
-                    placeholder="0.00"
-                    leftSection="$"
-                    leftSectionWidth={22}
-                    leftSectionProps={{ className: classes.currency }}
-                    className={classes.priceInput}
-                    decimalScale={2}
-                    fixedDecimalScale
-                    min={0}
-                    thousandSeparator=","
-                    hideControls
-                    value={unitPrice ?? ''}
-                    onChange={(value) => {
-                      const amount = typeof value === 'number' ? value : Number.parseFloat(value.replaceAll(',', ''));
-                      change(item, price(units, Number.isFinite(amount) ? amount : undefined));
-                    }}
-                  />
-                  <NumberInput
-                    label="Units"
-                    placeholder="#"
-                    min={1}
-                    step={1}
-                    allowDecimal={false}
-                    value={item.quantity?.value ?? ''}
-                    onChange={(value) => {
-                      const next = typeof value === 'number' ? value : Number.parseInt(value, 10);
-                      change(item, price(Number.isFinite(next) && next > 0 ? next : 1, unitPrice));
-                    }}
+    <>
+      <DetailSection title={title}>
+        {lines.map((item, index) => {
+          const coding = item.productOrService?.coding?.[0];
+          const units = item.quantity?.value ?? 1;
+          const unitPrice = getLineUnitPrice(item);
+          const notice = lineNotice?.(item);
+          return (
+            <Fragment key={`${item.sequence}-${coding?.code ?? 'new'}`}>
+              {index > 0 && <Divider className={classes.lineDivider} />}
+              <div className={classes.line} {...reorder.getItemProps(index)}>
+                {notice && <div className={classes.lineSpan}>{notice}</div>}
+                <div className={classes.lineMarker}>
+                  <RowMarker
+                    label={String(item.sequence)}
+                    name={`line ${item.sequence}`}
+                    handle={lines.length > 1 ? reorder.getHandleProps(index) : undefined}
+                    dragging={reorder.dragging}
                   />
                 </div>
-                <Group gap="sm" wrap="nowrap" align="flex-end">
-                  <TextInput
-                    label={<CalculatedPriceLabel />}
-                    className={classes.grow}
-                    readOnly
-                    tabIndex={-1}
-                    placeholder="$0.00"
-                    value={unitPrice === undefined ? '' : formatMoney({ value: getLineCharge(item), currency: 'USD' })}
-                  />
-                  <Group gap={8} wrap="nowrap" className={classes.rowActions}>
-                    <LineHistoryPopover item={item} claimId={claim.id} />
-                    <RowActions
-                      name={`line ${item.sequence}`}
-                      handle={lines.length > 1 ? reorder.getHandleProps(index) : undefined}
-                      dragging={reorder.dragging}
-                      onRemove={() => onChange(removeLine(claim, item.sequence))}
+                <div ref={focusLineOnRender} className={classes.lineCol}>
+                  <OtherLinesContext.Provider value={getOtherLineCodes(lines, item.sequence)}>
+                    <CodingInput
+                      name={`line-${item.sequence}-code`}
+                      path="item.productOrService"
+                      aria-label="Procedure Code (CPT/HCPCS)"
+                      clearable={false}
+                      itemComponent={ProcedureCodeOption}
+                      pillComponent={CodeNamePill}
+                      binding={CPT_BINDING}
+                      placeholder="Search CPT codes"
+                      withHelpText={false}
+                      defaultValue={coding}
+                      onChange={(next) =>
+                        change(item, { productOrService: next ? { coding: [next], text: next.display } : {} })
+                      }
                     />
+                  </OtherLinesContext.Provider>
+                </div>
+                <MeasuredRow className={`${classes.lineFields} ${classes.lineCol}`}>
+                  {(rowWidth) => (
+                    <>
+                      <AsyncAutocomplete<ValueSetExpansionContains>
+                        name={`line-${item.sequence}-modifiers`}
+                        label="Modifiers"
+                        clearable={false}
+                        creatable={false}
+                        toOption={toModifierOption}
+                        loadOptions={loadModifiers}
+                        placeholder={item.modifier?.length ? undefined : 'Select a modifier…'}
+                        maxValues={4}
+                        width={rowWidth}
+                        position="bottom-start"
+                        itemComponent={ModifierOption}
+                        pillComponent={CodePill}
+                        defaultValue={(item.modifier ?? [])
+                          .map((m) => m.coding?.[0])
+                          .filter((c) => c !== undefined)
+                          .map(codingToValueSetElement)}
+                        onChange={(values) =>
+                          change(item, {
+                            modifier: values.length
+                              ? values.map((v) => ({ coding: [valueSetElementToCoding(v)] }))
+                              : undefined,
+                          })
+                        }
+                      />
+                      <AsyncAutocomplete<ClaimDiagnosis>
+                        key={diagnosisKey}
+                        name={`line-${item.sequence}-pointers`}
+                        label="Diagnosis Pointers"
+                        placeholder={item.diagnosisSequence?.length ? undefined : 'Select a dx pointer…'}
+                        maxValues={MAX_DIAGNOSIS_POINTERS}
+                        clearable={false}
+                        creatable={false}
+                        width={rowWidth}
+                        position="bottom-end"
+                        toOption={toPointerOption}
+                        loadOptions={loadPointers}
+                        itemComponent={PointerOption}
+                        pillComponent={CodePill}
+                        defaultValue={diagnoses.filter((d) => item.diagnosisSequence?.includes(d.sequence))}
+                        onChange={(selected) =>
+                          change(item, {
+                            diagnosisSequence: selected.length
+                              ? selected.map((d) => d.sequence).sort((x, y) => x - y)
+                              : undefined,
+                          })
+                        }
+                      />
+                    </>
+                  )}
+                </MeasuredRow>
+                <div className={`${classes.lineFields} ${classes.lineCol}`}>
+                  <div className={classes.lineFields}>
+                    <NumberInput
+                      label="Unit Price"
+                      placeholder="0.00"
+                      leftSection="$"
+                      leftSectionWidth={22}
+                      leftSectionProps={{ className: classes.currency }}
+                      className={classes.priceInput}
+                      decimalScale={2}
+                      fixedDecimalScale
+                      min={0}
+                      thousandSeparator=","
+                      hideControls
+                      value={unitPrice ?? ''}
+                      onChange={(value) => {
+                        const amount = typeof value === 'number' ? value : Number.parseFloat(value.replaceAll(',', ''));
+                        change(item, price(units, Number.isFinite(amount) ? amount : undefined));
+                      }}
+                    />
+                    <NumberInput
+                      label="Units"
+                      placeholder="#"
+                      min={1}
+                      step={1}
+                      allowDecimal={false}
+                      value={item.quantity?.value ?? ''}
+                      onChange={(value) => {
+                        const next = typeof value === 'number' ? value : Number.parseInt(value, 10);
+                        change(item, price(Number.isFinite(next) && next > 0 ? next : 1, unitPrice));
+                      }}
+                    />
+                  </div>
+                  <Group gap="sm" wrap="nowrap" align="flex-end">
+                    <TextInput
+                      label={<CalculatedPriceLabel />}
+                      className={classes.grow}
+                      readOnly
+                      tabIndex={-1}
+                      placeholder="$0.00"
+                      value={
+                        unitPrice === undefined ? '' : formatMoney({ value: getLineCharge(item), currency: 'USD' })
+                      }
+                    />
+                    <Group gap={8} wrap="nowrap" className={classes.rowActions}>
+                      <LineHistoryPopover item={item} claimId={claim.id} />
+                      <RowActions
+                        name={`line ${item.sequence}`}
+                        onRemove={() => onChange(removeLine(claim, item.sequence))}
+                      />
+                    </Group>
                   </Group>
-                </Group>
+                </div>
               </div>
-            </Stack>
-          </Card>
-        );
-      })}
-      <div className={sectionClasses.footer}>
-        <Button
-          variant="light"
-          fullWidth
-          leftSection={<IconCirclePlus size={16} />}
-          onClick={() => {
-            focusNewLine();
-            onChange(addLine(claim, profile && createReference(profile)));
-          }}
-        >
-          Add a {lineName}
-        </Button>
-      </div>
-      <Text size="xs" c="dimmed" ta="center">
+            </Fragment>
+          );
+        })}
+        <div className={sectionClasses.footer}>
+          <Button
+            variant="light"
+            fullWidth
+            leftSection={<IconCirclePlus size={16} />}
+            onClick={() => {
+              focusNewLine();
+              onChange(addLine(claim, profile && createReference(profile)));
+            }}
+          >
+            Add a {lineName}
+          </Button>
+        </div>
+        <Group justify="space-between" className={classes.total}>
+          <Text size="sm" c="gray.7">
+            Total Calculated Price to Bill
+          </Text>
+          <Text size="xl" fw={800}>
+            {formatMoney({ value: total, currency: 'USD' })}
+          </Text>
+        </Group>
+      </DetailSection>
+      {/* Below the card, not in it. */}
+      <Text size="xs" c="dimmed">
         {CPT_COPYRIGHT_NOTICE}
       </Text>
-      <Group justify="space-between" className={classes.total}>
-        <Text size="sm" c="gray.7">
-          Total Calculated Price to Bill
-        </Text>
-        <Text size="xl" fw={800}>
-          {formatMoney({ value: total, currency: 'USD' })}
-        </Text>
-      </Group>
-    </DetailSection>
+    </>
   );
 }
 
@@ -1202,54 +1222,66 @@ function AuthorAvatar(props: { readonly author?: Reference; readonly added?: str
 }
 
 /**
- * A row's buttons: an x that removes it, then, when there are other rows, a handle to drag it into a new place.
- * @param props - The buttons' props.
- * @param props.name - What the row is, for the buttons' accessible names.
- * @param props.removeLabel - The x's tooltip; "Remove" by default.
- * @param props.handle - The drag handle's props; no handle when the row can't be reordered.
+ * A row's letter or number. When the row can be reordered, it is also the row's drag handle, and turns into a grip
+ * while the row is hovered.
+ * @param props - The marker's props.
+ * @param props.label - The letter or number.
+ * @param props.name - What the row is, for the handle's accessible name.
+ * @param props.handle - The drag handle's props; plain text when the row can't be reordered.
  * @param props.dragging - Whether a row is being dragged, which hides the handle's tooltip.
+ * @returns The marker.
+ */
+function RowMarker(props: {
+  readonly label: string;
+  readonly name: string;
+  readonly handle?: DragHandleProps;
+  readonly dragging?: boolean;
+}): JSX.Element {
+  if (!props.handle) {
+    return <Text className={classes.letter}>{props.label}</Text>;
+  }
+  return (
+    <Tooltip label="Drag to reorder" openDelay={500} disabled={props.dragging}>
+      <UnstyledButton
+        aria-label={`Reorder ${props.name}`}
+        className={`${classes.letter} ${classes.marker} ${classes.dragHandle}`}
+        {...props.handle}
+      >
+        <span className={classes.markerLabel}>{props.label}</span>
+        <IconGripVertical size={16} stroke={2} className={`${classes.removeIcon} ${classes.markerGrip}`} />
+      </UnstyledButton>
+    </Tooltip>
+  );
+}
+
+/**
+ * A row's x, which removes it.
+ * @param props - The button's props.
+ * @param props.name - What the row is, for the button's accessible name.
+ * @param props.removeLabel - The x's tooltip; "Remove" by default.
  * @param props.onRemove - Removes the row.
- * @returns The buttons.
+ * @returns The button.
  */
 function RowActions(props: {
   readonly name: string;
   readonly removeLabel?: string;
-  readonly handle?: DragHandleProps;
-  readonly dragging?: boolean;
   readonly onRemove: () => void;
 }): JSX.Element {
   const removeLabel = props.removeLabel ?? 'Remove';
   return (
-    <Group gap={4} wrap="nowrap">
-      <Tooltip label={removeLabel} openDelay={500}>
-        <ActionIcon
-          variant="subtle"
-          color="gray"
-          radius="xl"
-          my={4}
-          aria-label={`${removeLabel} ${props.name}`}
-          className={classes.quietDisabled}
-          onClick={props.onRemove}
-        >
-          <IconX size={16} stroke={2} className={classes.removeIcon} />
-        </ActionIcon>
-      </Tooltip>
-      {props.handle && (
-        <Tooltip label="Drag to reorder" openDelay={500} disabled={props.dragging}>
-          <ActionIcon
-            variant="subtle"
-            color="gray"
-            radius="xl"
-            my={4}
-            aria-label={`Reorder ${props.name}`}
-            className={`${classes.quietDisabled} ${classes.dragHandle}`}
-            {...props.handle}
-          >
-            <IconGripVertical size={16} stroke={2} className={classes.removeIcon} />
-          </ActionIcon>
-        </Tooltip>
-      )}
-    </Group>
+    <Tooltip label={removeLabel} openDelay={500}>
+      <ActionIcon
+        variant="subtle"
+        color="gray"
+        radius="xl"
+        my={4}
+        aria-label={`${removeLabel} ${props.name}`}
+        className={classes.quietDisabled}
+        onClick={props.onRemove}
+      >
+        <IconX size={16} stroke={2} className={classes.removeIcon} />
+      </ActionIcon>
+    </Tooltip>
   );
 }
 

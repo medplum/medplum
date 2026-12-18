@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Stack, Textarea } from '@mantine/core';
+import { Box, Stack, Textarea } from '@mantine/core';
 import { useDebouncedCallback } from '@mantine/hooks';
 import { showNotification } from '@mantine/notifications';
 import type { WithId } from '@medplum/core';
@@ -19,8 +19,9 @@ import { createVisitClaimOnSign } from '../billing/visitClaim';
 import { TaskDetailsModal } from '../tasks/TaskDetailsModal';
 import { TaskPanel } from '../tasks/encounter/TaskPanel';
 import { BillingTab } from './BillingTab';
-import { EncounterHeader } from './EncounterHeader';
+import { EncounterHeader, EncounterTitle } from './EncounterHeader';
 import { SignAddendum } from './SignAddendum';
+import { VISIT_CONTENT_WIDTH } from './visitLayout';
 
 const FHIR_ACT_REASON_SYSTEM = 'http://terminology.hl7.org/CodeSystem/v3-ActReason';
 const FHIR_PROVENANCE_PARTICIPANT_TYPE_SYSTEM = 'http://terminology.hl7.org/CodeSystem/provenance-participant-type';
@@ -38,10 +39,12 @@ export interface EncounterChartProps {
   encounter: WithId<Encounter> | Reference<Encounter>;
   task?: WithId<Task> | Reference<Task>;
   onEncounterChange?: (encounter: WithId<Encounter>) => void;
+  /** Shows a close button in the header. */
+  onClose?: () => void;
 }
 
 export const EncounterChart = (props: EncounterChartProps): JSX.Element => {
-  const { encounter: encounterProp, task: taskProp, onEncounterChange } = props;
+  const { encounter: encounterProp, task: taskProp, onEncounterChange, onClose } = props;
   const medplum = useMedplum();
 
   const [activeTab, setActiveTab] = useState('notes');
@@ -256,52 +259,57 @@ export const EncounterChart = (props: EncounterChartProps): JSX.Element => {
         <EncounterHeader
           encounter={encounter}
           chartNoteStatus={chartNoteStatus}
-          practitioner={practitioner}
           onStatusChange={handleEncounterStatusChange}
           onTabChange={handleTabChange}
           onSign={handleSign}
+          onClose={onClose}
         />
-        <Stack gap="md" p="md">
-          {activeTab === 'billing' && (
-            <BillingTab
-              encounter={encounter}
-              setEncounter={setEncounter}
-              onEncounterSaved={onEncounterChange}
-              patient={patientResource}
-              practitioner={practitioner}
-              setPractitioner={setPractitioner}
-              chartNoteStatus={chartNoteStatus}
-              claimsKey={claimsKey}
-            />
-          )}
-          {activeTab === 'notes' && (
-            <>
-              <SignAddendum encounter={encounter} provenances={provenances} chartNoteStatus={chartNoteStatus} />
+        {/* Cards sit 14px inside the body's lg padding, sides and bottom, sm apart; lg under the tab strip */}
+        <Box px="lg" pb="lg">
+          <Stack gap="sm" maw={VISIT_CONTENT_WIDTH} mx="auto" px={14} pt="lg" pb={14}>
+            {activeTab === 'notes' && (
+              <>
+                {/* The title shows on the first tab only, lined up with the cards; the others are just their cards. */}
+                <EncounterTitle encounter={encounter} practitioner={practitioner} />
+                <SignAddendum encounter={encounter} provenances={provenances} chartNoteStatus={chartNoteStatus} />
 
-              {clinicalImpression && (
-                <DetailSection gap="sm" title="Chart Note">
-                  <Textarea
-                    defaultValue={clinicalImpression.note?.[0]?.text}
-                    value={chartNote}
-                    onChange={handleChartNoteChange}
-                    autosize
-                    minRows={4}
-                    maxRows={8}
-                    disabled={chartNoteStatus === ChartNoteStatus.SignedAndLocked}
+                {clinicalImpression && (
+                  <DetailSection title="Chart Note">
+                    <Textarea
+                      defaultValue={clinicalImpression.note?.[0]?.text}
+                      value={chartNote}
+                      onChange={handleChartNoteChange}
+                      autosize
+                      minRows={4}
+                      maxRows={8}
+                      disabled={chartNoteStatus === ChartNoteStatus.SignedAndLocked}
+                    />
+                  </DetailSection>
+                )}
+                {tasks.map((task) => (
+                  <TaskPanel
+                    key={task.id}
+                    task={task}
+                    onUpdateTask={updateTaskList}
+                    enabled={chartNoteStatus !== ChartNoteStatus.SignedAndLocked}
                   />
-                </DetailSection>
-              )}
-              {tasks.map((task) => (
-                <TaskPanel
-                  key={task.id}
-                  task={task}
-                  onUpdateTask={updateTaskList}
-                  enabled={chartNoteStatus !== ChartNoteStatus.SignedAndLocked}
-                />
-              ))}
-            </>
-          )}
-        </Stack>
+                ))}
+              </>
+            )}
+            {activeTab === 'billing' && (
+              <BillingTab
+                encounter={encounter}
+                setEncounter={setEncounter}
+                onEncounterSaved={onEncounterChange}
+                patient={patientResource}
+                practitioner={practitioner}
+                setPractitioner={setPractitioner}
+                chartNoteStatus={chartNoteStatus}
+                claimsKey={claimsKey}
+              />
+            )}
+          </Stack>
+        </Box>
       </Stack>
       {taskProp && (
         <TaskDetailsModal key={getReferenceString(taskProp)} task={taskProp} onUpdateTask={updateTaskList} />

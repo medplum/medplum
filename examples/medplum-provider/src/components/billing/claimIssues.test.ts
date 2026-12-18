@@ -6,7 +6,7 @@ import { MockClient } from '@medplum/mock';
 import { describe, expect, test } from 'vitest';
 import { CANDID_CLAIM_STATUS_SYSTEM, SOURCE_CLAIM_STATUS_EXTENSION_URL } from '../../utils/candid';
 import { X12_CLAIM_STATUS_CATEGORY_SYSTEM } from '../../utils/stedi';
-import { markPatientBalanceCollected } from './claimActions';
+import { markPatientBalanceWrittenOff } from './claimActions';
 import { getClaimIssues, getPatientResponsibility, scanClaimIssues } from './claimIssues';
 import { getPreSubmitIssues } from './preSubmitChecks';
 
@@ -139,7 +139,7 @@ describe('getClaimIssues', () => {
     expect(issues.map((i) => i.code)).toEqual(['patient-balance']);
     expect(issues[0].detail).toBe("The patient owes $20.00 after the payer's adjudication.");
 
-    markPatientBalanceCollected(c.id);
+    markPatientBalanceWrittenOff(c.id);
     expect(codes(c, [paid])).toEqual([]);
   });
 

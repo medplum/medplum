@@ -87,7 +87,7 @@ describe('EncounterChart', () => {
     setup();
 
     await waitFor(() => {
-      expect(screen.getByText('Visit')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Visit' })).toBeInTheDocument();
     });
   });
 
@@ -134,7 +134,7 @@ describe('EncounterChart', () => {
     setup();
 
     await waitFor(() => {
-      expect(screen.getByText('Visit')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Visit' })).toBeInTheDocument();
     });
   });
 
@@ -142,7 +142,7 @@ describe('EncounterChart', () => {
     setup();
 
     await waitFor(() => {
-      expect(screen.getByText('Visit')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Visit' })).toBeInTheDocument();
     });
 
     // The notes tab should be active by default
@@ -156,7 +156,7 @@ describe('EncounterChart', () => {
     setup();
 
     await waitFor(() => {
-      expect(screen.getByText('Visit')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Visit' })).toBeInTheDocument();
     });
 
     await waitFor(() => {
@@ -176,7 +176,7 @@ describe('EncounterChart', () => {
     setup();
 
     await waitFor(() => {
-      expect(screen.getByText('Visit')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Visit' })).toBeInTheDocument();
     });
 
     const detailsTab = screen.getByText('Billing & Details');
@@ -199,7 +199,7 @@ describe('EncounterChart', () => {
     setup();
 
     await waitFor(() => {
-      expect(screen.getByText('Visit')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Visit' })).toBeInTheDocument();
     });
 
     expect(screen.queryByText('Visit Details')).not.toBeInTheDocument();
@@ -272,7 +272,7 @@ describe('EncounterChart', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText('Visit')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Visit' })).toBeInTheDocument();
     });
   });
 
