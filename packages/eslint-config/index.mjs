@@ -158,7 +158,9 @@ export const tsConfig = {
     {
       languageOptions: {
         parserOptions: {
-          projectService: true,
+          // Type information comes from TypeScript 7 (@typescript/native).
+          // typescript-eslint still needs TypeScript 6 installed as `typescript` alongside it.
+          projectService: { EXPERIMENTAL_backend: 'tsgo' },
         },
       },
     },

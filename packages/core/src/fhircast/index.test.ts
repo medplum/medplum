@@ -352,28 +352,25 @@ describe('createFhircastMessagePayload', () => {
   });
 
   test('Invalid event name', () => {
-    expect(() =>
-      createFhircastMessagePayload(
-        'abc-123',
-        // @ts-expect-error Invalid event, must be one of the enumerated FHIRcast events
-        'imagingstudy-create',
-        [
-          {
-            key: 'patient',
-            resource: { id: '123', resourceType: 'Patient' },
-          } satisfies FhircastDiagnosticReportOpenContext,
-          {
-            key: 'study',
-            resource: {
-              resourceType: 'ImagingStudy',
-              id: '123',
-              status: 'available',
-              subject: { reference: 'Patient/123' },
-            },
-          } satisfies FhircastDiagnosticReportOpenContext,
-        ]
-      )
-    ).toThrow(OperationOutcomeError);
+    const context = [
+      {
+        key: 'patient',
+        resource: { id: '123', resourceType: 'Patient' },
+      } satisfies FhircastDiagnosticReportOpenContext,
+      {
+        key: 'study',
+        resource: {
+          resourceType: 'ImagingStudy',
+          id: '123',
+          status: 'available',
+          subject: { reference: 'Patient/123' },
+        },
+      } satisfies FhircastDiagnosticReportOpenContext,
+    ];
+    // @ts-expect-error Invalid event, must be one of the enumerated FHIRcast events
+    expect(() => createFhircastMessagePayload('abc-123', 'imagingstudy-create', context)).toThrow(
+      OperationOutcomeError
+    );
   });
 
   test('Invalid context', () => {
