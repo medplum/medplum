@@ -213,13 +213,19 @@ class ResourceValidator implements CrawlerVisitor {
   }
 
   onEnterObject(_path: string, obj: TypedValueWithPath, schema: InternalTypeSchema): void {
-    // Constraints defined on the type itself (e.g. `ref-1` and `ref-2` on Reference). The root is checked in `validate()`,
-    // and inner (backbone) types have no `kind`: their constraints are the parent element's, checked in `visitProperty()`.
+    // Constraints defined on the type itself (e.g. `ref-1` and `ref-2` on Reference)
     if (schema.kind && obj.value !== this.root.value) {
       const issueCount = this.issues.length;
-      this.constraintsCheck(obj, schema);
+      const failed = this.constraintsCheck(obj, schema);
+      const resource = this.resourceStack.at(-1)?.value as Resource | undefined;
+      const root = this.rootResourceStack.at(-1)?.value as Resource | undefined;
+      const container = root !== resource ? root : undefined;
       for (const issue of this.issues.splice(issueCount)) {
         this.logger.warn(`Type constraint violation`, {
+          resourceType: resource?.resourceType,
+          id: resource?.id,
+          ...(container && { rootResourceType: container.resourceType, rootId: container.id }),
+          constraint: failed?.key,
           issue: issue.details?.text,
           expression: issue.expression?.[0],
         });
@@ -418,17 +424,21 @@ class ResourceValidator implements CrawlerVisitor {
     }
   }
 
-  private constraintsCheck(value: TypedValueWithPath, field: InternalTypeSchema | InternalSchemaElement): void {
+  private constraintsCheck(
+    value: TypedValueWithPath,
+    field: InternalTypeSchema | InternalSchemaElement
+  ): Constraint | undefined {
     const constraints = field.constraints;
     for (const constraint of constraints ?? EMPTY) {
       if (constraint.severity === 'error' && !(constraint.key in skippedConstraintKeys)) {
         const expression = this.isExpressionTrue(constraint, value);
         if (!expression) {
           this.issues.push(createConstraintIssue(value.path, constraint));
-          return;
+          return constraint;
         }
       }
     }
+    return undefined;
   }
 
   private referenceTypeCheck(value: TypedValueWithPath, field: InternalSchemaElement): void {

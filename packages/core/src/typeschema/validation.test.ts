@@ -1750,7 +1750,11 @@ describe('FHIR resource validation', () => {
       expect(validateResource(observation, { logger })).toHaveLength(0);
       expect(logger.warn).toHaveBeenCalledWith(
         'Type constraint violation',
-        expect.objectContaining({ issue: expect.stringContaining('Constraint ref-1 not met') })
+        expect.objectContaining({
+          resourceType: 'Observation',
+          constraint: 'ref-1',
+          issue: expect.stringContaining('Constraint ref-1 not met'),
+        })
       );
       expect(warn).not.toHaveBeenCalled();
     });
