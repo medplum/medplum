@@ -64,20 +64,35 @@ describe('useDragReorder', () => {
     expect(onReorder).not.toHaveBeenCalled();
   });
 
-  test('A cancelled drag clears the state without reporting', async () => {
+  test.each([
+    ['pointercancel', document],
+    ['contextmenu', document],
+    ['blur', window],
+  ] as const)('A drag cancelled by %s clears the state without reporting', async (type, target) => {
     const { onReorder } = setup();
     const list = screen.getByTestId('list');
 
     await act(async () => {
       fireEvent.pointerDown(screen.getByTestId('grip-c'));
       fireEvent.pointerMove(screen.getByTestId('row-a'));
-      fireEvent(document, new Event('pointercancel'));
+      fireEvent(target, new Event(type));
     });
     expect(list).toHaveAttribute('data-dragging', '');
 
     await act(async () => {
       fireEvent.pointerUp(screen.getByTestId('row-a'));
     });
+    expect(onReorder).not.toHaveBeenCalled();
+  });
+
+  test('Only the primary button starts a drag', async () => {
+    const { onReorder } = setup();
+    await act(async () => {
+      fireEvent.pointerDown(screen.getByTestId('grip-c'), { button: 2 });
+      fireEvent.pointerMove(screen.getByTestId('row-a'));
+      fireEvent.pointerUp(screen.getByTestId('row-a'));
+    });
+    expect(screen.getByTestId('list')).toHaveAttribute('data-dragging', '');
     expect(onReorder).not.toHaveBeenCalled();
   });
 

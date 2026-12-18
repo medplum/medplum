@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Button, Text, TextInput, UnstyledButton } from '@mantine/core';
+import { Button, Text, TextInput, UnstyledButton, VisuallyHidden } from '@mantine/core';
 import type { SearchRequest } from '@medplum/core';
 import { getSearchParameters, tryGetDataType } from '@medplum/core';
 import { IconCheck, IconColumns3, IconGripVertical, IconRotate2, IconSearch } from '@tabler/icons-react';
-import type { JSX } from 'react';
-import { useMemo, useRef, useState } from 'react';
+import type { JSX, KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SEARCH_FIELDS } from '../SearchControl/SearchControlField';
 import { SearchToolbarPopover } from '../SearchControl/SearchToolbarPopover';
 import popoverClasses from '../SearchControl/SearchToolbarPopover.module.css';
@@ -72,7 +72,8 @@ function buildColumnOrder(visibleFields: readonly string[], resourceType: string
 /**
  * Popover-based column manager for the {@link SearchControl} toolbar. Lists every known column with
  * a drag handle (reorder) and a blue check (visible). Toggling a column shows/hides it in the table;
- * dragging a column up moves it left, dragging it down moves it right. Changes apply live. Hidden
+ * dragging a column up moves it left, dragging it down moves it right. Alt+Up and Alt+Down move the
+ * focused column among the listed ones and announce its new position. Changes apply live. Hidden
  * columns are dropped from `SearchRequest.fields`, so they are remembered within a session but not
  * across a full reload. Reset Default restores `defaultFields`, or `DEFAULT_SEARCH_FIELDS` when none
  * are given, and is disabled while the table already shows them in that order.
@@ -97,12 +98,24 @@ export function SearchColumnEditor(props: SearchColumnEditorProps): JSX.Element 
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const drag = useDragReorder(reorder);
+  const itemRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFocusRef = useRef<string | undefined>(undefined);
+  const [announcement, setAnnouncement] = useState('');
+  const reorderHintId = useId();
+
+  useLayoutEffect(() => {
+    if (pendingFocusRef.current) {
+      itemRefs.current.get(pendingFocusRef.current)?.focus();
+      pendingFocusRef.current = undefined;
+    }
+  });
 
   const visibleSet = useMemo(() => new Set(visibleFields), [visibleFields]);
   const lowerQuery = query.toLowerCase();
-  const listed = new Set(
-    order.filter((name) => !query || buildSearchParamFieldLabel(name).toLowerCase().includes(lowerQuery))
+  const listedNames = order.filter(
+    (name) => !query || buildSearchParamFieldLabel(name).toLowerCase().includes(lowerQuery)
   );
+  const listed = new Set(listedNames);
   const visibleCount = order.filter((name) => visibleSet.has(name)).length;
 
   function toggleOpen(): void {
@@ -119,8 +132,17 @@ export function SearchColumnEditor(props: SearchColumnEditorProps): JSX.Element 
     setOpened((o) => !o);
   }
 
+  /**
+   * Emits the visible columns in list order, unless they match the current fields (e.g. after
+   * moving a hidden column), so the parent never sees a no-op change.
+   * @param nextOrder - The full column order.
+   * @param nextVisible - The names of the visible columns.
+   */
   function emitFields(nextOrder: string[], nextVisible: Set<string>): void {
-    onChange({ ...search, fields: nextOrder.filter((name) => nextVisible.has(name)) });
+    const fields = nextOrder.filter((name) => nextVisible.has(name));
+    if (fields.length !== visibleFields.length || fields.some((name, i) => name !== visibleFields[i])) {
+      onChange({ ...search, fields });
+    }
   }
 
   function toggleColumn(name: string): void {
@@ -140,6 +162,28 @@ export function SearchColumnEditor(props: SearchColumnEditorProps): JSX.Element 
     const nextOrder = arrayMove(order, from, to);
     setOrder(nextOrder);
     emitFields(nextOrder, visibleSet);
+  }
+
+  /**
+   * Moves a column one step up or down among the columns currently listed (Alt+Up / Alt+Down),
+   * keeps focus on it and announces its new position.
+   * @param e - The keydown event.
+   * @param name - The column being moved.
+   */
+  function handleItemKeyDown(e: KeyboardEvent<HTMLButtonElement>, name: string): void {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) {
+      return;
+    }
+    e.preventDefault();
+    const position = listedNames.indexOf(name);
+    const neighbor = listedNames[e.key === 'ArrowUp' ? position - 1 : position + 1];
+    if (!neighbor) {
+      return;
+    }
+    pendingFocusRef.current = name;
+    reorder(order.indexOf(name), order.indexOf(neighbor));
+    const newPosition = e.key === 'ArrowUp' ? position : position + 2;
+    setAnnouncement(`${buildSearchParamFieldLabel(name)} moved to position ${newPosition} of ${listedNames.length}`);
   }
 
   function resetDefault(): void {
@@ -189,6 +233,8 @@ export function SearchColumnEditor(props: SearchColumnEditorProps): JSX.Element 
           onChange={(e) => setQuery(e.currentTarget.value)}
         />
       </div>
+      <VisuallyHidden id={reorderHintId}>Press Alt+Up or Alt+Down to reorder</VisuallyHidden>
+      <VisuallyHidden aria-live="polite">{announcement}</VisuallyHidden>
       <div className={drag.dragIndex !== undefined ? `${classes.body} ${classes.dragActive}` : classes.body}>
         {order.map((name, index) => {
           if (!listed.has(name)) {
@@ -207,10 +253,19 @@ export function SearchColumnEditor(props: SearchColumnEditorProps): JSX.Element 
           return (
             <UnstyledButton
               key={name}
+              ref={(el: HTMLButtonElement | null) => {
+                if (el) {
+                  itemRefs.current.set(name, el);
+                } else {
+                  itemRefs.current.delete(name);
+                }
+              }}
               className={rowClass}
               aria-pressed={visible}
+              aria-describedby={reorderHintId}
               data-testid={`column-${name}`}
               onClick={() => toggleColumn(name)}
+              onKeyDown={(e) => handleItemKeyDown(e, name)}
               onPointerMove={() => drag.hover(index)}
             >
               <span

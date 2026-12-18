@@ -17,10 +17,12 @@ export interface DragReorder {
 }
 
 /**
- * Tracks a pointer drag across list rows and reports the drop as `onReorder(from, to)`. The drag
- * ends on the next pointerup or pointercancel anywhere in the document, and the document listeners
- * are removed when the component unmounts mid-drag. The latest `onReorder` is always used, so a
- * callback that closes over fresh props is safe even when they change during the drag.
+ * Tracks a pointer drag across list rows and reports the drop as `onReorder(from, to)`. Only the
+ * primary button starts a drag. The drag ends on the next pointerup anywhere in the document, and is
+ * cancelled by pointercancel, a context menu, or the window losing focus, so it never outlives the
+ * gesture. The listeners are removed when the component unmounts mid-drag. The latest `onReorder`
+ * is always used, so a callback that closes over fresh props is safe even when they change during
+ * the drag.
  * @param onReorder - Called with the dragged index and the drop index when they differ.
  * @returns The drag state and handlers to wire onto rows.
  */
@@ -53,6 +55,9 @@ export function useDragReorder(onReorder: (from: number, to: number) => void): D
   }
 
   function startDrag(e: PointerEvent<HTMLElement>, index: number): void {
+    if (e.button !== 0) {
+      return;
+    }
     if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
@@ -63,6 +68,8 @@ export function useDragReorder(onReorder: (from: number, to: number) => void): D
     const removeListeners = (): void => {
       document.removeEventListener('pointerup', onPointerUp);
       document.removeEventListener('pointercancel', onPointerCancel);
+      document.removeEventListener('contextmenu', onPointerCancel);
+      window.removeEventListener('blur', onPointerCancel);
       endDragRef.current = undefined;
     };
     const onPointerUp = (): void => {
@@ -80,6 +87,8 @@ export function useDragReorder(onReorder: (from: number, to: number) => void): D
     };
     document.addEventListener('pointerup', onPointerUp);
     document.addEventListener('pointercancel', onPointerCancel);
+    document.addEventListener('contextmenu', onPointerCancel);
+    window.addEventListener('blur', onPointerCancel);
     endDragRef.current = removeListeners;
   }
 

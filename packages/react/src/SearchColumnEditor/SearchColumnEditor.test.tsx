@@ -126,7 +126,7 @@ describe('SearchColumnEditor', () => {
   });
 
   test('Dragging reorders the columns, shows the drop guide, and leaves rows clickable', async () => {
-    const { onChange } = await setup({ resourceType: 'Patient', fields: ['name', 'birthDate', 'gender'] });
+    const { onChange, rerender } = await setup({ resourceType: 'Patient', fields: ['name', 'birthDate', 'gender'] });
     await openMenu();
 
     await act(async () => {
@@ -135,6 +135,7 @@ describe('SearchColumnEditor', () => {
       fireEvent.pointerUp(screen.getByTestId('column-name'));
     });
     expect(lastFields(onChange)).toEqual(['gender', 'name', 'birthDate']);
+    await rerender({ resourceType: 'Patient', fields: ['gender', 'name', 'birthDate'] });
 
     const birthDate = screen.getByTestId('column-birthDate');
     await act(async () => {
@@ -151,6 +152,60 @@ describe('SearchColumnEditor', () => {
     await click(birthDate);
     expect(onChange.mock.calls.length).toBe(callsAfterDrag + 1);
     expect(lastFields(onChange)).toEqual(['name', 'gender']);
+  });
+
+  test('Alt+Down and Alt+Up reorder a column, keep focus and announce the move', async () => {
+    const { onChange, rerender } = await setup({ resourceType: 'Patient', fields: ['name', 'birthDate', 'gender'] });
+    await openMenu();
+    const name = screen.getByTestId('column-name');
+    expect(name).toHaveAccessibleDescription('Press Alt+Up or Alt+Down to reorder');
+
+    await act(async () => {
+      name.focus();
+      fireEvent.keyDown(name, { key: 'ArrowDown', altKey: true });
+    });
+    expect(lastFields(onChange)).toEqual(['birthDate', 'name', 'gender']);
+    expect(screen.getByTestId('column-name')).toHaveFocus();
+    expect(screen.getByText(/Name moved to position 2 of/)).toBeInTheDocument();
+    await rerender({ resourceType: 'Patient', fields: ['birthDate', 'name', 'gender'] });
+
+    await act(async () => {
+      fireEvent.keyDown(screen.getByTestId('column-name'), { key: 'ArrowUp', altKey: true });
+    });
+    expect(lastFields(onChange)).toEqual(['name', 'birthDate', 'gender']);
+    expect(screen.getByText(/Name moved to position 1 of/)).toBeInTheDocument();
+  });
+
+  test('Keyboard reorder ignores plain arrows, stops at the top, and skips rows hidden by the search box', async () => {
+    const { onChange } = await setup({ resourceType: 'Patient', fields: ['birthDate', 'name', 'deathDate'] });
+    await openMenu();
+
+    await act(async () => {
+      fireEvent.keyDown(screen.getByTestId('column-birthDate'), { key: 'ArrowDown' });
+      fireEvent.keyDown(screen.getByTestId('column-birthDate'), { key: 'ArrowUp', altKey: true });
+    });
+    expect(onChange).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Search columns'), { target: { value: 'date' } });
+    });
+    await act(async () => {
+      fireEvent.keyDown(screen.getByTestId('column-birthDate'), { key: 'ArrowDown', altKey: true });
+    });
+    expect(lastFields(onChange)).toEqual(['name', 'deathDate', 'birthDate']);
+  });
+
+  test('Moving a hidden column does not report a change', async () => {
+    const { onChange } = await setup({ resourceType: 'Patient', fields: ['name'] });
+    await openMenu();
+
+    await act(async () => {
+      fireEvent.keyDown(screen.getByTestId('column-gender'), { key: 'ArrowDown', altKey: true });
+      fireEvent.pointerDown(screen.getByTestId('column-grip-gender'));
+      fireEvent.pointerMove(screen.getByTestId('column-birthDate'));
+      fireEvent.pointerUp(screen.getByTestId('column-birthDate'));
+    });
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   test('Changing the resource type rebuilds the column list and reset default', async () => {
