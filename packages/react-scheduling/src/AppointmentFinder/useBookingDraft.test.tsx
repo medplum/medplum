@@ -188,6 +188,28 @@ describe('useBookingDraft', () => {
       expect(result.current.manualTimeNotOffered).toBe(true);
     });
 
+    test('Asks about a move without counting the visit being moved as taken', async () => {
+      const moving: Appointment & { id: string } = {
+        resourceType: 'Appointment',
+        id: 'moving',
+        status: 'booked',
+        start: '2026-08-18T14:00:00.000Z',
+        end: '2026-08-18T14:30:00.000Z',
+        participant: [],
+      };
+      offer(offered('2026-08-18T14:15:00.000Z', 30));
+      const get = vi.spyOn(medplum, 'get');
+      const { result } = await renderDraft({ ...BYPASSING, mode: 'reschedule', ignoreAppointment: moving });
+
+      await enterManualTime(result, '2026-08-18T14:15:00.000Z', 30);
+      // The day search asks with it too, so pick out the request about the typed time.
+      const askedAboutIt = get.mock.calls
+        .map(([url]) => new URL(url.toString()))
+        .find((url) => url.pathname.endsWith('find') && url.searchParams.get('start') === '2026-08-18T14:15:00.000Z');
+      expect(askedAboutIt?.searchParams.get('ignore-appointment')).toBe('Appointment/moving');
+      expect(result.current.manualTimeNotOffered).toBe(false);
+    });
+
     test('Flags a time a schedule refuses outright', async () => {
       failFind(
         new OperationOutcomeError(
