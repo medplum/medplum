@@ -24,6 +24,7 @@ set -x
 tar \
   --no-xattrs \
   -czf medplum-server-metadata.tar.gz \
+  .npmrc \
   package.json \
   package-lock.json \
   packages/bot-layer/package.json \
@@ -31,7 +32,8 @@ tar \
   packages/core/package.json \
   packages/definitions/package.json \
   packages/fhir-router/package.json \
-  packages/server/package.json
+  packages/server/package.json \
+  scripts/install-npm.sh
 
 # Download and validate GeoIP databases into packages/server/geoip.
 # If DB-IP is down or rate limiting, set SKIP_GEOIP=1 (in CI, the SKIP_GEOIP repository variable)
