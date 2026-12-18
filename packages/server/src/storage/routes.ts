@@ -92,15 +92,25 @@ async function verifyAndLoadBinary(req: Request, res: Response, method: 'GET' | 
   }
 
   const id = singularize(req.params.id) ?? '';
+  const versionId = singularize(req.params.versionId);
   const projectId = originalUrl.searchParams.get('Project');
   // SHARDING: Drop support for URLs without Project: https://github.com/medplum/medplum/issues/10451
   const systemRepo = projectId ? await getProjectSystemRepo(projectId) : getShardSystemRepo(TODO_SHARD_ID);
-  const binary = await systemRepo.readResource<Binary>('Binary', id);
-  if (projectId && binary.meta?.project !== projectId) {
+  // Reading the current version first makes deleting the Binary revoke its URLs
+  const current = await systemRepo.readResource<Binary>('Binary', id);
+  if (projectId && current.meta?.project !== projectId) {
     res.status(401).send('Invalid signature');
     return undefined;
   }
-  return binary;
+  if (!versionId || versionId === current.meta?.versionId) {
+    return current;
+  }
+  // A URL is signed for one version; earlier versions stay readable, but their content must not change
+  if (method === 'PUT') {
+    res.status(412).send('Binary has a newer version');
+    return undefined;
+  }
+  return systemRepo.readVersion<Binary>('Binary', id, versionId);
 }
 
 function getPublicKey(): KeyObject {

@@ -77,7 +77,14 @@ export class FileSystemStorage extends BaseBinaryStorage {
     const sourcePath = this.getPath(sourceKey);
     const destinationPath = this.getPath(destinationKey);
     await this.ensureDirForFileExists(destinationPath);
-    await copyFile(sourcePath, destinationPath);
+    try {
+      await copyFile(sourcePath, destinationPath);
+    } catch (err) {
+      // The destination directory exists, so ENOENT means the source is missing
+      if (!(err instanceof Error && 'code' in err && err.code === 'ENOENT')) {
+        throw err;
+      }
+    }
   }
 
   async deleteFile(key: string): Promise<void> {

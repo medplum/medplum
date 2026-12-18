@@ -113,6 +113,40 @@ describe('Storage Routes', () => {
     expect(await streamToString(await getBinaryStorage().readBinary(binary))).toBe('foo bar baz quux');
   });
 
+  test('Earlier version is readable but not writable', async () => {
+    const v1 = await withTestContext(() =>
+      systemRepo.createResource<Binary>({ resourceType: 'Binary', contentType: ContentType.TEXT })
+    );
+    await getBinaryStorage().writeBinary(v1, undefined, ContentType.TEXT, 'v1 content');
+    const readUrl = await getBinaryStorage().getPresignedUrl(v1);
+    const writeUrl = await getBinaryStorage().getPresignedUrl(v1, { upload: true });
+    const v2 = await withTestContext(() => systemRepo.updateResource(v1, { forceNewVersion: true }));
+    await getBinaryStorage().writeBinary(v2, undefined, ContentType.TEXT, 'v2 content');
+
+    const writeRes = await request(server).put(toPath(writeUrl)).set('Content-Type', 'text/plain').send('stale');
+    expect(writeRes).toHaveStatus(412);
+    const readRes = await request(server).get(toPath(readUrl));
+    expect(readRes).toHaveStatus(200);
+    expect(readRes.text).toBe('v1 content');
+    expect(await streamToString(await getBinaryStorage().readBinary(v1))).toBe('v1 content');
+    expect(await streamToString(await getBinaryStorage().readBinary(v2))).toBe('v2 content');
+  });
+
+  test('Deleting the Binary revokes its URLs', async () => {
+    const resource = await withTestContext(() =>
+      systemRepo.createResource<Binary>({ resourceType: 'Binary', contentType: ContentType.TEXT })
+    );
+    await getBinaryStorage().writeBinary(resource, undefined, ContentType.TEXT, 'content');
+    const readUrl = await getBinaryStorage().getPresignedUrl(resource);
+    const writeUrl = await getBinaryStorage().getPresignedUrl(resource, { upload: true });
+    await withTestContext(() => systemRepo.deleteResource('Binary', resource.id));
+
+    expect(await request(server).get(toPath(readUrl))).toHaveStatus(410);
+    const writeRes = await request(server).put(toPath(writeUrl)).set('Content-Type', 'text/plain').send('after');
+    expect(writeRes).toHaveStatus(410);
+    expect(await streamToString(await getBinaryStorage().readBinary(resource))).toBe('content');
+  });
+
   test('Write mismatched content type', async () => {
     const url = await getBinaryStorage().getPresignedUrl(binary, { upload: true });
     const res = await request(server)
