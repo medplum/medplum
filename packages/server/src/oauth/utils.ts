@@ -1236,7 +1236,38 @@ export async function verifyExternalToken(idp: IdentityProvider, token: string):
     throw new OperationOutcomeError(badRequest('Missing issuer - check your identity provider configuration'));
   }
   const jwks = createRemoteJWKSet(new URL(idp.jwksUrl), { [customFetch]: safeFetch });
-  await jwtVerify(token, jwks, { issuer: idp.issuer, audience: idp.audience });
+  await jwtVerify(token, jwks, { issuer: idp.issuer, audience: getIdentityProviderAudiences(idp) });
+}
+
+/**
+ * Returns the audiences accepted for tokens issued by an external identity provider.
+ * This function handles the deprecated `audience` field.
+ * After IdentityProvider.audience is removed, this function can be replaced by simple property access.
+ * @param idp - The external identity provider.
+ * @returns The accepted audiences, or undefined if none are configured.
+ */
+export function getIdentityProviderAudiences(idp: IdentityProvider): string[] | undefined {
+  const audiences: string[] = [];
+  if (idp.audience) {
+    audiences.push(idp.audience);
+  }
+  if (idp.audiences) {
+    audiences.push(...idp.audiences.filter(Boolean));
+  }
+  return audiences.length > 0 ? audiences : undefined;
+}
+
+/**
+ * Returns true if a token `aud` claim contains any of the accepted audiences (RFC 7519 section 4.1.3).
+ * @param aud - The token `aud` claim.
+ * @param accepted - The accepted audiences.
+ * @returns True if the claim contains an accepted audience.
+ */
+function hasAcceptedAudience(aud: JWTPayload['aud'], accepted: string[] | undefined): boolean {
+  if (!accepted || aud === undefined) {
+    return false;
+  }
+  return Array.isArray(aud) ? aud.some((value) => accepted.includes(value)) : accepted.includes(aud);
 }
 
 interface ValidationAssertion {
@@ -1678,12 +1709,9 @@ async function tryExternalAuthLogin(
       return undefined;
     }
     client = await getExternalBearerClient(projectId, claims.iss);
-    // The server-wide provider verified the token; the client's audience binds it to this project.
-    const audience = client?.identityProvider?.audience;
-    if (
-      client &&
-      !(audience && (Array.isArray(claims.aud) ? claims.aud.includes(audience) : claims.aud === audience))
-    ) {
+    // The server-wide provider verified the token; the client's audiences bind it to this project.
+    const audiences = client?.identityProvider ? getIdentityProviderAudiences(client.identityProvider) : undefined;
+    if (client && !hasAcceptedAudience(claims.aud, audiences)) {
       getLogger().warn('External token audience does not match ClientApplication', {
         issuer: claims.iss,
         projectId,
@@ -1760,13 +1788,13 @@ async function tryExternalAuthLogin(
 }
 
 // An allow-list, not a deny-list: a new IdentityProvider setting must never make a client eligible for bearer tokens.
-const externalBearerIdpFields = ['issuer', 'jwksUrl', 'audience'];
+const externalBearerIdpFields = ['issuer', 'jwksUrl', 'audience', 'audiences'];
 
 function isExternalBearerIdentityProvider(idp: IdentityProvider | undefined): boolean {
   return (
     !!idp?.issuer &&
     !!idp.jwksUrl &&
-    !!idp.audience &&
+    !!getIdentityProviderAudiences(idp) &&
     Object.keys(idp).every((key) => externalBearerIdpFields.includes(key))
   );
 }

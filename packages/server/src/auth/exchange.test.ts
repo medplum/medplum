@@ -414,6 +414,34 @@ describe('Token Exchange', () => {
       expect(res.body.access_token).toBeUndefined();
     });
 
+    test('Accepts token with any of the configured audiences', async () => {
+      const audiencesClient = await withTestContext(async () =>
+        createClient(await getProjectSystemRepo(project), {
+          project,
+          name: 'Audiences Client',
+          redirectUri,
+          identityProvider: {
+            ...identityProvider,
+            issuer: externalAuthIssuer,
+            audiences: ['https://first.example.com/api', 'https://second.example.com/api'],
+            jwksUrl,
+          },
+        })
+      );
+      for (const aud of ['https://first.example.com/api', 'https://second.example.com/api']) {
+        const res = await request(app)
+          .post('/auth/exchange')
+          .type('json')
+          .send({ externalAccessToken: await signToken(aud), clientId: audiencesClient.id });
+        expect(res).toHaveStatus(200);
+      }
+      const res = await request(app)
+        .post('/auth/exchange')
+        .type('json')
+        .send({ externalAccessToken: await signToken(audience), clientId: audiencesClient.id });
+      expect(res).toHaveStatus(400);
+    });
+
     test('Server external auth provider uses top-level issuer', async () => {
       config.externalAuthProviders = [
         {
