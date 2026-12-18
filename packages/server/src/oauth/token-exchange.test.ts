@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { ContentType } from '@medplum/core';
+import { OAuthGrantType, OAuthTokenType } from '@medplum/core';
 import type { ClientApplication, IdentityProvider, Project, User } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
@@ -11,12 +11,12 @@ import { vi } from 'vitest';
 import { createClient } from '../admin/client';
 import { inviteUser } from '../admin/invite';
 import { initApp, shutdownApp } from '../app';
+import { registerNew } from '../auth/register';
 import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
 import { getProjectSystemRepo } from '../fhir/repo';
 import { withTestContext } from '../test.setup';
-import { mockFetchJson, mockFetchText } from '../test.setup.fetch';
-import { registerNew } from './register';
+import { mockFetchJson } from '../test.setup.fetch';
 
 const fetchMock = vi.spyOn(globalThis, 'fetch');
 
@@ -34,19 +34,19 @@ const identityProvider = {
   clientId: '123',
   clientSecret: '456',
 };
-const gcipIdentityProvider = {
-  ...identityProvider,
-  userInfoUrl: 'https://identitytoolkit.googleapis.com/v1/accounts:lookup',
-  userInfoMode: 'gcip' as const,
-  userInfoApiKey: 'test-api-key',
-};
 let config: ServerConfig;
 let project: WithId<Project>;
-let defaultClient: ClientApplication;
 let externalAuthClient: ClientApplication;
 let subjectAuthClient: ClientApplication;
-let gcipAuthClient: ClientApplication;
-let gcipSubjectAuthClient: ClientApplication;
+
+function exchangeToken(clientId: string | undefined, subjectToken: string): request.Test {
+  return request(app).post('/oauth2/token').type('form').send({
+    grant_type: OAuthGrantType.TokenExchange,
+    subject_token_type: OAuthTokenType.AccessToken,
+    client_id: clientId,
+    subject_token: subjectToken,
+  });
+}
 
 describe('Token Exchange', () => {
   beforeAll(async () => {
@@ -65,7 +65,6 @@ describe('Token Exchange', () => {
         userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/107.0.0.0',
       });
       project = registration.project;
-      defaultClient = registration.client;
 
       const systemRepo = await getProjectSystemRepo(project);
 
@@ -93,23 +92,6 @@ describe('Token Exchange', () => {
         },
       });
 
-      gcipAuthClient = await createClient(systemRepo, {
-        project,
-        name: 'GCIP Auth Client',
-        redirectUri,
-        identityProvider: gcipIdentityProvider,
-      });
-
-      gcipSubjectAuthClient = await createClient(systemRepo, {
-        project,
-        name: 'GCIP Subject Auth Client',
-        redirectUri,
-        identityProvider: {
-          ...gcipIdentityProvider,
-          useSubject: true,
-        },
-      });
-
       // Invite user with external ID
       await inviteUser({
         project,
@@ -130,53 +112,12 @@ describe('Token Exchange', () => {
     await shutdownApp();
   });
 
-  test('Missing externalAccessToken', async () => {
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: '',
-      clientId: defaultClient.id,
-    });
-    expect(res).toHaveStatus(400);
-    expect(res.body.issue[0].details.text).toBe('Missing externalAccessToken');
-  });
-
-  test('Missing clientId', async () => {
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      clientId: '',
-    });
-    expect(res).toHaveStatus(400);
-    expect(res.body.issue[0].details.text).toBe('Missing clientId');
-  });
-
-  test('Missing identity provider', async () => {
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      clientId: defaultClient.id,
-    });
-    expect(res).toHaveStatus(400);
-    expect(res.body.error_description).toBe('Invalid client');
-  });
-
   test('Unknown user', async () => {
     fetchMock.mockImplementation(() => mockFetchJson({ email: 'not-found@' + domain }));
 
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      clientId: externalAuthClient.id,
-    });
+    const res = await exchangeToken(externalAuthClient.id, 'xyz');
     expect(res).toHaveStatus(400);
     expect(res.body.issue[0].details.text).toBe('User not found');
-  });
-
-  test('ClientApplication success', async () => {
-    fetchMock.mockImplementation(() => mockFetchJson({ email }));
-
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      clientId: externalAuthClient.id,
-    });
-    expect(res).toHaveStatus(200);
-    expect(res.body.access_token).toBeTruthy();
   });
 
   test('Marks the user email verified', async () => {
@@ -196,10 +137,7 @@ describe('Token Exchange', () => {
 
     fetchMock.mockImplementation(() => mockFetchJson({ email: verifiedEmail }));
 
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      clientId: externalAuthClient.id,
-    });
+    const res = await exchangeToken(externalAuthClient.id, 'xyz');
     expect(res).toHaveStatus(200);
 
     // Token exchange verifies on the same terms as the external auth callback
@@ -208,76 +146,10 @@ describe('Token Exchange', () => {
     expect(updated.emailVerified).toBe(true);
   });
 
-  test('Server external auth provider success', async () => {
-    config.externalAuthProviders = [
-      { issuer: externalAuthIssuer, clientId: externalAuthConfigClientId, identityProvider },
-    ];
-
-    fetchMock.mockImplementation(() => mockFetchJson({ email }));
-
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      clientId: externalAuthConfigClientId,
-    });
-    expect(res).toHaveStatus(200);
-    expect(res.body.access_token).toBeTruthy();
-  });
-
-  test('GCIP success', async () => {
-    fetchMock.mockImplementation(() => mockFetchJson({ users: [{ email, localId: 'firebase-user-id' }] }));
-
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'firebase-token',
-      clientId: gcipAuthClient.id,
-    });
-    expect(res).toHaveStatus(200);
-    expect(res.body.access_token).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledWith(
-      'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=test-api-key',
-      expect.objectContaining({
-        method: 'POST',
-        headers: expect.objectContaining({
-          Accept: ContentType.JSON,
-          'Content-Type': ContentType.JSON,
-        }),
-        body: JSON.stringify({ idToken: 'firebase-token' }),
-      })
-    );
-    const fetchUrl = fetchMock.mock.calls.at(-1)?.[0];
-    expect(typeof fetchUrl).toBe('string');
-    expect(new URL(fetchUrl as string).searchParams.get('key')).toBe('test-api-key');
-  });
-
-  test('Missing projectId success', async () => {
-    fetchMock.mockImplementation(() => mockFetchJson({ email }));
-
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      projectId: '',
-      clientId: externalAuthClient.id,
-    });
-    expect(res).toHaveStatus(200);
-  });
-
-  test('Invalid token request', async () => {
-    fetchMock.mockImplementation(() => mockFetchText('', { contentType: ContentType.TEXT }));
-
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      clientId: externalAuthClient.id,
-    });
-    expect(res).toHaveStatus(400);
-    expect(res.body.error).toBe('invalid_request');
-    expect(res.body.error_description).toBe('Failed to verify code - unsupported content type: text/plain');
-  });
-
   test('Subject auth success', async () => {
     fetchMock.mockImplementation(() => mockFetchJson({ email: '', sub: externalId }));
 
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      clientId: subjectAuthClient.id,
-    });
+    const res = await exchangeToken(subjectAuthClient.id, 'xyz');
     expect(res).toHaveStatus(200);
     expect(res.body.access_token).toBeTruthy();
   });
@@ -300,20 +172,14 @@ describe('Token Exchange', () => {
     // The subject and email claims name different users; the subject is used
     fetchMock.mockImplementation(() => mockFetchJson({ email, sub: externalId }));
 
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      clientId: client.id,
-    });
+    const res = await exchangeToken(client.id, 'xyz');
     expect(res).toHaveStatus(200);
     expect(res.body.profile.reference).toMatch(/^Patient\//);
 
     // No subject claim
     fetchMock.mockImplementation(() => mockFetchJson({ email }));
 
-    const res2 = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      clientId: client.id,
-    });
+    const res2 = await exchangeToken(client.id, 'xyz');
     expect(res2).toHaveStatus(400);
     expect(res2.body.error).toBe('invalid_request');
     expect(res2.body.error_description).toBe('External token does not contain subject');
@@ -336,35 +202,10 @@ describe('Token Exchange', () => {
 
     fetchMock.mockImplementation(() => mockFetchJson({ email, sub: externalId }));
 
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'xyz',
-      clientId: client.id,
-    });
+    const res = await exchangeToken(client.id, 'xyz');
     expect(res).toHaveStatus(400);
     expect(res.body.error).toBe('invalid_request');
     expect(res.body.error_description).toBe('Unsupported identity provider configuration');
-  });
-
-  test('GCIP subject auth success', async () => {
-    fetchMock.mockImplementation(() => mockFetchJson({ users: [{ email: '', localId: externalId }] }));
-
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'firebase-token',
-      clientId: gcipSubjectAuthClient.id,
-    });
-    expect(res).toHaveStatus(200);
-    expect(res.body.access_token).toBeTruthy();
-  });
-
-  test('GCIP missing localId', async () => {
-    fetchMock.mockImplementation(() => mockFetchJson({ users: [{ email }] }));
-
-    const res = await request(app).post('/auth/exchange').type('json').send({
-      externalAccessToken: 'firebase-token',
-      clientId: gcipAuthClient.id,
-    });
-    expect(res).toHaveStatus(400);
-    expect(res.body.error_description).toBe('Failed to verify code - missing localId in user info response');
   });
 
   describe('Identity provider with audience', () => {
@@ -397,19 +238,13 @@ describe('Token Exchange', () => {
     });
 
     test('Accepts token with configured audience', async () => {
-      const res = await request(app)
-        .post('/auth/exchange')
-        .type('json')
-        .send({ externalAccessToken: await signToken(audience), clientId: audienceClient.id });
+      const res = await exchangeToken(audienceClient.id, await signToken(audience));
       expect(res).toHaveStatus(200);
       expect(res.body.access_token).toBeTruthy();
     });
 
     test('Rejects token issued to another application', async () => {
-      const res = await request(app)
-        .post('/auth/exchange')
-        .type('json')
-        .send({ externalAccessToken: await signToken('https://other.example.com/api'), clientId: audienceClient.id });
+      const res = await exchangeToken(audienceClient.id, await signToken('https://other.example.com/api'));
       expect(res).toHaveStatus(400);
       expect(res.body.access_token).toBeUndefined();
     });
@@ -422,10 +257,7 @@ describe('Token Exchange', () => {
           identityProvider: { ...identityProvider, audience, jwksUrl },
         },
       ];
-      const res = await request(app)
-        .post('/auth/exchange')
-        .type('json')
-        .send({ externalAccessToken: await signToken(audience), clientId: externalAuthConfigClientId });
+      const res = await exchangeToken(externalAuthConfigClientId, await signToken(audience));
       expect(res).toHaveStatus(200);
     });
   });
