@@ -8,7 +8,7 @@ import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { verifyJwt } from '../../oauth/keys';
 import { getLoginForAccessToken } from '../../oauth/utils';
-import { addTestUser, createTestProject, initTestAuth, withTestContext } from '../../test.setup';
+import { addTestClient, createTestProject, initTestAuth, withTestContext } from '../../test.setup';
 import { getWsBindingTokenAudience } from './getwsbindingtoken';
 
 const app = express();
@@ -175,7 +175,7 @@ describe('Get WebSocket binding token', () => {
       withAccessToken: true,
       membership: { admin: true },
     });
-    const member = await addTestUser(project);
+    const member = await addTestClient(project);
     const res1 = await request(app)
       .post('/fhir/R4/Subscription')
       .set('Authorization', 'Bearer ' + adminToken)

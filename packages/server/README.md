@@ -4,7 +4,7 @@
 
 - Node.js
 - npm 10+
-- Postgres 13+
+- Postgres 15+
 - Redis 6+
 
 ## Database

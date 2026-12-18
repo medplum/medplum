@@ -237,14 +237,22 @@ describe('Infra', () => {
   });
 
   test('RDS proxy', async () => {
-    const filename = await writeConfig('./medplum.rdsproxy.config.json', {
+    const config = await normalizeInfraConfig({
       ...baseConfig,
       stackName: 'MedplumRdsProxyStack',
       rdsProxyEnabled: true,
-    });
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
 
-    await expect(main({ config: filename })).resolves.not.toThrow();
-    await unlink(filename);
+    // The server reads these parameters and connects through the proxy
+    template.hasResourceProperties('AWS::SSM::Parameter', {
+      Name: Match.stringLikeRegexp('/database\\.host$'),
+      Value: { 'Fn::GetAtt': [Match.stringLikeRegexp('DatabaseProxy'), 'Endpoint'] },
+    });
+    template.hasResourceProperties('AWS::SSM::Parameter', {
+      Name: Match.stringLikeRegexp('/database\\.ssl\\.require$'),
+      Value: 'true',
+    });
   });
 
   test('Existing signing key', async () => {

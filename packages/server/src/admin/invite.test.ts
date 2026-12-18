@@ -41,13 +41,15 @@ import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
 import { GLOBAL_SHARD_ID } from '../fhir/sharding';
 import { SelectQuery } from '../fhir/sql';
 import {
+  addTestClient,
   addTestUser,
   createTestProject,
   getSuperAdminAccessToken,
   setupRecaptchaMock,
   withTestContext,
 } from '../test.setup';
-import { inviteUser } from './invite';
+import type { ServerInviteRequest } from './invite';
+import { inviteUser, inviteUserForTestsOnly } from './invite';
 
 const { mockCreateTransport } = vi.hoisted(() => {
   const mockSendMail = vi.fn().mockResolvedValue(undefined);
@@ -471,8 +473,8 @@ describe('Admin Invite', () => {
       })
     );
 
-    // Second, Alice invites Bob to project
-    const bobRegistration = await addTestUser(aliceRegistration.project);
+    // Second, Alice adds Bob to project
+    const bobRegistration = await addTestClient(aliceRegistration.project);
 
     // Third, Bob tries to invite Carol to Alice's project
     // In this example, Bob is not an admin of Alice's project
@@ -2678,4 +2680,16 @@ describe('Admin Invite', () => {
     expect(res).toHaveStatus(400);
     expect(res.body).toMatchObject(badRequest('Email domain is not allowed for this project', 'email'));
   });
+});
+
+test('inviteUserForTestsOnly only runs in tests and rejects upsert', async () => {
+  const request = { upsert: true } as ServerInviteRequest;
+  await expect(inviteUserForTestsOnly(request)).rejects.toThrow('inviteUserForTestsOnly does not support upsert');
+
+  vi.stubEnv('NODE_ENV', 'production');
+  try {
+    await expect(inviteUserForTestsOnly(request)).rejects.toThrow('inviteUserForTestsOnly is for tests only');
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

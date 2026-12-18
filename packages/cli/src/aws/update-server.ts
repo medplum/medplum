@@ -53,8 +53,8 @@ async function getCurrentVersion(medplum: MedplumClient, config: MedplumInfraCon
   const separatorIndex = config.serverImage.lastIndexOf(':');
   let initialVersion = config.serverImage.slice(separatorIndex + 1);
   if (initialVersion === 'latest') {
-    const serverInfo = await medplum.get('/healthcheck');
-    initialVersion = serverInfo.version as string;
+    const serverInfo = await medplum.get<{ version: string }>('/healthcheck');
+    initialVersion = serverInfo.version;
     const sep = initialVersion.indexOf('-');
     if (sep > -1) {
       initialVersion = initialVersion.slice(0, sep);

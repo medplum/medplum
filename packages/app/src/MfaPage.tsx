@@ -15,6 +15,15 @@ const METHOD_LABELS: Record<MfaMethod, string> = {
   email: 'Email',
 };
 
+interface MfaStatus {
+  readonly enrolled: boolean;
+  readonly enrolledMethods?: MfaMethod[];
+  readonly allowedMethods?: MfaMethod[];
+  readonly mfaRequired?: boolean;
+  readonly email?: string;
+  readonly enrollQrCode?: string;
+}
+
 export function MfaPage(): JSX.Element | null {
   const medplum = useMedplum();
   const [qrCodeUrl, setQrCodeUrl] = useState<string>();
@@ -34,7 +43,7 @@ export function MfaPage(): JSX.Element | null {
 
   const fetchStatus = useCallback(() => {
     medplum
-      .get('auth/mfa/status', { cache: 'no-cache' })
+      .get<MfaStatus>('auth/mfa/status', { cache: 'no-cache' })
       .then((response) => {
         setQrCodeUrl(response.enrollQrCode);
         setEnrolled(response.enrolled);

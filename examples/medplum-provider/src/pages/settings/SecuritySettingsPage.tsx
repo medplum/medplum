@@ -62,7 +62,7 @@ export function SecuritySettingsPage(): JSX.Element {
   }, [medplum]);
 
   const loadMfa = useCallback(() => {
-    medplum.get('auth/mfa/status', { cache: 'no-cache' }).then(setMfa).catch(showErrorNotification);
+    medplum.get<MfaStatus>('auth/mfa/status', { cache: 'no-cache' }).then(setMfa).catch(showErrorNotification);
   }, [medplum]);
 
   useEffect(() => {

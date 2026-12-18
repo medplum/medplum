@@ -11,7 +11,7 @@ import type { RegisterResponse } from '../auth/register';
 import { registerNew } from '../auth/register';
 import { loadTestConfig } from '../config/loader';
 import { getGlobalSystemRepo } from '../fhir/repo';
-import { addTestUser, setupRecaptchaMock, withTestContext } from '../test.setup';
+import { addTestClient, setupRecaptchaMock, withTestContext } from '../test.setup';
 import { inviteUser } from './invite';
 
 const fetchMock = vi.spyOn(globalThis, 'fetch');
@@ -156,7 +156,7 @@ describe('Project Admin routes', () => {
       })
     );
 
-    const bobRegistration = await addTestUser(aliceRegistration.project, {
+    const bobRegistration = await addTestClient(aliceRegistration.project, {
       accessPolicy: { resourceType: 'AccessPolicy' },
     });
 
@@ -631,7 +631,7 @@ describe('Project Admin routes', () => {
 
   test('Set password access denied', async () => {
     // Create test user in project
-    const testProjectUser = await addTestUser(testProjectAdmin.project, {
+    const testProjectUser = await addTestClient(testProjectAdmin.project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
       },
@@ -895,7 +895,7 @@ describe('Project Admin routes', () => {
     const membershipId = inviteRes.body.id as string;
 
     // Add a non-admin member to the same project and use their token
-    const nonAdminUser = await withTestContext(() => addTestUser(project));
+    const nonAdminUser = await withTestContext(() => addTestClient(project));
 
     const resetRes = await request(app)
       .post(`/admin/projects/${project.id}/members/${membershipId}/mfa/reset`)
@@ -1140,7 +1140,7 @@ describe('Project Admin routes', () => {
     expect(inviteRes).toHaveStatus(200);
     const membershipId = inviteRes.body.id as string;
 
-    const nonAdminUser = await withTestContext(() => addTestUser(project));
+    const nonAdminUser = await withTestContext(() => addTestClient(project));
 
     const resetRes = await request(app)
       .post(`/admin/projects/${project.id}/members/${membershipId}/resetpassword`)

@@ -9,7 +9,7 @@ import type { Mock } from 'vitest';
 import { onTestFinished, vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
-import { addTestUser, createTestProject, initTestAuth, withTestContext } from '../../test.setup';
+import { addTestClient, addTestUser, createTestProject, initTestAuth, withTestContext } from '../../test.setup';
 
 const app = express();
 let accessToken: string;
@@ -349,7 +349,7 @@ describe('AI Operation', () => {
 
     const [patient, smartApp, practitioner] = await withTestContext(async () => [
       await addTestUser(project, { resourceType: 'Patient' }),
-      await addTestUser(project, { scope: 'openid user/Observation.rs' }),
+      await addTestClient(project, { scope: 'openid user/Observation.rs' }),
       await addTestUser(project),
     ]);
 

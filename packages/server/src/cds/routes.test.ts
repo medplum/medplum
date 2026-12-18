@@ -7,7 +7,7 @@ import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
-import { addTestUser, createTestProject, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, withTestContext } from '../test.setup';
 
 describe('CDS Hooks', () => {
   let app: express.Express;
@@ -197,13 +197,13 @@ describe('CDS Hooks', () => {
     expect(res2).toHaveStatus(200);
 
     const scope = 'openid user/Bot.rs';
-    const user = await withTestContext(() => addTestUser(project, { scope }));
+    const caller = await withTestContext(() => addTestClient(project, { scope }));
     const warnSpy = vi.spyOn(Logger.prototype, 'warn');
     try {
       const res3 = await request(app)
         .post(`/cds-services/${bot.id}`)
         .set('Content-Type', ContentType.JSON)
-        .set('Authorization', 'Bearer ' + user.accessToken)
+        .set('Authorization', 'Bearer ' + caller.accessToken)
         .send({ hookInstance: 'd1577c69-dfbe-44ad-ba6d-3e05e953b2ea', hook: 'patient-view', context: {} });
       expect(res3).toHaveStatus(200);
       expect(parseJWTPayload(res3.body.cards[0].summary).scope).toBe('openid');
@@ -213,8 +213,8 @@ describe('CDS Hooks', () => {
         {
           botId: bot.id,
           runAsProject: project.id,
-          callerMembership: getReferenceString(user.membership),
-          callerProfile: getReferenceString(user.profile),
+          callerMembership: getReferenceString(caller.membership),
+          callerProfile: getReferenceString(caller.client),
           scope,
           launch: undefined,
           entryPoint: 'cds',
