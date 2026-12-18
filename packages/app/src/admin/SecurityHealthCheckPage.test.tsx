@@ -68,6 +68,8 @@ const REPORT: SecurityReport = {
 /**
  * Serves one check per `startAsyncRequest` call: a job with the next status and, when it completed, a saved
  * DocumentReference whose attachment downloads as the next report.
+ * Reports are written straight to the mock repository, as the server job writes them, so the client's cache does not
+ * see the write.
  * @param reports - The reports to save, in order.
  * @param jobStatuses - The final job statuses, in order; `completed` when none is left.
  * @returns The client, the `startAsyncRequest` spy, and a helper that saves a report as if an earlier check had.
@@ -78,7 +80,7 @@ async function setup(
 ): Promise<{
   medplum: MockClient;
   startAsyncRequest: ReturnType<typeof vi.spyOn>;
-  saveReport: (report: SecurityReport, author: string) => Promise<void>;
+  saveReport: (report: SecurityReport, author: string) => Promise<DocumentReference>;
 }> {
   const medplum = new MockClient({ seedDefaultData: false });
   await medplum.updateResource<Project>({ resourceType: 'Project', id: 'p123', name: 'Test Project' });
@@ -94,18 +96,24 @@ async function setup(
     const report = saved.get(url.toString());
     return report ? new Blob([JSON.stringify(report)]) : download(url, options);
   });
+  const saveReport = async (report: SecurityReport, author: string): Promise<DocumentReference> => {
+    const url = `Binary/report-${saved.size}`;
+    saved.set(url, report);
+    return medplum.repo.createResource<DocumentReference>({
+      resourceType: 'DocumentReference',
+      meta: { project: 'p123', author: { reference: author } },
+      status: 'current',
+      type: { coding: [SECURITY_REPORT_TYPE] },
+      date: report.checkedAt,
+      content: [{ attachment: { contentType: 'application/json', url } }],
+    });
+  };
   const startAsyncRequest = vi.spyOn(medplum, 'startAsyncRequest').mockImplementation(async () => {
     const status = jobStatuses.shift() ?? 'completed';
     if (status !== 'completed') {
       return { resourceType: 'AsyncJob', status };
     }
-    const url = `Binary/report-${saved.size}`;
-    saved.set(url, reports.shift() as SecurityReport);
-    const doc = await medplum.createResource<DocumentReference>({
-      resourceType: 'DocumentReference',
-      status: 'current',
-      content: [{ attachment: { contentType: 'application/json', url } }],
-    });
+    const doc = await saveReport(reports.shift() as SecurityReport, 'system');
     return {
       resourceType: 'AsyncJob',
       status,
@@ -115,18 +123,6 @@ async function setup(
       },
     };
   });
-  const saveReport = async (report: SecurityReport, author: string): Promise<void> => {
-    const url = `Binary/saved-${saved.size}`;
-    saved.set(url, report);
-    await medplum.createResource<DocumentReference>({
-      resourceType: 'DocumentReference',
-      meta: { project: 'p123', author: { reference: author } },
-      status: 'current',
-      type: { coding: [SECURITY_REPORT_TYPE] },
-      date: report.checkedAt,
-      content: [{ attachment: { contentType: 'application/json', url } }],
-    });
-  };
   return { medplum, startAsyncRequest, saveReport };
 }
 
@@ -170,6 +166,17 @@ describe('SecurityHealthCheckPage', () => {
     expect(await screen.findByText(CLIENT_ADMIN_TITLE)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
     expect(startAsyncRequest).not.toHaveBeenCalled();
+  });
+
+  test('shows the new report when the page opens again', async () => {
+    const { medplum } = await setup([REPORT]);
+    const { unmount } = renderAppRoutes(medplum, '/admin/security');
+    await userEvent.click(await screen.findByRole('button', { name: 'Run check' }));
+    expect(await screen.findByText(CLIENT_ADMIN_TITLE)).toBeInTheDocument();
+    unmount();
+
+    renderAppRoutes(medplum, '/admin/security');
+    expect(await screen.findByText(CLIENT_ADMIN_TITLE)).toBeInTheDocument();
   });
 
   test('ignores a saved report the server did not write', async () => {
