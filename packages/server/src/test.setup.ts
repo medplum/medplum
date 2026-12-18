@@ -144,62 +144,10 @@ export async function createTestProject<T extends StrictTestProjectOptions<T> = 
   let repo: Repository | undefined;
 
   if (options?.withClient || options?.withAccessToken || options?.withRepo) {
-    client = await systemRepo.createResource<ClientApplication>({
-      resourceType: 'ClientApplication',
-      secret: randomUUID(),
-      redirectUris: ['https://example.com/'],
-      meta: {
-        project: project.id,
-      },
-      name: 'Test Client Application',
-      signInForm: {
-        welcomeString: 'Test Welcome String',
-        logo: {
-          url: 'https://example.com/logo.png',
-        },
-      },
-      ...options?.client,
-    });
-
-    if (options?.accessPolicy) {
-      accessPolicy = await systemRepo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        meta: { project: project.id },
-        ...options.accessPolicy,
-      });
-    }
-
-    membership = await systemRepo.createResource<ProjectMembership>({
-      resourceType: 'ProjectMembership',
-      user: createReference(client),
-      profile: createReference(client),
-      project: createReference(project),
-      accessPolicy: accessPolicy ? createReference(accessPolicy) : undefined,
-      ...options?.membership,
-    });
+    ({ client, accessPolicy, membership } = await createTestClientMembership(project, options));
 
     if (options?.withAccessToken || options?.withRepo) {
-      const scope = 'openid';
-
-      login = await systemRepo.createResource<Login>({
-        resourceType: 'Login',
-        authMethod: 'client',
-        user: createReference(client),
-        client: createReference(client),
-        membership: createReference(membership),
-        authTime: new Date().toISOString(),
-        scope,
-      });
-
-      const { generateAccessToken } = await import('./oauth/keys');
-      accessToken = await generateAccessToken({
-        login_id: login.id,
-        sub: client.id,
-        username: client.id,
-        client_id: client.id,
-        profile: client.resourceType + '/' + client.id,
-        scope,
-      });
+      ({ login, accessToken } = await loginTestClient(client, membership, 'openid'));
 
       if (options?.withRepo) {
         const userConfig = { resourceType: 'UserConfiguration' } as const;
@@ -217,6 +165,101 @@ export async function createTestProject<T extends StrictTestProjectOptions<T> = 
     accessToken,
     repo,
   } as TestProjectResult<T>;
+}
+
+async function createTestClientMembership(
+  project: WithId<Project>,
+  options: Pick<TestProjectOptions, 'client' | 'accessPolicy' | 'membership'>
+): Promise<{
+  client: WithId<ClientApplication>;
+  accessPolicy: WithId<AccessPolicy> | undefined;
+  membership: WithId<ProjectMembership>;
+}> {
+  const { getShardSystemRepo } = await import('./fhir/repo');
+  const systemRepo = getShardSystemRepo(PLACEHOLDER_SHARD_ID);
+  const client = await systemRepo.createResource<ClientApplication>({
+    resourceType: 'ClientApplication',
+    secret: randomUUID(),
+    redirectUris: ['https://example.com/'],
+    meta: {
+      project: project.id,
+    },
+    name: 'Test Client Application',
+    signInForm: {
+      welcomeString: 'Test Welcome String',
+      logo: {
+        url: 'https://example.com/logo.png',
+      },
+    },
+    ...options.client,
+  });
+
+  let accessPolicy: WithId<AccessPolicy> | undefined;
+  if (options.accessPolicy) {
+    accessPolicy = await systemRepo.createResource<AccessPolicy>({
+      resourceType: 'AccessPolicy',
+      meta: { project: project.id },
+      ...options.accessPolicy,
+    });
+  }
+
+  const membership = await systemRepo.createResource<ProjectMembership>({
+    resourceType: 'ProjectMembership',
+    user: createReference(client),
+    profile: createReference(client),
+    project: createReference(project),
+    accessPolicy: accessPolicy ? createReference(accessPolicy) : undefined,
+    ...options.membership,
+  });
+
+  return { client, accessPolicy, membership };
+}
+
+async function loginTestClient(
+  client: WithId<ClientApplication>,
+  membership: WithId<ProjectMembership>,
+  scope: string
+): Promise<{ login: WithId<Login>; accessToken: string }> {
+  const { getShardSystemRepo } = await import('./fhir/repo');
+  const login = await getShardSystemRepo(PLACEHOLDER_SHARD_ID).createResource<Login>({
+    resourceType: 'Login',
+    authMethod: 'client',
+    user: createReference(client),
+    client: createReference(client),
+    membership: createReference(membership),
+    authTime: new Date().toISOString(),
+    scope,
+  });
+
+  const { generateAccessToken } = await import('./oauth/keys');
+  const accessToken = await generateAccessToken({
+    login_id: login.id,
+    sub: client.id,
+    username: client.id,
+    client_id: client.id,
+    profile: client.resourceType + '/' + client.id,
+    scope,
+  });
+
+  return { login, accessToken };
+}
+
+/**
+ * Adds a logged-in ClientApplication member to an existing project.
+ * Unlike `addTestUser`, it runs no SERIALIZABLE transactions, so concurrent test files cannot make it fail with 40001.
+ * @param project - The project to add the client to.
+ * @param options - Optional access policy for the membership and SMART scope for the login.
+ * @param options.accessPolicy - Access policy to create and assign to the membership.
+ * @param options.scope - Login scope. Defaults to `openid`.
+ * @returns The client and an access token for it.
+ */
+export async function addTestClient(
+  project: WithId<Project>,
+  options?: { accessPolicy?: Partial<AccessPolicy>; scope?: string }
+): Promise<{ client: WithId<ClientApplication>; accessToken: string }> {
+  const { client, membership } = await createTestClientMembership(project, { accessPolicy: options?.accessPolicy });
+  const { accessToken } = await loginTestClient(client, membership, options?.scope ?? 'openid');
+  return { client, accessToken };
 }
 
 export async function createTestClient(options?: TestProjectOptions): Promise<WithId<ClientApplication>> {
