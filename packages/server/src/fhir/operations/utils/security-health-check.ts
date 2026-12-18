@@ -53,10 +53,12 @@ export interface SecretRotation {
 /**
  * Patient memberships found by one targeted search.
  * - `memberships` holds at most `MAX_FINDINGS_PER_CHECK` results; `hasMore` is true when the search found more.
+ * - `incomplete` is true when the search stopped before reading every patient membership.
  */
 export interface PatientSearchResult {
   readonly memberships: ProjectMembership[];
   readonly hasMore: boolean;
+  readonly incomplete?: boolean;
 }
 
 /**
@@ -83,6 +85,18 @@ export interface SecurityCheckInput {
 }
 
 /**
+ * A membership with project admin privileges.
+ */
+export interface AdminEntry {
+  readonly membership: Reference<ProjectMembership>;
+  readonly profile: Reference;
+  readonly name: string;
+  readonly owner: boolean;
+  readonly active: boolean;
+  readonly accessPolicy: Reference<AccessPolicy>[];
+}
+
+/**
  * Security posture of one client application membership.
  * - `hasPolicy` is false when the membership has no access policy.
  * - `policiesResolved` is false when an assigned policy could not be read.
@@ -103,6 +117,43 @@ export interface ClientEntry {
   readonly canWriteBots: boolean;
   readonly secretAgeDays?: number;
   readonly secretAgeIsLowerBound: boolean;
+}
+
+/**
+ * The saved security health check report.
+ * - `secretMaxAgeDays` is the age above which a client secret is reported as due for rotation.
+ */
+export interface SecurityReport {
+  readonly checkedAt: string;
+  readonly secretMaxAgeDays: number;
+  readonly findings: SecurityFinding[];
+  readonly admins: AdminEntry[];
+  readonly clients: ClientEntry[];
+}
+
+/**
+ * Lists every membership with project admin privileges, including users, bots and clients.
+ * @param input - The project resources to analyze.
+ * @returns Admin memberships, owner first, then by profile type and name.
+ */
+export function listAdmins(input: SecurityCheckInput): AdminEntry[] {
+  const owner = input.project.owner?.reference;
+  return [...input.memberships, ...input.patientAdmins]
+    .filter((m) => m.admin)
+    .map((membership) => ({
+      membership: createReference(membership),
+      profile: membership.profile,
+      name: getMembershipName(membership, input.names),
+      owner: !!owner && owner === membership.user.reference,
+      active: membership.active !== false,
+      accessPolicy: getPolicyReferences(membership),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.owner) - Number(a.owner) ||
+        (getProfileType(a.profile) ?? '').localeCompare(getProfileType(b.profile) ?? '') ||
+        a.name.localeCompare(b.name)
+    );
 }
 
 /**
@@ -169,7 +220,17 @@ export function analyzeProjectSecurity(input: SecurityCheckInput): SecurityFindi
   if (input.patientsWithUnresolvedPolicy.hasMore) {
     truncated.add('patient-policy-unresolved');
   }
-  return capTotal(sortFindings(capPerCheck(sortFindings(findings), truncated)));
+  const capped = capPerCheck(sortFindings(findings), truncated);
+  if (input.patientsWithUnresolvedPolicy.incomplete) {
+    capped.push({
+      code: 'patient-policy-unresolved',
+      severity: 'medium',
+      title: 'Not every patient access policy was evaluated',
+      description:
+        'This check stopped before reading every patient membership with an access policy, so it may have missed patients whose access policy could not be read. Fix any listed issues and run the check again.',
+    });
+  }
+  return capTotal(sortFindings(capped));
 }
 
 /**
