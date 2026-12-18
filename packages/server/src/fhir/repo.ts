@@ -3017,12 +3017,16 @@ export class Repository extends FhirRepository implements Disposable {
     if (policy.hiddenFields) {
       fieldsToRestore.push(...policy.hiddenFields);
     }
+    // On create, the server has already assigned id and meta, including default profiles. Other policies may list
+    // meta to drop client-supplied tags and security labels, so meta is kept only for project admin types, whose
+    // admin creates are constrained by the narrowed admin grant instead.
+    const keepMeta = !original && this.isProjectAdmin() && projectAdminResourceTypes.includes(input.resourceType);
     for (const field of fieldsToRestore) {
       // only top-level fields can be restored
       if (original && !field.includes('.')) {
         // Access policy field names are not checked against the resource type
         copyElement(input, original, field as ElementName<T>);
-      } else {
+      } else if (original || (field !== 'id' && !(field === 'meta' && keepMeta))) {
         removeField(input, field);
       }
     }

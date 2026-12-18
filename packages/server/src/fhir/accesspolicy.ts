@@ -6,6 +6,7 @@ import {
   createReference,
   EMPTY,
   getReferenceString,
+  isDefined,
   isNotFound,
   isResource,
   isString,
@@ -36,7 +37,7 @@ import { membershipProfileTypes, readMembershipReference } from './projectmember
 import type { SystemRepository } from './repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from './repo';
 import { PLACEHOLDER_SHARD_ID } from './sharding';
-import { applySmartScopes, parseSmartScopes } from './smart';
+import { applySmartScopes, effectiveInteractions, getEntryParams, parseSmartScopes } from './smart';
 
 export type PopulatedAccessPolicy = AccessPolicy & { resource: AccessPolicyResource[] };
 
@@ -404,6 +405,88 @@ function ownProjectWriteConstraint(membership: ProjectMembership): Expression {
 }
 
 /**
+ * Returns a rule that only allows what both the system grant and the explicit rule allow.
+ * @param systemRule - The server's project admin grant for the resource type.
+ * @param explicit - An explicit rule for the same resource type from the admin's access policy.
+ * @returns The intersected rule, or undefined if the explicit rule grants nothing usable.
+ */
+function intersectAdminRule(
+  systemRule: AccessPolicyResource,
+  explicit: AccessPolicyResource
+): AccessPolicyResource | undefined {
+  // System rules have no compartment and only criteria prefixed with their own type
+  const systemParams = getEntryParams(systemRule) as URLSearchParams;
+  const explicitParams = getEntryParams(explicit);
+  if (!explicitParams) {
+    getLogger().warn('Invalid project admin access policy criteria', {
+      resourceType: explicit.resourceType,
+      criteria: explicit.criteria,
+    });
+    return undefined;
+  }
+
+  const explicitInteractions = effectiveInteractions(explicit);
+  const interaction = effectiveInteractions(systemRule).filter((i) => explicitInteractions.includes(i));
+  if (interaction.length === 0) {
+    return undefined;
+  }
+
+  // Never copy compartment: the repository ignores criteria on entries with a compartment
+  const result: AccessPolicyResource = { resourceType: systemRule.resourceType, interaction };
+  for (const [key, value] of explicitParams) {
+    systemParams.append(key, value);
+  }
+  if (systemParams.size > 0) {
+    result.criteria = `${systemRule.resourceType}?${systemParams.toString()}`;
+  }
+
+  const readonlyFields = [...new Set([...(systemRule.readonlyFields ?? []), ...(explicit.readonlyFields ?? [])])];
+  if (readonlyFields.length > 0) {
+    result.readonlyFields = readonlyFields;
+  }
+  const hiddenFields = [...new Set([...(systemRule.hiddenFields ?? []), ...(explicit.hiddenFields ?? [])])];
+  if (hiddenFields.length > 0) {
+    result.hiddenFields = hiddenFields;
+  }
+  const writeConstraint = [...(systemRule.writeConstraint ?? []), ...(explicit.writeConstraint ?? [])];
+  if (interaction.includes('create')) {
+    writeConstraint.push(...emptyOnCreateConstraints([...readonlyFields, ...hiddenFields]));
+  }
+  if (writeConstraint.length > 0) {
+    result.writeConstraint = writeConstraint;
+  }
+  return result;
+}
+
+// One element name per path part, with an optional choice type suffix or primitive extension prefix
+const fieldPathPart = /^_?[A-Za-z][A-Za-z0-9]*(\[x\])?$/;
+
+/**
+ * Returns write constraints that require the fields to be absent from a created resource.
+ * On create, the repository removes an entry's readonly and hidden fields only if the request body already matches the
+ * entry's criteria. The system rules' `_project` criteria match `meta.project`, which the server assigns after that, so
+ * a body without `meta.project` would keep the fields. Write constraints are checked on the resource as stored.
+ * @param fields - The entry's readonly and hidden fields.
+ * @returns One write constraint covering every field the client can set, or none if there are no such fields.
+ */
+function emptyOnCreateConstraints(fields: string[]): Expression[] {
+  const paths = new Set<string>();
+  for (const field of fields) {
+    const parts = field.split('.');
+    // The server assigns id and meta on create. Other paths name no element, so there is nothing to remove.
+    if (parts[0] === 'id' || parts[0] === 'meta' || !parts.every((part) => fieldPathPart.test(part))) {
+      continue;
+    }
+    paths.add(parts.map((part) => '`' + part.replace('[x]', '') + '`').join('.'));
+  }
+  if (paths.size === 0) {
+    return [];
+  }
+  const empty = Array.from(paths, (path) => `${path}.empty()`).join(' and ');
+  return [{ language: 'text/fhirpath', expression: `%before.exists() or (${empty})` }];
+}
+
+/**
  * Write constraint for ProjectMembership writes by project admins: Bot and ClientApplication memberships must have
  * `user` equal to `profile`, as created by the bot and client endpoints. Otherwise the membership could grant a Bot
  * or ClientApplication identity to a different User.
@@ -429,6 +512,8 @@ const adminNoCreateInteractions: AccessPolicyResource['interaction'] = [
 /**
  * Updates the access policy to include project admin rules.
  * This includes ensuring no admin rights for non-admins and restricted access for admins.
+ * For admins, explicit rules for project admin resource types narrow the admin grant: a resource must satisfy both
+ * the server's grant and the explicit rule. `'*'` rules never cover project admin resource types.
  * @param project - The project.
  * @param membership - The active project membership.
  * @param accessPolicy - The existing access policy.
@@ -447,11 +532,13 @@ function applyProjectAdminAccessPolicy(
     }
   } else if (membership.admin) {
     // If the user is a project admin,
-    // then grant limited access to the project admin resource types
+    // then grant limited access to the project admin resource types,
+    // narrowed by any explicit rules for those types in the admin's access policy
+    const explicitAdminRules = accessPolicy.resource.filter((r) => projectAdminResourceTypes.includes(r.resourceType));
     accessPolicy.resource = accessPolicy.resource?.filter((r) => !projectAdminResourceTypes.includes(r.resourceType));
 
     // Project admins can edit their own project
-    accessPolicy.resource.push(
+    const systemRules: AccessPolicyResource[] = [
       {
         resourceType: 'AccessPolicy',
         criteria: `AccessPolicy?_project=${resolveId(membership.project)}`,
@@ -513,8 +600,17 @@ function applyProjectAdminAccessPolicy(
       {
         resourceType: 'PackageInstallation',
         readonly: true,
+      },
+    ];
+    for (const systemRule of systemRules) {
+      // Each explicit rule for the type narrows the system grant; with none, the system grant applies unchanged
+      const explicitRules = explicitAdminRules.filter((r) => r.resourceType === systemRule.resourceType);
+      if (explicitRules.length === 0) {
+        accessPolicy.resource.push(systemRule);
+      } else {
+        accessPolicy.resource.push(...explicitRules.map((r) => intersectAdminRule(systemRule, r)).filter(isDefined));
       }
-    );
+    }
   } else {
     // Preserve policy reads, including wildcard grants, but never grant non-admins policy writes.
     const policyReadRules = accessPolicy.resource

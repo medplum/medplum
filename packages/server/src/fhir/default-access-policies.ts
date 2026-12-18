@@ -226,8 +226,8 @@ export function getDefaultPatientAccessPolicy(project: Project): Reference<Acces
  *   if the hidden-fields entry is read-only, updates skip it, match that entry instead, and could overwrite the
  *   hidden fields.
  * - `'*'` never matches project admin types, so read-only ones get their own entry. Project admin and protected types
- *   are never listed as writable: the server replaces project admin entries at login and allows protected types only
- *   for super admins.
+ *   are never listed as writable: for admins, project admin entries narrow the server's admin grant (so a `readonly`
+ *   project admin entry makes an admin read-only for that type), and protected types are allowed only for super admins.
  * @param options - The restrictions.
  * @param options.readonly - Resource types that can be read but not written.
  * @param options.createOnly - Resource types that can be read and created, but not updated or deleted.
