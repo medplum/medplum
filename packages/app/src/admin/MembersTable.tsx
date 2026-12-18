@@ -4,7 +4,7 @@ import { Group, SegmentedControl, Text, TextInput, VisuallyHidden } from '@manti
 import { useDebouncedCallback } from '@mantine/hooks';
 import type { SearchRequest } from '@medplum/core';
 import { deepEquals } from '@medplum/core';
-import type { Bundle, ProjectMembership, Resource, User } from '@medplum/fhirtypes';
+import type { Bundle, Project, ProjectMembership, Resource, User } from '@medplum/fhirtypes';
 import type { SearchControlAdditionalColumn, SearchLoadEvent } from '@medplum/react';
 import { SearchControl, setFilters, useMedplum } from '@medplum/react';
 import { IconCheck, IconSearch, IconX } from '@tabler/icons-react';
@@ -70,7 +70,7 @@ export function MemberTable(props: MemberTableProps): JSX.Element {
       return;
     }
     medplum
-      .get(`admin/projects/${projectId}`)
+      .get<{ project: Project }>(`admin/projects/${projectId}`)
       .then((result) => setAllowedMfaMethods(getAllowedMfaMethods(result.project?.setting)))
       .catch(() => setAllowedMfaMethods(undefined));
   }, [medplum, projectId, showMfaEnrollment]);

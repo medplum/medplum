@@ -18,6 +18,7 @@ import type {
   Patient,
   Practitioner,
   Reference,
+  Resource,
 } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react';
 import { IconCircleOff, IconDownload, IconFileText, IconSend } from '@tabler/icons-react';
@@ -312,7 +313,7 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
       setSubmitting(true);
       try {
         const saved = await generateClaim(coverageRefs);
-        const result = await medplum.post(medplum.fhirUrl('Claim', saved.id, operation), {
+        const result = await medplum.post<Resource>(medplum.fhirUrl('Claim', saved.id, operation), {
           resourceType: 'Parameters',
           parameter: [],
         });

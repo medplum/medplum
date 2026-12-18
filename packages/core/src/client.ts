@@ -1373,7 +1373,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns Promise to the response content.
    */
-  get<T = any>(url: URL | string, options: MedplumRequestOptions = {}): ReadablePromise<T> {
+  get<T = unknown>(url: URL | string, options: MedplumRequestOptions = {}): ReadablePromise<T> {
     url = url.toString();
     const cached = this.getCacheEntry(url, options);
     if (cached) {
@@ -1423,7 +1423,12 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns Promise to the response content.
    */
-  post<T = any>(url: URL | string, body?: any, contentType?: string, options: MedplumRequestOptions = {}): Promise<T> {
+  post<T = unknown>(
+    url: URL | string,
+    body?: any,
+    contentType?: string,
+    options: MedplumRequestOptions = {}
+  ): Promise<T> {
     url = url.toString();
     this.setRequestBody(options, body);
     if (contentType) {
@@ -1447,7 +1452,12 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns Promise to the response content.
    */
-  put(url: URL | string, body: any, contentType?: string, options: MedplumRequestOptions = {}): Promise<any> {
+  put<T = unknown>(
+    url: URL | string,
+    body: any,
+    contentType?: string,
+    options: MedplumRequestOptions = {}
+  ): Promise<T> {
     url = url.toString();
     this.setRequestBody(options, body);
     if (contentType) {
@@ -1470,7 +1480,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns Promise to the response content.
    */
-  patch(url: URL | string, operations: PatchOperation[], options: MedplumRequestOptions = {}): Promise<any> {
+  patch<T = unknown>(url: URL | string, operations: PatchOperation[], options: MedplumRequestOptions = {}): Promise<T> {
     url = url.toString();
     this.setRequestBody(options, operations);
     this.setRequestContentType(options, ContentType.JSON_PATCH);
@@ -1491,7 +1501,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns Promise to the response content.
    */
-  delete(url: URL | string, options: MedplumRequestOptions = {}): Promise<any> {
+  delete<T = unknown>(url: URL | string, options: MedplumRequestOptions = {}): Promise<T> {
     url = url.toString();
     this.invalidateUrl(url);
     options.method = 'DELETE';
@@ -1680,7 +1690,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     const loginRequest = await this.ensureCodeChallenge(baseLogin);
     let url: string;
     try {
-      url = (await this.post('auth/external/start', loginRequest)).url;
+      url = (await this.post<{ url: string }>('auth/external/start', loginRequest)).url;
     } catch (err) {
       if (!(err instanceof OperationOutcomeError && isNotFound(err.outcome))) {
         throw err;
@@ -2387,7 +2397,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     }
     this.invalidateSearches(resource.resourceType);
     const url = this.fhirUrl(encodePathSegment(resource.resourceType));
-    const result = await this.post(url, resource, undefined, options);
+    const result = await this.post<WithId<T>>(url, resource, undefined, options);
     this.dispatchResourceModified({
       resourceType: resource.resourceType,
       operation: 'create',
@@ -2473,12 +2483,12 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     // Build conditional update URL, e.g. `PUT /ResourceType?search-param=value`
     const url = this.fhirSearchUrl(resource.resourceType, query);
 
-    let result = await this.put(url, resource, undefined, options);
+    let result = await this.put<WithId<T> | undefined>(url, resource, undefined, options);
     const wasModified = result !== undefined;
     if (!result) {
       // On 304 not modified, result will be undefined
       // Return the user input instead
-      result = resource;
+      result = resource as WithId<T>;
     }
     this.cacheResource(result, options);
     this.invalidateUrl(this.fhirResourceUrl(resource.resourceType, resource.id as string, '_history'));
@@ -2864,12 +2874,17 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     if (!resource.id) {
       throw new Error('Missing id');
     }
-    let result = await this.put(this.fhirResourceUrl(resource.resourceType, resource.id), resource, undefined, options);
+    let result = await this.put<WithId<T> | undefined>(
+      this.fhirResourceUrl(resource.resourceType, resource.id),
+      resource,
+      undefined,
+      options
+    );
     const wasModified = result !== undefined;
     if (!result) {
       // On 304 not modified, result will be undefined
       // Return the user input instead
-      result = resource;
+      result = resource as WithId<T>;
     }
     this.cacheResource(result, options);
     this.invalidateUrl(this.fhirResourceUrl(resource.resourceType, resource.id, '_history'));
@@ -2916,7 +2931,11 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     operations: PatchOperation[],
     options?: MedplumRequestOptions
   ): Promise<WithId<ExtractResource<RT>>> {
-    const result = await this.patch(this.fhirResourceUrl(resourceType, id), operations, options);
+    const result = await this.patch<WithId<ExtractResource<RT>>>(
+      this.fhirResourceUrl(resourceType, id),
+      operations,
+      options
+    );
     this.cacheResource(result, options);
     this.invalidateUrl(this.fhirResourceUrl(resourceType, id, '_history'));
     this.invalidateSearches(resourceType);
@@ -3308,8 +3327,8 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     }
 
     this.profilePromise = new Promise((resolve, reject) => {
-      this.get('auth/me', { cache: 'no-cache' })
-        .then((result: SessionDetails) => {
+      this.get<SessionDetails>('auth/me', { cache: 'no-cache' })
+        .then((result) => {
           this.profilePromise = undefined;
           const profileChanged = this.sessionDetails?.profile?.id !== result.profile.id;
           this.sessionDetails = result;
@@ -4051,7 +4070,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     };
 
     // Execute the batch request
-    const response = await this.post(this.fhirBaseUrl, batch);
+    const response = await this.post<Bundle>(this.fhirBaseUrl, batch);
 
     // Process the response
     for (let i = 0; i < entries.length; i++) {

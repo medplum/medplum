@@ -36,7 +36,7 @@ export function SecurityPage(): JSX.Element | null {
 
   useEffect(() => {
     medplum
-      .get('auth/me', { cache: 'no-cache' })
+      .get<SecurityDetails>('auth/me', { cache: 'no-cache' })
       .then(setDetails)
       .catch((err) => showNotification({ color: 'red', message: normalizeErrorString(err), autoClose: false }));
   }, [medplum]);
@@ -44,7 +44,7 @@ export function SecurityPage(): JSX.Element | null {
   function revokeLogin(loginId: string): void {
     medplum
       .post('auth/revoke', { loginId })
-      .then(() => medplum.get('auth/me', { cache: 'no-cache' }))
+      .then(() => medplum.get<SecurityDetails>('auth/me', { cache: 'no-cache' }))
       .then(setDetails)
       .then(() => showNotification({ color: 'green', message: 'Login revoked' }))
       .catch((err) => showNotification({ color: 'red', message: normalizeErrorString(err), autoClose: false }));

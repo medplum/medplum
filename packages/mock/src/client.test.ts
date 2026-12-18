@@ -24,6 +24,7 @@ import type {
   Bundle,
   CodeableConcept,
   Patient,
+  Project,
   ProjectMembership,
   SearchParameter,
   ServiceRequest,
@@ -806,7 +807,7 @@ describe('MockClient', () => {
   test('Project admin', async () => {
     const medplum = new MockClient();
 
-    const { project } = await medplum.get('admin/projects/123');
+    const { project } = await medplum.get<{ project: Project }>('admin/projects/123');
     expect(project).toMatchObject({
       id: '123',
       name: 'Project 123',
