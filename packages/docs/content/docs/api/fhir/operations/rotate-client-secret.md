@@ -32,27 +32,36 @@ rotate secrets.
 
 ## Parameters
 
-| Name             | Type     | Description                                                                                   | Required       |
-| ---------------- | -------- | --------------------------------------------------------------------------------------------- | -------------- |
-| `secret`         | `string` | Rotate the primary secret, generating a new one and placing the old one into `retiringSecret` | No (see below) |
-| `retiringSecret` | `string` | Rotate the retiring secret, removing it from use                                              | No             |
+| Name             | Type      | Description                                                                   | Required |
+| ---------------- | --------- | ----------------------------------------------------------------------------- | -------- |
+| `secret`         | `string`  | The current secret. Optional; if provided, it must match                      | No       |
+| `retiringSecret` | `string`  | The retiring secret, to remove it from use                                    | No       |
+| `force`          | `boolean` | Rotate with no secret even though the retiring secret still works (see below) | No       |
 
-{{< note title="Mutually Exclusive Parameters" >}}
-
-One and only one of the `secret` and `retiringSecret` parameters must be provided, and must match the corresponding
-value in the `ClientApplication`.
-
-{{< /note >}}
+At most one of `secret` and `retiringSecret` may be provided.
 
 ## Output
 
-The operation returns the `ClientApplication` resource with the updated secret value.
+The operation returns the `ClientApplication` resource.
 
-- If the `secret` is provided and matches the current `ClientApplication.secret`, that value is copied into
-  `ClientApplication.retiringSecret` (overwriting any other value there), and a new secret is securely generated and
-  placed into `ClientApplication.secret`; both secrets can be used to grant application access
-- If the `retiringSecret` parameter is provided and matches the current `ClientApplication.retiringSecret` value,
-  the `retiringSecret` is removed from the resource and can no longer be used to grant application access
+- With no parameters, a new secret is generated and returned in `ClientApplication.secret`. The previous secret moves
+  to the retiring slot and keeps working for 7 days, until `ClientApplication.retiringSecretExpires`, so that running
+  instances can be updated.
+- With the current `secret`, a new secret is generated the same way, but the previous secret keeps working until it is
+  removed with `retiringSecret`, as it did before secrets were hashed.
+- With `retiringSecret`, the retiring secret is removed and can no longer be used to grant application access.
+
+While the retiring secret still works, rotating with no parameters is refused with a `400`, because it would revoke that
+secret immediately. This keeps a retried request from locking out applications that still use it. Pass `force` set to
+`true` to rotate anyway, or pass the current `secret`.
+
+{{< note title="The new secret is shown once" >}}
+
+Client secrets are stored only as hashes (`secretHash` and `retiringSecretHash`). The plaintext of a new secret appears
+only in this response, so store it before the response is discarded. Reading the `ClientApplication` afterwards does
+not return it. If it is lost, rotate again.
+
+{{< /note >}}
 
 ## Examples
 

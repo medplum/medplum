@@ -74,6 +74,10 @@ function getTabs(resourceType: string, options: { isAdmin: boolean }): string[] 
     result.push('Membership');
   }
 
+  if (options.isAdmin && resourceType === 'ClientApplication') {
+    result.push('Secret');
+  }
+
   result.push('Edit', 'Event', 'History', 'Blame', 'JSON', 'Apps', 'Profiles');
 
   if (resourceType === 'Patient') {

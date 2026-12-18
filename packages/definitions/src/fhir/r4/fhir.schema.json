@@ -61976,12 +61976,24 @@
           "$ref": "#/definitions/ClientApplicationSignInForm"
         },
         "secret": {
-          "description": "Client secret string used to verify the identity of a client.",
+          "description": "@deprecated Use secretHash instead. Client secret string used to verify the identity of a client.",
           "$ref": "#/definitions/string"
         },
         "retiringSecret": {
-          "description": "Old version of the client secret that is being rotated out.  Instances of the client using this value should update to use the value in ClientApplication.secret",
+          "description": "@deprecated Use retiringSecretHash instead. Old version of the client secret that is being rotated out.  Instances of the client using this value should update to use the value in ClientApplication.secret",
           "$ref": "#/definitions/string"
+        },
+        "secretHash": {
+          "description": "Hash of the client secret. The plaintext is returned once, when the secret is generated.",
+          "$ref": "#/definitions/string"
+        },
+        "retiringSecretHash": {
+          "description": "Hash of the previous client secret during rotation. If retiringSecretExpires is set, it stops working then.",
+          "$ref": "#/definitions/string"
+        },
+        "retiringSecretExpires": {
+          "description": "When the retiring secret stops working.",
+          "$ref": "#/definitions/instant"
         },
         "jwksUri": {
           "description": "Optional JWKS URI for public key verification of JWTs issued by the authorization server (client_secret_jwt).",

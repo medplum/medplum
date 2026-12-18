@@ -144,9 +144,13 @@ export async function createTestProject<T extends StrictTestProjectOptions<T> = 
   let repo: Repository | undefined;
 
   if (options?.withClient || options?.withAccessToken || options?.withRepo) {
+    // Stored as a hash, like a real client; the returned client carries the plaintext, as createClient does
+    // Imported lazily: loading it from this setup file first would create an import cycle through otel and workers
+    const { generateHashedSecret } = await import('./oauth/secrets');
+    const { secret, hash } = generateHashedSecret(32);
     client = await systemRepo.createResource<ClientApplication>({
       resourceType: 'ClientApplication',
-      secret: randomUUID(),
+      secretHash: hash,
       redirectUris: ['https://example.com/'],
       meta: {
         project: project.id,
@@ -160,6 +164,7 @@ export async function createTestProject<T extends StrictTestProjectOptions<T> = 
       },
       ...options?.client,
     });
+    client = { ...client, secret };
 
     if (options?.accessPolicy) {
       accessPolicy = await systemRepo.createResource<AccessPolicy>({

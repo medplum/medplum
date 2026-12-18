@@ -741,7 +741,8 @@ Default super admin client ID.
 
 ### defaultSuperAdminClientSecret
 
-Default super admin client secret.
+Default super admin client secret. Must be at least 32 characters. Medplum stores only a hash of it, so use a randomly
+generated value, for example from `openssl rand -hex 32`.
 
 **Default:** None
 
