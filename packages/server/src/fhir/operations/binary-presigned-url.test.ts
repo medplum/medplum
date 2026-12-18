@@ -127,9 +127,7 @@ describe('Binary/$presigned-url', () => {
     expect(writeUrlRes).toHaveStatus(200);
     const writeUrl = new URL((writeUrlRes.body as Parameters).parameter?.[0]?.valueUri as string);
     expect(writeUrl.pathname).not.toContain(binary.meta?.versionId as string);
-    const beforeUploadRes = await testAgent
-      .get(`/fhir/R4/Binary/${binary.id}`)
-      .auth(accessToken, { type: 'bearer' });
+    const beforeUploadRes = await testAgent.get(`/fhir/R4/Binary/${binary.id}`).auth(accessToken, { type: 'bearer' });
     expect(beforeUploadRes.text).toBe('original');
 
     const uploadRes = await testAgent
