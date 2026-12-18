@@ -158,12 +158,17 @@ describe('useBookingDraft', () => {
       );
     }
 
-    test('Flags an offered start at another length', async () => {
+    test('Flags an offered start at another length without asking `$find`', async () => {
       offer(offered('2026-08-17T14:00:00.000Z', 30));
+      const get = vi.spyOn(medplum, 'get');
       const { result } = await renderDraft(BYPASSING);
 
       await enterManualTime(result, '2026-08-17T14:00:00.000Z', 45);
       expect(result.current.manualTimeNotOffered).toBe(true);
+      const askedAboutIt = get.mock.calls.some(([url]) =>
+        /Appointment\/(\$|%24)find.*2026-08-17T14%3A45/.test(url.toString())
+      );
+      expect(askedAboutIt).toBe(false);
     });
 
     test('Flags a typed time `$find` does not offer, asking about it alone on any day', async () => {

@@ -696,6 +696,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     proposal: chosen === debouncedChoice ? debouncedChoice : undefined,
     service,
     combination: combinations[0],
+    visitTypeDurationMinutes: configuredDurationMinutes,
     ignoreAppointment,
   });
 

@@ -5,7 +5,7 @@ import { OperationOutcomeError } from '@medplum/core';
 import type { Appointment, HealthcareService } from '@medplum/fhirtypes';
 import { useMemo } from 'react';
 import type { ActorCombination } from './AppointmentFinder.schedules';
-import { getAppointmentKey } from './AppointmentFinder.times';
+import { getAppointmentKey, getDurationMinutes } from './AppointmentFinder.times';
 import { useProposedAppointments } from './useProposedAppointments';
 
 const NO_COMBINATIONS: readonly ActorCombination[] = [];
@@ -16,6 +16,8 @@ export interface ManualTimeNotOfferedOptions {
   readonly service: WithId<HealthcareService> | undefined;
   /** The actors the typed time is held on. */
   readonly combination: ActorCombination | undefined;
+  /** The visit type's own length. `$find` offers no other, so a time of another length isn't asked about. */
+  readonly visitTypeDurationMinutes: number | undefined;
   readonly ignoreAppointment: WithId<Appointment> | undefined;
 }
 
@@ -30,11 +32,17 @@ export interface ManualTimeNotOfferedOptions {
  * @returns True once `$find` has answered without offering the time, or refused to search it.
  */
 export function useManualTimeNotOffered(options: ManualTimeNotOfferedOptions): boolean {
-  const { proposal, service, combination, ignoreAppointment } = options;
+  const { proposal, service, combination, visitTypeDurationMinutes, ignoreAppointment } = options;
+  const otherLength =
+    proposal !== undefined &&
+    visitTypeDurationMinutes !== undefined &&
+    getDurationMinutes(proposal) !== visitTypeDurationMinutes;
   const range = useMemo(
     () =>
-      proposal?.start && proposal.end ? { start: new Date(proposal.start), end: new Date(proposal.end) } : undefined,
-    [proposal]
+      !otherLength && proposal?.start && proposal.end
+        ? { start: new Date(proposal.start), end: new Date(proposal.end) }
+        : undefined,
+    [proposal, otherLength]
   );
   const answer = useProposedAppointments({
     service,
@@ -45,6 +53,9 @@ export function useManualTimeNotOffered(options: ManualTimeNotOfferedOptions): b
     ignoreAppointment,
   });
 
+  if (otherLength) {
+    return true;
+  }
   if (!proposal || answer.requestCount === 0 || answer.loading) {
     return false;
   }
