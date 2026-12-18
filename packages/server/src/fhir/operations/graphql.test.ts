@@ -12,7 +12,7 @@ import { registerNew } from '../../auth/register';
 import { loadTestConfig } from '../../config/loader';
 import { DatabaseMode, getDatabasePool } from '../../database';
 import { getCacheRedis } from '../../redis';
-import { addTestUser, createTestProject, withTestContext } from '../../test.setup';
+import { addTestClient, createTestProject, withTestContext } from '../../test.setup';
 import { Repository } from '../repo';
 import * as searchFile from '../search';
 import { normalizeShardId, PLACEHOLDER_SHARD_ID } from '../sharding';
@@ -112,7 +112,7 @@ describe('GraphQL', () => {
       });
 
       // Invite Bob with the access policy
-      const bobRegistration = await addTestUser(aliceRegistration.project, {
+      const bobRegistration = await addTestClient(aliceRegistration.project, {
         accessPolicy: {
           resourceType: 'AccessPolicy',
           resource: [
@@ -1050,7 +1050,7 @@ describe('GraphQL', () => {
       });
       hasId(obs);
 
-      const { accessToken: restrictedAccessToken } = await addTestUser(project, {
+      const { accessToken: restrictedAccessToken } = await addTestClient(project, {
         accessPolicy: {
           resourceType: 'AccessPolicy',
           resource: [
@@ -1061,7 +1061,7 @@ describe('GraphQL', () => {
         },
       });
 
-      const { accessToken: hiddenBodySiteAccessToken } = await addTestUser(project, {
+      const { accessToken: hiddenBodySiteAccessToken } = await addTestClient(project, {
         accessPolicy: {
           resourceType: 'AccessPolicy',
           resource: [

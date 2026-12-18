@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
-import { addTestUser, createBotMembership, createTestProject, withTestContext } from '../../test.setup';
+import { addTestClient, createBotMembership, createTestProject, withTestContext } from '../../test.setup';
 
 const IMPLEMENTATION_URL = 'https://medplum.com/fhir/StructureDefinition/operationDefinition-implementation';
 
@@ -246,12 +246,12 @@ describe('Custom operation', () => {
     expect(res3).toHaveStatus(201);
 
     const scope = 'openid user/Bot.rs user/OperationDefinition.rs';
-    const user = await withTestContext(() => addTestUser(project, { scope }));
+    const caller = await withTestContext(() => addTestClient(project, { scope }));
     const warnSpy = vi.spyOn(Logger.prototype, 'warn');
     try {
       const res4 = await request(app)
         .post('/fhir/R4/$scope-operation')
-        .set('Authorization', 'Bearer ' + user.accessToken)
+        .set('Authorization', 'Bearer ' + caller.accessToken)
         .set('Content-Type', ContentType.FHIR_JSON)
         .send({});
       expect(res4).toHaveStatus(200);
@@ -262,8 +262,8 @@ describe('Custom operation', () => {
         {
           botId: bot.id,
           runAsProject: project.id,
-          callerMembership: getReferenceString(user.membership),
-          callerProfile: getReferenceString(user.profile),
+          callerMembership: getReferenceString(caller.membership),
+          callerProfile: getReferenceString(caller.client),
           scope,
           launch: undefined,
           entryPoint: 'custom-operation',

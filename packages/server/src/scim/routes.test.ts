@@ -21,7 +21,7 @@ import { registerNew } from '../auth/register';
 import { loadTestConfig } from '../config/loader';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
-import { addTestUser, withTestContext } from '../test.setup';
+import { addTestClient, addTestUser, withTestContext } from '../test.setup';
 
 describe('SCIM Routes', () => {
   const app = express();
@@ -437,11 +437,11 @@ describe('SCIM Routes', () => {
       return reg;
     });
 
-    // Add another user
-    // This user is a super admin
-    // This user is not a project admin
+    // Add another client
+    // This client is a super admin
+    // This client is not a project admin
     // They should still be allowed to use SCIM
-    const { accessToken } = await addTestUser(registration.project);
+    const { accessToken } = await addTestClient(registration.project);
 
     const res = await request(app)
       .get(`/scim/v2/Users`)

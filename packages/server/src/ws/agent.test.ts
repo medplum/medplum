@@ -29,7 +29,7 @@ import { heartbeat } from '../heartbeat';
 import { globalLogger } from '../logger';
 import * as redisModule from '../redis';
 import { getCacheRedis } from '../redis';
-import { addTestUser, createTestProject, initTestAuth, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, initTestAuth, withTestContext } from '../test.setup';
 
 const app = express();
 let config: ServerConfig;
@@ -193,20 +193,20 @@ describe('Agent WebSockets', () => {
     expect(res3.status).toBe(201);
 
     const scope = 'openid user/Agent.rs user/Bot.rs';
-    const user = await withTestContext(() => addTestUser(project, { scope }));
+    const caller = await withTestContext(() => addTestClient(project, { scope }));
 
     const warnSpy = vi.spyOn(Logger.prototype, 'warn');
     try {
       await request(server)
         .ws('/ws/agent')
         .sendText(
-          JSON.stringify({ type: 'agent:connect:request', accessToken: user.accessToken, agentId: res3.body.id })
+          JSON.stringify({ type: 'agent:connect:request', accessToken: caller.accessToken, agentId: res3.body.id })
         )
         .expectText('{"type":"agent:connect:response"}')
         .sendText(
           JSON.stringify({
             type: 'agent:transmit:request',
-            accessToken: user.accessToken,
+            accessToken: caller.accessToken,
             channel: 'test',
             remote: '0.0.0.0:57000',
             contentType: ContentType.TEXT,
@@ -225,8 +225,8 @@ describe('Agent WebSockets', () => {
         {
           botId: bot.id,
           runAsProject: project.id,
-          callerMembership: getReferenceString(user.membership),
-          callerProfile: getReferenceString(user.profile),
+          callerMembership: getReferenceString(caller.membership),
+          callerProfile: getReferenceString(caller.client),
           scope,
           launch: undefined,
           entryPoint: 'agent',

@@ -25,7 +25,7 @@ import { loadTestConfig } from '../../config/loader';
 import type { ServerConfig } from '../../config/utils';
 import { getUserByEmailWithoutProject } from '../../oauth/utils';
 import {
-  addTestUser,
+  addTestClient,
   createTestProject,
   getSuperAdminAccessToken,
   getSuperAdminTestProject,
@@ -80,7 +80,7 @@ describe('Project $init', () => {
 
   test('Success', async () => {
     const { project: userProject } = await createTestProject();
-    const { accessToken: userAccessToken } = await withTestContext(() => addTestUser(userProject));
+    const { accessToken: userAccessToken } = await withTestContext(() => addTestClient(userProject));
 
     const projectName = 'Test Init Project ' + randomUUID();
     const owner = await createServerUser();
@@ -255,7 +255,7 @@ describe('Project $init', () => {
 
   test('Defaults to no owner and applies defaultProjectSystemSetting', async () => {
     const { project: superAdminProject } = await createTestProject({ superAdmin: true });
-    const { accessToken } = await withTestContext(() => addTestUser(superAdminProject));
+    const { accessToken } = await withTestContext(() => addTestClient(superAdminProject));
 
     const originalDefaultProjectSystemSetting = config.defaultProjectSystemSetting;
     config.defaultProjectSystemSetting = [{ name: 'searchTokenColumns', valueBoolean: true }];

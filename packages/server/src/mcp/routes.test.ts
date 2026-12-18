@@ -21,7 +21,7 @@ import type { Server } from 'http';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../app';
 import { getConfig, loadTestConfig } from '../config/loader';
-import { addTestUser, createTestProject, initTestAuth } from '../test.setup';
+import { addTestClient, createTestProject, initTestAuth } from '../test.setup';
 
 describe('MCP Routes', () => {
   const app = express();
@@ -300,7 +300,7 @@ describe('MCP Routes', () => {
   test.each<string>(['stream', 'sse'])('MCP with %s transport On-Behalf-Of', async (transportType: string) => {
     const TransportClass = transportType === 'stream' ? StreamableHTTPClientTransport : SSEClientTransport;
     const admin = await createTestProject({ withAccessToken: true, membership: { admin: true } });
-    const member = await addTestUser(admin.project, {
+    const member = await addTestClient(admin.project, {
       accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'Observation' }] },
     });
 

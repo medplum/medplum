@@ -251,15 +251,15 @@ async function loginTestClient(
  * @param options - Optional access policy for the membership and SMART scope for the login.
  * @param options.accessPolicy - Access policy to create and assign to the membership.
  * @param options.scope - Login scope. Defaults to `openid`.
- * @returns The client and an access token for it.
+ * @returns The client, its membership, and an access token for it.
  */
 export async function addTestClient(
   project: WithId<Project>,
   options?: { accessPolicy?: Partial<AccessPolicy>; scope?: string }
-): Promise<{ client: WithId<ClientApplication>; accessToken: string }> {
+): Promise<{ client: WithId<ClientApplication>; membership: WithId<ProjectMembership>; accessToken: string }> {
   const { client, membership } = await createTestClientMembership(project, { accessPolicy: options?.accessPolicy });
   const { accessToken } = await loginTestClient(client, membership, options?.scope ?? 'openid');
-  return { client, accessToken };
+  return { client, membership, accessToken };
 }
 
 export async function createTestClient(options?: TestProjectOptions): Promise<WithId<ClientApplication>> {
@@ -321,6 +321,20 @@ export async function getSuperAdminAccessToken(): Promise<string> {
   return accessToken;
 }
 
+/**
+ * Invites a new User to an existing project and logs it in with a password.
+ * Prefer `addTestClient` when the test only needs another member with an access policy or a SMART scope:
+ * it is faster and creates no User, profile, or password. Use `addTestUser` only when the test depends on a real
+ * User, for example its email or password, a Practitioner or Patient profile, `%profile` or `%patient` in an
+ * access policy, MFA, `/auth/me`, or acting on behalf of a user.
+ * @param project - The project to add the user to.
+ * @param options - Optional access policy, profile resource type, and login scope.
+ * @param options.accessPolicy - Access policy to create and assign to the membership.
+ * @param options.resourceType - Profile resource type. Defaults to `Practitioner` (a server-scoped User).
+ * `Patient` creates a project-scoped User.
+ * @param options.scope - Login scope. Defaults to `openid`.
+ * @returns The invited User, profile, and membership, and an access token for the User.
+ */
 export async function addTestUser(
   project: WithId<Project>,
   options?: {

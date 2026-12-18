@@ -11,7 +11,7 @@ import zlib from 'zlib';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import { getBinaryStorage } from '../storage/loader';
-import { addTestUser, createTestProject, initTestAuth, streamToString } from '../test.setup';
+import { addTestClient, createTestProject, initTestAuth, streamToString } from '../test.setup';
 import { DEFAULT_ACCESS_POLICIES } from './default-access-policies';
 
 const app = express();
@@ -131,7 +131,7 @@ describe('Binary', () => {
 
   test('Raw update runs writeConstraint', async () => {
     const { project } = await createTestProject();
-    const member = await addTestUser(project, {
+    const member = await addTestClient(project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
         resource: [
@@ -395,7 +395,7 @@ describe('Binary', () => {
 
   test('Default Practitioner policy can create Binaries but not replace or delete them', async () => {
     const { project } = await createTestProject();
-    const member = await addTestUser(project, {
+    const member = await addTestClient(project, {
       accessPolicy: { resourceType: 'AccessPolicy', ...DEFAULT_ACCESS_POLICIES.Practitioner() },
     });
     const auth = 'Bearer ' + member.accessToken;

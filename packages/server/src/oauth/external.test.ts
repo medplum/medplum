@@ -14,7 +14,7 @@ import { getConfig, loadTestConfig } from '../config/loader';
 import type { MedplumExternalAuthConfig } from '../config/types';
 import type { SystemRepository } from '../fhir/repo';
 import { getProjectSystemRepo } from '../fhir/repo';
-import { addTestUser, createTestProject } from '../test.setup';
+import { addTestClient, createTestProject } from '../test.setup';
 import { mockFetchJson } from '../test.setup.fetch';
 
 // RFC 7662 - External auth
@@ -183,7 +183,7 @@ describe('External auth', () => {
         },
       },
     });
-    const { profile } = await addTestUser(project);
+    const { client: onBehalfOf } = await addTestClient(project);
     await withExternalAuthProviders(undefined, async () => {
       fetchMock.mockImplementationOnce(() => mockFetchJson({ keys: [publicJwk] }));
 
@@ -198,13 +198,13 @@ describe('External auth', () => {
         .post(`/projects/${project.id}/fhir/R4/Patient`)
         .set('Authorization', 'Bearer ' + jwt)
         .set('X-Medplum', 'extended')
-        .set('X-Medplum-On-Behalf-Of', getReferenceString(profile))
+        .set('X-Medplum-On-Behalf-Of', getReferenceString(onBehalfOf))
         .send({ resourceType: 'Patient' });
 
       expect(res).toHaveStatus(201);
       expect(res.body.meta.project).toBe(project.id);
       expect(res.body.meta.author.reference).toBe(getReferenceString(client));
-      expect(res.body.meta.onBehalfOf.reference).toBe(getReferenceString(profile));
+      expect(res.body.meta.onBehalfOf.reference).toBe(getReferenceString(onBehalfOf));
     });
   });
 
