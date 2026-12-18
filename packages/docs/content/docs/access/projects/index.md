@@ -54,7 +54,7 @@ Configuring project linking is a two-step process that requires super-admin acce
 
 Create a new [`Project`](/docs/api/fhir/medplum/project) that will hold the shared resources. This project will not be used directly by end users — it exists solely as a container for shared content.
 
-**Always set `exportedResourceType`** on the shared project to list the resource types visible to linked projects. Until Medplum v6, omitting `exportedResourceType` makes **all resource types in the shared project accessible**. Starting in v6, omitting it exports **no** resource types; see [the v6 change](#exported-resource-types-v6).
+**Always set `exportedResourceType`** on the shared project to list the resource types visible to linked projects. A shared project that omits `exportedResourceType` exports **no** resource types; see [the v6 change](#exported-resource-types-v6).
 
 ```json
 {
@@ -88,14 +88,14 @@ A project can link to multiple shared projects by adding multiple entries to the
 
 - **Read-only**: Users in a target project can read and search resources from linked projects, but cannot create, update, or delete them.
 - **Transparent**: Linked resources appear seamlessly in search results alongside local resources — no special handling is required in queries.
-- **Scoped by `exportedResourceType`**: Only the resource types listed in the shared project's `exportedResourceType` are visible to linked projects. Until Medplum v6, a shared project that omits `exportedResourceType` exports all resource types; starting in v6, it exports none.
+- **Scoped by `exportedResourceType`**: Only the resource types listed in the shared project's `exportedResourceType` are visible to linked projects. A shared project that omits `exportedResourceType` exports none.
 - **Project-admin resources are excluded**: Administrative resource types (e.g., `ProjectMembership`, `ClientApplication`) from a linked project are never visible to users in the target project, regardless of `exportedResourceType`.
 
 ### Omitted `exportedResourceType` Exports Nothing in Medplum v6 {#exported-resource-types-v6}
 
 {{< warning title="Breaking change in Medplum v6" >}}
 
-Starting in Medplum v6, a shared project that omits `exportedResourceType` exports **no** resource types to the projects that link to it. Until then, it exports every resource type.
+Starting in Medplum v6, a shared project that omits `exportedResourceType` exports **no** resource types to the projects that link to it. Before v6, it exported every resource type.
 
 {{< /warning >}}
 
@@ -109,7 +109,7 @@ Projects that link to an affected shared project lose access to its resources:
 - Requests from memberships whose access policy lives in the shared project fail with `Invalid access policy configuration`, unless the list includes `AccessPolicy`.
 - [Crons that run a Bot from the shared project](/docs/bots/bot-cron-job#running-a-bot-from-a-linked-project) stop running, unless the list includes `Bot`.
 
-To find affected shared projects before upgrading, look for this server warning. It names the shared project in `linkedProjectId`, and is logged at most once an hour per server process whenever a request reads through a shared project that omits `exportedResourceType`:
+To find affected shared projects before upgrading, look for this warning from your pre-v6 servers. v6 servers no longer log it. It names the shared project in `linkedProjectId`, and is logged at most once an hour per server process whenever a request reads through a shared project that omits `exportedResourceType`:
 
 ```text
 Linked project does not set exportedResourceType; Medplum v6 will export no resource types from it
@@ -172,7 +172,7 @@ You can also inspect `resource.meta.project` on any returned resource to determi
 
 {{< warning title="Always set `exportedResourceType`" >}}
 
-**Always specify `exportedResourceType` on shared projects.** Until Medplum v6, if this field is omitted, _every_ resource type in the shared project is visible to all linked projects — including any resource types added in the future. This is an easy source of unintended data exposure. Starting in v6, omitting it exports nothing, which breaks the linked projects instead; see [the v6 change](#exported-resource-types-v6).
+**Always specify `exportedResourceType` on shared projects.** If this field is omitted, the shared project exports nothing, and linked projects lose access to its resources; see [the v6 change](#exported-resource-types-v6).
 
 Define the exact set of resource types that linked projects need and nothing more:
 

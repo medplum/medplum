@@ -197,7 +197,10 @@ describe('AsyncJob/$cancel', () => {
     let linkedToken: string;
 
     beforeAll(async () => {
-      ({ project } = await createTestProject({ membership: { admin: true } }));
+      ({ project } = await createTestProject({
+        project: { exportedResourceType: ['AsyncJob'] },
+        membership: { admin: true },
+      }));
       requester = await addTestUser(project);
       otherMember = await addTestUser(project, {
         accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: '*' }] },

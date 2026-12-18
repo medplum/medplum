@@ -189,6 +189,7 @@ export interface AgentAccessFixture {
 
 export async function createAgentAccessFixture(): Promise<AgentAccessFixture> {
   const { project, repo, accessToken } = await createTestProject({
+    project: { exportedResourceType: ['Agent'] },
     membership: { admin: true },
     withRepo: true,
     withAccessToken: true,
