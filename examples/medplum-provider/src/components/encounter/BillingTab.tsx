@@ -313,13 +313,13 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
       setSubmitting(true);
       try {
         const saved = await generateClaim(coverageRefs);
-        const result = await medplum.post<Resource>(medplum.fhirUrl('Claim', saved.id, operation), {
+        const result = await medplum.post<WithId<Resource>>(medplum.fhirUrl('Claim', saved.id, operation), {
           resourceType: 'Parameters',
           parameter: [],
         });
         showNotification({ title: successTitle, message: successMessage, color: 'green' });
         if (result?.resourceType === 'ClaimResponse') {
-          setClaimResponse(result as WithId<ClaimResponse>);
+          setClaimResponse(result);
         } else {
           await fetchClaimResponse();
         }

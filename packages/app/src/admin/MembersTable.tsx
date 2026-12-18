@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Group, SegmentedControl, Text, TextInput, VisuallyHidden } from '@mantine/core';
 import { useDebouncedCallback } from '@mantine/hooks';
-import type { SearchRequest } from '@medplum/core';
+import type { SearchRequest, WithId } from '@medplum/core';
 import { deepEquals } from '@medplum/core';
 import type { Bundle, Project, ProjectMembership, Resource, User } from '@medplum/fhirtypes';
 import type { SearchControlAdditionalColumn, SearchLoadEvent } from '@medplum/react';
@@ -70,7 +70,7 @@ export function MemberTable(props: MemberTableProps): JSX.Element {
       return;
     }
     medplum
-      .get<{ project: Project }>(`admin/projects/${projectId}`)
+      .get<{ project: WithId<Project> }>(`admin/projects/${projectId}`)
       .then((result) => setAllowedMfaMethods(getAllowedMfaMethods(result.project?.setting)))
       .catch(() => setAllowedMfaMethods(undefined));
   }, [medplum, projectId, showMfaEnrollment]);

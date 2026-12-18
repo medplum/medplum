@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Button, Title } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
-import type { InternalSchemaElement } from '@medplum/core';
+import type { InternalSchemaElement, WithId } from '@medplum/core';
 import { deepClone, getElementDefinition, normalizeErrorString } from '@medplum/core';
 import type { Project, ProjectSetting } from '@medplum/fhirtypes';
 import { ResourcePropertyInput, useMedplum } from '@medplum/react';
@@ -13,7 +13,7 @@ import { getProjectId } from '../utils';
 export function SettingsPage(): JSX.Element {
   const medplum = useMedplum();
   const projectId = getProjectId(medplum);
-  const projectDetails = medplum.get<{ project: Project }>(`admin/projects/${projectId}`).read();
+  const projectDetails = medplum.get<{ project: WithId<Project> }>(`admin/projects/${projectId}`).read();
   const [schemaLoaded, setSchemaLoaded] = useState(false);
   const [settings, setSettings] = useState<ProjectSetting[] | undefined>();
 
