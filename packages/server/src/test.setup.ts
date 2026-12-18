@@ -343,8 +343,8 @@ export async function addTestUser(
 
   const email = randomUUID() + '@example.com';
   const password = randomUUID();
-  const { inviteUser } = await import('./admin/invite');
-  const inviteResponse = await inviteUser({
+  const { inviteUserForTestsOnly } = await import('./admin/invite');
+  const inviteResponse = await inviteUserForTestsOnly({
     project,
     email,
     password,

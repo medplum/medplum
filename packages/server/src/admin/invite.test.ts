@@ -47,7 +47,8 @@ import {
   setupRecaptchaMock,
   withTestContext,
 } from '../test.setup';
-import { inviteUser } from './invite';
+import type { ServerInviteRequest } from './invite';
+import { inviteUser, inviteUserForTestsOnly } from './invite';
 
 const { mockCreateTransport } = vi.hoisted(() => {
   const mockSendMail = vi.fn().mockResolvedValue(undefined);
@@ -2678,4 +2679,16 @@ describe('Admin Invite', () => {
     expect(res).toHaveStatus(400);
     expect(res.body).toMatchObject(badRequest('Email domain is not allowed for this project', 'email'));
   });
+});
+
+test('inviteUserForTestsOnly only runs in tests and rejects upsert', async () => {
+  const request = { upsert: true } as ServerInviteRequest;
+  await expect(inviteUserForTestsOnly(request)).rejects.toThrow('inviteUserForTestsOnly does not support upsert');
+
+  vi.stubEnv('NODE_ENV', 'production');
+  try {
+    await expect(inviteUserForTestsOnly(request)).rejects.toThrow('inviteUserForTestsOnly is for tests only');
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
