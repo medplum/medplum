@@ -2672,32 +2672,32 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     }
 
     if (onProgress) {
-      return this.uploadwithProgress(url, data, contentType, onProgress, requestOptions);
+      return this.uploadwithProgress<WithId<Binary>>(url, data, contentType, onProgress, requestOptions);
     }
-    return this.post(url, data, contentType, requestOptions);
+    return this.post<WithId<Binary>>(url, data, contentType, requestOptions);
   }
 
-  uploadwithProgress(
+  uploadwithProgress<T = unknown>(
     url: URL,
     data: BinarySource,
     contentType: string,
     onProgress: (e: ProgressEvent) => void,
     options?: MedplumRequestOptions
-  ): Promise<any> {
-    return new Promise((resolve, reject) => {
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
 
       // Ensure the 'abort' event listener is removed from the signal to prevent memory leaks,
       // especially in scenarios where there is a long-lived signal across multiple requests.
       const handleSignalAbort = (): void => xhr.abort();
       options?.signal?.addEventListener('abort', handleSignalAbort);
-      const sendResult = (result: any): void => {
+      const sendResult = (result: unknown): void => {
         options?.signal?.removeEventListener('abort', handleSignalAbort);
 
         if (result instanceof Error) {
           reject(result);
         } else {
-          resolve(result);
+          resolve(result as T);
         }
       };
 
@@ -2960,7 +2960,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns The result of the delete operation.
    */
-  async deleteResource(resourceType: ResourceType, id: string, options?: MedplumRequestOptions): Promise<any> {
+  async deleteResource(resourceType: ResourceType, id: string, options?: MedplumRequestOptions): Promise<unknown> {
     this.deleteCacheEntry(this.fhirResourceUrl(resourceType, id).toString());
     this.invalidateSearches(resourceType);
     const result = await this.delete(this.fhirResourceUrl(resourceType, id), options);
