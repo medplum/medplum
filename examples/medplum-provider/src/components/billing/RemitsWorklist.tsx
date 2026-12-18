@@ -598,11 +598,7 @@ function RemitPayment(props: { readonly remit: WithId<PaymentReconciliation> }):
           value={
             <Stack gap={4} align="flex-start">
               <DepositBadge remit={remit} />
-              {depositNote && (
-                <Text size="sm">
-                  {depositNote}
-                </Text>
-              )}
+              {depositNote && <Text size="sm">{depositNote}</Text>}
             </Stack>
           }
         />

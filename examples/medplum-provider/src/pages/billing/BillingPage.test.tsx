@@ -375,7 +375,10 @@ describe('BillingPage', () => {
       const remitNav = screen.getByRole('navigation', { name: 'Remittance views' });
       expect(within(remitNav).getByText('Posting')).toBeInTheDocument();
       expect(within(remitNav).getByText('Deposit')).toBeInTheDocument();
-      expect(within(remitNav).getByRole('link', { name: /All Open Remittances/ })).toHaveAttribute('aria-current', 'page');
+      expect(within(remitNav).getByRole('link', { name: /All Open Remittances/ })).toHaveAttribute(
+        'aria-current',
+        'page'
+      );
       expect(await screen.findByText(/EFT 1AET928451/)).toBeInTheDocument();
       expect(screen.getByText('Partially posted', { selector: '.mantine-Badge-label' })).toBeInTheDocument();
       expect(screen.getByText('Posting error', { selector: '.mantine-Badge-label' })).toBeInTheDocument();

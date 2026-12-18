@@ -452,13 +452,7 @@ export function ClaimLinesEditor(
     readonly lineNotice?: (item: ClaimItem) => ReactNode;
   }
 ): JSX.Element {
-  const {
-    claim,
-    onChange,
-    lineName = 'Line',
-    title = 'Procedures, Services, and Supplies',
-    lineNotice,
-  } = props;
+  const { claim, onChange, lineName = 'Line', title = 'Procedures, Services, and Supplies', lineNotice } = props;
   const medplum = useMedplum();
   const profile = useMedplumProfile();
   const [focusNewLine, focusLineOnRender] = useFocusOnAdd();
