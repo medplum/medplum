@@ -159,7 +159,7 @@ export function SignInForm(props: SignInFormProps): JSX.Element {
     if (loginCode && isUUID(loginCode) && !loginRequested.current && !login && !isSignedInWith(medplum, loginCode)) {
       loginRequested.current = true;
       medplum
-        .get('auth/login/' + encodeURIComponent(loginCode))
+        .get<LoginAuthenticationResponse>('auth/login/' + encodeURIComponent(loginCode))
         .then(handleAuthResponse)
         .catch((err: unknown) => showNotification({ color: 'red', message: normalizeErrorString(err) }));
     }

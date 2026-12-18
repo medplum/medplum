@@ -38,7 +38,7 @@ const medplum = new MedplumClient({
   clientSecret: MY_CLIENT_SECRET,
 });
 
-const preAuthResult = await medplum.post(
+const preAuthResult = await medplum.post<{ preAuthorizedCode: string }>(
   'auth/preauthorize',
   {
     clientId: MY_CLIENT_ID,
