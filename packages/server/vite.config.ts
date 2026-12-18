@@ -36,6 +36,7 @@ const serialTestFiles = [
 
   // Migrations that rewrite every Project
   'src/migrations/data/v59.test.ts',
+  'src/migrations/data/v61.test.ts',
 ];
 
 /**
