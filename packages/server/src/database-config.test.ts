@@ -124,56 +124,6 @@ describe('Database config', () => {
     );
   });
 
-  test('RDS proxy', async () => {
-    const config = await loadConfig('file:test.config.json');
-    expect(config).toBeDefined();
-    expect(config.baseUrl).toBeDefined();
-    expect(config.database).toBeDefined();
-
-    const configCopy = deepClone(config);
-    configCopy.databaseProxyEndpoint = 'test';
-    delete configCopy.database.ssl;
-
-    const databaseConfig = configCopy.database;
-    const warnSpy = vi.spyOn(globalLogger, 'warn').mockImplementation(() => {});
-
-    await initDatabase(configCopy);
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('databaseProxyEndpoint is deprecated'));
-    expect(poolConfigs).toHaveLength(1);
-    expect(poolConfigs[0]).toEqual(
-      expect.objectContaining({
-        host: configCopy.databaseProxyEndpoint,
-        port: databaseConfig.port,
-        password: databaseConfig.password,
-        database: databaseConfig.dbname,
-        user: databaseConfig.username,
-        ssl: { require: true },
-      })
-    );
-  });
-
-  test('RDS proxy preserves existing SSL config', async () => {
-    const config = await loadTestConfig();
-    config.databaseProxyEndpoint = 'test';
-    config.database.ssl = {
-      ca: '__THIS_SHOULD_BE_A_PEM_FILE__',
-      rejectUnauthorized: true,
-    };
-
-    await initDatabase(config);
-
-    expect(poolConfigs[0]).toEqual(
-      expect.objectContaining({
-        host: config.databaseProxyEndpoint,
-        ssl: {
-          ca: '__THIS_SHOULD_BE_A_PEM_FILE__',
-          rejectUnauthorized: true,
-          require: true,
-        },
-      })
-    );
-  });
-
   test('Custom pool settings', async () => {
     const config = await loadTestConfig();
     config.database.maxConnections = 20;
