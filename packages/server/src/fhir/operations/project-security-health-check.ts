@@ -304,7 +304,7 @@ async function loadSecurityCheckInput(
       ),
     ]);
 
-  const profiles = await readPersonProfiles(systemRepo, project, [
+  const profiles = await readPersonProfiles(project, [
     ...memberships,
     ...patientAdmins,
     ...patientsWithoutPolicy.memberships,
@@ -417,13 +417,11 @@ async function readStaffUsers(systemRepo: SystemRepository, memberships: Project
  * Reads the current Patient, Practitioner and RelatedPerson profile of each membership.
  * Profiles are read in one batch through a repository limited to the project and its linked projects, so a profile
  * from any other project is left out.
- * @param systemRepo - The system repository, used to read the linked projects.
  * @param project - The checked project.
  * @param memberships - The memberships to read profiles for.
  * @returns The profiles that could be read.
  */
 async function readPersonProfiles(
-  systemRepo: SystemRepository,
   project: WithId<Project>,
   memberships: ProjectMembership[]
 ): Promise<WithId<PersonProfile>[]> {
@@ -437,7 +435,7 @@ async function readPersonProfiles(
   if (references.length === 0) {
     return [];
   }
-  using repo = getRepoForProjects(await getAllowedProjects(project, systemRepo));
+  using repo = getRepoForProjects(await getAllowedProjects(project));
   const results = await repo.readReferences<PersonProfile>(references);
   return results.filter((r): r is WithId<PersonProfile> => !(r instanceof Error));
 }
