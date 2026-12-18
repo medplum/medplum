@@ -202,6 +202,25 @@ describe('FHIR Router', () => {
     expect(res2).toMatchObject(preconditionFailed);
   });
 
+  test('Delete with precondition', async () => {
+    const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+
+    const [res1] = await router.handleRequest(
+      { ...makeSimpleRequest('DELETE', `/Patient/${patient.id}`), headers: { 'if-match': 'W/"incorrect"' } },
+      repo
+    );
+    expect(res1).toMatchObject(preconditionFailed);
+
+    const [res2] = await router.handleRequest(
+      {
+        ...makeSimpleRequest('DELETE', `/Patient/${patient.id}`),
+        headers: { 'if-match': `W/"${patient.meta?.versionId}"` },
+      },
+      repo
+    );
+    expect(res2).toMatchObject(allOk);
+  });
+
   test('Search by post', async () => {
     const [res, bundle] = await router.handleRequest(
       makeSimpleRequest('POST', '/Patient/_search', { name: 'Simpson' }),
@@ -298,6 +317,20 @@ describe('FHIR Router', () => {
     );
     expect(res4).toMatchObject(badRequest('Invalid patch body'));
     expect(patient4).toBeUndefined();
+
+    const [res5, patient5] = await router.handleRequest(
+      makeSimpleRequest('PATCH', `/Patient/${patient?.id}`, [{ op: 'replace', path: '/resourceType', value: 'Basic' }]),
+      repo
+    );
+    expect(res5).toMatchObject(badRequest('Patch cannot change resource type'));
+    expect(patient5).toBeUndefined();
+
+    const [res6, patient6] = await router.handleRequest(
+      makeSimpleRequest('PATCH', `/Patient/${patient?.id}`, [{ op: 'replace', path: '/id', value: randomUUID() }]),
+      repo
+    );
+    expect(res6).toMatchObject(badRequest('Patch cannot change resource ID'));
+    expect(patient6).toBeUndefined();
   });
 
   test('Conditional PATCH', async () => {

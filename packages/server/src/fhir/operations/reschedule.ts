@@ -7,13 +7,18 @@ import {
   badRequest,
   createReference,
   extractServiceTypeReferences,
+  getExtension,
   isDefined,
-  isReference,
+  MEDPLUM_VERSION,
+  OccurrenceChangedExtensionURI,
   OperationOutcomeError,
+  preconditionFailed,
+  RecurrenceIdExtensionURI,
   serviceTypeOffersService,
   setPrimaryProvider,
 } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
+import { parseIfMatchHeader } from '@medplum/fhir-router';
 import type { Appointment, AppointmentParticipant, Reference, Schedule, Slot } from '@medplum/fhirtypes';
 import assert from 'node:assert';
 import { getAuthenticatedContext } from '../../context';
@@ -21,16 +26,33 @@ import { addMinutes } from '../../util/date';
 import { copyPaths, getPath, withPath, withPaths } from '../../util/withpath';
 import type { Repository } from '../repo';
 import { makeOperationDefinition } from './definitions';
+import { alignmentFromParameters, isAlignedToGrid } from './utils/alignment';
 import { buildOutputParameters, parseInputParameters } from './utils/parameters';
 import {
   assertAllLoaded,
+  assertScheduleReference,
   buildAppointmentSlots,
   getSchedulingParametersGroup,
-  isAlignedToGrid,
+  getSlotWriterRepo,
+  markSlotsTentative,
   validateAllAvailability,
 } from './utils/scheduling';
 import { extractCommonParameters } from './utils/scheduling-parameters';
 import { uniqueOn } from './utils/terminology';
+
+/**
+ * Marks an `Appointment` whose latest move was made by `$reschedule`, valued with the server
+ * version that handled it.
+ */
+export const SchedulingRescheduledByOperationURI =
+  'https://medplum.com/fhir/StructureDefinition/SchedulingRescheduledByOperation';
+
+/**
+ * Marks an `Appointment` whose latest move skipped the scheduling rules, as written by the
+ * manual reschedule in `@medplum/react-scheduling`. Both URIs are duplicated there.
+ */
+export const SchedulingUnvalidatedRescheduleURI =
+  'https://medplum.com/fhir/StructureDefinition/SchedulingUnvalidatedReschedule';
 
 const rescheduleOperation = makeOperationDefinition(
   { scope: 'instance', resource: 'Appointment' },
@@ -60,8 +82,8 @@ type RescheduleParameters = {
  * Pass the same `schedule` values used to search with Appointment/$find, plus the `start` chosen
  * from the results. The Slot resources are derived from the scheduling parameters rather than
  * submitted, and every attribute of the stored Appointment other than `start`, `end`,
- * `participant` and `slot` is left untouched — including `status`, since the appointment
- * lifecycle belongs to $hold, $confirm, and $cancel.
+ * `participant`, `slot` and `extension` is left untouched — including `status`, since the
+ * appointment lifecycle belongs to $hold, $confirm, and $cancel.
  *
  * The service the move is measured against — the duration it runs for, the grid it aligns to,
  * the buffers around it — is read off the Appointment's own `serviceType`, which must name
@@ -70,6 +92,11 @@ type RescheduleParameters = {
  * left keyed to a type it no longer has. An Appointment recording no service has no scheduling
  * parameters to be measured against at all, and is rejected rather than measured against a
  * service supplied by the caller.
+ *
+ * The move is stamped with `SchedulingRescheduledByOperation`, replacing any marker an earlier
+ * move left. An occurrence of a recurring series moved to a new time is also marked with R5's
+ * `occurrenceChanged`, since it no longer follows the series' pattern; reassigning it to new
+ * Schedules at the same time doesn't mark it.
  *
  * Endpoints:
  *   [fhir base]/Appointment/:id/$reschedule
@@ -82,6 +109,7 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
   const ctx = getAuthenticatedContext();
   const params = parseInputParameters<RescheduleParameters>(rescheduleOperation, req);
   const appointmentId = req.params.id;
+  const ifMatch = parseIfMatchHeader(req.headers?.['if-match']);
 
   const startDate = new Date(params.start);
   if (Number.isNaN(startDate.valueOf())) {
@@ -90,9 +118,7 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
 
   const scheduleRefs: (Reference<Schedule> & { reference: string })[] = [];
   for (const [index, ref] of (arrayify(params.schedule) ?? []).entries()) {
-    if (!isReference<Schedule>(ref, 'Schedule')) {
-      throw new OperationOutcomeError(badRequest('Invalid schedule reference', `Parameters.schedule[${index}]`));
-    }
+    assertScheduleReference(ref, `Parameters.schedule[${index}]`);
     scheduleRefs.push(ref);
   }
   // A Schedule named more than once holds its time once, as $book does for repeated
@@ -102,6 +128,9 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
   const updatedResources = await ctx.repo.withTransaction(
     async (txRepo) => {
       const existingAppointment = await txRepo.readResource<Appointment>('Appointment', appointmentId);
+      if (ifMatch && existingAppointment.meta?.versionId !== ifMatch) {
+        throw new OperationOutcomeError(preconditionFailed);
+      }
       if (existingAppointment.status !== 'pending' && existingAppointment.status !== 'booked') {
         throw new OperationOutcomeError(
           badRequest(`Appointment cannot be rescheduled in '${existingAppointment.status}' status`)
@@ -144,12 +173,11 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
       });
 
       const commonParameters = extractCommonParameters([...parameterGroup.values()]);
+      // The availability-start grid depends on stored free Slots, so validateAllAvailability checks it instead
+      const [firstParameters] = parameterGroup.values();
       if (
-        !isAlignedToGrid(startDate, {
-          interval: commonParameters.alignmentInterval,
-          offset: commonParameters.alignmentOffset,
-          timezone: commonParameters.alignmentTimezone,
-        })
+        firstParameters.get('alignmentAnchor') !== 'availability-start' &&
+        !isAlignedToGrid(startDate, alignmentFromParameters(commonParameters))
       ) {
         throw new OperationOutcomeError(
           badRequest('Start time is not aligned to the scheduling grid', 'Parameters.start')
@@ -165,11 +193,7 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
 
       // A 'pending' appointment holds its time tentatively; keep that after the move
       if (existingAppointment.status === 'pending') {
-        for (const slot of slots) {
-          if (slot.status === 'busy') {
-            slot.status = 'busy-tentative';
-          }
-        }
+        markSlotsTentative(slots);
       }
 
       const existingSlots = await txRepo
@@ -186,12 +210,33 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
 
       await validateAllAvailability(txRepo, withPaths(slots, 'Parameters.schedule'), healthcareService, parameterGroup);
 
+      const slotRepo = getSlotWriterRepo(txRepo);
       const createdSlots = new Array<WithId<Slot>>(slots.length);
       for (const [i, slot] of slots.entries()) {
-        createdSlots[i] = await txRepo.createResource<Slot>(slot);
+        createdSlots[i] = await slotRepo.createResource<Slot>(slot);
       }
+
+      // Replace any earlier reschedule marker, whether from $reschedule or a manual move
+      let extension = [
+        ...(existingAppointment.extension ?? []).filter(
+          (ext) => ext.url !== SchedulingRescheduledByOperationURI && ext.url !== SchedulingUnvalidatedRescheduleURI
+        ),
+        { url: SchedulingRescheduledByOperationURI, valueString: MEDPLUM_VERSION },
+      ];
+
+      // An occurrence of a recurring series moved to a new start no longer follows the series' pattern
+      const isRecurring = Boolean(getExtension(existingAppointment, RecurrenceIdExtensionURI));
+      const startChanged = interval.start.valueOf() !== Date.parse(existingAppointment.start as string);
+      if (isRecurring && startChanged) {
+        extension = [
+          ...extension.filter((ext) => ext.url !== OccurrenceChangedExtensionURI),
+          { url: OccurrenceChangedExtensionURI, valueBoolean: true },
+        ];
+      }
+
       const updatedAppointment = await txRepo.updateResource<Appointment>({
         ...existingAppointment,
+        extension,
         start: interval.start.toISOString(),
         end: interval.end.toISOString(),
         participant,

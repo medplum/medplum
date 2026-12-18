@@ -49,6 +49,15 @@ else
     BRANCH_NAME="dep-upgrades-$DATE"
 fi
 
+# Re-pin packageManager (with its integrity hash) in case ncu bumped it.
+# Node 25+ no longer bundles corepack, so take the hash from the registry instead of `corepack use`.
+pin_package_manager() {
+    local spec integrity
+    spec=$(node -p "require('./package.json').packageManager.split('+')[0]")
+    integrity=$(npm view "$spec" dist.integrity)
+    npm pkg set packageManager="$spec+sha512.$(node -p "Buffer.from(process.argv[1].replace(/^sha512-/, ''), 'base64').toString('hex')" "$integrity")"
+}
+
 # Function to get the last successful step
 get_last_step() {
     local branch=$1
@@ -84,8 +93,7 @@ echo "Last completed step: $LAST_STEP"
 # ioredis - v5.9.x broke BullMQ, holding off on updating until late Jan 2026
 # pdfmake, @types/pdfmake - v0.3.x introduced breaking changes to the API
 # vitest-websocket-mock - Newer versions changed the way they extend vitest, causing typing issues
-# temporal-polyfill - v1.0.5 breaks our tests
-EXCLUDE="ioredis pdfmake @types/pdfmake vitest-websocket-mock temporal-polyfill"
+EXCLUDE="ioredis pdfmake @types/pdfmake vitest-websocket-mock"
 
 # Append any additional excludes from the command line
 if [ -n "$ADDITIONAL_EXCLUDES" ]; then
@@ -98,12 +106,13 @@ fi
 # eslint - version 10 is incompatible with some plugins we use, holding back until we can upgrade all at once and test
 # hibp - version 15 is ESM-only and we can't use it until we configure Jest/Babel to work with ESM packages
 # node-fetch - version 3+ requires ESM, holding back until server supports ESM
-# zod - version 4+ is incompatible with MCP SDK
 # otplib - version 13+ requires ESM, holding back until server supports ESM
 # @mantine/* - version 9 has a few small backwards-incompatible changes, namely affecting at least our `PatientSummary` component, which would make it hard to support both Mantine 8 and 9 simultaneously
 # typescript - v7 needs us to do some work before we can use it
+# undici - version 8 not compatible with node's built-in fetch, e.g. in `safeFetch`
 # vitest - v5 needs to wait until our mock libraries can catch up on compatibility
-MAJOR_EXCLUDE="@types/node @types/node-fetch commander eslint hibp node-fetch npm zod otplib @mantine/* typescript vitest @vitest/coverage-v8 @vitest/ui"
+# @testing-library/jest-dom - v8 requires vitest v5
+MAJOR_EXCLUDE="@types/node @types/node-fetch commander eslint hibp node-fetch npm otplib @mantine/* typescript undici vitest @vitest/coverage-v8 @vitest/ui @testing-library/jest-dom"
 
 if [ "$LAST_STEP" -lt 1 ]; then
     # First, only upgrade patch and minor versions
@@ -117,8 +126,7 @@ if [ "$LAST_STEP" -lt 1 ]; then
     # `enginesNode` makes sure that packages can be run against the node requirement specified in the monorepo "engines.node"
     npx npm-check-updates --workspaces --root --upgrade --no-deprecated --cooldown "$COOLDOWN" --reject "$EXCLUDE" --target minor --enginesNode
 
-    # Re-pin packageManager (with its integrity hash) in case ncu bumped it
-    corepack use $(node -p "require('./package.json').packageManager")
+    pin_package_manager
 
     # Commit and push before running NPM install
     git add -u .
@@ -161,8 +169,7 @@ if [ "$LAST_STEP" -lt 3 ]; then
     # `enginesNode` makes sure that packages can be run against the node requirement specified in the monorepo "engines.node"
     npx npm-check-updates --workspaces --root --upgrade --no-deprecated --cooldown "$COOLDOWN" --reject "$EXCLUDE $MAJOR_EXCLUDE" --target greatest --pre 0 --enginesNode
 
-    # Re-pin packageManager (with its integrity hash) in case ncu bumped it
-    corepack use $(node -p "require('./package.json').packageManager")
+    pin_package_manager
 
     # Check for changes in the working directory
     if git diff --quiet; then

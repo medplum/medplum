@@ -1,0 +1,10 @@
+{{- $key := sha256 (trim .Inner " \n\t\r") -}}
+{{- $light := resources.Get (printf "mermaid/%s-light.svg" $key) -}}
+{{- $dark := resources.Get (printf "mermaid/%s-dark.svg" $key) -}}
+{{- if not (and $light $dark) -}}
+  {{- errorf "mermaid: no prerendered SVG for %s at %s; run scripts/render-mermaid.mjs" $key .Position -}}
+{{- end -}}
+<figure class="mermaid-diagram">
+  <div class="mermaid-light">{{ $light.Content | safeHTML }}</div>
+  <div class="mermaid-dark">{{ $dark.Content | safeHTML }}</div>
+</figure>

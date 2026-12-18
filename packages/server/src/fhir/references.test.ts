@@ -1,8 +1,18 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { createReference, getReferenceString } from '@medplum/core';
-import type { Login, Patient, Project, Questionnaire, ServiceRequest, UserConfiguration } from '@medplum/fhirtypes';
+import { createReference, getReferenceString, sortStringArray } from '@medplum/core';
+import type {
+  Login,
+  Patient,
+  PatientLink,
+  Project,
+  ProjectMembership,
+  ProjectMembershipAccess,
+  Reference,
+  ServiceRequest,
+  UserConfiguration,
+} from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import { initAppServices, shutdownApp } from '../app';
 import { registerNew } from '../auth/register';
@@ -12,7 +22,10 @@ import { createTestProject, withTestContext } from '../test.setup';
 import { getRepoForLogin } from './accesspolicy';
 import type { ReferenceTableRow } from './lookups/reference';
 import { ReferenceTable } from './lookups/reference';
+import { validateResourceReferences } from './references';
+import type { Repository } from './repo';
 import { getGlobalSystemRepo, getProjectSystemRepo } from './repo';
+import { loadStructureDefinitions } from './structure';
 
 describe('Reference checks', () => {
   beforeAll(async () => {
@@ -98,14 +111,18 @@ describe('Reference checks', () => {
         password: randomUUID(),
       });
 
-      const { membership: membership2, project: project2 } = await registerNew({
+      const globalSystemRepo = getGlobalSystemRepo();
+      const { membership: membership2, project: originalProject2 } = await registerNew({
         firstName: randomUUID(),
         lastName: randomUUID(),
         projectName: randomUUID(),
         email: randomUUID() + '@example.com',
         password: randomUUID(),
       });
-      const globalSystemRepo = getGlobalSystemRepo();
+      const project2 = await globalSystemRepo.updateResource({
+        ...originalProject2,
+        exportedResourceType: ['Patient'],
+      });
       const updatedProject = await globalSystemRepo.updateResource({
         ...project,
         checkReferencesOnWrite: true,
@@ -222,28 +239,28 @@ describe('Reference checks', () => {
       // User reference should validate
       membership = await repo.updateResource({ ...membership, invitedBy: createReference(user) });
       expect(membership.invitedBy?.reference).toStrictEqual(getReferenceString(user));
-    }));
 
-  test('Check references with non-literal reference', () =>
-    withTestContext(async () => {
-      const { repo } = await createTestProject({
-        project: { checkReferencesOnWrite: true },
-        withRepo: true,
+      // Only validated for super admins
+      const missing = { reference: 'User/' + randomUUID() };
+      membership = await repo.updateResource({ ...membership, invitedBy: missing });
+      expect(membership.invitedBy).toStrictEqual(missing);
+
+      const superAdminRepo = await getRepoForLogin({
+        login: { resourceType: 'Login' } as Login,
+        membership,
+        project: { ...project, superAdmin: true },
+        userConfig: {} as UserConfiguration,
       });
-      const patient: Patient = {
-        resourceType: 'Patient',
-        link: [
-          {
-            type: 'refer',
-            other: { display: 'J. Smith' },
-          },
-        ],
-      };
-
-      await expect(repo.createResource(patient)).resolves.toBeDefined();
+      await expect(superAdminRepo.updateResource(membership)).rejects.toThrow('Invalid reference (Not found)');
     }));
 
-  test('Check references with reference placeholder', () =>
+  test.each<[string, Reference]>([
+    ['non-literal reference', { display: 'J. Smith' }],
+    ['placeholder', { reference: '%patient' }],
+    ['internal reference', { reference: '#template' }],
+    ['absolute http URL', { reference: 'http://example.com/fhir/Patient/' + randomUUID() }],
+    ['absolute https URL', { reference: 'https://example.com/fhir/Patient/' + randomUUID() }],
+  ])('Check references skips %s', (_name, other) =>
     withTestContext(async () => {
       const { repo } = await createTestProject({
         project: { checkReferencesOnWrite: true },
@@ -257,41 +274,12 @@ describe('Reference checks', () => {
 
       const patient: Patient = {
         resourceType: 'Patient',
-        link: [
-          {
-            type: 'refer',
-            other: { reference: '%patient' },
-          },
-        ],
-      };
-
-      const questionnaire: Questionnaire = {
-        resourceType: 'Questionnaire',
-        status: 'active',
-        item: [
-          {
-            linkId: 'group-id',
-            type: 'group',
-            extension: [
-              {
-                url: 'http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtract',
-                extension: [{ url: 'template', valueReference: { reference: '#template' } }],
-              },
-            ],
-            item: [
-              {
-                linkId: 'nested-item',
-                type: 'string',
-                text: 'A nested question',
-              },
-            ],
-          },
-        ],
+        link: [{ type: 'refer', other: other as PatientLink['other'] }],
       };
 
       await expect(repo.createResource(patient)).resolves.toBeDefined();
-      await expect(repo.createResource(questionnaire)).resolves.toBeDefined();
-    }));
+    })
+  );
 
   test('Resources with identical references', () => {
     const table = new ReferenceTable();
@@ -326,6 +314,105 @@ describe('Reference checks', () => {
         resourceId: '2',
         targetId: orgId,
       },
+    ]);
+  });
+});
+
+describe('validateResourceReferences with an existing version', () => {
+  beforeAll(() => {
+    loadStructureDefinitions();
+  });
+
+  // Returns the references a non-super-admin write would read to check them
+  async function getCheckedReferences(resource: ProjectMembership, previous: ProjectMembership): Promise<string[]> {
+    const checked: string[] = [];
+    const repo = {
+      isSuperAdmin: () => false,
+      getSystemRepo: () => repo,
+      readReferences: async (references: Reference[]) =>
+        references.map((r) => {
+          checked.push(r.reference ?? '');
+          return {};
+        }),
+    };
+    await validateResourceReferences(repo as unknown as Repository, resource, previous);
+    return sortStringArray(checked);
+  }
+
+  const teamParam = { name: 'team', valueReference: { reference: 'CareTeam/a', display: 'Team A' } };
+  const orgParam = { name: 'org', valueReference: { reference: 'Organization/a' } };
+  const a: ProjectMembershipAccess = { policy: { reference: 'AccessPolicy/a' }, parameter: [teamParam, orgParam] };
+  const b: ProjectMembershipAccess = { policy: { reference: 'AccessPolicy/b' } };
+  const c: ProjectMembershipAccess = { policy: { reference: 'AccessPolicy/c' } };
+  const profile = { reference: 'Practitioner/a', display: 'Dr. A' };
+  const existing: ProjectMembership = {
+    resourceType: 'ProjectMembership',
+    project: { reference: 'Project/a' },
+    user: { reference: 'User/a' },
+    profile,
+    access: [a, b, c],
+  };
+
+  test.each<[string, Partial<ProjectMembership>, string[]]>([
+    ['nothing changed', {}, []],
+    ['keys of an entry reordered', { access: [{ parameter: a.parameter, policy: a.policy }, b, c] }, []],
+    [
+      'keys nested in an entry reordered',
+      {
+        access: [
+          {
+            policy: a.policy,
+            parameter: [{ valueReference: { display: 'Team A', reference: 'CareTeam/a' }, name: 'team' }, orgParam],
+          },
+          b,
+          c,
+        ],
+      },
+      [],
+    ],
+    [
+      'empty values added to an entry',
+      {
+        access: [
+          {
+            ...a,
+            parameter: [teamParam, { ...orgParam, valueReference: { ...orgParam.valueReference, display: '' } }],
+          },
+          { ...b, parameter: [] },
+          c,
+        ],
+      },
+      [],
+    ],
+    ['keys of a single element reordered', { profile: { display: 'Dr. A', reference: 'Practitioner/a' } }, []],
+    ['earlier entry removed', { access: [b, c] }, []],
+    ['entries reordered', { access: [c, a, b] }, []],
+    ['existing entry duplicated', { access: [a, b, c, b] }, []],
+    ['entry appended', { access: [a, b, c, { policy: { reference: 'AccessPolicy/d' } }] }, ['AccessPolicy/d']],
+    [
+      'reference in an entry changed',
+      {
+        access: [{ ...a, parameter: [{ ...teamParam, valueReference: { reference: 'CareTeam/x' } }, orgParam] }, b, c],
+      },
+      ['AccessPolicy/a', 'CareTeam/x', 'Organization/a'],
+    ],
+    [
+      'array order within an entry changed',
+      { access: [{ ...a, parameter: [orgParam, teamParam] }, b, c] },
+      ['AccessPolicy/a', 'CareTeam/a', 'Organization/a'],
+    ],
+    ['single element changed', { profile: { reference: 'Practitioner/x' } }, ['Practitioner/x']],
+  ])('%s', async (_name, changes, expected) => {
+    expect(await getCheckedReferences({ ...existing, ...changes }, existing)).toStrictEqual(expected);
+  });
+
+  test('every reference is checked when the element was absent', async () => {
+    expect(await getCheckedReferences(existing, { ...existing, access: undefined })).toStrictEqual([
+      'AccessPolicy/a',
+      'AccessPolicy/b',
+      'AccessPolicy/c',
+      'CareTeam/a',
+      'Organization/a',
     ]);
   });
 });

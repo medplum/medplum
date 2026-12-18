@@ -61,9 +61,16 @@ function getLoginKey(login: LoginState): string {
   return `${login.project.reference}-${login.profile.reference}`;
 }
 
+export interface AppShellMenuItem {
+  readonly label: string;
+  readonly icon?: TablerIcon;
+  readonly onClick: () => void;
+}
+
 export interface HeaderDropdownProps {
   readonly version?: string;
   readonly showLayoutVersionToggle?: boolean;
+  readonly menuItems?: AppShellMenuItem[];
 }
 
 export function HeaderDropdown(props: HeaderDropdownProps): JSX.Element {
@@ -78,6 +85,13 @@ export function HeaderDropdown(props: HeaderDropdownProps): JSX.Element {
     () => (localStorage['appShellLayoutVersion'] as AppShellLayoutVersion | undefined) ?? 'v1'
   );
   const showLayoutToggle = props.showLayoutVersionToggle ?? true;
+  const menuItems = props.menuItems ?? [
+    {
+      label: 'Account settings',
+      icon: IconSettings,
+      onClick: () => navigate(`/${getReferenceString(profile as ProfileResource)}`),
+    },
+  ];
 
   const projectDisplay = project?.name ?? medplum.getActiveLogin()?.project.display;
   const profileDisplay = activeLogin?.profile.display ?? (profile ? formatHumanName(profile.name?.[0]) : undefined);
@@ -99,87 +113,94 @@ export function HeaderDropdown(props: HeaderDropdownProps): JSX.Element {
       {recentLogins.length > 0 && (
         <>
           <HeaderDropdownDivider />
-          {recentLogins.map((login) => (
-            <Menu.Item
-              key={getLoginKey(login)}
-              className={classes.recentProjectItem}
-              onClick={() => switchLogin(login)}
-            >
-              <Box className={classes.projectOption}>
-                <ProjectLoginOption projectDisplay={login.project.display} profileDisplay={login.profile.display} />
-              </Box>
-            </Menu.Item>
-          ))}
+          <Box className={classes.projectList} role="group" aria-label="Projects">
+            {recentLogins.map((login) => (
+              <Menu.Item
+                key={getLoginKey(login)}
+                className={classes.recentProjectItem}
+                onClick={() => switchLogin(login)}
+              >
+                <Box className={classes.projectOption}>
+                  <ProjectLoginOption projectDisplay={login.project.display} profileDisplay={login.profile.display} />
+                </Box>
+              </Menu.Item>
+            ))}
+          </Box>
         </>
       )}
-      <HeaderDropdownDivider />
-      <Menu.Item
-        leftSection={<IconSwitchHorizontal size={16} color={MENU_ICON_COLOR} />}
-        onClick={() => navigate('/signin')}
-      >
-        <Text size="sm">Switch to another project</Text>
-      </Menu.Item>
-      <Menu.Item
-        leftSection={<IconSettings size={16} color={MENU_ICON_COLOR} />}
-        onClick={() => navigate(`/${getReferenceString(profile as ProfileResource)}`)}
-      >
-        <Text size="sm">Account settings</Text>
-      </Menu.Item>
+      <Box className={classes.menuFooter}>
+        <HeaderDropdownDivider />
+        <Menu.Item
+          leftSection={<IconSwitchHorizontal size={16} color={MENU_ICON_COLOR} />}
+          onClick={() => navigate('/signin')}
+        >
+          <Text size="sm">Switch to another project</Text>
+        </Menu.Item>
+        {menuItems.map((item, index) => (
+          <Menu.Item
+            key={`${index}-${item.label}`}
+            leftSection={item.icon && <item.icon size={16} color={MENU_ICON_COLOR} />}
+            onClick={item.onClick}
+          >
+            <Text size="sm">{item.label}</Text>
+          </Menu.Item>
+        ))}
 
-      <Flex className={classes.settingsRow} align="center" pl="sm" pr="xs" py="xs">
-        <Flex align="center" gap="xs">
-          <IconPalette size={16} color={MENU_ICON_COLOR} />
-          <Text size="sm">Appearance</Text>
-        </Flex>
-        <Box className={classes.settingsControlWrapper}>
-          <SegmentedControl
-            classNames={{ root: cx(classes.segmentedControl, classes.appearanceControl) }}
-            size="xs"
-            radius="xl"
-            withItemsBorders={false}
-            value={colorScheme}
-            onChange={(newValue) => setColorScheme(newValue as MantineColorScheme)}
-            data={THEME_OPTIONS}
-            aria-label="Color scheme"
-          />
-        </Box>
-      </Flex>
-      {showLayoutToggle && (
         <Flex className={classes.settingsRow} align="center" pl="sm" pr="xs" py="xs">
           <Flex align="center" gap="xs">
-            <IconTable size={16} color={MENU_ICON_COLOR} />
-            <Text size="sm">Layout</Text>
+            <IconPalette size={16} color={MENU_ICON_COLOR} />
+            <Text size="sm">Appearance</Text>
           </Flex>
           <Box className={classes.settingsControlWrapper}>
             <SegmentedControl
-              classNames={{ root: cx(classes.segmentedControl, classes.layoutControl) }}
+              classNames={{ root: cx(classes.segmentedControl, classes.appearanceControl) }}
               size="xs"
               radius="xl"
               withItemsBorders={false}
-              value={layoutVersion}
-              onChange={(newValue) => {
-                localStorage['appShellLayoutVersion'] = newValue;
-                locationUtils.reload();
-              }}
-              data={LAYOUT_OPTIONS}
-              aria-label="App shell layout version"
+              value={colorScheme}
+              onChange={(newValue) => setColorScheme(newValue as MantineColorScheme)}
+              data={THEME_OPTIONS}
+              aria-label="Color scheme"
             />
           </Box>
         </Flex>
-      )}
-      <Menu.Item
-        leftSection={<IconLogout size={16} color={MENU_ICON_COLOR} />}
-        onClick={async () => {
-          await medplum.signOut();
-          navigate('/signin');
-        }}
-      >
-        <Text size="sm">Sign out</Text>
-      </Menu.Item>
-      <HeaderDropdownDivider />
-      <Text size="xs" c="dimmed" fw={500} my="sm" ta="center">
-        {getAppName()} {props.version}
-      </Text>
+        {showLayoutToggle && (
+          <Flex className={classes.settingsRow} align="center" pl="sm" pr="xs" py="xs">
+            <Flex align="center" gap="xs">
+              <IconTable size={16} color={MENU_ICON_COLOR} />
+              <Text size="sm">Layout</Text>
+            </Flex>
+            <Box className={classes.settingsControlWrapper}>
+              <SegmentedControl
+                classNames={{ root: cx(classes.segmentedControl, classes.layoutControl) }}
+                size="xs"
+                radius="xl"
+                withItemsBorders={false}
+                value={layoutVersion}
+                onChange={(newValue) => {
+                  localStorage['appShellLayoutVersion'] = newValue;
+                  locationUtils.reload();
+                }}
+                data={LAYOUT_OPTIONS}
+                aria-label="App shell layout version"
+              />
+            </Box>
+          </Flex>
+        )}
+        <Menu.Item
+          leftSection={<IconLogout size={16} color={MENU_ICON_COLOR} />}
+          onClick={async () => {
+            await medplum.signOut();
+            navigate('/signin');
+          }}
+        >
+          <Text size="sm">Sign out</Text>
+        </Menu.Item>
+        <HeaderDropdownDivider />
+        <Text size="xs" c="dimmed" fw={500} my="sm" ta="center">
+          {getAppName()} {props.version}
+        </Text>
+      </Box>
     </>
   );
 }

@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClientOptions } from '@medplum/core';
+import { ClientStorage, MEDPLUM_VERSION, MemoryStorage } from '@medplum/core';
 import type * as NodeFs from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import { sep } from 'node:path';
 import type { Mock } from 'vitest';
 import { FileSystemStorage } from '../storage';
-import { createMedplumClient } from './client';
+import { CLI_USER_AGENT, createMedplumClient } from './client';
 
 vi.mock('node:os');
 vi.mock('fast-glob', () => {
@@ -27,6 +28,10 @@ vi.mock('node:fs', async () => {
 const testHomeDir = mkdtempSync(__dirname + sep + 'storage-');
 
 const originalWindow = globalThis.window;
+
+function makeToken(claims: Record<string, unknown>): string {
+  return 'header.' + Buffer.from(JSON.stringify(claims)).toString('base64') + '.signature';
+}
 
 describe('createMedplumClient', () => {
   const env = process.env;
@@ -122,6 +127,55 @@ describe('createMedplumClient', () => {
     expect(medplumClient.getAccessToken()).toBeDefined();
   });
 
+  test('Resumes stored login without fetching auth/me', async () => {
+    const testProfile = 'resumeProfile';
+    const accessToken = makeToken({ client_id: 'testclientid', exp: Date.now() / 1000 + 3600 });
+    const storage = new FileSystemStorage(testProfile);
+    storage.setObject('options', { name: testProfile });
+    storage.setObject('activeLogin', { accessToken, refreshToken: 'refresh' });
+
+    const fetch = vi.fn();
+    const medplumClient = await createMedplumClient({ fetch, profile: testProfile });
+    await medplumClient.refreshIfExpired();
+    expect(medplumClient.getAccessToken()).toBe(accessToken);
+
+    // A client credentials profile reuses a valid token minted by the same client
+    await createMedplumClient({ fetch, profile: testProfile, clientId: 'testclientid', clientSecret: 'secret' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test('Profile named with -p beats env vars, which beat the default profile', async () => {
+    const options = { baseUrl: 'https://profile.example.com/' };
+    new FileSystemStorage('precedence').setObject('options', { name: 'precedence', ...options });
+    const defaultProfile = new FileSystemStorage('default');
+    defaultProfile.setObject('options', { name: 'default', ...options });
+    process.env.MEDPLUM_BASE_URL = 'https://env.example.com/';
+
+    try {
+      expect((await createMedplumClient({ profile: 'precedence' })).getBaseUrl()).toBe(options.baseUrl);
+      expect((await createMedplumClient({})).getBaseUrl()).toBe('https://env.example.com/');
+    } finally {
+      defaultProfile.setObject('options', undefined);
+    }
+  });
+
+  test('MEDPLUM_PROFILE must name an existing profile', async () => {
+    process.env.MEDPLUM_PROFILE = 'missing';
+    await expect(createMedplumClient({})).rejects.toThrow('Profile "missing" does not exist');
+  });
+
+  test('--auth-type flag overrides the profile', async () => {
+    const fetch = vi.fn();
+    const medplumClient = await createMedplumClient({
+      fetch,
+      authType: 'basic',
+      clientId: 'testclientid',
+      clientSecret: 'secret123',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(medplumClient.getAccessToken()).toBeUndefined();
+  });
+
   test('Unauthenticated', async () => {
     const fetch = vi.fn(async () => {
       return {
@@ -136,6 +190,73 @@ describe('createMedplumClient', () => {
     } catch {
       expect(console.log).toHaveBeenCalledWith('Unauthenticated: run `npx medplum login` to sign in');
     }
+  });
+
+  test('Login does not resume expired active login', async () => {
+    const testProfile = 'expiredProfile';
+    const storage = new FileSystemStorage(testProfile);
+    storage.setObject('options', { name: testProfile, baseUrl: 'https://api.medplum.com/' });
+    storage.setObject('activeLogin', {
+      accessToken:
+        'header.' + Buffer.from(JSON.stringify({ login_id: 'login-123', exp: 1 })).toString('base64') + '.signature',
+      refreshToken: 'expired-refresh-token',
+      profile: { reference: 'Practitioner/123' },
+      project: { reference: 'Project/123' },
+    });
+
+    const fetch = vi.fn(async () => ({ status: 401 }));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const medplumClient = await createMedplumClient({ fetch, profile: testProfile }, false);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(console.log).not.toHaveBeenCalledWith('Unauthenticated: run `npx medplum login` to sign in');
+    expect(medplumClient.getActiveLogin()).toBeUndefined();
+    expect(storage.getObject('options')).toMatchObject({ name: testProfile });
+    errorSpy.mockRestore();
+  });
+
+  test('Login keeps active login when base URL validation fails', async () => {
+    const testProfile = 'invalidBaseUrlProfile';
+    const storage = new FileSystemStorage(testProfile);
+    const activeLogin = {
+      accessToken: 'test-access-token',
+      profile: { reference: 'Practitioner/123' },
+      project: { reference: 'Project/123' },
+    };
+    storage.setObject('options', { name: testProfile });
+    storage.setObject('activeLogin', activeLogin);
+
+    const fetch = vi.fn(async () => ({ status: 404, ok: false }));
+
+    await expect(
+      createMedplumClient({ fetch, profile: testProfile, baseUrl: 'https://typo.example.com/' }, false)
+    ).rejects.toThrow('Failed to validate base URL');
+    expect(storage.getObject('activeLogin')).toEqual(activeLogin);
+  });
+
+  test('Custom storage keeps the stored active login', async () => {
+    const testProfile = 'customStorageProfile';
+    const storage = new FileSystemStorage(testProfile);
+    const activeLogin = {
+      accessToken: 'test-access-token',
+      profile: { reference: 'Practitioner/123' },
+      project: { reference: 'Project/123' },
+    };
+    storage.setObject('options', { name: testProfile });
+    storage.setObject('activeLogin', activeLogin);
+
+    const medplumClient = await createMedplumClient(
+      { profile: testProfile, storage: new ClientStorage(new MemoryStorage()) },
+      false
+    );
+
+    expect(medplumClient.getActiveLogin()).toBeUndefined();
+    expect(storage.getObject('activeLogin')).toEqual(activeLogin);
   });
 
   test('validates base URL healthcheck on non-default URL', async () => {
@@ -160,7 +281,7 @@ describe('createMedplumClient', () => {
     });
 
     expect(medplumClient.getBaseUrl()).toContain('http://custom.example.com/');
-    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('healthcheck'));
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('healthcheck'), expect.anything());
   });
 
   test('throws error when healthcheck fails', async () => {
@@ -225,5 +346,26 @@ describe('createMedplumClient', () => {
     expect(medplumClient.getBaseUrl()).toContain('https://api.medplum.com/');
     // Verify healthcheck was not called for default URL
     expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('healthcheck'));
+  });
+
+  test('sends CLI User-Agent header', async () => {
+    const fetch = vi.fn(async () => {
+      return {
+        status: 200,
+        ok: true,
+        headers: { get: () => 'application/fhir+json' },
+        json: vi.fn(async () => ({ ok: true })),
+      };
+    });
+
+    const medplumClient = await createMedplumClient({ fetch, baseUrl: 'http://example.com/' });
+    await medplumClient.get('Patient');
+
+    expect(CLI_USER_AGENT).toBe(`medplum-cli/${MEDPLUM_VERSION}`);
+    // Both the healthcheck and the FHIR request should carry the User-Agent
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const call of fetch.mock.calls as unknown as [string, RequestInit][]) {
+      expect((call[1]?.headers as Record<string, string>)['User-Agent']).toBe(CLI_USER_AGENT);
+    }
   });
 });

@@ -20,4 +20,8 @@ export default defineConfig({
     host: 'localhost',
     port: 3000,
   },
+  test: {
+    maxWorkers: process.env.TEST_MAX_WORKERS ?? '75%',
+    globals: true,
+  },
 });

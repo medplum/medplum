@@ -1,25 +1,44 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Button, Card, Flex, Modal, Stack, Text } from '@mantine/core';
-import { getReferenceString } from '@medplum/core';
+import { Button, Divider, Group, Paper, Stack, Text } from '@mantine/core';
+import { showNotification } from '@mantine/notifications';
+import type { WithId } from '@medplum/core';
+import { capitalize, getReferenceString, HTTP_TERMINOLOGY_HL7_ORG } from '@medplum/core';
 import type { Condition, Encounter, EncounterDiagnosis, Patient } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react';
+import { IconPlus } from '@tabler/icons-react';
 import type { JSX } from 'react';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import { findExistingPatientCondition } from '../../utils/encounter';
 import { showErrorNotification } from '../../utils/notifications';
 import ConditionItem from './ConditionItem';
 import ConditionModal from './ConditionModal';
 
 interface ConditionListProps {
-  patient: Patient;
+  patient: WithId<Patient>;
   encounter: Encounter;
   conditions: Condition[] | undefined;
   setConditions: (conditions: Condition[]) => void;
   onDiagnosisChange: (diagnosis: EncounterDiagnosis[]) => void;
 }
 
+const ALREADY_ON_ENCOUNTER = 'This diagnosis is already on the encounter';
+
+/**
+ * Describes a patient's existing Condition linked in place of a new one, e.g. "Linked existing diagnosis A00.9 (Resolved)".
+ * @param condition - The existing Condition.
+ * @returns The notification message.
+ */
+function linkedExistingMessage(condition: Condition): string {
+  const code = condition.code?.coding?.[0]?.code ?? '';
+  const status = condition.clinicalStatus?.coding?.[0];
+  const statusLabel = status?.display ?? (status?.code ? capitalize(status.code) : undefined);
+  return `Linked existing diagnosis ${code}${statusLabel ? ` (${statusLabel})` : ''}`;
+}
+
 export const ConditionList = (props: ConditionListProps): JSX.Element => {
   const { patient, encounter, conditions, setConditions, onDiagnosisChange } = props;
+  const linkedCodes = (conditions ?? []).flatMap((c) => c.code?.coding?.flatMap((coding) => coding.code ?? []) ?? []);
   const medplum = useMedplum();
   const [opened, setOpened] = useState(false);
 
@@ -106,42 +125,72 @@ export const ConditionList = (props: ConditionListProps): JSX.Element => {
     );
   };
 
-  const handleRemoveDiagnosis = async (condition: Condition): Promise<void> => {
+  const handleRemoveDiagnosis = (condition: Condition): void => {
     if (!conditions) {
       return;
     }
 
-    try {
-      await medplum.deleteResource('Condition', condition.id as string);
-      setConditions(conditions?.filter((c) => c.id !== condition.id));
-      const updatedDiagnosis = encounter.diagnosis?.filter(
-        (d) => d.condition?.reference !== getReferenceString(condition)
-      );
-      const reindexedDiagnosis = updatedDiagnosis?.map((d, index) => ({
-        ...d,
-        rank: index + 1,
-      }));
+    const reindexedDiagnosis = (encounter.diagnosis ?? [])
+      .filter((d) => d.condition?.reference !== getReferenceString(condition))
+      .map((d, index) => ({ ...d, rank: index + 1 }));
 
-      setConditions(conditions?.filter((c) => c.id !== condition.id) || []);
-      onDiagnosisChange(reindexedDiagnosis || []);
-    } catch (err) {
-      showErrorNotification(err);
+    setConditions(conditions.filter((c) => c.id !== condition.id));
+    onDiagnosisChange(reindexedDiagnosis);
+    retireIfCreatedHere(condition).catch((err) => showErrorNotification(err));
+  };
+
+  /**
+   * A Condition created on this encounter and not used by any other encounter is marked entered-in-error,
+   * so a mistaken diagnosis does not stay on the patient's problem list.
+   * @param condition - The Condition just removed from the encounter.
+   */
+  const retireIfCreatedHere = async (condition: Condition): Promise<void> => {
+    if (!condition.id || !encounter.id || condition.encounter?.reference !== getReferenceString(encounter)) {
+      return;
     }
+
+    const users = await medplum.searchResources(
+      'Encounter',
+      { diagnosis: getReferenceString(condition), _count: '2' },
+      { cache: 'no-cache' }
+    );
+    if (users.some((e) => e.id !== encounter.id)) {
+      return;
+    }
+
+    const latest = await medplum.readResource('Condition', condition.id, { cache: 'no-cache' });
+    await medplum.patchResource('Condition', condition.id, [
+      {
+        op: 'add',
+        path: '/verificationStatus',
+        value: {
+          coding: [
+            {
+              system: HTTP_TERMINOLOGY_HL7_ORG + '/CodeSystem/condition-ver-status',
+              code: 'entered-in-error',
+              display: 'Entered in Error',
+            },
+          ],
+        },
+      },
+      ...(latest.clinicalStatus ? [{ op: 'remove' as const, path: '/clinicalStatus' }] : []),
+    ]);
+    showNotification({ message: 'Also removed from the problem list' });
   };
 
   const handleConditionSubmit = async (condition: Condition): Promise<void> => {
+    if (condition.code?.coding?.some((coding) => coding.code && linkedCodes.includes(coding.code))) {
+      showErrorNotification(ALREADY_ON_ENCOUNTER);
+      return;
+    }
+
     try {
-      const newCondition = await medplum.createResource(condition);
-      if (encounter) {
-        const updatedDiagnosis = [
-          ...(encounter.diagnosis || []),
-          {
-            condition: { reference: `Condition/${newCondition.id}` },
-            rank: encounter.diagnosis?.length ? encounter.diagnosis.length + 1 : 1,
-          },
-        ];
-        setConditions([...(conditions || []), newCondition]);
-        onDiagnosisChange(updatedDiagnosis);
+      const existing = condition.code && (await findExistingPatientCondition(medplum, encounter, condition.code));
+      if (existing) {
+        linkCondition(existing);
+        showNotification({ message: linkedExistingMessage(existing) });
+      } else {
+        linkCondition(await medplum.createResource(condition));
       }
     } catch (err) {
       showErrorNotification(err);
@@ -150,37 +199,62 @@ export const ConditionList = (props: ConditionListProps): JSX.Element => {
     }
   };
 
+  const handleExistingSubmit = (condition: WithId<Condition>): void => {
+    linkCondition(condition);
+    setOpened(false);
+  };
+
+  const linkCondition = (condition: WithId<Condition>): void => {
+    const diagnosis = encounter.diagnosis ?? [];
+    setConditions([...(conditions ?? []), condition]);
+    onDiagnosisChange([
+      ...diagnosis,
+      { condition: { reference: getReferenceString(condition) }, rank: diagnosis.length + 1 },
+    ]);
+  };
+
   return (
     <>
-      <Stack gap={0}>
-        <Text fw={600} size="lg" mb="md">
-          Diagnosis
-        </Text>
+      <Stack gap="xs">
+        <Group justify="space-between">
+          <Text fw={600} size="lg">
+            Diagnoses ({conditions?.length ?? 0})
+          </Text>
+          <Button variant="light" size="xs" leftSection={<IconPlus size={14} />} onClick={() => setOpened(true)}>
+            Add Diagnosis
+          </Button>
+        </Group>
 
-        <Card withBorder shadow="sm">
-          <Stack gap="md">
-            {conditions &&
-              conditions.length > 0 &&
-              conditions.map((condition, idx) => (
+        <Paper withBorder>
+          {conditions && conditions.length > 0 ? (
+            conditions.map((condition, idx) => (
+              <Fragment key={condition.id ?? idx}>
+                {idx > 0 && <Divider />}
                 <ConditionItem
-                  key={condition.id ?? idx}
                   condition={condition}
                   rank={idx + 1}
                   total={conditions.length}
                   onChange={handleUpdateDiagnosis}
                   onRemove={handleRemoveDiagnosis}
                 />
-              ))}
-
-            <Flex>
-              <Button onClick={() => setOpened(true)}>Add Diagnosis</Button>
-            </Flex>
-          </Stack>
-        </Card>
+              </Fragment>
+            ))
+          ) : (
+            <Text size="sm" c="dimmed" px="md" py="sm">
+              No diagnoses
+            </Text>
+          )}
+        </Paper>
       </Stack>
-      <Modal opened={opened} onClose={() => setOpened(false)} title={'Add Diagnosis'}>
-        <ConditionModal patient={patient} encounter={encounter} onSubmit={handleConditionSubmit} />
-      </Modal>
+      <ConditionModal
+        opened={opened}
+        onClose={() => setOpened(false)}
+        patient={patient}
+        encounter={encounter}
+        excludeCodes={linkedCodes}
+        onSubmit={handleConditionSubmit}
+        onSelectExisting={handleExistingSubmit}
+      />
     </>
   );
 };

@@ -26,7 +26,8 @@ import type {
   Specimen,
 } from '@medplum/fhirtypes';
 import type { ReadStream } from 'ssh2';
-import { default as SftpClient } from 'ssh2-sftp-client';
+import type SftpClient from 'ssh2-sftp-client';
+import { connectWithRetry } from '../sftp-utils';
 
 // Timezone offset of partner lab
 const PARTNER_TIMEZONE = '-05:00';
@@ -53,18 +54,15 @@ export async function handler(medplum: MedplumClient, event: BotEvent): Promise<
   }
 
   // Connect to SFTP
-  const sftp = new SftpClient();
+  let sftp: SftpClient | undefined;
 
   try {
     console.log('Connecting to SFTP...');
     // Connect to SFTP server
-    await sftp.connect({
+    sftp = await connectWithRetry({
       host: host,
       username: user,
       privateKey: key,
-      retries: 5,
-      retry_factor: 2,
-      retry_minTimeout: 2000,
     });
 
     // Read *.oru files from SFTP server
@@ -84,8 +82,10 @@ export async function handler(medplum: MedplumClient, event: BotEvent): Promise<
     console.error(error.message);
     throw error;
   } finally {
-    console.log('Closing SFTP connection');
-    await sftp.end();
+    if (sftp) {
+      console.log('Closing SFTP connection');
+      await sftp.end();
+    }
   }
 }
 /**

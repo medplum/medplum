@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { WithId } from '@medplum/core';
-import { ContentType, createReference } from '@medplum/core';
-import type { Binary, DicomInstance, DicomSeries, DicomStudy, Reference } from '@medplum/fhirtypes';
+import { ContentType, createReference, getReferenceString } from '@medplum/core';
+import type { Binary, DicomInstance, DicomSeries, DicomStudy, Patient, Reference } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import { Readable } from 'node:stream';
 import { initAppServices, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import type { Repository } from '../fhir/repo';
+import { getProjectSystemRepo } from '../fhir/repo';
+import { getTestProjectSystemRepo } from '../fhir/repository/test-utils';
 import { getLogger } from '../logger';
 import { getBinaryStorage } from '../storage/loader';
 import { createTestProject, streamToString, withTestContext } from '../test.setup';
@@ -243,6 +245,74 @@ describe('DICOM Worker', () => {
     const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
     const binary = await repo.readReference<Binary>(getFirstPixelData(updated));
     expect(binary.contentType).toBe(expectedContentType);
+  });
+
+  test('execDicomJob skips instance without project', async () => {
+    const info = vi.spyOn(getLogger(), 'info').mockImplementation(() => undefined);
+    const { study, series, raw } = await createDicomInstance();
+    const instance = await withTestContext(() =>
+      getTestProjectSystemRepo().createResource<DicomInstance>({
+        resourceType: 'DicomInstance',
+        study,
+        series,
+        sopClassUid: '1.2.3',
+        sopInstanceUid: `instance-${Date.now()}-${Math.random()}`,
+        metadata: '{}',
+        raw,
+      })
+    );
+    expect(instance.meta?.project).toBeUndefined();
+
+    await execDicomJob(createJob(instance.id));
+
+    expect(info).toHaveBeenCalledWith('DICOM instance has no project', { id: instance.id });
+  });
+
+  test('execDicomJob skips raw Binary in another project', async () => {
+    const info = vi.spyOn(getLogger(), 'info').mockImplementation(() => undefined);
+    const { repo: otherRepo } = await createTestProject({ withRepo: true });
+    const otherRaw = await withTestContext(() =>
+      otherRepo.createResource<Binary>({ resourceType: 'Binary', contentType: 'application/dicom' })
+    );
+    // The author could not write this reference, so set it with the system repository
+    const created = await createDicomInstance();
+    const systemRepo = await getProjectSystemRepo(dicomProjectId);
+    const instance = await systemRepo.patchResource<DicomInstance>('DicomInstance', created.id, [
+      { op: 'replace', path: '/raw', value: createReference(otherRaw) },
+    ]);
+
+    await execDicomJob(createJob(instance.id));
+
+    const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
+    expect(updated.pixelData).toBeUndefined();
+    expect(info).toHaveBeenCalledWith('DICOM instance raw Binary not found', { id: instance.id });
+  });
+
+  test('execDicomJob gives frames the security context of the raw Binary', async () => {
+    const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+    const raw = await repo.createResource<Binary>({
+      resourceType: 'Binary',
+      contentType: 'application/dicom',
+      securityContext: createReference(patient),
+    });
+    await getBinaryStorage().writeBinary(raw, 'instance.dcm', 'application/dicom', Readable.from(Buffer.from('dicom')));
+    const instance = await createDicomInstance({ raw: createReference(raw) });
+
+    await execDicomJob(createJob(instance.id));
+
+    const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
+    const frame = await repo.readReference<Binary>(getFirstPixelData(updated));
+    expect(frame.securityContext?.reference).toBe(getReferenceString(patient));
+  });
+
+  test('execDicomJob gives frames the security context of the instance when the raw Binary has none', async () => {
+    const instance = await createDicomInstance();
+
+    await execDicomJob(createJob(instance.id));
+
+    const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
+    const frame = await repo.readReference<Binary>(getFirstPixelData(updated));
+    expect(frame.securityContext?.reference).toBe(getReferenceString(instance));
   });
 
   test('execDicomJob rethrows missing non-deleted instances', async () => {

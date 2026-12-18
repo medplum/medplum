@@ -10,6 +10,7 @@ import {
   isResource,
   isString,
   OperationOutcomeError,
+  parseReference,
   projectAdminResourceTypes,
   readInteractions,
   resolveId,
@@ -20,19 +21,26 @@ import type {
   AccessPolicyResource,
   Bot,
   ClientApplication,
+  Expression,
   Project,
   ProjectMembership,
   ProjectMembershipAccess,
   Reference,
+  Resource,
 } from '@medplum/fhirtypes';
 import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
+import { LogThrottle } from '../util/logthrottle';
+import { hasAccessPolicy, isLegacyAllowNoAccessPolicy } from './default-access-policies';
+import { membershipProfileTypes, readMembershipReference } from './projectmembership';
 import type { SystemRepository } from './repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from './repo';
 import { PLACEHOLDER_SHARD_ID } from './sharding';
-import { applySmartScopes } from './smart';
+import { applySmartScopes, parseSmartScopes } from './smart';
 
 export type PopulatedAccessPolicy = AccessPolicy & { resource: AccessPolicyResource[] };
+
+const membershipWithoutAccessPolicyLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
 
 /**
  * Creates a repository object for the user auth state.
@@ -59,8 +67,12 @@ export async function getRepoForLogin(
     try {
       // project system repo since not all ProfileResource types are global
       const realProjectSystemRepo = await getProjectSystemRepo(realProject);
-      profile = await realProjectSystemRepo.readReference<ProfileResource | Bot | ClientApplication>(
-        realMembership.profile
+      profile = await readMembershipReference<ProfileResource | Bot | ClientApplication>(
+        realProjectSystemRepo,
+        realMembership.project,
+        realMembership.profile,
+        membershipProfileTypes,
+        { allowLinkedProjects: true }
       );
     } catch (err: unknown) {
       if (!(err instanceof OperationOutcomeError && isNotFound(err.outcome))) {
@@ -93,6 +105,67 @@ export async function getRepoForLogin(
     onBehalfOf: authState.onBehalfOf ? createReference(authState.onBehalfOf) : undefined,
     client: login.client,
   });
+}
+
+/**
+ * Creates a repository that is limited to what a project may read: the project itself and the projects it links to.
+ *
+ * Use this instead of a `SystemRepository` to resolve references found in project content when there is
+ * no user to act as, such as in unauthenticated endpoints and background jobs.
+ * A `SystemRepository` can read every resource in every project, so it authorizes nothing.
+ * @param projectId - The ID of the project.
+ * @returns A repository scoped to the project.
+ */
+export async function getRepoForProject(projectId: string): Promise<Repository> {
+  const globalSystemRepo = getGlobalSystemRepo();
+  const project = await globalSystemRepo.readResource<Project>('Project', projectId);
+  return getRepoForProjects(await getAllowedProjects(project, globalSystemRepo));
+}
+
+/**
+ * Creates a repository that is limited to reading from the given projects, as in `getRepoForProject`.
+ * @param projects - The current project, followed by any linked projects it may read from.
+ * @returns A repository scoped to the projects.
+ */
+export function getRepoForProjects(projects: WithId<Project>[]): Repository {
+  return new Repository({
+    routing: { kind: 'project-shard', shardId: PLACEHOLDER_SHARD_ID },
+    projects,
+    author: { reference: 'system' },
+    extendedMode: true,
+  });
+}
+
+/**
+ * Reads the complete stored resource through a repository scoped to the projects, as `getRepoForProjects` builds.
+ *
+ * A resource outside the projects is not found, whether it is live, deleted, or unknown; one deleted inside them is
+ * gone. The result keeps hidden fields: use it for checks and system writes, and never return it to the user.
+ * @param projects - The current project, followed by any linked projects it may read from.
+ * @param resourceType - The resource type.
+ * @param id - The resource ID.
+ * @returns The complete resource.
+ */
+export async function readResourceInProjects<T extends Resource>(
+  projects: WithId<Project>[],
+  resourceType: T['resourceType'],
+  id: string
+): Promise<WithId<T>> {
+  using repo = getRepoForProjects(projects);
+  return await repo.readCompleteResource<T>(resourceType, id);
+}
+
+/**
+ * Reads the complete stored resource a reference names, as in `readResourceInProjects`.
+ * @param projects - The current project, followed by any linked projects it may read from.
+ * @param reference - The reference to read.
+ * @returns The complete resource.
+ */
+export async function readReferenceInProjects<T extends Resource>(
+  projects: WithId<Project>[],
+  reference: Reference<T>
+): Promise<WithId<T>> {
+  return readResourceInProjects<T>(projects, ...parseReference(reference));
 }
 
 /**
@@ -138,57 +211,43 @@ export async function getAllowedProjects(
  */
 export async function getAccessPolicyForLogin(authState: AuthState): Promise<AccessPolicy | undefined> {
   const { project, login } = authState;
-  // Heal any drift between the admin flag and the default access policy before building.
-  // If a member's admin flag was toggled without updating their (still-default) access policy,
-  // this substitutes the correct role default so an upgraded admin isn't left half-restricted.
-  const membership = reconcileDefaultAccessPolicy(project, authState.onBehalfOfMembership ?? authState.membership);
+  if (project.superAdmin && (login.launch || parseSmartScopes(login.scope).length > 0)) {
+    // Super admin privileges are not limited by the access policy, so SMART scopes cannot narrow them
+    throw new OperationOutcomeError(badRequest('SMART scopes are not supported for super admin logins'));
+  }
+
+  const membership = authState.onBehalfOfMembership ?? authState.membership;
+  if (!hasAccessPolicy(membership) && !isLegacyAllowNoAccessPolicy(project)) {
+    // PENDING{v6}: reject with 403
+    membershipWithoutAccessPolicyLogThrottle.maybeLog(project.id, (suppressed) =>
+      getLogger().warn('ProjectMembership has no access policy', {
+        project: project.id,
+        membership: membership.id,
+        suppressed,
+      })
+    );
+  }
 
   let accessPolicy = await buildAccessPolicy(membership);
-
-  if (login.scope) {
-    // If the login specifies SMART scopes,
-    // then set the access policy to use those scopes
-    accessPolicy = applySmartScopes(accessPolicy, authState);
-  }
 
   // Apply project admin access policies
   // This includes ensuring no admin rights for non-admins
   // and restricted access for admins
   accessPolicy = applyProjectAdminAccessPolicy(project, membership, accessPolicy);
 
+  if (login.scope) {
+    // If the login specifies SMART scopes,
+    // then set the access policy to use those scopes.
+    // Applied last so that the scopes also limit the project admin rules.
+    accessPolicy = applySmartScopes(accessPolicy, authState);
+  }
+
+  if (!project.superAdmin) {
+    // Only super admins can set Bot.system
+    accessPolicy = applyBotSystemReadonly(accessPolicy);
+  }
+
   return accessPolicy;
-}
-
-/**
- * Reconciles a project membership's default access policy with its admin flag.
- *
- * The `admin` flag does not bypass the access policy, so toggling it without also swapping the
- * access policy leaves a member "half-upgraded" (e.g. an admin still blocked from editing knowledge
- * resources by the Practitioner default). This keeps the two in sync: when the membership's current
- * access policy is exactly the *other* role's recognized project default, it is swapped to the
- * default that matches the current admin flag. Custom (non-default) access policies are left
- * untouched, and the operation is idempotent.
- * @param project - The project, which holds the recognized role defaults in `defaultAccessPolicies`.
- * @param membership - The project membership to reconcile.
- * @returns The membership, with its `accessPolicy` swapped to the matching role default if needed.
- */
-export function reconcileDefaultAccessPolicy<T extends ProjectMembership>(project: Project, membership: T): T {
-  const defaults = project.defaultAccessPolicies;
-  const currentPolicy = membership.accessPolicy?.reference;
-  if (!defaults || !currentPolicy) {
-    return membership;
-  }
-
-  const practitionerDefault = defaults.find((p) => p.profileType === 'Practitioner')?.accessPolicy;
-  const adminDefault = defaults.find((p) => p.profileType === 'Admin')?.accessPolicy;
-
-  if (membership.admin && adminDefault && currentPolicy === practitionerDefault?.reference) {
-    return { ...membership, accessPolicy: adminDefault };
-  }
-  if (!membership.admin && practitionerDefault && currentPolicy === adminDefault?.reference) {
-    return { ...membership, accessPolicy: practitionerDefault };
-  }
-  return membership;
 }
 
 /**
@@ -213,6 +272,7 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
   for (const entry of access) {
     const replaced = await buildAccessPolicyResources(
       systemRepo,
+      membership,
       entry,
       membership.profile as Reference<ProfileResource>,
       accessPolicyMap
@@ -251,6 +311,7 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
 /**
  * Reads an access policy and replaces all variables.
  * @param systemRepo - The system repository.
+ * @param membership - The project membership that references the access policy.
  * @param access - The access policy and parameters.
  * @param profile - The user profile.
  * @param accessPolicyMap - Map of already-fetched access policies to avoid redundant lookups.
@@ -258,6 +319,7 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
  */
 async function buildAccessPolicyResources(
   systemRepo: SystemRepository,
+  membership: ProjectMembership,
   access: ProjectMembershipAccess,
   profile: Reference<ProfileResource>,
   accessPolicyMap: Map<string, AccessPolicy>
@@ -271,7 +333,15 @@ async function buildAccessPolicyResources(
   let original = accessPolicyMap.get(policyReferenceString);
   if (!original) {
     try {
-      original = await systemRepo.readReference(accessPolicyReference);
+      original = await readMembershipReference(
+        systemRepo,
+        membership.project,
+        accessPolicyReference,
+        ['AccessPolicy'],
+        {
+          allowLinkedProjects: true,
+        }
+      );
       accessPolicyMap.set(policyReferenceString, original);
     } catch {
       // Intentionally catch and rethrow with a generic error message for security
@@ -322,6 +392,41 @@ function addDefaultResourceTypes(resourcePolicies: AccessPolicyResource[]): void
 }
 
 /**
+ * Returns a write constraint that requires a resource's `project` reference to be exactly the admin's own Project.
+ * @param membership - The project admin's membership.
+ * @returns The write constraint expression.
+ */
+function ownProjectWriteConstraint(membership: ProjectMembership): Expression {
+  return {
+    language: 'text/fhirpath',
+    expression: `project.reference = 'Project/${resolveId(membership.project)}'`,
+  };
+}
+
+/**
+ * Write constraint for ProjectMembership writes by project admins: Bot and ClientApplication memberships must have
+ * `user` equal to `profile`, as created by the bot and client endpoints. Otherwise the membership could grant a Bot
+ * or ClientApplication identity to a different User.
+ *
+ * Membership `project` needs no constraint here: on create, `ownProjectWriteConstraint` pins it to the admin's own
+ * Project, and on update/restore `project` is a readonly field carried over from the previous version.
+ */
+const botMembershipWriteConstraint: Expression = {
+  language: 'text/fhirpath',
+  expression: `profile.where(reference.startsWith('Bot/') or reference.startsWith('ClientApplication/')).all(reference = %after.user.reference)`,
+};
+
+// Project admins can read, update, and delete Users and memberships, but cannot create Users through the FHIR API
+const adminNoCreateInteractions: AccessPolicyResource['interaction'] = [
+  'read',
+  'vread',
+  'update',
+  'delete',
+  'history',
+  'search',
+];
+
+/**
  * Updates the access policy to include project admin rules.
  * This includes ensuring no admin rights for non-admins and restricted access for admins.
  * @param project - The project.
@@ -355,7 +460,7 @@ function applyProjectAdminAccessPolicy(
         // Project admins have full access to their own project, except for a few sensitive fields
         resourceType: 'Project',
         criteria: `Project?_id=${resolveId(membership.project)}`,
-        readonlyFields: ['features', 'link', 'systemSetting'],
+        readonlyFields: ['active', 'features', 'link', 'systemSetting'],
         hiddenFields: ['superAdmin', 'systemSecret', 'strictMode'],
         interaction: ['read', 'vread', 'update', 'history', 'create', 'search'], // Everything except delete
       },
@@ -366,9 +471,20 @@ function applyProjectAdminAccessPolicy(
         interaction: ['read', 'vread', 'history', 'search'], // Read-only access to linked projects
       },
       {
+        // Memberships can be created directly in the admin's own project. Repository enforces reference checks on
+        // these writes regardless of the project's `checkReferencesOnWrite` setting. A separate create entry
+        // without readonlyFields keeps `project` and `user` on create, whether or not the body sets `meta.project`.
+        resourceType: 'ProjectMembership',
+        criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
+        interaction: ['create'],
+        writeConstraint: [ownProjectWriteConstraint(membership), botMembershipWriteConstraint],
+      },
+      {
         resourceType: 'ProjectMembership',
         criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
         readonlyFields: ['project', 'user'],
+        interaction: adminNoCreateInteractions,
+        writeConstraint: [botMembershipWriteConstraint],
       },
       {
         resourceType: 'UserSecurityRequest',
@@ -380,6 +496,7 @@ function applyProjectAdminAccessPolicy(
         criteria: `User?_project=${resolveId(membership.project)}`,
         hiddenFields: ['passwordHash', 'mfaSecret'],
         readonlyFields: ['email', 'emailVerified', 'mfaEnrolled', 'project'],
+        interaction: adminNoCreateInteractions,
       },
       {
         resourceType: 'Cron',
@@ -414,4 +531,35 @@ function applyProjectAdminAccessPolicy(
   }
 
   return accessPolicy;
+}
+
+/**
+ * Makes `Bot.system` readonly for every entry that can write a Bot.
+ * Applied after SMART scopes, which can turn wildcard entries into Bot entries.
+ * @param accessPolicy - The access policy.
+ * @returns The access policy with `Bot.system` readonly.
+ */
+function applyBotSystemReadonly(accessPolicy: PopulatedAccessPolicy): PopulatedAccessPolicy {
+  accessPolicy.resource = accessPolicy.resource.flatMap((r) => {
+    if (r.resourceType === 'Bot') {
+      return [withReadonlyField(r, 'system')];
+    }
+    if (r.resourceType === '*') {
+      // The first matching entry applies, so a wildcard grant gets a Bot entry ahead of it
+      const botEntry: AccessPolicyResource = { ...r, resourceType: 'Bot' };
+      if (r.criteria) {
+        botEntry.criteria = r.criteria.replace(/^\*\?/, 'Bot?');
+      }
+      return [withReadonlyField(botEntry, 'system'), r];
+    }
+    return [r];
+  });
+  return accessPolicy;
+}
+
+function withReadonlyField(entry: AccessPolicyResource, field: string): AccessPolicyResource {
+  if (entry.readonlyFields?.includes(field) || entry.hiddenFields?.includes(field)) {
+    return entry;
+  }
+  return { ...entry, readonlyFields: [...(entry.readonlyFields ?? []), field] };
 }

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { OperationOutcome, Resource, ResourceType, SearchParameter } from '@medplum/fhirtypes';
 import { evalFhirPathTyped } from '../fhirpath/parse';
-import { isDateTimeString } from '../fhirpath/utils';
 import { badRequest, OperationOutcomeError } from '../outcomes';
 import type { TypedValue } from '../types';
 import { globalSchema, stringifyTypedValue } from '../types';
-import { append, EMPTY, sortStringArray } from '../utils';
+import { isValidCalendarDate } from '../typeschema/validation';
+import { append, EMPTY, sortStringArray, splitN } from '../utils';
 
 export const DEFAULT_SEARCH_COUNT = 20;
 export const DEFAULT_MAX_SEARCH_COUNT = 1000;
@@ -458,13 +458,57 @@ function parseIncludeTarget(input: string): IncludeTarget {
   }
 }
 
+/**
+ * Date search values follow the FHIR search spec, not the dateTime datatype.
+ *
+ * A stored dateTime is a recorded moment, so the datatype requires seconds whenever a time is present.
+ * A search value describes a window of time, so the search spec allows hours and minutes without seconds,
+ * e.g. `2028-05-15T14:30` means any time during that minute, just as `2028` means any time in that year.
+ * The search spec also requires minutes whenever an hour is present, so `2028-05-15T14` is rejected.
+ * A time zone offset is only allowed with a time, and leap seconds (`:60`) are rejected because JavaScript cannot parse them.
+ *
+ * Shares its structure with `validationRegexes.dateTime` in typeschema/validation.ts; fixes to the shared
+ * parts (year, month, day) usually apply to both.
+ *
+ * See: https://hl7.org/fhir/R4/search.html#date
+ */
+const searchDateRegex =
+  /^(\d(\d(\d[1-9]|[1-9]0)|[1-9]00)|[1-9]000)(-(0[1-9]|1[0-2])(-(0[1-9]|[1-2]\d|3[0-1])(T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,9})?)?(Z|[+-]((0\d|1[0-3]):[0-5]\d|14:00))?)?)?)?$/; // NOSONAR
+
 function isValidSearchValue(searchParam: SearchParameter, searchValue: string): boolean {
   switch (searchParam.type) {
     case 'date':
-      return isDateTimeString(searchValue);
+      return searchDateRegex.test(searchValue) && isValidCalendarDate(searchValue);
+    case 'number':
+    case 'quantity':
+      return isNumericSearchValue(searchParam.type, searchValue);
     default:
       return true;
   }
+}
+
+/**
+ * FHIR decimal syntax for number and quantity search values.
+ * @see https://hl7.org/fhir/R4/datatypes.html#decimal
+ */
+const FHIR_DECIMAL = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
+
+/**
+ * Returns true if a number or quantity search value uses FHIR decimal syntax.
+ *
+ * Number values may be a comma-separated list of decimals.
+ * Quantity values use `[number]|[system]|[code]`; only the number is checked.
+ * Prefixes such as `gt` must already be removed.
+ * @param type - The search parameter type, `number` or `quantity`.
+ * @param value - The search value with any operator prefix removed.
+ * @returns True when every numeric token is a FHIR decimal.
+ */
+export function isNumericSearchValue(type: 'number' | 'quantity', value: string): boolean {
+  if (type === 'quantity') {
+    const pipe = value.indexOf('|');
+    return FHIR_DECIMAL.test(pipe === -1 ? value : value.slice(0, pipe));
+  }
+  return splitSearchOnComma(value).every((part) => FHIR_DECIMAL.test(part));
 }
 
 const subexpressionPattern = /{{([^{}]+)}}/g;
@@ -497,7 +541,7 @@ export function parseXFhirQuery(
     if (replacement.length !== 1) {
       return '';
     }
-    return stringifyTypedValue(replacement[0]);
+    return encodeURIComponent(stringifyTypedValue(replacement[0]));
   });
   return parseSearchRequest(query);
 }
@@ -613,6 +657,94 @@ export function splitSearchOnComma(input: string): string[] {
   return result;
 }
 
+/**
+ * A canonical URL search with `|version` suffixes, expanded into `url` and `version` filters.
+ *
+ * - `connective: 'or'`: the resource matches if it matches every filter of at least one group.
+ * - `connective: 'and'`: the resource matches if it matches at least one filter of every group.
+ */
+export interface CanonicalVersionSearch {
+  readonly connective: 'and' | 'or';
+  readonly groups: Filter[][];
+}
+
+const CANONICAL_VERSION_SKIP_OPERATORS: readonly Operator[] = [
+  Operator.MISSING,
+  Operator.PRESENT,
+  Operator.IN,
+  Operator.NOT_IN,
+];
+
+/**
+ * Expands a canonical URL search with `|version` suffixes into `url` and `version` filters.
+ *
+ * FHIR R4 3.1.1.4.9: for `uri` parameters that refer to canonical URLs, servers SHOULD support
+ * automatically detecting a |[version] portion as part of the search parameter, and interpreting
+ * that portion as a search on the version.
+ *
+ * For example, `url=foo,bar|v1` becomes `url=foo` OR (`url=bar` AND `version=v1`).
+ * The filter's operator applies to the `url` part, and the version must match exactly.
+ * A negated operator (`:not`, `ne`) negates the whole search:
+ * `url:not=foo,bar|v1` becomes `url:not=foo` AND (`url:not=bar` OR `version:not=v1`).
+ *
+ * Only applies to the `url` search parameter (type `uri`) of resource types that also have a `version`
+ * search parameter, when at least one value has a version. The returned values are escaped with
+ * `escapeSearchValue`, so the downstream search splits each one into a single value.
+ * @param resourceType - The FHIR resource type.
+ * @param filter - The search filter.
+ * @returns The expanded search, or undefined if the filter is not a versioned canonical URL search.
+ */
+export function expandCanonicalVersionFilter(resourceType: string, filter: Filter): CanonicalVersionSearch | undefined {
+  if (
+    filter.code !== 'url' ||
+    !filter.value.includes('|') ||
+    CANONICAL_VERSION_SKIP_OPERATORS.includes(filter.operator)
+  ) {
+    return undefined;
+  }
+  const searchParams = globalSchema.types[resourceType]?.searchParams;
+  if (searchParams?.url?.type !== 'uri' || !searchParams.version) {
+    return undefined;
+  }
+
+  // Same pattern as token system|code: split on commas, then each value on its first "|".
+  // splitSearchOnComma unescapes, so the pieces are re-escaped below for the downstream filters.
+  const canonicals = splitSearchOnComma(filter.value).map((value) => {
+    const [url, version] = splitN(value, '|', 2);
+    return url && version ? { url, version } : { url: value, version: undefined };
+  });
+  if (!canonicals.some((c) => c.version)) {
+    return undefined;
+  }
+
+  const negated = filter.operator === Operator.NOT || filter.operator === Operator.NOT_EQUALS;
+  const versionOperator = negated ? filter.operator : Operator.EQUALS;
+  return {
+    connective: negated ? 'and' : 'or',
+    groups: canonicals.map(({ url, version }) => {
+      const group: Filter[] = [{ code: 'url', operator: filter.operator, value: escapeSearchValue(url) }];
+      if (version) {
+        group.push({ code: 'version', operator: versionOperator, value: escapeSearchValue(version) });
+      }
+      return group;
+    }),
+  };
+}
+
+/**
+ * Escapes a literal string for use as a single FHIR search value.
+ * Backslash-escapes commas and backslashes, so that the value is not split into multiple "or" values.
+ * This is the inverse of `splitSearchOnComma`.
+ *
+ * See: https://hl7.org/fhir/r4/search.html#escaping
+ *
+ * @param input - The literal string to search for.
+ * @returns The escaped FHIR search value.
+ */
+export function escapeSearchValue(input: string): string {
+  return input.replaceAll(/[\\,]/g, '\\$&');
+}
+
 function invalidSearchModifier(modifier: string, searchParameterCodeOrId: string): OperationOutcome {
   return badRequest(`Invalid modifier :${modifier} for ${searchParameterCodeOrId}`);
 }
@@ -622,6 +754,15 @@ export function invalidSearchOperator(operator: Operator, searchParameterCodeOrI
     return invalidSearchModifier(operator, searchParameterCodeOrId);
   }
   return badRequest(`Invalid operator ${operator} for ${searchParameterCodeOrId}`);
+}
+
+/**
+ * Returns true if the search filter is a chained search (forward chain or reverse chain via `_has`).
+ * @param filter - The search filter.
+ * @returns True if the filter is a chained search filter.
+ */
+export function isChainedSearchFilter(filter: Filter): boolean {
+  return filter.code.startsWith('_has:') || filter.code.includes('.');
 }
 
 export function getSearchResourceTypes(searchRequest: SearchRequest): ResourceType[] {

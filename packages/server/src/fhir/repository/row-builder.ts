@@ -47,6 +47,14 @@ export const ExpungedHistoryTag = {
   display: 'Destroy/Delete Record Lifecycle Event',
 } as const;
 
+/** A row of a `<ResourceType>_History` table. */
+export interface HistoryRow {
+  id: string;
+  versionId: string;
+  lastUpdated: Date;
+  content: string | null;
+}
+
 export function parseHistoryContent(content: string | null | undefined): Resource {
   return content ? (JSON.parse(content) as Resource) : ({ meta: { deleted: true } } as Resource);
 }
@@ -119,10 +127,13 @@ export function buildDeletedResourceRow(
 
   return columns;
 }
-export function buildResourceRow(resource: Resource, version: number): Record<string, any> {
+export function buildResourceRow(
+  resource: Resource,
+  version: number,
+  content: string = stringify(resource)
+): Record<string, any> {
   const resourceType = resource.resourceType;
   const meta = resource.meta as Meta;
-  const content = stringify(resource);
 
   const row: Record<string, any> = {
     id: resource.id,
