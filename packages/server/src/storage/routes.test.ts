@@ -15,6 +15,7 @@ import type { ServerConfig } from '../config/utils';
 import { getTestProjectSystemRepo } from '../fhir/repository/test-utils';
 import { createTestProject, streamToString, withTestContext } from '../test.setup';
 import { getBinaryStorage } from './loader';
+import { generatePresignedUrl } from './presign';
 
 const app = express();
 let config: ServerConfig;
@@ -75,13 +76,13 @@ describe('Storage Routes', () => {
   });
 
   test('Success', async () => {
-    const url = await getBinaryStorage().getPresignedUrl(binary);
+    const url = await generatePresignedUrl(binary);
     const res = await request(server).get(toPath(url));
     expect(res).toHaveStatus(200);
   });
 
   test('Binary not found', async () => {
-    const url = await getBinaryStorage().getPresignedUrl({
+    const url = await generatePresignedUrl({
       resourceType: 'Binary',
       id: randomUUID(),
       contentType: ContentType.TEXT,
@@ -100,13 +101,13 @@ describe('Storage Routes', () => {
       return result;
     });
 
-    const url = await getBinaryStorage().getPresignedUrl(resource);
+    const url = await generatePresignedUrl(resource);
     const res = await request(server).get(toPath(url));
     expect(res).toHaveStatus(404);
   });
 
   test('Write success', async () => {
-    const url = await getBinaryStorage().getPresignedUrl(binary, { upload: true });
+    const url = await generatePresignedUrl(binary, { upload: true });
     const res = await request(server).put(toPath(url)).set('Content-Type', 'text/plain').send('foo bar baz quux');
     expect(res).toHaveStatus(200);
     // text/plain is also handled by a global body parser, which must not consume the upload
@@ -114,7 +115,7 @@ describe('Storage Routes', () => {
   });
 
   test('Write mismatched content type', async () => {
-    const url = await getBinaryStorage().getPresignedUrl(binary, { upload: true });
+    const url = await generatePresignedUrl(binary, { upload: true });
     const res = await request(server)
       .put(toPath(url))
       .set('Content-Type', 'text/plain')
@@ -157,7 +158,7 @@ describe('Storage Routes', () => {
       ['GET', (signed: string) => `/api/storage/${other.id}/..\\..\\..\\storage\\${signed}`],
     ])('%s %#', async (method, buildPath) => {
       const port = (server.address() as AddressInfo).port;
-      const url = new URL(await getBinaryStorage().getPresignedUrl(binary, { upload: method === 'PUT' }));
+      const url = new URL(await generatePresignedUrl(binary, { upload: method === 'PUT' }));
       const path = buildPath(`${binary.id}\\${binary.meta?.versionId}`) + url.search;
 
       // Supertest would normalize the path before sending it
@@ -203,7 +204,7 @@ describe('Storage Routes', () => {
     });
 
     test('Presigned URL includes Project before Signature', async () => {
-      const url = await getBinaryStorage().getPresignedUrl(projectBinary);
+      const url = await generatePresignedUrl(projectBinary);
       const parsed = new URL(url);
       expect(parsed.searchParams.get('Project')).toBe(projectId);
       const projectIdx = parsed.search.indexOf('Project=');
@@ -214,33 +215,33 @@ describe('Storage Routes', () => {
     });
 
     test('Presigned URL has an empty Project when binary has no project', async () => {
-      const url = await getBinaryStorage().getPresignedUrl(binary);
+      const url = await generatePresignedUrl(binary);
       const parsed = new URL(url);
       expect(parsed.searchParams.get('Project')).toBe('');
     });
 
     test('GET success for a binary without a project', async () => {
       expect(binary.meta?.project).toBeUndefined();
-      const url = await getBinaryStorage().getPresignedUrl(binary);
+      const url = await generatePresignedUrl(binary);
       const res = await request(server).get(toPath(url));
       expect(res).toHaveStatus(200);
     });
 
     test('GET with empty Project fails for a binary with a project', async () => {
-      const url = new URL(await getBinaryStorage().getPresignedUrl(projectBinary));
+      const url = new URL(await generatePresignedUrl(projectBinary));
       url.searchParams.set('Project', '');
       const res = await request(server).get(signUrl(url, 'GET '));
       expect(res).toHaveStatus(401);
     });
 
     test('GET with a Project fails for a binary without a project', async () => {
-      const url = await getBinaryStorage().getPresignedUrl({ ...binary, meta: { ...binary.meta, project: projectId } });
+      const url = await generatePresignedUrl({ ...binary, meta: { ...binary.meta, project: projectId } });
       const res = await request(server).get(toPath(url));
       expect(res).toHaveStatus(401);
     });
 
     test('GET signed URL without Project fails', async () => {
-      const url = new URL(await getBinaryStorage().getPresignedUrl(projectBinary));
+      const url = new URL(await generatePresignedUrl(projectBinary));
       url.searchParams.delete('Project');
       const res = await request(server).get(signUrl(url, 'GET '));
       expect(res).toHaveStatus(400);
@@ -248,20 +249,20 @@ describe('Storage Routes', () => {
     });
 
     test('GET signature without HTTP method fails', async () => {
-      const url = new URL(await getBinaryStorage().getPresignedUrl(projectBinary));
+      const url = new URL(await generatePresignedUrl(projectBinary));
       const res = await request(server).get(signUrl(url, ''));
       expect(res).toHaveStatus(401);
       expect(res.text).toBe('Invalid signature');
     });
 
     test('GET success for a binary with a project', async () => {
-      const url = await getBinaryStorage().getPresignedUrl(projectBinary);
+      const url = await generatePresignedUrl(projectBinary);
       const res = await request(server).get(toPath(url));
       expect(res).toHaveStatus(200);
     });
 
     test('GET with Project of another project fails', async () => {
-      const url = await getBinaryStorage().getPresignedUrl({
+      const url = await generatePresignedUrl({
         ...projectBinary,
         meta: { ...projectBinary.meta, project: randomUUID() },
       });
@@ -270,13 +271,13 @@ describe('Storage Routes', () => {
     });
 
     test('GET tampered Project fails signature', async () => {
-      const url = await getBinaryStorage().getPresignedUrl(projectBinary);
+      const url = await generatePresignedUrl(projectBinary);
       const res = await request(server).get(toPath(url.replace(`Project=${projectId}`, `Project=${randomUUID()}`)));
       expect(res).toHaveStatus(401);
     });
 
     test('PUT success with Project param', async () => {
-      const url = await getBinaryStorage().getPresignedUrl(projectBinary, { upload: true });
+      const url = await generatePresignedUrl(projectBinary, { upload: true });
       const res = await request(server)
         .put(toPath(url))
         .set('Content-Type', 'text/plain')
@@ -285,7 +286,7 @@ describe('Storage Routes', () => {
     });
 
     test('PUT tampered Project fails signature', async () => {
-      const url = await getBinaryStorage().getPresignedUrl(projectBinary, { upload: true });
+      const url = await generatePresignedUrl(projectBinary, { upload: true });
       const res = await request(server)
         .put(toPath(url.replace(`Project=${projectId}`, `Project=${randomUUID()}`)))
         .set('Content-Type', 'text/plain')
