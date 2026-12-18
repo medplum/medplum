@@ -19,6 +19,7 @@
 }
 
 .table thead th {
+  position: relative;
   padding-top: 8px;
   padding-bottom: 8px;
 }
@@ -27,57 +28,27 @@
   height: 43px;
 }
 
-.resizableHeader {
-  position: relative;
-}
-
-/* Hit area along the column's right edge; the visible line is drawn by ::after. */
+/* Hit area along the header's right edge, with a divider showing the column can be resized. */
 .resizeHandle {
   position: absolute;
   top: 0;
   right: 0;
-  z-index: 1;
   width: 9px;
   height: 100%;
+  border-right: 1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-3));
   cursor: col-resize;
   touch-action: none;
   user-select: none;
   outline: none;
 }
 
-/* Always-visible divider so users can see the columns are resizable. */
-.resizeHandle::after {
-  content: '';
-  position: absolute;
-  top: 25%;
-  right: 0;
-  width: 1px;
-  height: 50%;
-  background-color: light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-3));
-  transition:
-    top 100ms ease,
-    height 100ms ease,
-    width 100ms ease,
-    background-color 100ms ease;
+.resizeHandle:hover,
+.resizeHandle:focus-visible,
+.resizeHandle[data-active] {
+  border-right: 3px solid var(--mantine-primary-color-filled);
 }
 
-.resizableHeader:hover .resizeHandle::after {
-  background-color: light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-1));
-}
-
-.resizeHandle:hover::after,
-.resizeHandle:focus-visible::after,
-.resizeHandle[data-active]::after {
-  top: 0;
-  width: 3px;
-  height: 100%;
-  background-color: var(--mantine-primary-color-filled);
-}
-
-/*
- * Once columns have fixed widths, cells wrap inside their column and clip what cannot wrap, so
- * multi-line and block content (addresses, badges) stays readable. Header titles get an ellipsis.
- */
+/* In fixed layout, cells wrap within their column and clip what can't wrap; header titles get an ellipsis. */
 .table[data-fixed-layout] th,
 .table[data-fixed-layout] td {
   overflow: hidden;

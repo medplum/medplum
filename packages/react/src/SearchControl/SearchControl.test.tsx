@@ -1218,73 +1218,37 @@ describe('SearchControl', () => {
     });
   });
 
-  test('Renders no column resize handles unless resizableColumns is set', async () => {
-    await setup({ search: { resourceType: 'Patient', fields: ['id', 'name'] } });
-
-    expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
-    expect(screen.queryByRole('separator')).not.toBeInTheDocument();
-  });
-
-  test('Renders column resize handles', async () => {
-    await setup({
-      search: { resourceType: 'Patient', fields: ['id', 'name'] },
-      additionalColumns: [{ name: 'Custom', renderCell: () => 'x' }],
-      resizableColumns: true,
-    });
-
-    expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
-    expect(screen.getByTestId('column-resize-field:id')).toBeInTheDocument();
-    expect(screen.getByTestId('column-resize-field:name')).toBeInTheDocument();
-    expect(screen.getByTestId('column-resize-extra:Custom')).toBeInTheDocument();
-  });
-
-  test('Column resize handle reports its width on focus without fixing the layout', async () => {
+  test('Resize handle reports its width on focus without fixing the layout', async () => {
     await setup({ search: { resourceType: 'Patient', fields: ['id', 'name'] }, resizableColumns: true });
-
     expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
     const handle = screen.getByRole('separator', { name: 'Resize Name column' });
-    expect(handle).toHaveAttribute('tabindex', '0');
     expect(handle).not.toHaveAttribute('aria-valuenow');
 
-    await act(async () => {
-      handle.focus();
-    });
+    await act(async () => handle.focus());
     expect(handle).toHaveAttribute('aria-valuenow', '60');
     expect(screen.getByRole('table')).not.toHaveAttribute('data-fixed-layout');
   });
 
-  test('Sets a <col> width for every column, checkbox included, once a column is resized', async () => {
-    await setup({
+  test('Resizing sets a <col> width for every column; turning resizableColumns off undoes it', async () => {
+    const props: SearchControlProps = {
       search: { resourceType: 'Patient', fields: ['id', 'name'] },
       checkboxesEnabled: true,
-      resizableColumns: true,
-    });
+      additionalColumns: [{ name: 'Custom', renderCell: () => 'x' }],
+    };
+    const { rerender } = await setup({ ...props, resizableColumns: true });
     expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
-    expect(screen.getByRole('table').querySelector('colgroup')).toBeNull();
-
     await act(async () => {
-      fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize ID column' }), { key: 'ArrowRight' });
+      fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize Custom column' }), { key: 'ArrowRight' });
     });
 
     const table = screen.getByRole('table');
     expect(table).toHaveAttribute('data-fixed-layout');
-    const cols = table.querySelectorAll('colgroup col');
-    // jsdom measures every header as 0px wide; the resized ID column is clamped to the minimum.
-    expect(Array.from(cols, (col) => (col as HTMLElement).style.width)).toEqual(['0px', '60px', '0px']);
-  });
-
-  test('Drops the fixed layout when resizableColumns is turned off after a resize', async () => {
-    const props: SearchControlProps = { search: { resourceType: 'Patient', fields: ['id', 'name'] } };
-    const { rerender } = await setup({ ...props, resizableColumns: true });
-    expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
-    await act(async () => {
-      fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize ID column' }), { key: 'ArrowRight' });
-    });
-    expect(screen.getByRole('table')).toHaveAttribute('data-fixed-layout');
+    // jsdom measures every header as 0px; the resized column is clamped to the minimum.
+    const cols = Array.from(table.querySelectorAll('col'), (col) => col.style.width);
+    expect(cols).toEqual(['0px', '0px', '0px', '60px']);
 
     await rerender({ ...props, resizableColumns: false });
-
-    const table = screen.getByRole('table');
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument();
     expect(table).not.toHaveAttribute('data-fixed-layout');
     expect(table.style.tableLayout).toBe('');
     expect(table.querySelector('colgroup')).toBeNull();

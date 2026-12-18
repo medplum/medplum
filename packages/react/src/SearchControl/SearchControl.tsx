@@ -52,7 +52,6 @@ import { getPaginationControlProps } from '../utils/pagination';
 import classes from './SearchControl.module.css';
 import { getFieldDefinitions } from './SearchControlField';
 import { addFilter, buildFieldNameString, DEFAULT_SORT_RULES, getOpString, renderValue, setPage } from './SearchUtils';
-import type { ColumnResizeHandleProps } from './useColumnResize';
 import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, useColumnResize } from './useColumnResize';
 
 export class SearchChangeEvent extends Event {
@@ -164,15 +163,12 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
   const fields = getFieldDefinitions(memoizedSearch);
   const columnKeys = [
     ...(checkboxColumn ? [CHECKBOX_COLUMN_KEY] : []),
-    ...fields.map((field) => fieldColumnKey(field.name)),
-    ...(props.additionalColumns ?? []).map((col) => extraColumnKey(col.name)),
+    ...fields.map((field) => `field:${field.name}`),
+    ...(props.additionalColumns ?? []).map((col) => `extra:${col.name}`),
   ];
-  // Called unconditionally for the rules of hooks; without handles no width is ever set.
+  // Called unconditionally (rules of hooks); gating tableStyle too means turning the prop off undoes any resize.
   const resize = useColumnResize(columnKeys, memoizedSearch.resourceType);
-  const { widths: columnWidths, activeKey, getHandleProps, getValueNow } = resize;
-  const resizable = props.resizableColumns;
-  // Gated so turning the prop off after a resize cannot leave a fixed layout with no handles to undo it.
-  const tableStyle = resizable ? resize.tableStyle : undefined;
+  const tableStyle = props.resizableColumns ? resize.tableStyle : undefined;
 
   const total = memoizedSearch.total ?? 'accurate';
 
@@ -331,6 +327,24 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
     );
   }
 
+  const renderResizeHandle = (columnKey: string, label: string): JSX.Element | undefined =>
+    props.resizableColumns ? (
+      <div
+        className={classes.resizeHandle}
+        data-testid={`column-resize-${columnKey}`}
+        data-active={resize.activeKey === columnKey || undefined}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={`Resize ${label} column`}
+        aria-valuenow={resize.getValueNow(columnKey)}
+        aria-valuemin={MIN_COLUMN_WIDTH}
+        aria-valuemax={MAX_COLUMN_WIDTH}
+        title="Drag to resize column, double-click to reset all columns"
+        tabIndex={0}
+        {...resize.getHandleProps(columnKey)}
+      />
+    ) : undefined;
+
   const resourceType = memoizedSearch.resourceType;
   const lastResult = state.searchResponse;
   const entries = lastResult?.entry;
@@ -451,7 +465,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
           {tableStyle && (
             <colgroup>
               {columnKeys.map((key) => (
-                <col key={key} style={{ width: columnWidths[key] }} />
+                <col key={key} style={{ width: resize.widths[key] }} />
               ))}
             </colgroup>
           )}
@@ -483,8 +497,7 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                 return (
                   <Table.Th
                     key={field.name}
-                    className={resizable ? classes.resizableHeader : undefined}
-                    data-column-key={fieldColumnKey(field.name)}
+                    data-column-key={`field:${field.name}`}
                     aria-sort={sortRule && (sortRule.descending ? 'descending' : 'ascending')}
                   >
                     {field.searchParams ? (
@@ -522,34 +535,14 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                         {buildFieldNameString(field.name)}
                       </ColumnTitle>
                     )}
-                    {resizable && (
-                      <ColumnResizeHandle
-                        columnKey={fieldColumnKey(field.name)}
-                        label={buildFieldNameString(field.name)}
-                        valueNow={getValueNow(fieldColumnKey(field.name))}
-                        active={activeKey === fieldColumnKey(field.name)}
-                        handleProps={getHandleProps(fieldColumnKey(field.name))}
-                      />
-                    )}
+                    {renderResizeHandle(`field:${field.name}`, buildFieldNameString(field.name))}
                   </Table.Th>
                 );
               })}
               {props.additionalColumns?.map((col) => (
-                <Table.Th
-                  key={col.name}
-                  className={resizable ? classes.resizableHeader : undefined}
-                  data-column-key={extraColumnKey(col.name)}
-                >
+                <Table.Th key={col.name} data-column-key={`extra:${col.name}`}>
                   <ColumnTitle className={classes.staticColumnTitle}>{col.name}</ColumnTitle>
-                  {resizable && (
-                    <ColumnResizeHandle
-                      columnKey={extraColumnKey(col.name)}
-                      label={col.name}
-                      valueNow={getValueNow(extraColumnKey(col.name))}
-                      active={activeKey === extraColumnKey(col.name)}
-                      handleProps={getHandleProps(extraColumnKey(col.name))}
-                    />
-                  )}
+                  {renderResizeHandle(`extra:${col.name}`, col.name)}
                 </Table.Th>
               ))}
             </Table.Tr>
@@ -704,39 +697,6 @@ function ColumnTitle(props: { readonly children: ReactNode; readonly className?:
 }
 
 const CHECKBOX_COLUMN_KEY = 'checkbox';
-
-function fieldColumnKey(name: string): string {
-  return `field:${name}`;
-}
-
-function extraColumnKey(name: string): string {
-  return `extra:${name}`;
-}
-
-function ColumnResizeHandle(props: {
-  readonly columnKey: string;
-  readonly label: string;
-  readonly valueNow: number | undefined;
-  readonly active: boolean;
-  readonly handleProps: ColumnResizeHandleProps;
-}): JSX.Element {
-  return (
-    <div
-      className={classes.resizeHandle}
-      data-testid={`column-resize-${props.columnKey}`}
-      data-active={props.active || undefined}
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={`Resize ${props.label} column`}
-      aria-valuenow={props.valueNow}
-      aria-valuemin={MIN_COLUMN_WIDTH}
-      aria-valuemax={MAX_COLUMN_WIDTH}
-      title="Drag to resize column, double-click to reset all columns"
-      tabIndex={0}
-      {...props.handleProps}
-    />
-  );
-}
 
 interface FilterDescriptionProps {
   readonly resourceType: string;
