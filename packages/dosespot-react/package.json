@@ -1,6 +1,6 @@
 {
   "name": "@medplum/dosespot-react",
-  "version": "5.2.19",
+  "version": "5.3.1",
   "description": "Medplum DoseSpot React SDK",
   "keywords": [
     "medplum",
@@ -60,11 +60,11 @@
     "test:watch": "vitest watch"
   },
   "devDependencies": {
-    "@medplum/core": "5.2.19",
-    "@medplum/dosespot-core": "5.2.19",
-    "@medplum/fhirtypes": "5.2.19",
-    "@medplum/mock": "5.2.19",
-    "@medplum/react-hooks": "5.2.19",
+    "@medplum/core": "5.3.1",
+    "@medplum/dosespot-core": "5.3.1",
+    "@medplum/fhirtypes": "5.3.1",
+    "@medplum/mock": "5.3.1",
+    "@medplum/react-hooks": "5.3.1",
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.3",
@@ -74,13 +74,13 @@
     "react-dom": "19.3.1"
   },
   "peerDependencies": {
-    "@medplum/core": "5.2.19",
-    "@medplum/dosespot-core": "5.2.19",
-    "@medplum/fhirtypes": "5.2.19",
-    "@medplum/react-hooks": "5.2.19",
+    "@medplum/core": "5.3.1",
+    "@medplum/dosespot-core": "5.3.1",
+    "@medplum/fhirtypes": "5.3.1",
+    "@medplum/react-hooks": "5.3.1",
     "react": "^18.0.0 || ^19.0.0"
   },
   "engines": {
-    "node": "^22.18.0 || >=24.2.0"
+    "node": ">=24.2.0"
   }
 }

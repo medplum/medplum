@@ -190,10 +190,6 @@ https://scorecard.dev/viewer/?uri=github.com/medplum/medplum
 
 https://www.bestpractices.dev/en/projects/10900
 
-### Snyk
-
-[Snyk](https://snyk.io/) is a comprehensive developer security platform that integrates security scanning across proprietary code, open source dependencies, container images, and cloud infrastructure, providing unified vulnerability detection and remediation capabilities throughout the development lifecycle.
-
 ### GitHub CodeQL
 
 [CodeQL](https://codeql.github.com/) is a semantic code analysis engine that treats code as queryable data, allowing developers to write and run queries to identify potential vulnerabilities and their variants across an entire codebase.

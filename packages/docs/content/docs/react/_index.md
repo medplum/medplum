@@ -16,7 +16,7 @@ Explore the [component catalog](https://storybook.medplum.com/) and [public sour
 
 ## Prerequisites
 
-Use compatible versions of React, Mantine, and the Medplum packages. The current `@medplum/react` package supports React 18 or 19 and requires Mantine 8. Keep `@medplum/core`, `@medplum/react`, and `@medplum/react-hooks` on the same Medplum release.
+Use compatible versions of React, Mantine, and the Medplum packages. The current `@medplum/react` package supports React 18 or 19 and requires Mantine 8. React 18 support is deprecated and will be removed in Medplum v7. Keep `@medplum/core`, `@medplum/react`, and `@medplum/react-hooks` on the same Medplum release.
 
 For a new app using React 19:
 

@@ -1,6 +1,6 @@
 {
   "name": "@medplum/docs",
-  "version": "5.2.19",
+  "version": "5.3.1",
   "description": "Medplum Docs",
   "homepage": "https://www.medplum.com/",
   "bugs": {
@@ -28,7 +28,7 @@
   "devDependencies": {
     "@docsearch/css": "5.2.0",
     "@docsearch/js": "5.2.0",
-    "@medplum/core": "5.2.19",
+    "@medplum/core": "5.3.1",
     "@swup/preload-plugin": "3.2.12",
     "@tabler/icons": "3.57.0",
     "hugo-bin": "0.169.2",

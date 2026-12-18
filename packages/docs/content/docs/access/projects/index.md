@@ -54,7 +54,7 @@ Configuring project linking is a two-step process that requires super-admin acce
 
 Create a new [`Project`](/docs/api/fhir/medplum/project) that will hold the shared resources. This project will not be used directly by end users — it exists solely as a container for shared content.
 
-**Always set `exportedResourceType`** on the shared project to restrict which resource types are visible to linked projects. If `exportedResourceType` is omitted, **all resource types in the shared project are accessible**.
+**Always set `exportedResourceType`** on the shared project to list the resource types visible to linked projects. A shared project that omits `exportedResourceType` exports **no** resource types; see [the v6 change](#exported-resource-types-v6).
 
 ```json
 {
@@ -88,8 +88,59 @@ A project can link to multiple shared projects by adding multiple entries to the
 
 - **Read-only**: Users in a target project can read and search resources from linked projects, but cannot create, update, or delete them.
 - **Transparent**: Linked resources appear seamlessly in search results alongside local resources — no special handling is required in queries.
-- **Scoped by `exportedResourceType`**: If the shared project specifies `exportedResourceType`, only those resource types are visible to linked projects. If `exportedResourceType` is empty or omitted, all resource types are exported.
+- **Scoped by `exportedResourceType`**: Only the resource types listed in the shared project's `exportedResourceType` are visible to linked projects. A shared project that omits `exportedResourceType` exports none.
 - **Project-admin resources are excluded**: Administrative resource types (e.g., `ProjectMembership`, `ClientApplication`) from a linked project are never visible to users in the target project, regardless of `exportedResourceType`.
+
+### Omitted `exportedResourceType` Exports Nothing in Medplum v6 {#exported-resource-types-v6}
+
+{{< warning title="Breaking change in Medplum v6" >}}
+
+Starting in Medplum v6, a shared project that omits `exportedResourceType` exports **no** resource types to the projects that link to it. Before v6, it exported every resource type.
+
+{{< /warning >}}
+
+Shared projects that already set `exportedResourceType` are unaffected, as is the built-in FHIR R4 base project.
+
+There is no wildcard. To keep exporting a resource type, list it explicitly. A resource type you add to the shared project later is not exported until you add it to the list.
+
+Projects that link to an affected shared project lose access to its resources:
+
+- Searches stop returning the shared resources, such as terminology `CodeSystem` and `ValueSet` resources or `StructureDefinition` profiles, and reads of them return `404 Not Found`.
+- Requests from memberships whose access policy lives in the shared project fail with `Invalid access policy configuration`, unless the list includes `AccessPolicy`.
+- [Crons that run a Bot from the shared project](/docs/bots/bot-cron-job#running-a-bot-from-a-linked-project) stop running, unless the list includes `Bot`.
+
+To find affected shared projects before upgrading, look for this warning from your pre-v6 servers. v6 servers no longer log it. It names the shared project in `linkedProjectId`, and is logged at most once an hour per server process whenever a request reads through a shared project that omits `exportedResourceType`:
+
+```text
+Linked project does not set exportedResourceType; Medplum v6 will export no resource types from it
+```
+
+You can also list every linked project without `exportedResourceType` as a super admin:
+
+```typescript
+import { resolveId } from '@medplum/core';
+
+const linkedIds = new Set<string>();
+for await (const page of medplum.searchResourcePages('Project', { _count: 1000 })) {
+  for (const project of page) {
+    for (const link of project.link ?? []) {
+      const id = resolveId(link.project);
+      if (id) {
+        linkedIds.add(id);
+      }
+    }
+  }
+}
+
+for (const id of linkedIds) {
+  const project = await medplum.readResource('Project', id);
+  if (!project.exportedResourceType?.length) {
+    console.log(project.id, project.name);
+  }
+}
+```
+
+For each one, set `exportedResourceType` to the resource types its linked projects read before you upgrade to v6.
 
 ### Viewing Linked Projects
 
@@ -121,7 +172,7 @@ You can also inspect `resource.meta.project` on any returned resource to determi
 
 {{< warning title="Always set `exportedResourceType`" >}}
 
-**Always specify `exportedResourceType` on shared projects.** If this field is omitted, _every_ resource type in the shared project is visible to all linked projects — including any resource types added in the future. This is an easy source of unintended data exposure.
+**Always specify `exportedResourceType` on shared projects.** If this field is omitted, the shared project exports nothing, and linked projects lose access to its resources; see [the v6 change](#exported-resource-types-v6).
 
 Define the exact set of resource types that linked projects need and nothing more:
 
@@ -183,7 +234,7 @@ documentation for more information.
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | `superAdmin`                 | Whether this project is the super administrator project ([see above](#superadmin)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `false` |
 | `features`                   | A list of optional features that are enabled for the project. Values related to access control include: <ul><li>`bots`: This [`Project`](/docs/api/fhir/medplum/project) is allowed to create and run [Bots](/docs/bots/bot-basics).</li><li>`email`: Bots in this project can [send emails](/docs/sdk/core.medplumclient.sendemail). </li><li>`cron`: This [`Project`](/docs/api/fhir/medplum/project) can run Bots on [CRON timers](/docs/bots/bot-cron-job)</li><li>`google-auth-required`: [Google authentication](/docs/auth/google-auth) is the only method allowed for this [`Project`](/docs/api/fhir/medplum/project)</li></ul> |         |
-| `defaultPatientAccessPolicy` | Deprecated. Prefer the `Patient` entry in [`defaultAccessPolicies`](/docs/access/access-policies#default-access-policies). Used only when that entry is absent, including for invites and [SCIM](/docs/api/scim/users). [Open patient registration](/docs/user-management/open-patient-registration) also requires `Project.setting` `openPatientRegistration` set to `true`.                                                                                                                                                                                                                                                                                             |         |
+| `defaultPatientAccessPolicy` | Deprecated, and removed in Medplum 6.0.0. Use the `Patient` entry in [`defaultAccessPolicies`](/docs/access/access-policies#default-access-policies) instead. Medplum 5.3.0 copies existing values into that entry where a project has none, then removes the field. Until 6.0.0, a value set after that is still used when the `Patient` entry is absent, including for invites and [SCIM](/docs/api/scim/users). [Open patient registration](/docs/user-management/open-patient-registration) also requires `Project.setting` `openPatientRegistration` set to `true`. |         |
 
 ## Default Profiles {#default-profiles}
 

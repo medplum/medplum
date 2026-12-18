@@ -7,7 +7,7 @@ The Medplum CLI (Command Line Interface) is a set of command line tools to quick
 
 ## Prerequisites
 
-The Medplum CLI requires [Node.js](https://docs.npmjs.com/downloading-and-installing-node-js-and-npm) version 22+
+The Medplum CLI requires a [supported version](/docs/compliance/versions#nodejs) of [Node.js](https://docs.npmjs.com/downloading-and-installing-node-js-and-npm).
 
 ## Installation
 
@@ -51,6 +51,18 @@ npx medplum <command> <args>
 ```
 
 By default, the `medplum` command uses the Medplum hosted API at "https://api.medplum.com". If you want to use the `medplum` command against your own self-hosted server, you can use the `MEDPLUM_BASE_URL` environment variable. `dotenv` is enabled, so you can store this value in a `.env` file.
+
+### Configuration precedence
+
+Settings such as the base URL and client credentials can come from command line flags, a saved profile (see `medplum profile`), or environment variables. Each setting is resolved separately, from highest to lowest precedence:
+
+1. Command line flags, such as `--base-url`
+2. The profile named with `-p` / `--profile`
+3. Environment variables, such as `MEDPLUM_BASE_URL`
+4. The profile named by the `MEDPLUM_PROFILE` environment variable, or the `default` profile
+5. Built-in defaults, such as `https://api.medplum.com/`
+
+In short, anything you type on the command line wins, then environment variables, then saved profiles.
 
 ### optional flags for medplum commands
 

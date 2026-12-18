@@ -241,6 +241,19 @@ describe('CLI auth', () => {
     expect(processError).not.toHaveBeenCalled();
   });
 
+  test('Login keeps saved profile settings', async () => {
+    (fs.existsSync as unknown as Mock).mockReturnValue(true);
+    (fs.readFileSync as unknown as Mock).mockReturnValue(
+      JSON.stringify({ options: JSON.stringify({ name: 'staging', baseUrl: 'https://api.staging.medplum.dev/' }) })
+    );
+    await main(['node', 'index.js', 'login', '-p', 'staging', '--auth-type', 'basic']);
+    const saved = JSON.parse((fs.writeFileSync as unknown as Mock).mock.calls[0][1]);
+    expect(JSON.parse(saved.options)).toMatchObject({
+      baseUrl: 'https://api.staging.medplum.dev/',
+      authType: 'basic',
+    });
+  });
+
   test('Load credentials from disk', async () => {
     medplum = new MockClient({ storage: new FileSystemStorage('default') });
 

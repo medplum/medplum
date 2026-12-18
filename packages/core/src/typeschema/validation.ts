@@ -145,8 +145,11 @@ export function validateTypedValue(typedValue: TypedValue, options?: ValidatorOp
 class ResourceValidator implements CrawlerVisitor {
   private readonly issues: OperationOutcomeIssue[];
   private readonly root: TypedValue;
-  private resourceStack: Resource[];
-  private readonly rootResourceStack: Resource[];
+  private readonly resourceStack: TypedValue[];
+  private readonly rootResourceStack: TypedValue[];
+  // Shared by every constraint evaluation of this validation; FHIRPath only reads these, and only the entries
+  // that change ("%context", "%resource", "%rootResource") are updated in place.
+  private readonly variables: Record<string, TypedValue>;
   private readonly schema: InternalTypeSchema;
   private readonly base64BinaryMaxBytes: number;
   private readonly logger: Pick<ILogger, 'warn'>;
@@ -157,9 +160,9 @@ class ResourceValidator implements CrawlerVisitor {
     this.root = typedValue;
     this.resourceStack = [];
     this.rootResourceStack = [];
+    this.variables = { '%context': typedValue, '%ucum': toTypedValue(UCUM) };
     if (isResource(typedValue.value)) {
-      this.resourceStack.push(typedValue.value);
-      this.rootResourceStack.push(typedValue.value);
+      this.pushResource(typedValue.value, false);
     }
     if (!options?.profile) {
       this.schema = getDataType(typedValue.type);
@@ -171,8 +174,14 @@ class ResourceValidator implements CrawlerVisitor {
     this.logger = options?.logger ?? console;
   }
 
-  currentResource(): Resource | undefined {
-    return this.resourceStack.at(-1);
+  private pushResource(resource: Resource, isContained: boolean): void {
+    const typedResource = toTypedValue(resource);
+    // A contained resource shares its container's root: local references (`#id`) resolve against the container
+    const typedRoot = (isContained && this.rootResourceStack.at(-1)) || typedResource;
+    this.resourceStack.push(typedResource);
+    this.rootResourceStack.push(typedRoot);
+    this.variables['%resource'] = typedResource;
+    this.variables['%rootResource'] = typedRoot;
   }
 
   validate(): OperationOutcomeIssue[] {
@@ -180,7 +189,11 @@ class ResourceValidator implements CrawlerVisitor {
 
     // Check root constraints
     this.constraintsCheck({ ...this.root, path: this.schema.path }, this.schema);
-    crawlTypedValue(this.root, this, { schema: this.schema, initialPath: this.schema.path });
+    crawlTypedValue(this.root, this, {
+      schema: this.schema,
+      initialPath: this.schema.path,
+      skipAbsentOptionalProperties: true,
+    });
 
     for (const issue of this.issues) {
       if (issue.severity === 'error') {
@@ -215,15 +228,21 @@ class ResourceValidator implements CrawlerVisitor {
   }
 
   onEnterResource(_path: string, obj: TypedValueWithPath): void {
-    this.resourceStack.push(obj.value);
-    // A contained resource shares its container's root: local references (`#id`) resolve against the container
-    const isContained = CONTAINED_PATH_REGEX.test(obj.path);
-    this.rootResourceStack.push(isContained ? (this.rootResourceStack.at(-1) ?? obj.value) : obj.value);
+    this.pushResource(obj.value, CONTAINED_PATH_REGEX.test(obj.path));
   }
 
   onExitResource(): void {
     this.resourceStack.pop();
     this.rootResourceStack.pop();
+    const enclosing = this.resourceStack.at(-1);
+    const enclosingRoot = this.rootResourceStack.at(-1);
+    if (enclosing && enclosingRoot) {
+      this.variables['%resource'] = enclosing;
+      this.variables['%rootResource'] = enclosingRoot;
+    } else {
+      delete this.variables['%resource'];
+      delete this.variables['%rootResource'];
+    }
   }
 
   visitProperty(
@@ -517,23 +536,9 @@ class ResourceValidator implements CrawlerVisitor {
   }
 
   private isExpressionTrue(constraint: Constraint, value: TypedValueWithPath): boolean {
-    const variables: Record<string, TypedValue> = {
-      '%context': value,
-      '%ucum': toTypedValue(UCUM),
-    };
-
-    const resource = this.currentResource();
-    if (resource) {
-      variables['%resource'] = toTypedValue(resource);
-    }
-
-    const rootResource = this.rootResourceStack.at(-1);
-    if (rootResource) {
-      variables['%rootResource'] = toTypedValue(rootResource);
-    }
-
+    this.variables['%context'] = value;
     try {
-      const evalValues = evalFhirPathTyped(constraint.expression, [value], variables, fhirPathCache);
+      const evalValues = evalFhirPathTyped(constraint.expression, [value], this.variables, fhirPathCache);
       return evalValues.length === 1 && evalValues[0].value === true;
     } catch (e: any) {
       this.issues.push(
@@ -577,7 +582,11 @@ class ResourceValidator implements CrawlerVisitor {
       }
     }
     if (extensionElement) {
-      crawlTypedValue(extensionElement, this, { schema: getDataType('Element'), initialPath: path });
+      crawlTypedValue(extensionElement, this, {
+        schema: getDataType('Element'),
+        initialPath: path,
+        skipAbsentOptionalProperties: true,
+      });
     }
   }
 
@@ -679,7 +688,7 @@ function isIntegerType(propertyType: string): boolean {
  * Returns undefined if the key is not a choice of type property.
  * @param typedValue - The value to check.
  * @param key - The object key to check. This is different than the element name, which could contain "[x]".
- * @param propertyDefinitions - The property definitions for the object..
+ * @param propertyDefinitions - The property definitions for the object.
  * @returns The element name if a choice of type property is present, otherwise undefined.
  */
 function isChoiceOfType(
@@ -687,42 +696,61 @@ function isChoiceOfType(
   key: string,
   propertyDefinitions: Record<string, InternalSchemaElement>
 ): string | undefined {
-  const name = getElementName(key);
-  const parts = name.split(/(?=[A-Z])/g); // Split before capital letters
-  let testProperty = '';
-  for (const part of parts) {
-    testProperty += part;
-    const elementName = testProperty + '[x]';
+  const start = key.startsWith('_') ? 1 : 0;
+  // A choice element "value[x]" matches keys "value", "valueString", "valueCodeableConcept", etc.:
+  // try each prefix of the key that ends before a capital letter or at the end, shortest first.
+  for (let end = start + 1; end <= key.length; end++) {
+    if (end < key.length && !isUpperCaseLetter(key.charCodeAt(end))) {
+      continue;
+    }
+    const baseName = key.slice(start, end);
+    const elementName = baseName + '[x]';
     if (propertyDefinitions[elementName]) {
-      if (!getTypedPropertyValue(typedValue, testProperty)) {
+      if (!getTypedPropertyValue(typedValue, baseName)) {
         return undefined;
       }
-      return name === key ? elementName : getPrimitiveExtensionKey(elementName);
+      return start ? getPrimitiveExtensionKey(elementName) : elementName;
     }
   }
   return undefined;
 }
 
+function isUpperCaseLetter(charCode: number): boolean {
+  return charCode >= 65 && charCode <= 90; // 'A'..'Z'
+}
+
 function checkObjectForNull(obj: Record<string, unknown>, path: string, issues: OperationOutcomeIssue[]): void {
-  for (const [key, value] of Object.entries(obj)) {
-    const propertyPath = `${path}.${key}`;
-    const partnerKey = getPairedElementKey(key);
+  for (const key of Object.keys(obj)) {
+    const value = obj[key];
     if (value === null) {
-      issues.push(createStructureIssue(propertyPath, 'Invalid null value'));
+      issues.push(createStructureIssue(`${path}.${key}`, 'Invalid null value'));
     } else if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        if (value[i] === undefined) {
-          issues.push(createStructureIssue(`${propertyPath}[${i}]`, 'Invalid undefined value'));
-        } else if (value[i] === null && !(obj[partnerKey] as any)?.[i]) {
-          // This tests for the one case where `null` is allowed in FHIR JSON, where an array of primitive values
-          // has extensions for some but not all values
-          issues.push(createStructureIssue(`${propertyPath}[${i}]`, 'Invalid null value'));
-        } else if (value[i]) {
-          checkObjectForNull(value[i], `${propertyPath}[${i}]`, issues);
-        }
-      }
+      checkArrayForNull(obj, key, value, `${path}.${key}`, issues);
     } else if (typeof value === 'object') {
-      checkObjectForNull(value as Record<string, unknown>, propertyPath, issues);
+      checkObjectForNull(value as Record<string, unknown>, `${path}.${key}`, issues);
+    }
+  }
+}
+
+function checkArrayForNull(
+  obj: Record<string, unknown>,
+  key: string,
+  array: unknown[],
+  path: string,
+  issues: OperationOutcomeIssue[]
+): void {
+  for (let i = 0; i < array.length; i++) {
+    const item = array[i];
+    if (item === undefined) {
+      issues.push(createStructureIssue(`${path}[${i}]`, 'Invalid undefined value'));
+    } else if (item === null) {
+      // Handle the one case where `null` is allowed in FHIR JSON: when an array of scalar values
+      // has a primitive extension for some but not all values
+      if (!(obj[getPairedElementKey(key)] as Record<number, unknown> | null | undefined)?.[i]) {
+        issues.push(createStructureIssue(`${path}[${i}]`, 'Invalid null value'));
+      }
+    } else if (typeof item === 'object') {
+      checkObjectForNull(item as Record<string, unknown>, `${path}[${i}]`, issues);
     }
   }
 }

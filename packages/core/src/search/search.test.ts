@@ -5,10 +5,11 @@ import type { Bundle, Patient, SearchParameter } from '@medplum/fhirtypes';
 import { OperationOutcomeError, getStatus } from '../outcomes';
 import { indexSearchParameterBundle } from '../types';
 import { indexStructureDefinitionBundle } from '../typeschema/types';
-import type { SearchRequest } from './search';
+import type { Filter, SearchRequest } from './search';
 import {
   Operator,
   escapeSearchValue,
+  expandCanonicalVersionFilter,
   formatSearchQuery,
   isChainedSearchFilter,
   parseSearchRequest,
@@ -616,6 +617,58 @@ describe('Search Utils', () => {
         { code: 'active', operator: Operator.EQUALS, value: 'true' },
       ],
     });
+  });
+
+  const u = (value: string, operator: Operator = Operator.EQUALS): Filter => ({ code: 'url', operator, value });
+  const v = (value: string, operator: Operator = Operator.EQUALS): Filter => ({ code: 'version', operator, value });
+
+  test.each<[string, string, Filter, ReturnType<typeof expandCanonicalVersionFilter>]>([
+    [
+      'url|version',
+      'Questionnaire',
+      u('http://x/q|1.0.0'),
+      { connective: 'or', groups: [[u('http://x/q'), v('1.0.0')]] },
+    ],
+    [
+      'list with and without versions',
+      'Questionnaire',
+      u('foo,bar|v1,baz|v3'),
+      { connective: 'or', groups: [[u('foo')], [u('bar'), v('v1')], [u('baz'), v('v3')]] },
+    ],
+    [
+      ':not negates the whole search',
+      'Questionnaire',
+      u('foo,bar|v1', Operator.NOT),
+      {
+        connective: 'and',
+        groups: [[u('foo', Operator.NOT)], [u('bar', Operator.NOT), v('v1', Operator.NOT)]],
+      },
+    ],
+    [
+      'other operators apply to the url',
+      'Questionnaire',
+      u('http://x/q|1.0.0', Operator.ABOVE),
+      { connective: 'or', groups: [[u('http://x/q', Operator.ABOVE), v('1.0.0')]] },
+    ],
+    [
+      'escaped comma stays in the url',
+      'Questionnaire',
+      u('http://x/a\\,b|1'),
+      { connective: 'or', groups: [[u('http://x/a\\,b'), v('1')]] },
+    ],
+    [
+      'empty version or url keeps the value whole',
+      'Questionnaire',
+      u('foo|,bar|v1,|v2'),
+      { connective: 'or', groups: [[u('foo|')], [u('bar'), v('v1')], [u('|v2')]] },
+    ],
+    ['no version', 'Questionnaire', u('http://x/q'), undefined],
+    ['no version in a list', 'Questionnaire', u('foo,bar'), undefined],
+    ['other parameters', 'Questionnaire', { code: 'identifier', operator: Operator.EQUALS, value: 'a|b' }, undefined],
+    ['resource type without a version parameter', 'Patient', u('http://x/q|1.0.0'), undefined],
+    [':missing', 'Questionnaire', u('true|x', Operator.MISSING), undefined],
+  ])('expandCanonicalVersionFilter: %s', (_name, resourceType, filter, expected) => {
+    expect(expandCanonicalVersionFilter(resourceType, filter)).toStrictEqual(expected);
   });
 
   test('Split search value on comma', () => {

@@ -1166,6 +1166,21 @@ describe('FHIR Repo', () => {
       );
     }));
 
+  test('Update deleted or missing resource with ifMatch', () =>
+    withTestContext(async () => {
+      const patient = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      await systemRepo.deleteResource('Patient', patient.id);
+
+      // With no previous version, no version can match
+      await expect(systemRepo.updateResource(patient, { ifMatch: patient.meta?.versionId })).rejects.toThrow(
+        new OperationOutcomeError(preconditionFailed)
+      );
+      await expect(
+        systemRepo.updateResource({ ...patient, id: randomUUID() }, { ifMatch: patient.meta?.versionId })
+      ).rejects.toThrow(new OperationOutcomeError(preconditionFailed));
+      await expect(systemRepo.readResource('Patient', patient.id)).rejects.toThrow('Gone');
+    }));
+
   test('Patch resource with matching versionId', () =>
     withTestContext(async () => {
       const patient = await systemRepo.createResource<Patient>({
@@ -1857,6 +1872,27 @@ describe('FHIR Repo', () => {
         }));
     });
 
+    test('Logs an AuditEvent listing the expunged resources', () =>
+      withTestContext(async () => {
+        const [p1, p2] = await createPatients(systemRepo, 2);
+        const prevLogAuditEvents = getConfig().logAuditEvents;
+        getConfig().logAuditEvents = true;
+        const writeSpy = vi.spyOn(globalLogger, 'write' as any).mockImplementation(() => undefined);
+        try {
+          await systemRepo.expungeResources('Patient', [p1.id, p2.id]);
+          const log = writeSpy.mock.calls.map((call) => call[0] as string).find((s) => s.includes('expunged'));
+          const auditEvent = JSON.parse(log as string) as AuditEvent;
+          expect(auditEvent.subtype?.[0].code).toBe('delete');
+          expect(auditEvent.entity?.[0].detail).toContainExactly([
+            { type: 'expunged', valueString: `Patient/${p1.id}` },
+            { type: 'expunged', valueString: `Patient/${p2.id}` },
+          ]);
+        } finally {
+          getConfig().logAuditEvents = prevLogAuditEvents;
+          writeSpy.mockRestore();
+        }
+      }));
+
     test('Expunged tombstone has gone semantics after the resource ID is recreated', () =>
       withTestContext(async () => {
         const patient = await createPatient(systemRepo);
@@ -2243,11 +2279,12 @@ describe('FHIR Repo', () => {
       const { project, repo } = await createTestProject({ withRepo: true, membership: { admin: true } });
 
       // Create a user in the project
-      const user1 = await repo.createResource<User>({
+      const user1 = await systemRepo.createResource<User>({
         resourceType: 'User',
         email: randomUUID() + '@example.com',
         firstName: randomUUID(),
         lastName: randomUUID(),
+        meta: { project: project.id },
       });
       expect(user1.meta?.project).toStrictEqual(project.id);
       expect(await getProjectIdColumn('User', user1.id)).toStrictEqual(project.id);

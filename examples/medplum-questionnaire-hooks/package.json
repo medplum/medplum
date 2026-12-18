@@ -1,6 +1,6 @@
 {
   "name": "medplum-questionnaire-hooks",
-  "version": "5.2.19",
+  "version": "5.3.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,10 +14,10 @@
     "trailingComma": "es5"
   },
   "devDependencies": {
-    "@medplum/core": "5.2.19",
-    "@medplum/eslint-config": "5.2.19",
-    "@medplum/fhirtypes": "5.2.19",
-    "@medplum/react-hooks": "5.2.19",
+    "@medplum/core": "5.3.1",
+    "@medplum/eslint-config": "5.3.1",
+    "@medplum/fhirtypes": "5.3.1",
+    "@medplum/react-hooks": "5.3.1",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
@@ -28,6 +28,6 @@
   },
   "packageManager": "npm@11.21.3",
   "engines": {
-    "node": "^22.18.0 || >=24.2.0"
+    "node": ">=24.2.0"
   }
 }

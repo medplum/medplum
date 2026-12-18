@@ -1,6 +1,6 @@
 {
   "name": "@medplum/definitions",
-  "version": "5.2.19",
+  "version": "5.3.1",
   "description": "Medplum Data Definitions",
   "keywords": [
     "medplum",
@@ -57,9 +57,9 @@
     "test": "vitest run"
   },
   "engines": {
-    "node": "^22.18.0 || >=24.2.0"
+    "node": ">=24.2.0"
   },
   "devDependencies": {
-    "@medplum/fhirtypes": "5.2.19"
+    "@medplum/fhirtypes": "5.3.1"
   }
 }

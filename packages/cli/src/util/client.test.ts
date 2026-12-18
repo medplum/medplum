@@ -29,6 +29,10 @@ const testHomeDir = mkdtempSync(__dirname + sep + 'storage-');
 
 const originalWindow = globalThis.window;
 
+function makeToken(claims: Record<string, unknown>): string {
+  return 'header.' + Buffer.from(JSON.stringify(claims)).toString('base64') + '.signature';
+}
+
 describe('createMedplumClient', () => {
   const env = process.env;
 
@@ -121,6 +125,55 @@ describe('createMedplumClient', () => {
     const medplumClient = await createMedplumClient({ fetch, profile: testProfile });
 
     expect(medplumClient.getAccessToken()).toBeDefined();
+  });
+
+  test('Resumes stored login without fetching auth/me', async () => {
+    const testProfile = 'resumeProfile';
+    const accessToken = makeToken({ client_id: 'testclientid', exp: Date.now() / 1000 + 3600 });
+    const storage = new FileSystemStorage(testProfile);
+    storage.setObject('options', { name: testProfile });
+    storage.setObject('activeLogin', { accessToken, refreshToken: 'refresh' });
+
+    const fetch = vi.fn();
+    const medplumClient = await createMedplumClient({ fetch, profile: testProfile });
+    await medplumClient.refreshIfExpired();
+    expect(medplumClient.getAccessToken()).toBe(accessToken);
+
+    // A client credentials profile reuses a valid token minted by the same client
+    await createMedplumClient({ fetch, profile: testProfile, clientId: 'testclientid', clientSecret: 'secret' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test('Profile named with -p beats env vars, which beat the default profile', async () => {
+    const options = { baseUrl: 'https://profile.example.com/' };
+    new FileSystemStorage('precedence').setObject('options', { name: 'precedence', ...options });
+    const defaultProfile = new FileSystemStorage('default');
+    defaultProfile.setObject('options', { name: 'default', ...options });
+    process.env.MEDPLUM_BASE_URL = 'https://env.example.com/';
+
+    try {
+      expect((await createMedplumClient({ profile: 'precedence' })).getBaseUrl()).toBe(options.baseUrl);
+      expect((await createMedplumClient({})).getBaseUrl()).toBe('https://env.example.com/');
+    } finally {
+      defaultProfile.setObject('options', undefined);
+    }
+  });
+
+  test('MEDPLUM_PROFILE must name an existing profile', async () => {
+    process.env.MEDPLUM_PROFILE = 'missing';
+    await expect(createMedplumClient({})).rejects.toThrow('Profile "missing" does not exist');
+  });
+
+  test('--auth-type flag overrides the profile', async () => {
+    const fetch = vi.fn();
+    const medplumClient = await createMedplumClient({
+      fetch,
+      authType: 'basic',
+      clientId: 'testclientid',
+      clientSecret: 'secret123',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(medplumClient.getAccessToken()).toBeUndefined();
   });
 
   test('Unauthenticated', async () => {

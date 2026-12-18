@@ -1,6 +1,6 @@
 {
   "name": "@medplum/generator",
-  "version": "5.2.19",
+  "version": "5.3.1",
   "description": "Medplum Code Generator",
   "homepage": "https://www.medplum.com/",
   "repository": {
@@ -26,15 +26,15 @@
     "valuesets": "tsx src/valuesets.ts"
   },
   "devDependencies": {
-    "@medplum/core": "5.2.19",
-    "@medplum/definitions": "5.2.19",
-    "@medplum/fhirtypes": "5.2.19",
+    "@medplum/core": "5.3.1",
+    "@medplum/definitions": "5.3.1",
+    "@medplum/fhirtypes": "5.3.1",
     "@types/json-schema": "7.0.15",
     "csv-parser": "3.2.1",
     "fast-xml-parser": "5.12.1",
     "fhirpath": "6.0.0"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24.2.0"
   }
 }

@@ -6,7 +6,7 @@ import { badRequest, OperationOutcomeError } from '../outcomes';
 import type { TypedValue } from '../types';
 import { globalSchema, stringifyTypedValue } from '../types';
 import { isValidCalendarDate } from '../typeschema/validation';
-import { append, EMPTY, sortStringArray } from '../utils';
+import { append, EMPTY, sortStringArray, splitN } from '../utils';
 
 export const DEFAULT_SEARCH_COUNT = 20;
 export const DEFAULT_MAX_SEARCH_COUNT = 1000;
@@ -655,6 +655,80 @@ export function splitSearchOnComma(input: string): string[] {
   // Push the last segment
   result.push(current);
   return result;
+}
+
+/**
+ * A canonical URL search with `|version` suffixes, expanded into `url` and `version` filters.
+ *
+ * - `connective: 'or'`: the resource matches if it matches every filter of at least one group.
+ * - `connective: 'and'`: the resource matches if it matches at least one filter of every group.
+ */
+export interface CanonicalVersionSearch {
+  readonly connective: 'and' | 'or';
+  readonly groups: Filter[][];
+}
+
+const CANONICAL_VERSION_SKIP_OPERATORS: readonly Operator[] = [
+  Operator.MISSING,
+  Operator.PRESENT,
+  Operator.IN,
+  Operator.NOT_IN,
+];
+
+/**
+ * Expands a canonical URL search with `|version` suffixes into `url` and `version` filters.
+ *
+ * FHIR R4 3.1.1.4.9: for `uri` parameters that refer to canonical URLs, servers SHOULD support
+ * automatically detecting a |[version] portion as part of the search parameter, and interpreting
+ * that portion as a search on the version.
+ *
+ * For example, `url=foo,bar|v1` becomes `url=foo` OR (`url=bar` AND `version=v1`).
+ * The filter's operator applies to the `url` part, and the version must match exactly.
+ * A negated operator (`:not`, `ne`) negates the whole search:
+ * `url:not=foo,bar|v1` becomes `url:not=foo` AND (`url:not=bar` OR `version:not=v1`).
+ *
+ * Only applies to the `url` search parameter (type `uri`) of resource types that also have a `version`
+ * search parameter, when at least one value has a version. The returned values are escaped with
+ * `escapeSearchValue`, so the downstream search splits each one into a single value.
+ * @param resourceType - The FHIR resource type.
+ * @param filter - The search filter.
+ * @returns The expanded search, or undefined if the filter is not a versioned canonical URL search.
+ */
+export function expandCanonicalVersionFilter(resourceType: string, filter: Filter): CanonicalVersionSearch | undefined {
+  if (
+    filter.code !== 'url' ||
+    !filter.value.includes('|') ||
+    CANONICAL_VERSION_SKIP_OPERATORS.includes(filter.operator)
+  ) {
+    return undefined;
+  }
+  const searchParams = globalSchema.types[resourceType]?.searchParams;
+  if (searchParams?.url?.type !== 'uri' || !searchParams.version) {
+    return undefined;
+  }
+
+  // Same pattern as token system|code: split on commas, then each value on its first "|".
+  // splitSearchOnComma unescapes, so the pieces are re-escaped below for the downstream filters.
+  const canonicals = splitSearchOnComma(filter.value).map((value) => {
+    const [url, version] = splitN(value, '|', 2);
+    return url && version ? { url, version } : { url: value, version: undefined };
+  });
+  if (!canonicals.some((c) => c.version)) {
+    return undefined;
+  }
+
+  const negated = filter.operator === Operator.NOT || filter.operator === Operator.NOT_EQUALS;
+  const versionOperator = negated ? filter.operator : Operator.EQUALS;
+  return {
+    connective: negated ? 'and' : 'or',
+    groups: canonicals.map(({ url, version }) => {
+      const group: Filter[] = [{ code: 'url', operator: filter.operator, value: escapeSearchValue(url) }];
+      if (version) {
+        group.push({ code: 'version', operator: versionOperator, value: escapeSearchValue(version) });
+      }
+      return group;
+    }),
+  };
 }
 
 /**

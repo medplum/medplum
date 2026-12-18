@@ -122,6 +122,7 @@ import { patchObject } from '../util/patch';
 import { addBackgroundJobs } from '../workers';
 import { addSubscriptionJobs } from '../workers/subscription';
 import { checkWebSocketSubscriptionLimit } from '../ws/subscriptions';
+import type { FhirRateLimiter } from './fhirquota';
 import { FhirQuotaCost } from './fhirquota';
 import { logAsyncJobAccess } from './operations/utils/asyncjobexecutor';
 import { clamp, makeOperationDefinitionParameter, parseParametersFromDefinitions } from './operations/utils/parameters';
@@ -208,6 +209,13 @@ export interface ReadResourceOptions extends InteractionOptions {
   checkCacheOnly?: boolean;
 }
 
+export interface RepositoryUpdateOptions extends UpdateResourceOptions {
+  /** Writes a new version even when the resource is unchanged, e.g. when only a Binary's stored content changes. */
+  forceNewVersion?: boolean;
+  /** Skips copying a Binary's previous content to the new version, because the caller writes new content. */
+  skipBinaryCopy?: boolean;
+}
+
 export interface ResendSubscriptionsOptions extends InteractionOptions {
   interaction?: BackgroundJobInteraction;
   subscription?: string;
@@ -262,9 +270,9 @@ function addSyntheticR4ProjectIfMissing(context: RepositoryContext): void {
 /**
  * Returns the project IDs a caller may read for the given resource type.
  *
- * Linked projects are readable when they export the resource type or export nothing. Project admin
- * resource types never cross a link, except `Project` and `AccessPolicy`, so memberships can
- * reference access policies shared by linked projects.
+ * Linked projects are readable only for resource types listed in their `exportedResourceType`, and
+ * always for `Project`. Project admin resource types never cross a link, except `Project` and
+ * `AccessPolicy`, so memberships can reference access policies shared by linked projects.
  * @param projects - Projects the caller may access; the first is the caller's own.
  * @param resourceType - The resource type being read.
  * @returns The permitted project IDs, or undefined if all projects are permitted.
@@ -292,11 +300,7 @@ export function getPermittedProjectIds(
 
   for (let i = 1; i < projects.length; i++) {
     const project = projects[i];
-    if (
-      resourceType === 'Project' || // When searching for projects, include all projects
-      !project.exportedResourceType?.length || // Include projects that do not specify exported resource types
-      project.exportedResourceType?.includes(resourceType as ResourceType) // Include projects that export resourceType
-    ) {
+    if (resourceType === 'Project' || project.exportedResourceType?.includes(resourceType as ResourceType)) {
       projectIds.push(project.id);
     }
   }
@@ -536,12 +540,28 @@ export class Repository extends FhirRepository implements Disposable {
 
   async recordFhirQuota(points: number): Promise<void> {
     this.assertUsable();
+    await this.fhirRateLimiter()?.consume(points);
+  }
+
+  /**
+   * Charges the FHIR quota once up front, then runs the callback with those points as a balance
+   * that the FHIR interactions it performs (e.g. the entries of a batch Bundle) draw from
+   * before charging the quota again.
+   * @param points - The quota points to charge.
+   * @param callback - The work covered by the charge.
+   * @returns The callback result.
+   */
+  async withPrepaidFhirQuota<T>(points: number, callback: () => Promise<T>): Promise<T> {
+    this.assertUsable();
+    const limiter = this.fhirRateLimiter();
+    return limiter ? limiter.withPrepaid(points, callback) : callback();
+  }
+
+  private fhirRateLimiter(): FhirRateLimiter | undefined {
     const ctx = tryGetRequestContext();
-    const limiter =
-      this.isSuperAdmin() || (ctx instanceof AuthenticatedRequestContext && ctx.isAsync)
-        ? undefined
-        : ctx?.fhirRateLimiter;
-    await limiter?.consume(points);
+    return this.isSuperAdmin() || (ctx instanceof AuthenticatedRequestContext && ctx.isAsync)
+      ? undefined
+      : ctx?.fhirRateLimiter;
   }
 
   /**
@@ -727,6 +747,40 @@ export class Repository extends FhirRepository implements Disposable {
       });
       throw err;
     }
+  }
+
+  /**
+   * Reads the complete stored resource through this repository's project and access-policy filters.
+   *
+   * A resource outside this repository's scope is not found, whether it is live, deleted, or unknown.
+   * One deleted inside scope is gone. Throws forbidden when the resource is readable but the interaction
+   * is not permitted.
+   *
+   * Hidden fields are kept. The result is for server-side checks and system writes, and MUST NOT be
+   * returned to the user.
+   *
+   * Charges no FHIR quota and logs no read AuditEvent. It is an authorization lookup, and the write
+   * that follows is recorded.
+   * @param resourceType - The resource type.
+   * @param id - The resource ID.
+   * @param interaction - The interaction the caller intends to perform; defaults to read.
+   * @returns The complete resource.
+   */
+  async readCompleteResource<T extends Resource>(
+    resourceType: T['resourceType'],
+    id: string,
+    interaction: AccessPolicyInteraction = AccessPolicyInteraction.READ
+  ): Promise<WithId<T>> {
+    this.assertUsable();
+    const resource = await this.readResourceImpl<T>(resourceType, id, interaction);
+    const permitted =
+      interaction === AccessPolicyInteraction.UPDATE
+        ? this.canUpdateExisting(resource)
+        : Boolean(this.canPerformInteraction(interaction, resource));
+    if (!permitted) {
+      throw new OperationOutcomeError(interaction === AccessPolicyInteraction.READ ? notFound : forbidden);
+    }
+    return resource;
   }
 
   private async readResourceImpl<T extends Resource>(
@@ -1065,7 +1119,7 @@ export class Repository extends FhirRepository implements Disposable {
     }
   }
 
-  async updateResource<T extends Resource>(resource: T, options?: UpdateResourceOptions): Promise<WithId<T>> {
+  async updateResource<T extends Resource>(resource: T, options?: RepositoryUpdateOptions): Promise<WithId<T>> {
     await this.recordFhirQuota(FhirQuotaCost.WRITE);
 
     const startTime = Date.now();
@@ -1127,7 +1181,7 @@ export class Repository extends FhirRepository implements Disposable {
   private async updateResourceImpl<T extends Resource>(
     resource: T,
     create: boolean,
-    options?: UpdateResourceOptions
+    options?: RepositoryUpdateOptions
   ): Promise<WithId<T>> {
     // Promote before pre-commit validation and existing-resource reads.
     this.setMode(RepositoryMode.WRITER);
@@ -1146,18 +1200,21 @@ export class Repository extends FhirRepository implements Disposable {
       this.validateBinarySecurityContext(validatedResource);
     }
 
-    const existing = create ? undefined : await this.checkExistingResource<T>(resourceType, id);
-    if (existing) {
-      if (!this.canUpdateExisting(existing)) {
-        // Check before the update
-        throw new OperationOutcomeError(forbidden);
-      }
-      if (options?.ifMatch && existing.meta?.versionId !== options.ifMatch) {
-        throw new OperationOutcomeError(preconditionFailed);
-      }
+    const { existing, deleted } = create ? {} : await this.checkExistingResource<T>(resourceType, id);
+    // A PUT to a deleted resource restores it: an update of the last version before the delete that also needs create.
+    // With no previous version at all, a PUT is a create.
+    const previous = existing ?? deleted;
+    const writeInteraction = previous ? interaction : AccessPolicyInteraction.CREATE;
+    if (previous && !this.canUpdateExisting(previous)) {
+      // Check before the update
+      throw new OperationOutcomeError(forbidden);
+    }
+    // With no current version, no version can match
+    if (options?.ifMatch && existing?.meta?.versionId !== options.ifMatch) {
+      throw new OperationOutcomeError(preconditionFailed);
     }
 
-    const restoredFields = this.restoreReadonlyFields(validatedResource, existing);
+    const restoredFields = this.restoreReadonlyFields(validatedResource, previous);
     // replaceConditionalReferences rewrites nested references in place, so it needs a resource
     // that shares no structure with validatedResource or the cached existing resource.
     let updated = await rewriteAttachments(RewriteMode.REFERENCE, this, deepClone(validatedResource));
@@ -1168,7 +1225,7 @@ export class Repository extends FhirRepository implements Disposable {
     const resultMeta: Meta = {
       ...updated.meta,
       versionId: this.generateId(resourceType),
-      lastUpdated: this.getLastUpdated(existing, validatedResource),
+      lastUpdated: this.getLastUpdated(previous, validatedResource),
       author: this.getAuthor(),
       onBehalfOf: this.context.onBehalfOf,
       deleted: undefined,
@@ -1194,7 +1251,7 @@ export class Repository extends FhirRepository implements Disposable {
 
     const result = { ...updated, meta: resultMeta };
 
-    const projectId = this.getProjectId(existing, updated);
+    const projectId = this.getProjectId(previous, updated);
     if (projectId) {
       if (!isUUID(projectId)) {
         throw new OperationOutcomeError(badRequest('Invalid meta.project'));
@@ -1204,7 +1261,7 @@ export class Repository extends FhirRepository implements Disposable {
         delete metaRecord._project;
       }
     }
-    const accounts = await this.getAccounts(existing, updated);
+    const accounts = await this.getAccounts(previous, updated);
     if (accounts) {
       resultMeta.account = accounts[0];
       resultMeta.accounts = accounts;
@@ -1212,7 +1269,7 @@ export class Repository extends FhirRepository implements Disposable {
     resultMeta.compartment = this.getCompartments(result);
 
     // Validate resource after all modifications and touchups above are done
-    await validateRepositoryResource(this, result, existing);
+    await validateRepositoryResource(this, result, previous);
     // If this is a Subscription resource we are creating, we want to make sure the user is not over their per-user limit
     if (create && result.resourceType === 'Subscription' && result.channel?.type === 'websocket') {
       const projectId = result.meta?.project;
@@ -1230,13 +1287,20 @@ export class Repository extends FhirRepository implements Disposable {
       }
     }
 
-    if (this.context.checkReferencesOnWrite) {
+    // The server reads a ProjectMembership's references with system access to build the member's access, so
+    // references a project admin writes to one are always checked. Only changed elements are checked, since the
+    // admin may be unable to read references already on the membership.
+    if (result.resourceType === 'ProjectMembership' && !this.isSuperAdmin()) {
+      await this.preCommit(async () => {
+        await validateResourceReferences(this, result, previous);
+      });
+    } else if (this.context.checkReferencesOnWrite) {
       await this.preCommit(async () => {
         await validateResourceReferences(this, result);
       });
     }
 
-    if (this.isNotModified(existing, result)) {
+    if (!options?.forceNewVersion && this.isNotModified(existing, result)) {
       return this.redactWriteResult(existing, interaction, restoredFields);
     }
 
@@ -1244,15 +1308,21 @@ export class Repository extends FhirRepository implements Disposable {
       this.logPostMetadataFieldMatch(updated, result);
     }
 
-    if (!this.isResourceWriteable(existing, result, interaction)) {
+    if (
+      !this.isResourceWriteable(previous, result, writeInteraction) ||
+      (deleted && !this.isResourceWriteable(undefined, result, AccessPolicyInteraction.CREATE))
+    ) {
       // Check after the update
       throw new OperationOutcomeError(forbidden);
     }
 
-    this.logAccountsChange(existing, updated, accounts, result);
+    this.logAccountsChange(previous, updated, accounts, result);
 
-    await this.handleStorage(result, create);
-    await this.postCommit(async () => this.handleBinaryUpdate(existing, result));
+    // Serialize once: the resource row, history row, and cache entry all share this string
+    const content = stringify(result);
+    await this.handleStorage(result, content, create);
+    const copySource = options?.skipBinaryCopy ? undefined : existing;
+    await this.postCommit(async () => this.handleBinaryUpdate(copySource, result));
     if (this.shouldAddBackgroundJobs(result)) {
       await this.postCommit(async () => {
         const project = await this.getProjectById(projectId);
@@ -1261,7 +1331,7 @@ export class Repository extends FhirRepository implements Disposable {
     }
 
     const output = deepClone(result);
-    return this.redactWriteResult(output, interaction, restoredFields);
+    return this.redactWriteResult(output, writeInteraction, restoredFields);
   }
 
   private shouldAddBackgroundJobs(resource: Resource): boolean {
@@ -1321,13 +1391,14 @@ export class Repository extends FhirRepository implements Disposable {
    * Handles persisting data to at-rest storage: cache and/or database.
    * This method handles all the special cases for storage, including cache invalidation.
    * @param resource - The resource to store.
+   * @param content - The resource serialized with `stringify()`.
    * @param create - Whether the resource is being create, or updated in place.
    */
-  private async handleStorage(resource: WithId<Resource>, create: boolean): Promise<void> {
+  private async handleStorage(resource: WithId<Resource>, content: string, create: boolean): Promise<void> {
     if (this.isCacheOnly(resource)) {
-      await this.setCacheEntry(resource, { force: true });
+      await this.setCacheEntry(resource, { force: true, content });
     } else {
-      await this.writeToDatabase(resource, create);
+      await this.writeToDatabase(resource, content, create);
     }
 
     // Handle special cases for resource caching
@@ -1344,19 +1415,24 @@ export class Repository extends FhirRepository implements Disposable {
    * Writes the resource to the database.
    * This is a single atomic operation inside of a transaction.
    * @param resource - The resource to write to the database.
+   * @param content - The resource serialized with `stringify()`.
    * @param create - If true, then the resource is being created.
    */
-  private async writeToDatabase<T extends WithId<Resource>>(resource: T, create: boolean): Promise<void> {
+  private async writeToDatabase<T extends WithId<Resource>>(
+    resource: T,
+    content: string,
+    create: boolean
+  ): Promise<void> {
     await this.ensureInTransaction(
       async (txRepo) => {
-        await txRepo.writeResource(resource);
-        await txRepo.writeResourceVersion(resource);
+        await txRepo.writeResource(resource, content);
+        await txRepo.writeResourceVersion(resource, content);
         await txRepo.writeLookupTables(resource, create);
 
         // Queued on the transaction, so it reaches the cache together with its other writes when COMMIT returns
         // Skip writing AuditEvents to cache, since they are written in high volume but are seldom read by ID
         if (resource.resourceType !== 'AuditEvent') {
-          await txRepo.setCacheEntry(resource);
+          await txRepo.setCacheEntry(resource, { content });
         } else if (!create) {
           // Explicitly remove old AuditEvents from cache on update, to prevent stale reads from cache
           await txRepo.deleteCacheEntries(resource.resourceType, [resource.id]);
@@ -1367,37 +1443,63 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   /**
-   * Tries to return the existing resource, if it is available.
+   * Reads the version an update replaces.
    * Handles the following cases:
-   *  - Previous version exists
-   *  - Previous version was deleted, and user is restoring it
-   *  - Previous version does not exist, and user does not have permission to create by ID
-   *  - Previous version does not exist, and user does have permission to create by ID
+   *  - The resource exists: returns it as `existing`
+   *  - The resource was deleted: returns the last version before the delete as `deleted`
+   *  - Neither, and the user has permission to create by ID: returns neither
+   *  - Neither, and the user does not have permission to create by ID: throws
    * @param resourceType - The FHIR resource type.
    * @param id - The resource ID.
-   * @returns The existing resource, if found.
+   * @returns The existing resource, or the last version of the deleted resource.
    */
   private async checkExistingResource<T extends Resource>(
     resourceType: T['resourceType'],
     id: string
-  ): Promise<WithId<T> | undefined> {
+  ): Promise<{ existing?: WithId<T>; deleted?: WithId<T> }> {
     try {
-      return await this.readResourceImpl<T>(resourceType, id, AccessPolicyInteraction.UPDATE);
+      return { existing: await this.readResourceImpl<T>(resourceType, id, AccessPolicyInteraction.UPDATE) };
     } catch (err) {
       const outcome = normalizeOperationOutcome(err);
       if (!isOk(outcome) && !isNotFound(outcome) && !isGone(outcome)) {
         throw new OperationOutcomeError(outcome, { cause: err });
       }
 
-      if (isNotFound(outcome) && !this.canSetId()) {
-        throw new OperationOutcomeError(outcome, { cause: err });
+      if (isGone(outcome)) {
+        const deleted = await this.readDeletedVersion<T>(resourceType, id);
+        if (deleted) {
+          return { deleted: await this.authorizeBinarySecurityContext(deleted) };
+        }
       }
 
-      // Otherwise, it is ok if the resource is not found.
-      // This is an "update" operation, and the outcome is "not-found" or "gone",
-      // and the current user has permission to create a new version.
-      return undefined;
+      if (!this.canSetId()) {
+        throw new OperationOutcomeError(outcome, { cause: err });
+      }
+      return {};
     }
+  }
+
+  /**
+   * Reads the last version of a deleted resource from before the delete.
+   * @param resourceType - The FHIR resource type.
+   * @param id - The resource ID.
+   * @returns The last version before the delete, or undefined if the latest version is not a delete.
+   */
+  private async readDeletedVersion<T extends Resource>(
+    resourceType: T['resourceType'],
+    id: string
+  ): Promise<WithId<T> | undefined> {
+    const rows = await this.sqlRead<{ content: string | null }>(
+      new SelectQuery(resourceType + '_History')
+        .column('content')
+        .where('id', '=', id)
+        .orderBy('lastUpdated', true)
+        .limit(2),
+      resourceType,
+      { source: 'repo.readDeletedVersion' }
+    );
+    const [latest, previous] = rows.map((row) => parseHistoryContent(row.content));
+    return latest?.meta?.deleted && previous && !previous.meta?.deleted ? (previous as WithId<T>) : undefined;
   }
 
   /**
@@ -1977,6 +2079,26 @@ export class Repository extends FhirRepository implements Disposable {
       deletedIds.length
     );
     await this.resourceCap()?.deleted(deletedIds.length);
+
+    // Log only, like search: one AuditEvent per 1000 expunged resources
+    for (let i = 0; i < deletedIds.length; i += 1000) {
+      logAuditEvent(
+        createAuditEvent(
+          RestfulOperationType,
+          DeleteInteraction,
+          this.context.projects?.[0],
+          this.context.author,
+          this.context.remoteAddress,
+          AuditEventOutcome.Success,
+          {
+            entityDetail: deletedIds
+              .slice(i, i + 1000)
+              .map((id) => ({ type: 'expunged', valueString: `${resourceType}/${id}` })),
+            client: this.context.client,
+          }
+        )
+      );
+    }
   }
 
   /**
@@ -2230,9 +2352,10 @@ export class Repository extends FhirRepository implements Disposable {
    * This builds all search parameter columns.
    * This does *not* write the version to the history table.
    * @param resource - The resource.
+   * @param content - The resource serialized with `stringify()`.
    */
-  protected async writeResource(resource: Resource): Promise<void> {
-    const row = buildResourceRow(resource, Repository.VERSION);
+  protected async writeResource(resource: Resource, content: string): Promise<void> {
+    const row = buildResourceRow(resource, Repository.VERSION, content);
     await this.sqlWrite(new InsertQuery(resource.resourceType, [row]).mergeOnConflict(), resource.resourceType, {
       source: 'repo.writeResource',
     });
@@ -2258,11 +2381,11 @@ export class Repository extends FhirRepository implements Disposable {
   /**
    * Writes a version of the resource to the resource history table.
    * @param resource - The resource.
+   * @param content - The resource serialized with `stringify()`.
    */
-  protected async writeResourceVersion(resource: Resource): Promise<void> {
+  protected async writeResourceVersion(resource: Resource, content: string): Promise<void> {
     const resourceType = resource.resourceType;
     const meta = resource.meta as Meta;
-    const content = stringify(resource);
 
     await this.sqlWrite(
       new InsertQuery(resourceType + '_History', [
@@ -2551,8 +2674,8 @@ export class Repository extends FhirRepository implements Disposable {
    * Determines if the current user can actually perform some interaction on the specified resource.
    * This is a more in-depth check, e.g. after building the candidate result of a write operation.
    * The resource MUST be complete: a stored version or a write candidate. Copies returned by `readResource()`
-   * or search may lack hidden fields and `meta.project`, which changes the result; for those, use
-   * `canPerformInteractionById()` instead.
+   * or search may lack hidden fields and `meta.project`, which changes the result; for those, read with
+   * `readCompleteResource()` or use `canPerformInteractionById()` instead.
    * @param interaction - The interaction to be performed.
    * @param resource - The complete resource.
    * @returns The access policy permitting the interaction, or undefined if not permitted.
@@ -2594,10 +2717,9 @@ export class Repository extends FhirRepository implements Disposable {
     resourceType: ResourceType,
     id: string
   ): Promise<boolean> {
-    this.assertUsable();
-    let resource: WithId<Resource>;
     try {
-      resource = await this.readResourceImpl(resourceType, id, interaction);
+      await this.readCompleteResource(resourceType, id, interaction);
+      return true;
     } catch (err) {
       const outcome = normalizeOperationOutcome(err);
       if (isNotFound(outcome) || isGone(outcome) || outcome.id === forbidden.id) {
@@ -2605,10 +2727,6 @@ export class Repository extends FhirRepository implements Disposable {
       }
       throw err;
     }
-    if (interaction === AccessPolicyInteraction.UPDATE) {
-      return this.canUpdateExisting(resource);
-    }
-    return Boolean(this.canPerformInteraction(interaction, resource));
   }
 
   /**
@@ -3233,8 +3351,12 @@ export class Repository extends FhirRepository implements Disposable {
    * @param resource - The resource to cache.
    * @param options - Optional write options.
    * @param options.force - Create the entry even if it does not already exist.
+   * @param options.content - The resource already serialized with `stringify()`, to avoid serializing it again.
    */
-  private async setCacheEntry(resource: WithId<Resource>, options?: { force?: boolean }): Promise<void> {
+  private async setCacheEntry(
+    resource: WithId<Resource>,
+    options?: { force?: boolean; content?: string }
+  ): Promise<void> {
     await this.queueCacheWrite(
       buildResourceCacheSet(resource, getResourceTypeShardId(this.shardId, resource.resourceType), options)
     );
@@ -3361,14 +3483,15 @@ export type SystemRepository = SuperAdminRepository & {
   readonly [systemRepository]: true;
 };
 
-type SystemRepositoryContextDefaults = Pick<RepositoryContext, 'skipBackgroundJobs'>;
+type SystemRepositoryContextDefaults = Pick<RepositoryContext, 'skipBackgroundJobs' | 'strictMode'>;
 
 /**
  * Creates a SystemRepository for the specified shard.
  * @param routing - Shard routing information.
  * @param connections - Optional connection set to share, for transaction support.
  * @param transaction - Optional transaction binding to inherit from the sharing repository.
- * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context.
+ * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context. Strict mode
+ *   defaults to on.
  * @returns A SystemRepository instance.
  */
 function createSystemRepository(
@@ -3382,7 +3505,7 @@ function createSystemRepository(
       ...contextDefaults,
       routing,
       superAdmin: true,
-      strictMode: true,
+      strictMode: contextDefaults?.strictMode ?? true,
       extendedMode: true,
       accessPolicy: undefined,
       author: {
@@ -3427,6 +3550,11 @@ SystemRepository getters in order of preference:
 
 You'll also notice getShardSystemRepo(), but there's very little reason this one should be needed right now. It's
 mostly intended for system-level, super-admin triggered operations against a particular DB.
+
+A system repository has no project filter, so it reports a deleted row of any Project as gone. Never read a
+caller-supplied id or reference with it until the caller's access is established. Read through the caller's
+repository with `readCompleteResource()` first, or with `readResourceInProjects()` when only the authorizing
+Project is known.
 */
 
 /**
@@ -3450,7 +3578,8 @@ export function getGlobalSystemRepo(): SystemRepository {
  * @param shardId - The shard ID.
  * @param connection - Optional caller-owned repository connection to use in the new Repository.
  * The repository is then limited to that connection's shard; see `RepositoryConnections`.
- * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context.
+ * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context. Strict mode
+ *   defaults to on.
  * @returns A SystemRepository for the specified shard.
  */
 export function getShardSystemRepo(

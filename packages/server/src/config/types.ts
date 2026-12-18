@@ -25,10 +25,10 @@ export interface MedplumServerConfig {
   supportEmail: string;
   approvedSenderEmails?: string;
   database: MedplumDatabaseConfig;
-  /** @deprecated specify `database.host` and `database.ssl.require` as needed */
+  /** @deprecated Will be removed in Medplum v6. Specify `database.host` and `database.ssl.require` as needed. */
   databaseProxyEndpoint?: string;
   readonlyDatabase?: MedplumDatabaseConfig;
-  /** @deprecated specify `readonlyDatabase.host` and `readonlyDatabase.ssl.require` as needed */
+  /** @deprecated Will be removed in Medplum v6. Specify `readonlyDatabase.host` and `readonlyDatabase.ssl.require` as needed. */
   readonlyDatabaseProxyEndpoint?: string;
   redis: MedplumRedisConfig;
   /**
@@ -185,6 +185,9 @@ export interface MedplumServerConfig {
 
   /** Optional flag to enable the MCP server beta */
   mcpEnabled?: boolean;
+
+  /** Optional flag to enable the AI gateway */
+  aiGatewayEnabled?: boolean;
 
   /** Optional config for Fission.io bots */
   fission?: MedplumFissionConfig;

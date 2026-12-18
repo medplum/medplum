@@ -49,6 +49,15 @@ else
     BRANCH_NAME="dep-upgrades-$DATE"
 fi
 
+# Re-pin packageManager (with its integrity hash) in case ncu bumped it.
+# Node 25+ no longer bundles corepack, so take the hash from the registry instead of `corepack use`.
+pin_package_manager() {
+    local spec integrity
+    spec=$(node -p "require('./package.json').packageManager.split('+')[0]")
+    integrity=$(npm view "$spec" dist.integrity)
+    npm pkg set packageManager="$spec+sha512.$(node -p "Buffer.from(process.argv[1].replace(/^sha512-/, ''), 'base64').toString('hex')" "$integrity")"
+}
+
 # Function to get the last successful step
 get_last_step() {
     local branch=$1
@@ -117,8 +126,7 @@ if [ "$LAST_STEP" -lt 1 ]; then
     # `enginesNode` makes sure that packages can be run against the node requirement specified in the monorepo "engines.node"
     npx npm-check-updates --workspaces --root --upgrade --no-deprecated --cooldown "$COOLDOWN" --reject "$EXCLUDE" --target minor --enginesNode
 
-    # Re-pin packageManager (with its integrity hash) in case ncu bumped it
-    corepack use $(node -p "require('./package.json').packageManager")
+    pin_package_manager
 
     # Commit and push before running NPM install
     git add -u .
@@ -161,8 +169,7 @@ if [ "$LAST_STEP" -lt 3 ]; then
     # `enginesNode` makes sure that packages can be run against the node requirement specified in the monorepo "engines.node"
     npx npm-check-updates --workspaces --root --upgrade --no-deprecated --cooldown "$COOLDOWN" --reject "$EXCLUDE $MAJOR_EXCLUDE" --target greatest --pre 0 --enginesNode
 
-    # Re-pin packageManager (with its integrity hash) in case ncu bumped it
-    corepack use $(node -p "require('./package.json').packageManager")
+    pin_package_manager
 
     # Check for changes in the working directory
     if git diff --quiet; then

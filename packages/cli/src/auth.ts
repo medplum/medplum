@@ -17,7 +17,7 @@ import { promisify } from 'node:util';
 import { FileSystemStorage } from './storage';
 import { createMedplumClient } from './util/client';
 import type { Profile } from './utils';
-import { jwtAssertionLogin, jwtBearerLogin, MedplumCommand, saveProfile } from './utils';
+import { getProfileName, jwtAssertionLogin, jwtBearerLogin, loadProfile, MedplumCommand, saveProfile } from './utils';
 
 const execAsync = promisify(exec);
 
@@ -30,17 +30,17 @@ export const whoami = new MedplumCommand('whoami');
 export const token = new MedplumCommand('token');
 
 login.action(async (options) => {
-  const profileName = options.profile ?? 'default';
+  const profileName = getProfileName(options);
 
-  // Always save the profile to update settings
-  const profile = saveProfile(profileName, options);
+  // Flags given to login update the saved profile; settings not given are kept
+  const profile = saveProfile(profileName, { ...loadProfile(profileName), ...options });
 
   const medplum = await createMedplumClient(options, false);
   await startLogin(medplum, profile);
 });
 
 logout.action(async (options) => {
-  const storage = new FileSystemStorage(options.profile ?? 'default');
+  const storage = new FileSystemStorage(getProfileName(options));
   const logins = storage.getObject<LoginState[]>('logins') ?? [];
   if (logins.length === 0) {
     console.log('Not logged in');
@@ -103,7 +103,7 @@ whoami.action(async (options) => {
 
 token.action(async (options) => {
   const medplum = await createMedplumClient(options);
-  await medplum.getProfileAsync();
+  await medplum.refreshIfExpired();
   const token = medplum.getAccessToken();
   if (!token) {
     throw new Error('Not logged in');

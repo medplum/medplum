@@ -55,7 +55,7 @@ export function ReschedulePane(props: ReschedulePaneProps): JSX.Element {
   return (
     <>
       <CalendarPinned appointment={appointment} />
-      <BookingDraftControls draft={draft} hover={hover} drawn={movingTo} label="Moving to" range={range} />
+      <BookingDraftControls draft={draft} hover={hover} drawn={movingTo} label="Moving to" />
       <PaneHeader title="Reschedule Appointment" closeLabel="Close appointment" onClose={onClose} />
       <div className={classes.paneTabPanel}>
         <AppointmentRescheduleForm
