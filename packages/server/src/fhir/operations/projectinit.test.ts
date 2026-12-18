@@ -33,7 +33,11 @@ import {
   setupRecaptchaMock,
   withTestContext,
 } from '../../test.setup';
-import { DEFAULT_ACCESS_POLICIES, getDefaultAccessPolicy } from '../default-access-policies';
+import {
+  DEFAULT_ACCESS_POLICIES,
+  DEFAULT_ACCESS_POLICY_PROFILE_TYPES,
+  getDefaultAccessPolicy,
+} from '../default-access-policies';
 import { getGlobalSystemRepo, getProjectSystemRepo } from '../repo';
 import { createProject } from './projectinit';
 
@@ -107,8 +111,17 @@ describe('Project $init', () => {
 
     // Every profile type gets its own default policy instance
     const defaults = updatedProject.defaultAccessPolicies ?? [];
-    expect(defaults.map((p) => p.profileType)).toContainExactly(Object.keys(DEFAULT_ACCESS_POLICIES));
+    expect(defaults.map((p) => p.profileType)).toContainExactly(DEFAULT_ACCESS_POLICY_PROFILE_TYPES);
     expect(new Set(defaults.map((p) => p.accessPolicy.reference)).size).toBe(defaults.length);
+
+    // Non-profile-type policies (Limited Data Set) are provisioned for the project but not listed on it
+    const projectRepo = await getProjectSystemRepo(project.id);
+    const projectPolicies = await withTestContext(() =>
+      projectRepo.searchResources<AccessPolicy>({ resourceType: 'AccessPolicy' })
+    );
+    const limitedDataSetPolicy = projectPolicies.find((p) => p.name === DEFAULT_ACCESS_POLICIES.LimitedDataSet().name);
+    expect(limitedDataSetPolicy).toBeDefined();
+    expect(limitedDataSetPolicy?.meta?.project).toBe(project.id);
   });
 
   test('Owner gets default Admin access policy', () =>
