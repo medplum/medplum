@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient } from '@medplum/core';
 import { normalizeErrorString } from '@medplum/core';
-import type { AccessPolicy, AsyncJob, DocumentReference, ProjectMembership, Reference } from '@medplum/fhirtypes';
+import type {
+  AccessPolicy,
+  AsyncJob,
+  DocumentReference,
+  OperationOutcome,
+  ProjectMembership,
+  Reference,
+} from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getProjectId } from '../../utils';
@@ -63,10 +70,15 @@ export interface ClientEntry extends MembershipRow {
   readonly secretAgeIsLowerBound: boolean;
 }
 
+/**
+ * - `savedReportUnreadable` is true when the project has a saved report that could not be read, for example because
+ *   the admin who ran that check has left the project.
+ */
 export interface SecurityHealthCheckState {
   readonly loading: boolean;
   readonly result?: SecurityReport;
   readonly error?: string;
+  readonly savedReportUnreadable: boolean;
   readonly run: () => void;
 }
 
@@ -88,6 +100,7 @@ export function useSecurityHealthCheck(): SecurityHealthCheckState {
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<SecurityReport>();
   const [error, setError] = useState<string>();
+  const [savedReportUnreadable, setSavedReportUnreadable] = useState(false);
   const controllerRef = useRef<AbortController>(undefined);
 
   const start = useCallback((task: (signal: AbortSignal) => Promise<SecurityReport | undefined>) => {
@@ -102,7 +115,12 @@ export function useSecurityHealthCheck(): SecurityHealthCheckState {
         }
       })
       .catch((err) => {
-        if (!signal.aborted) {
+        if (signal.aborted) {
+          return;
+        }
+        if (err instanceof UnreadableReportError) {
+          setSavedReportUnreadable(true);
+        } else {
           setError(normalizeErrorString(err));
         }
       })
@@ -121,11 +139,15 @@ export function useSecurityHealthCheck(): SecurityHealthCheckState {
   const run = useCallback(() => {
     setLoading(true);
     setError(undefined);
+    setSavedReportUnreadable(false);
     start((signal) => runCheck(medplum, getProjectId(medplum), signal));
   }, [medplum, start]);
 
-  return { loading, result, error, run };
+  return { loading, result, error, savedReportUnreadable, run };
 }
+
+/** Thrown when the latest saved report exists but its attachment cannot be read. */
+class UnreadableReportError extends Error {}
 
 /**
  * Reads the project's most recent saved report, if the server wrote it.
@@ -135,6 +157,7 @@ export function useSecurityHealthCheck(): SecurityHealthCheckState {
  * @param projectId - The project.
  * @param signal - Cancels the reads.
  * @returns The report, or undefined when the project has no saved report.
+ * @throws UnreadableReportError when the report's attachment cannot be read.
  */
 async function readLatestReport(
   medplum: MedplumClient,
@@ -153,7 +176,14 @@ async function readLatestReport(
   if (doc?.meta?.author?.reference !== 'system') {
     return undefined;
   }
-  return readAttachment(medplum, doc, signal);
+  try {
+    return await readAttachment(medplum, doc, signal);
+  } catch (err) {
+    if (signal.aborted) {
+      throw err;
+    }
+    throw new UnreadableReportError('The last saved report could not be read', { cause: err });
+  }
 }
 
 async function runCheck(medplum: MedplumClient, projectId: string, signal: AbortSignal): Promise<SecurityReport> {
@@ -161,12 +191,29 @@ async function runCheck(medplum: MedplumClient, projectId: string, signal: Abort
     medplum.fhirUrl('Project', projectId, '$security-health-check').toString(),
     { pollStatusOnAccepted: true, signal }
   );
+  if (job.status !== 'completed') {
+    throw new Error(getJobError(job));
+  }
   const report = job.output?.parameter?.find((p) => p.name === 'report')?.valueReference;
-  if (job.status !== 'completed' || !report) {
-    throw new Error('Security check failed');
+  if (!report) {
+    throw new Error('Security check saved no report');
   }
   const doc = await medplum.readReference(report as Reference<DocumentReference>, { signal });
   return readAttachment(medplum, doc, signal);
+}
+
+/**
+ * Describes why a job did not complete, from the outcome or error message the server recorded on it.
+ * @param job - The job that did not complete.
+ * @returns The error message.
+ */
+function getJobError(job: AsyncJob): string {
+  const parameters = job.output?.parameter;
+  const outcome = parameters?.find((p) => p.name === 'outcome')?.resource as OperationOutcome | undefined;
+  if (outcome) {
+    return normalizeErrorString(outcome);
+  }
+  return parameters?.find((p) => p.name === 'error')?.valueString ?? 'Security check failed';
 }
 
 /**
