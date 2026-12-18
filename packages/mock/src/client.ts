@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type {
-  BinarySource,
   CreateBinaryOptions,
   LoginState,
   MedplumClientOptions,
@@ -21,7 +20,6 @@ import {
   getStatus,
   indexSearchParameter,
   loadDataType,
-  normalizeCreateBinaryOptions,
 } from '@medplum/core';
 import type { FhirRequest, HttpMethod } from '@medplum/fhir-router';
 import { FhirRouter, MemoryRepository } from '@medplum/fhir-router';
@@ -325,7 +323,7 @@ export class MockClient extends MedplumClient {
    * Example:
    *
    * ```typescript
-   * const result = await medplum.createBinary(myFile, 'test.jpg', 'image/jpeg');
+   * const result = await medplum.createBinary({ data: myFile, filename: 'test.jpg', contentType: 'image/jpeg' });
    * console.log(result.id);
    * ```
    *
@@ -333,39 +331,13 @@ export class MockClient extends MedplumClient {
    *
    * @category Create
    * @param createBinaryOptions -The binary options. See `CreateBinaryOptions` for full details.
-   * @param requestOptions - Optional fetch options. **NOTE:** only `options.signal` is respected when `onProgress` is also provided.
+   * @param _requestOptions - Optional fetch options. Ignored by the mock.
    * @returns The result of the create operation.
    */
-  createBinary(
-    createBinaryOptions: CreateBinaryOptions,
-    requestOptions?: MedplumRequestOptions
-  ): Promise<WithId<Binary>>;
-
-  /**
-   * @category Create
-   * @param data - The binary data to upload.
-   * @param filename - Optional filename for the binary.
-   * @param contentType - Content type for the binary.
-   * @param onProgress - Optional callback for progress events. **NOTE:** only `options.signal` is respected when `onProgress` is also provided.
-   * @param options - Optional fetch options. **NOTE:** only `options.signal` is respected when `onProgress` is also provided.
-   * @returns The result of the create operation.
-   * @deprecated Use `createBinary` with `CreateBinaryOptions` instead. To be removed in a future version.
-   */
-  createBinary(
-    data: BinarySource,
-    filename: string | undefined,
-    contentType: string,
-    onProgress?: (e: ProgressEvent) => void,
-    options?: MedplumRequestOptions
-  ): Promise<WithId<Binary>>;
-
   async createBinary(
-    arg1: BinarySource | CreateBinaryOptions,
-    arg2: string | undefined | MedplumRequestOptions,
-    arg3?: string,
-    arg4?: (e: ProgressEvent) => void
+    createBinaryOptions: CreateBinaryOptions,
+    _requestOptions?: MedplumRequestOptions
   ): Promise<WithId<Binary>> {
-    const createBinaryOptions = normalizeCreateBinaryOptions(arg1, arg2, arg3, arg4);
     const { filename, contentType, onProgress, securityContext } = createBinaryOptions;
 
     if (filename?.endsWith('.exe')) {

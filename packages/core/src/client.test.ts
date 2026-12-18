@@ -2317,24 +2317,6 @@ describe('Client', () => {
     });
   });
 
-  test('Create attachment (deprecated legacy version)', async () => {
-    const fetch = mockFetch(200, {});
-    const client = new MedplumClient({ fetch });
-    const result = await client.createAttachment('Hello world', undefined, ContentType.TEXT);
-    expect(result).toBeDefined();
-    expect(fetch).toHaveBeenCalledWith(
-      'https://api.medplum.com/fhir/R4/Binary',
-      expect.objectContaining({
-        method: 'POST',
-        headers: {
-          Accept: DEFAULT_ACCEPT,
-          'Content-Type': ContentType.TEXT,
-          'X-Medplum': 'extended',
-        },
-      })
-    );
-  });
-
   test('Create binary', async () => {
     const fetch = mockFetch(200, {});
     const client = new MedplumClient({ fetch });
@@ -2378,42 +2360,6 @@ describe('Client', () => {
     );
   });
 
-  test('Create binary (deprecated legacy version)', async () => {
-    const fetch = mockFetch(200, {});
-    const client = new MedplumClient({ fetch });
-    const result = await client.createBinary('Hello world', undefined, ContentType.TEXT);
-    expect(result).toBeDefined();
-    expect(fetch).toHaveBeenCalledWith(
-      'https://api.medplum.com/fhir/R4/Binary',
-      expect.objectContaining({
-        method: 'POST',
-        headers: {
-          Accept: DEFAULT_ACCEPT,
-          'Content-Type': ContentType.TEXT,
-          'X-Medplum': 'extended',
-        },
-      })
-    );
-  });
-
-  test('Create binary with filename (deprecated legacy version)', async () => {
-    const fetch = mockFetch(200, {});
-    const client = new MedplumClient({ fetch });
-    const result = await client.createBinary('Hello world', 'hello.txt', ContentType.TEXT);
-    expect(result).toBeDefined();
-    expect(fetch).toHaveBeenCalledWith(
-      'https://api.medplum.com/fhir/R4/Binary?_filename=hello.txt',
-      expect.objectContaining({
-        method: 'POST',
-        headers: {
-          Accept: DEFAULT_ACCEPT,
-          'Content-Type': ContentType.TEXT,
-          'X-Medplum': 'extended',
-        },
-      })
-    );
-  });
-
   test.runIf(isBrowser)('Create binary with progress event listener', async () => {
     const xhrMock: Partial<XMLHttpRequest> = {
       open: vi.fn(),
@@ -2436,7 +2382,7 @@ describe('Client', () => {
 
     const fetch = mockFetch(200, {});
     const client = new MedplumClient({ fetch });
-    const promise = client.createBinary('Hello world', undefined, ContentType.TEXT, onProgress);
+    const promise = client.createBinary({ data: 'Hello world', contentType: ContentType.TEXT, onProgress });
     expect(xhrMock.open).toHaveBeenCalled();
     expect(xhrMock.setRequestHeader).toHaveBeenCalled();
 
@@ -2465,18 +2411,16 @@ describe('Client', () => {
     const fetch = mockFetch(200, {});
     const client = new MedplumClient({ fetch, createPdf });
     const footer = vi.fn(() => 'footer');
-    const result = await client.createPdf(
-      {
+    const result = await client.createPdf({
+      docDefinition: {
         content: ['Hello World'],
         defaultStyle: {
           font: 'Helvetica',
         },
         footer,
       },
-      undefined,
-      undefined,
-      fonts
-    );
+      fonts,
+    });
     expect(result).toBeDefined();
     expect(fetch).toHaveBeenCalledWith(
       'https://api.medplum.com/fhir/R4/Binary',
@@ -2495,12 +2439,11 @@ describe('Client', () => {
   test('Create pdf with filename', async () => {
     const fetch = mockFetch(200, {});
     const client = new MedplumClient({ fetch, createPdf });
-    const result = await client.createPdf(
-      { content: ['Hello world'], defaultStyle: { font: 'Helvetica' } },
-      'report.pdf',
-      undefined,
-      fonts
-    );
+    const result = await client.createPdf({
+      docDefinition: { content: ['Hello world'], defaultStyle: { font: 'Helvetica' } },
+      filename: 'report.pdf',
+      fonts,
+    });
     expect(result).toBeDefined();
     expect(fetch).toHaveBeenCalledWith(
       'https://api.medplum.com/fhir/R4/Binary?_filename=report.pdf',
@@ -4061,35 +4004,6 @@ describe('Client', () => {
         contentType: 'text/plain',
         filename: 'hello.txt',
       });
-      expect(media).toBeDefined();
-      expect(fetch).toHaveBeenCalledTimes(3);
-
-      const calls = fetch.mock.calls;
-      expect(calls).toHaveLength(3);
-      expect(calls[0][0]).toStrictEqual('https://api.medplum.com/fhir/R4/Media');
-      expect(calls[1][0]).toStrictEqual('https://api.medplum.com/fhir/R4/Binary?_filename=hello.txt');
-      expect(calls[2][0]).toStrictEqual('https://api.medplum.com/fhir/R4/Media/123');
-      expect(JSON.parse(calls[2][1].body)).toMatchObject({
-        resourceType: 'Media',
-        status: 'completed',
-        content: {
-          contentType: 'text/plain',
-          url: 'Binary/456',
-          title: 'hello.txt',
-        },
-      });
-    });
-
-    test('Upload Media', async () => {
-      const fetch = mockFetch(200, {});
-      fetch.mockImplementationOnce(async () => mockFetchResponse(201, { resourceType: 'Media', id: '123' }));
-      fetch.mockImplementationOnce(async () =>
-        mockFetchResponse(201, { resourceType: 'Binary', id: '456', url: 'Binary/456' })
-      );
-      fetch.mockImplementationOnce(async () => mockFetchResponse(200, { resourceType: 'Media', id: '123' }));
-
-      const client = new MedplumClient({ fetch });
-      const media = await client.uploadMedia('Hello world', 'text/plain', 'hello.txt');
       expect(media).toBeDefined();
       expect(fetch).toHaveBeenCalledTimes(3);
 

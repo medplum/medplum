@@ -394,7 +394,7 @@ describe('MockClient', () => {
 
   test('Create binary success', async () => {
     const client = new MockClient();
-    const result = await client.createBinary('test', 'test.txt', ContentType.TEXT);
+    const result = await client.createBinary({ data: 'test', filename: 'test.txt', contentType: ContentType.TEXT });
     expect(result).toMatchObject({
       resourceType: 'Binary',
       contentType: ContentType.TEXT,
@@ -419,7 +419,12 @@ describe('MockClient', () => {
   test('Create binary with progress listener', async () => {
     const client = new MockClient();
     const onProgress = vi.fn();
-    const result = await client.createBinary('test', 'test.txt', ContentType.TEXT, onProgress);
+    const result = await client.createBinary({
+      data: 'test',
+      filename: 'test.txt',
+      contentType: ContentType.TEXT,
+      onProgress,
+    });
     expect(result).toMatchObject({
       resourceType: 'Binary',
       contentType: ContentType.TEXT,
@@ -430,7 +435,7 @@ describe('MockClient', () => {
   test('Create binary with error', async () => {
     const client = new MockClient();
     try {
-      await client.createBinary('test', 'test.exe', 'application/exe');
+      await client.createBinary({ data: 'test', filename: 'test.exe', contentType: 'application/exe' });
       fail('Should have failed');
     } catch (err) {
       expect(err).toBeDefined();
