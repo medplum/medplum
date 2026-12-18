@@ -1217,4 +1217,40 @@ describe('SearchControl', () => {
       expect(screen.getByTestId('count-display').textContent).toBe('200,001-200,020 of 403,091');
     });
   });
+
+  test('Resize handle reports its width on focus without fixing the layout', async () => {
+    await setup({ search: { resourceType: 'Patient', fields: ['id', 'name'] }, resizableColumns: true });
+    expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
+    const handle = screen.getByRole('separator', { name: 'Resize Name column' });
+    expect(handle).not.toHaveAttribute('aria-valuenow');
+
+    await act(async () => handle.focus());
+    expect(handle).toHaveAttribute('aria-valuenow', '60');
+    expect(screen.getByRole('table')).not.toHaveAttribute('data-fixed-layout');
+  });
+
+  test('Resizing sets a <col> width for every column; turning resizableColumns off undoes it', async () => {
+    const props: SearchControlProps = {
+      search: { resourceType: 'Patient', fields: ['id', 'name'] },
+      checkboxesEnabled: true,
+      additionalColumns: [{ name: 'Custom', renderCell: () => 'x' }],
+    };
+    const { rerender } = await setup({ ...props, resizableColumns: true });
+    expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize Custom column' }), { key: 'ArrowRight' });
+    });
+
+    const table = screen.getByRole('table');
+    expect(table).toHaveAttribute('data-fixed-layout');
+    // jsdom measures every header as 0px; the resized column is clamped to the minimum.
+    const cols = Array.from(table.querySelectorAll('col'), (col) => col.style.width);
+    expect(cols).toEqual(['0px', '0px', '0px', '60px']);
+
+    await rerender({ ...props, resizableColumns: false });
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument();
+    expect(table).not.toHaveAttribute('data-fixed-layout');
+    expect(table.style.tableLayout).toBe('');
+    expect(table.querySelector('colgroup')).toBeNull();
+  });
 });

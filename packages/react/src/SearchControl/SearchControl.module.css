@@ -19,12 +19,51 @@
 }
 
 .table thead th {
+  position: relative;
   padding-top: 8px;
   padding-bottom: 8px;
 }
 
 .table tbody td {
   height: 43px;
+}
+
+/* Hit area along the header's right edge, with a divider showing the column can be resized. */
+.resizeHandle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 9px;
+  height: 100%;
+  border-right: 1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-3));
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.resizeHandle:hover,
+.resizeHandle:focus-visible,
+.resizeHandle[data-active] {
+  border-right: 3px solid var(--mantine-primary-color-filled);
+}
+
+/* In fixed layout, cells wrap within their column and clip what can't wrap; header titles get an ellipsis. */
+.table[data-fixed-layout] th,
+.table[data-fixed-layout] td {
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.table[data-fixed-layout] .control {
+  max-width: 100%;
+}
+
+.table[data-fixed-layout] .columnTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .toolbar {

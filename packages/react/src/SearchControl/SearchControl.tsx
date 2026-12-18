@@ -52,6 +52,7 @@ import { getPaginationControlProps } from '../utils/pagination';
 import classes from './SearchControl.module.css';
 import { getFieldDefinitions } from './SearchControlField';
 import { addFilter, buildFieldNameString, DEFAULT_SORT_RULES, getOpString, renderValue, setPage } from './SearchUtils';
+import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, useColumnResize } from './useColumnResize';
 
 export class SearchChangeEvent extends Event {
   readonly definition: SearchRequest;
@@ -101,6 +102,8 @@ export interface SearchControlProps {
   readonly hideToolbar?: boolean;
   /** Hides the per-column filter description row under the column headers. */
   readonly hideFilters?: boolean;
+  /** Lets users drag (or use arrow keys on) header edges to resize columns for the session. */
+  readonly resizableColumns?: boolean;
   readonly onLoad?: (e: SearchLoadEvent) => void;
   readonly onChange?: (e: SearchChangeEvent) => void;
   readonly onClick?: (e: SearchClickEvent) => void;
@@ -156,6 +159,16 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
     filterDialogVisible: false,
   });
   const [activeRowId, setActiveRowId] = useState<string>();
+  const checkboxColumn = props.checkboxesEnabled;
+  const fields = getFieldDefinitions(memoizedSearch);
+  const columnKeys = [
+    ...(checkboxColumn ? [CHECKBOX_COLUMN_KEY] : []),
+    ...fields.map((field) => `field:${field.name}`),
+    ...(props.additionalColumns ?? []).map((col) => `extra:${col.name}`),
+  ];
+  // Called unconditionally (rules of hooks); gating tableStyle too means turning the prop off undoes any resize.
+  const resize = useColumnResize(columnKeys, memoizedSearch.resourceType);
+  const tableStyle = props.resizableColumns ? resize.tableStyle : undefined;
 
   const total = memoizedSearch.total ?? 'accurate';
 
@@ -314,8 +327,24 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
     );
   }
 
-  const checkboxColumn = props.checkboxesEnabled;
-  const fields = getFieldDefinitions(memoizedSearch);
+  const renderResizeHandle = (columnKey: string, label: string): JSX.Element | undefined =>
+    props.resizableColumns ? (
+      <div
+        className={classes.resizeHandle}
+        data-testid={`column-resize-${columnKey}`}
+        data-active={resize.activeKey === columnKey || undefined}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={`Resize ${label} column`}
+        aria-valuenow={resize.getValueNow(columnKey)}
+        aria-valuemin={MIN_COLUMN_WIDTH}
+        aria-valuemax={MAX_COLUMN_WIDTH}
+        title="Drag to resize column, double-click to reset all columns"
+        tabIndex={0}
+        {...resize.getHandleProps(columnKey)}
+      />
+    ) : undefined;
+
   const resourceType = memoizedSearch.resourceType;
   const lastResult = state.searchResponse;
   const entries = lastResult?.entry;
@@ -432,12 +461,20 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
         </Group>
       )}
       <div className={classes.tableScroll}>
-        <Table className={classes.table}>
+        <Table className={classes.table} style={tableStyle} data-fixed-layout={tableStyle ? true : undefined}>
+          {tableStyle && (
+            <colgroup>
+              {columnKeys.map((key) => (
+                <col key={key} style={{ width: resize.widths[key] }} />
+              ))}
+            </colgroup>
+          )}
           <Table.Thead>
             <Table.Tr>
               {checkboxColumn && (
                 <Table.Th
                   className={classes.checkboxCell}
+                  data-column-key={CHECKBOX_COLUMN_KEY}
                   data-checkbox-cell
                   data-testid="all-checkbox-cell"
                   onClick={(e) => handleCheckboxCellClick(e, () => setAllSelected(!allSelected))}
@@ -458,7 +495,11 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                 const sortCode = field.searchParams?.[0]?.code;
                 const sortRule = sortCode ? memoizedSearch.sortRules?.find((r) => r.code === sortCode) : undefined;
                 return (
-                  <Table.Th key={field.name} aria-sort={sortRule && (sortRule.descending ? 'descending' : 'ascending')}>
+                  <Table.Th
+                    key={field.name}
+                    data-column-key={`field:${field.name}`}
+                    aria-sort={sortRule && (sortRule.descending ? 'descending' : 'ascending')}
+                  >
                     {field.searchParams ? (
                       <Menu shadow="md" radius="md" position="bottom-start">
                         <Menu.Target>
@@ -494,12 +535,14 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
                         {buildFieldNameString(field.name)}
                       </ColumnTitle>
                     )}
+                    {renderResizeHandle(`field:${field.name}`, buildFieldNameString(field.name))}
                   </Table.Th>
                 );
               })}
               {props.additionalColumns?.map((col) => (
-                <Table.Th key={col.name}>
+                <Table.Th key={col.name} data-column-key={`extra:${col.name}`}>
                   <ColumnTitle className={classes.staticColumnTitle}>{col.name}</ColumnTitle>
+                  {renderResizeHandle(`extra:${col.name}`, col.name)}
                 </Table.Th>
               ))}
             </Table.Tr>
@@ -647,11 +690,13 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
 
 function ColumnTitle(props: { readonly children: ReactNode; readonly className?: string }): JSX.Element {
   return (
-    <Text className={`${classes.mutedText} ${props.className ?? ''}`} size="xs" fw={500} lh="sm">
+    <Text className={`${classes.mutedText} ${classes.columnTitle} ${props.className ?? ''}`} size="xs" fw={500} lh="sm">
       {props.children}
     </Text>
   );
 }
+
+const CHECKBOX_COLUMN_KEY = 'checkbox';
 
 interface FilterDescriptionProps {
   readonly resourceType: string;
