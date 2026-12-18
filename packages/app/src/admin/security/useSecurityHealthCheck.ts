@@ -148,7 +148,7 @@ async function readLatestReport(
       type: `${SECURITY_REPORT_TYPE.system}|${SECURITY_REPORT_TYPE.code}`,
       _sort: '-date',
     },
-    { signal }
+    { signal, cache: 'no-cache' }
   );
   if (doc?.meta?.author?.reference !== 'system') {
     return undefined;
