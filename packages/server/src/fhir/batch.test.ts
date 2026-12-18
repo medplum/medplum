@@ -2255,6 +2255,10 @@ describe('Transaction bundle SERIALIZABLE retry', () => {
     let commitFailuresInjected = 0;
 
     vi.spyOn(writerPool, 'connect').mockImplementation(async (...args: any[]) => {
+      // Pool.query passes a callback and gets no client back. It runs one statement, never a transaction.
+      if (typeof args[0] === 'function') {
+        return (originalConnect as any)(...args);
+      }
       const client = (await (originalConnect as any)(...args)) as PoolClient;
       const originalQuery = client.query.bind(client);
       let clientOpenedSerializableTx = false;
