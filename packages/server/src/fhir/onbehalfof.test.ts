@@ -22,9 +22,9 @@ import {
   addTestUser,
   createTestProject,
   getSuperAdminTestProject,
+  getTestAccessPolicy,
   withTestContext,
 } from '../test.setup';
-import { getDefaultAccessPolicy } from './default-access-policies';
 import { AsyncJobExecutor } from './operations/utils/asyncjobexecutor';
 import { getProjectSystemRepo } from './repo';
 
@@ -517,7 +517,7 @@ describe('On Behalf Of', () => {
       const profile = await projectRepo.createResource<Practitioner>({ resourceType: 'Practitioner' });
       const membership = await projectRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         project: createReference(project),
         user: { reference: `User/${randomUUID()}` },
         profile: createReference(profile),

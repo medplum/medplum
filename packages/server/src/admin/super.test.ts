@@ -13,7 +13,6 @@ import { initApp, shutdownApp } from '../app';
 import { registerNew } from '../auth/register';
 import { LAMBDA_NAME_REGEX_PATTERN } from '../cloud/aws/deploy';
 import { loadTestConfig } from '../config/loader';
-import { getDefaultAccessPolicy } from '../fhir/default-access-policies';
 import { Repository } from '../fhir/repo';
 import { minCursorBasedSearchPageSize } from '../fhir/search';
 import { GLOBAL_SHARD_ID } from '../fhir/sharding';
@@ -28,6 +27,7 @@ import { getConnectionShardId } from '../sharding/connection-shard-id';
 import {
   createTestProject,
   getSuperAdminTestProject,
+  getTestAccessPolicy,
   TEST_SHARD_ID,
   waitForAsyncJob,
   withTestContext,
@@ -216,7 +216,7 @@ describe('Super Admin routes', () => {
 
     const membership2 = await systemRepo.createResource<ProjectMembership>({
       resourceType: 'ProjectMembership',
-      accessPolicy: getDefaultAccessPolicy(normalProject.project, 'Admin'),
+      accessPolicy: getTestAccessPolicy(normalProject.project),
       project: createReference(normalProject.project),
       user: createReference(user2),
       profile: createReference(practitioner2),

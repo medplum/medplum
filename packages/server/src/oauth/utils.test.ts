@@ -7,9 +7,8 @@ import bcrypt from 'bcrypt';
 import { randomUUID } from 'crypto';
 import { initAppServices, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
-import { getDefaultAccessPolicy } from '../fhir/default-access-policies';
 import type { Repository, SystemRepository } from '../fhir/repo';
-import { createTestClient, createTestProject, withTestContext } from '../test.setup';
+import { createTestClient, createTestProject, getTestAccessPolicy, withTestContext } from '../test.setup';
 import { verifyJwt } from './keys';
 import {
   checkIpAccessRules,
@@ -526,7 +525,7 @@ describe('OAuth utils', () => {
 
       await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: createReference(user),
         profile: createReference(activePatient),
         project: createReference(project),
@@ -535,7 +534,7 @@ describe('OAuth utils', () => {
 
       await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: createReference(user),
         profile: createReference(inactivePatient),
         project: createReference(project),
@@ -577,7 +576,7 @@ describe('OAuth utils', () => {
 
       await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: createReference(user),
         profile: createReference(patient1),
         project: createReference(project),
@@ -585,7 +584,7 @@ describe('OAuth utils', () => {
 
       await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: createReference(user),
         profile: createReference(patient2),
         project: createReference(project),
@@ -611,7 +610,7 @@ describe('OAuth utils', () => {
       // Rows like this could be written through the FHIR API while project admins could create memberships
       const otherClientMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(other.project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(other.project),
         project: createReference(other.project),
         user: createReference(home.client),
         profile: createReference(home.client),
@@ -633,7 +632,7 @@ describe('OAuth utils', () => {
       });
       const awayMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(other.project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(other.project),
         project: createReference(other.project),
         user: createReference(awayClient),
         profile: createReference(awayClient),
@@ -694,7 +693,7 @@ describe('OAuth utils', () => {
         // Create a ProjectMembership for the user
         const membership = await systemRepo.createResource<ProjectMembership>({
           resourceType: 'ProjectMembership',
-          accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+          accessPolicy: getTestAccessPolicy(project),
           user: createReference(user),
           profile: createReference(patient),
           project: createReference(project),
@@ -745,7 +744,7 @@ describe('OAuth utils', () => {
         // Create a ProjectMembership for the user
         const membership = await systemRepo.createResource<ProjectMembership>({
           resourceType: 'ProjectMembership',
-          accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+          accessPolicy: getTestAccessPolicy(project),
           user: createReference(user),
           profile: createReference(patient),
           project: createReference(project),
@@ -794,7 +793,7 @@ describe('OAuth utils', () => {
         // Create a ProjectMembership for the client
         const membership = await systemRepo.createResource<ProjectMembership>({
           resourceType: 'ProjectMembership',
-          accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+          accessPolicy: getTestAccessPolicy(project),
           user: createReference(client),
           profile: createReference(patient),
           project: createReference(project),
@@ -845,7 +844,7 @@ describe('OAuth utils', () => {
         // Create a ProjectMembership for the user
         const membership = await systemRepo.createResource<ProjectMembership>({
           resourceType: 'ProjectMembership',
-          accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+          accessPolicy: getTestAccessPolicy(project),
           user: createReference(user),
           profile: createReference(patient),
           project: createReference(project),

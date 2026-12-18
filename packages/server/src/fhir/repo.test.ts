@@ -54,6 +54,7 @@ import {
   bundleContains,
   createTestProject,
   getSuperAdminTestProject,
+  getTestAccessPolicy,
   mockStdoutWrite,
   spyOnQuery,
   withTestContext,
@@ -61,7 +62,6 @@ import {
 import { AuditEventOutcome, createAuditEvent, ReadInteraction, RestfulOperationType } from '../util/auditevent';
 import * as workersModule from '../workers';
 import { getRepoForLogin } from './accesspolicy';
-import { getDefaultAccessPolicy } from './default-access-policies';
 import type { SystemRepository } from './repo';
 import { getShardSystemRepo, Repository } from './repo';
 import { repoAccess } from './repository/access-tracker';
@@ -142,7 +142,7 @@ describe('FHIR Repo', () => {
           resourceType: 'ProjectMembership',
           project: createReference(testProject),
           profile: { display: 'Fake profile' },
-          accessPolicy: getDefaultAccessPolicy(testProject, 'Admin'),
+          accessPolicy: getTestAccessPolicy(testProject),
         } as WithId<ProjectMembership>,
         project: testProject,
         userConfig: {} as UserConfiguration,

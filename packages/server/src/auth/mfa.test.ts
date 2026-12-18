@@ -17,11 +17,10 @@ import { inviteUser } from '../admin/invite';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import { MFA_LOGIN_ATTEMPT_LIMIT, MFA_LOGIN_EXPIRATION_MS, MFA_USER_ATTEMPT_LIMIT } from '../constants';
-import { getDefaultAccessPolicy } from '../fhir/default-access-policies';
 import { getGlobalSystemRepo } from '../fhir/repo';
 import { rotateLoginRefreshSecret } from '../oauth/token';
 import { getRateLimitRedis } from '../redis';
-import { addTestUser, createTestProject, withTestContext } from '../test.setup';
+import { addTestUser, createTestProject, getTestAccessPolicy, withTestContext } from '../test.setup';
 import { verifyConnectedFactor } from './mfa';
 import { registerNew } from './register';
 import {
@@ -308,7 +307,7 @@ describe('MFA', () => {
     const membership = await withTestContext(() =>
       getGlobalSystemRepo().createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         project: createReference(project),
         user: createReference(user),
         profile: createReference(profile),

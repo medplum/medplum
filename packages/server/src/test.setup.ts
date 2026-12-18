@@ -293,6 +293,16 @@ export async function addTestClient(
 }
 
 /**
+ * Returns the unrestricted AccessPolicy that `createTestProject` sets as the default for every profile type.
+ * Use it for ProjectMemberships that a test writes directly.
+ * @param project - A project from `createTestProject`.
+ * @returns A reference to the project's unrestricted test AccessPolicy.
+ */
+export function getTestAccessPolicy(project: Project): Reference<AccessPolicy> | undefined {
+  return project.defaultAccessPolicies?.[0]?.accessPolicy;
+}
+
+/**
  * Creates an AccessPolicy that allows everything, for test memberships that do not name a policy.
  * @param systemRepo - A system repository.
  * @param projectId - The ID of the project to create the policy in.

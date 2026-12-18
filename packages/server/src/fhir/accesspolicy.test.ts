@@ -54,9 +54,9 @@ import { DatabaseMode, getDatabasePool } from '../database';
 import { getLogger, globalLogger } from '../logger';
 import { tryLogin } from '../oauth/utils';
 import type { TestProjectOptions } from '../test.setup';
-import { addTestClient, createTestProject, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, getTestAccessPolicy, withTestContext } from '../test.setup';
 import { buildAccessPolicy, getRepoForLogin, getRepoForProject } from './accesspolicy';
-import { DEFAULT_ACCESS_POLICIES, getDefaultAccessPolicy } from './default-access-policies';
+import { DEFAULT_ACCESS_POLICIES } from './default-access-policies';
 import type { SystemRepository } from './repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from './repo';
 import type { RepositoryContext } from './repository/repository-context';
@@ -981,7 +981,7 @@ describe('AccessPolicy', () => {
 
         const membership = await systemRepo.createResource<ProjectMembership>({
           resourceType: 'ProjectMembership',
-          accessPolicy: getDefaultAccessPolicy(testProject, 'Admin'),
+          accessPolicy: getTestAccessPolicy(testProject),
           project: { reference: 'Project/' + testProject.id },
           profile: createReference(client),
           user: createReference(client),
@@ -2952,7 +2952,7 @@ describe('AccessPolicy', () => {
 
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -2985,7 +2985,7 @@ describe('AccessPolicy', () => {
 
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3350,7 +3350,7 @@ describe('AccessPolicy', () => {
       const otherProject = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Other' });
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: { reference: 'User/' + randomUUID() },
         project: createReference(project),
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3387,7 +3387,7 @@ describe('AccessPolicy', () => {
         project: createReference(project),
         user: createReference(user),
         profile: createReference(profile),
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
       };
 
       // A membership can only be created in the admin's own project; the project reference is not readable either
@@ -3527,7 +3527,7 @@ describe('AccessPolicy', () => {
       const otherProject = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Other' });
       const adminMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: { reference: 'User/' + randomUUID() },
         project: createReference(project),
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3678,7 +3678,7 @@ describe('AccessPolicy', () => {
       });
       const botMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         project: createReference(project),
         user: createReference(bot),
         profile: createReference(bot),
@@ -3707,7 +3707,7 @@ describe('AccessPolicy', () => {
 
       const adminMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3716,7 +3716,7 @@ describe('AccessPolicy', () => {
 
       const nonAdminMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3817,7 +3817,7 @@ describe('AccessPolicy', () => {
 
       const adminMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },
@@ -3826,7 +3826,7 @@ describe('AccessPolicy', () => {
 
       const nonAdminMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
-        accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        accessPolicy: getTestAccessPolicy(project),
         user: { reference: 'User/' + randomUUID() },
         project: { reference: 'Project/' + project.id },
         profile: { reference: 'Practitioner/' + randomUUID() },
