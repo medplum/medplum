@@ -117,7 +117,10 @@ describe('Project $init', () => {
     // Non-profile-type policies (Limited Data Set) are provisioned for the project but not listed on it
     const projectRepo = await getProjectSystemRepo(project.id);
     const projectPolicies = await withTestContext(() =>
-      projectRepo.searchResources<AccessPolicy>({ resourceType: 'AccessPolicy' })
+      projectRepo.searchResources<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        filters: [{ code: '_project', operator: Operator.EQUALS, value: project.id }],
+      })
     );
     const limitedDataSetPolicy = projectPolicies.find((p) => p.name === DEFAULT_ACCESS_POLICIES.LimitedDataSet().name);
     expect(limitedDataSetPolicy).toBeDefined();
