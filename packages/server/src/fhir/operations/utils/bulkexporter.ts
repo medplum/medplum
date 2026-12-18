@@ -186,6 +186,13 @@ export class BulkExporter {
         output: this.formatOutput(parameters),
       });
     }
+
+    // Deleted while running: the files will never be listed in a manifest
+    const writers = [...Object.values(this.writers), ...(this.deletedWriter ? [this.deletedWriter] : [])];
+    await systemRepo.expungeResources(
+      'Binary',
+      writers.map((writer) => writer.binary.id)
+    );
     return this.resource;
   }
 
