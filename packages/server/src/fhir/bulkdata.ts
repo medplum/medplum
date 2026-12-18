@@ -87,6 +87,8 @@ bulkDataRouter.delete('/export/:id', async (req: Request, res: Response) => {
   res.sendStatus(202);
 });
 
+const EXPORT_PARAMETER_NAMES = ['output', 'error', 'deleted'] as const;
+
 /**
  * Permanently deletes the files listed in an export's manifest, including their bytes in binary storage.
  * Only Binaries whose `securityContext` is the export are deleted, so a manifest cannot name other Binaries.
@@ -94,16 +96,31 @@ bulkDataRouter.delete('/export/:id', async (req: Request, res: Response) => {
  * @param bulkDataExport - The export.
  */
 async function expungeExportFiles(repo: Repository, bulkDataExport: WithId<AsyncJob | BulkDataExport>): Promise<void> {
-  const files = ['output', 'error', 'deleted'].flatMap((name) => extractOutputParameters(bulkDataExport, name));
-  const references = flatMapFilter<{ url?: string }, Reference<Binary>>(files, ({ url }) =>
-    url?.startsWith('Binary/') ? { reference: url } : undefined
-  );
+  const references: Reference<Binary>[] = [];
+  for (const name of EXPORT_PARAMETER_NAMES) {
+    for (const { url } of extractOutputParameters(bulkDataExport, name)) {
+      if (url?.startsWith('Binary/')) {
+        references.push({ reference: url });
+      }
+    }
+  }
+  if (references.length === 0) {
+    return;
+  }
+
   const systemRepo = repo.getSystemRepo();
   const exportReference = getReferenceString(bulkDataExport);
-  const binaryIds = flatMapFilter(await systemRepo.readReferences(references), (binary) =>
-    !(binary instanceof Error) && binary.securityContext?.reference === exportReference ? binary.id : undefined
-  );
-  await systemRepo.expungeResources('Binary', binaryIds);
+  const binaries = await systemRepo.readReferences(references);
+
+  const binaryIds: string[] = [];
+  for (const binary of binaries) {
+    if (!(binary instanceof Error) && binary.securityContext?.reference === exportReference) {
+      binaryIds.push(binary.id);
+    }
+  }
+  if (binaryIds.length > 0) {
+    await systemRepo.expungeResources('Binary', binaryIds);
+  }
 }
 
 function extractOutputParameters(
