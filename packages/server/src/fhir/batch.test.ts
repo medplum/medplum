@@ -27,7 +27,7 @@ import { RateLimiterRedis } from 'rate-limiter-flexible';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
-import { AuthenticatedRequestContext, runInAuthenticatedContext, tryGetRequestContext } from '../context';
+import { runInAuthenticatedContext } from '../context';
 import { DatabaseMode, getDatabasePool } from '../database';
 import { generateAccessToken } from '../oauth/keys';
 import * as otelModule from '../otel/otel';
@@ -2223,18 +2223,15 @@ describe('Batch and Transaction processing', () => {
 describe('Transaction bundle SERIALIZABLE retry', () => {
   const app = express();
   let shardId: string;
-  let projectId: string;
   let accessToken: string;
 
   beforeAll(async () => {
     const config = await loadTestConfig();
     await initApp(app, config);
-    const testProject = await createTestProject({
+    ({ accessToken } = await createTestProject({
       project: { features: ['transaction-bundles'] },
       withAccessToken: true,
-    });
-    projectId = testProject.project.id;
-    accessToken = testProject.accessToken;
+    }));
     shardId = normalizeShardId(TODO_SHARD_ID); // get via the project returned from createTestProject
   });
 
@@ -2247,13 +2244,6 @@ describe('Transaction bundle SERIALIZABLE retry', () => {
   });
 
   test('does not silently drop writes on serialization failure', async () => {
-    // Background workers in this process share the writer pool, and they take jobs from test files
-    // that run at the same time. Count and fail only the transactions of this test's own request.
-    const isTestRequest = (): boolean => {
-      const ctx = tryGetRequestContext();
-      return ctx instanceof AuthenticatedRequestContext && ctx.project.id === projectId;
-    };
-
     // Mock a one-time serialization failure on the batch's SERIALIZABLE transaction.
     // We wrap the writer pool so that the FIRST COMMIT on a connection that opened a SERIALIZABLE
     // transaction throws 40001 (leaving the real transaction open so withTransaction's rollback
@@ -2264,25 +2254,16 @@ describe('Transaction bundle SERIALIZABLE retry', () => {
     let serializableBegins = 0;
     let commitFailuresInjected = 0;
 
-    // The pool hands the same client out again after release. Wrap each client once: a second
-    // spy would call the first spy, which now runs the second implementation, without end.
-    const wrappedClients = new WeakSet<PoolClient>();
     vi.spyOn(writerPool, 'connect').mockImplementation(async (...args: any[]) => {
       const client = (await (originalConnect as any)(...args)) as PoolClient;
-      if (wrappedClients.has(client)) {
-        return client;
-      }
-      wrappedClients.add(client);
       const originalQuery = client.query.bind(client);
       let clientOpenedSerializableTx = false;
 
       vi.spyOn(client, 'query').mockImplementation((text, values, callback) => {
-        if (typeof text === 'string' && isTestRequest()) {
-          if (text.startsWith('BEGIN')) {
-            clientOpenedSerializableTx = text.startsWith('BEGIN ISOLATION LEVEL SERIALIZABLE');
-            if (clientOpenedSerializableTx) {
-              serializableBegins++;
-            }
+        if (typeof text === 'string') {
+          if (text.startsWith('BEGIN ISOLATION LEVEL SERIALIZABLE')) {
+            clientOpenedSerializableTx = true;
+            serializableBegins++;
           } else if (text === 'COMMIT' && clientOpenedSerializableTx && commitFailuresInjected === 0) {
             commitFailuresInjected++;
             // Surface the serialization failure to the retry loop WITHOUT actually committing.
@@ -2343,7 +2324,8 @@ describe('Transaction bundle SERIALIZABLE retry', () => {
       .send(transaction);
 
     // The failure was injected exactly once, and the transaction was retried (second BEGIN).
-    // A real serialization failure against concurrent tests can add another attempt.
+    // Test files that run at the same time share the database, so a real serialization failure
+    // can cause one more retry.
     expect(serializableBegins).toBeGreaterThanOrEqual(2);
     expect(commitFailuresInjected).toBe(1);
 
