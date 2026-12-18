@@ -13,7 +13,7 @@ const options = {
   platform: 'node',
   loader: { '.ts': 'ts' },
   resolveExtensions: ['.ts', '.js'],
-  target: 'es2021',
+  target: 'es2022',
   tsconfig: 'tsconfig.json',
   sourcemap: true,
 };
