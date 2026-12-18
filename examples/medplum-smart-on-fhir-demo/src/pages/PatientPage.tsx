@@ -168,7 +168,7 @@ export function PatientPage(): JSX.Element {
   }, [medplum]);
 
   const getBpChartData = (): ChartData<'line', number[]> => {
-    const dates = bpReadings.map((obs) => formatDate(obs.effectiveDateTime as string));
+    const dates = bpReadings.map((obs) => formatDate(obs.effectiveDateTime));
     const systolicData = bpReadings.map((obs) => {
       const systolic = obs.component?.find((c) => c.code?.coding?.[0]?.code === '8480-6');
       return Math.round(systolic?.valueQuantity?.value ?? 0);

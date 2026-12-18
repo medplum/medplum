@@ -85,7 +85,7 @@ export function ImmunizationDialog(props: ImmunizationDialogProps): JSX.Element 
         />
         <Radio.Group name="status" label="Status" required defaultValue={immunization?.status ?? 'completed'}>
           {statusValues.map((sv) => (
-            <Radio key={sv} value={sv} label={formatStatusLabel(sv as string)} my="xs" required />
+            <Radio key={sv} value={sv} label={formatStatusLabel(sv)} my="xs" required />
           ))}
         </Radio.Group>
       </Stack>
