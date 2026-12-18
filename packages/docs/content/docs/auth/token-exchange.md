@@ -168,7 +168,3 @@ When incorporating the exchange into a running application:
 - **Live updates:** Deliver updates through an authenticated backend-to-client connection, with access checked for each recipient.
 
 Keeping tokens on your backend works with both project-scoped and server-scoped users. Provider configuration determines which memberships the exchange can select.
-
-## Legacy `/auth/exchange` endpoint
-
-Before supporting the OAuth 2.0 Token Exchange standard, Medplum provided the `/auth/exchange` endpoint. Medplum v6 removed this endpoint. Use the standard token exchange described above instead.
