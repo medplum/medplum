@@ -329,7 +329,8 @@ describe('AppointmentBookingForm', () => {
     test('Says a typed time off the times offered overrides the scheduling rules', async () => {
       setup(medplum, { canBypassSchedulingRules: true });
       await fillWithoutTime();
-      await typeTime('2026-08-17T14:07', '45');
+      // The visit type's own length, so `$find` is what rules out 14:07.
+      await typeTime('2026-08-17T14:07', '30');
       await settleAutocomplete();
 
       expect(
