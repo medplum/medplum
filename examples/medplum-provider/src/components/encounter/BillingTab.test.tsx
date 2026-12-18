@@ -653,7 +653,7 @@ describe('BillingTab', () => {
       .spyOn(medplum, 'createResource')
       .mockImplementation(async (r: any) => ({ ...r, id: r.resourceType === 'ChargeItem' ? 'charge-new' : 'x' }));
     const updateSpy = vi.spyOn(medplum, 'updateResource').mockImplementation(async (r: any) => r);
-    const deleteSpy = vi.spyOn(medplum, 'deleteResource').mockResolvedValue(undefined as any);
+    const deleteSpy = vi.spyOn(medplum, 'deleteResource').mockResolvedValue(undefined);
 
     await setup();
     expect(await screen.findByText('Charge Items')).toBeInTheDocument();
