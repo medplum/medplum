@@ -41,7 +41,7 @@ const SEVERITY_LABELS: Record<SecuritySeverity, string> = {
 };
 
 export function SecurityHealthCheckPage(): JSX.Element {
-  const { loading, result, error, run } = useSecurityHealthCheck();
+  const { loading, result, error, savedReportUnreadable, run } = useSecurityHealthCheck();
 
   return (
     <Stack>
@@ -85,7 +85,13 @@ export function SecurityHealthCheckPage(): JSX.Element {
         </Group>
       )}
 
-      {!loading && !result && !error && <Text c="dimmed">Run a check to see this project's findings.</Text>}
+      {!loading && !result && !error && (
+        <Text c="dimmed">
+          {savedReportUnreadable
+            ? "The last saved report could not be read. Run a new check to see this project's findings."
+            : "Run a check to see this project's findings."}
+        </Text>
+      )}
 
       {result && (
         <Tabs defaultValue="findings" keepMounted={false}>
