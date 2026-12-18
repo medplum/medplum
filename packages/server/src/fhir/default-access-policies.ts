@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   AccessPolicyInteraction,
+  badRequest,
   getDataType,
   getResourceTypes,
   isPrimitiveType,
+  OperationOutcomeError,
   projectAdminResourceTypes,
   protectedResourceTypes,
   readInteractions,
@@ -199,14 +201,27 @@ export function getDefaultAccessPolicy(
  * @param membership - The project membership.
  * @returns True if the membership has an access policy.
  */
-export function hasAccessPolicy(membership: ProjectMembership): boolean {
+export function hasAccessPolicy(membership: Pick<ProjectMembership, 'accessPolicy' | 'access'>): boolean {
   return !!membership.accessPolicy || !!membership.access?.length;
+}
+
+/**
+ * Throws a 400 unless the project allows memberships without an access policy.
+ * Callers that write other resources before a membership call it first, so that they fail before those writes.
+ * @param project - The membership's project.
+ */
+export function assertNoAccessPolicyAllowed(project: Project): void {
+  if (!isLegacyAllowNoAccessPolicy(project)) {
+    throw new OperationOutcomeError(
+      badRequest('ProjectMembership must have an access policy', 'ProjectMembership.accessPolicy')
+    );
+  }
 }
 
 /**
  * Returns true if the project may keep memberships without an access policy, which then have unrestricted access.
  * Read from the `legacyAllowNoAccessPolicy` entry in `Project.systemSetting`, which only super admins can set.
- * Post-deploy migration v60 sets it on every project that had a membership without an access policy.
+ * Post-deploy migrations v60 and v62 set it on every project that had a membership without an access policy.
  * PENDING{v7}: delete along with the setting.
  * @param project - The project.
  * @returns True if memberships without an access policy are allowed.

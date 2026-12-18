@@ -5,7 +5,7 @@ import { createReference, forbidden, OperationOutcomeError, singularize } from '
 import type { AccessPolicy, ClientApplication, Project, ProjectMembership, Reference } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { getAuthenticatedContext } from '../context';
-import { getDefaultAccessPolicy } from '../fhir/default-access-policies';
+import { assertNoAccessPolicyAllowed, getDefaultAccessPolicy } from '../fhir/default-access-policies';
 import type { Repository } from '../fhir/repo';
 import { generateSecret } from '../oauth/keys';
 import { makeValidationMiddleware, stringField } from '../util/validator';
@@ -36,7 +36,11 @@ export interface CreateClientRequest extends Partial<ClientApplication> {
 }
 
 export async function createClient(repo: Repository, request: CreateClientRequest): Promise<WithId<ClientApplication>> {
-  const { project, accessPolicy, meta, ...rest } = request;
+  const { project, accessPolicy: requestedPolicy, meta, ...rest } = request;
+  const accessPolicy = requestedPolicy ?? getDefaultAccessPolicy(project, 'ClientApplication');
+  if (!accessPolicy) {
+    assertNoAccessPolicyAllowed(project);
+  }
 
   const systemRepo = repo.getSystemRepo();
   const client = await systemRepo.createResource<ClientApplication>({
@@ -58,7 +62,7 @@ export async function createClient(repo: Repository, request: CreateClientReques
     project: createReference(project),
     user: createReference(client),
     profile: createReference(client),
-    accessPolicy: accessPolicy ?? getDefaultAccessPolicy(project, 'ClientApplication'),
+    accessPolicy,
   });
 
   return client;

@@ -27,6 +27,7 @@ import { getConnectionShardId } from '../sharding/connection-shard-id';
 import {
   createTestProject,
   getSuperAdminTestProject,
+  getTestAccessPolicy,
   TEST_SHARD_ID,
   waitForAsyncJob,
   withTestContext,
@@ -207,6 +208,7 @@ describe('Super Admin routes', () => {
 
     const membership1 = await systemRepo.createResource<ProjectMembership>({
       resourceType: 'ProjectMembership',
+      accessPolicy: (await getSuperAdminTestProject()).membership.accessPolicy,
       project: createReference(project),
       user: createReference(user1),
       profile: createReference(practitioner1),
@@ -214,6 +216,7 @@ describe('Super Admin routes', () => {
 
     const membership2 = await systemRepo.createResource<ProjectMembership>({
       resourceType: 'ProjectMembership',
+      accessPolicy: getTestAccessPolicy(normalProject.project),
       project: createReference(normalProject.project),
       user: createReference(user2),
       profile: createReference(practitioner2),

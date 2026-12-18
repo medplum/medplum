@@ -144,6 +144,7 @@ describe('Export', () => {
 
     const output = resBody?.output as BulkDataExportOutput[];
     expect(Object.values(output).map((ex) => ex.type)).toContainExactly([
+      'AccessPolicy',
       'ClientApplication',
       'Observation',
       'Patient',

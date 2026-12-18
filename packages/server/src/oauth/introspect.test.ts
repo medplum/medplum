@@ -11,7 +11,7 @@ import { initApp, shutdownApp } from '../app';
 import { setPassword } from '../auth/setpassword';
 import { loadTestConfig } from '../config/loader';
 import { getGlobalSystemRepo } from '../fhir/repo';
-import { createTestProject } from '../test.setup';
+import { createTestProject, getTestAccessPolicy } from '../test.setup';
 import { generateAccessToken } from './keys';
 
 describe('OAuth2 UserInfo', () => {
@@ -268,6 +268,7 @@ describe('OAuth2 UserInfo', () => {
     const systemRepo = getGlobalSystemRepo();
     const otherMembership = await systemRepo.createResource<ProjectMembership>({
       resourceType: 'ProjectMembership',
+      accessPolicy: getTestAccessPolicy(otherProject),
       project: createReference(otherProject),
       user: createReference(client),
       profile: createReference(client),

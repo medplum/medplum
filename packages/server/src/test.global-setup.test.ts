@@ -47,7 +47,7 @@ describe('test.global-setup', () => {
     expect(initAppServices).toHaveBeenCalledExactlyOnceWith(config);
     expect(getShardSystemRepo).toHaveBeenCalledExactlyOnceWith(PLACEHOLDER_SHARD_ID);
 
-    expect(createResource).toHaveBeenCalledTimes(4);
+    expect(createResource).toHaveBeenCalledTimes(5);
 
     const [projectArg] = createResource.mock.calls[0];
     expect(projectArg).toMatchObject({
@@ -66,15 +66,23 @@ describe('test.global-setup', () => {
       meta: { project: 'Project-test-id' },
     });
 
-    const [membershipArg] = createResource.mock.calls[2];
+    const [accessPolicyArg] = createResource.mock.calls[2];
+    expect(accessPolicyArg).toMatchObject({
+      resourceType: 'AccessPolicy',
+      meta: { project: 'Project-test-id' },
+      resource: [{ resourceType: '*' }],
+    });
+
+    const [membershipArg] = createResource.mock.calls[3];
     expect(membershipArg).toMatchObject({
       resourceType: 'ProjectMembership',
       user: { reference: 'ClientApplication/ClientApplication-test-id' },
       profile: { reference: 'ClientApplication/ClientApplication-test-id' },
       project: { reference: 'Project/Project-test-id' },
+      accessPolicy: { reference: 'AccessPolicy/AccessPolicy-test-id' },
     });
 
-    const [loginArg] = createResource.mock.calls[3];
+    const [loginArg] = createResource.mock.calls[4];
     expect(loginArg).toMatchObject({
       resourceType: 'Login',
       authMethod: 'client',

@@ -15,7 +15,7 @@ import type { AccessPolicy, Attachment, Binary, Bot, Project, ProjectMembership,
 import { Readable } from 'node:stream';
 import { getConfig } from '../../config/loader';
 import { getAuthenticatedContext } from '../../context';
-import { getDefaultAccessPolicy } from '../../fhir/default-access-policies';
+import { assertNoAccessPolicyAllowed, getDefaultAccessPolicy } from '../../fhir/default-access-policies';
 import type { Repository } from '../../fhir/repo';
 import { getGlobalSystemRepo } from '../../fhir/repo';
 import { getBinaryStorage } from '../../storage/loader';
@@ -94,6 +94,11 @@ export async function createBot(
   project: WithId<Project>,
   params: BotInitParameters
 ): Promise<WithId<Bot>> {
+  const accessPolicy = params.accessPolicy ?? getDefaultAccessPolicy(project, 'Bot');
+  if (!accessPolicy) {
+    assertNoAccessPolicyAllowed(project);
+  }
+
   let sourceCode: Attachment | undefined;
   if (params.sourceCode) {
     sourceCode = await createCodeBinary(repo, project, params.sourceCode);
@@ -131,7 +136,7 @@ export async function createBot(
     project: createReference(project),
     user: createReference(bot),
     profile: createReference(bot),
-    accessPolicy: params.accessPolicy ?? getDefaultAccessPolicy(project, 'Bot'),
+    accessPolicy,
   });
 
   if (executableCode) {

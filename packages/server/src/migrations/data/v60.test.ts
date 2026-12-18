@@ -39,7 +39,12 @@ describe('Post-deploy migration v60', () => {
     membership: Partial<ProjectMembership>,
     systemSetting?: Project['systemSetting']
   ): Promise<Project> {
-    const project = await systemRepo.createResource<Project>({ resourceType: 'Project', name, systemSetting });
+    // Memberships without an access policy are only writable while the project has the legacy setting
+    const project = await systemRepo.createResource<Project>({
+      resourceType: 'Project',
+      name,
+      systemSetting: [{ name: 'legacyAllowNoAccessPolicy', valueBoolean: true }],
+    });
     await systemRepo.createResource<ProjectMembership>({
       resourceType: 'ProjectMembership',
       project: createReference(project),
@@ -47,7 +52,7 @@ describe('Post-deploy migration v60', () => {
       profile: { reference: `Practitioner/${randomUUID()}` },
       ...membership,
     });
-    return project;
+    return systemRepo.updateResource<Project>({ ...project, systemSetting });
   }
 
   test('Allows memberships without an access policy only in projects that have them', () =>

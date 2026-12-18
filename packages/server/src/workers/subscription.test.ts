@@ -57,7 +57,12 @@ import {
 } from '../pubsub';
 import * as redisModule from '../redis';
 import { getPubSubRedisSubscriber } from '../redis';
-import { createTestProject, waitForPubSubRedisSubscriberReady, withTestContext } from '../test.setup';
+import {
+  createBotMembership,
+  createTestProject,
+  waitForPubSubRedisSubscriberReady,
+  withTestContext,
+} from '../test.setup';
 import { mockFetchStatus } from '../test.setup.fetch';
 import { AuditEventOutcome } from '../util/auditevent';
 import type { SubEventsOptions } from '../ws/subscriptions';
@@ -980,12 +985,7 @@ describe('Subscription Worker', () => {
         runtimeVersion: 'awslambda',
         code: `export async function handler(medplum, event) { return event.input; }`,
       });
-      await systemRepo.createResource<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        project: { reference: 'Project/' + botProjectId },
-        user: createReference(bot),
-        profile: createReference(bot),
-      });
+      await createBotMembership(botProjectId, bot);
 
       const serverSub = await superAdminRepo.createResource<Subscription>({
         resourceType: 'Subscription',
@@ -1032,12 +1032,7 @@ describe('Subscription Worker', () => {
         runtimeVersion: 'awslambda',
         code: `export async function handler(medplum, event) { return event.input; }`,
       });
-      await systemRepo.createResource<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        project: { reference: 'Project/' + bot.meta?.project },
-        user: createReference(bot),
-        profile: createReference(bot),
-      });
+      await createBotMembership(bot.meta?.project as string, bot);
 
       // The requester's membership lives here; Bots must be enabled where the Bot runs
       const tenant = await createTestProject({ withClient: true, withRepo: true });
@@ -1460,12 +1455,7 @@ describe('Subscription Worker', () => {
       `,
       });
 
-      await systemRepo.createResource<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        project: { reference: 'Project/' + bot.meta?.project },
-        user: createReference(bot),
-        profile: createReference(bot),
-      });
+      await createBotMembership(bot.meta?.project as string, bot);
 
       const subscription = await repo.createResource<Subscription>({
         resourceType: 'Subscription',
@@ -1519,12 +1509,7 @@ describe('Subscription Worker', () => {
       `,
       });
 
-      await systemRepo.createResource<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        project: { reference: 'Project/' + bot.meta?.project },
-        user: createReference(bot),
-        profile: createReference(bot),
-      });
+      await createBotMembership(bot.meta?.project as string, bot);
 
       const subscription = await botRepo.createResource<Subscription>({
         resourceType: 'Subscription',
@@ -1577,12 +1562,7 @@ describe('Subscription Worker', () => {
       `,
       });
 
-      await systemRepo.createResource<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        project: { reference: 'Project/' + bot.meta?.project },
-        user: createReference(bot),
-        profile: createReference(bot),
-      });
+      await createBotMembership(bot.meta?.project as string, bot);
 
       const subscription = await botRepo.createResource<Subscription>({
         resourceType: 'Subscription',
@@ -1672,12 +1652,7 @@ describe('Subscription Worker', () => {
         code: `export async function handler(medplum, event) { return event.input; }`,
       });
 
-      await systemRepo.createResource<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        project: { reference: 'Project/' + bot.meta?.project },
-        user: createReference(bot),
-        profile: createReference(bot),
-      });
+      await createBotMembership(bot.meta?.project as string, bot);
 
       const subscription = await botRepo.createResource<Subscription>({
         resourceType: 'Subscription',
@@ -1728,12 +1703,7 @@ describe('Subscription Worker', () => {
       code: `export async function handler(medplum, event) { return event.input; }`,
     });
 
-    await systemRepo.createResource<ProjectMembership>({
-      resourceType: 'ProjectMembership',
-      project: { reference: 'Project/' + bot.meta?.project },
-      user: createReference(bot),
-      profile: createReference(bot),
-    });
+    await createBotMembership(bot.meta?.project as string, bot);
 
     const subscription = await botRepo.createResource<Subscription>({
       resourceType: 'Subscription',
@@ -1907,12 +1877,7 @@ describe('Subscription Worker', () => {
         runtimeVersion: 'awslambda',
         code: `export async function handler(medplum, event) { return event.input; }`,
       });
-      await systemRepo.createResource<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        project: { reference: 'Project/' + disabledProjectId },
-        user: createReference(bot),
-        profile: createReference(bot),
-      });
+      await createBotMembership(disabledProjectId, bot);
 
       const serverSub = await superAdminRepo.createResource<Subscription>({
         resourceType: 'Subscription',
@@ -2035,12 +2000,7 @@ describe('Subscription Worker', () => {
       await expect(repo.search(subscriptionEvents)).resolves.toMatchObject({ entry: [] });
 
       // Create membership for Bot in Subscription Project
-      await repo.createResource<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        project: createReference(project),
-        user: createReference(bot),
-        profile: createReference(bot),
-      });
+      await createBotMembership(project, bot);
 
       // Re-trigger the Subscription
       await repo.updateResource({ ...patient, active: true });
@@ -3565,13 +3525,14 @@ describe('Subscription Worker', () => {
           resource: [{ resourceType: 'Patient', criteria: `Patient?_compartment=${allowedOrgId}` }],
         });
 
-        // Two memberships for the same profile, created without policies: `findProjectMembership`
+        // Two memberships for the same profile, created with the same policy: `findProjectMembership`
         // returns them in no particular order, so which policy goes where is decided after the fact.
         const membershipTemplate: ProjectMembership = {
           resourceType: 'ProjectMembership',
           user: createReference(client),
           profile: createReference(practitioner),
           project: createReference(wsProject),
+          accessPolicy: createReference(noAccessPolicy),
         };
         const membershipA = await superAdminRepo.createResource<ProjectMembership>(membershipTemplate);
         const membershipB = await superAdminRepo.createResource<ProjectMembership>(membershipTemplate);

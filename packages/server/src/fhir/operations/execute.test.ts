@@ -36,6 +36,7 @@ import {
   addTestClient,
   createBotMembership,
   createTestProject,
+  getTestAccessPolicy,
   waitForAsyncJob,
   withTestContext,
 } from '../../test.setup';
@@ -1019,6 +1020,7 @@ describe('Execute', () => {
         await systemRepo.createResource<ProjectMembership>({
           resourceType: 'ProjectMembership',
           project: createReference(project2),
+          accessPolicy: getTestAccessPolicy(project2),
           user: createReference(bot),
           profile: createReference(bot),
         });

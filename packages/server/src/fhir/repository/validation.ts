@@ -31,17 +31,14 @@ import { getConfig } from '../../config/loader';
 import { syntheticR4Project } from '../../constants';
 import { getLogger } from '../../logger';
 import { recordHistogramValue } from '../../otel/otel';
-import { LogThrottle } from '../../util/logthrottle';
 import { readIfPresent } from '../../util/not-found';
 import { getAllowedProjects } from '../accesspolicy';
-import { hasAccessPolicy, isLegacyAllowNoAccessPolicy } from '../default-access-policies';
+import { assertNoAccessPolicyAllowed, hasAccessPolicy } from '../default-access-policies';
 import { validateResourceWithJsonSchema } from '../jsonschema';
 import { findTerminologyResource } from '../operations/utils/terminology';
 import { validateCodingInValueSet } from '../operations/valuesetvalidatecode';
 import type { Repository } from '../repo';
 import { getGlobalSystemRepo, getPermittedProjectIds } from '../repo';
-
-const membershipAccessPolicyLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
 
 /**
  * Validates a resource against the current project configuration.
@@ -217,11 +214,9 @@ async function validateProjectMembershipUser(
 }
 
 /**
- * Warns about a `ProjectMembership` written without an access policy, which then has unrestricted access.
- *
- * v6 rejects these writes, except in projects with the `legacyAllowNoAccessPolicy` system setting. Removing the
- * access policy from a membership that had one is rejected even there: it silently grants unrestricted access.
- * PENDING{v6}: throw `badRequest` in place of each warning.
+ * Rejects a `ProjectMembership` written without an access policy, except in projects with the
+ * `legacyAllowNoAccessPolicy` system setting. Removing the access policy from a membership that had one is
+ * rejected even there: it silently grants unrestricted access.
  * @param repo - The repository writing the ProjectMembership.
  * @param membership - The ProjectMembership being written.
  * @param existing - On update, the stored version of the ProjectMembership.
@@ -235,27 +230,16 @@ async function validateProjectMembershipAccessPolicy(
     return;
   }
 
-  const projectId = resolveId(membership.project) as string;
   if (existing && hasAccessPolicy(existing)) {
-    membershipAccessPolicyLogThrottle.maybeLog(`removed:${projectId}`, (suppressed) =>
-      getLogger().warn('ProjectMembership access policy removed', {
-        project: projectId,
-        membership: membership.id,
-        suppressed,
-      })
+    throw new OperationOutcomeError(
+      badRequest('Cannot remove the access policy from a ProjectMembership', 'ProjectMembership.accessPolicy')
     );
-    return;
   }
 
+  const projectId = resolveId(membership.project) as string;
   const project = await readIfPresent(() => repo.getSystemRepo().readResource<Project>('Project', projectId));
-  if (project && !isLegacyAllowNoAccessPolicy(project)) {
-    membershipAccessPolicyLogThrottle.maybeLog(`missing:${projectId}`, (suppressed) =>
-      getLogger().warn('ProjectMembership written without an access policy', {
-        project: projectId,
-        membership: membership.id,
-        suppressed,
-      })
-    );
+  if (project) {
+    assertNoAccessPolicyAllowed(project);
   }
 }
 
