@@ -43,7 +43,7 @@
     "@microsoft/api-documenter": "7.30.22",
     "@microsoft/api-extractor": "7.61.0",
     "@types/jsdom": "30.0.0",
-    "@types/node": "22.20.8",
+    "@types/node": "24.19.5",
     "@vitejs/plugin-react": "6.3.1",
     "@vitest/coverage-v8": "4.1.12",
     "esbuild": "0.28.2",
@@ -66,6 +66,6 @@
   },
   "packageManager": "npm@11.21.3+sha512.e427fe8c4f9772d6e11ffce338ea970be8adcbb79e73f4e4938425dfcb5feb0fb586da76c183c7984e1cd51d44b370d8db6ec0735e3e48bae5609c2406271b4e",
   "engines": {
-    "node": ">=22.22.0 <23.0.0 || >=24.2.0 <25.0.0 || >=26.0.0 <27.0.0"
+    "node": ">=24.2.0 <25.0.0 || >=26.0.0 <27.0.0"
   }
 }

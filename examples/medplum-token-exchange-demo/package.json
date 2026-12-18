@@ -21,12 +21,12 @@
   "devDependencies": {
     "@medplum/core": "5.3.1",
     "@medplum/eslint-config": "5.3.1",
-    "@types/node": "22.20.8",
+    "@types/node": "24.19.5",
     "tsx": "4.23.15",
     "typescript": "6.0.3"
   },
   "packageManager": "npm@11.21.3",
   "engines": {
-    "node": "^22.18.0 || >=24.2.0"
+    "node": ">=24.2.0"
   }
 }
