@@ -8,6 +8,7 @@ import { getElementName, getPairedElementKey, getPrimitiveExtensionKey } from '.
 import type { FhirPathAtom } from '../fhirpath/atoms';
 import { evalFhirPathTyped } from '../fhirpath/parse';
 import { getTypedPropertyValue, toTypedValue } from '../fhirpath/utils';
+import type { ILogger } from '../logger';
 import {
   OperationOutcomeError,
   createConstraintIssue,
@@ -115,12 +116,19 @@ const skippedConstraintKeys: Record<string, boolean> = {
   'sdf-19': true, // FHIR Specification models only use FHIR defined types
 };
 
+const CONTAINED_PATH_REGEX = /\.contained\[\d+\]$/;
+
 export interface ValidatorOptions {
   profile?: StructureDefinition;
   collect?: {
     tokens?: Record<string, TypedValueWithPath[]>;
   };
   base64BinaryMaxBytes?: number;
+  /**
+   * Receives non-fatal findings, such as violations of log-only type constraints.
+   * Defaults to `console`.
+   */
+  logger?: Pick<ILogger, 'warn'>;
 }
 
 export function validateResource(resource: Resource, options?: ValidatorOptions): OperationOutcomeIssue[] {
@@ -138,21 +146,23 @@ class ResourceValidator implements CrawlerVisitor {
   private readonly issues: OperationOutcomeIssue[];
   private readonly root: TypedValue;
   private readonly resourceStack: TypedValue[];
+  private readonly rootResourceStack: TypedValue[];
   // Shared by every constraint evaluation of this validation; FHIRPath only reads these, and only the entries
-  // that change ("%context", "%resource") are updated in place.
+  // that change ("%context", "%resource", "%rootResource") are updated in place.
   private readonly variables: Record<string, TypedValue>;
   private readonly schema: InternalTypeSchema;
   private readonly base64BinaryMaxBytes: number;
+  private readonly logger: Pick<ILogger, 'warn'>;
   private readonly collect: ValidatorOptions['collect'];
 
   constructor(typedValue: TypedValue, options?: ValidatorOptions) {
     this.issues = [];
     this.root = typedValue;
     this.resourceStack = [];
+    this.rootResourceStack = [];
     this.variables = { '%context': typedValue, '%ucum': toTypedValue(UCUM) };
     if (isResource(typedValue.value)) {
-      this.variables['%rootResource'] = typedValue;
-      this.pushResource(typedValue.value);
+      this.pushResource(typedValue.value, false);
     }
     if (!options?.profile) {
       this.schema = getDataType(typedValue.type);
@@ -161,12 +171,17 @@ class ResourceValidator implements CrawlerVisitor {
     }
     this.base64BinaryMaxBytes = options?.base64BinaryMaxBytes ?? 1 * 1024 * 1024;
     this.collect = options?.collect;
+    this.logger = options?.logger ?? console;
   }
 
-  private pushResource(resource: Resource): void {
+  private pushResource(resource: Resource, isContained: boolean): void {
     const typedResource = toTypedValue(resource);
+    // A contained resource shares its container's root: local references (`#id`) resolve against the container
+    const typedRoot = (isContained && this.rootResourceStack.at(-1)) || typedResource;
     this.resourceStack.push(typedResource);
+    this.rootResourceStack.push(typedRoot);
     this.variables['%resource'] = typedResource;
+    this.variables['%rootResource'] = typedRoot;
   }
 
   validate(): OperationOutcomeIssue[] {
@@ -197,17 +212,42 @@ class ResourceValidator implements CrawlerVisitor {
     this.checkAdditionalProperties(obj, schema.elements, obj.path);
   }
 
+  onEnterObject(_path: string, obj: TypedValueWithPath, schema: InternalTypeSchema): void {
+    // Constraints defined on the type itself (e.g. `ref-1` and `ref-2` on Reference)
+    if (schema.kind && obj.value !== this.root.value) {
+      const issueCount = this.issues.length;
+      const failed = this.constraintsCheck(obj, schema);
+      const resource = this.resourceStack.at(-1)?.value as Resource | undefined;
+      const root = this.rootResourceStack.at(-1)?.value as Resource | undefined;
+      const container = root !== resource ? root : undefined;
+      for (const issue of this.issues.splice(issueCount)) {
+        this.logger.warn(`Type constraint violation`, {
+          resourceType: resource?.resourceType,
+          id: resource?.id,
+          ...(container && { rootResourceType: container.resourceType, rootId: container.id }),
+          constraint: failed?.key,
+          issue: issue.details?.text,
+          expression: issue.expression?.[0],
+        });
+      }
+    }
+  }
+
   onEnterResource(_path: string, obj: TypedValueWithPath): void {
-    this.pushResource(obj.value);
+    this.pushResource(obj.value, CONTAINED_PATH_REGEX.test(obj.path));
   }
 
   onExitResource(): void {
     this.resourceStack.pop();
+    this.rootResourceStack.pop();
     const enclosing = this.resourceStack.at(-1);
-    if (enclosing) {
+    const enclosingRoot = this.rootResourceStack.at(-1);
+    if (enclosing && enclosingRoot) {
       this.variables['%resource'] = enclosing;
+      this.variables['%rootResource'] = enclosingRoot;
     } else {
       delete this.variables['%resource'];
+      delete this.variables['%rootResource'];
     }
   }
 
@@ -384,17 +424,21 @@ class ResourceValidator implements CrawlerVisitor {
     }
   }
 
-  private constraintsCheck(value: TypedValueWithPath, field: InternalTypeSchema | InternalSchemaElement): void {
+  private constraintsCheck(
+    value: TypedValueWithPath,
+    field: InternalTypeSchema | InternalSchemaElement
+  ): Constraint | undefined {
     const constraints = field.constraints;
     for (const constraint of constraints ?? EMPTY) {
       if (constraint.severity === 'error' && !(constraint.key in skippedConstraintKeys)) {
         const expression = this.isExpressionTrue(constraint, value);
         if (!expression) {
           this.issues.push(createConstraintIssue(value.path, constraint));
-          return;
+          return constraint;
         }
       }
     }
+    return undefined;
   }
 
   private referenceTypeCheck(value: TypedValueWithPath, field: InternalSchemaElement): void {

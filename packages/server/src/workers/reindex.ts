@@ -9,6 +9,7 @@ import {
   Operator,
   parseSearchRequest,
   sleep,
+  UCUM,
 } from '@medplum/core';
 import type { AsyncJob, Bundle, Parameters, ParametersParameter, Resource, ResourceType } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
@@ -546,7 +547,7 @@ function formatReindexResult(result: ReindexResult, resourceType: string): Param
       part: [
         { name: 'resourceType', valueCode: resourceType },
         { name: 'count', valueInteger: result.count },
-        { name: 'elapsedTime', valueQuantity: { value: result.durationMs, code: 'ms' } },
+        { name: 'elapsedTime', valueQuantity: { value: result.durationMs, unit: 'ms', system: UCUM, code: 'ms' } },
       ],
     };
   }

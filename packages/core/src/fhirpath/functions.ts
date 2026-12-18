@@ -69,14 +69,16 @@ export const functions: Record<string, FhirPathFunction> = {
   },
 
   /**
-   * Returns true if the input collection is not empty ({ }) and false otherwise.
+   * Returns true if the input collection contains a single item that is a FHIR primitive with a value,
+   * and false otherwise (e.g. empty, multiple items, a complex type, or a primitive with only extensions).
    *
+   * See: https://hl7.org/fhir/fhirpath.html#functions
    * @param _context - The evaluation context.
    * @param input - The input collection.
-   * @returns True if the input collection is not empty ({ }) and false otherwise.
+   * @returns True if the input collection is a single primitive with a value.
    */
   hasValue: (_context: AtomContext, input: TypedValue[]): TypedValue[] => {
-    return booleanToTypedValue(input.length !== 0);
+    return booleanToTypedValue(input.length === 1 && hasPrimitiveValue(input[0].value));
   },
 
   /**
@@ -1962,6 +1964,20 @@ export const functions: Record<string, FhirPathFunction> = {
  * Helper utilities
  */
 
+/**
+ * Returns true if the value is a FHIR primitive value.
+ * Primitives with extensions are `String`/`Number`/`Boolean` wrappers when they have a value,
+ * and plain objects holding only `id` and `extension` when they do not.
+ * @param value - The value to check.
+ * @returns True if the value is a primitive with a value.
+ */
+function hasPrimitiveValue(value: unknown): boolean {
+  const primitive =
+    value instanceof String || value instanceof Number || value instanceof Boolean ? value.valueOf() : value;
+  const type = typeof primitive;
+  return type === 'string' || type === 'number' || type === 'boolean' || type === 'bigint';
+}
+
 function applyStringFunc<T>(
   func: (str: string, ...args: unknown[]) => T | undefined,
   context: AtomContext,
@@ -1971,7 +1987,13 @@ function applyStringFunc<T>(
   if (input.length === 0) {
     return [];
   }
-  const [{ value }] = validateInput(input, 1);
+  let [{ value }] = validateInput(input, 1);
+  // Primitives with extensions are objects: a `String` wrapper when there is a value, a plain object when there is none
+  if (value instanceof String) {
+    value = value.valueOf();
+  } else if (value !== null && typeof value === 'object' && 'extension' in value) {
+    return [];
+  }
   if (typeof value !== 'string') {
     throw new TypeError('String function cannot be called with non-string');
   }
