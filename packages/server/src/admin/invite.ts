@@ -95,14 +95,18 @@ export async function inviteUser(request: ServerInviteRequest): Promise<ServerIn
 /**
  * TEST ONLY. Runs the invite flow without the lookups for an existing User, profile, and ProjectMembership.
  * Those lookups run in SERIALIZABLE transactions, which conflict when test files invite users at the same time.
- * The caller must use an email that no User has, such as a random one.
+ * The caller must use an email that no User has, such as a random one. `upsert` is not supported, because it
+ * depends on the lookup for an existing membership.
  * Remove when a unique index on User email makes the lookups unnecessary (medplum/medplum#5237).
  * @param request - The invite request.
  * @returns The new User, profile, and ProjectMembership.
  */
 export async function inviteUserForTestsOnly(request: ServerInviteRequest): Promise<ServerInviteResponse> {
-  if (!process.env['VITEST']) {
+  if (process.env.NODE_ENV !== 'test') {
     throw new Error('inviteUserForTestsOnly is for tests only');
+  }
+  if (request.upsert) {
+    throw new Error('inviteUserForTestsOnly does not support upsert');
   }
   return inviteUserImpl(request, true);
 }

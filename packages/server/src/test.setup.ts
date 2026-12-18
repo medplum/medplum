@@ -343,7 +343,6 @@ export async function addTestUser(
 
   const email = randomUUID() + '@example.com';
   const password = randomUUID();
-  // The email is random, so the invite can skip its SERIALIZABLE lookups for an existing User
   const { inviteUserForTestsOnly } = await import('./admin/invite');
   const inviteResponse = await inviteUserForTestsOnly({
     project,
