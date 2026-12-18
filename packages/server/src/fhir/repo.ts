@@ -180,7 +180,6 @@ import type { Expression, PgQueryable } from './sql';
 import { Condition, Constant, DeleteQuery, Disjunction, InsertQuery, SelectQuery } from './sql';
 
 const accountsChangeLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
-const unscopedLinkedProjectLogThrottle = new LogThrottle(60 * 60 * 1000); // 1 hour window
 
 function hasAccountReferences(meta: Meta | undefined): boolean {
   return !!(meta?.account || meta?.accounts?.length);
@@ -208,6 +207,13 @@ export interface InteractionOptions {
 
 export interface ReadResourceOptions extends InteractionOptions {
   checkCacheOnly?: boolean;
+}
+
+export interface RepositoryUpdateOptions extends UpdateResourceOptions {
+  /** Writes a new version even when the resource is unchanged, e.g. when only a Binary's stored content changes. */
+  forceNewVersion?: boolean;
+  /** Skips copying a Binary's previous content to the new version, because the caller writes new content. */
+  skipBinaryCopy?: boolean;
 }
 
 export interface ResendSubscriptionsOptions extends InteractionOptions {
@@ -264,9 +270,9 @@ function addSyntheticR4ProjectIfMissing(context: RepositoryContext): void {
 /**
  * Returns the project IDs a caller may read for the given resource type.
  *
- * Linked projects are readable when they export the resource type or export nothing. Project admin
- * resource types never cross a link, except `Project` and `AccessPolicy`, so memberships can
- * reference access policies shared by linked projects.
+ * Linked projects are readable only for resource types listed in their `exportedResourceType`, and
+ * always for `Project`. Project admin resource types never cross a link, except `Project` and
+ * `AccessPolicy`, so memberships can reference access policies shared by linked projects.
  * @param projects - Projects the caller may access; the first is the caller's own.
  * @param resourceType - The resource type being read.
  * @returns The permitted project IDs, or undefined if all projects are permitted.
@@ -294,27 +300,11 @@ export function getPermittedProjectIds(
 
   for (let i = 1; i < projects.length; i++) {
     const project = projects[i];
-    if (
-      resourceType === 'Project' || // When searching for projects, include all projects
-      project.exportedResourceType?.includes(resourceType as ResourceType) // Include projects that export resourceType
-    ) {
-      projectIds.push(project.id);
-    } else if (!project.exportedResourceType?.length) {
-      // Include projects that do not specify exported resource types; v6 excludes them instead (#9043)
-      logUnscopedLinkedProject(projects[0].id, project.id);
+    if (resourceType === 'Project' || project.exportedResourceType?.includes(resourceType as ResourceType)) {
       projectIds.push(project.id);
     }
   }
   return projectIds;
-}
-
-function logUnscopedLinkedProject(projectId: string, linkedProjectId: string): void {
-  unscopedLinkedProjectLogThrottle.maybeLog(linkedProjectId, (suppressed) =>
-    getLogger().warn(
-      'Linked project does not set exportedResourceType; Medplum v6 will export no resource types from it',
-      { projectId, linkedProjectId, suppressed }
-    )
-  );
 }
 
 /**
@@ -1129,7 +1119,7 @@ export class Repository extends FhirRepository implements Disposable {
     }
   }
 
-  async updateResource<T extends Resource>(resource: T, options?: UpdateResourceOptions): Promise<WithId<T>> {
+  async updateResource<T extends Resource>(resource: T, options?: RepositoryUpdateOptions): Promise<WithId<T>> {
     await this.recordFhirQuota(FhirQuotaCost.WRITE);
 
     const startTime = Date.now();
@@ -1191,7 +1181,7 @@ export class Repository extends FhirRepository implements Disposable {
   private async updateResourceImpl<T extends Resource>(
     resource: T,
     create: boolean,
-    options?: UpdateResourceOptions
+    options?: RepositoryUpdateOptions
   ): Promise<WithId<T>> {
     // Promote before pre-commit validation and existing-resource reads.
     this.setMode(RepositoryMode.WRITER);
@@ -1310,7 +1300,7 @@ export class Repository extends FhirRepository implements Disposable {
       });
     }
 
-    if (this.isNotModified(existing, result)) {
+    if (!options?.forceNewVersion && this.isNotModified(existing, result)) {
       return this.redactWriteResult(existing, interaction, restoredFields);
     }
 
@@ -1331,7 +1321,8 @@ export class Repository extends FhirRepository implements Disposable {
     // Serialize once: the resource row, history row, and cache entry all share this string
     const content = stringify(result);
     await this.handleStorage(result, content, create);
-    await this.postCommit(async () => this.handleBinaryUpdate(existing, result));
+    const copySource = options?.skipBinaryCopy ? undefined : existing;
+    await this.postCommit(async () => this.handleBinaryUpdate(copySource, result));
     if (this.shouldAddBackgroundJobs(result)) {
       await this.postCommit(async () => {
         const project = await this.getProjectById(projectId);

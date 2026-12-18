@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { MedplumClientOptions } from '@medplum/core';
-import { MEDPLUM_VERSION, MedplumClient } from '@medplum/core';
+import type { LoginState, MedplumClientOptions } from '@medplum/core';
+import { MEDPLUM_VERSION, MedplumClient, parseJWTPayload } from '@medplum/core';
 import { FileSystemStorage } from '../storage';
 import type { Profile } from '../utils';
 import { getProfileName } from '../utils';
@@ -35,7 +35,12 @@ export async function createMedplumClient(options: CliClientOptions, setupCreden
     storage.setObject('activeLogin', undefined);
   }
 
+  // MedplumClient resumes a stored login by fetching auth/me, which no command needs.
+  // Passing the token instead skips that call; an expired token still refreshes before the next request.
+  const activeLogin = setupCredentials ? (options.storage ?? storage).getObject<LoginState>('activeLogin') : undefined;
+
   const medplumClient = new MedplumClient({
+    accessToken: activeLogin?.accessToken,
     fetch: fetchApi,
     baseUrl,
     tokenUrl,
@@ -47,6 +52,10 @@ export async function createMedplumClient(options: CliClientOptions, setupCreden
     defaultHeaders: { 'User-Agent': CLI_USER_AGENT },
   });
 
+  if (activeLogin) {
+    medplumClient.setAccessToken(activeLogin.accessToken, activeLogin.refreshToken);
+  }
+
   // In most commands, we want to automatically set up credentials.
   // However, in some cases such as "login", we don't want to do that.
   // Setup credentials if the user does not explicitly disable it.
@@ -57,14 +66,23 @@ export async function createMedplumClient(options: CliClientOptions, setupCreden
     } else if (clientId && clientSecret) {
       // If the client ID and secret are provided, use them.
       medplumClient.setBasicAuth(clientId, clientSecret);
-      if (authType !== 'basic') {
-        // Unless the user explicitly specified basic auth, start the client login.
+      // Unless the user explicitly specified basic auth, start the client login.
+      // Reuse a stored token this client minted, if it is still valid.
+      if (authType !== 'basic' && !(medplumClient.isAuthenticated() && getTokenClientId(activeLogin) === clientId)) {
         await medplumClient.startClientLogin(clientId, clientSecret);
       }
     }
   }
 
   return medplumClient;
+}
+
+function getTokenClientId(login: LoginState | undefined): unknown {
+  try {
+    return login && parseJWTPayload(login.accessToken).client_id;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

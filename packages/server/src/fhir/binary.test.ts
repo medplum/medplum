@@ -37,6 +37,10 @@ describe('Binary', () => {
     expect(res).toHaveStatus(201);
 
     const binary = res.body;
+    // The presigned URL carries the project, which the response itself omits outside extended mode
+    expect(new URL(binary.url).searchParams.get('Project')).toBeTruthy();
+    expect(binary.meta.project).toBeUndefined();
+
     const res2 = await request(app)
       .get('/fhir/R4/Binary/' + binary.id)
       .set('Authorization', 'Bearer ' + accessToken);
@@ -101,18 +105,62 @@ describe('Binary', () => {
     expect(res).toHaveStatus(201);
 
     const binary = res.body;
+    const copySpy = vi.spyOn(getBinaryStorage(), 'copyBinary');
     const res2 = await request(app)
       .put('/fhir/R4/Binary/' + binary.id)
       .set('Authorization', 'Bearer ' + accessToken)
       .set('Content-Type', ContentType.TEXT)
       .send('Hello world 2');
     expect(res2).toHaveStatus(200);
+    expect(res2.body.meta.versionId).not.toBe(binary.meta.versionId);
+    expect(copySpy).not.toHaveBeenCalled();
+    copySpy.mockRestore();
 
     const res3 = await request(app)
       .get('/fhir/R4/Binary/' + binary.id)
       .set('Authorization', 'Bearer ' + accessToken);
     expect(res3).toHaveStatus(200);
     expect(res3.text).toStrictEqual('Hello world 2');
+
+    const res4 = await request(app)
+      .get(`/fhir/R4/Binary/${binary.id}/_history/${binary.meta.versionId}`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res4).toHaveStatus(200);
+    expect(res4.text).toStrictEqual('Hello world');
+  });
+
+  test('Raw update runs writeConstraint', async () => {
+    const { project } = await createTestProject();
+    const member = await addTestUser(project, {
+      accessPolicy: {
+        resourceType: 'AccessPolicy',
+        resource: [
+          {
+            resourceType: 'Binary',
+            writeConstraint: [{ language: 'text/fhirpath', expression: '%before.exists().not()' }],
+          },
+        ],
+      },
+    });
+    const auth = 'Bearer ' + member.accessToken;
+
+    const createRes = await request(app)
+      .post('/fhir/R4/Binary')
+      .set('Authorization', auth)
+      .set('Content-Type', ContentType.TEXT)
+      .send('original');
+    expect(createRes).toHaveStatus(201);
+    const url = '/fhir/R4/Binary/' + createRes.body.id;
+
+    const putRes = await request(app)
+      .put(url)
+      .set('Authorization', auth)
+      .set('Content-Type', ContentType.TEXT)
+      .send('replaced');
+    expect(putRes).toHaveStatus(403);
+
+    const readRes = await request(app).get(url).set('Authorization', auth);
+    expect(readRes.text).toBe('original');
   });
 
   test('Binary CORS', async () => {

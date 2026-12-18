@@ -16,6 +16,7 @@ import { PLACEHOLDER_SHARD_ID } from './sharding';
 describe('URL rewrite', () => {
   const shardId = PLACEHOLDER_SHARD_ID;
   const systemRepo = getShardSystemRepo(shardId);
+  const projectId = randomUUID();
   let config: ServerConfig;
   let binary: WithId<Binary>;
 
@@ -326,6 +327,7 @@ describe('URL rewrite', () => {
     const binaryWithSecurityContext = await withTestContext(() =>
       systemRepo.createResource<Binary>({
         resourceType: 'Binary',
+        meta: { project: projectId },
         contentType: ContentType.TEXT,
         securityContext: createReference(patient),
       })
@@ -352,6 +354,7 @@ describe('URL rewrite', () => {
     const result1 = await rewriteAttachments(RewriteMode.PRESIGNED_URL, repo1, media);
     expect(result1.content?.url).not.toBe(`Binary/${binaryWithSecurityContext.id}`);
     expect(result1.content?.url).toContain('Expires=');
+    expect(new URL(result1.content?.url as string).searchParams.get('Project')).toBe(projectId);
 
     // Repo2: Can only read Binary, not Patient
     // This should not rewrite the binary to a presigned URL
