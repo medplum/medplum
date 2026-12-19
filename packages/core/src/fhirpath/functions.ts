@@ -899,11 +899,21 @@ export const functions: Record<string, FhirPathFunction> = {
     if (input.length === 0) {
       return [];
     }
-    const [{ value }] = validateInput(input, 1);
-    if (typeof value === 'string' && /^\d{4}(-\d{2}(-\d{2})?)?/.exec(value)) {
-      return [{ type: PropertyType.date, value: parseDateString(value) }];
+    const [{ type, value }] = validateInput(input, 1);
+    const str = value?.valueOf();
+    if (typeof str !== 'string') {
+      return [];
     }
-    return [];
+    const match = /^(\d{4}(-\d{2}(-\d{2})?)?)(T.*)?$/.exec(str);
+    if (!match || !isValidDate(match[1])) {
+      return [];
+    }
+    if (match[4] && type === PropertyType.string) {
+      // A string with a time is a dateTime, not a date
+      return [];
+    }
+    // The date part as written; the timezone is not applied
+    return [{ type: PropertyType.date, value: match[1] }];
   },
 
   /**
@@ -1414,7 +1424,8 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns True if the input string matches the given regular expression.
    */
   matches: (context: AtomContext, input: TypedValue[], regexAtom: Atom): TypedValue[] => {
-    return applyStringFunc((str, regex) => !!new RegExp(regex as string).exec(str), context, input, regexAtom);
+    // Single-line mode: "." matches newlines
+    return applyStringFunc((str, regex) => new RegExp(regex as string, 's').test(str), context, input, regexAtom);
   },
 
   /**
@@ -1427,7 +1438,12 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns True if the regex matches the entire input string.
    */
   matchesFull: (context: AtomContext, input: TypedValue[], regexAtom: Atom): TypedValue[] => {
-    return applyStringFunc((str, regex) => new RegExp(`^(?:${regex as string})$`).test(str), context, input, regexAtom);
+    return applyStringFunc(
+      (str, regex) => new RegExp(`^(?:${regex as string})$`, 's').test(str),
+      context,
+      input,
+      regexAtom
+    );
   },
 
   /**
@@ -1646,6 +1662,9 @@ export const functions: Record<string, FhirPathFunction> = {
     const separator = separatorAtom?.eval(context, getRootInput(context))[0]?.value ?? '';
     if (typeof separator !== 'string') {
       throw new TypeError('Separator must be a string.');
+    }
+    if (input.length === 0) {
+      return [];
     }
     return [{ type: PropertyType.string, value: input.map((i) => i.value?.toString() ?? '').join(separator) }];
   },
@@ -2389,6 +2408,18 @@ function getRootInput(context: AtomContext): [TypedValue] {
 
 function isSortEmpty(value: unknown): boolean {
   return value === undefined || value === null;
+}
+
+/**
+ * Returns true if the string is a real calendar date with year, month, or day precision.
+ * @param str - The date string, e.g. "2015", "2015-02", or "2015-02-28".
+ * @returns True if the date is valid.
+ */
+function isValidDate(str: string): boolean {
+  const [year, month = 1, day = 1] = str.split('-').map(Number);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
 /**

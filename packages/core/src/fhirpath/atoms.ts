@@ -8,6 +8,7 @@ import type { TypedValue } from '../types';
 import { isResource, PropertyType } from '../types';
 import { withPath } from '../typeschema/crawler';
 import { isResourceType } from '../typeschema/types';
+import { addDuration } from './date';
 import { functions, getTypeName } from './functions';
 import {
   booleanToTypedValue,
@@ -240,6 +241,18 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
 
     const leftValue = singleton(leftEvalResult)?.value;
     const rightValue = singleton(rightEvalResult)?.value;
+
+    const leftType = leftEvalResult[0].type;
+    if (
+      (this.operator === '+' || this.operator === '-') &&
+      (leftType === PropertyType.date || leftType === PropertyType.dateTime || leftType === PropertyType.instant)
+    ) {
+      if (!isQuantity(rightValue)) {
+        throw new Error('Can only add a time-valued quantity to a date');
+      }
+      const amount = (rightValue.value as number) * (this.operator === '-' ? -1 : 1);
+      return [{ type: leftType, value: addDuration(leftValue.valueOf() as string, amount, rightValue.unit) }];
+    }
 
     const leftNumber = isQuantity(leftValue) ? leftValue.value : leftValue;
     const rightNumber = isQuantity(rightValue) ? rightValue.value : rightValue;

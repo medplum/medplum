@@ -3304,6 +3304,39 @@ describe('FHIRPath Test Suite', () => {
       ]);
     });
 
+    test('date arithmetic', () => {
+      expect(evalFhirPath('@1973-12-25 + 7 days', patient)).toStrictEqual(['1974-01-01']);
+      expect(evalFhirPath('@1973-12-25 + 7.7 days', patient)).toStrictEqual(['1974-01-01']);
+      expect(evalFhirPath("@1973-12-25 + 1 'wk'", patient)).toStrictEqual(['1974-01-01']);
+      expect(evalFhirPath('@1974-12-25 - 1 month', patient)).toStrictEqual(['1974-11-25']);
+      expect(evalFhirPath('@2015-01-31 + 1 month', patient)).toStrictEqual(['2015-02-28']);
+      expect(evalFhirPath('@2014 + 18 months', patient)).toStrictEqual(['2015']);
+      expect(evalFhirPath('@2015-02-04T10:00:00Z + 1 hour = @2015-02-04T11:00:00Z', patient)).toStrictEqual([true]);
+      expect(evalFhirPath('@2015-02-04T10:00:00Z - 1 day = @2015-02-03T10:00:00Z', patient)).toStrictEqual([true]);
+      expect(() => evalFhirPath("@1973-12-25 + 1 'a'", patient)).toThrow();
+      expect(() => evalFhirPath("@1974-12-25 - 1 'cm'", patient)).toThrow();
+      expect(() => evalFhirPath('@1974-12-25 + 7', patient)).toThrow();
+    });
+
+    test('toDate', () => {
+      expect(evalFhirPath("'2015-02-04'.toDate()", patient)).toStrictEqual(['2015-02-04']);
+      expect(evalFhirPath("'2015-02-04T14:34'.toDate()", patient)).toStrictEqual([]);
+      expect(evalFhirPath("'2015-02-30'.convertsToDate()", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("'2015-13'.convertsToDate()", patient)).toStrictEqual([false]);
+      expect(
+        evalFhirPath('birthDate.toDate()', {
+          resourceType: 'Patient',
+          birthDate: '1974-12-25',
+          _birthDate: { id: 'x' },
+        })
+      ).toStrictEqual(['1974-12-25']);
+    });
+
+    test('join and matches', () => {
+      expect(evalFhirPath("name.prefix.join(',')", { resourceType: 'Patient' })).toStrictEqual([]);
+      expect(evalFhirPath("'A\nB'.matches('A.*B')", patient)).toStrictEqual([true]);
+    });
+
     test('environment constants', () => {
       expect(evalFhirPath('%loinc', patient)).toStrictEqual(['http://loinc.org']);
       expect(evalFhirPath('%`ext-patient-birthTime`', patient)).toStrictEqual([
