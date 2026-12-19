@@ -99,12 +99,19 @@ describe('Default access policies', () => {
         MedicationKnowledge: 'read',
         ObservationDefinition: 'read',
         PlanDefinition: 'read',
+        SmartAppLaunch: 'create',
         StructureDefinition: 'read',
         ValueSet: 'read',
       },
     },
-    Bot: { others: 'write', except: { Binary: 'create', Bot: 'read', ClientApplication: 'read' } },
-    ClientApplication: { others: 'write', except: { Binary: 'create', Bot: 'read', ClientApplication: 'read' } },
+    Bot: {
+      others: 'write',
+      except: { Binary: 'create', Bot: 'read', ClientApplication: 'read', SmartAppLaunch: 'create' },
+    },
+    ClientApplication: {
+      others: 'write',
+      except: { Binary: 'create', Bot: 'read', ClientApplication: 'read', SmartAppLaunch: 'create' },
+    },
   };
 
   test.each(Object.entries(expectedAccess))('%s default resource type access', (profileType, { others, except }) => {
