@@ -4,13 +4,26 @@ import type { WithId } from '@medplum/core';
 import type { AsyncJob, Bot, Timing } from '@medplum/fhirtypes';
 import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
+import { DatabaseMode, getDatabasePool } from '../../database';
 import { getShardSystemRepo } from '../../fhir/repo';
+import { buildResourceCacheDelete, writeResourceCache } from '../../fhir/repository/resource-cache';
 import { GLOBAL_SHARD_ID } from '../../fhir/sharding';
 import { getLogger } from '../../logger';
 import { createTestProject, withTestContext } from '../../test.setup';
-import type { LegacyCronTimingBot } from './bot-test-utils';
-import { writeLegacyBotCronTiming } from './bot-test-utils';
 import { migration } from './v58';
+
+type LegacyCronTimingBot = WithId<Bot> & { cronTiming?: Timing };
+
+// Stores a Bot.cronTiming directly, bypassing validation that rejects it
+async function writeLegacyBotCronTiming(bot: WithId<Bot>, cronTiming: Timing): Promise<LegacyCronTimingBot> {
+  const legacy = { ...bot, cronTiming };
+  await getDatabasePool(DatabaseMode.WRITER, GLOBAL_SHARD_ID).query('UPDATE "Bot" SET content = $1 WHERE id = $2', [
+    JSON.stringify(legacy),
+    bot.id,
+  ]);
+  await writeResourceCache([buildResourceCacheDelete('Bot', [bot.id])]);
+  return legacy;
+}
 
 describe('Post-deploy migration v58', () => {
   const systemRepo = getShardSystemRepo(GLOBAL_SHARD_ID);
