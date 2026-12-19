@@ -3,7 +3,7 @@
 import { ActionIcon, Box, Divider, Flex, Group, Menu, Skeleton, Stack, Text } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
 import type { MedplumClient, WithId } from '@medplum/core';
-import { formatDate, formatHumanName, isOk, normalizeErrorString, resolveId } from '@medplum/core';
+import { formatDate, formatHumanName, normalizeErrorString, resolveId } from '@medplum/core';
 import type { Patient, Reference, Resource } from '@medplum/fhirtypes';
 import { useMedplum, usePatientSummaryData, useResource, useResourceModified } from '@medplum/react-hooks';
 import { IconDots, IconReload } from '@tabler/icons-react';
@@ -28,7 +28,7 @@ export interface PatientSummaryProps {
 export function PatientSummary(props: PatientSummaryProps): JSX.Element | null {
   const medplum = useMedplum();
   const { patient: propsPatient, onClickResource, onRequestLabs, headerMenuItems, headerLink, onEditPatient } = props;
-  const [resolvedPatient, { outcome: patientOutcome }] = useResource(propsPatient);
+  const [resolvedPatient, { loading: patientLoading }] = useResource(propsPatient);
   const [modifiedPatient, setModifiedPatient] = useState<WithId<Patient> | undefined>();
   const [createdDate, setCreatedDate] = useState<string | undefined>();
 
@@ -69,9 +69,7 @@ export function PatientSummary(props: PatientSummaryProps): JSX.Element | null {
   }, [propsPatient, medplum]);
 
   if (!patient) {
-    return patientOutcome && !isOk(patientOutcome) ? null : (
-      <PatientSummarySkeleton sections={Math.max(sections.length - 1, 1)} />
-    );
+    return patientLoading ? <PatientSummarySkeleton sections={Math.max(sections.length - 1, 1)} /> : null;
   }
 
   const headerContent = (
