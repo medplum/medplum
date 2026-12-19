@@ -22,6 +22,7 @@ import {
   isQuantity,
   removeDuplicates,
   singleton,
+  toSingletonBoolean,
   toTypedValue,
 } from './utils';
 
@@ -422,12 +423,12 @@ export class AndAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (left?.value === true && right?.value === true) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (left === true && right === true) {
       return booleanToTypedValue(true);
     }
-    if (left?.value === false || right?.value === false) {
+    if (left === false || right === false) {
       return booleanToTypedValue(false);
     }
     return [];
@@ -446,11 +447,11 @@ export class OrAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (left?.value === false && right?.value === false) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (left === false && right === false) {
       return booleanToTypedValue(false);
-    } else if (left?.value || right?.value) {
+    } else if (left || right) {
       return booleanToTypedValue(true);
     } else {
       return [];
@@ -470,12 +471,12 @@ export class XorAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (!left || !right) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (left === undefined || right === undefined) {
       return [];
     }
-    return booleanToTypedValue(left.value !== right.value);
+    return booleanToTypedValue(left !== right);
   }
 }
 
@@ -491,11 +492,11 @@ export class ImpliesAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (right?.value === true || left?.value === false) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (right === true || left === false) {
       return booleanToTypedValue(true);
-    } else if (!left || !right) {
+    } else if (left === undefined || right === undefined) {
       return [];
     }
     return booleanToTypedValue(false);

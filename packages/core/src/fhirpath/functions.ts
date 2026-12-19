@@ -18,6 +18,7 @@ import {
   removeDuplicates,
   singleton,
   toJsBoolean,
+  toSingletonBoolean,
   toTypedValue,
 } from './utils';
 
@@ -2028,12 +2029,13 @@ export const functions: Record<string, FhirPathFunction> = {
    * 6.5.3. not() : Boolean
    *
    * Returns true if the input collection evaluates to false, and false if it evaluates to true. Otherwise, the result is empty ({ }):
-   * @param context - The evaluation context.
+   * @param _context - The evaluation context.
    * @param input - The input collection.
    * @returns True if the input evaluates to false.
    */
-  not: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
-    return functions.toBoolean(context, input).map((value) => ({ type: PropertyType.boolean, value: !value.value }));
+  not: (_context: AtomContext, input: TypedValue[]): TypedValue[] => {
+    const value = toSingletonBoolean(input);
+    return value === undefined ? [] : booleanToTypedValue(!value);
   },
 
   /*

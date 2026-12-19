@@ -1004,7 +1004,7 @@ describe('FHIRPath Test Suite', () => {
     });
 
     test('testIntegerBooleanNotTrue', () => {
-      expect(evalFhirPath('(0).not() = true', patient)).toStrictEqual([true]);
+      expect(evalFhirPath('(0).not() = false', patient)).toStrictEqual([true]);
     });
 
     test('testIntegerBooleanNotFalse', () => {
@@ -3260,6 +3260,13 @@ describe('FHIRPath Test Suite', () => {
   });
 
   describe('testEdgeCases', () => {
+    test('non-Boolean singletons evaluate to true', () => {
+      expect(evalFhirPath("('a').not()", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("true and 'foo'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath('(1 | 0).where($this).count()', patient)).toStrictEqual([2]);
+      expect(evalFhirPath('{}.not()', patient)).toStrictEqual([]);
+    });
+
     test('comments', () => {
       expect(evalFhirPath('// line comment\n2+2', patient)).toStrictEqual([4]);
       expect(evalFhirPath('2 + 2 /* block\ncomment */ + 2', patient)).toStrictEqual([6]);

@@ -54,7 +54,24 @@ export function toTypedValue(value: unknown): TypedValue {
  * @returns The converted boolean value according to FHIRPath rules.
  */
 export function toJsBoolean(obj: TypedValue[]): boolean {
-  return obj.length === 0 ? false : !!obj[0].value;
+  return obj.length === 0 ? false : itemToBoolean(obj[0]);
+}
+
+/**
+ * Evaluates a collection where a Boolean is expected, per FHIRPath "Singleton Evaluation of Collections":
+ * a single Boolean is its value, any other single item is true, and an empty collection is empty.
+ * See: https://hl7.org/fhirpath/#singleton-evaluation-of-collections
+ * @param collection - The collection to evaluate.
+ * @returns The boolean value, or undefined if the collection is empty.
+ */
+export function toSingletonBoolean(collection: TypedValue[]): boolean | undefined {
+  const item = singleton(collection);
+  return item ? itemToBoolean(item) : undefined;
+}
+
+function itemToBoolean(item: TypedValue): boolean {
+  const value = item.value?.valueOf();
+  return typeof value === 'boolean' ? value : value !== undefined && value !== null;
 }
 
 export function singleton(collection: TypedValue[], type?: string): TypedValue | undefined {
