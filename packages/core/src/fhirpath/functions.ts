@@ -1498,7 +1498,9 @@ export const functions: Record<string, FhirPathFunction> = {
           case 'html':
             return str.replaceAll(/&(amp|lt|gt|quot|#39);/g, (entity) => HTML_UNESCAPES[entity]);
           case 'json':
-            return JSON.parse(`"${str}"`) as string;
+            return str.replaceAll(/\\(u[\dA-Fa-f]{4}|.)/g, (_, c: string) =>
+              c.length > 1 ? String.fromCodePoint(Number.parseInt(c.slice(1), 16)) : (JSON_UNESCAPES[c] ?? c)
+            );
           default:
             return undefined;
         }
@@ -2220,6 +2222,8 @@ const HTML_ESCAPES: Record<string, string> = {
 };
 
 const HTML_UNESCAPES = Object.fromEntries(Object.entries(HTML_ESCAPES).map(([k, v]) => [v, k]));
+
+const JSON_UNESCAPES: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
 
 function getRootInput(context: AtomContext): [TypedValue] {
   let last = context;

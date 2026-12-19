@@ -3215,6 +3215,8 @@ describe('FHIRPath Test Suite', () => {
       expect(evalFhirPath(`'"1<2"'.escape('json')`, patient)).toStrictEqual(['\\"1<2\\"']);
       expect(evalFhirPath("'&quot;1&lt;2&quot;'.unescape('html')", patient)).toStrictEqual(['"1<2"']);
       expect(evalFhirPath(`'\\\\"1<2\\\\"'.unescape('json')`, patient)).toStrictEqual(['"1<2"']);
+      expect(evalFhirPath(`'\\"1<2\\"'.unescape('json')`, patient)).toStrictEqual(['"1<2"']);
+      expect(evalFhirPath(`'\\\\u0041B'.unescape('json')`, patient)).toStrictEqual(['AB']);
     });
 
     test('testTrimSplit', () => {
