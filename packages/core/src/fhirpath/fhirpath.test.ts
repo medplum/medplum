@@ -1542,7 +1542,7 @@ describe('FHIRPath Test Suite', () => {
       expect(evalFhirPath('Questionnaire.descendants().linkId.isDistinct()', questionnaire)).toStrictEqual([true]);
     });
 
-    test.skip('testDistinct3', () => {
+    test('testDistinct3', () => {
       expect(
         evalFhirPath('Questionnaire.descendants().linkId.select(substring(0,1)).isDistinct().not()', questionnaire)
       ).toStrictEqual([true]);
@@ -1552,11 +1552,11 @@ describe('FHIRPath Test Suite', () => {
       expect(evalFhirPath('(1 | 2 | 3).distinct()', patient)).toStrictEqual([1, 2, 3]);
     });
 
-    test.skip('testDistinct5', () => {
+    test('testDistinct5', () => {
       expect(evalFhirPath('Questionnaire.descendants().linkId.distinct().count()', questionnaire)).toStrictEqual([10]);
     });
 
-    test.skip('testDistinct6', () => {
+    test('testDistinct6', () => {
       expect(
         evalFhirPath('Questionnaire.descendants().linkId.select(substring(0,1)).distinct().count()', questionnaire)
       ).toStrictEqual([2]);
@@ -1638,7 +1638,7 @@ describe('FHIRPath Test Suite', () => {
     });
   });
 
-  describe.skip('testRepeat', () => {
+  describe('testRepeat', () => {
     test('testRepeat1', () => {
       expect(evalFhirPath('ValueSet.expansion.repeat(contains).count() = 10', valueset)).toStrictEqual([true]);
     });
@@ -3197,6 +3197,38 @@ describe('FHIRPath Test Suite', () => {
 
     test('testPlus4', () => {
       expect(evalFhirPath("'a'+'b' = 'ab'", patient)).toStrictEqual([true]);
+    });
+  });
+
+  describe('testAdditionalStringFunctions', () => {
+    test('testEncodeDecode', () => {
+      expect(evalFhirPath("'test'.encode('base64')", patient)).toStrictEqual(['dGVzdA==']);
+      expect(evalFhirPath("'test'.encode('hex')", patient)).toStrictEqual(['74657374']);
+      expect(evalFhirPath("'subjects?_d'.encode('urlbase64')", patient)).toStrictEqual(['c3ViamVjdHM_X2Q=']);
+      expect(evalFhirPath("'dGVzdA=='.decode('base64')", patient)).toStrictEqual(['test']);
+      expect(evalFhirPath("'74657374'.decode('hex')", patient)).toStrictEqual(['test']);
+      expect(evalFhirPath("'c3ViamVjdHM_X2Q='.decode('urlbase64')", patient)).toStrictEqual(['subjects?_d']);
+    });
+
+    test('testEscapeUnescape', () => {
+      expect(evalFhirPath(`'"1<2"'.escape('html')`, patient)).toStrictEqual(['&quot;1&lt;2&quot;']);
+      expect(evalFhirPath(`'"1<2"'.escape('json')`, patient)).toStrictEqual(['\\"1<2\\"']);
+      expect(evalFhirPath("'&quot;1&lt;2&quot;'.unescape('html')", patient)).toStrictEqual(['"1<2"']);
+      expect(evalFhirPath(`'\\\\"1<2\\\\"'.unescape('json')`, patient)).toStrictEqual(['"1<2"']);
+      expect(evalFhirPath(`'\\"1<2\\"'.unescape('json')`, patient)).toStrictEqual(['"1<2"']);
+      expect(evalFhirPath(`'\\\\u0041B'.unescape('json')`, patient)).toStrictEqual(['AB']);
+    });
+
+    test('testTrimSplit', () => {
+      expect(evalFhirPath("'  a b  '.trim()", patient)).toStrictEqual(['a b']);
+      expect(evalFhirPath("'A,B,C'.split(',')", patient)).toStrictEqual(['A', 'B', 'C']);
+    });
+  });
+
+  describe('testChildren', () => {
+    test('primitive with extension has no children', () => {
+      const resource = { resourceType: 'Patient', gender: 'male', _gender: { id: 'x' } };
+      expect(evalFhirPath('Patient.descendants()', resource)).toStrictEqual(['male']);
     });
   });
 
