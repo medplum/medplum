@@ -1,7 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient } from '@medplum/core';
-import { addProfileToResource, append, createReference, EMPTY, getQuestionnaireAnswers } from '@medplum/core';
+import {
+  addProfileToResource,
+  append,
+  createReference,
+  EMPTY,
+  getQuestionnaireAnswers,
+  validateResource,
+} from '@medplum/core';
 import type { Organization, Patient, Questionnaire, QuestionnaireResponse, Reference } from '@medplum/fhirtypes';
 import {
   addAllergy,
@@ -19,6 +26,7 @@ import {
   consentScopeMapping,
   convertDateToDateTime,
   extensionURLMapping,
+  getCoverageDetails,
   getGroupRepeatedAnswers,
   getHumanName,
   getPatientAddress,
@@ -108,7 +116,22 @@ export async function onboardPatient(
   addLanguage(patient, answers['languages-spoken']?.valueCoding);
   addLanguage(patient, answers['preferred-language']?.valueCoding, true);
 
-  // Create the patient resource
+  // Validate both resources and prepare the answers that can fail before the first write.
+  await medplum.requestSchema('Patient');
+  await medplum.requestSchema('QuestionnaireResponse');
+  validateResource(patient);
+  validateResource(response);
+
+  const insuranceProviders = getGroupRepeatedAnswers(questionnaire, response, 'coverage-information').map(
+    getCoverageDetails
+  );
+  const estimatedDeliveryDate = convertDateToDateTime(answers['estimated-delivery-date']?.valueDate);
+  const treatmentConsentDate = convertDateToDateTime(answers['consent-for-treatment-date']?.valueDate);
+  const agreementToPayDate = convertDateToDateTime(answers['agreement-to-pay-for-treatment-date']?.valueDate);
+  const privacyPracticesDate = convertDateToDateTime(answers['notice-of-privacy-practices-date']?.valueDate);
+  const advanceDirectivesDate = convertDateToDateTime(
+    answers['acknowledgement-for-advance-directives-date']?.valueDate
+  );
 
   patient = await medplum.createResource(patient);
 
@@ -166,7 +189,6 @@ export async function onboardPatient(
     answers['pregnancy-status']?.valueCoding
   );
 
-  const estimatedDeliveryDate = convertDateToDateTime(answers['estimated-delivery-date']?.valueDate);
   await upsertObservation(
     medplum,
     patient,
@@ -211,7 +233,6 @@ export async function onboardPatient(
 
   // Handle coverage
 
-  const insuranceProviders = getGroupRepeatedAnswers(questionnaire, response, 'coverage-information');
   for (const provider of insuranceProviders) {
     await addCoverage(medplum, patient, provider);
   }
@@ -232,7 +253,7 @@ export async function onboardPatient(
     consentScopeMapping.treatment,
     consentCategoryMapping.med,
     consentPolicyRuleMapping.cric,
-    convertDateToDateTime(answers['consent-for-treatment-date']?.valueDate)
+    treatmentConsentDate
   );
 
   await addConsent(
@@ -242,7 +263,7 @@ export async function onboardPatient(
     consentScopeMapping.treatment,
     consentCategoryMapping.pay,
     consentPolicyRuleMapping.hipaaSelfPay,
-    convertDateToDateTime(answers['agreement-to-pay-for-treatment-date']?.valueDate)
+    agreementToPayDate
   );
 
   await addConsent(
@@ -252,7 +273,7 @@ export async function onboardPatient(
     consentScopeMapping.patientPrivacy,
     consentCategoryMapping.nopp,
     consentPolicyRuleMapping.hipaaNpp,
-    convertDateToDateTime(answers['notice-of-privacy-practices-date']?.valueDate)
+    privacyPracticesDate
   );
 
   await addConsent(
@@ -262,7 +283,7 @@ export async function onboardPatient(
     consentScopeMapping.adr,
     consentCategoryMapping.acd,
     consentPolicyRuleMapping.adr,
-    convertDateToDateTime(answers['acknowledgement-for-advance-directives-date']?.valueDate)
+    advanceDirectivesDate
   );
 
   return patient;
