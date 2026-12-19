@@ -53,9 +53,9 @@ our team members will respond.
 Did you learn how to do something using Medplum but it wasn't obvious on first try? Please contribute to our documentation!
 
 Our documentation is hosted on [medplum.com/docs](/docs), but it is built from [Markdown](https://www.markdownguide.org/)
-files that live in our [Github repository](https://github.com/medplum/medplum/tree/main/packages/docs/docs).
+files that live in our [Github repository](https://github.com/medplum/medplum/tree/main/packages/docs/content/docs).
 
-For relatively small changes, you can edit files directly from your web browser on [github.dev](https://github.dev/medplum/medplum/blob/main/packages/docs/docs/home)
+For relatively small changes, you can edit files directly from your web browser on [github.dev](https://github.dev/medplum/medplum/blob/main/packages/docs/content/docs/_index.md)
 without needing to clone the repository.
 
 ### Fixing a bug or implementing a new feature
