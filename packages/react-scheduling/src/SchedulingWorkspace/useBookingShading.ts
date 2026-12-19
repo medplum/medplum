@@ -27,7 +27,7 @@ export interface BookingShading {
 /**
  * Shades the calendar where the booking draft's visit could go: the times the draft's search offers.
  *
- * Nothing is shaded until anyone is named, nor while the days first asked about are out. The visit type's own
+ * Nothing is shaded until anyone is named, nor while the days are out. The visit type's own
  * hours aren't shaded in the meantime: the people who take it set their own, which can be far narrower.
  *
  * @param options - The draft, and whether its form is on show.
@@ -39,8 +39,7 @@ export function useBookingShading(options: BookingShadingOptions): BookingShadin
   const { service, selections, search } = draft;
 
   const named = useMemo(() => getSelectedCandidates(selections).length > 0, [selections]);
-  // Days added to the ones first asked about keep the ones already answered, which stay right.
-  const offeredDays = formShown && service && named && !search.loadingFirstDays ? search.timeResultsByDay : undefined;
+  const offeredDays = formShown && service && named && !search.loading ? search.timeResultsByDay : undefined;
 
   const shading = useMemo(
     () =>

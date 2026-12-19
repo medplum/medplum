@@ -120,8 +120,8 @@ export interface BookingDraftOptions extends BookingDraftDefaults {
   /**
    * The days the time search covers, `end` exclusive, for a host that decides them, such as the
    * days a calendar beside the form shows. Followed as it changes, in place of `defaultStart` and
-   * the form's month picker and "Show more days". Days already gone are left out, and no more
-   * days are searched than `$find` answers at once.
+   * the form's month picker. Days already gone are left out, and no more days are searched than
+   * `$find` answers at once.
    */
   readonly searchRange?: DateTimeRange;
 }
@@ -250,7 +250,7 @@ export interface BookingDraft {
   /** Puts back the length the visit had before it was changed. */
   readonly resetDuration: () => void;
   /**
-   * Opens a fresh booking: every answer goes back to `defaults`, the search to its first window,
+   * Opens a fresh booking: every answer goes back to `defaults`, the search to its opening day,
    * and the draft is no longer dirty. A form showing the draft remounts, dropping its own answers.
    * @param defaults - What to open with. Defaults to the options the draft was given.
    */

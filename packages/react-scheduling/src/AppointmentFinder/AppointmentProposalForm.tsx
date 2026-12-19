@@ -269,14 +269,14 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
     </Button>
   );
 
-  // The first window is back and nothing is holding the search up, so what it found —
+  // The days are back and nothing is holding the search up, so what it found —
   // even if that is nothing — is what is on screen.
-  const settled = !draft.search.loadingFirstDays && !draft.search.findRequestError && !draft.search.windowError;
+  const settled = !draft.search.loading && !draft.search.findRequestError && !draft.search.windowError;
 
   // The times scroll apart from the form, so days picked from the calendar above them or the
-  // host's would otherwise land wherever "Show more days" left the column. Keyed on the
-  // picked start's identity, which every pick replaces, even of the same day, and paging
-  // further does not. Before paint, so the new days never flash at the old position.
+  // host's would otherwise land wherever the column was last scrolled to. Keyed on the picked
+  // start's identity, which every pick replaces, even of the same day. Before paint, so the new
+  // days never flash at the old position.
   const resultsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (resultsRef.current) {
@@ -568,11 +568,11 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
                 <Divider mt="sm" />
               </Box>
             )}
-            {draft.search.loadingFirstDays && <Loader size="sm" />}
+            {draft.search.loading && <Loader size="sm" />}
             {draft.search.findRequestError && (
               <Alert color="red">{normalizeErrorString(draft.search.findRequestError)}</Alert>
             )}
-            {!draft.search.loadingFirstDays && draft.search.hasTimes && (
+            {!draft.search.loading && draft.search.hasTimes && (
               <Stack gap="xl">
                 {draft.search.timeResultsByDay.map((day) => (
                   <AppointmentDayTimes
@@ -616,14 +616,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
                     Times are searched through {formatDay(draft.search.selectedDayRange.end)}.
                   </Text>
                 )}
-                {draft.search.searchRangeCoverage ? (
-                  nextRangeButton
-                ) : (
-                  // No signal for how far ahead there's anything to find, so this has no end state.
-                  <Button variant="outline" loading={draft.search.loadingMoreDays} onClick={draft.search.showMoreDays}>
-                    Show more days
-                  </Button>
-                )}
+                {draft.search.searchRangeCoverage && nextRangeButton}
               </>
             )}
           </Stack>
