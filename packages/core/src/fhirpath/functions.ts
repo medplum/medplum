@@ -1663,6 +1663,9 @@ export const functions: Record<string, FhirPathFunction> = {
     if (typeof separator !== 'string') {
       throw new TypeError('Separator must be a string.');
     }
+    if (input.length === 0) {
+      return [];
+    }
     return [{ type: PropertyType.string, value: input.map((i) => i.value?.toString() ?? '').join(separator) }];
   },
 
