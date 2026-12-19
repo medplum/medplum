@@ -1656,7 +1656,7 @@ describe('FHIRPath Test Suite', () => {
     });
   });
 
-  describe.skip('testAggregate', () => {
+  describe('testAggregate', () => {
     test('testAggregate1', () => {
       expect(evalFhirPath('(1|2|3|4|5|6|7|8|9).aggregate($this+$total, 0) = 45', patient)).toStrictEqual([true]);
     });
@@ -3256,6 +3256,59 @@ describe('FHIRPath Test Suite', () => {
 
     test('bounded projections complete', () => {
       expect(evalFhirPath('(1).repeat(iif($this < 50, $this + 1, {})).count()', patient)).toStrictEqual([49]);
+    });
+  });
+
+  describe('testEdgeCases', () => {
+    test('comments', () => {
+      expect(evalFhirPath('// line comment\n2+2', patient)).toStrictEqual([4]);
+      expect(evalFhirPath('2 + 2 /* block\ncomment */ + 2', patient)).toStrictEqual([6]);
+      expect(evalFhirPath('2 // comment\n/ 2', patient)).toStrictEqual([1]);
+      expect(() => evalFhirPath('2 + 2 /* not finished', patient)).toThrow();
+    });
+
+    test('non-finite arithmetic is empty', () => {
+      expect(evalFhirPath('1 / 0', patient)).toStrictEqual([]);
+      expect(evalFhirPath('5 div 0', patient)).toStrictEqual([]);
+      expect(evalFhirPath('5 mod 0', patient)).toStrictEqual([]);
+      expect(evalFhirPath('(-1).sqrt()', patient)).toStrictEqual([]);
+      expect(evalFhirPath("'a' + 'b'", patient)).toStrictEqual(['ab']);
+    });
+
+    test('empty arguments', () => {
+      expect(evalFhirPath('(0 | 1 | 2).skip({})', patient)).toStrictEqual([]);
+      expect(evalFhirPath('(0 | 1 | 2).take({})', patient)).toStrictEqual([]);
+      expect(evalFhirPath("'abc'.indexOf({})", patient)).toStrictEqual([]);
+      expect(evalFhirPath("'abc'.replace('b', {})", patient)).toStrictEqual([]);
+      expect(evalFhirPath("'abcdefg'.substring(3, {})", patient)).toStrictEqual(['defg']);
+    });
+
+    test('substring and replaceMatches', () => {
+      expect(evalFhirPath("'abcdefg'.substring(3, 0)", patient)).toStrictEqual(['']);
+      expect(evalFhirPath("'abcdefg'.substring(3, -1)", patient)).toStrictEqual(['']);
+      expect(evalFhirPath("'abc'.replaceMatches('', 'x')", patient)).toStrictEqual(['abc']);
+    });
+
+    test('matchesFull', () => {
+      expect(evalFhirPath("'Library|4.0.1'.matchesFull('Library')", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("'Library|4.0.1'.matchesFull('.*Library.*')", patient)).toStrictEqual([true]);
+    });
+
+    test('sort', () => {
+      expect(evalFhirPath('(3 | 1 | 2).sort()', patient)).toStrictEqual([1, 2, 3]);
+      expect(evalFhirPath("('a' | 'c' | 'b').sort(-$this)", patient)).toStrictEqual(['c', 'b', 'a']);
+      expect(evalFhirPath('Patient.name.sort(-family, -given.first()).use', patient)).toStrictEqual([
+        'usual',
+        'maiden',
+        'official',
+      ]);
+    });
+
+    test('environment constants', () => {
+      expect(evalFhirPath('%loinc', patient)).toStrictEqual(['http://loinc.org']);
+      expect(evalFhirPath('%`ext-patient-birthTime`', patient)).toStrictEqual([
+        'http://hl7.org/fhir/StructureDefinition/patient-birthTime',
+      ]);
     });
   });
 

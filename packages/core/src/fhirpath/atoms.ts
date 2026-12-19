@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ResourceType } from '@medplum/fhirtypes';
+import { HTTP_HL7_ORG, LOINC, SNOMED, UCUM } from '../constants';
 import type { Atom, AtomContext } from '../fhirlexer/parse';
 import { InfixOperatorAtom, PrefixOperatorAtom } from '../fhirlexer/parse';
 import type { TypedValue } from '../types';
@@ -97,6 +98,10 @@ export class SymbolAtom implements Atom {
       return [variableValue];
     }
     if (this.name.startsWith('%')) {
+      const constant = getEnvironmentConstant(this.name);
+      if (constant) {
+        return [constant];
+      }
       throw new Error(`Undefined variable ${this.name}`);
     }
     const result: TypedValue[] = [];
@@ -154,6 +159,31 @@ export class SymbolAtom implements Atom {
   toString(): string {
     return this.name;
   }
+}
+
+/**
+ * Returns the value of a FHIR-defined environment variable, such as %loinc or %`vs-administrative-gender`.
+ * See: https://hl7.org/fhir/R4/fhirpath.html#vars
+ * @param name - The variable name, including the leading "%".
+ * @returns The variable value, or undefined if the name is not a FHIR-defined environment variable.
+ */
+function getEnvironmentConstant(name: string): TypedValue | undefined {
+  const unquoted = name.replaceAll('`', '');
+  switch (unquoted) {
+    case '%sct':
+      return toTypedValue(SNOMED);
+    case '%loinc':
+      return toTypedValue(LOINC);
+    case '%ucum':
+      return toTypedValue(UCUM);
+  }
+  if (unquoted.startsWith('%vs-')) {
+    return toTypedValue(`${HTTP_HL7_ORG}/fhir/ValueSet/${unquoted.slice(4)}`);
+  }
+  if (unquoted.startsWith('%ext-')) {
+    return toTypedValue(`${HTTP_HL7_ORG}/fhir/StructureDefinition/${unquoted.slice(5)}`);
+  }
+  return undefined;
 }
 
 export class EmptySetAtom implements Atom {
@@ -216,6 +246,9 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
     const result = this.impl(leftNumber, rightNumber);
     if (typeof result === 'boolean') {
       return booleanToTypedValue(result);
+    } else if (typeof result === 'number' && !Number.isFinite(result)) {
+      // Division by zero
+      return [];
     } else if (isQuantity(leftValue)) {
       return [{ type: PropertyType.Quantity, value: { ...leftValue, value: result } }];
     } else {

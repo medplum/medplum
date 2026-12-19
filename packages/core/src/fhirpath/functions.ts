@@ -4,6 +4,7 @@ import type { Reference, Resource } from '@medplum/fhirtypes';
 import { decodeBase64, decodeBase64Url, encodeBase64 } from '../base64';
 import { isValidCronString } from '../cron';
 import type { Atom, AtomContext } from '../fhirlexer/parse';
+import { PrefixOperatorAtom } from '../fhirlexer/parse';
 import type { TypedValue } from '../types';
 import { PropertyType, isResource } from '../types';
 import { arrayBufferToHex, calculateAge, getExtensions, isEmpty, resolveId } from '../utils';
@@ -478,6 +479,9 @@ export const functions: Record<string, FhirPathFunction> = {
    */
   skip: (context: AtomContext, input: TypedValue[], num: Atom): TypedValue[] => {
     const numValue = num.eval(context, input)[0]?.value;
+    if (numValue === undefined) {
+      return [];
+    }
     if (typeof numValue !== 'number') {
       throw new TypeError('Expected a number for skip(num)');
     }
@@ -504,6 +508,9 @@ export const functions: Record<string, FhirPathFunction> = {
    */
   take: (context: AtomContext, input: TypedValue[], num: Atom): TypedValue[] => {
     const numValue = num.eval(context, input)[0]?.value;
+    if (numValue === undefined) {
+      return [];
+    }
     if (typeof numValue !== 'number') {
       throw new TypeError('Expected a number for take(num)');
     }
@@ -614,6 +621,64 @@ export const functions: Record<string, FhirPathFunction> = {
     }
     const otherArray = other.eval(context, getRootInput(context));
     return [...input, ...otherArray];
+  },
+
+  /**
+   * Returns the input collection sorted by the given key expressions, or by the items themselves if no keys are given.
+   * A key prefixed with unary minus sorts in descending order. Empty keys sort first.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#sortkeyselector-expression-collection
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param keyAtoms - The key expressions.
+   * @returns The sorted collection.
+   */
+  sort: (context: AtomContext, input: TypedValue[], ...keyAtoms: Atom[]): TypedValue[] => {
+    const keys = keyAtoms.map((atom) =>
+      atom instanceof PrefixOperatorAtom && atom.operator === '-'
+        ? { atom: atom.child, descending: true }
+        : { atom, descending: false }
+    );
+    const rows = input.map((item) => ({
+      item,
+      values:
+        keys.length > 0
+          ? keys.map((key) => key.atom.eval({ parent: context, variables: { $this: item } }, [item])[0]?.value)
+          : [item.value],
+    }));
+    rows.sort((a, b) => {
+      for (let i = 0; i < a.values.length; i++) {
+        const result = compareSortValues(a.values[i], b.values[i]);
+        if (result !== 0) {
+          return keys[i]?.descending && !isSortEmpty(a.values[i]) && !isSortEmpty(b.values[i]) ? -result : result;
+        }
+      }
+      return 0;
+    });
+    return rows.map((row) => row.item);
+  },
+
+  /**
+   * Performs general-purpose aggregation by evaluating the aggregator expression for each element of the input collection.
+   * Within the expression, $this is the current item and $total is the result of the previous iteration.
+   *
+   * See: https://hl7.org/fhirpath/#aggregateaggregator-expression-init-value-value
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param aggregatorAtom - The aggregator expression.
+   * @param initAtom - Optional initial value of $total.
+   * @returns The final value of $total.
+   */
+  aggregate: (context: AtomContext, input: TypedValue[], aggregatorAtom: Atom, initAtom?: Atom): TypedValue[] => {
+    let total = initAtom ? initAtom.eval(context, input) : [];
+    for (const item of input) {
+      const variables: Record<string, TypedValue> = { $this: item };
+      if (total.length > 0) {
+        variables.$total = singleton(total) as TypedValue;
+      }
+      total = aggregatorAtom.eval({ parent: context, variables }, [item]);
+    }
+    return total;
   },
 
   /**
@@ -1202,16 +1267,22 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns The substring.
    */
   substring: (context: AtomContext, input: TypedValue[], startAtom: Atom, lengthAtom?: Atom): TypedValue[] => {
+    // An empty length is the same as no length, unlike other empty arguments
+    const length = lengthAtom?.eval(context, input)[0]?.value;
     return applyStringFunc(
-      (str, start, length) => {
+      (str, start) => {
         const startIndex = start as number;
-        const endIndex = length ? startIndex + (length as number) : str.length;
-        return startIndex < 0 || startIndex >= str.length ? undefined : str.substring(startIndex, endIndex);
+        if (startIndex < 0 || startIndex >= str.length) {
+          return undefined;
+        }
+        if (length === undefined) {
+          return str.substring(startIndex);
+        }
+        return str.substring(startIndex, startIndex + Math.max(0, length as number));
       },
       context,
       input,
-      startAtom,
-      lengthAtom
+      startAtom
     );
   },
 
@@ -1347,6 +1418,19 @@ export const functions: Record<string, FhirPathFunction> = {
   },
 
   /**
+   * Returns true when the regular expression matches the entire input string.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#matchesfullregex--string--boolean
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param regexAtom - The regular expression atom.
+   * @returns True if the regex matches the entire input string.
+   */
+  matchesFull: (context: AtomContext, input: TypedValue[], regexAtom: Atom): TypedValue[] => {
+    return applyStringFunc((str, regex) => new RegExp(`^(?:${regex as string})$`).test(str), context, input, regexAtom);
+  },
+
+  /**
    * Matches the input using the regular expression in regex and replaces each match with the substitution string. The substitution may refer to identified match groups in the regular expression.
    *
    * If the input collection, regex, or substitution are empty, the result is empty ({ }).
@@ -1363,12 +1447,14 @@ export const functions: Record<string, FhirPathFunction> = {
   replaceMatches: (context: AtomContext, input: TypedValue[], regexAtom: Atom, substitionAtom: Atom): TypedValue[] => {
     return applyStringFunc(
       (str, pattern, substition) =>
-        str.replaceAll(
-          new RegExp(pattern as string, 'g'),
-          // The substition string may contain ${...} placeholders. Replace them with $<...>
-          // See https://build.fhir.org/ig/HL7/FHIRPath/#replacematchesregex--string-substitution-string--string
-          (substition as string).replaceAll(/\$\{(\w+)\}/g, '$<$1>')
-        ),
+        pattern === ''
+          ? str
+          : str.replaceAll(
+              new RegExp(pattern as string, 'g'),
+              // The substition string may contain ${...} placeholders. Replace them with $<...>
+              // See https://build.fhir.org/ig/HL7/FHIRPath/#replacematchesregex--string-substitution-string--string
+              (substition as string).replaceAll(/\$\{(\w+)\}/g, '$<$1>')
+            ),
       context,
       input,
       regexAtom,
@@ -2221,7 +2307,19 @@ function applyStringFunc<T>(
     throw new TypeError('String function cannot be called with non-string');
   }
 
-  const args = argsAtoms.map((atom) => atom?.eval(context, input)[0]?.value);
+  const args: unknown[] = [];
+  for (const atom of argsAtoms) {
+    if (!atom) {
+      args.push(undefined);
+      continue;
+    }
+    const arg = atom.eval(context, input)[0]?.value;
+    if (arg === undefined) {
+      // An argument that evaluates to empty makes the result empty
+      return [];
+    }
+    args.push(arg);
+  }
   const result = func(value, ...args);
   if (result === undefined) {
     return [];
@@ -2248,6 +2346,10 @@ function applyMathFunc(
     throw new TypeError('Math function cannot be called with non-number');
   }
   const result = func(numberInput, ...argsAtoms.map((atom) => atom.eval(context, input)[0]?.value));
+  if (!Number.isFinite(result)) {
+    // e.g. (-1).sqrt()
+    return [];
+  }
   const type = quantity ? PropertyType.Quantity : input[0].type;
   const returnValue = quantity ? { ...value, value: result } : result;
   return [{ type, value: returnValue }];
@@ -2283,6 +2385,33 @@ function getRootInput(context: AtomContext): [TypedValue] {
     last = last.parent;
   }
   return [last.variables.$this];
+}
+
+function isSortEmpty(value: unknown): boolean {
+  return value === undefined || value === null;
+}
+
+/**
+ * Compares two values for sort(). Empty values sort first, in both ascending and descending order.
+ * @param a - The first value.
+ * @param b - The second value.
+ * @returns Negative if a sorts before b, positive if after, zero if equal.
+ */
+function compareSortValues(a: unknown, b: unknown): number {
+  const aEmpty = isSortEmpty(a);
+  const bEmpty = isSortEmpty(b);
+  if (aEmpty || bEmpty) {
+    return Number(bEmpty) - Number(aEmpty);
+  }
+  const x = isQuantity(a) ? a.value : (a as object).valueOf();
+  const y = isQuantity(b) ? b.value : (b as object).valueOf();
+  if (typeof x !== typeof y || typeof x === 'object') {
+    throw new Error('sort() keys must be comparable');
+  }
+  if (x === y) {
+    return 0;
+  }
+  return (x as number | string) < (y as number | string) ? -1 : 1;
 }
 
 /**
