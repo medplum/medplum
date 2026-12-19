@@ -97,13 +97,16 @@ export function createSafeConnect(connect: buildConnector.connector = connector)
 }
 
 // Node's built-in fetch uses the legacy (v1) dispatcher handler API, so the undici 8 Agent must be wrapped.
-// HTTP/2 is disabled to match the built-in fetch behavior.
+// Dispatcher1Wrapper already forces HTTP/1.1 for v1 consumers. allowH2: false keeps that explicit in case the wrapper changes.
 export const safeAgent = new Dispatcher1Wrapper(
   new Agent({
     allowH2: false,
     connect: createSafeConnect(),
   })
 );
+
+// Without SSRF checks, but still on undici 8 rather than Node's bundled undici.
+const unsafeAgent = new Dispatcher1Wrapper(new Agent({ allowH2: false }));
 
 /**
  * Performs an outbound fetch with SSRF-safe connection handling unless unsafe outbound requests are explicitly allowed.
@@ -112,10 +115,8 @@ export const safeAgent = new Dispatcher1Wrapper(
  * @returns Fetch response.
  */
 export function safeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  if (getConfig().allowUnsafeOutbound) {
-    return fetch(input, init);
-  }
-  return fetch(input, { ...init, dispatcher: safeAgent } as FetchInitWithDispatcher);
+  const dispatcher = getConfig().allowUnsafeOutbound ? unsafeAgent : safeAgent;
+  return fetch(input, { ...init, dispatcher } as FetchInitWithDispatcher);
 }
 
 /**
