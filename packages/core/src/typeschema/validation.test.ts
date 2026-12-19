@@ -1804,6 +1804,8 @@ describe('FHIR resource validation', () => {
     expect(() => validateResource(bot)).not.toThrow();
     expect(() => validateResource({ ...bot, cronString: 'not a cron' })).toThrow('bot-1');
     expect(() => validateResource({ ...bot, cronString: '30 0 0 * * MON-FRI' })).toThrow('bot-1');
+    const legacyBot = { ...bot, cronTiming: { repeat: { period: 1 } } };
+    expect(() => validateResource(legacyBot)).toThrow('Invalid additional property');
   });
 
   describe('Value collection', () => {

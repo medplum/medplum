@@ -66,18 +66,18 @@ describe('generateTypeScriptDefinition', () => {
   test('Deprecated type of a choice element', () => {
     const sd: StructureDefinition = {
       resourceType: 'StructureDefinition',
-      url: 'https://example.com/StructureDefinition/Schedule',
-      name: 'Schedule',
+      url: 'https://example.com/StructureDefinition/DeprecatedChoiceTest',
+      name: 'DeprecatedChoiceTest',
       status: 'active',
       kind: 'resource',
       abstract: false,
-      type: 'Schedule',
+      type: 'DeprecatedChoiceTest',
       snapshot: {
         element: [
-          { id: 'Schedule', path: 'Schedule', min: 0, max: '*' },
+          { id: 'DeprecatedChoiceTest', path: 'DeprecatedChoiceTest', min: 0, max: '*' },
           {
-            id: 'Schedule.run[x]',
-            path: 'Schedule.run[x]',
+            id: 'DeprecatedChoiceTest.run[x]',
+            path: 'DeprecatedChoiceTest.run[x]',
             definition: 'When to run.',
             min: 0,
             max: '1',
