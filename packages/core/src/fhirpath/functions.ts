@@ -361,10 +361,7 @@ export const functions: Record<string, FhirPathFunction> = {
     const result: TypedValue[] = [];
     const seen = new Set<unknown>();
     let current = input;
-    for (let depth = 1; current.length > 0; depth++) {
-      if (depth > MAX_REPEAT_DEPTH) {
-        throw new Error(`repeat() exceeded ${MAX_REPEAT_DEPTH} iterations`);
-      }
+    while (current.length > 0) {
       const next: TypedValue[] = [];
       for (const item of functions.select(context, current, criteria)) {
         const key = typeof item.value === 'object' ? JSON.stringify(item.value) : item.value;
@@ -2149,11 +2146,10 @@ export const functions: Record<string, FhirPathFunction> = {
  */
 
 /**
- * Limits that stop repeat() from running away when the projection keeps producing new values,
- * e.g. 'a'.repeat($this & 'a'). Real FHIR trees are far shallower and smaller.
+ * Stops repeat() from running away when the projection keeps producing new values, e.g. 'a'.repeat($this & 'a').
+ * Every iteration adds at least one result, so this also bounds the number of iterations.
  */
-const MAX_REPEAT_DEPTH = 1000;
-const MAX_REPEAT_RESULTS = 100_000;
+const MAX_REPEAT_RESULTS = 1000;
 
 /**
  * Appends the immediate child nodes of a FHIRPath node to the result array.

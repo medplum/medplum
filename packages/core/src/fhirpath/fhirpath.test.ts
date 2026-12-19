@@ -3242,9 +3242,9 @@ describe('FHIRPath Test Suite', () => {
 
   describe('testRepeatLimits', () => {
     test('runaway projections throw', () => {
-      expect(() => evalFhirPath("'a'.repeat($this & 'a')", patient)).toThrow('repeat() exceeded 1000 iterations');
+      expect(() => evalFhirPath("'a'.repeat($this & 'a')", patient)).toThrow('repeat() exceeded 1000 results');
       expect(() => evalFhirPath("'a'.repeat(($this & 'a') | ($this & 'b'))", patient)).toThrow(
-        'repeat() exceeded 100000 results'
+        'repeat() exceeded 1000 results'
       );
     });
 
