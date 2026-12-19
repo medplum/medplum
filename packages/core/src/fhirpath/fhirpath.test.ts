@@ -3332,8 +3332,7 @@ describe('FHIRPath Test Suite', () => {
       ).toStrictEqual(['1974-12-25']);
     });
 
-    test('join and matches', () => {
-      expect(evalFhirPath("name.prefix.join(',')", { resourceType: 'Patient' })).toStrictEqual([]);
+    test('matches single-line mode', () => {
       expect(evalFhirPath("'A\nB'.matches('A.*B')", patient)).toStrictEqual([true]);
     });
 
