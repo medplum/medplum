@@ -1,16 +1,18 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Reference, Resource } from '@medplum/fhirtypes';
+import { decodeBase64, decodeBase64Url, encodeBase64 } from '../base64';
 import { isValidCronString } from '../cron';
 import type { Atom, AtomContext } from '../fhirlexer/parse';
 import type { TypedValue } from '../types';
 import { PropertyType, isResource } from '../types';
-import { calculateAge, getExtensions, isEmpty, resolveId } from '../utils';
+import { arrayBufferToHex, calculateAge, getExtensions, isEmpty, resolveId } from '../utils';
 import { DotAtom, SymbolAtom } from './atoms';
 import { parseDateString } from './date';
 import {
   booleanToTypedValue,
   fhirPathIs,
+  getTypedPropertyValue,
   isQuantity,
   removeDuplicates,
   singleton,
@@ -24,12 +26,6 @@ import {
  */
 
 export type FhirPathFunction = (context: AtomContext, input: TypedValue[], ...args: Atom[]) => TypedValue[];
-
-/**
- * Temporary placholder for unimplemented methods.
- * @returns Empty array.
- */
-const stub: FhirPathFunction = (): [] => [];
 
 /**
  * Resolves a FHIRPath type specifier atom (as used by `is`, `as`, and `ofType`)
@@ -356,8 +352,29 @@ export const functions: Record<string, FhirPathFunction> = {
    * the = (Equals) (=) operator).
    *
    * See: http://hl7.org/fhirpath/#repeatprojection-expression-collection
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param criteria - The projection atom.
+   * @returns All items produced by repeatedly applying the projection.
    */
-  repeat: stub,
+  repeat: (context: AtomContext, input: TypedValue[], criteria: Atom): TypedValue[] => {
+    const result: TypedValue[] = [];
+    const seen = new Set<unknown>();
+    let current = input;
+    while (current.length > 0) {
+      const next: TypedValue[] = [];
+      for (const item of functions.select(context, current, criteria)) {
+        const key = typeof item.value === 'object' ? JSON.stringify(item.value) : item.value;
+        if (!seen.has(key)) {
+          seen.add(key);
+          result.push(item);
+          next.push(item);
+        }
+      }
+      current = next;
+    }
+    return result;
+  },
 
   /**
    * Returns a collection that contains all items in the input collection that
@@ -1380,12 +1397,142 @@ export const functions: Record<string, FhirPathFunction> = {
    * STU Note: the contents of this section are Standard for Trial Use (STU)
    */
 
-  encode: stub,
-  decode: stub,
-  escape: stub,
-  unescape: stub,
-  trim: stub,
-  split: stub,
+  /**
+   * Encodes the input string using the given format: 'hex', 'base64', or 'urlbase64'.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#encodeformat--string--string
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param formatAtom - The format atom.
+   * @returns The encoded string.
+   */
+  encode: (context: AtomContext, input: TypedValue[], formatAtom: Atom): TypedValue[] => {
+    return applyStringFunc(
+      (str, format) => {
+        switch (format) {
+          case 'hex':
+            return arrayBufferToHex(new TextEncoder().encode(str));
+          case 'base64':
+            return encodeBase64(str);
+          case 'urlbase64':
+            return encodeBase64(str).replaceAll('+', '-').replaceAll('/', '_');
+          default:
+            return undefined;
+        }
+      },
+      context,
+      input,
+      formatAtom
+    );
+  },
+
+  /**
+   * Decodes the input string using the given format: 'hex', 'base64', or 'urlbase64'.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#decodeformat--string--string
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param formatAtom - The format atom.
+   * @returns The decoded string.
+   */
+  decode: (context: AtomContext, input: TypedValue[], formatAtom: Atom): TypedValue[] => {
+    return applyStringFunc(
+      (str, format) => {
+        switch (format) {
+          case 'hex':
+            return new TextDecoder().decode(Uint8Array.from(str.match(/../g) ?? [], (b) => Number.parseInt(b, 16)));
+          case 'base64':
+            return decodeBase64(str);
+          case 'urlbase64':
+            return decodeBase64Url(str);
+          default:
+            return undefined;
+        }
+      },
+      context,
+      input,
+      formatAtom
+    );
+  },
+
+  /**
+   * Escapes the input string for the given target: 'html' or 'json'.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#escapetarget--string--string
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param targetAtom - The target atom.
+   * @returns The escaped string.
+   */
+  escape: (context: AtomContext, input: TypedValue[], targetAtom: Atom): TypedValue[] => {
+    return applyStringFunc(
+      (str, target) => {
+        switch (target) {
+          case 'html':
+            return str.replaceAll(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+          case 'json':
+            return JSON.stringify(str).slice(1, -1);
+          default:
+            return undefined;
+        }
+      },
+      context,
+      input,
+      targetAtom
+    );
+  },
+
+  /**
+   * Unescapes the input string for the given target: 'html' or 'json'.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#unescapetarget--string--string
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param targetAtom - The target atom.
+   * @returns The unescaped string.
+   */
+  unescape: (context: AtomContext, input: TypedValue[], targetAtom: Atom): TypedValue[] => {
+    return applyStringFunc(
+      (str, target) => {
+        switch (target) {
+          case 'html':
+            return str.replaceAll(/&(amp|lt|gt|quot|#39);/g, (entity) => HTML_UNESCAPES[entity]);
+          case 'json':
+            return JSON.parse(`"${str}"`) as string;
+          default:
+            return undefined;
+        }
+      },
+      context,
+      input,
+      targetAtom
+    );
+  },
+
+  /**
+   * Returns the input string with leading and trailing whitespace removed.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#trim--string
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @returns The trimmed string.
+   */
+  trim: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
+    return applyStringFunc((str) => str.trim(), context, input);
+  },
+
+  /**
+   * Splits the input string into a collection of strings around the given separator.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#splitseparator-string--collection
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param separatorAtom - The separator atom.
+   * @returns The split strings.
+   */
+  split: (context: AtomContext, input: TypedValue[], separatorAtom: Atom): TypedValue[] => {
+    return applyStringFunc((str, separator) => str.split(separator as string), context, input, separatorAtom);
+  },
 
   /**
    * The join function takes a collection of strings and joins them into a single string, optionally using the given separator.
@@ -1609,9 +1756,53 @@ export const functions: Record<string, FhirPathFunction> = {
    * 5.8. Tree navigation
    */
 
-  children: stub,
+  /**
+   * Returns a collection with all immediate child nodes of all items in the input collection.
+   *
+   * See: https://hl7.org/fhirpath/#children-collection
+   * @param _context - The evaluation context.
+   * @param input - The input collection.
+   * @returns The child nodes.
+   */
+  children: (_context: AtomContext, input: TypedValue[]): TypedValue[] => {
+    const result: TypedValue[] = [];
+    for (const item of input) {
+      // Primitives with extensions are wrapped in String/Number/Boolean objects, which have no child elements
+      if (typeof item.value?.valueOf() !== 'object') {
+        continue;
+      }
+      for (const key of Object.keys(item.value)) {
+        if (key === 'resourceType' || key.startsWith('_')) {
+          continue;
+        }
+        const value = getTypedPropertyValue(item, key);
+        if (Array.isArray(value)) {
+          result.push(...value);
+        } else if (value) {
+          result.push(value);
+        }
+      }
+    }
+    return result;
+  },
 
-  descendants: stub,
+  /**
+   * Returns a collection with all descendant nodes of all items in the input collection.
+   *
+   * See: https://hl7.org/fhirpath/#descendants-collection
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @returns The descendant nodes.
+   */
+  descendants: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
+    const result: TypedValue[] = [];
+    let current = functions.children(context, input);
+    while (current.length > 0) {
+      result.push(...current);
+      current = functions.children(context, current);
+    }
+    return result;
+  },
 
   /*
    * 5.9. Utility functions
@@ -2019,6 +2210,16 @@ function validateInput(input: TypedValue[], count: number): TypedValue[] {
   }
   return input;
 }
+
+const HTML_ESCAPES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+const HTML_UNESCAPES = Object.fromEntries(Object.entries(HTML_ESCAPES).map(([k, v]) => [v, k]));
 
 function getRootInput(context: AtomContext): [TypedValue] {
   let last = context;
