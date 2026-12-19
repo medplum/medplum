@@ -454,16 +454,22 @@ describe('safeFetch contract', () => {
   test('completes bodies when the server closes the connection during backpressure', async () => {
     // undici 7 threw an uncaught `assert(!this.paused)` here, which crashed the background workers
     const sizes = Array.from({ length: 200 }, (_, i) => 16384 + i * 10007);
+    const payload = Buffer.alloc(sizes[sizes.length - 1], 'a');
     await withPublicServer(
       (req, res) => {
         const size = sizes[Number(req.url?.slice(1))];
         res.writeHead(200, { 'content-length': size, connection: 'close' });
-        res.end(Buffer.alloc(size, 'a'));
+        res.end(payload.subarray(0, size));
       },
       async (baseUrl) => {
+        // Connect in batches to stay under macOS's 128-connection accept queue, then read all 200 bodies at once
+        const responses: Response[] = [];
+        for (let i = 0; i < sizes.length; i += 50) {
+          const batch = sizes.slice(i, i + 50).map((_size, j) => safeFetch(`${baseUrl}/${i + j}`));
+          responses.push(...(await Promise.all(batch)));
+        }
         const received = await Promise.all(
-          sizes.map(async (_size, i) => {
-            const response = await safeFetch(`${baseUrl}/${i}`);
+          responses.map(async (response) => {
             let count = 0;
             const slowSink = new Writable({
               highWaterMark: 1,
