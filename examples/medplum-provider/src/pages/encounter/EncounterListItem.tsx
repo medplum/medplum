@@ -20,7 +20,7 @@ export function EncounterListItem({ encounter, selectedEncounterId, getItemUri }
   const practitionerRef = encounter.participant
     ?.map((p) => p.individual)
     .find((ref) => isReference<Practitioner>(ref, 'Practitioner'));
-  const practitioner = useResource(practitionerRef);
+  const [practitioner] = useResource(practitionerRef);
 
   const title = encounter.type?.[0]?.text ?? encounter.type?.[0]?.coding?.[0]?.display ?? 'Visit';
   const periodLine = [encounter.period?.start, encounter.period?.end]

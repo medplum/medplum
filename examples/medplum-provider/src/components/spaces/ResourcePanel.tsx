@@ -23,7 +23,7 @@ interface ResourcePanelProps<T extends Resource = Resource> {
 
 export function ResourcePanel<T extends Resource = Resource>(props: ResourcePanelProps<T>): JSX.Element | null {
   const { resource } = props;
-  const displayResource = useResource(resource);
+  const [displayResource] = useResource(resource);
   const PharmacyDialogComponent = usePharmacyDialog();
   const patientForActions = displayResource?.resourceType === 'Patient' ? (displayResource as Patient) : undefined;
   const { headerMenuItems, actionsModals, openEditModal } = usePatientActionsMenu(patientForActions);

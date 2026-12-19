@@ -515,7 +515,7 @@ function ChatBubble(props: ChatBubbleProps): JSX.Element {
   const attachment = payloads.find((p) => p.contentAttachment)?.contentAttachment;
   const sentTime = new Date(communication.sent ?? -1);
   const seenTime = new Date(communication.received ?? -1);
-  const senderResource = useResource(communication.sender);
+  const [senderResource] = useResource(communication.sender);
   return (
     <div className={classes.chatBubbleOuterWrap}>
       <Text
@@ -580,7 +580,7 @@ interface ChatBubbleDocumentReferenceProps {
 }
 
 function ChatBubbleDocumentReference({ reference, hasText }: ChatBubbleDocumentReferenceProps): JSX.Element | null {
-  const docRef = useResource<DocumentReference>(reference as Reference<DocumentReference>);
+  const [docRef] = useResource<DocumentReference>(reference as Reference<DocumentReference>);
   const attachment = docRef?.content?.[0]?.attachment;
   if (!attachment) {
     return null;
@@ -595,7 +595,7 @@ interface ChatBubbleMenuProps {
 }
 
 function ChatBubbleMenu({ contentRef, contentAttachment, onViewInDocuments }: ChatBubbleMenuProps): JSX.Element {
-  const docRef = useResource<DocumentReference>(contentRef as Reference<DocumentReference> | undefined);
+  const [docRef] = useResource<DocumentReference>(contentRef as Reference<DocumentReference> | undefined);
   const attachment = contentRef ? docRef?.content?.[0]?.attachment : contentAttachment;
   const cachedUrl = useCachedBinaryUrl(attachment?.url);
 

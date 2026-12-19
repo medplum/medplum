@@ -1,88 +1,127 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient, WithId } from '@medplum/core';
-import { deepEquals, isReference, isResource, normalizeOperationOutcome } from '@medplum/core';
+import { allOk, deepEquals, isReference, isResource, normalizeOperationOutcome } from '@medplum/core';
 import type { OperationOutcome, Reference, Resource } from '@medplum/fhirtypes';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMedplum } from '../MedplumProvider/MedplumProvider.context';
+
+/**
+ * The status of the resource returned by `useResource`.
+ * The object keeps its identity until the result changes, so it is safe to use as an effect dependency.
+ */
+export interface UseResourceStatus {
+  /** True while the reference is being read from the server. */
+  readonly loading: boolean;
+  /** `allOk` once the resource resolves, the error if the read failed, or undefined when there is no value. */
+  readonly outcome: OperationOutcome | undefined;
+}
+
+interface ResourceState<T extends Resource> {
+  /** The reference string this state was resolved for; undefined for a resource value. */
+  reference: string | undefined;
+  resource: WithId<T> | undefined;
+  status: UseResourceStatus;
+}
 
 /**
  * React Hook to use a FHIR reference.
  * Handles the complexity of resolving references and caching resources.
+ *
+ * `loading` is `true` from the first render whenever a reference has to be read from the server,
+ * so `resource`, `loading`, and `outcome` are never all unset while a read is pending.
+ * When the value changes to a different reference, `resource` is cleared until the new one is read.
+ *
  * @param value - The resource or reference to resource.
- * @param setOutcome - Optional callback to set the OperationOutcome.
- * @returns The resolved resource.
+ * @returns A 2-element tuple containing the resolved resource and its status: `{ loading, outcome }`.
  */
 export function useResource<T extends Resource>(
-  value: Reference<T> | Partial<T> | undefined,
-  setOutcome?: (outcome: OperationOutcome) => void
-): WithId<T> | undefined {
+  value: Reference<T> | Partial<T> | undefined
+): [WithId<T> | undefined, UseResourceStatus] {
   const medplum = useMedplum();
-  const [resource, setResource] = useState<WithId<T> | undefined>(() => {
-    return getInitialResource(medplum, value);
-  });
+  const [state, setState] = useState<ResourceState<T>>(() => getInitialState(medplum, value));
 
-  const setResourceIfChanged = useCallback(
-    (r: WithId<T> | undefined) => {
-      if (!deepEquals(r, resource)) {
-        setResource(r);
-      }
-    },
-    [resource]
-  );
+  // Update during render, not in an effect, so a changed input never returns the previous input's result
+  let current = state;
+  const nextState = getInitialState(medplum, value);
+  if (!isCurrent(state, nextState)) {
+    current = nextState;
+    setState(nextState);
+  }
 
   useEffect(() => {
-    let subscribed = true;
-
-    const newValue = getInitialResource(medplum, value);
-    if (!newValue && isReference(value)) {
-      medplum
-        .readReference(value as Reference<T>)
-        .then((r) => {
-          if (subscribed) {
-            setResourceIfChanged(r);
-          }
-        })
-        .catch((err) => {
-          if (subscribed) {
-            setResourceIfChanged(undefined);
-            if (setOutcome) {
-              setOutcome(normalizeOperationOutcome(err));
-            }
-          }
-        });
-    } else {
-      setResourceIfChanged(newValue);
+    const initialState = getInitialState(medplum, value);
+    if (!initialState.status.loading) {
+      return undefined;
     }
 
-    return (() => (subscribed = false)) as () => void;
-  }, [medplum, value, setResourceIfChanged, setOutcome]);
+    let subscribed = true;
+    const setStateIfChanged = (next: ResourceState<T>): void => {
+      if (subscribed) {
+        setState((prev) => (deepEquals(prev, next) ? prev : next));
+      }
+    };
+    const { reference } = initialState;
+    medplum
+      .readReference(value as Reference<T>)
+      .then((resource) => setStateIfChanged({ reference, resource, status: { loading: false, outcome: allOk } }))
+      .catch((err) =>
+        setStateIfChanged({
+          reference,
+          resource: undefined,
+          status: { loading: false, outcome: normalizeOperationOutcome(err) },
+        })
+      );
 
-  return resource;
+    return () => {
+      subscribed = false;
+    };
+  }, [medplum, value]);
+
+  return [current.resource, current.status];
 }
 
 /**
- * Returns the initial resource value based on the input value.
- * If the input value is a resource, returns the resource.
- * If the input value is a reference to a resource available in the cache, returns the resource.
- * Otherwise, returns undefined.
+ * Returns true if the current state still holds for the input value's synchronous state.
+ * @param state - The current state.
+ * @param next - The synchronous state for the current input value.
+ * @returns True if the current state can be kept.
+ */
+function isCurrent<T extends Resource>(state: ResourceState<T>, next: ResourceState<T>): boolean {
+  if (state.reference !== next.reference) {
+    return false;
+  }
+  if (next.status.loading) {
+    // Same reference, not cached: keep the current result while the effect reads it again
+    return true;
+  }
+  return state.resource === next.resource || deepEquals(state.resource, next.resource);
+}
+
+/**
+ * Returns the state that can be determined synchronously from the input value.
+ * A resource, or a reference to a cached resource, resolves immediately.
+ * Any other reference is loading until it is read from the server.
  * @param medplum - The medplum client.
  * @param value - The resource or reference to resource.
- * @returns An initial resource if available; undefined otherwise.
+ * @returns The initial state for the input value.
  */
-function getInitialResource<T extends Resource>(
+function getInitialState<T extends Resource>(
   medplum: MedplumClient,
   value: Reference<T> | Partial<T> | undefined
-): WithId<T> | undefined {
-  if (value) {
-    if (isResource(value)) {
-      return value as WithId<T>;
-    }
-
-    if (isReference(value)) {
-      return medplum.getCachedReference(value as Reference<T>);
-    }
+): ResourceState<T> {
+  if (isResource(value)) {
+    return { reference: undefined, resource: value as WithId<T>, status: { loading: false, outcome: allOk } };
   }
 
-  return undefined;
+  if (isReference(value) && value.reference) {
+    const reference = value.reference;
+    const cached = medplum.getCachedReference(value as Reference<T>);
+    if (cached) {
+      return { reference, resource: cached, status: { loading: false, outcome: allOk } };
+    }
+    return { reference, resource: undefined, status: { loading: true, outcome: undefined } };
+  }
+
+  return { reference: undefined, resource: undefined, status: { loading: false, outcome: undefined } };
 }

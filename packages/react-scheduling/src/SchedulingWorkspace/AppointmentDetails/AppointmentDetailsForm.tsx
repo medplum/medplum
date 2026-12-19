@@ -74,7 +74,7 @@ export function AppointmentDetailsForm(props: AppointmentDetailsFormProps): JSX.
   } = props;
   const medplum = useMedplum();
 
-  const service = useResource(extractServiceTypeReferences(appointment.serviceType)[0]);
+  const [service] = useResource(extractServiceTypeReferences(appointment.serviceType)[0]);
   const requirements = useMemo(() => getSchedulingRequirements(service), [service]);
 
   const [values, setValues] = useState<BookingRequirementValues>(() => readRequirementValues(appointment));

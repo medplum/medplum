@@ -15,7 +15,7 @@ type KeyedPayload = { key: number; item: CommunicationPayload };
 export function CommunicationPayloadPage(): JSX.Element | null {
   const medplum = useMedplum();
   const { resourceType, id } = useParams() as { resourceType: ResourceType; id: string };
-  const communication = useResource<Communication>({ reference: resourceType + '/' + id });
+  const [communication] = useResource<Communication>({ reference: resourceType + '/' + id });
   const keyCounter = useRef(0);
   const [payload, setPayload] = useState<KeyedPayload[]>([]);
 

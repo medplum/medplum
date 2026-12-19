@@ -34,7 +34,7 @@ export function ResourceTable(props: ResourceTableProps): JSX.Element | null {
   const { profileUrl } = props;
   const medplum = useMedplum();
   const accessPolicy = medplum.getAccessPolicy();
-  const value = useResource(props.value);
+  const [value] = useResource(props.value);
   const [schemaLoaded, setSchemaLoaded] = useState(false);
 
   useEffect(() => {

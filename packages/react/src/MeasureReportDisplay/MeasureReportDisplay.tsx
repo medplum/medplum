@@ -11,7 +11,7 @@ export interface MeasureReportDisplayProps {
 }
 
 export function MeasureReportDisplay(props: MeasureReportDisplayProps): JSX.Element | null {
-  const report = useResource(props.measureReport);
+  const [report] = useResource(props.measureReport);
   const [measure] = useSearchOne('Measure', { url: report?.measure });
 
   if (!report) {

@@ -19,14 +19,14 @@ interface FaxDetailPanelProps {
 }
 
 export function FaxDetailPanel({ fax, onFaxChange }: FaxDetailPanelProps): JSX.Element {
-  const patient = useResource(fax.subject);
+  const [patient] = useResource(fax.subject);
   const [assignModalOpened, setAssignModalOpened] = useState(false);
   const [forwardModalOpened, setForwardModalOpened] = useState(false);
 
   // The faxed document can be carried either directly as a contentAttachment (inbound and
   // forwarded faxes) or as a contentReference to a DocumentReference (newly uploaded faxes).
   const directAttachment = fax.payload?.find((p) => p.contentAttachment)?.contentAttachment;
-  const documentReference = useResource(
+  const [documentReference] = useResource(
     fax.payload?.find((p) => p.contentReference)?.contentReference as Reference<DocumentReference> | undefined
   );
   const attachment = directAttachment ?? documentReference?.content?.[0]?.attachment;
@@ -203,7 +203,7 @@ interface FaxMetadataProps {
 const METADATA_LABEL_WIDTH = 150;
 
 function FaxMetadata({ fax, isInbound, originatingFaxNumber, patient }: FaxMetadataProps): JSX.Element {
-  const recipient = useResource(fax.recipient?.[0]) as Organization | undefined;
+  const recipient = useResource(fax.recipient?.[0])[0] as Organization | undefined;
 
   const recipientName = recipient?.name !== 'Fax Recipient' ? recipient?.name : undefined;
   const recipientFaxNumber =

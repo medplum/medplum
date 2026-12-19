@@ -32,7 +32,7 @@ function PatientPill({
   patient: Patient | Reference<Patient>;
   onRemove: () => void;
 }): JSX.Element {
-  const resource = useResource(patient);
+  const [resource] = useResource(patient);
   const patientName = resource ? getDisplayString(resource) : '';
   return (
     <div className={classes.chatAttachmentPill}>

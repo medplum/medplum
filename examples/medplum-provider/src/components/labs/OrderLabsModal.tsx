@@ -100,14 +100,14 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
   const medplum = useMedplum();
   const { patientId } = useParams();
   const [requester, setRequester] = useState<Practitioner | undefined>(medplum.getProfile() as Practitioner);
-  const defaultPatientResource = useResource(defaultPatient);
+  const [defaultPatientResource] = useResource(defaultPatient);
   const [patient, setPatient] = useState<Patient | undefined>(defaultPatientResource);
   const [requestingLocation, setRequestingLocation] = useState<Organization | undefined>();
   const [draftDefaults, setDraftDefaults] = useState<LabOrderDraftDefaults | undefined>();
   const tests = defaultTests ?? draftDefaults?.tests;
   const performingLab = defaultPerformingLab ?? draftDefaults?.performingLab;
-  const encounterResource = useResource(encounter ?? draftDefaults?.encounter);
-  const taskResource = useResource(task ?? draftDefaults?.task);
+  const [encounterResource] = useResource(encounter ?? draftDefaults?.encounter);
+  const [taskResource] = useResource(task ?? draftDefaults?.task);
   const labOrderReturn = useHealthGorillaLabOrder({
     patient,
     requester,

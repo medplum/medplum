@@ -4,7 +4,7 @@ import { ActionIcon, Box, Divider, Flex, Group, Menu, Skeleton, Stack, Text } fr
 import { showNotification } from '@mantine/notifications';
 import type { MedplumClient, WithId } from '@medplum/core';
 import { formatDate, formatHumanName, normalizeErrorString, resolveId } from '@medplum/core';
-import type { OperationOutcome, Patient, Reference, Resource } from '@medplum/fhirtypes';
+import type { Patient, Reference, Resource } from '@medplum/fhirtypes';
 import { useMedplum, usePatientSummaryData, useResource, useResourceModified } from '@medplum/react-hooks';
 import { IconDots, IconReload } from '@tabler/icons-react';
 import type { JSX, ReactNode } from 'react';
@@ -28,8 +28,7 @@ export interface PatientSummaryProps {
 export function PatientSummary(props: PatientSummaryProps): JSX.Element | null {
   const medplum = useMedplum();
   const { patient: propsPatient, onClickResource, onRequestLabs, headerMenuItems, headerLink, onEditPatient } = props;
-  const [patientOutcome, setPatientOutcome] = useState<OperationOutcome | undefined>();
-  const resolvedPatient = useResource(propsPatient, setPatientOutcome);
+  const [resolvedPatient, { loading: patientLoading }] = useResource(propsPatient);
   const [modifiedPatient, setModifiedPatient] = useState<WithId<Patient> | undefined>();
   const [createdDate, setCreatedDate] = useState<string | undefined>();
 
@@ -70,7 +69,7 @@ export function PatientSummary(props: PatientSummaryProps): JSX.Element | null {
   }, [propsPatient, medplum]);
 
   if (!patient) {
-    return patientOutcome ? null : <PatientSummarySkeleton sections={Math.max(sections.length - 1, 1)} />;
+    return patientLoading ? <PatientSummarySkeleton sections={Math.max(sections.length - 1, 1)} /> : null;
   }
 
   const headerContent = (

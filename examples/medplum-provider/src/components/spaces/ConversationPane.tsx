@@ -587,7 +587,7 @@ function getMethodColor(method: string | undefined): string {
 }
 
 function PatientContextBubble({ patient }: { patient: Patient | Reference<Patient> }): JSX.Element {
-  const resource = useResource(patient);
+  const [resource] = useResource(patient);
   return (
     <div className={classes.contextBubble}>
       <Group gap={4} wrap="nowrap">
