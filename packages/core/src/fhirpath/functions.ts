@@ -361,11 +361,17 @@ export const functions: Record<string, FhirPathFunction> = {
     const result: TypedValue[] = [];
     const seen = new Set<unknown>();
     let current = input;
-    while (current.length > 0) {
+    for (let depth = 1; current.length > 0; depth++) {
+      if (depth > MAX_REPEAT_DEPTH) {
+        throw new Error(`repeat() exceeded ${MAX_REPEAT_DEPTH} iterations`);
+      }
       const next: TypedValue[] = [];
       for (const item of functions.select(context, current, criteria)) {
         const key = typeof item.value === 'object' ? JSON.stringify(item.value) : item.value;
         if (!seen.has(key)) {
+          if (result.length >= MAX_REPEAT_RESULTS) {
+            throw new Error(`repeat() exceeded ${MAX_REPEAT_RESULTS} results`);
+          }
           seen.add(key);
           result.push(item);
           next.push(item);
@@ -2143,27 +2149,59 @@ export const functions: Record<string, FhirPathFunction> = {
  */
 
 /**
+ * Limits that stop repeat() from running away when the projection keeps producing new values,
+ * e.g. 'a'.repeat($this & 'a'). Real FHIR trees are far shallower and smaller.
+ */
+const MAX_REPEAT_DEPTH = 1000;
+const MAX_REPEAT_RESULTS = 100_000;
+
+/**
  * Appends the immediate child nodes of a FHIRPath node to the result array.
  * @param result - The array to append to.
  * @param item - The parent node.
  */
 function appendChildren(result: TypedValue[], item: TypedValue): void {
-  // Primitives with extensions are wrapped in String/Number/Boolean objects, which have no child elements
-  if (typeof item.value?.valueOf() !== 'object') {
+  const obj = item.value;
+  if (typeof obj !== 'object' || obj === null) {
+    // Plain primitives have no children
     return;
   }
-  for (const key in item.value) {
-    if (key === 'resourceType' || key.startsWith('_')) {
+  if (typeof obj.valueOf() !== 'object') {
+    // Primitives with an id or extensions are wrapped in String/Number/Boolean objects; those are their only children
+    appendProperty(result, item, 'id');
+    appendProperty(result, item, 'extension');
+    return;
+  }
+  for (const key in obj) {
+    if (key === 'resourceType') {
       continue;
     }
-    const value = getTypedPropertyValue(item, key);
-    if (Array.isArray(value)) {
-      for (const v of value) {
-        result.push(v);
+    if (key.startsWith('_')) {
+      // Primitive extensions are merged into the primitive's value, so only visit "_foo" when "foo" is absent
+      const name = key.slice(1);
+      if (!(name in obj)) {
+        appendProperty(result, item, name);
       }
-    } else if (value) {
-      result.push(value);
+      continue;
     }
+    appendProperty(result, item, key);
+  }
+}
+
+/**
+ * Appends the typed values of one property of a FHIRPath node to the result array.
+ * @param result - The array to append to.
+ * @param item - The parent node.
+ * @param key - The property name.
+ */
+function appendProperty(result: TypedValue[], item: TypedValue, key: string): void {
+  const value = getTypedPropertyValue(item, key);
+  if (Array.isArray(value)) {
+    for (const v of value) {
+      result.push(v);
+    }
+  } else if (value) {
+    result.push(value);
   }
 }
 

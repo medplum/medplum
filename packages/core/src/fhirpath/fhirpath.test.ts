@@ -3226,9 +3226,30 @@ describe('FHIRPath Test Suite', () => {
   });
 
   describe('testChildren', () => {
-    test('primitive with extension has no children', () => {
-      const resource = { resourceType: 'Patient', gender: 'male', _gender: { id: 'x' } };
-      expect(evalFhirPath('Patient.descendants()', resource)).toStrictEqual(['male']);
+    const dataAbsent = { url: 'http://hl7.org/fhir/StructureDefinition/data-absent-reason', valueCode: 'unknown' };
+
+    test('primitive id and extensions are its children', () => {
+      const resource = { resourceType: 'Patient', gender: 'male', _gender: { id: 'x', extension: [dataAbsent] } };
+      expect(evalFhirPath('Patient.gender.children().count()', resource)).toStrictEqual([2]);
+      expect(evalFhirPath('Patient.descendants().ofType(Extension).valueCode', resource)).toStrictEqual(['unknown']);
+    });
+
+    test('extension-only primitive is a child', () => {
+      const resource = { resourceType: 'Patient', _birthDate: { extension: [dataAbsent] } };
+      expect(evalFhirPath('Patient.children().extension.valueCode', resource)).toStrictEqual(['unknown']);
+    });
+  });
+
+  describe('testRepeatLimits', () => {
+    test('runaway projections throw', () => {
+      expect(() => evalFhirPath("'a'.repeat($this & 'a')", patient)).toThrow('repeat() exceeded 1000 iterations');
+      expect(() => evalFhirPath("'a'.repeat(($this & 'a') | ($this & 'b'))", patient)).toThrow(
+        'repeat() exceeded 100000 results'
+      );
+    });
+
+    test('bounded projections complete', () => {
+      expect(evalFhirPath('(1).repeat(iif($this < 500, $this + 1, {})).count()', patient)).toStrictEqual([499]);
     });
   });
 
