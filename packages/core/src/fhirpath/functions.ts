@@ -1769,21 +1769,7 @@ export const functions: Record<string, FhirPathFunction> = {
   children: (_context: AtomContext, input: TypedValue[]): TypedValue[] => {
     const result: TypedValue[] = [];
     for (const item of input) {
-      // Primitives with extensions are wrapped in String/Number/Boolean objects, which have no child elements
-      if (typeof item.value?.valueOf() !== 'object') {
-        continue;
-      }
-      for (const key of Object.keys(item.value)) {
-        if (key === 'resourceType' || key.startsWith('_')) {
-          continue;
-        }
-        const value = getTypedPropertyValue(item, key);
-        if (Array.isArray(value)) {
-          result.push(...value);
-        } else if (value) {
-          result.push(value);
-        }
-      }
+      appendChildren(result, item);
     }
     return result;
   },
@@ -1797,11 +1783,12 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns The descendant nodes.
    */
   descendants: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
-    const result: TypedValue[] = [];
-    let current = functions.children(context, input);
-    while (current.length > 0) {
-      result.push(...current);
-      current = functions.children(context, current);
+    const result = functions.children(context, input);
+    // Breadth-first: the result array doubles as the queue of nodes to expand.
+    // An index loop, because for-of over the growing array is ~50% slower on large resources.
+    // eslint-disable-next-line @typescript-eslint/prefer-for-of
+    for (let i = 0; i < result.length; i++) {
+      appendChildren(result, result[i]);
     }
     return result;
   },
@@ -2154,6 +2141,31 @@ export const functions: Record<string, FhirPathFunction> = {
 /*
  * Helper utilities
  */
+
+/**
+ * Appends the immediate child nodes of a FHIRPath node to the result array.
+ * @param result - The array to append to.
+ * @param item - The parent node.
+ */
+function appendChildren(result: TypedValue[], item: TypedValue): void {
+  // Primitives with extensions are wrapped in String/Number/Boolean objects, which have no child elements
+  if (typeof item.value?.valueOf() !== 'object') {
+    return;
+  }
+  for (const key in item.value) {
+    if (key === 'resourceType' || key.startsWith('_')) {
+      continue;
+    }
+    const value = getTypedPropertyValue(item, key);
+    if (Array.isArray(value)) {
+      for (const v of value) {
+        result.push(v);
+      }
+    } else if (value) {
+      result.push(value);
+    }
+  }
+}
 
 function applyStringFunc<T>(
   func: (str: string, ...args: unknown[]) => T | undefined,
