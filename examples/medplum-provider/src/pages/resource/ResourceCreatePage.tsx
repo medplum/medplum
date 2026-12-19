@@ -56,7 +56,7 @@ function getResourceTypeFromPath(pathname: string): ResourceType | undefined {
 export function ResourceCreatePage(): JSX.Element {
   const medplum = useMedplum();
   const [outcome, setOutcome] = useState<OperationOutcome | undefined>();
-  const [patient, , patientOutcome] = usePatient({ ignoreMissingPatientId: true });
+  const [patient, { outcome: patientOutcome }] = usePatient({ ignoreMissingPatientId: true });
   const patientError = patientOutcome && !isOk(patientOutcome) ? patientOutcome : undefined;
   const navigate = useNavigate();
   const params = useParams() as { patientId?: string; resourceType?: ResourceType };

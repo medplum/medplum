@@ -26,7 +26,7 @@ export function PatientPage(): JSX.Element {
   const navigate = useNavigate();
   const medplum = useMedplum();
   const membership = medplum.getProjectMembership();
-  const [patient, , outcome] = usePatient();
+  const [patient, { outcome }] = usePatient();
   const [isLabsModalOpen, setIsLabsModalOpen] = useState(false);
   const { headerMenuItems, actionsModals, openEditModal } = usePatientActionsMenu(patient);
   const PharmacyDialogComponent = usePharmacyDialog();

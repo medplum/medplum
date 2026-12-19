@@ -23,7 +23,7 @@ function getTabFromLocation(location: Location): PatientPageTabInfo | undefined 
 export function PatientPage(): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
-  const [patient, , outcome] = usePatient();
+  const [patient, { outcome }] = usePatient();
   const [currentTab, setCurrentTab] = useState<string>(() => {
     return (getTabFromLocation(location) ?? PatientPageTabs[0]).id;
   });

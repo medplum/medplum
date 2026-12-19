@@ -38,7 +38,7 @@ export const TaskDetailsModal = (props: TaskDetailsModalProps): JSX.Element => {
   const navigate = useNavigate();
   const location = useLocation();
   const author = useMedplumProfile();
-  const [taskResource, , taskOutcome] = useResource(taskProp);
+  const [taskResource, { outcome: taskOutcome }] = useResource(taskProp);
   const [task, setTask] = useState<WithId<Task> | undefined>(undefined);
   const [practitioner, setPractitioner] = useState<Practitioner | undefined>();
   const [dueDate, setDueDate] = useState<string | undefined>();

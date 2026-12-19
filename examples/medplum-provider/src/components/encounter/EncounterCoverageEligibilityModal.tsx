@@ -362,7 +362,7 @@ interface CheckEligibilityButtonProps {
  */
 function CheckEligibilityButton(props: CheckEligibilityButtonProps): JSX.Element {
   const { loading, disabled, practitionerName, defaultBillingOrganization, serviceTypes, onCheck } = props;
-  const [defaultOrganization, resolvingDefault] = useResource(defaultBillingOrganization);
+  const [defaultOrganization, { loading: resolvingDefault }] = useResource(defaultBillingOrganization);
   const [pickerOpened, setPickerOpened] = useState(false);
   const [chosenOrganization, setChosenOrganization] = useState<Organization>();
   const [chosenCodes, setChosenCodes] = useState<string[]>([]);

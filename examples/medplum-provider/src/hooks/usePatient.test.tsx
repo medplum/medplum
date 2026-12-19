@@ -73,11 +73,11 @@ describe('usePatient', () => {
     const { result } = renderHook(() => usePatient(), { wrapper });
 
     await waitFor(() => {
-      expect(result.current[1]).toBe(false);
+      expect(result.current[1].loading).toBe(false);
     });
 
     expect(result.current[0]).toBeUndefined();
-    expect(result.current[2]?.issue?.[0]?.code).toBe('not-found');
+    expect(result.current[1].outcome?.issue?.[0]?.code).toBe('not-found');
   });
 
   test('handles patient reference correctly', async () => {

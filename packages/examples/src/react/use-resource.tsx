@@ -11,7 +11,7 @@ import { useEffect } from 'react';
 
 // start-block basic
 export function PatientDetails({ patient }: { patient: Reference<Patient> }): JSX.Element | null {
-  const [resource, loading, outcome] = useResource(patient);
+  const [resource, { loading, outcome }] = useResource(patient);
 
   if (loading) {
     return <Loader />;
@@ -28,7 +28,7 @@ export function PatientDetails({ patient }: { patient: Reference<Patient> }): JS
 
 // start-block optional
 export function TaskOwner({ task }: { task: Task }): JSX.Element {
-  const [owner, loading] = useResource(task.owner);
+  const [owner, { loading }] = useResource(task.owner);
 
   if (!task.owner) {
     return <Text c="dimmed">Unassigned</Text>;
@@ -43,7 +43,7 @@ export function TaskOwner({ task }: { task: Task }): JSX.Element {
 
 // start-block notFound
 export function PractitionerName({ practitioner }: { practitioner: Reference<Practitioner> }): JSX.Element {
-  const [resource, loading, outcome] = useResource(practitioner);
+  const [resource, { loading, outcome }] = useResource(practitioner);
 
   if (loading) {
     return <Loader size="xs" />;
@@ -66,8 +66,8 @@ interface StartVisitButtonProps {
 }
 
 export function StartVisitButton(props: StartVisitButtonProps): JSX.Element {
-  const [patient, patientLoading] = useResource(props.patient);
-  const [encounter, encounterLoading] = useResource(props.encounter);
+  const [patient, { loading: patientLoading }] = useResource(props.patient);
+  const [encounter, { loading: encounterLoading }] = useResource(props.encounter);
 
   return (
     <Button
@@ -83,7 +83,7 @@ export function StartVisitButton(props: StartVisitButtonProps): JSX.Element {
 
 // start-block sideEffect
 export function useTaskWithErrorNotification(task: Reference<Task>): Task | undefined {
-  const [resource, , outcome] = useResource(task);
+  const [resource, { outcome }] = useResource(task);
 
   useEffect(() => {
     if (outcome && !isOk(outcome)) {

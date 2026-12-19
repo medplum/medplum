@@ -109,7 +109,7 @@ function HealthcareServiceSchedulingForm({ service }: HealthcareServiceSchedulin
 
 export function ResourceSchedulingPage(): JSX.Element | null {
   const { resourceType, id } = useParams() as { resourceType: ResourceType | undefined; id: string | undefined };
-  const [resource, loading, outcome] = useResource({ reference: `${resourceType}/${id}` });
+  const [resource, { loading, outcome }] = useResource({ reference: `${resourceType}/${id}` });
 
   if (resourceType !== 'HealthcareService') {
     return (

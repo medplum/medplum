@@ -28,7 +28,7 @@ export interface PatientSummaryProps {
 export function PatientSummary(props: PatientSummaryProps): JSX.Element | null {
   const medplum = useMedplum();
   const { patient: propsPatient, onClickResource, onRequestLabs, headerMenuItems, headerLink, onEditPatient } = props;
-  const [resolvedPatient, , patientOutcome] = useResource(propsPatient);
+  const [resolvedPatient, { outcome: patientOutcome }] = useResource(propsPatient);
   const [modifiedPatient, setModifiedPatient] = useState<WithId<Patient> | undefined>();
   const [createdDate, setCreatedDate] = useState<string | undefined>();
 

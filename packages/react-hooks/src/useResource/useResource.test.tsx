@@ -3,7 +3,7 @@
 import { createReference, getReferenceString } from '@medplum/core';
 import type { Reference, Resource, ServiceRequest } from '@medplum/fhirtypes';
 import { DrAliceSmith, HomerSimpson, MockClient } from '@medplum/mock';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { JSX, ReactNode } from 'react';
 import { useRef, useState } from 'react';
 import { MemoryRouter } from 'react-router';
@@ -17,7 +17,7 @@ interface TestComponentProps {
 }
 
 function TestComponent(props: TestComponentProps): JSX.Element {
-  const [resource, loading, outcome] = useResource(props.value);
+  const [resource, { loading, outcome }] = useResource(props.value);
   const renderCount = useRef(0);
   const maxRenders = props.maxRenders ?? 5;
   if (typeof maxRenders === 'number' && maxRenders > 0) {
@@ -140,7 +140,7 @@ describe('useResource', () => {
       const medplum = new MockClient({ cacheTime });
       const renders: { input?: string; resource?: string; loading: boolean; code?: string }[] = [];
       function Probe({ input }: { input?: string }): null {
-        const [resource, loading, outcome] = useResource(input ? { reference: input } : undefined);
+        const [resource, { loading, outcome }] = useResource(input ? { reference: input } : undefined);
         renders.push({
           input,
           resource: resource && getReferenceString(resource),
@@ -204,6 +204,22 @@ describe('useResource', () => {
       await waitFor(() => expect(screen.getByTestId('test-component').innerHTML).toContain('Practitioner'));
       expect(screen.getByTestId('loading').innerHTML).toBe('false');
       expect(readReference).toHaveBeenCalledTimes(1);
+    });
+
+    test('Status keeps its identity until it changes', async () => {
+      const medplum = new MockClient({ cacheTime });
+      const readReference = vi.spyOn(medplum, 'readReference');
+      const { result, rerender } = renderHook((value: Reference) => useResource(value), {
+        initialProps: { reference: `Patient/${HomerSimpson.id}` },
+        wrapper: ({ children }) => <MedplumProvider medplum={medplum}>{children}</MedplumProvider>,
+      });
+      await waitFor(() => expect(result.current[1].loading).toBe(false));
+      const status = result.current[1];
+
+      // A new object for the same reference re-reads it when uncached
+      rerender({ reference: `Patient/${HomerSimpson.id}` });
+      await act(() => Promise.allSettled(readReference.mock.results.map((r) => r.value)));
+      expect(result.current[1]).toBe(status);
     });
 
     test('Responds to value change', async () => {

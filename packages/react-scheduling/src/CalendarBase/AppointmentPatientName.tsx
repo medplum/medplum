@@ -19,7 +19,7 @@ export interface AppointmentPatientNameProps {
  */
 export function AppointmentPatientName(props: AppointmentPatientNameProps): JSX.Element {
   const actor = getPatientParticipant(props.appointment)?.actor;
-  const [patient, , outcome] = useResource(actor);
+  const [patient, { outcome }] = useResource(actor);
   if (!actor?.reference) {
     return <>No Patient</>;
   }

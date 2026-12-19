@@ -42,7 +42,7 @@ describe('TaskDetailsModal', () => {
   };
 
   const setup = (onUpdateTask?: (task: WithId<Task>) => void): ReturnType<typeof render> => {
-    vi.spyOn(usePatientModule, 'usePatient').mockReturnValue([mockPatient, false, allOk]);
+    vi.spyOn(usePatientModule, 'usePatient').mockReturnValue([mockPatient, { loading: false, outcome: allOk }]);
 
     return render(
       <MemoryRouter initialEntries={['/Patient/patient-123/Encounter/encounter-123/Task/task-123']}>

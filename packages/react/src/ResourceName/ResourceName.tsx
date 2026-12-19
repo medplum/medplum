@@ -15,7 +15,7 @@ export interface ResourceNameProps extends TextProps {
 
 export function ResourceName(props: ResourceNameProps): JSX.Element | null {
   const { value, link, ...rest } = props;
-  const [resource, , outcome] = useResource(value);
+  const [resource, { outcome }] = useResource(value);
   let text: string;
 
   if (outcome && !isOk(outcome)) {

@@ -7,7 +7,7 @@ Most users will want the full Medplum React Component Library, `@medplum/react`.
 ## Key Features
 
 - [`useMedplum`](#usemedplum) - handles shared global instance of `MedplumClient`
-- `useResource` - reads a resource by reference with intelligent caching; returns `[resource, loading, outcome]`
+- `useResource` - reads a resource by reference with intelligent caching; returns `[resource, { loading, outcome }]`
 - `useSearch` - performs a FHIR search with intelligent state management
 - [`useSubscription`](#usesubscription) - subscribes to a FHIR search criteria and calls a given callback upon receiving a relevant notification
 

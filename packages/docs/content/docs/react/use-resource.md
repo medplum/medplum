@@ -2,31 +2,35 @@
 id: use-resource
 title: useResource Hook
 weight: 38
-description: Resolve a FHIR resource or reference in a React component, and handle loading and errors with the returned tuple.
+description: Resolve a FHIR resource or reference in a React component, and handle loading and errors with the returned status.
 ---
 
 `useResource` takes a FHIR resource or a `Reference` and returns the resolved resource. It reads a reference through the shared `MedplumClient`, so a resource that is already in the client's cache resolves without a request.
 
 ```tsx
-const [resource, loading, outcome] = useResource(reference);
+const [resource, { loading, outcome }] = useResource(reference);
 ```
 
-| Element    | Type                            | Meaning                                                                                 |
+The hook returns a two-element tuple: the resource, then a status object with `loading` and `outcome`.
+
+| Value      | Type                            | Meaning                                                                                 |
 | ---------- | ------------------------------- | --------------------------------------------------------------------------------------- |
 | `resource` | `WithId<T> \| undefined`        | The resolved resource. `undefined` while loading, after an error, or with no value.     |
 | `loading`  | `boolean`                       | `true` while the reference is being read from the server.                               |
 | `outcome`  | `OperationOutcome \| undefined` | `allOk` once the resource resolves, the error if the read fails, otherwise `undefined`. |
 
-The tuple matches the shape of [`useSearch`, `useSearchOne`, and `useSearchResources`](/docs/react/building-an-application#search-and-display-data). Name the elements whatever suits the component, and skip the ones it does not need: `const [patient] = useResource(ref)` or `const [, loading] = useResource(ref)`.
+Name the resource whatever suits the component, and take only the status fields it needs: `const [patient] = useResource(ref)` or `const [, { loading }] = useResource(ref)`. Rename fields when a component reads several resources: `const [patient, { loading: patientLoading }] = useResource(ref)`.
+
+The status object keeps its identity until the result changes, so it can be passed to a child or used as an effect dependency without causing extra work.
 
 ## How `loading` behaves
 
-| Input                                 | First render                    | After the read                                            |
-| ------------------------------------- | ------------------------------- | --------------------------------------------------------- |
-| A resource                            | `[resource, false, allOk]`      | No read is made                                           |
-| A reference to a cached resource      | `[resource, false, allOk]`      | No read is made                                           |
-| A reference that is not cached        | `[undefined, true, undefined]`  | `[resource, false, allOk]` or `[undefined, false, error]` |
-| `undefined`, or no `reference` string | `[undefined, false, undefined]` | No read is made                                           |
+| Input                                 | First render                                          | After the read                                                                                        |
+| ------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| A resource                            | `[resource, { loading: false, outcome: allOk }]`      | No read is made                                                                                       |
+| A reference to a cached resource      | `[resource, { loading: false, outcome: allOk }]`      | No read is made                                                                                       |
+| A reference that is not cached        | `[undefined, { loading: true, outcome: undefined }]`  | `[resource, { loading: false, outcome: allOk }]` or `[undefined, { loading: false, outcome: error }]` |
+| `undefined`, or no `reference` string | `[undefined, { loading: false, outcome: undefined }]` | No read is made                                                                                       |
 
 - **No flash of empty content:** `loading` is already `true` on the first render that needs a read, including the render right after the value changes, so a component never renders an empty state before the request starts.
 - **A different reference clears the result:** when the value changes to another reference, `resource` becomes `undefined` and `loading` becomes `true` until the new resource is read. No render returns one patient's data while the value refers to another patient.
@@ -74,7 +78,7 @@ To notify, log, or redirect when a read fails, run the side effect in a `useEffe
 ## Migrating from Medplum v5 {#migrating-from-v5}
 
 {{< warning title="Breaking change in Medplum v6" >}}
-In Medplum v5, `useResource` returned the resource alone and reported errors through an optional `setOutcome` callback. Starting in v6, it returns a `[resource, loading, outcome]` tuple and takes no callback.
+In Medplum v5, `useResource` returned the resource alone and reported errors through an optional `setOutcome` callback. Starting in v6, it returns a `[resource, { loading, outcome }]` tuple and takes no callback.
 {{< /warning >}}
 
 Destructure the first element where only the resource is needed:
@@ -96,7 +100,7 @@ const patient = useResource(reference, setOutcome);
 const loading = !patient && !outcome;
 
 // After
-const [patient, loading, outcome] = useResource(reference);
+const [patient, { loading, outcome }] = useResource(reference);
 ```
 
 The v5 callback received errors only, so code that treated any outcome as an error, such as `if (outcome) { ... }`, now needs `if (outcome && !isOk(outcome)) { ... }`, because a successful read returns `allOk`.

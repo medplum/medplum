@@ -87,7 +87,7 @@ export function ResourcePage(): JSX.Element | null {
   const medplum = useMedplum();
   const { resourceType, id } = useParams() as { resourceType: ResourceType; id: string };
   const reference = { reference: resourceType + '/' + id };
-  const [value, , outcome] = useResource(reference);
+  const [value, { outcome }] = useResource(reference);
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const isAdmin = medplum.isProjectAdmin() || medplum.isSuperAdmin();
   const tabs = getTabs(resourceType, { isAdmin });

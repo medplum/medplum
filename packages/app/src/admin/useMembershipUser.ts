@@ -13,6 +13,6 @@ export interface MembershipUser {
 
 export function useMembershipUser(membership: ProjectMembership): MembershipUser {
   const userRef = isReference<User>(membership.user, 'User') ? membership.user : undefined;
-  const [user, , outcome] = useResource<User>(userRef);
+  const [user, { outcome }] = useResource<User>(userRef);
   return { userRef, user, outcome };
 }
