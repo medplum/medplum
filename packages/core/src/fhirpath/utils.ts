@@ -755,7 +755,7 @@ export function isCalendarKeyword(unit: string): boolean {
 
 /**
  * Returns the unit of a quantity for checking whether two quantities have the same unit:
- * the UCUM code if present, otherwise the unit, with calendar keywords made singular ("{days}" is "{day}").
+ * the UCUM code if present, otherwise the unit, with calendar keywords made singular (`{days}` becomes `{day}`).
  * A quantity without a unit has the unit "1".
  * @param quantity - The quantity.
  * @returns The unit key.
