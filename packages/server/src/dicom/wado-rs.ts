@@ -220,19 +220,11 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
     return;
   }
 
-  // With a specific list of transfer syntaxes, every instance has to be checked before the response
-  // starts, because a 406 cannot be sent once the first part is written. Instances stored before
-  // DicomInstance.transferSyntaxUid was recorded are checked by reading the start of their file.
+  // Checked before the response starts, because a 406 cannot be sent once the first part is written
   if (accepted !== '*') {
-    for (let i = 0; i < instances.length; i++) {
-      let transferSyntaxUid = instances[i].transferSyntaxUid;
-      if (!transferSyntaxUid) {
-        const file = await openDicomFile(binaries[i] as Binary);
-        file.close();
-        transferSyntaxUid = file.transferSyntaxUid;
-      }
-      if (!transferSyntaxUid || !accepted.has(transferSyntaxUid)) {
-        res.status(406).json({ error: `Instance not available in an acceptable transfer syntax` });
+    for (const instance of instances) {
+      if (!instance.transferSyntaxUid || !accepted.has(instance.transferSyntaxUid)) {
+        res.status(406).json({ error: 'Instance not available in an acceptable transfer syntax' });
         return;
       }
     }
@@ -243,21 +235,20 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
   res.setHeader('Content-Type', `multipart/related; type="application/dicom"; boundary=${boundary}`);
   try {
     for (let i = 0; i < instances.length; i++) {
-      const file = await openDicomFile(binaries[i] as Binary);
+      const { transferSyntaxUid } = instances[i];
+      const partType = transferSyntaxUid
+        ? `application/dicom; transfer-syntax=${transferSyntaxUid}`
+        : 'application/dicom';
+      await writeResponse(res, Buffer.from(`--${boundary}\r\nContent-Type: ${partType}\r\n\r\n`));
+      const stream = await getBinaryStorage().readBinary(binaries[i] as Binary);
       try {
-        const transferSyntaxUid = instances[i].transferSyntaxUid ?? file.transferSyntaxUid;
-        const partType = transferSyntaxUid
-          ? `application/dicom; transfer-syntax=${transferSyntaxUid}`
-          : 'application/dicom';
-        await writeResponse(res, Buffer.from(`--${boundary}\r\nContent-Type: ${partType}\r\n\r\n`));
-        await writeResponse(res, file.head);
-        for await (const chunk of file.rest) {
+        for await (const chunk of stream) {
           await writeResponse(res, chunk);
         }
-        await writeResponse(res, Buffer.from('\r\n'));
       } finally {
-        file.close();
+        stream.destroy();
       }
+      await writeResponse(res, Buffer.from('\r\n'));
     }
     await writeResponse(res, Buffer.from(`--${boundary}--\r\n`));
     res.end();
@@ -276,101 +267,17 @@ async function writeResponse(res: Response, chunk: Buffer): Promise<void> {
   }
 }
 
-interface OpenDicomFile {
-  /** The transfer syntax from the file meta information, or undefined if the file has none. */
-  readonly transferSyntaxUid: string | undefined;
-  /** The bytes already read to find the transfer syntax. */
-  readonly head: Buffer;
-  /** The rest of the file. */
-  readonly rest: AsyncIterable<Buffer>;
-  readonly close: () => void;
-}
-
-/**
- * Opens a stored DICOM file and reads just enough of it to find its transfer syntax.
- *
- * DicomInstance.metadata omits the file meta information group (0002), so the transfer syntax is
- * only available from the file itself.
- *
- * @param binary - The stored DICOM file.
- * @returns The transfer syntax, the bytes read so far, and the rest of the file.
- */
-async function openDicomFile(binary: Binary): Promise<OpenDicomFile> {
-  const stream = await getBinaryStorage().readBinary(binary);
-  const iterator = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
-  let head = Buffer.alloc(0);
-  let transferSyntaxUid = readTransferSyntaxUid(head);
-  while (transferSyntaxUid === null && head.length < MAX_FILE_META_BYTES) {
-    const next = await iterator.next();
-    if (next.done) {
-      break;
-    }
-    head = Buffer.concat([head, Buffer.from(next.value)]);
-    transferSyntaxUid = readTransferSyntaxUid(head);
-  }
-  return {
-    transferSyntaxUid: transferSyntaxUid ?? undefined,
-    head,
-    rest: { [Symbol.asyncIterator]: () => iterator },
-    close: () => stream.destroy(),
-  };
-}
-
-const MAX_FILE_META_BYTES = 64 * 1024;
-
-// Explicit VR elements with a 4 byte length, after 2 reserved bytes (PS3.5 7.1.2)
-const LONG_LENGTH_VRS = new Set(['OB', 'OD', 'OF', 'OL', 'OV', 'OW', 'SQ', 'SV', 'UC', 'UN', 'UR', 'UT', 'UV']);
-
-/**
- * Reads the Transfer Syntax UID (0002,0010) from the start of a DICOM PS3.10 file.
- *
- * The file meta information is always Explicit VR Little Endian, after a 128 byte preamble and "DICM".
- *
- * @param buffer - The start of the file.
- * @returns The transfer syntax; undefined if the file has none; null if more bytes are needed.
- */
-export function readTransferSyntaxUid(buffer: Buffer): string | undefined | null {
-  if (buffer.length < 132) {
-    return null;
-  }
-  if (buffer.toString('latin1', 128, 132) !== 'DICM') {
-    return undefined;
-  }
-  let offset = 132;
-  for (;;) {
-    if (buffer.length < offset + 12) {
-      return null;
-    }
-    const group = buffer.readUInt16LE(offset);
-    const element = buffer.readUInt16LE(offset + 2);
-    if (group !== 0x0002 || element > 0x0010) {
-      return undefined;
-    }
-    const vr = buffer.toString('latin1', offset + 4, offset + 6);
-    const longLength = LONG_LENGTH_VRS.has(vr);
-    const length = longLength ? buffer.readUInt32LE(offset + 8) : buffer.readUInt16LE(offset + 6);
-    const valueOffset = offset + (longLength ? 12 : 8);
-    if (element === 0x0010) {
-      if (buffer.length < valueOffset + length) {
-        return null;
-      }
-      return buffer.toString('latin1', valueOffset, valueOffset + length).replace(/[\0 ]+$/, '');
-    }
-    offset = valueOffset + length;
-  }
-}
-
 /**
  * Parses the transfer syntaxes a WADO-RS client accepts for native DICOM instances.
  *
  * Each `multipart/related; type="application/dicom"` media range names at most one transfer
- * syntax, defaulting to Explicit VR Little Endian (PS3.18 8.7.3.5). A missing Accept header, or
+ * syntax, defaulting to Explicit VR Little Endian. A missing Accept header, or
  * a wildcard media range, is treated as a request for the default.
  *
  * @param accept - The Accept header.
  * @returns '*' for any transfer syntax, the set of acceptable UIDs, or undefined if none is acceptable.
  */
-export function parseAcceptedTransferSyntaxes(accept: string | undefined): '*' | Set<string> | undefined {
+function parseAcceptedTransferSyntaxes(accept: string | undefined): '*' | Set<string> | undefined {
   if (!accept) {
     return new Set([EXPLICIT_VR_LITTLE_ENDIAN]);
   }
