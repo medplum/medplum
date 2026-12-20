@@ -244,8 +244,12 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
     const rightValue = singleton(rightEvalResult)?.value;
 
     const leftType = leftEvalResult[0].type;
+    const isAddOrSubtract = this.operator === '+' || this.operator === '-';
+    if (isAddOrSubtract && leftType === PropertyType.time) {
+      throw new Error('Time arithmetic is not supported');
+    }
     if (
-      (this.operator === '+' || this.operator === '-') &&
+      isAddOrSubtract &&
       (leftType === PropertyType.date || leftType === PropertyType.dateTime || leftType === PropertyType.instant)
     ) {
       if (!isQuantity(rightValue)) {

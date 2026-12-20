@@ -3327,6 +3327,8 @@ describe('FHIRPath Test Suite', () => {
       expect(() => evalFhirPath("@1973-12-25 + 1 'a'", patient)).toThrow();
       expect(() => evalFhirPath("@1974-12-25 - 1 'cm'", patient)).toThrow();
       expect(() => evalFhirPath('@1974-12-25 + 7', patient)).toThrow();
+      expect(() => evalFhirPath('@T10:00 + 1 hour', patient)).toThrow();
+      expect(evalFhirPath('@T10:00 < @T11:00', patient)).toStrictEqual([true]);
     });
 
     test('toDate', () => {
