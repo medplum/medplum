@@ -152,6 +152,12 @@ export interface DicomInstance {
   numberOfFrames?: number;
 
   /**
+   * The transfer syntax of the stored DICOM file, from its file meta
+   * information (0002,0010).
+   */
+  transferSyntaxUid?: string;
+
+  /**
    * The DICOM metadata of the instance, typically stored as a JSON string
    * containing the DICOM tags and their values.
    */

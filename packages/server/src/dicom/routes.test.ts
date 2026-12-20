@@ -390,6 +390,7 @@ describe('DICOM Routes', () => {
     });
     const raw = await repo.readReference<Binary>(instance?.raw as Reference<Binary>);
     expect(raw.securityContext?.reference).toStrictEqual(getReferenceString(instance as DicomInstance));
+    expect(instance?.transferSyntaxUid).toBe('1.2.840.10008.1.2.1');
   });
 
   test('Create study with multiple instances in one request', async () => {
@@ -564,6 +565,20 @@ describe('DICOM Routes', () => {
     expect(parseMultipart(any)).toStrictEqual([
       { contentType: 'application/dicom; transfer-syntax=1.2.840.10008.1.2', body: file },
     ]);
+
+    // Instances stored before the transfer syntax was recorded fall back to the file header
+    const instance = (await repo.searchOne<DicomInstance>({
+      resourceType: 'DicomInstance',
+      filters: [{ code: 'sop-instance-uid', operator: Operator.EXACT, value: '1.2.826.0.1.3680043.10.543.202' }],
+    })) as DicomInstance;
+    await repo.patchResource('DicomInstance', instance.id as string, [{ op: 'remove', path: '/transferSyntaxUid' }]);
+    const legacy = await retrieve(`/dicomweb/studies/${studyUid}`, 'multipart/related; type="application/dicom"');
+    expect(legacy.status).toBe(406);
+    const legacyAny = await retrieve(
+      `/dicomweb/studies/${studyUid}`,
+      'multipart/related; type="application/dicom"; transfer-syntax=*'
+    );
+    expect(parseMultipart(legacyAny)[0].contentType).toBe('application/dicom; transfer-syntax=1.2.840.10008.1.2');
   });
 
   async function stow(files: Buffer[]): Promise<SuperAgentResponse> {

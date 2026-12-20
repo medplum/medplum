@@ -220,14 +220,18 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
     return;
   }
 
-  // With a specific list of transfer syntaxes, every file has to be checked before the response
-  // starts, because a 406 cannot be sent once the first part is written. That reads the start of
-  // each file twice; a stored transfer syntax on DicomInstance would avoid it.
+  // With a specific list of transfer syntaxes, every instance has to be checked before the response
+  // starts, because a 406 cannot be sent once the first part is written. Instances stored before
+  // DicomInstance.transferSyntaxUid was recorded are checked by reading the start of their file.
   if (accepted !== '*') {
-    for (const binary of binaries as Binary[]) {
-      const file = await openDicomFile(binary);
-      file.close();
-      if (!file.transferSyntaxUid || !accepted.has(file.transferSyntaxUid)) {
+    for (let i = 0; i < instances.length; i++) {
+      let transferSyntaxUid = instances[i].transferSyntaxUid;
+      if (!transferSyntaxUid) {
+        const file = await openDicomFile(binaries[i] as Binary);
+        file.close();
+        transferSyntaxUid = file.transferSyntaxUid;
+      }
+      if (!transferSyntaxUid || !accepted.has(transferSyntaxUid)) {
         res.status(406).json({ error: `Instance not available in an acceptable transfer syntax` });
         return;
       }
@@ -238,11 +242,12 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
   res.status(200);
   res.setHeader('Content-Type', `multipart/related; type="application/dicom"; boundary=${boundary}`);
   try {
-    for (const binary of binaries as Binary[]) {
-      const file = await openDicomFile(binary);
+    for (let i = 0; i < instances.length; i++) {
+      const file = await openDicomFile(binaries[i] as Binary);
       try {
-        const partType = file.transferSyntaxUid
-          ? `application/dicom; transfer-syntax=${file.transferSyntaxUid}`
+        const transferSyntaxUid = instances[i].transferSyntaxUid ?? file.transferSyntaxUid;
+        const partType = transferSyntaxUid
+          ? `application/dicom; transfer-syntax=${transferSyntaxUid}`
           : 'application/dicom';
         await writeResponse(res, Buffer.from(`--${boundary}\r\nContent-Type: ${partType}\r\n\r\n`));
         await writeResponse(res, file.head);

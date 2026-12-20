@@ -10995,6 +10995,22 @@
             }
           },
           {
+            "id" : "DicomInstance.transferSyntaxUid",
+            "path" : "DicomInstance.transferSyntaxUid",
+            "short" : "Transfer Syntax UID",
+            "definition" : "The transfer syntax of the stored DICOM file, from its file meta information (0002,0010).",
+            "min" : 0,
+            "max" : "1",
+            "type" : [{
+              "code" : "string"
+            }],
+            "base" : {
+              "path" : "DicomInstance.transferSyntaxUid",
+              "min" : 0,
+              "max" : "1"
+            }
+          },
+          {
             "id" : "DicomInstance.metadata",
             "path" : "DicomInstance.metadata",
             "definition" : "The DICOM metadata of the instance, typically stored as a JSON string containing the DICOM tags and their values.",

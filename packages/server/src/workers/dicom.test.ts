@@ -178,6 +178,9 @@ describe('DICOM Worker', () => {
     await execDicomJob(createJob(instance.id));
 
     expect(info).toHaveBeenCalledWith('No PixelData found in DICOM instance', { id: instance.id });
+    // Recorded even for instances without frames
+    const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
+    expect(updated.transferSyntaxUid).toBe('1.2.840.10008.1.2.4.50');
   });
 
   test('execDicomJob skips empty pixel data array', async () => {

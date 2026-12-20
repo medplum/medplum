@@ -168,6 +168,13 @@ export async function execDicomJob(job: Job<DicomJobData>): Promise<void> {
     }
 
     const naturalized = DicomMetaDictionary.naturalizeDataset({ ...meta, ...dict }) as Record<string, unknown>;
+    const transferSyntaxUid = naturalized.TransferSyntaxUID as string | undefined;
+    if (transferSyntaxUid && transferSyntaxUid !== resource.transferSyntaxUid) {
+      await systemRepo.patchResource('DicomInstance', id, [
+        { op: resource.transferSyntaxUid ? 'replace' : 'add', path: '/transferSyntaxUid', value: transferSyntaxUid },
+      ]);
+    }
+
     const pixelData = naturalized.PixelData;
     if (!pixelData) {
       log.info('No PixelData found in DICOM instance', { id });
@@ -179,7 +186,6 @@ export async function execDicomJob(job: Job<DicomJobData>): Promise<void> {
       return;
     }
 
-    const transferSyntaxUid = naturalized.TransferSyntaxUID as string | undefined;
     const contentType = getContentTypeForTransferSyntax(transferSyntaxUid);
     // The frames are as readable as the file they come from
     const securityContext = binary.securityContext ?? createReference(resource);

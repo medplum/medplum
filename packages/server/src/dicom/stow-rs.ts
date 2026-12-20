@@ -23,6 +23,11 @@ const { AsyncDicomReader } = async;
 const { DicomMetaDictionary } = data;
 const { DicomMetadataListener } = utilities;
 
+interface ParsedDicomMetadata {
+  readonly dict: DcmjsDicomDict;
+  readonly transferSyntaxUid: string | undefined;
+}
+
 /**
  * Handles a DICOMweb STOW-RS "Store Transaction" request.
  *
@@ -42,9 +47,9 @@ export async function handleStoreInstances(req: Request, res: Response): Promise
   const repo = ctx.repo;
 
   /** One entry per instance: its reserved id, stored file and metadata, resolving once all are ready. */
-  const parsedInstances: Promise<[string, Binary, DcmjsDicomDict]>[] = [];
+  const parsedInstances: Promise<[string, Binary, ParsedDicomMetadata]>[] = [];
 
-  async function parseDicomMetadata(stream: PassThrough): Promise<DcmjsDicomDict> {
+  async function parseDicomMetadata(stream: PassThrough): Promise<ParsedDicomMetadata> {
     const listener = new DicomMetadataListener({
       untilOffset: 100 * 1024, // Read only the first 100 KB for metadata extraction
     });
@@ -52,10 +57,18 @@ export async function handleStoreInstances(req: Request, res: Response): Promise
     const reader = new AsyncDicomReader({});
     await reader.stream.fromAsyncStream(stream);
     const result = await reader.readFile({ listener });
-    return cleanDicomJsonDict({ ...result.meta, ...result.dict });
+    return {
+      dict: cleanDicomJsonDict({ ...result.meta, ...result.dict }),
+      // Group 0002 is removed from the stored metadata, so the transfer syntax is kept separately
+      transferSyntaxUid: result.meta?.['00020010']?.Value?.[0] as string | undefined,
+    };
   }
 
-  async function processInstance([id, binary, dict]: [string, Binary, DcmjsDicomDict]): Promise<DicomInstance> {
+  async function processInstance([id, binary, { dict, transferSyntaxUid }]: [
+    string,
+    Binary,
+    ParsedDicomMetadata,
+  ]): Promise<DicomInstance> {
     const naturalized = DicomMetaDictionary.naturalizeDataset(dict) as Record<string, unknown>;
 
     const studyResult = await repo.conditionalCreate<DicomStudy>(dcmjsStudyToMedplumStudy(naturalized), {
@@ -101,6 +114,7 @@ export async function handleStoreInstances(req: Request, res: Response): Promise
         columns: naturalized.Columns as number,
         bitsAllocated: naturalized.BitsAllocated as number,
         numberOfFrames: naturalized.NumberOfFrames as number,
+        transferSyntaxUid,
       },
       {
         resourceType: 'DicomInstance',
