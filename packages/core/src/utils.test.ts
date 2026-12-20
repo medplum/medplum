@@ -71,6 +71,7 @@ import {
   mapByIdentifier,
   MRN_IDENTIFIER_TYPE,
   NOOP,
+  parseJsonObject,
   parseReference,
   preciseEquals,
   preciseGreaterThan,
@@ -2262,5 +2263,16 @@ describe('countBy', () => {
 
   test('accepts non-array iterables', () => {
     expect(countBy(new Set(['a', 'b', 'a']), (x) => x)).toEqual({ a: 1, b: 1 });
+  });
+});
+
+describe('parseJsonObject', () => {
+  test('Objects', () => {
+    expect(parseJsonObject('{}')).toStrictEqual({});
+    expect(parseJsonObject('{"a":{"b":[1]}}')).toStrictEqual({ a: { b: [1] } });
+  });
+
+  test.each(['[]', '"a"', '42', 'true', 'null', 'not json', ''])('Not an object: %j', (str) => {
+    expect(parseJsonObject(str)).toBeUndefined();
   });
 });

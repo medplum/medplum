@@ -261,6 +261,13 @@ export interface BotCdsService {
    * call.
    */
   prefetch?: BotCdsServicePrefetch[];
+
+  /**
+   * The service's CDS Hooks extension object, stored as a JSON string and
+   * returned as 'extension' in discovery. See
+   * https://cds-hooks.hl7.org/#extensions
+   */
+  extensionJson?: string;
 }
 
 /**

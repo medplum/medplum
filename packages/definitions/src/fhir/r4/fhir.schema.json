@@ -64973,6 +64973,10 @@
             "$ref": "#/definitions/BotCdsServicePrefetch"
           },
           "type": "array"
+        },
+        "extensionJson": {
+          "description": "The service\u0027s CDS Hooks extension object, stored as a JSON string and returned as \u0027extension\u0027 in discovery. See https://cds-hooks.hl7.org/#extensions",
+          "$ref": "#/definitions/string"
         }
       },
       "additionalProperties": false,

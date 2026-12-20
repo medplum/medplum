@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { ContentType, Operator } from '@medplum/core';
+import { ContentType, Operator, parseJsonObject } from '@medplum/core';
 import type { Bot } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
@@ -40,6 +40,8 @@ cdsRouter.get('/', async (req: Request, res: Response) => {
       prefetch: bot.cdsService?.prefetch
         ? Object.fromEntries(bot.cdsService.prefetch.map(({ key, query }) => [key, query]))
         : undefined,
+      // Validated as a JSON object on write (bot-2); parsed defensively in case it was written before that
+      extension: bot.cdsService?.extensionJson ? parseJsonObject(bot.cdsService.extensionJson) : undefined,
     })),
   };
 

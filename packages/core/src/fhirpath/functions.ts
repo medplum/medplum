@@ -7,7 +7,7 @@ import type { Atom, AtomContext } from '../fhirlexer/parse';
 import { PrefixOperatorAtom } from '../fhirlexer/parse';
 import type { TypedValue } from '../types';
 import { PropertyType, isResource } from '../types';
-import { arrayBufferToHex, calculateAge, getExtensions, isEmpty, resolveId } from '../utils';
+import { arrayBufferToHex, calculateAge, getExtensions, isEmpty, parseJsonObject, resolveId } from '../utils';
 import { DotAtom, SymbolAtom } from './atoms';
 import { parseDateString } from './date';
 import {
@@ -2229,6 +2229,23 @@ export const functions: Record<string, FhirPathFunction> = {
    */
   isValidCron: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
     return applyStringFunc(isValidCronString, context, input);
+  },
+
+  /**
+   * Returns true if the input string is a JSON object, such as `{"a": 1}`.
+   * Arrays, primitives, and invalid JSON return false.
+   *
+   * This is a Medplum extension, not part of the FHIRPath specification.
+   *
+   * If the input collection is empty, the result is empty ({ }).
+   *
+   * If the input collection contains multiple items, the evaluation of the expression will end and signal an error to the calling environment.
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @returns True if the input string is a JSON object.
+   */
+  isJsonObject: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
+    return applyStringFunc((str) => parseJsonObject(str) !== undefined, context, input);
   },
 
   /**

@@ -2826,6 +2826,29 @@
             }
           },
           {
+            "id" : "Bot.cdsService.extensionJson",
+            "path" : "Bot.cdsService.extensionJson",
+            "short" : "The CDS Hooks extension object, as a JSON string",
+            "definition" : "The service's CDS Hooks extension object, stored as a JSON string and returned as 'extension' in discovery. See https://cds-hooks.hl7.org/#extensions",
+            "comment" : "CDS Hooks defines 'extension' as an open object whose namespaced keys hold arbitrary JSON values (for example Da Vinci CRD's 'davinci-crd.version' and 'davinci-crd.configuration-options'), so it has no structured FHIR representation. It cannot be a FHIR Extension either, because the keys are not URLs and the values are not FHIR data types. HAPI FHIR, the reference CDS Hooks implementation, stores it the same way.",
+            "min" : 0,
+            "max" : "1",
+            "type" : [{
+              "code" : "string"
+            }],
+            "base": {
+              "path" : "Bot.cdsService.extensionJson",
+              "min" : 0,
+              "max" : "1"
+            },
+            "constraint" : [{
+              "key" : "bot-2",
+              "severity" : "error",
+              "human" : "extensionJson must be a JSON object",
+              "expression" : "isJsonObject()"
+            }]
+          },
+          {
             "id" : "Bot.code",
             "path" : "Bot.code",
             "definition" : "@deprecated Bot logic script. Use Bot.sourceCode or Bot.executableCode instead.",
