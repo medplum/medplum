@@ -3318,6 +3318,10 @@ describe('FHIRPath Test Suite', () => {
       expect(evalFhirPath('@1974-12-25 - 1 month', patient)).toStrictEqual(['1974-11-25']);
       expect(evalFhirPath('@2015-01-31 + 1 month', patient)).toStrictEqual(['2015-02-28']);
       expect(evalFhirPath('@2014 + 18 months', patient)).toStrictEqual(['2015']);
+      expect(evalFhirPath('@2014 - 18 months', patient)).toStrictEqual(['2013']);
+      expect(evalFhirPath('@2014 - 1 day', patient)).toStrictEqual(['2014']);
+      expect(evalFhirPath('@2014-03 - 1 day', patient)).toStrictEqual(['2014-03']);
+      expect(evalFhirPath('@2014-03-05 - 1 hour', patient)).toStrictEqual(['2014-03-05']);
       expect(evalFhirPath('@2015-02-04T10:00:00Z + 1 hour = @2015-02-04T11:00:00Z', patient)).toStrictEqual([true]);
       expect(evalFhirPath('@2015-02-04T10:00:00Z - 1 day = @2015-02-03T10:00:00Z', patient)).toStrictEqual([true]);
       expect(() => evalFhirPath("@1973-12-25 + 1 'a'", patient)).toThrow();

@@ -69,16 +69,30 @@ export function addDuration(value: string, amount: number, unit: string | undefi
     throw new Error(`Invalid date "${value}"`);
   }
 
-  const n = Math.trunc(amount) * duration[1];
-  if (duration[0] === 'year' || duration[0] === 'month') {
-    const months = duration[0] === 'year' ? n * 12 : n;
+  let [kind, n] = [duration[0], Math.trunc(amount) * duration[1]];
+  if (isDate) {
+    // Convert to the date's precision and drop the remainder, so @2014 - 1 day = @2014.
+    // As in fhirpath.js, a month is 30 days and a year is 365 days.
+    if (kind === 'millisecond') {
+      [kind, n] = ['day', Math.trunc(n / 86_400_000)];
+    }
+    if (value.length === 7 && kind === 'day') {
+      [kind, n] = ['month', Math.trunc(n / 30)];
+    }
+    if (value.length === 4 && kind !== 'year') {
+      [kind, n] = ['year', Math.trunc(kind === 'month' ? n / 12 : n / 365)];
+    }
+  }
+
+  if (kind === 'year' || kind === 'month') {
+    const months = kind === 'year' ? n * 12 : n;
     const day = date.getUTCDate();
     date.setUTCDate(1);
     date.setUTCMonth(date.getUTCMonth() + months);
     // Clamp to the last day of the month, e.g. Jan 31 + 1 month = Feb 28
     const daysInMonth = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
     date.setUTCDate(Math.min(day, daysInMonth));
-  } else if (duration[0] === 'day') {
+  } else if (kind === 'day') {
     date.setUTCDate(date.getUTCDate() + n);
   } else {
     date.setTime(date.getTime() + n);
