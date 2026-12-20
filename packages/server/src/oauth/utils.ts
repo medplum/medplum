@@ -1784,14 +1784,14 @@ async function tryExternalAuthLogin(
 }
 
 // An allow-list, not a deny-list: a new IdentityProvider setting must never make a client eligible for bearer tokens.
-const externalBearerIdpFields = ['issuer', 'jwksUrl', 'audience', 'audiences'];
+const externalBearerIdpFields = new Set(['issuer', 'jwksUrl', 'audience', 'audiences']);
 
 function isExternalBearerIdentityProvider(idp: IdentityProvider | undefined): boolean {
   return (
     !!idp?.issuer &&
     !!idp.jwksUrl &&
     !!getIdentityProviderAudiences(idp)?.some(Boolean) &&
-    Object.keys(idp).every((key) => externalBearerIdpFields.includes(key))
+    Object.keys(idp).every((key) => externalBearerIdpFields.has(key))
   );
 }
 
