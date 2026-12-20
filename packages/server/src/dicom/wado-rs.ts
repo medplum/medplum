@@ -184,11 +184,15 @@ export async function handleRetrieveInstance(req: Request, res: Response): Promi
 
 const EXPLICIT_VR_LITTLE_ENDIAN = '1.2.840.10008.1.2.1';
 
+/** Implicit VR Little Endian and Explicit VR Big Endian "shall not be used" on DICOMweb (PS3.18 8.7.3.4). */
+const NON_DICOMWEB_TRANSFER_SYNTAXES = new Set(['1.2.840.10008.1.2', '1.2.840.10008.1.2.2']);
+
 /**
  * Streams the original stored files of the matching instances as a WADO-RS multipart/related response.
  *
  * Files are served as stored, without transcoding, so an instance is only returned if its stored
- * transfer syntax is acceptable to the client. If any instance is not, the whole request fails with 406.
+ * transfer syntax is known, allowed on DICOMweb, and acceptable to the client. If any instance is not,
+ * the whole request fails with 406.
  *
  * @param req - The HTTP request, whose Accept header selects the acceptable transfer syntaxes.
  * @param res - The HTTP response.
@@ -221,12 +225,14 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
   }
 
   // Checked before the response starts, because a 406 cannot be sent once the first part is written
-  if (accepted !== '*') {
-    for (const instance of instances) {
-      if (!instance.transferSyntaxUid || !accepted.has(instance.transferSyntaxUid)) {
-        res.status(406).json({ error: 'Instance not available in an acceptable transfer syntax' });
-        return;
-      }
+  for (const { transferSyntaxUid } of instances) {
+    if (
+      !transferSyntaxUid ||
+      NON_DICOMWEB_TRANSFER_SYNTAXES.has(transferSyntaxUid) ||
+      (accepted !== '*' && !accepted.has(transferSyntaxUid))
+    ) {
+      res.status(406).json({ error: 'Instance not available in an acceptable transfer syntax' });
+      return;
     }
   }
 
@@ -235,10 +241,7 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
   res.setHeader('Content-Type', `multipart/related; type="application/dicom"; boundary=${boundary}`);
   try {
     for (let i = 0; i < instances.length; i++) {
-      const { transferSyntaxUid } = instances[i];
-      const partType = transferSyntaxUid
-        ? `application/dicom; transfer-syntax=${transferSyntaxUid}`
-        : 'application/dicom';
+      const partType = `application/dicom; transfer-syntax=${instances[i].transferSyntaxUid}`;
       await writeResponse(res, Buffer.from(`--${boundary}\r\nContent-Type: ${partType}\r\n\r\n`));
       const stream = await getBinaryStorage().readBinary(binaries[i] as Binary);
       try {

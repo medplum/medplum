@@ -542,29 +542,30 @@ describe('DICOM Routes', () => {
     expect(json.status).toBe(406);
   });
 
-  test('Retrieve an instance stored in Implicit VR Little Endian', async () => {
+  test('An instance stored in Implicit VR Little Endian is stored but not retrievable', async () => {
     const studyUid = '1.2.826.0.1.3680043.10.543.200';
-    const seriesUid = '1.2.826.0.1.3680043.10.543.201';
+    const sopInstanceUid = '1.2.826.0.1.3680043.10.543.202';
     const file = createDicomBuffer({
       studyInstanceUid: studyUid,
-      seriesInstanceUid: seriesUid,
-      sopInstanceUid: '1.2.826.0.1.3680043.10.543.202',
+      seriesInstanceUid: '1.2.826.0.1.3680043.10.543.201',
+      sopInstanceUid,
       transferSyntaxUid: '1.2.840.10008.1.2',
     });
     expect(await stow([file])).toHaveStatus(200);
 
-    // Without transcoding, the default (Explicit VR Little Endian) cannot be served
-    const byDefault = await retrieve(`/dicomweb/studies/${studyUid}`, 'multipart/related; type="application/dicom"');
-    expect(byDefault.status).toBe(406);
+    const instance = await repo.searchOne<DicomInstance>({
+      resourceType: 'DicomInstance',
+      filters: [{ code: 'sop-instance-uid', operator: Operator.EXACT, value: sopInstanceUid }],
+    });
+    expect(instance?.transferSyntaxUid).toBe('1.2.840.10008.1.2');
 
-    const any = await retrieve(
-      `/dicomweb/studies/${studyUid}`,
-      'multipart/related; type="application/dicom"; transfer-syntax=*'
-    );
-    expect(any.status).toBe(200);
-    expect(parseMultipart(any)).toStrictEqual([
-      { contentType: 'application/dicom; transfer-syntax=1.2.840.10008.1.2', body: file },
-    ]);
+    // DICOMweb does not allow Implicit VR, and without transcoding there is nothing else to serve
+    for (const accept of [
+      'multipart/related; type="application/dicom"',
+      'multipart/related; type="application/dicom"; transfer-syntax=*',
+    ]) {
+      expect((await retrieve(`/dicomweb/studies/${studyUid}`, accept)).status).toBe(406);
+    }
   });
 
   async function stow(files: Buffer[]): Promise<SuperAgentResponse> {
