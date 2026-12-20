@@ -405,7 +405,8 @@ function sortKeys(_key: string, value: unknown): unknown {
     return value;
   }
   const sorted: Record<string, unknown> = {};
-  for (const key of Object.keys(value).sort()) {
+  // Object keys are unique, so a code-unit comparison gives a total order without locale rules
+  for (const key of Object.keys(value).sort((a, b) => (a < b ? -1 : 1))) {
     sorted[key] = (value as Record<string, unknown>)[key];
   }
   return sorted;

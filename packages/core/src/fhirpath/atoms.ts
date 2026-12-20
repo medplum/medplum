@@ -324,7 +324,7 @@ const QUANTITY_OPERATORS = new Set(['+', '-', '*', '/']);
 function toQuantityNumber(value: unknown): number {
   const num = (value as object | undefined)?.valueOf();
   if (typeof num !== 'number') {
-    throw new Error(`Cannot combine a quantity with a ${typeof num}`);
+    throw new TypeError(`Cannot combine a quantity with a ${typeof num}`);
   }
   return num;
 }
