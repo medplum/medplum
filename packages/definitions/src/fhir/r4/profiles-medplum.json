@@ -6183,7 +6183,7 @@
           {
             "id" : "IdentityProvider.audience",
             "path" : "IdentityProvider.audience",
-            "definition" : "Expected audience for tokens issued by the external Identity Provider.",
+            "definition" : "@deprecated Use audiences instead. Expected audience for tokens issued by the external Identity Provider.",
             "min" : 0,
             "max" : "1",
             "type" : [{
@@ -6193,6 +6193,21 @@
               "path" : "IdentityProvider.audience",
               "min" : 0,
               "max" : "1"
+            }
+          },
+          {
+            "id" : "IdentityProvider.audiences",
+            "path" : "IdentityProvider.audiences",
+            "definition" : "Accepted audiences for tokens issued by the external Identity Provider. A token is accepted if its aud claim contains any of these values.",
+            "min" : 0,
+            "max" : "*",
+            "type" : [{
+              "code" : "string"
+            }],
+            "base" : {
+              "path" : "IdentityProvider.audiences",
+              "min" : 0,
+              "max" : "*"
             }
           },
           {
