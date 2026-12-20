@@ -99,12 +99,12 @@ export interface DicomInstance {
   /**
    * The study that this DICOM instance belongs to.
    */
-  study: Reference<DicomStudy>;
+  study?: Reference<DicomStudy>;
 
   /**
    * The series that this DICOM instance belongs to.
    */
-  series: Reference<DicomSeries>;
+  series?: Reference<DicomSeries>;
 
   /**
    * The SOP Class UID of the DICOM instance.
