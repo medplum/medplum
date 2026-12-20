@@ -5,7 +5,7 @@ import { ContentType, isString, Operator } from '@medplum/core';
 import type { Binary, DicomInstance, DicomSeries, DicomStudy } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { pipeline } from 'node:stream/promises';
 import { getAuthenticatedContext } from '../context';
 import type { Repository } from '../fhir/repo';
 import { getLogger } from '../logger';
@@ -239,34 +239,20 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
   const boundary = `medplum-${randomUUID()}`;
   res.status(200);
   res.setHeader('Content-Type', `multipart/related; type="application/dicom"; boundary=${boundary}`);
-  try {
+  async function* multipartBody(): AsyncGenerator<Buffer> {
     for (let i = 0; i < instances.length; i++) {
       const partType = `application/dicom; transfer-syntax=${instances[i].transferSyntaxUid}`;
-      await writeResponse(res, Buffer.from(`--${boundary}\r\nContent-Type: ${partType}\r\n\r\n`));
-      const stream = await getBinaryStorage().readBinary(binaries[i] as Binary);
-      try {
-        for await (const chunk of stream) {
-          await writeResponse(res, chunk);
-        }
-      } finally {
-        stream.destroy();
-      }
-      await writeResponse(res, Buffer.from('\r\n'));
+      yield Buffer.from(`--${boundary}\r\nContent-Type: ${partType}\r\n\r\n`);
+      yield* await getBinaryStorage().readBinary(binaries[i] as Binary);
+      yield Buffer.from('\r\n');
     }
-    await writeResponse(res, Buffer.from(`--${boundary}--\r\n`));
-    res.end();
+    yield Buffer.from(`--${boundary}--\r\n`);
+  }
+
+  try {
+    await pipeline(multipartBody(), res);
   } catch (err) {
     getLogger().error('Error streaming DICOM instances', { err });
-    res.destroy(err as Error);
-  }
-}
-
-async function writeResponse(res: Response, chunk: Buffer): Promise<void> {
-  if (res.destroyed) {
-    throw new Error('Client disconnected');
-  }
-  if (!res.write(chunk)) {
-    await Promise.race([once(res, 'drain'), once(res, 'close')]);
   }
 }
 
