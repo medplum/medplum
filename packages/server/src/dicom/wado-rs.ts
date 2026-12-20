@@ -218,12 +218,6 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
     return;
   }
 
-  const binaries = await repo.readReferences<Binary>(instances.map((instance) => instance.raw));
-  if (binaries.some((binary) => binary instanceof Error)) {
-    res.status(404).json({ error: 'Instance file not found' });
-    return;
-  }
-
   // Checked before the response starts, because a 406 cannot be sent once the first part is written
   for (const { transferSyntaxUid } of instances) {
     if (
@@ -234,6 +228,12 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
       res.status(406).json({ error: 'Instance not available in an acceptable transfer syntax' });
       return;
     }
+  }
+
+  const binaries = await repo.readReferences<Binary>(instances.map((instance) => instance.raw));
+  if (binaries.some((binary) => binary instanceof Error)) {
+    res.status(404).json({ error: 'Instance file not found' });
+    return;
   }
 
   const boundary = `medplum-${randomUUID()}`;
@@ -252,7 +252,10 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
   try {
     await pipeline(multipartBody(), res);
   } catch (err) {
-    getLogger().error('Error streaming DICOM instances', { err });
+    // A client that cancels the download is not a server error
+    if ((err as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+      getLogger().error('Error streaming DICOM instances', { err });
+    }
   }
 }
 
@@ -292,7 +295,10 @@ function parseAcceptedTransferSyntaxes(accept: string | undefined): '*' | Set<st
     const type = mediaType.trim().toLowerCase();
     if (type === '*/*' || type === 'multipart/*') {
       result.add(EXPLICIT_VR_LITTLE_ENDIAN);
-    } else if (type === 'multipart/related' && (params.get('type') ?? 'application/dicom') === 'application/dicom') {
+    } else if (
+      type === 'multipart/related' &&
+      (params.get('type') ?? 'application/dicom').toLowerCase() === 'application/dicom'
+    ) {
       const transferSyntax = params.get('transfer-syntax') ?? EXPLICIT_VR_LITTLE_ENDIAN;
       if (transferSyntax === '*') {
         return '*';
