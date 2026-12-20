@@ -65,8 +65,9 @@ describe('FHIRPath utils', () => {
     expect(toJsBoolean([{ type: PropertyType.BackboneElement, value: null }])).toStrictEqual(false);
     expect(toJsBoolean([{ type: PropertyType.boolean, value: false }])).toStrictEqual(false);
     expect(toJsBoolean([{ type: PropertyType.boolean, value: true }])).toStrictEqual(true);
-    expect(toJsBoolean([{ type: PropertyType.string, value: '' }])).toStrictEqual(false);
+    expect(toJsBoolean([{ type: PropertyType.string, value: '' }])).toStrictEqual(true);
     expect(toJsBoolean([{ type: PropertyType.string, value: 'hi' }])).toStrictEqual(true);
+    expect(toJsBoolean([{ type: PropertyType.integer, value: 0 }])).toStrictEqual(true);
   });
 
   test('toTypedValue', () => {

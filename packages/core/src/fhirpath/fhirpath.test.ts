@@ -1004,7 +1004,7 @@ describe('FHIRPath Test Suite', () => {
     });
 
     test('testIntegerBooleanNotTrue', () => {
-      expect(evalFhirPath('(0).not() = true', patient)).toStrictEqual([true]);
+      expect(evalFhirPath('(0).not() = false', patient)).toStrictEqual([true]);
     });
 
     test('testIntegerBooleanNotFalse', () => {
@@ -1656,7 +1656,7 @@ describe('FHIRPath Test Suite', () => {
     });
   });
 
-  describe.skip('testAggregate', () => {
+  describe('testAggregate', () => {
     test('testAggregate1', () => {
       expect(evalFhirPath('(1|2|3|4|5|6|7|8|9).aggregate($this+$total, 0) = 45', patient)).toStrictEqual([true]);
     });
@@ -3256,6 +3256,105 @@ describe('FHIRPath Test Suite', () => {
 
     test('bounded projections complete', () => {
       expect(evalFhirPath('(1).repeat(iif($this < 50, $this + 1, {})).count()', patient)).toStrictEqual([49]);
+    });
+  });
+
+  describe('testEdgeCases', () => {
+    test('non-Boolean singletons evaluate to true', () => {
+      expect(evalFhirPath("('a').not()", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("true and 'foo'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath('(1 | 0).where($this).count()', patient)).toStrictEqual([2]);
+      expect(evalFhirPath('{}.not()', patient)).toStrictEqual([]);
+    });
+
+    test('comments', () => {
+      expect(evalFhirPath('// line comment\n2+2', patient)).toStrictEqual([4]);
+      expect(evalFhirPath('2 + 2 /* block\ncomment */ + 2', patient)).toStrictEqual([6]);
+      expect(evalFhirPath('2 // comment\n/ 2', patient)).toStrictEqual([1]);
+      expect(() => evalFhirPath('2 + 2 /* not finished', patient)).toThrow();
+    });
+
+    test('non-finite arithmetic is empty', () => {
+      expect(evalFhirPath('1 / 0', patient)).toStrictEqual([]);
+      expect(evalFhirPath('5 div 0', patient)).toStrictEqual([]);
+      expect(evalFhirPath('5 mod 0', patient)).toStrictEqual([]);
+      expect(evalFhirPath('(-1).sqrt()', patient)).toStrictEqual([]);
+      expect(evalFhirPath("'a' + 'b'", patient)).toStrictEqual(['ab']);
+    });
+
+    test('empty arguments', () => {
+      expect(evalFhirPath('(0 | 1 | 2).skip({})', patient)).toStrictEqual([]);
+      expect(evalFhirPath('(0 | 1 | 2).take({})', patient)).toStrictEqual([]);
+      expect(evalFhirPath("'abc'.indexOf({})", patient)).toStrictEqual([]);
+      expect(evalFhirPath("'abc'.replace('b', {})", patient)).toStrictEqual([]);
+      expect(evalFhirPath("'abcdefg'.substring(3, {})", patient)).toStrictEqual(['defg']);
+    });
+
+    test('substring and replaceMatches', () => {
+      expect(evalFhirPath("'abcdefg'.substring(3, 0)", patient)).toStrictEqual(['']);
+      expect(evalFhirPath("'abcdefg'.substring(3, -1)", patient)).toStrictEqual(['']);
+      expect(evalFhirPath("'abc'.replaceMatches('', 'x')", patient)).toStrictEqual(['abc']);
+    });
+
+    test('matchesFull', () => {
+      expect(evalFhirPath("'Library|4.0.1'.matchesFull('Library')", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("'Library|4.0.1'.matchesFull('.*Library.*')", patient)).toStrictEqual([true]);
+    });
+
+    test('sort', () => {
+      expect(evalFhirPath('(3 | 1 | 2).sort()', patient)).toStrictEqual([1, 2, 3]);
+      expect(evalFhirPath("('a' | 'c' | 'b').sort(-$this)", patient)).toStrictEqual(['c', 'b', 'a']);
+      expect(evalFhirPath('Patient.name.sort(-family, -given.first()).use', patient)).toStrictEqual([
+        'usual',
+        'maiden',
+        'official',
+      ]);
+    });
+
+    test('date arithmetic', () => {
+      expect(evalFhirPath('@1973-12-25 + 7 days', patient)).toStrictEqual(['1974-01-01']);
+      expect(evalFhirPath('@1973-12-25 + 7.7 days', patient)).toStrictEqual(['1974-01-01']);
+      expect(evalFhirPath("@1973-12-25 + 1 'wk'", patient)).toStrictEqual(['1974-01-01']);
+      expect(evalFhirPath('@1974-12-25 - 1 month', patient)).toStrictEqual(['1974-11-25']);
+      expect(evalFhirPath('@2015-01-31 + 1 month', patient)).toStrictEqual(['2015-02-28']);
+      expect(evalFhirPath('@2014 + 18 months', patient)).toStrictEqual(['2015']);
+      expect(evalFhirPath('@2014 - 18 months', patient)).toStrictEqual(['2013']);
+      expect(evalFhirPath('@2014 - 1 day', patient)).toStrictEqual(['2014']);
+      expect(evalFhirPath('@2014-03 - 1 day', patient)).toStrictEqual(['2014-03']);
+      expect(evalFhirPath('@2014-03-05 - 1 hour', patient)).toStrictEqual(['2014-03-05']);
+      expect(evalFhirPath('@2015-02-04T10:00:00Z + 1 hour = @2015-02-04T11:00:00Z', patient)).toStrictEqual([true]);
+      expect(evalFhirPath('@2015-02-04T10:00:00Z - 1 day = @2015-02-03T10:00:00Z', patient)).toStrictEqual([true]);
+      expect(() => evalFhirPath("@1973-12-25 + 1 'a'", patient)).toThrow();
+      expect(() => evalFhirPath("@1974-12-25 - 1 'cm'", patient)).toThrow();
+      expect(() => evalFhirPath('@1974-12-25 + 7', patient)).toThrow();
+      expect(() => evalFhirPath('@T10:00 + 1 hour', patient)).toThrow();
+      expect(evalFhirPath('@T10:00 < @T11:00', patient)).toStrictEqual([true]);
+    });
+
+    test('toDate', () => {
+      expect(evalFhirPath("'2015-02-04'.toDate()", patient)).toStrictEqual(['2015-02-04']);
+      expect(evalFhirPath("'2015-02-04T14:34'.toDate()", patient)).toStrictEqual([]);
+      expect(evalFhirPath("'2015-02-30'.convertsToDate()", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("'2015-13'.convertsToDate()", patient)).toStrictEqual([false]);
+      expect(
+        evalFhirPath('birthDate.toDate()', {
+          resourceType: 'Patient',
+          birthDate: '1974-12-25',
+          _birthDate: { id: 'x' },
+        })
+      ).toStrictEqual(['1974-12-25']);
+    });
+
+    test('join and matches', () => {
+      expect(evalFhirPath("name.prefix.join(',')", { resourceType: 'Patient' })).toStrictEqual([]);
+      expect(evalFhirPath("'A\nB'.matches('A.*B')", patient)).toStrictEqual([true]);
+    });
+
+    test('environment constants', () => {
+      expect(evalFhirPath('%loinc', patient)).toStrictEqual(['http://loinc.org']);
+      expect(evalFhirPath('%`ext-patient-birthTime`', patient)).toStrictEqual([
+        'http://hl7.org/fhir/StructureDefinition/patient-birthTime',
+      ]);
     });
   });
 

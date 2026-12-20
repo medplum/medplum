@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ResourceType } from '@medplum/fhirtypes';
+import { HTTP_HL7_ORG, LOINC, SNOMED, UCUM } from '../constants';
 import type { Atom, AtomContext } from '../fhirlexer/parse';
 import { InfixOperatorAtom, PrefixOperatorAtom } from '../fhirlexer/parse';
 import type { TypedValue } from '../types';
 import { isResource, PropertyType } from '../types';
 import { withPath } from '../typeschema/crawler';
 import { isResourceType } from '../typeschema/types';
+import { addDuration } from './date';
 import { functions, getTypeName } from './functions';
 import {
   booleanToTypedValue,
@@ -20,6 +22,7 @@ import {
   isQuantity,
   removeDuplicates,
   singleton,
+  toSingletonBoolean,
   toTypedValue,
 } from './utils';
 
@@ -97,6 +100,10 @@ export class SymbolAtom implements Atom {
       return [variableValue];
     }
     if (this.name.startsWith('%')) {
+      const constant = getEnvironmentConstant(this.name);
+      if (constant) {
+        return [constant];
+      }
       throw new Error(`Undefined variable ${this.name}`);
     }
     const result: TypedValue[] = [];
@@ -156,6 +163,31 @@ export class SymbolAtom implements Atom {
   }
 }
 
+/**
+ * Returns the value of a FHIR-defined environment variable, such as %loinc or %`vs-administrative-gender`.
+ * See: https://hl7.org/fhir/R4/fhirpath.html#vars
+ * @param name - The variable name, including the leading "%".
+ * @returns The variable value, or undefined if the name is not a FHIR-defined environment variable.
+ */
+function getEnvironmentConstant(name: string): TypedValue | undefined {
+  const unquoted = name.replaceAll('`', '');
+  switch (unquoted) {
+    case '%sct':
+      return toTypedValue(SNOMED);
+    case '%loinc':
+      return toTypedValue(LOINC);
+    case '%ucum':
+      return toTypedValue(UCUM);
+  }
+  if (unquoted.startsWith('%vs-')) {
+    return toTypedValue(`${HTTP_HL7_ORG}/fhir/ValueSet/${unquoted.slice(4)}`);
+  }
+  if (unquoted.startsWith('%ext-')) {
+    return toTypedValue(`${HTTP_HL7_ORG}/fhir/StructureDefinition/${unquoted.slice(5)}`);
+  }
+  return undefined;
+}
+
 export class EmptySetAtom implements Atom {
   eval(): [] {
     return [];
@@ -211,11 +243,30 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
     const leftValue = singleton(leftEvalResult)?.value;
     const rightValue = singleton(rightEvalResult)?.value;
 
+    const leftType = leftEvalResult[0].type;
+    const isAddOrSubtract = this.operator === '+' || this.operator === '-';
+    if (isAddOrSubtract && leftType === PropertyType.time) {
+      throw new Error('Time arithmetic is not supported');
+    }
+    if (
+      isAddOrSubtract &&
+      (leftType === PropertyType.date || leftType === PropertyType.dateTime || leftType === PropertyType.instant)
+    ) {
+      if (!isQuantity(rightValue)) {
+        throw new Error('Can only add a time-valued quantity to a date');
+      }
+      const amount = (rightValue.value as number) * (this.operator === '-' ? -1 : 1);
+      return [{ type: leftType, value: addDuration(leftValue.valueOf() as string, amount, rightValue.unit) }];
+    }
+
     const leftNumber = isQuantity(leftValue) ? leftValue.value : leftValue;
     const rightNumber = isQuantity(rightValue) ? rightValue.value : rightValue;
     const result = this.impl(leftNumber, rightNumber);
     if (typeof result === 'boolean') {
       return booleanToTypedValue(result);
+    } else if (typeof result === 'number' && !Number.isFinite(result)) {
+      // Division by zero
+      return [];
     } else if (isQuantity(leftValue)) {
       return [{ type: PropertyType.Quantity, value: { ...leftValue, value: result } }];
     } else {
@@ -376,12 +427,12 @@ export class AndAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (left?.value === true && right?.value === true) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (left === true && right === true) {
       return booleanToTypedValue(true);
     }
-    if (left?.value === false || right?.value === false) {
+    if (left === false || right === false) {
       return booleanToTypedValue(false);
     }
     return [];
@@ -400,11 +451,11 @@ export class OrAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (left?.value === false && right?.value === false) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (left === false && right === false) {
       return booleanToTypedValue(false);
-    } else if (left?.value || right?.value) {
+    } else if (left || right) {
       return booleanToTypedValue(true);
     } else {
       return [];
@@ -424,12 +475,12 @@ export class XorAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (!left || !right) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (left === undefined || right === undefined) {
       return [];
     }
-    return booleanToTypedValue(left.value !== right.value);
+    return booleanToTypedValue(left !== right);
   }
 }
 
@@ -445,11 +496,11 @@ export class ImpliesAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (right?.value === true || left?.value === false) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (right === true || left === false) {
       return booleanToTypedValue(true);
-    } else if (!left || !right) {
+    } else if (left === undefined || right === undefined) {
       return [];
     }
     return booleanToTypedValue(false);
