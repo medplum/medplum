@@ -264,16 +264,10 @@ describe('Token Exchange', () => {
         })
       );
       for (const aud of ['https://first.example.com/api', 'https://second.example.com/api']) {
-        const res = await request(app)
-          .post('/auth/exchange')
-          .type('json')
-          .send({ externalAccessToken: await signToken(aud), clientId: audiencesClient.id });
+        const res = await exchangeToken(audiencesClient.id, await signToken(aud));
         expect(res).toHaveStatus(200);
       }
-      const res = await request(app)
-        .post('/auth/exchange')
-        .type('json')
-        .send({ externalAccessToken: await signToken(audience), clientId: audiencesClient.id });
+      const res = await exchangeToken(audiencesClient.id, await signToken(audience));
       expect(res).toHaveStatus(400);
     });
 

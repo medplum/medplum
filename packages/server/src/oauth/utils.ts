@@ -1244,17 +1244,13 @@ export async function verifyExternalToken(idp: IdentityProvider, token: string):
  * This function handles the deprecated `audience` field.
  * After IdentityProvider.audience is removed, this function can be replaced by simple property access.
  * @param idp - The external identity provider.
- * @returns The accepted audiences, or undefined if none are configured.
+ * @returns The accepted audiences, or undefined if neither field is set.
  */
 export function getIdentityProviderAudiences(idp: IdentityProvider): string[] | undefined {
-  const audiences: string[] = [];
-  if (idp.audience) {
-    audiences.push(idp.audience);
+  if (idp.audience === undefined && idp.audiences === undefined) {
+    return undefined;
   }
-  if (idp.audiences) {
-    audiences.push(...idp.audiences.filter(Boolean));
-  }
-  return audiences.length > 0 ? audiences : undefined;
+  return idp.audience === undefined ? (idp.audiences ?? []) : [idp.audience, ...(idp.audiences ?? [])];
 }
 
 /**
@@ -1794,7 +1790,7 @@ function isExternalBearerIdentityProvider(idp: IdentityProvider | undefined): bo
   return (
     !!idp?.issuer &&
     !!idp.jwksUrl &&
-    !!getIdentityProviderAudiences(idp) &&
+    !!getIdentityProviderAudiences(idp)?.some(Boolean) &&
     Object.keys(idp).every((key) => externalBearerIdpFields.includes(key))
   );
 }

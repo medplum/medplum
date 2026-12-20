@@ -424,8 +424,8 @@ describe('External auth', () => {
 
   test('Identity provider audiences', () => {
     expect(getIdentityProviderAudiences({})).toBeUndefined();
-    expect(getIdentityProviderAudiences({ audiences: [] })).toBeUndefined();
-    expect(getIdentityProviderAudiences({ audiences: [''] })).toBeUndefined();
+    expect(getIdentityProviderAudiences({ audiences: [] })).toStrictEqual([]);
+    expect(getIdentityProviderAudiences({ audiences: [''] })).toStrictEqual(['']);
     expect(getIdentityProviderAudiences({ audience: 'a' })).toStrictEqual(['a']);
     expect(getIdentityProviderAudiences({ audiences: ['b', 'c'] })).toStrictEqual(['b', 'c']);
     expect(getIdentityProviderAudiences({ audience: 'a', audiences: ['b'] })).toStrictEqual(['a', 'b']);
