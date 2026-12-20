@@ -155,10 +155,15 @@ export async function execDicomJob(job: Job<DicomJobData>): Promise<void> {
     await reader.stream.fromAsyncStream(stream);
     const result = await reader.readFile({ listener });
 
-    const meta = result.meta as Record<string, unknown> | undefined;
-    if (!meta) {
-      log.info('No DICOM metadata found in instance', { id });
-      return;
+    // Kept in step with `raw`, and removed when the file has none, so WADO-RS never serves a stale label
+    const fileMeta = DicomMetaDictionary.naturalizeDataset(result.meta ?? {}) as Record<string, unknown>;
+    const transferSyntaxUid = fileMeta.TransferSyntaxUID as string | undefined;
+    if (transferSyntaxUid !== resource.transferSyntaxUid) {
+      await systemRepo.patchResource('DicomInstance', id, [
+        transferSyntaxUid
+          ? { op: resource.transferSyntaxUid ? 'replace' : 'add', path: '/transferSyntaxUid', value: transferSyntaxUid }
+          : { op: 'remove', path: '/transferSyntaxUid' },
+      ]);
     }
 
     const dict = result.dict as Record<string, unknown> | undefined;
@@ -167,7 +172,8 @@ export async function execDicomJob(job: Job<DicomJobData>): Promise<void> {
       return;
     }
 
-    const naturalized = DicomMetaDictionary.naturalizeDataset({ ...meta, ...dict }) as Record<string, unknown>;
+    const naturalized = DicomMetaDictionary.naturalizeDataset(dict) as Record<string, unknown>;
+
     const pixelData = naturalized.PixelData;
     if (!pixelData) {
       log.info('No PixelData found in DICOM instance', { id });
@@ -179,7 +185,6 @@ export async function execDicomJob(job: Job<DicomJobData>): Promise<void> {
       return;
     }
 
-    const transferSyntaxUid = naturalized.TransferSyntaxUID as string | undefined;
     const contentType = getContentTypeForTransferSyntax(transferSyntaxUid);
     // The frames are as readable as the file they come from
     const securityContext = binary.securityContext ?? createReference(resource);

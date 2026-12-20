@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createReference, isString, Operator, resolveId } from '@medplum/core';
 import type { Binary, DicomInstance, DicomSeries, DicomStudy } from '@medplum/fhirtypes';
-import type { DcmjsDicomDict } from 'dcmjs';
 import dcmjs from 'dcmjs';
 import DicomwebMultipartParser from 'dicomweb-multipart-parser';
 import type { Request, Response } from 'express';
@@ -23,6 +22,8 @@ const { AsyncDicomReader } = async;
 const { DicomMetaDictionary } = data;
 const { DicomMetadataListener } = utilities;
 
+type DicomReader = InstanceType<typeof AsyncDicomReader>;
+
 /**
  * Handles a DICOMweb STOW-RS "Store Transaction" request.
  *
@@ -41,21 +42,24 @@ export async function handleStoreInstances(req: Request, res: Response): Promise
   const ctx = getAuthenticatedContext();
   const repo = ctx.repo;
 
-  /** One entry per instance: its reserved id, stored file and metadata, resolving once all are ready. */
-  const parsedInstances: Promise<[string, Binary, DcmjsDicomDict]>[] = [];
+  /** One entry per instance: its reserved id, stored file and parsed header, resolving once all are ready. */
+  const parsedInstances: Promise<[string, Binary, DicomReader]>[] = [];
 
-  async function parseDicomMetadata(stream: PassThrough): Promise<DcmjsDicomDict> {
+  async function parseDicomMetadata(stream: PassThrough): Promise<DicomReader> {
     const listener = new DicomMetadataListener({
       untilOffset: 100 * 1024, // Read only the first 100 KB for metadata extraction
     });
     listener.startObject({});
     const reader = new AsyncDicomReader({});
     await reader.stream.fromAsyncStream(stream);
-    const result = await reader.readFile({ listener });
-    return cleanDicomJsonDict({ ...result.meta, ...result.dict });
+    return reader.readFile({ listener });
   }
 
-  async function processInstance([id, binary, dict]: [string, Binary, DcmjsDicomDict]): Promise<DicomInstance> {
+  async function processInstance([id, binary, reader]: [string, Binary, DicomReader]): Promise<DicomInstance> {
+    // The File Meta Information (`reader.meta`) describes how this file is encoded, and is not part of
+    // the Data Set (`reader.dict`) that becomes the instance's metadata (PS3.18 3.9)
+    const fileMeta = DicomMetaDictionary.naturalizeDataset(reader.meta ?? {}) as Record<string, unknown>;
+    const dict = cleanDicomJsonDict(reader.dict ?? {});
     const naturalized = DicomMetaDictionary.naturalizeDataset(dict) as Record<string, unknown>;
 
     const studyResult = await repo.conditionalCreate<DicomStudy>(dcmjsStudyToMedplumStudy(naturalized), {
@@ -101,6 +105,7 @@ export async function handleStoreInstances(req: Request, res: Response): Promise
         columns: naturalized.Columns as number,
         bitsAllocated: naturalized.BitsAllocated as number,
         numberOfFrames: naturalized.NumberOfFrames as number,
+        transferSyntaxUid: fileMeta.TransferSyntaxUID as string | undefined,
       },
       {
         resourceType: 'DicomInstance',

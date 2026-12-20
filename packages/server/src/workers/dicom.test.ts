@@ -150,14 +150,15 @@ describe('DICOM Worker', () => {
     await expect(execDicomJob(createJob(instance.id))).resolves.toBeUndefined();
   });
 
-  test('execDicomJob skips instance without metadata', async () => {
-    const info = vi.spyOn(getLogger(), 'info').mockImplementation(noop);
-    const instance = await createDicomInstance();
+  test('execDicomJob removes a stale transfer syntax when the file has none', async () => {
+    const instance = await createDicomInstance({ transferSyntaxUid: '1.2.840.10008.1.2.1' });
     mockReadResult = { dict: { PixelData: true } };
+    mockNaturalized = {};
 
     await execDicomJob(createJob(instance.id));
 
-    expect(info).toHaveBeenCalledWith('No DICOM metadata found in instance', { id: instance.id });
+    const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
+    expect(updated.transferSyntaxUid).toBeUndefined();
   });
 
   test('execDicomJob skips instance without DICOM dict', async () => {
@@ -178,6 +179,9 @@ describe('DICOM Worker', () => {
     await execDicomJob(createJob(instance.id));
 
     expect(info).toHaveBeenCalledWith('No PixelData found in DICOM instance', { id: instance.id });
+    // Recorded even for instances without frames
+    const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
+    expect(updated.transferSyntaxUid).toBe('1.2.840.10008.1.2.4.50');
   });
 
   test('execDicomJob skips empty pixel data array', async () => {
@@ -361,10 +365,6 @@ describe('DICOM Worker', () => {
     });
   }
 });
-
-function noop(): void {
-  // Do nothing
-}
 
 function createJob(id: string): Job<DicomJobData> {
   return { data: { target: { kind: 'project', projectId: dicomProjectId }, id } } as Job<DicomJobData>;
