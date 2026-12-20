@@ -83,6 +83,7 @@
     "@testing-library/user-event": "14.6.15",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "@typescript/native": "npm:typescript@7.1.2",
     "@vitejs/plugin-react": "6.3.1",
     "jsqr": "1.4.0",
     "react": "19.3.1",
@@ -91,7 +92,7 @@
     "signature_pad": "5.1.9",
     "sinon": "22.1.0",
     "storybook": "11.0.4",
-    "typescript": "6.0.3"
+    "typescript": "npm:@typescript/typescript6@6.0.2"
   },
   "peerDependencies": {
     "@mantine/core": "^8.0.0",

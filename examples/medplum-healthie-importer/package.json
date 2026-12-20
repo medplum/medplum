@@ -31,13 +31,14 @@
     "@medplum/mock": "5.3.1",
     "@types/node": "24.19.5",
     "@types/ssh2-sftp-client": "9.0.6",
+    "@typescript/native": "npm:typescript@7.1.2",
     "@vitest/coverage-v8": "4.1.12",
     "@vitest/ui": "4.1.12",
     "commander": "12.1.0",
     "esbuild": "0.28.2",
     "fast-glob": "3.3.3",
     "tsx": "4.23.15",
-    "typescript": "6.0.3",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
     "vitest": "4.1.12"
   }
 }
