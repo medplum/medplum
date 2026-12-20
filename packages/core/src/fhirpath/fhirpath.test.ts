@@ -3242,14 +3242,20 @@ describe('FHIRPath Test Suite', () => {
 
   describe('testRepeatLimits', () => {
     test('runaway projections throw', () => {
-      expect(() => evalFhirPath("'a'.repeat($this & 'a')", patient)).toThrow('repeat() exceeded 1000 results');
+      expect(() => evalFhirPath("'a'.repeat($this & 'a')", patient)).toThrow('repeat() exceeded 100 iterations');
       expect(() => evalFhirPath("'a'.repeat(($this & 'a') | ($this & 'b'))", patient)).toThrow(
-        'repeat() exceeded 1000 results'
+        'repeat() exceeded 100000 results'
       );
     });
 
+    test('large expansions complete', () => {
+      const contains = Array.from({ length: 1001 }, (_, i) => ({ code: `c${i}`, contains: [{ code: `c${i}.1` }] }));
+      const valueSet = { resourceType: 'ValueSet', status: 'active', expansion: { timestamp: '2026-01-01', contains } };
+      expect(evalFhirPath('ValueSet.expansion.repeat(contains).count()', valueSet)).toStrictEqual([2002]);
+    });
+
     test('bounded projections complete', () => {
-      expect(evalFhirPath('(1).repeat(iif($this < 500, $this + 1, {})).count()', patient)).toStrictEqual([499]);
+      expect(evalFhirPath('(1).repeat(iif($this < 50, $this + 1, {})).count()', patient)).toStrictEqual([49]);
     });
   });
 
