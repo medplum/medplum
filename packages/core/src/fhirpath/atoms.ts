@@ -21,6 +21,7 @@ import {
   getQuantityUnitKey,
   getTypedPropertyValue,
   isQuantity,
+  isSameQuantityUnit,
   removeDuplicates,
   singleton,
   toSingletonBoolean,
@@ -296,10 +297,11 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
     const rightQuantity: Quantity = isQuantity(right) ? right : { value: toQuantityNumber(right), unit: '1' };
     const leftUnit = getQuantityUnitKey(leftQuantity);
     const rightUnit = getQuantityUnitKey(rightQuantity);
+    const sameUnit = isSameQuantityUnit(leftQuantity, rightQuantity);
 
     // A number, or a quantity with unit '1', takes the unit of the other operand, except as a divisor
     let unitSource: Quantity | undefined;
-    if (leftUnit === rightUnit) {
+    if (sameUnit) {
       unitSource = this.operator === '/' ? { unit: '1' } : leftQuantity;
     } else if (rightUnit === '1') {
       unitSource = leftQuantity;
@@ -315,11 +317,20 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
     if (!Number.isFinite(value)) {
       return undefined;
     }
-    return { ...unitSource, value };
+    // Copy only the unit, not the comparator, id or extensions of the operand
+    const result: Record<string, unknown> = { value };
+    for (const key of UNIT_FIELDS) {
+      const field = (unitSource as Record<string, unknown>)[key];
+      if (field !== undefined) {
+        result[key] = field;
+      }
+    }
+    return result;
   }
 }
 
 const QUANTITY_OPERATORS = new Set(['+', '-', '*', '/']);
+const UNIT_FIELDS = ['unit', 'system', 'code', 'currency'] as const;
 
 function toQuantityNumber(value: unknown): number {
   const num = (value as object | undefined)?.valueOf();

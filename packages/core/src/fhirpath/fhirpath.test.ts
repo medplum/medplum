@@ -3273,6 +3273,25 @@ describe('FHIRPath Test Suite', () => {
       expect(evalFhirPath('Patient.name[0] = Patient.name[2]', resource)).toStrictEqual([false]);
       expect(evalFhirPath('Patient.name[0] ~ Patient.name[2]', resource)).toStrictEqual([true]);
       expect(evalFhirPath('Patient.name.distinct().count()', resource)).toStrictEqual([2]);
+      expect(evalFhirPath('Patient.name[0].intersect(Patient.name[1]).count()', resource)).toStrictEqual([1]);
+      expect(evalFhirPath('Patient.name.exclude(Patient.name[0]).count()', resource)).toStrictEqual([1]);
+    });
+
+    test('quantities with different units are not equal', () => {
+      expect(evalFhirPath("1 'mg' = 1 'cm'", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("(1 'mg' | 1 'cm').count()", patient)).toStrictEqual([2]);
+      expect(evalFhirPath("(1 'mg' | 1 'mg').count()", patient)).toStrictEqual([1]);
+      expect(evalFhirPath("1 day = 1 'd'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1 year = 1 'a'", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("1 year ~ 1 'a'", patient)).toStrictEqual([true]);
+    });
+
+    test('quantity results keep only the unit', () => {
+      const observation = {
+        resourceType: 'Observation',
+        valueQuantity: { value: 3, unit: 'mg', comparator: '<', id: 'q1' },
+      };
+      expect(evalFhirPath('2 - Observation.value', observation)).toStrictEqual([{ value: -1, unit: 'mg' }]);
     });
 
     test('quantity arithmetic requires matching units', () => {

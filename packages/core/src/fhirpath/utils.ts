@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { Coding, Extension, Period, Quantity } from '@medplum/fhirtypes';
+import type { Coding, Extension, Money, Period, Quantity } from '@medplum/fhirtypes';
 import { getPrimitiveExtensionKey } from '../element-keys';
 import type { TypedValue } from '../types';
 import { PropertyType, getElementDefinition, isResource } from '../types';
@@ -383,21 +383,14 @@ function getPropertyTypesBySuffix(): Map<string, string> {
 }
 
 /**
- * Returns the key for a value in a TypedValueSet, so that values equal by FHIRPath = have the same key.
- * Numbers are equal within 1e-8 (see fhirPathEquals), so they are rounded to that tolerance.
- * Complex values are equal by content regardless of key order, so they use JSON with sorted keys.
- * Quantities allow a tolerance and unit aliases, so they return undefined and are compared pairwise.
- * @param value - The raw value.
- * @returns The set key, or undefined if the value must be compared pairwise.
+ * Returns the set key for a number. Numbers are equal within 1e-8 (see fhirPathEquals), so the key is the value
+ * rounded to that tolerance. Values within 1e-8 of each other usually, but not always, share a key.
+ * @param value - The number.
+ * @returns The set key.
  */
-function toSetKey(value: unknown): unknown {
-  if (typeof value === 'number') {
-    return Math.round(value * 1e8);
-  }
-  if (typeof value === 'object' && value !== null) {
-    return isQuantity(value) ? undefined : 'o:' + JSON.stringify(value, sortKeys);
-  }
-  return value;
+function toNumberKey(value: number): number {
+  const rounded = Math.round(value * 1e8) / 1e8;
+  return Number.isFinite(rounded) ? rounded : value;
 }
 
 function sortKeys(_key: string, value: unknown): unknown {
@@ -413,10 +406,12 @@ function sortKeys(_key: string, value: unknown): unknown {
 }
 
 /**
- * A set of FHIRPath values using FHIRPath equality.
+ * A set of FHIRPath values using FHIRPath equality. Primitives are keyed by value and complex values by JSON
+ * with sorted keys, so lookups stay linear. Quantities allow a tolerance and unit aliases, so they are compared pairwise.
  */
 export class TypedValueSet {
-  private readonly keys = new Set<unknown>();
+  private readonly primitives = new Set<unknown>();
+  private readonly objects = new Set<string>();
   private readonly quantities: TypedValue[] = [];
 
   constructor(items: TypedValue[] = []) {
@@ -427,14 +422,16 @@ export class TypedValueSet {
 
   has(item: TypedValue): boolean {
     const value = item.value?.valueOf();
-    if (Number.isNaN(value)) {
-      return false;
-    }
-    const key = toSetKey(value);
-    if (key === undefined && value !== undefined) {
+    if (isQuantity(value)) {
       return this.quantities.some((other) => toJsBoolean(fhirPathEquals(item, other)));
     }
-    return this.keys.has(key);
+    if (typeof value === 'object' && value !== null) {
+      return this.objects.has(JSON.stringify(value, sortKeys));
+    }
+    if (typeof value === 'number') {
+      return !Number.isNaN(value) && this.primitives.has(toNumberKey(value));
+    }
+    return this.primitives.has(value);
   }
 
   /**
@@ -447,11 +444,12 @@ export class TypedValueSet {
       return false;
     }
     const value = item.value?.valueOf();
-    const key = toSetKey(value);
-    if (key === undefined && value !== undefined) {
+    if (isQuantity(value)) {
       this.quantities.push(item);
+    } else if (typeof value === 'object' && value !== null) {
+      this.objects.add(JSON.stringify(value, sortKeys));
     } else {
-      this.keys.add(key);
+      this.primitives.add(typeof value === 'number' ? toNumberKey(value) : value);
     }
     return true;
   }
@@ -571,7 +569,7 @@ export function fhirPathEquivalent(x: TypedValue, y: TypedValue): TypedValue[] {
     return booleanToTypedValue(Math.abs(xValue - yValue) < 0.01);
   }
   if (isQuantity(xValue) && isQuantity(yValue)) {
-    return booleanToTypedValue(isQuantityEquivalent(xValue, yValue));
+    return booleanToTypedValue(isQuantityEquivalent(xValue, yValue, true));
   }
 
   if (xType === 'Coding' && yType === 'Coding') {
@@ -754,24 +752,54 @@ export function isCalendarKeyword(unit: string): boolean {
   return CALENDAR_KEYWORD.test(unit);
 }
 
+// Calendar durations of a week or less equal their UCUM units; years and months are only equivalent (~)
+const CALENDAR_UCUM_UNITS: Record<string, string> = {
+  week: 'wk',
+  day: 'd',
+  hour: 'h',
+  minute: 'min',
+  second: 's',
+  millisecond: 'ms',
+};
+const CALENDAR_UCUM_UNITS_EQUIVALENT: Record<string, string> = { ...CALENDAR_UCUM_UNITS, year: 'a', month: 'mo' };
+
 /**
  * Returns the unit of a quantity for checking whether two quantities have the same unit:
- * the UCUM code if present, otherwise the unit, with calendar keywords made singular (`{days}` becomes `{day}`).
+ * the UCUM code if present, otherwise the unit. Calendar keywords such as `{days}` map to their UCUM unit
+ * (`d`), except years and months, which map to `a` and `mo` only for equivalence.
  * A quantity without a unit has the unit "1".
  * @param quantity - The quantity.
+ * @param equivalent - True to use the equivalence (~) rules for years and months.
  * @returns The unit key.
  */
-export function getQuantityUnitKey(quantity: Quantity): string {
-  const unit = quantity.code ?? quantity.unit ?? '1';
+export function getQuantityUnitKey(quantity: Quantity, equivalent = false): string {
+  // Money has the same shape as Quantity, with a currency instead of a unit
+  const unit = quantity.code ?? quantity.unit ?? (quantity as Money).currency ?? '1';
   const keyword = /^\{(\w+?)s?\}$/.exec(unit)?.[1];
-  return keyword && isCalendarKeyword(keyword) ? `{${keyword}}` : unit;
+  if (!keyword || !isCalendarKeyword(keyword)) {
+    return unit;
+  }
+  return (equivalent ? CALENDAR_UCUM_UNITS_EQUIVALENT : CALENDAR_UCUM_UNITS)[keyword] ?? `{${keyword}}`;
 }
 
-export function isQuantityEquivalent(x: Quantity, y: Quantity): boolean {
+/**
+ * Returns true if two quantities have the same unit: the same unit key (see getQuantityUnitKey),
+ * or a unit on one that matches the unit or code of the other.
+ * @param x - The first quantity.
+ * @param y - The second quantity.
+ * @param equivalent - True to use the equivalence (~) rules for calendar durations.
+ * @returns True if the quantities have the same unit.
+ */
+export function isSameQuantityUnit(x: Quantity, y: Quantity, equivalent = false): boolean {
   return (
-    Math.abs((x.value as number) - (y.value as number)) < 0.01 &&
-    (x.unit === y.unit || x.code === y.code || x.unit === y.code || x.code === y.unit)
+    getQuantityUnitKey(x, equivalent) === getQuantityUnitKey(y, equivalent) ||
+    (!!x.unit && (x.unit === y.unit || x.unit === y.code)) ||
+    (!!x.code && x.code === y.unit)
   );
+}
+
+export function isQuantityEquivalent(x: Quantity, y: Quantity, equivalent = false): boolean {
+  return Math.abs((x.value as number) - (y.value as number)) < 0.01 && isSameQuantityUnit(x, y, equivalent);
 }
 
 /**
