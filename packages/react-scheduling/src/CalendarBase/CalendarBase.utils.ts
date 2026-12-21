@@ -73,6 +73,16 @@ export function filterBookedSlots(slots: Slot[], appointments: Appointment[]): S
 }
 
 /**
+ * Whether a range shares any time with one of the others. Ranges that only touch share none.
+ * @param range - The range.
+ * @param others - The ranges to check it against.
+ * @returns True if any overlaps.
+ */
+export function overlapsAny(range: DateTimeRange, others: readonly DateTimeRange[]): boolean {
+  return others.some((other) => range.start < other.end && other.start < range.end);
+}
+
+/**
  * Cuts ranges at each local midnight they cross, into one piece per day.
  * @param ranges - The ranges to cut.
  * @returns The pieces, in order.
