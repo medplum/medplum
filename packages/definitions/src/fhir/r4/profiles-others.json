@@ -33902,7 +33902,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true,
@@ -35469,7 +35469,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true
@@ -37521,7 +37521,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true,
@@ -41297,7 +41297,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true,
@@ -44715,7 +44715,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true,
@@ -48490,7 +48490,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true,
@@ -52249,7 +52249,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true,
@@ -56008,7 +56008,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true,
@@ -59783,7 +59783,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true,
@@ -63558,7 +63558,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true,
@@ -67317,7 +67317,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true,
@@ -71078,7 +71078,7 @@
             "key" : "vs-1",
             "severity" : "error",
             "human" : "if Observation.effective[x] is dateTime and has a value then that value shall be precise to the day",
-            "expression" : "($this as dateTime).toString().length() >= 8",
+            "expression" : "(($this is dateTime) and $this.hasValue()) implies ($this.toString().length() >= 10)",
             "xpath" : "f:effectiveDateTime[matches(@value, '^\\d{4}-\\d{2}-\\d{2}')]"
           }],
           "mustSupport" : true,

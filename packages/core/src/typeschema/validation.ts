@@ -389,15 +389,6 @@ class ResourceValidator implements CrawlerVisitor {
     const constraints = field.constraints;
     for (const constraint of constraints ?? EMPTY) {
       if (constraint.severity === 'error' && !(constraint.key in skippedConstraintKeys)) {
-        // R4 vs-1 and US Core 3.1.1 us-core-1 incorrectly return empty for non-dateTime choices.
-        if (
-          field.path === 'Observation.effective[x]' &&
-          (constraint.key === 'vs-1' || constraint.key === 'us-core-1') &&
-          constraint.expression === '($this as dateTime).toString().length() >= 8' &&
-          value.type !== 'dateTime'
-        ) {
-          continue;
-        }
         const expression = this.isExpressionTrue(constraint, value);
         if (!expression) {
           this.issues.push(createConstraintIssue(value.path, constraint));
