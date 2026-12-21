@@ -3259,6 +3259,66 @@ describe('FHIRPath Test Suite', () => {
     });
   });
 
+  describe('testCorrectness', () => {
+    test('complex values compare by content', () => {
+      const resource = {
+        resourceType: 'Patient',
+        name: [
+          { family: 'Smith', given: ['John'] },
+          { given: ['John'], family: 'Smith' },
+          { family: 'SMITH', given: ['John'] },
+        ],
+      };
+      expect(evalFhirPath('Patient.name[0] = Patient.name[1]', resource)).toStrictEqual([true]);
+      expect(evalFhirPath('Patient.name[0] = Patient.name[2]', resource)).toStrictEqual([false]);
+      expect(evalFhirPath('Patient.name[0] ~ Patient.name[2]', resource)).toStrictEqual([true]);
+      expect(evalFhirPath('Patient.name.distinct().count()', resource)).toStrictEqual([2]);
+      expect(evalFhirPath('Patient.name[0].intersect(Patient.name[1]).count()', resource)).toStrictEqual([1]);
+      expect(evalFhirPath('Patient.name.exclude(Patient.name[0]).count()', resource)).toStrictEqual([1]);
+    });
+
+    test('quantities with different units are not equal', () => {
+      expect(evalFhirPath("1 'mg' = 1 'cm'", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("(1 'mg' | 1 'cm').count()", patient)).toStrictEqual([2]);
+      expect(evalFhirPath("(1 'mg' | 1 'mg').count()", patient)).toStrictEqual([1]);
+      expect(evalFhirPath("1 day = 1 'd'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1 year = 1 'a'", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("1 year ~ 1 'a'", patient)).toStrictEqual([true]);
+    });
+
+    test('quantity results keep only the unit', () => {
+      const observation = {
+        resourceType: 'Observation',
+        valueQuantity: { value: 3, unit: 'mg', comparator: '<', id: 'q1' },
+      };
+      expect(evalFhirPath('2 - Observation.value', observation)).toStrictEqual([{ value: -1, unit: 'mg' }]);
+    });
+
+    test('quantity arithmetic requires matching units', () => {
+      expect(evalFhirPath("(3 'm' + 3 'cm').exists()", patient)).toStrictEqual([false]);
+      expect(evalFhirPath('(4 days + 1 day).value', patient)).toStrictEqual([5]);
+      expect(evalFhirPath("(1 + 1 'mg').unit", patient)).toStrictEqual(['mg']);
+      expect(evalFhirPath("(6 'mg' / 2 'mg').unit", patient)).toStrictEqual(['1']);
+      expect(evalFhirPath("(2 'cm' * 2 'cm').exists()", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("1 'kg' < 2 'kg'", patient)).toStrictEqual([true]);
+      expect(() => evalFhirPath("1 'mg' div 2", patient)).toThrow('not defined for quantities');
+      expect(() => evalFhirPath("1 'mg' + 'a'", patient)).toThrow();
+    });
+
+    test('toQuantity keeps the unit', () => {
+      expect(evalFhirPath("'3 \\'mg\\''.toQuantity().unit", patient)).toStrictEqual(['mg']);
+      expect(evalFhirPath("'4 days'.toQuantity().unit", patient)).toStrictEqual(['{days}']);
+      expect(evalFhirPath("'1 wk'.convertsToQuantity()", patient)).toStrictEqual([false]);
+    });
+
+    test('hasValue is false for complex and extension-only values', () => {
+      const resource = { resourceType: 'Patient', name: [{ given: ['A'] }], _birthDate: { id: 'x' } };
+      expect(evalFhirPath('Patient.name.hasValue()', resource)).toStrictEqual([false]);
+      expect(evalFhirPath('Patient.birthDate.hasValue()', resource)).toStrictEqual([false]);
+      expect(evalFhirPath('Patient.name.given.hasValue()', resource)).toStrictEqual([true]);
+    });
+  });
+
   describe('testEdgeCases', () => {
     test('non-Boolean singletons evaluate to true', () => {
       expect(evalFhirPath("('a').not()", patient)).toStrictEqual([false]);

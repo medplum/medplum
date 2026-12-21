@@ -11,9 +11,11 @@ import { arrayBufferToHex, calculateAge, getExtensions, isEmpty, resolveId } fro
 import { DotAtom, SymbolAtom } from './atoms';
 import { parseDateString } from './date';
 import {
+  TypedValueSet,
   booleanToTypedValue,
   fhirPathIs,
   getTypedPropertyValue,
+  isCalendarKeyword,
   isQuantity,
   removeDuplicates,
   singleton,
@@ -74,7 +76,8 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns True if the input collection is not empty ({ }) and false otherwise.
    */
   hasValue: (_context: AtomContext, input: TypedValue[]): TypedValue[] => {
-    return booleanToTypedValue(input.length !== 0);
+    // Complex values, and primitives with only an id or extensions, have no primitive value
+    return booleanToTypedValue(input.length > 0 && input.every(hasPrimitiveValue));
   },
 
   /**
@@ -215,8 +218,8 @@ export const functions: Record<string, FhirPathFunction> = {
       return booleanToTypedValue(false);
     }
 
-    const otherValues = new Set(otherArray.map((o) => o.value));
-    return booleanToTypedValue(input.every((e) => hasRawValue(otherValues, e.value)));
+    const otherValues = new TypedValueSet(otherArray);
+    return booleanToTypedValue(input.every((e) => otherValues.has(e)));
   },
 
   /**
@@ -244,8 +247,8 @@ export const functions: Record<string, FhirPathFunction> = {
       return booleanToTypedValue(false);
     }
 
-    const inputValues = new Set(input.map((o) => o.value));
-    return booleanToTypedValue(otherArray.every((e) => hasRawValue(inputValues, e.value)));
+    const inputValues = new TypedValueSet(input);
+    return booleanToTypedValue(otherArray.every((e) => inputValues.has(e)));
   },
 
   /**
@@ -277,16 +280,7 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns The integer count of the number of items in the input collection.
    */
   distinct: (_context: AtomContext, input: TypedValue[]): TypedValue[] => {
-    const result: TypedValue[] = [];
-    const seen = new Set<unknown>();
-    for (const typedValue of input) {
-      const value = typedValue.value;
-      if (!hasRawValue(seen, value)) {
-        seen.add(value);
-        result.push(typedValue);
-      }
-    }
-    return result;
+    return removeDuplicates(input);
   },
 
   /**
@@ -537,16 +531,9 @@ export const functions: Record<string, FhirPathFunction> = {
       return input;
     }
     const otherArray = other.eval(context, getRootInput(context));
-    const otherValues = new Set(otherArray.map((e) => e.value));
-    const seen = new Set<unknown>();
-    const result: TypedValue[] = [];
-    for (const value of input) {
-      if (hasRawValue(otherValues, value.value) && !seen.has(value.value)) {
-        seen.add(value.value);
-        result.push(value);
-      }
-    }
-    return result;
+    const otherValues = new TypedValueSet(otherArray);
+    const seen = new TypedValueSet();
+    return input.filter((value) => otherValues.has(value) && seen.add(value));
   },
 
   /**
@@ -566,14 +553,8 @@ export const functions: Record<string, FhirPathFunction> = {
       return input;
     }
     const otherArray = other.eval(context, getRootInput(context));
-    const otherValues = new Set(otherArray.map((e) => e.value));
-    const result: TypedValue[] = [];
-    for (const value of input) {
-      if (!hasRawValue(otherValues, value.value)) {
-        result.push(value);
-      }
-    }
-    return result;
+    const otherValues = new TypedValueSet(otherArray);
+    return input.filter((value) => !otherValues.has(value));
   },
 
   /*
@@ -1083,8 +1064,14 @@ export const functions: Record<string, FhirPathFunction> = {
     if (typeof value === 'number') {
       return [{ type: PropertyType.Quantity, value: { value, unit: '1' } }];
     }
-    if (typeof value === 'string' && /^-?\d{1,9}(\.\d{1,9})?/.exec(value)) {
-      return [{ type: PropertyType.Quantity, value: { value: Number.parseFloat(value), unit: '1' } }];
+    if (typeof value === 'string') {
+      // A quoted UCUM unit, or an unquoted calendar keyword such as "4 days"
+      const match = /^([+-]?\d+(?:\.\d+)?)\s*(?:'([^']+)'|([a-zA-Z]+))?$/.exec(value);
+      if (!match || (match[3] && !isCalendarKeyword(match[3]))) {
+        return [];
+      }
+      const unit = match[2] ?? (match[3] ? `{${match[3]}}` : '1');
+      return [{ type: PropertyType.Quantity, value: { value: Number.parseFloat(match[1]), unit } }];
     }
     if (typeof value === 'boolean') {
       return [{ type: PropertyType.Quantity, value: { value: value ? 1 : 0, unit: '1' } }];
@@ -2255,6 +2242,11 @@ export const functions: Record<string, FhirPathFunction> = {
  * Helper utilities
  */
 
+function hasPrimitiveValue(item: TypedValue): boolean {
+  const value = item.value?.valueOf();
+  return value !== undefined && value !== null && typeof value !== 'object';
+}
+
 /**
  * Stops repeat() from running away when the projection keeps producing new values.
  * The depth limit stops linear growth, e.g. 'a'.repeat($this & 'a'), and the result limit stops
@@ -2445,15 +2437,4 @@ function compareSortValues(a: unknown, b: unknown): number {
     return 0;
   }
   return (x as number | string) < (y as number | string) ? -1 : 1;
-}
-
-/**
- * Returns true if the set contains a value that is `===` to the given value.
- * Same as `Set.has`, except NaN never matches, as with `===`.
- * @param values - The set of raw values.
- * @param value - The raw value to look up.
- * @returns True if the value is in the set.
- */
-function hasRawValue(values: Set<unknown>, value: unknown): boolean {
-  return !Number.isNaN(value) && values.has(value);
 }
