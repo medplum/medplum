@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Filter, WithId } from '@medplum/core';
-import { ContentType, isString, Operator } from '@medplum/core';
+import { ContentType, getReferenceString, isString, Operator } from '@medplum/core';
 import type { Binary, DicomInstance, DicomSeries, DicomStudy } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { getAuthenticatedContext } from '../context';
+import { getRepoForProject } from '../fhir/accesspolicy';
 import type { Repository } from '../fhir/repo';
 import { getLogger } from '../logger';
 import { getBinaryStorage } from '../storage/loader';
@@ -230,8 +231,8 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
     }
   }
 
-  const binaries = await repo.readReferences<Binary>(instances.map((instance) => instance.raw));
-  if (binaries.some((binary) => binary instanceof Error)) {
+  const binaries = await readInstanceFiles(repo, instances);
+  if (binaries.some((binary) => binary === undefined)) {
     res.status(404).json({ error: 'Instance file not found' });
     return;
   }
@@ -257,6 +258,40 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
       getLogger().error('Error streaming DICOM instances', { err });
     }
   }
+}
+
+/**
+ * Reads the stored file of each instance.
+ *
+ * A file the caller cannot read is still served when its `securityContext` is the instance, which the caller
+ * has read. STOW-RS links each file to its instance this way, so access to DICOM instances, such as from an
+ * `ImagingStudy` scope, needs no access to `Binary`. Requiring the link in both directions stops an instance
+ * from serving another instance's file by pointing `raw` at it.
+ *
+ * @param repo - The caller's repository.
+ * @param instances - The instances, as read by the caller.
+ * @returns Each instance's file, or undefined if it cannot be served.
+ */
+async function readInstanceFiles(
+  repo: Repository,
+  instances: WithId<DicomInstance>[]
+): Promise<(WithId<Binary> | undefined)[]> {
+  const files = await repo.readReferences<Binary>(instances.map((instance) => instance.raw));
+  const unreadable = instances.filter((_, i) => files[i] instanceof Error);
+  if (unreadable.length > 0) {
+    // Limited to the caller's project and the projects it links to
+    using projectRepo = await getRepoForProject(getAuthenticatedContext().project.id);
+    const linked = await projectRepo.readReferences<Binary>(unreadable.map((instance) => instance.raw));
+    for (let i = 0, j = 0; i < instances.length; i++) {
+      if (files[i] instanceof Error) {
+        const file = linked[j++];
+        if (!(file instanceof Error) && file.securityContext?.reference === getReferenceString(instances[i])) {
+          files[i] = file;
+        }
+      }
+    }
+  }
+  return files.map((file) => (file instanceof Error ? undefined : file));
 }
 
 /**

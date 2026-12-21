@@ -42,6 +42,13 @@ const smartScopeFormat = /^(patient|user|system)\/(\w+|\*)\.(read|write|c?r?u?d?
 
 const missingPatientContext = 'Missing patient context for patient/ scope';
 
+/**
+ * Resource types whose access is granted by `ImagingStudy` scopes.
+ * There are no SMART scopes for DICOM, so an `ImagingStudy` scope also covers the DICOMweb resources that hold
+ * the study's content, as narrowed by the access policy.
+ */
+const imagingStudyScopedResourceTypes = ['DicomStudy', 'DicomSeries', 'DicomInstance'];
+
 // `Type/id`, with the FHIR id format; excludes search syntax such as `,` (OR) and `\` (escape)
 const literalReferenceFormat = /^[A-Z][A-Za-z]*\/[A-Za-z0-9\-.]{1,64}$/;
 
@@ -207,7 +214,20 @@ export function applySmartScopes(accessPolicy: PopulatedAccessPolicy, authState:
   }
 
   // Build an access policy that is the intersection of the existing access policy and the SMART scopes
-  return intersectSmartScopes(accessPolicy, smartScopes, context);
+  return intersectSmartScopes(accessPolicy, addImagingStudyScopedTypes(smartScopes), context);
+}
+
+/**
+ * Adds a scope for each resource type that `ImagingStudy` scopes grant access to.
+ * Scopes with search parameters are not added, because the parameters are defined for `ImagingStudy` only.
+ * @param scopes - The parsed SMART scopes.
+ * @returns The scopes, plus the added scopes.
+ */
+function addImagingStudyScopedTypes(scopes: SmartScope[]): SmartScope[] {
+  const added = scopes
+    .filter((s) => s.resourceType === 'ImagingStudy' && !s.params)
+    .flatMap((s) => imagingStudyScopedResourceTypes.map((resourceType) => ({ ...s, resourceType })));
+  return [...scopes, ...added];
 }
 
 /**
