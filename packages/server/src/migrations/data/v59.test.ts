@@ -1,16 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { WithId } from '@medplum/core';
 import type { AccessPolicy, AsyncJob, Project, Reference } from '@medplum/fhirtypes';
 import { randomUUID } from 'node:crypto';
 import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
-import { getDefaultPatientAccessPolicy } from '../../fhir/default-access-policies';
 import { getShardSystemRepo, Repository } from '../../fhir/repo';
 import { GLOBAL_SHARD_ID } from '../../fhir/sharding';
-import { DeleteQuery } from '../../fhir/sql';
 import { globalLogger } from '../../logger';
 import { withTestContext } from '../../test.setup';
+import type { LegacyProject } from './project-test-utils';
+import { writeLegacyDefaultPatientAccessPolicy } from './project-test-utils';
 import { migration } from './v59';
 
 describe('Post-deploy migration v59', () => {
@@ -45,20 +44,24 @@ describe('Post-deploy migration v59', () => {
     withTestContext(async () => {
       const legacy = policyRef();
       const practitionerPolicy = policyRef();
-      const legacyOnly = await systemRepo.createResource<Project>({
-        resourceType: 'Project',
-        name: 'Legacy only',
-        defaultPatientAccessPolicy: legacy,
-        defaultAccessPolicies: [{ profileType: 'Practitioner', accessPolicy: practitionerPolicy }],
-      });
+      const legacyOnly = await writeLegacyDefaultPatientAccessPolicy(
+        await systemRepo.createResource<Project>({
+          resourceType: 'Project',
+          name: 'Legacy only',
+          defaultAccessPolicies: [{ profileType: 'Practitioner', accessPolicy: practitionerPolicy }],
+        }),
+        legacy
+      );
       const ignoredLegacy = policyRef();
       const patientPolicy = policyRef();
-      const conflicting = await systemRepo.createResource<Project>({
-        resourceType: 'Project',
-        name: 'Conflicting',
-        defaultPatientAccessPolicy: ignoredLegacy,
-        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: patientPolicy }],
-      });
+      const conflicting = await writeLegacyDefaultPatientAccessPolicy(
+        await systemRepo.createResource<Project>({
+          resourceType: 'Project',
+          name: 'Conflicting',
+          defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: patientPolicy }],
+        }),
+        ignoredLegacy
+      );
       const untouched = await systemRepo.createResource<Project>({ resourceType: 'Project', name: 'Untouched' });
       const warnSpy = vi.spyOn(globalLogger, 'warn');
 
@@ -94,8 +97,11 @@ describe('Post-deploy migration v59', () => {
 
   test('Retries version conflicts and fails the job after migrating the other projects', () =>
     withTestContext(async () => {
-      const createLegacyProject = (name: string): Promise<WithId<Project>> =>
-        systemRepo.createResource<Project>({ resourceType: 'Project', name, defaultPatientAccessPolicy: policyRef() });
+      const createLegacyProject = async (name: string): Promise<LegacyProject> =>
+        writeLegacyDefaultPatientAccessPolicy(
+          await systemRepo.createResource<Project>({ resourceType: 'Project', name }),
+          policyRef()
+        );
       const retried = await createLegacyProject('Retried');
       const failing = await createLegacyProject('Failing');
       const other = await createLegacyProject('Other');
@@ -105,8 +111,15 @@ describe('Post-deploy migration v59', () => {
       // its transaction and rolls it back
       const updateResource = Repository.prototype.updateResource;
       const editConcurrently = async (id: string): Promise<void> => {
-        const current = await systemRepo.readResource<Project>('Project', id);
-        await Reflect.apply(updateResource, systemRepo, [{ ...current, name: `Concurrent edit ${randomUUID()}` }]);
+        const { defaultPatientAccessPolicy, ...current } = (await systemRepo.readResource(
+          'Project',
+          id
+        )) as LegacyProject;
+        const edited = await Reflect.apply(updateResource, systemRepo, [
+          { ...current, name: `Concurrent edit ${randomUUID()}` },
+        ]);
+        // Validation rejects the legacy field, so store it again after the edit
+        await writeLegacyDefaultPatientAccessPolicy(edited, defaultPatientAccessPolicy);
       };
       let retriedConflicts = 0;
       let failingAttempts = 0;
@@ -164,41 +177,5 @@ describe('Post-deploy migration v59', () => {
       expect(await systemRepo.readResource<Project>('Project', failing.id)).not.toHaveProperty(
         'defaultPatientAccessPolicy'
       );
-    }));
-
-  // Deleted projects are not migrated, so restoring one brings back defaultPatientAccessPolicy.
-  // 6.0.0 removes the field and its fallback (#11362), which breaks this test on purpose: decide then whether
-  // restores should convert the field, reject it, or drop it.
-  test('Restored projects keep using defaultPatientAccessPolicy', () =>
-    withTestContext(async () => {
-      const legacy = policyRef();
-      const softDeleted = await systemRepo.createResource<Project>({
-        resourceType: 'Project',
-        name: 'Soft deleted',
-        defaultPatientAccessPolicy: legacy,
-      });
-      await systemRepo.deleteResource('Project', softDeleted.id);
-
-      // An archive taken before 5.3.0, restored onto a server that never had the project
-      const archived = await systemRepo.createResource<Project>({
-        resourceType: 'Project',
-        name: 'Archived',
-        defaultPatientAccessPolicy: legacy,
-      });
-      for (const table of ['Project', 'Project_History']) {
-        await systemRepo.sqlWrite(new DeleteQuery(table).where('id', '=', archived.id), 'Project');
-      }
-
-      expect((await runMigration()).status).toBe('completed');
-
-      // A PUT to a deleted resource restores it
-      const putRestored = await systemRepo.updateResource<Project>(softDeleted);
-      await systemRepo.restoreResourceVersions('Project', archived.id, [archived]);
-      const archiveRestored = await systemRepo.readResource<Project>('Project', archived.id);
-
-      for (const project of [putRestored, archiveRestored]) {
-        expect(project.defaultPatientAccessPolicy).toStrictEqual(legacy);
-        expect(getDefaultPatientAccessPolicy(project)).toStrictEqual(legacy);
-      }
     }));
 });

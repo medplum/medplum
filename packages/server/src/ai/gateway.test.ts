@@ -20,7 +20,7 @@ import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../app';
 import { BEDROCK_ANTHROPIC_VERSION } from '../cloud/aws/bedrock';
 import { loadTestConfig } from '../config/loader';
-import { addTestUser, createTestProject, withTestContext } from '../test.setup';
+import { addTestClient, addTestUser, createTestProject, withTestContext } from '../test.setup';
 
 const MODEL_ID = 'us.anthropic.claude-sonnet-4-5-20250929-v1:0';
 
@@ -414,7 +414,7 @@ describe('AI gateway', () => {
     });
     const [patient, smartApp, practitioner] = await withTestContext(async () => [
       await addTestUser(project, { resourceType: 'Patient' }),
-      await addTestUser(project, { scope: 'openid user/Observation.rs' }),
+      await addTestClient(project, { scope: 'openid user/Observation.rs' }),
       await addTestUser(project),
     ]);
 

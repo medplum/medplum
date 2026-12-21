@@ -82,7 +82,7 @@ esbuild
     platform: 'node',
     format: 'cjs',
     loader: { '.ts': 'ts' },
-    target: 'es2020',
+    target: 'es2022',
     external: [
       // Every Medplum layer package you import should appear here (expand as needed).
       // Catalog: https://github.com/medplum/medplum/blob/main/packages/bot-layer/package.json

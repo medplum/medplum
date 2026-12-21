@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient } from '@medplum/core';
 import { convertToTransactionBundle } from '@medplum/core';
+import type { Bundle } from '@medplum/fhirtypes';
 import { createMedplumClient } from './util/client';
 import { MedplumCommand, prettyPrint } from './utils';
 
@@ -23,7 +24,7 @@ get
     const medplum = await createMedplumClient(options);
     const response = await medplum.get(cleanUrl(medplum, url));
     if (options.asTransaction) {
-      prettyPrint(convertToTransactionBundle(response));
+      prettyPrint(convertToTransactionBundle(response as Bundle));
     } else {
       prettyPrint(response);
     }

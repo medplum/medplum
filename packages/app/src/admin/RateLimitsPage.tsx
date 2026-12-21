@@ -129,8 +129,8 @@ export function RateLimitsPage(): JSX.Element {
   const handleRefresh = useCallback((): void => {
     setLoading(true);
     medplum
-      .get(medplum.fhirUrl('Project', projectId, '$rate-limits'), { cache: 'no-cache' })
-      .then((params: Parameters) => {
+      .get<Parameters>(medplum.fhirUrl('Project', projectId, '$rate-limits'), { cache: 'no-cache' })
+      .then((params) => {
         setData(parseRateLimitsResponse(params));
       })
       .catch((err: unknown) => {

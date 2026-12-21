@@ -277,7 +277,7 @@ async function fetchResourceTypeOfProfile(
       }
     }`.replaceAll(/\s+/g, ' ');
 
-  const response = (await medplum.graphql(query)) as ResourceTypeGraphQLResponse;
+  const response = await medplum.graphql<ResourceTypeGraphQLResponse>(query);
 
   return response.data.StructureDefinitionList[0];
 }

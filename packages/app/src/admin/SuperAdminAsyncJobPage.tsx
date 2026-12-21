@@ -104,8 +104,8 @@ function PostDeployMigrations(): JSX.Element {
     const loadingName = 'info';
     setLoadingItems((prev) => (prev.includes(loadingName) ? prev : [...prev, loadingName]));
     medplum
-      .get('admin/super/migrations', { cache: 'no-cache' })
-      .then((res: MigrationInfo) => {
+      .get<MigrationInfo>('admin/super/migrations', { cache: 'no-cache' })
+      .then((res) => {
         res.postDeployMigrations.sort((a, b) => b - a);
         setMigrationInfo(res);
       })

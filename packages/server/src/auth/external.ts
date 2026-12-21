@@ -23,7 +23,13 @@ import { getGlobalSystemRepo } from '../fhir/repo';
 import { getLogger, globalLogger } from '../logger';
 import { getClientRedirectUri } from '../oauth/clients';
 import type { CodeChallengeMethod } from '../oauth/utils';
-import { getClientApplication, hashCode, isExternalEmailUnverified, tryLogin } from '../oauth/utils';
+import {
+  getClientApplication,
+  getIdentityProviderAudiences,
+  hashCode,
+  isExternalEmailUnverified,
+  tryLogin,
+} from '../oauth/utils';
 import { getCacheRedis } from '../redis';
 import { getProjectScopedUrl, safeFetch } from '../util/url';
 import { makeValidationMiddleware } from '../util/validator';
@@ -521,7 +527,7 @@ async function verifyExternalCode(
  * JWKS is available.
  *
  * When the identity provider publishes a JWKS (`jwksUrl`), the id_token signature and issuer are
- * checked before the claims are read. The audience is checked against `idp.audience` when set,
+ * checked before the claims are read. The audience is checked against the configured audiences when set,
  * otherwise against `idp.clientId`, since an OIDC id_token is audienced to the client it was issued
  * for. Providers without a configured `jwksUrl` retain the existing behavior of relying on the
  * server-to-server token endpoint response; configuring `jwksUrl` (and `issuer`) is recommended so
@@ -542,7 +548,7 @@ async function verifyExternalIdToken(idp: IdentityProvider, idToken: unknown): P
     const jwks = createRemoteJWKSet(new URL(idp.jwksUrl), { [customFetch]: safeFetch });
     const { payload } = await jwtVerify(idToken, jwks, {
       issuer: idp.issuer,
-      audience: idp.audience ?? idp.clientId,
+      audience: getIdentityProviderAudiences(idp) ?? idp.clientId,
     });
     return payload;
   }

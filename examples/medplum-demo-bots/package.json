@@ -36,10 +36,10 @@
     "fast-xml-parser": "5.12.1",
     "form-data": "4.0.7",
     "pdfmake": "0.2.21",
-    "rimraf": "6.1.4",
+    "rimraf": "6.1.5",
     "ssh2-sftp-client": "13.0.1",
-    "stripe": "23.3.0",
-    "twilio": "^6.4.0",
+    "stripe": "23.4.0",
+    "twilio": "^6.4.1",
     "typescript": "6.0.3",
     "vitest": "4.1.12"
   },

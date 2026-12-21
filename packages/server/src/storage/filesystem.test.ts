@@ -12,6 +12,13 @@ describe('FileSystemStorage', () => {
     await loadTestConfig();
   });
 
+  test('getPresignedUrl directs callers to the loader', async () => {
+    initBinaryStorage('file:binary');
+    await expect(getBinaryStorage().getPresignedUrl({ resourceType: 'Binary' } as Binary)).rejects.toThrow(
+      'Use getPresignedUrl from storage/loader'
+    );
+  });
+
   test('Undefined binary storage', () => {
     initBinaryStorage('binary');
     expect(() => getBinaryStorage()).toThrow();

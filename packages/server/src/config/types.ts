@@ -25,11 +25,7 @@ export interface MedplumServerConfig {
   supportEmail: string;
   approvedSenderEmails?: string;
   database: MedplumDatabaseConfig;
-  /** @deprecated Will be removed in Medplum v6. Specify `database.host` and `database.ssl.require` as needed. */
-  databaseProxyEndpoint?: string;
   readonlyDatabase?: MedplumDatabaseConfig;
-  /** @deprecated Will be removed in Medplum v6. Specify `readonlyDatabase.host` and `readonlyDatabase.ssl.require` as needed. */
-  readonlyDatabaseProxyEndpoint?: string;
   redis: MedplumRedisConfig;
   /**
    * Optional separate Redis config for caching (resource cache, keyvalue store, server registry, etc.).
@@ -73,7 +69,7 @@ export interface MedplumServerConfig {
   sseCustomerKey?: string;
   botLambdaRoleArn: string;
   botLambdaLayerName: string;
-  /** Write each bot invocation's input to binary storage (e.g. S3) for debugging and analytics. Default is `true`. */
+  /** Write each bot invocation's input to binary storage (e.g. S3) for debugging and analytics. Default is `false`. */
   storeBotInput?: boolean;
   logRequests?: boolean;
   logAuditEvents?: boolean;

@@ -200,20 +200,20 @@ export async function getColumns(
       attname,
       attnotnull,
       format_type(atttypid, atttypmod) AS data_type,
-      COALESCE((SELECT indisprimary from pg_index where indrelid = attrelid AND attnum = any(indkey) and indisprimary = true), FALSE) AS primary_key,
+      COALESCE((SELECT indisprimary from pg_index where indrelid = pg_attribute.attrelid AND pg_attribute.attnum = any(indkey) and indisprimary = true), FALSE) AS primary_key,
       pg_get_expr(d.adbin, d.adrelid) AS default_value
     FROM
       pg_attribute
-      JOIN pg_class ON pg_class.oid = attrelid
+      JOIN pg_class ON pg_class.oid = pg_attribute.attrelid
       JOIN pg_namespace ON pg_namespace.oid = pg_class.relnamespace
       LEFT JOIN pg_catalog.pg_attrdef d ON (pg_attribute.attrelid, pg_attribute.attnum) = (d.adrelid, d.adnum)
     WHERE
       pg_namespace.nspname = 'public'
       AND pg_class.relname = $1
-      AND attnum > 0
-      AND NOT attisdropped
+      AND pg_attribute.attnum > 0
+      AND NOT pg_attribute.attisdropped
     ORDER BY
-      attnum
+      pg_attribute.attnum
   `,
     [tableName]
   );
