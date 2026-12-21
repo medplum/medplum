@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import { ContentType, createReference, getReferenceString, Operator } from '@medplum/core';
-import type { Binary, DicomInstance, DicomSeries, DicomStudy, Reference } from '@medplum/fhirtypes';
+import type { Binary, DicomInstance, DicomSeries, DicomStudy, Project, Reference } from '@medplum/fhirtypes';
 import dcmjs from 'dcmjs';
 import type { Request, Response } from 'express';
 import express from 'express';
@@ -15,7 +15,7 @@ import { loadTestConfig } from '../config/loader';
 import type { Repository } from '../fhir/repo';
 import { generateAccessToken } from '../oauth/keys';
 import { getBinaryStorage } from '../storage/loader';
-import { createTestProject } from '../test.setup';
+import { addTestClient, createTestProject } from '../test.setup';
 import { findAndExecDicomJobs } from '../workers/test-utils';
 import { handleSearchSeries } from './qido-rs';
 import { handleRetrieveInstanceFrame, handleRetrieveSeriesMetadata } from './wado-rs';
@@ -29,6 +29,7 @@ describe('DICOM Routes', () => {
   let projectId: string;
   let issuer: string;
   let repo: Repository;
+  let project: WithId<Project>;
   let getProjectScopedAccessToken: (projectId: string) => Promise<string>;
 
   beforeAll(async () => {
@@ -43,6 +44,7 @@ describe('DICOM Routes', () => {
     });
 
     repo = testProject.repo;
+    project = testProject.project;
 
     const binary = await repo.createResource<Binary>({
       resourceType: 'Binary',
@@ -574,6 +576,93 @@ describe('DICOM Routes', () => {
     }
   });
 
+  test('ImagingStudy scope grants WADO-RS retrieval', async () => {
+    const studyUid = '1.2.826.0.1.3680043.10.543.300';
+    const sopInstanceUid = '1.2.826.0.1.3680043.10.543.302';
+    const file = createDicomBuffer({
+      studyInstanceUid: studyUid,
+      seriesInstanceUid: '1.2.826.0.1.3680043.10.543.301',
+      sopInstanceUid,
+    });
+    expect(await stow([file])).toHaveStatus(200);
+    await processUploads([sopInstanceUid]);
+    const stored = await repo.searchOne<DicomInstance>({
+      resourceType: 'DicomInstance',
+      filters: [{ code: 'sop-instance-uid', operator: Operator.EXACT, value: sopInstanceUid }],
+    });
+
+    const imaging = await addTestClient(project, { scope: 'system/ImagingStudy.rs' });
+    const allowed = await retrieve(`/dicomweb/studies/${studyUid}`, undefined, imaging.accessToken);
+    expect(allowed.status).toBe(200);
+    expect(parseMultipart(allowed).map((p) => p.body)).toStrictEqual([file]);
+
+    // Frames are served the same way
+    const frame = await repo.createResource<Binary>({
+      resourceType: 'Binary',
+      contentType: 'image/jpeg',
+      securityContext: createReference(stored as WithId<DicomInstance>),
+    });
+    await getBinaryStorage().writeBinary(frame, 'frame.jpg', 'image/jpeg', Readable.from(Buffer.from('frame-1')));
+    await repo.updateResource<DicomInstance>({
+      ...(stored as WithId<DicomInstance>),
+      pixelData: [createReference(frame)],
+    });
+    const framePath = `/dicomweb/studies/${studyUid}/series/1.2.826.0.1.3680043.10.543.301/instances/${sopInstanceUid}/frames/1`;
+    const frameRes = await retrieve(framePath, undefined, imaging.accessToken);
+    expect(frameRes.status).toBe(200);
+    expect(frameRes.body.toString()).toContain('frame-1');
+
+    // A scope restores only Binary read the access policy grants
+    const noBinary = await addTestClient(project, {
+      accessPolicy: {
+        resource: [
+          { resourceType: 'ImagingStudy' },
+          { resourceType: 'DicomStudy' },
+          { resourceType: 'DicomSeries' },
+          { resourceType: 'DicomInstance' },
+        ],
+      },
+      scope: 'system/ImagingStudy.rs',
+    });
+    expect((await retrieve(`/dicomweb/studies/${studyUid}`, undefined, noBinary.accessToken)).status).toBe(404);
+
+    // Without ImagingStudy read, files still need Binary read
+    const dicomOnly = await addTestClient(project, {
+      accessPolicy: {
+        resource: [{ resourceType: 'DicomStudy' }, { resourceType: 'DicomSeries' }, { resourceType: 'DicomInstance' }],
+      },
+    });
+    expect((await retrieve(`/dicomweb/studies/${studyUid}`, undefined, dicomOnly.accessToken)).status).toBe(404);
+
+    const other = await addTestClient(project, { scope: 'system/Observation.rs' });
+    expect((await retrieve(`/dicomweb/studies/${studyUid}`, undefined, other.accessToken)).status).toBe(403);
+
+    // A file is only served without Binary access through the instance its securityContext names
+    const otherStudyUid = '1.2.826.0.1.3680043.10.543.310';
+    const otherStudy = await repo.createResource<DicomStudy>({
+      resourceType: 'DicomStudy',
+      studyInstanceUid: otherStudyUid,
+    });
+    const otherSeries = await repo.createResource<DicomSeries>({
+      resourceType: 'DicomSeries',
+      study: createReference(otherStudy),
+      seriesInstanceUid: '1.2.826.0.1.3680043.10.543.311',
+    });
+    await repo.createResource<DicomInstance>({
+      resourceType: 'DicomInstance',
+      study: createReference(otherStudy),
+      series: createReference(otherSeries),
+      sopClassUid: '1.2.840.10008.5.1.4.1.1.2',
+      sopInstanceUid: '1.2.826.0.1.3680043.10.543.312',
+      transferSyntaxUid: '1.2.840.10008.1.2.1',
+      metadata: '{}',
+      raw: stored?.raw as Reference<Binary>,
+    });
+    expect((await retrieve(`/dicomweb/studies/${otherStudyUid}`, undefined, imaging.accessToken)).status).toBe(404);
+    // A caller with Binary access is served as before
+    expect((await retrieve(`/dicomweb/studies/${otherStudyUid}`)).status).toBe(200);
+  });
+
   /**
    * Runs the worker jobs that link uploaded instances to their study and series and compute its
    * aggregates, which STOW-RS leaves to the DICOM worker.
@@ -606,10 +695,10 @@ describe('DICOM Routes', () => {
       .send(body);
   }
 
-  async function retrieve(path: string, accept?: string): Promise<SuperAgentResponse> {
+  async function retrieve(path: string, accept?: string, token = accessToken): Promise<SuperAgentResponse> {
     const req = request(app)
       .get(path)
-      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Authorization', 'Bearer ' + token)
       .buffer(true)
       .parse(binaryParser);
     return accept ? req.set('Accept', accept) : req;

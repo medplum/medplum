@@ -1,12 +1,20 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Filter, WithId } from '@medplum/core';
-import { ContentType, isString, Operator } from '@medplum/core';
-import type { Binary, DicomInstance, DicomSeries, DicomStudy } from '@medplum/fhirtypes';
+import {
+  AccessPolicyInteraction,
+  accessPolicySupportsInteraction,
+  ContentType,
+  getReferenceString,
+  isString,
+  Operator,
+} from '@medplum/core';
+import type { Binary, DicomInstance, DicomSeries, DicomStudy, Reference } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { getAuthenticatedContext } from '../context';
+import { buildAccessPolicy } from '../fhir/accesspolicy';
 import type { Repository } from '../fhir/repo';
 import { getLogger } from '../logger';
 import { getBinaryStorage } from '../storage/loader';
@@ -98,8 +106,13 @@ export async function handleRetrieveInstanceFrame(req: Request, res: Response): 
     return;
   }
 
+  const [pixelDataBinary] = await readInstanceFiles(repo, [[instance.pixelData[frameNumber - 1], instance]]);
+  if (!pixelDataBinary) {
+    res.status(404).json({ error: 'Pixel data not found for instance' });
+    return;
+  }
+
   try {
-    const pixelDataBinary = await repo.readReference<Binary>(instance.pixelData[frameNumber - 1]);
     const stream = await getBinaryStorage().readBinary(pixelDataBinary);
     const boundary = `medplum-${Date.now()}`;
     const contentType = pixelDataBinary.contentType || 'application/octet-stream';
@@ -230,8 +243,11 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
     }
   }
 
-  const binaries = await repo.readReferences<Binary>(instances.map((instance) => instance.raw));
-  if (binaries.some((binary) => binary instanceof Error)) {
+  const binaries = await readInstanceFiles(
+    repo,
+    instances.map((instance) => [instance.raw, instance])
+  );
+  if (binaries.some((binary) => binary === undefined)) {
     res.status(404).json({ error: 'Instance file not found' });
     return;
   }
@@ -257,6 +273,54 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
       getLogger().error('Error streaming DICOM instances', { err });
     }
   }
+}
+
+/**
+ * Reads stored files of DICOM instances: their `raw` files or pixel data frames.
+ *
+ * SMART Imaging Access defines `ImagingStudy` read as covering retrieval of the study's content. A SMART scope
+ * on `ImagingStudy` therefore restores `Binary` read when the caller's access policy grants it before scopes
+ * narrow it: the files are read as the caller, with `Binary` read added to its effective access policy. Then
+ * only files whose `securityContext` is their instance are served, as STOW-RS and the DICOM worker set it, so
+ * an instance cannot serve another file by referencing it.
+ * See: https://build.fhir.org/ig/argonautproject/smart-imaging/en/specification.html
+ *
+ * @param repo - The caller's repository.
+ * @param files - Each file reference, with the instance it belongs to, as read by the caller.
+ * @returns Each file, or undefined if it cannot be served.
+ */
+async function readInstanceFiles(
+  repo: Repository,
+  files: [Reference<Binary>, WithId<DicomInstance>][]
+): Promise<(WithId<Binary> | undefined)[]> {
+  const accessPolicy = repo.effectiveAccessPolicy();
+  const { authState } = getAuthenticatedContext();
+  const viaImagingStudy =
+    !!accessPolicy &&
+    repo.supportsInteraction(AccessPolicyInteraction.READ, 'ImagingStudy') &&
+    !repo.supportsInteraction(AccessPolicyInteraction.READ, 'Binary') &&
+    accessPolicySupportsInteraction(
+      await buildAccessPolicy(authState.onBehalfOfMembership ?? authState.membership),
+      AccessPolicyInteraction.READ,
+      'Binary'
+    );
+  const fileRepo = viaImagingStudy
+    ? repo.withOverrideConfig({
+        accessPolicy: {
+          ...accessPolicy,
+          resource: [
+            ...(accessPolicy.resource ?? []),
+            { resourceType: 'Binary', interaction: [AccessPolicyInteraction.READ] },
+          ],
+        },
+      })
+    : repo;
+  const results = await fileRepo.readReferences<Binary>(files.map(([reference]) => reference));
+  return results.map((file, i) =>
+    file instanceof Error || (viaImagingStudy && file.securityContext?.reference !== getReferenceString(files[i][1]))
+      ? undefined
+      : file
+  );
 }
 
 /**
