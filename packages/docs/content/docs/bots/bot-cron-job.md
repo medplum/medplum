@@ -16,13 +16,7 @@ You can add a cron job for your bot so it can automatically run from a schedule.
 
 ## The Edit Form
 
-In the Edit Form, scroll down to the Cron and enter a [cron expression](#cron-expression-syntax), e.g. `* */3 * * *`.
-
-{{< note title="cronTiming is deprecated" >}}
-The `Timing` form of the schedule, `Bot.cronTiming`, is deprecated and will be removed in Medplum v6: writes that set or
-change it are rejected. Use `cronString` instead. A post-deploy migration moves each Bot that still has a `cronTiming`
-onto the `cronString` it already runs on.
-{{< /note >}}
+In the Edit Form, scroll down to Cron String and enter a [cron expression](#cron-expression-syntax), e.g. `0 */3 * * *`.
 
 ![Edit Form Page](/img/tutorials/edit-form.png)
 
@@ -78,7 +72,7 @@ ahead than the scheduler looks for a next run. A `Cron` with an invalid `cronStr
 default.
 
 The same check is available in FHIRPath as `isValidCron()`, a Medplum extension that returns true
-when its input string is a valid cron expression, e.g. `Bot.cron.ofType(string).isValidCron()`.
+when its input string is a valid cron expression, e.g. `Bot.cronString.isValidCron()`.
 
 ## Scheduling with the Cron resource
 

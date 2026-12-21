@@ -2,37 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { BackgroundJobInteraction, WithId } from '@medplum/core';
 import { ContentType, resolveId } from '@medplum/core';
-import type { Bot, DicomInstance, Resource, Subscription, Timing } from '@medplum/fhirtypes';
+import type { DicomInstance, Resource, Subscription } from '@medplum/fhirtypes';
 import type { Job, Queue } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
 import type { Mock } from 'vitest';
 import { vi } from 'vitest';
-import { DatabaseMode, getDatabasePool } from '../database';
 import { getGlobalSystemRepo } from '../fhir/repo';
-import { buildResourceCacheDelete, writeResourceCache } from '../fhir/repository/resource-cache';
-import { GLOBAL_SHARD_ID } from '../fhir/sharding';
 import type { DicomJobData, DicomStudyJobData } from './dicom';
 import { execDicomJob, execDicomStudyJob, getDicomQueue } from './dicom';
 import { execDispatchJob, getDispatchQueue } from './dispatch';
 import { execDownloadJob, getDownloadQueue } from './download';
 import { execSubscriptionJob, getSubscriptionQueue } from './subscription';
-
-/**
- * Stores a legacy `Bot.cronTiming` directly, bypassing the write path that rejects it.
- * PENDING{v6}: delete along with `Bot.cronTiming`.
- * @param bot - The stored Bot.
- * @param cronTiming - The legacy schedule to store on it.
- * @returns The Bot as now stored.
- */
-export async function writeLegacyBotCronTiming(bot: WithId<Bot>, cronTiming: Timing): Promise<WithId<Bot>> {
-  const legacy = { ...bot, cronTiming };
-  await getDatabasePool(DatabaseMode.WRITER, GLOBAL_SHARD_ID).query('UPDATE "Bot" SET content = $1 WHERE id = $2', [
-    JSON.stringify(legacy),
-    bot.id,
-  ]);
-  await writeResourceCache([buildResourceCacheDelete('Bot', [bot.id])]);
-  return legacy;
-}
 
 /**
  * Finds the dispatch job for the given resource and interaction, and executes it.

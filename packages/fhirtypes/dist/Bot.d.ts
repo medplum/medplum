@@ -12,7 +12,6 @@ import type { Identifier } from './Identifier.d.ts';
 import type { Meta } from './Meta.d.ts';
 import type { Narrative } from './Narrative.d.ts';
 import type { Resource } from './Resource.d.ts';
-import type { Timing } from './Timing.d.ts';
 
 /**
  * Bot account for automated actions.
@@ -127,19 +126,9 @@ export interface Bot {
   photo?: Attachment;
 
   /**
-   * A schedule for the bot to be executed. A string schedule is a
-   * five-field cron expression; bots run at most once a minute, so a
-   * seconds field is not supported. The Timing schedule, cronTiming, is
-   * deprecated and will be removed in v6; use cronString instead.
-   * @deprecated
-   */
-  cronTiming?: Timing;
-
-  /**
-   * A schedule for the bot to be executed. A string schedule is a
-   * five-field cron expression; bots run at most once a minute, so a
-   * seconds field is not supported. The Timing schedule, cronTiming, is
-   * deprecated and will be removed in v6; use cronString instead.
+   * A schedule for the bot to be executed, as a five-field cron
+   * expression; bots run at most once a minute, so a seconds field is not
+   * supported.
    */
   cronString?: string;
 
@@ -218,14 +207,6 @@ export interface Bot {
    */
   code?: string;
 }
-
-/**
- * A schedule for the bot to be executed. A string schedule is a
- * five-field cron expression; bots run at most once a minute, so a
- * seconds field is not supported. The Timing schedule, cronTiming, is
- * deprecated and will be removed in v6; use cronString instead.
- */
-export type BotCron = string | Timing;
 
 /**
  * CDS service definition if the bot is used as a CDS Hooks service. See

@@ -4,12 +4,26 @@ import type { WithId } from '@medplum/core';
 import type { AsyncJob, Bot, Timing } from '@medplum/fhirtypes';
 import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
+import { DatabaseMode, getDatabasePool } from '../../database';
 import { getShardSystemRepo } from '../../fhir/repo';
+import { buildResourceCacheDelete, writeResourceCache } from '../../fhir/repository/resource-cache';
 import { GLOBAL_SHARD_ID } from '../../fhir/sharding';
 import { getLogger } from '../../logger';
 import { createTestProject, withTestContext } from '../../test.setup';
-import { writeLegacyBotCronTiming } from '../../workers/test-utils';
 import { migration } from './v58';
+
+type LegacyCronTimingBot = WithId<Bot> & { cronTiming?: Timing };
+
+// Stores a Bot.cronTiming directly, bypassing validation that rejects it
+async function writeLegacyBotCronTiming(bot: WithId<Bot>, cronTiming: Timing): Promise<LegacyCronTimingBot> {
+  const legacy = { ...bot, cronTiming };
+  await getDatabasePool(DatabaseMode.WRITER, GLOBAL_SHARD_ID).query('UPDATE "Bot" SET content = $1 WHERE id = $2', [
+    JSON.stringify(legacy),
+    bot.id,
+  ]);
+  await writeResourceCache([buildResourceCacheDelete('Bot', [bot.id])]);
+  return legacy;
+}
 
 describe('Post-deploy migration v58', () => {
   const systemRepo = getShardSystemRepo(GLOBAL_SHARD_ID);
@@ -69,7 +83,8 @@ describe('Post-deploy migration v58', () => {
       const updatedJob = await runMigration();
       expect(updatedJob.status).toBe('completed');
 
-      const read = (bot: WithId<Bot>): Promise<Bot> => systemRepo.readResource<Bot>('Bot', bot.id);
+      const read = (bot: WithId<Bot>): Promise<LegacyCronTimingBot> =>
+        systemRepo.readResource<LegacyCronTimingBot>('Bot', bot.id);
       expect(await read(timingOnly)).toMatchObject({ cronString: '*/48 * * * 1,3,5' });
       expect(await read(timingOverridesString)).toMatchObject({ cronString: '0 */12 * * *' });
       expect(await read(timingWithoutRepeat)).toMatchObject({ cronString: '0 0 * * *' });
@@ -131,7 +146,7 @@ describe('Post-deploy migration v58', () => {
           'Unable to migrate Bot.cronTiming',
           expect.objectContaining({ botId: unknownField.id })
         );
-        expect((await systemRepo.readResource<Bot>('Bot', unknownField.id)).cronTiming).toBeDefined();
+        expect((await systemRepo.readResource<LegacyCronTimingBot>('Bot', unknownField.id)).cronTiming).toBeDefined();
         expect((await systemRepo.readResource<Bot>('Bot', valid.id)).cronString).toBe('0 */12 * * *');
       } finally {
         // Left behind, it would fail every later run of this migration against the test database
