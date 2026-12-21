@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Filter, WithId } from '@medplum/core';
-import { ContentType, getReferenceString, isString, Operator } from '@medplum/core';
+import { AccessPolicyInteraction, ContentType, getReferenceString, isString, Operator } from '@medplum/core';
 import type { Binary, DicomInstance, DicomSeries, DicomStudy } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { getAuthenticatedContext } from '../context';
-import { getRepoForProject } from '../fhir/accesspolicy';
 import type { Repository } from '../fhir/repo';
 import { getLogger } from '../logger';
 import { getBinaryStorage } from '../storage/loader';
@@ -263,10 +262,11 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
 /**
  * Reads the stored file of each instance.
  *
- * A file the caller cannot read is still served when its `securityContext` is the instance, which the caller
- * has read. STOW-RS links each file to its instance this way, so access to DICOM instances, such as from an
- * `ImagingStudy` scope, needs no access to `Binary`. Requiring the link in both directions stops an instance
- * from serving another instance's file by pointing `raw` at it.
+ * SMART Imaging Access defines `ImagingStudy` read as covering retrieval of the study's content, so a caller who
+ * can read `ImagingStudy` but not `Binary` reads the files as itself, with `Binary` read added to its access
+ * policy. Then only files whose `securityContext` is the instance are served, as STOW-RS sets it, so an
+ * instance cannot serve another file by pointing `raw` at it.
+ * See: https://build.fhir.org/ig/argonautproject/smart-imaging/en/specification.html
  *
  * @param repo - The caller's repository.
  * @param instances - The instances, as read by the caller.
@@ -276,22 +276,28 @@ async function readInstanceFiles(
   repo: Repository,
   instances: WithId<DicomInstance>[]
 ): Promise<(WithId<Binary> | undefined)[]> {
-  const files = await repo.readReferences<Binary>(instances.map((instance) => instance.raw));
-  const unreadable = instances.filter((_, i) => files[i] instanceof Error);
-  if (unreadable.length > 0) {
-    // Limited to the caller's project and the projects it links to
-    using projectRepo = await getRepoForProject(getAuthenticatedContext().project.id);
-    const linked = await projectRepo.readReferences<Binary>(unreadable.map((instance) => instance.raw));
-    for (let i = 0, j = 0; i < instances.length; i++) {
-      if (files[i] instanceof Error) {
-        const file = linked[j++];
-        if (!(file instanceof Error) && file.securityContext?.reference === getReferenceString(instances[i])) {
-          files[i] = file;
-        }
-      }
-    }
-  }
-  return files.map((file) => (file instanceof Error ? undefined : file));
+  const accessPolicy = repo.effectiveAccessPolicy();
+  const viaImagingStudy =
+    !!accessPolicy &&
+    repo.supportsInteraction(AccessPolicyInteraction.READ, 'ImagingStudy') &&
+    !repo.supportsInteraction(AccessPolicyInteraction.READ, 'Binary');
+  const fileRepo = viaImagingStudy
+    ? repo.withOverrideConfig({
+        accessPolicy: {
+          ...accessPolicy,
+          resource: [
+            ...(accessPolicy.resource ?? []),
+            { resourceType: 'Binary', interaction: [AccessPolicyInteraction.READ] },
+          ],
+        },
+      })
+    : repo;
+  const files = await fileRepo.readReferences<Binary>(instances.map((instance) => instance.raw));
+  return files.map((file, i) =>
+    file instanceof Error || (viaImagingStudy && file.securityContext?.reference !== getReferenceString(instances[i]))
+      ? undefined
+      : file
+  );
 }
 
 /**

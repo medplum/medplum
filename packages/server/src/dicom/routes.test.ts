@@ -597,6 +597,14 @@ describe('DICOM Routes', () => {
     expect(allowed.status).toBe(200);
     expect(parseMultipart(allowed).map((p) => p.body)).toStrictEqual([file]);
 
+    // Without ImagingStudy read, files still need Binary read
+    const dicomOnly = await addTestClient(project, {
+      accessPolicy: {
+        resource: [{ resourceType: 'DicomStudy' }, { resourceType: 'DicomSeries' }, { resourceType: 'DicomInstance' }],
+      },
+    });
+    expect((await retrieve(`/dicomweb/studies/${studyUid}`, undefined, dicomOnly.accessToken)).status).toBe(404);
+
     const other = await addTestClient(project, { scope: 'system/Observation.rs' });
     expect((await retrieve(`/dicomweb/studies/${studyUid}`, undefined, other.accessToken)).status).toBe(403);
 
