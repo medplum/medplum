@@ -26,17 +26,17 @@
     "trailingComma": "es5"
   },
   "devDependencies": {
-    "@docsearch/css": "5.2.0",
-    "@docsearch/js": "5.2.0",
+    "@docsearch/css": "5.3.0",
+    "@docsearch/js": "5.3.0",
     "@medplum/core": "5.3.1",
     "@swup/preload-plugin": "3.2.12",
-    "@tabler/icons": "3.57.0",
-    "hugo-bin": "0.169.2",
+    "@tabler/icons": "3.59.0",
+    "hugo-bin": "0.170.3",
     "infima": "0.2.0-alpha.45",
-    "markdown-it": "15.0.3",
-    "mermaid": "13.0.0-beta.6",
+    "markdown-it": "15.1.0",
+    "mermaid": "13.0.0",
     "open-color": "1.9.1",
-    "rimraf": "6.1.4",
+    "rimraf": "6.1.5",
     "swup": "4.10.0"
   }
 }

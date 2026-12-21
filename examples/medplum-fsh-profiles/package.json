@@ -12,7 +12,7 @@
   },
   "devDependencies": {
     "fsh-sushi": "3.21.1",
-    "rimraf": "6.1.4"
+    "rimraf": "6.1.5"
   },
   "packageManager": "npm@11.21.3",
   "engines": {

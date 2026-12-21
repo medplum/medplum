@@ -59,7 +59,7 @@
   "devDependencies": {
     "@medplum/definitions": "5.3.1",
     "@medplum/fhirtypes": "5.3.1",
-    "fast-check": "4.11.0",
+    "fast-check": "4.11.1",
     "@fast-check/vitest": "0.6.2"
   },
   "peerDependencies": {
