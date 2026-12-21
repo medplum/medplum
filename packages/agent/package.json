@@ -34,7 +34,7 @@
     "semver": "7.8.6",
     "winston": "3.19.0",
     "winston-daily-rotate-file": "5.0.0",
-    "ws": "8.23.2"
+    "ws": "8.23.3"
   },
   "devDependencies": {
     "@medplum/fhirtypes": "5.3.1",
