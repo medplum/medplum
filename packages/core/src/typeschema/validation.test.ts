@@ -1041,6 +1041,40 @@ describe('FHIR resource validation', () => {
     expect(() => validateResource(binary)).toThrow('Invalid base64Binary format');
   });
 
+  test('base64Binary accepts whitespace without changing format validation', () => {
+    const binary: Binary = { resourceType: 'Binary', contentType: ContentType.TEXT };
+
+    for (const data of [' \taGVs\r\nbG8=\n', 'YQ= \n= ', 'YW Jj']) {
+      binary.data = data;
+      expect(() => validateResource(binary)).not.toThrow();
+    }
+
+    for (const data of [' \n\t', 'AA A', 'AA=A \n', 'AAAA=== \n', 'AAAA! \n']) {
+      binary.data = data;
+      expect(() => validateResource(binary)).toThrow('Invalid base64Binary format');
+    }
+
+    expect(() =>
+      validateResource({ resourceType: 'Device', udiCarrier: [{ carrierAIDC: 'aGVs\nbG8=\n' }] })
+    ).not.toThrow();
+  });
+
+  test('base64Binary byte cap ignores whitespace and accounts for padding', () => {
+    const binary: Binary = { resourceType: 'Binary', contentType: ContentType.TEXT };
+
+    for (const [data, bytes] of [
+      ['YQ==', 1],
+      ['YWI=', 2],
+      ['YWJj', 3],
+    ] as const) {
+      binary.data = ` \n${data}\n `;
+      expect(() => validateResource(binary, { base64BinaryMaxBytes: bytes })).not.toThrow();
+      expect(() => validateResource(binary, { base64BinaryMaxBytes: bytes - 1 })).toThrow(
+        `base64Binary exceeds ${bytes - 1} bytes`
+      );
+    }
+  });
+
   test('Binary.data can exceed default when cap override is provided', () => {
     const binary: Binary = { resourceType: 'Binary', contentType: ContentType.TEXT };
     const cap = 2 * 1024 * 1024; // 2 MB cap

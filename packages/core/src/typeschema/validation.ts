@@ -566,6 +566,7 @@ class ResourceValidator implements CrawlerVisitor {
    * @param path - The FHIR element path for issue reporting.
    */
   private validateBase64Binary(str: string, path: string): void {
+    str = str.replace(/\s/g, '');
     if (!isValidBase64Binary(str)) {
       this.issues.push(createStructureIssue(path, 'Invalid base64Binary format'));
       return;
