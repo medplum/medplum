@@ -744,6 +744,49 @@ describe('FHIR resource validation', () => {
     expect(() => validateResource(observation, { profile: bodyWeightProfile as StructureDefinition })).not.toThrow();
   });
 
+  test.each(['vs-1', 'us-core-1'])('Observation effective[x] constraint %s', (key) => {
+    const bundle = readJson('fhir/r4/profiles-others.json') as Bundle;
+    const profile = bundle.entry?.find((entry) => entry.resource?.id === 'vitalsigns')?.resource as StructureDefinition;
+    const effective = profile.snapshot?.element?.find(
+      (element) => element.path === 'Observation.effective[x]'
+    ) as ElementDefinition;
+    const constraint = effective.constraint?.find((item) => item.key === 'vs-1') as NonNullable<
+      ElementDefinition['constraint']
+    >[number];
+    constraint.key = key;
+    const observation: Observation = {
+      resourceType: 'Observation',
+      status: 'final',
+      category: [
+        { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/observation-category', code: 'vital-signs' }] },
+      ],
+      code: { coding: [{ system: LOINC, code: '29463-7' }] },
+      subject: { reference: 'Patient/example' },
+      effectivePeriod: { start: '1983-03-17', end: '1983-03-18' },
+      valueQuantity: { value: 99.3, unit: 'kg', system: UCUM, code: 'kg' },
+    };
+
+    expect(() => validateResource(observation, { profile })).not.toThrow();
+    delete observation.effectivePeriod;
+    observation.effectiveDateTime = '1983-03-17';
+    expect(() => validateResource(observation, { profile })).not.toThrow();
+    for (const date of ['1983', '1983-03']) {
+      observation.effectiveDateTime = date;
+      expect(() => validateResource(observation, { profile })).toThrow(`Constraint ${key} not met`);
+    }
+
+    delete observation.effectiveDateTime;
+    observation.effectivePeriod = { start: '1983-03-17' };
+    constraint.expression = 'false';
+    expect(() => validateResource(observation, { profile })).toThrow(`Constraint ${key} not met`);
+
+    constraint.expression = '($this as dateTime).toString().length() >= 8';
+    effective.constraint = effective.constraint?.filter((item) => item.key !== key);
+    const code = profile.snapshot?.element?.find((element) => element.path === 'Observation.code') as ElementDefinition;
+    code.constraint = [...(code.constraint ?? []), constraint];
+    expect(() => validateResource(observation, { profile })).toThrow(`Constraint ${key} not met`);
+  });
+
   describe('Slice with pattern on $this', () => {
     const healthConcernsProfile = JSON.parse(
       readFileSync(resolve(__dirname, '__test__/us-core-condition-problems-health-concerns.json'), 'utf8')
