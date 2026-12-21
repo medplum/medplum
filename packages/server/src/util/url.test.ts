@@ -452,7 +452,7 @@ describe('safeFetch contract', () => {
   });
 
   test('completes bodies when the server closes the connection during backpressure', async () => {
-    // undici 7 threw an uncaught `assert(!this.paused)` here, which crashed the background workers
+    // undici 7.30.3 and older threw an uncaught `assert(!this.paused)` here, which crashed the background workers
     const sizes = Array.from({ length: 200 }, (_, i) => 16384 + i * 10007);
     const payload = Buffer.alloc(sizes[sizes.length - 1], 'a');
     await withPublicServer(
