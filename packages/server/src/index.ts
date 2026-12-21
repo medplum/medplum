@@ -6,9 +6,12 @@ import { initApp, shutdownApp } from './app';
 import { loadConfig } from './config/loader';
 import { prepareDatabasePoolsForShutdown } from './database';
 import { exitAfterStdoutDrain, globalLogger } from './logger';
+import { installGlobalDispatcher } from './util/dispatcher';
 import { getServerVersion } from './util/version';
 
 export async function main(configName: string): Promise<void> {
+  installGlobalDispatcher();
+
   process.on('unhandledRejection', (err: any) => {
     globalLogger.error('Unhandled promise rejection', err);
   });
@@ -31,8 +34,9 @@ export async function main(configName: string): Promise<void> {
     }
 
     if (err.message && typeof err.message === 'string' && err.message.includes('assert(!this.paused)')) {
-      // Workaround for undici 7.x bug: the HTTP/1.1 parser asserts when the peer closes the socket while the parser
-      // is paused for backpressure. The response body still completes. Fixed in undici 8.x.
+      // Workaround for an undici bug: the HTTP/1.1 parser asserts when the peer closes the socket while the parser
+      // is paused for backpressure. The response body still completes. Fixed in undici 7.30.4 and 8.4.1; kept as a
+      // safety net for anything that still reaches Node's bundled undici.
       // We do *not* want to exit the process in this case.
       return;
     }

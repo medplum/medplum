@@ -105,9 +105,6 @@ export const safeAgent = new Dispatcher1Wrapper(
   })
 );
 
-// Without SSRF checks, but still on undici 8 rather than Node's bundled undici.
-const unsafeAgent = new Dispatcher1Wrapper(new Agent({ allowH2: false }));
-
 /**
  * Performs an outbound fetch with SSRF-safe connection handling unless unsafe outbound requests are explicitly allowed.
  * @param input - Fetch input.
@@ -115,8 +112,10 @@ const unsafeAgent = new Dispatcher1Wrapper(new Agent({ allowH2: false }));
  * @returns Fetch response.
  */
 export function safeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const dispatcher = getConfig().allowUnsafeOutbound ? unsafeAgent : safeAgent;
-  return fetch(input, { ...init, dispatcher } as FetchInitWithDispatcher);
+  if (getConfig().allowUnsafeOutbound) {
+    return fetch(input, init);
+  }
+  return fetch(input, { ...init, dispatcher: safeAgent } as FetchInitWithDispatcher);
 }
 
 /**
