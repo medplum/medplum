@@ -33,14 +33,6 @@ export async function main(configName: string): Promise<void> {
       return;
     }
 
-    if (err.message && typeof err.message === 'string' && err.message.includes('assert(!this.paused)')) {
-      // Workaround for an undici bug: the HTTP/1.1 parser asserts when the peer closes the socket while the parser
-      // is paused for backpressure. The response body still completes. Fixed in undici 7.30.4 and 8.4.1; kept as a
-      // safety net for anything that still reaches Node's bundled undici.
-      // We do *not* want to exit the process in this case.
-      return;
-    }
-
     await exitAfterStdoutDrain();
   });
 
