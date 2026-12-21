@@ -11,6 +11,7 @@ import type {
   Organization,
   Patient,
   PlanDefinition,
+  PlanDefinitionActionCondition,
   Practitioner,
   Questionnaire,
   RequestGroup,
@@ -2154,12 +2155,16 @@ describe('PlanDefinition apply', () => {
       return res.body as WithId<Patient>;
     }
 
-    async function applyPlanDefinition(
+    function fhirpath(expression: string): PlanDefinitionActionCondition {
+      return { kind: 'applicability', expression: { language: 'text/fhirpath', expression } };
+    }
+
+    function postApply(
       planDefinition: WithId<PlanDefinition>,
       patient: WithId<Patient>,
       extraParams: { name: string; valueString: string }[] = []
-    ): Promise<WithId<RequestGroup>> {
-      const applyRes = await request(app)
+    ): request.Test {
+      return request(app)
         .post(`/fhir/R4/PlanDefinition/${planDefinition.id}/$apply`)
         .set('Authorization', 'Bearer ' + accessToken)
         .set('Content-Type', ContentType.FHIR_JSON)
@@ -2167,6 +2172,14 @@ describe('PlanDefinition apply', () => {
           resourceType: 'Parameters',
           parameter: [{ name: 'subject', valueString: getReferenceString(patient) }, ...extraParams],
         });
+    }
+
+    async function applyPlanDefinition(
+      planDefinition: WithId<PlanDefinition>,
+      patient: WithId<Patient>,
+      extraParams?: { name: string; valueString: string }[]
+    ): Promise<WithId<RequestGroup>> {
+      const applyRes = await postApply(planDefinition, patient, extraParams);
       expect(applyRes).toHaveStatus(200);
       const carePlan = applyRes.body as WithId<CarePlan>;
 
@@ -2175,6 +2188,15 @@ describe('PlanDefinition apply', () => {
         .set('Authorization', 'Bearer ' + accessToken);
       expect(rgRes).toHaveStatus(200);
       return rgRes.body as WithId<RequestGroup>;
+    }
+
+    async function countTasks(patient: WithId<Patient>): Promise<number | undefined> {
+      const res = await request(app)
+        .get('/fhir/R4/Task')
+        .query({ patient: getReferenceString(patient), _summary: 'count' })
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(res).toHaveStatus(200);
+      return (res.body as Bundle).total;
     }
 
     async function getTasksForPatient(patient: WithId<Patient>): Promise<WithId<Task>[]> {
@@ -2230,74 +2252,24 @@ describe('PlanDefinition apply', () => {
             {
               title: 'Adult Female Screening',
               condition: [
-                {
-                  kind: 'applicability',
-                  expression: {
-                    language: 'text/fhirpath',
-                    expression: "%patient.gender = 'female' and between(%patient.birthDate, today(), 'years') >= 18",
-                  },
-                },
-              ],
-            },
-            {
-              title: 'Male Screening (Excluded)',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: {
-                    language: 'text/fhirpath',
-                    expression: "%patient.gender = 'male'",
-                  },
-                },
+                fhirpath("%patient.gender = 'female' and between(%patient.birthDate, today(), 'years') >= 18"),
               ],
             },
             {
               title: 'Ambulatory Encounter Task',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: {
-                    language: 'text/fhirpath',
-                    expression: "%encounter.class.code = 'AMB'",
-                  },
-                },
-              ],
+              condition: [fhirpath("%encounter.class.code = 'AMB'")],
             },
             {
               title: 'Inpatient Encounter Task (Excluded)',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: {
-                    language: 'text/fhirpath',
-                    expression: "%encounter.class.code = 'IMP'",
-                  },
-                },
-              ],
+              condition: [fhirpath("%encounter.class.code = 'IMP'")],
             },
             {
               title: 'Subject Direct Input Expression',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: {
-                    language: 'text/fhirpath',
-                    expression: "gender = 'female'",
-                  },
-                },
-              ],
+              condition: [fhirpath("gender = 'female'")],
             },
             {
               title: 'Context Variables Present',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: {
-                    language: 'text/fhirpath',
-                    expression: '%subject.exists() and %practitioner.exists() and %organization.exists()',
-                  },
-                },
-              ],
+              condition: [fhirpath('%subject.exists() and %practitioner.exists() and %organization.exists()')],
             },
           ],
         });
@@ -2343,14 +2315,8 @@ describe('PlanDefinition apply', () => {
             {
               title: 'All True Applicability',
               condition: [
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: "%patient.gender = 'female'" },
-                },
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: '%patient.birthDate.exists()' },
-                },
+                fhirpath("%patient.gender = 'female'"),
+                fhirpath('%patient.birthDate.exists()'),
                 {
                   kind: 'stop',
                   expression: { language: 'text/fhirpath', expression: 'false' },
@@ -2359,16 +2325,7 @@ describe('PlanDefinition apply', () => {
             },
             {
               title: 'One False Applicability (Excluded)',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: "%patient.gender = 'female'" },
-                },
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: 'false' },
-                },
-              ],
+              condition: [fhirpath("%patient.gender = 'female'"), fhirpath('false')],
             },
             {
               title: 'Start Condition Ignored At Apply',
@@ -2381,12 +2338,7 @@ describe('PlanDefinition apply', () => {
             },
             {
               title: 'Requires Encounter When Omitted (Excluded)',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: '%encounter.exists()' },
-                },
-              ],
+              condition: [fhirpath('%encounter.exists()')],
             },
           ],
         });
@@ -2397,7 +2349,7 @@ describe('PlanDefinition apply', () => {
         'All True Applicability',
         'Start Condition Ignored At Apply',
       ]);
-      expect(await getTasksForPatient(patient)).toHaveLength(2);
+      expect(await countTasks(patient)).toBe(2);
     });
 
     test('Returns empty RequestGroup without creating Tasks when all actions are inapplicable', async () => {
@@ -2414,21 +2366,11 @@ describe('PlanDefinition apply', () => {
           action: [
             {
               title: 'Female Only Action',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: "%patient.gender = 'female'" },
-                },
-              ],
+              condition: [fhirpath("%patient.gender = 'female'")],
             },
             {
               title: 'Empty Result (Excluded)',
-              condition: [
-                {
-                  kind: 'applicability',
-                  expression: { language: 'text/fhirpath', expression: '%patient.birthDate' },
-                },
-              ],
+              condition: [fhirpath('%patient.birthDate')],
             },
           ],
         });
@@ -2436,7 +2378,7 @@ describe('PlanDefinition apply', () => {
 
       const requestGroup = await applyPlanDefinition(planRes.body as WithId<PlanDefinition>, patient);
       expect(requestGroup.action).toBeUndefined();
-      expect(await getTasksForPatient(patient)).toHaveLength(0);
+      expect(await countTasks(patient)).toBe(0);
     });
 
     test.each([
@@ -2465,17 +2407,10 @@ describe('PlanDefinition apply', () => {
         });
       expect(planRes).toHaveStatus(201);
 
-      const applyRes = await request(app)
-        .post(`/fhir/R4/PlanDefinition/${planRes.body.id}/$apply`)
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({
-          resourceType: 'Parameters',
-          parameter: [{ name: 'subject', valueString: getReferenceString(patient) }],
-        });
+      const applyRes = await postApply(planRes.body, patient);
       expect(applyRes).toHaveStatus(400);
       expect((applyRes.body as OperationOutcome).issue?.[0]?.details?.text).toContain(expectedError);
-      expect(await getTasksForPatient(patient)).toHaveLength(0);
+      expect(await countTasks(patient)).toBe(0);
     });
   });
 });
