@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { TypedValue } from '@medplum/core';
 import { evalFhirPathTyped, indexStructureDefinitionBundle, toTypedValue } from '@medplum/core';
 import { readJson } from '@medplum/definitions';
 import type { Bundle } from '@medplum/fhirtypes';
@@ -33,13 +32,6 @@ const fhirpathVars = {
   loinc: 'http://loinc.org',
   ucum: 'http://unitsofmeasure.org',
   'vs-administrative-gender': 'http://hl7.org/fhir/ValueSet/administrative-gender',
-};
-
-const medplumVars: Record<string, TypedValue> = {
-  '%sct': toTypedValue(fhirpathVars.sct),
-  '%loinc': toTypedValue(fhirpathVars.loinc),
-  '%ucum': toTypedValue(fhirpathVars.ucum),
-  '%`vs-administrative-gender`': toTypedValue(fhirpathVars['vs-administrative-gender']),
 };
 
 const lines = [
@@ -248,7 +240,7 @@ function getFhirpathOutput(resource: any, context: string | undefined, expr: str
 function getMedplumOutput(resource: any, context: string | undefined, expr: string): EngineResult {
   try {
     const input = resource ? [toTypedValue(resource)] : [];
-    const vars = { ...medplumVars, '%resource': input[0], '%rootResource': input[0] };
+    const vars = { '%resource': input[0], '%rootResource': input[0] };
     const focus = context ? evalFhirPathTyped(context, input, vars) : input;
     return { values: evalFhirPathTyped(expr, focus, vars).map((r) => normalizeValue(r?.value)) };
   } catch (e) {
