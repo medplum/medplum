@@ -891,8 +891,10 @@ function quantityEquivalent(x: Quantity, y: Quantity): boolean {
   }
   const xFactor = (getQuantityUcumUnit(x) as UcumUnit).factor;
   const yFactor = (getQuantityUcumUnit(y) as UcumUnit).factor;
-  // Precision of y in x's unit: 4040 'mg' (whole mg) is 3 decimals in g; 4 'g' is -3 decimals in mg
-  const yDecimals = countDecimals(y.value as number) + Math.round(Math.log10(xFactor / yFactor));
+  // Precision of y in x's unit: 4040 'mg' (whole mg) is 3 decimals in g; 4 'g' is -3 decimals in mg.
+  // Round up for factors that are not powers of ten, so 1 '[lb_av]' is whole 100 g, not whole kg.
+  // The epsilon keeps log10(1000) = 2.9999999999999996 at 3.
+  const yDecimals = countDecimals(y.value as number) + Math.ceil(Math.log10(xFactor / yFactor) - 1e-9);
   const decimals = Math.min(countDecimals(x.value as number), yDecimals);
   return roundTo(values[0] / xFactor, decimals) === roundTo(values[1] / xFactor, decimals);
 }

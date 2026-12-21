@@ -3295,6 +3295,8 @@ describe('FHIRPath Test Suite', () => {
       expect(evalFhirPath("4040 'mg' ~ 4 'g'", patient)).toStrictEqual([true]);
       expect(evalFhirPath("1.5 'g' ~ 1451 'mg'", patient)).toStrictEqual([true]);
       expect(evalFhirPath("1.5 'g' ~ 2400 'mg'", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("1 'g' ~ 1 '[lb_av]'", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("450 'g' ~ 1 '[lb_av]'", patient)).toStrictEqual([true]);
       expect(evalFhirPath("3 'm' + 3 'cm'", patient)).toStrictEqual([{ value: 303, unit: 'cm' }]);
       expect(evalFhirPath("1 'g/L' + 1 'mg/dL'", patient)).toStrictEqual([{ value: 101, unit: 'mg/dL' }]);
       expect(
