@@ -627,6 +627,28 @@ describe('External', () => {
     res = await request(app).get(url);
     expect(res).toHaveStatus(400);
     expect(res.body.issue[0].details.text).toBe('Failed to verify code - check your identity provider configuration');
+
+    // Configured audiences replace the client ID default.
+    await withTestContext(() =>
+      systemRepo.updateResource<ClientApplication>({
+        ...jwksClient,
+        identityProvider: {
+          ...identityProvider,
+          issuer,
+          jwksUrl,
+          audiences: ['some-other-client', 'third-client'],
+          identitySource: 'email',
+          identityMappingMode: 'user-email',
+        },
+      })
+    );
+    mockIdToken(await signIdToken('some-other-client'));
+    res = await request(app).get(url);
+    expect(res).toHaveStatus(302);
+
+    mockIdToken(await signIdToken(identityProvider.clientId));
+    res = await request(app).get(url);
+    expect(res).toHaveStatus(400);
   });
 
   test('Invalid client', async () => {

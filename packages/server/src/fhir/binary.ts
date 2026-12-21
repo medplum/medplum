@@ -159,6 +159,6 @@ export async function uploadBinaryData(
   const contentType = options?.contentType ?? DEFAULT_CONTENT_TYPE;
   await getBinaryStorage().writeBinary(binary, options?.filename, contentType, source);
 
-  binary.url = await getPresignedUrl(binary);
+  binary.url = await getPresignedUrl(repo, binary);
   return binary;
 }

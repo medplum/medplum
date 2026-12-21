@@ -138,7 +138,11 @@ describe('ClientApplication $rotate-secret', () => {
   });
 
   test('Access denied for admin of linking Project', async () => {
-    const shared = await createTestProject({ withAccessToken: true, withClient: true });
+    const shared = await createTestProject({
+      withAccessToken: true,
+      withClient: true,
+      project: { exportedResourceType: ['ClientApplication'] },
+    });
     const { accessToken } = await createTestProject({
       withAccessToken: true,
       membership: { admin: true },

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { WithId } from '@medplum/core';
 import type { Binary, Resource } from '@medplum/fhirtypes';
 import { getConfig } from '../config/loader';
 import { getLogger } from '../logger';
@@ -110,6 +111,7 @@ class Rewriter {
   readonly cache: Record<string, string> = {};
   private readonly mode: RewriteMode;
   private readonly repo: Repository;
+  private extendedRepo?: Repository;
 
   constructor(mode: RewriteMode, repo: Repository) {
     this.mode = mode;
@@ -215,19 +217,21 @@ class Rewriter {
    * @returns The attachment presigned URL.
    */
   async getAttachmentPresignedUrl(id: string, versionId?: string): Promise<string> {
-    let binary: Binary;
+    // Extended mode returns meta.project, so presigning does not read the Binary again
+    const repo = (this.extendedRepo ??= this.repo.withOverrideConfig({ extendedMode: true }));
+    let binary: WithId<Binary>;
     try {
       if (versionId) {
-        binary = await this.repo.readVersion<Binary>('Binary', id, versionId);
+        binary = await repo.readVersion<Binary>('Binary', id, versionId);
       } else {
-        binary = await this.repo.readResource<Binary>('Binary', id);
+        binary = await repo.readResource<Binary>('Binary', id);
       }
     } catch (err: any) {
       getLogger().debug('Error reading binary to generate presigned URL', err);
       return `Binary/${id}`;
     }
 
-    return getPresignedUrl(binary);
+    return getPresignedUrl(repo, binary);
   }
 }
 

@@ -7,7 +7,7 @@ import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
-import { addTestUser, createTestProject, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, withTestContext } from '../test.setup';
 
 describe('CDS Hooks', () => {
   let app: express.Express;
@@ -134,6 +134,62 @@ describe('CDS Hooks', () => {
     });
   });
 
+  test('Discovery returns the CDS Hooks extension', async () => {
+    const { accessToken: extensionAccessToken } = await createTestProject({
+      withAccessToken: true,
+      membership: { admin: true },
+    });
+    const extension = {
+      'davinci-crd.version': '2.2',
+      'davinci-crd.configuration-options': [
+        {
+          code: 'coverage-info',
+          type: 'boolean',
+          name: 'Coverage Information',
+          description: 'Whether coverage information should be returned',
+          default: true,
+        },
+      ],
+    };
+    const createRes = await request(app)
+      .post('/fhir/R4/Bot')
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + extensionAccessToken)
+      .send({
+        resourceType: 'Bot',
+        name: 'CRD Bot',
+        runtimeVersion: 'vmcontext',
+        cdsService: {
+          hook: 'order-sign',
+          title: 'CRD Order Sign',
+          description: 'Coverage requirements discovery',
+          extensionJson: JSON.stringify(extension),
+        },
+      });
+    expect(createRes).toHaveStatus(201);
+
+    const res = await request(app)
+      .get('/cds-services')
+      .set('Authorization', 'Bearer ' + extensionAccessToken);
+    expect(res).toHaveStatus(200);
+    expect(res.body.services).toHaveLength(1);
+    expect(res.body.services[0].extension).toStrictEqual(extension);
+  });
+
+  test.each(['not json', '[]', '"a string"', '42', 'null'])('Rejects extensionJson %j', async (extensionJson) => {
+    const res = await request(app)
+      .post('/fhir/R4/Bot')
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({
+        resourceType: 'Bot',
+        name: 'Invalid extension',
+        cdsService: { hook: 'order-sign', title: 'Invalid', description: 'Invalid', extensionJson },
+      });
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toContain('extensionJson must be a JSON object');
+  });
+
   test('Super admins cannot discover CDS hooks', async () => {
     const { accessToken: superAdminToken } = await createTestProject({
       superAdmin: true,
@@ -197,13 +253,13 @@ describe('CDS Hooks', () => {
     expect(res2).toHaveStatus(200);
 
     const scope = 'openid user/Bot.rs';
-    const user = await withTestContext(() => addTestUser(project, { scope }));
+    const caller = await withTestContext(() => addTestClient(project, { scope }));
     const warnSpy = vi.spyOn(Logger.prototype, 'warn');
     try {
       const res3 = await request(app)
         .post(`/cds-services/${bot.id}`)
         .set('Content-Type', ContentType.JSON)
-        .set('Authorization', 'Bearer ' + user.accessToken)
+        .set('Authorization', 'Bearer ' + caller.accessToken)
         .send({ hookInstance: 'd1577c69-dfbe-44ad-ba6d-3e05e953b2ea', hook: 'patient-view', context: {} });
       expect(res3).toHaveStatus(200);
       expect(parseJWTPayload(res3.body.cards[0].summary).scope).toBe('openid');
@@ -213,8 +269,8 @@ describe('CDS Hooks', () => {
         {
           botId: bot.id,
           runAsProject: project.id,
-          callerMembership: getReferenceString(user.membership),
-          callerProfile: getReferenceString(user.profile),
+          callerMembership: getReferenceString(caller.membership),
+          callerProfile: getReferenceString(caller.client),
           scope,
           launch: undefined,
           entryPoint: 'cds',

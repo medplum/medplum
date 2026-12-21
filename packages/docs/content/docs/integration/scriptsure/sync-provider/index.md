@@ -76,20 +76,44 @@ The final segment of the state-license OID is the state FIPS code—for example,
 
 ## Invite flow: `scriptsure-provider-invite-bot`
 
-Generates a pre-populated ScriptSure sign-up URL. Send it to the provider–they complete registration in ScriptSure, and a webhook automatically stores their ScriptSure user ID on their `ProjectMembership` when done.
+The invite flow calls the same bot twice: once to get a sign-up link for the provider, and again after they sign up, to link their ScriptSure account.
 
-```typescript
-const result = await medplum.executeBot(
-  { system: 'https://www.medplum.com/bots', value: 'scriptsure-provider-invite-bot' },
-  { practitionerId: 'abc123' }
-);
-// { status: 'invite_generated', inviteUrl: 'https://...', practitionerEmail: '...' }
-// status may also be: 'invite_pending' | 'already_enrolled' | 'synced'
+1. Call the bot to generate a pre-populated ScriptSure sign-up URL, and send it to the provider.
 
-if (result.status === 'invite_generated') {
-  await sendEmail(result.practitionerEmail, result.inviteUrl);
-}
-```
+   ```typescript
+   const result = await medplum.executeBot(
+     { system: 'https://www.medplum.com/bots', value: 'scriptsure-provider-invite-bot' },
+     { practitionerId: 'abc123' }
+   );
+   // { status: 'invite_generated', inviteUrl: 'https://...', practitionerEmail: '...' }
+
+   if (result.status === 'invite_generated') {
+     await sendEmail(result.practitionerEmail, result.inviteUrl);
+   }
+   ```
+
+2. After the provider completes registration in ScriptSure, call the bot again with the same `practitionerId`. It finds their ScriptSure account by email and stores their ScriptSure user ID on their `ProjectMembership`.
+
+   ```typescript
+   const result = await medplum.executeBot(
+     { system: 'https://www.medplum.com/bots', value: 'scriptsure-provider-invite-bot' },
+     { practitionerId: 'abc123' }
+   );
+   // { status: 'synced', scriptSureUserId: 55555, practitionerEmail: '...' }
+   ```
+
+Your project is not notified when the provider finishes signing up, so your application decides when to make the second call: for example, from an admin action once the provider says they are done, or from a scheduled job that retries until the status is `synced`.
+
+| `status`           | Meaning                                                                                       | Next step                             |
+| ------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `invite_generated` | No ScriptSure account matches the Practitioner's email. `inviteUrl` holds the sign-up link.   | Send `inviteUrl` to the provider.     |
+| `invite_pending`   | ScriptSure has invited this email, but the provider has not finished signing up.              | Call the bot again after they finish. |
+| `synced`           | The provider has signed up, and their ScriptSure user ID is now on their `ProjectMembership`. | None.                                 |
+| `already_enrolled` | Their `ProjectMembership` already has a ScriptSure user ID.                                   | None.                                 |
+
+If the second call returns `invite_generated` again, the provider most likely signed up in ScriptSure with a different email than the one on their `Practitioner`. Update the `Practitioner` email to match, then call the bot again. If the `Practitioner` has no `ProjectMembership`, the bot returns `synced` with a `warning` and stores nothing.
+
+The ScriptSure user ID is stored as a `ProjectMembership.identifier` whose `system` is your ScriptSure platform URL. To add it by hand instead, see [Account Setup](/docs/integration/scriptsure/account-setup#2-configure-your-medplum-projectmembership). The bots do not read it from the `Practitioner`.
 
 ---
 

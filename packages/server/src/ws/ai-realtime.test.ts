@@ -8,7 +8,7 @@ import { WebSocketServer } from 'ws';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
-import { addTestUser, createTestProject, initTestAuth, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, initTestAuth, withTestContext } from '../test.setup';
 
 describe('AI realtime websocket', () => {
   let app: express.Express;
@@ -67,7 +67,9 @@ describe('AI realtime websocket', () => {
         secret: [{ name: 'OPENAI_API_KEY', valueString: 'sk-test-key' }],
       },
     });
-    const { accessToken } = await withTestContext(() => addTestUser(project, { scope: 'openid user/Observation.rs' }));
+    const { accessToken } = await withTestContext(() =>
+      addTestClient(project, { scope: 'openid user/Observation.rs' })
+    );
 
     await request(server)
       .ws('/ws/ai-realtime')

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { WithId } from '@medplum/core';
 import { ContentType, createReference, getReferenceString, Operator } from '@medplum/core';
 import type { Binary, DicomInstance, DicomSeries, DicomStudy, Reference } from '@medplum/fhirtypes';
 import dcmjs from 'dcmjs';
@@ -15,6 +16,7 @@ import type { Repository } from '../fhir/repo';
 import { generateAccessToken } from '../oauth/keys';
 import { getBinaryStorage } from '../storage/loader';
 import { createTestProject } from '../test.setup';
+import { findAndExecDicomJobs } from '../workers/test-utils';
 import { handleSearchSeries } from './qido-rs';
 import { handleRetrieveInstanceFrame, handleRetrieveSeriesMetadata } from './wado-rs';
 
@@ -170,13 +172,6 @@ describe('DICOM Routes', () => {
     expect(res).toHaveStatus(415);
   });
 
-  test('Get study', async () => {
-    const res = await request(app)
-      .get(`/dicomweb/studies/123`)
-      .set('Authorization', 'Bearer ' + accessToken);
-    expect(res).toHaveStatus(200);
-  });
-
   test.skip('Update study', async () => {
     const res = await request(app)
       .post(`/dicomweb/studies/123`)
@@ -207,13 +202,6 @@ describe('DICOM Routes', () => {
       .set('Authorization', 'Bearer ' + accessToken);
     expect(res).toHaveStatus(404);
     expect(res.body).toMatchObject({ error: 'Study not found' });
-  });
-
-  test('Get series', async () => {
-    const res = await request(app)
-      .get(`/dicomweb/studies/123/series/456`)
-      .set('Authorization', 'Bearer ' + accessToken);
-    expect(res).toHaveStatus(200);
   });
 
   test('Get rendered series', async () => {
@@ -254,13 +242,6 @@ describe('DICOM Routes', () => {
   test('Get series instances', async () => {
     const res = await request(app)
       .get(`/dicomweb/studies/123/series/456/instances`)
-      .set('Authorization', 'Bearer ' + accessToken);
-    expect(res).toHaveStatus(200);
-  });
-
-  test('Get instance', async () => {
-    const res = await request(app)
-      .get(`/dicomweb/studies/123/series/456/instances/789`)
       .set('Authorization', 'Bearer ' + accessToken);
     expect(res).toHaveStatus(200);
   });
@@ -380,6 +361,7 @@ describe('DICOM Routes', () => {
       .set('Content-Type', contentType)
       .send(body);
     expect(res).toHaveStatus(200);
+    await processUploads(['1.2.826.0.1.3680043.10.543.1']);
     expect(JSON.stringify(res.body)).toContain('1.2.840.10008.5.1.4.1.1.7');
     expect(JSON.stringify(res.body)).toContain('1.2.826.0.1.3680043.10.543.1');
 
@@ -411,13 +393,13 @@ describe('DICOM Routes', () => {
     });
     const raw = await repo.readReference<Binary>(instance?.raw as Reference<Binary>);
     expect(raw.securityContext?.reference).toStrictEqual(getReferenceString(instance as DicomInstance));
+    expect(instance?.transferSyntaxUid).toBe('1.2.840.10008.1.2.1');
   });
 
   test('Create study with multiple instances in one request', async () => {
-    // Every instance below shares a study and a series, so their conditional creates all resolve
-    // the same two resources. They must be written one at a time: `conditionalCreate` opens a
-    // serializable transaction on the connection they share, and overlapping them throws
-    // "Repository is in an active transaction".
+    // The instances must be written one at a time: `conditionalCreate` opens a serializable
+    // transaction on the connection they share, and overlapping them throws "Repository is in an
+    // active transaction".
     const studyInstanceUid = '1.2.826.0.1.3680043.10.543.20';
     const seriesInstanceUid = '1.2.826.0.1.3680043.10.543.21';
     const sopInstanceUids = ['.22', '.23', '.24'].map((suffix) => `1.2.826.0.1.3680043.10.543${suffix}`);
@@ -445,6 +427,7 @@ describe('DICOM Routes', () => {
       '00081199'
     ].Value?.map((item) => item['00081155'].Value[0]);
     expect(referenced).toStrictEqual(sopInstanceUids);
+    await processUploads(sopInstanceUids);
 
     // A single study and series absorbed all three, rather than one being created per instance
     const studies = await request(app)
@@ -491,6 +474,7 @@ describe('DICOM Routes', () => {
     // Store the same SOP instance twice, in two separate requests
     expect(await upload()).toHaveStatus(200);
     expect(await upload()).toHaveStatus(200);
+    await processUploads([sopInstanceUid]);
 
     // The conditional create resolved the existing instance the second time, so the study and series
     // still count a single instance rather than two. NumberOfStudyRelatedInstances (0020,1208) and
@@ -514,6 +498,122 @@ describe('DICOM Routes', () => {
     expect(storedSeries).toHaveLength(1);
     expect(storedSeries[0]['00201209'].Value).toStrictEqual(['1']);
   });
+
+  test('Retrieve study, series and instance', async () => {
+    const studyUid = '1.2.826.0.1.3680043.10.543.100';
+    const first = createDicomBuffer({
+      studyInstanceUid: studyUid,
+      seriesInstanceUid: '1.2.826.0.1.3680043.10.543.101',
+      sopInstanceUid: '1.2.826.0.1.3680043.10.543.102',
+    });
+    const second = createDicomBuffer({
+      studyInstanceUid: studyUid,
+      seriesInstanceUid: '1.2.826.0.1.3680043.10.543.103',
+      sopInstanceUid: '1.2.826.0.1.3680043.10.543.104',
+    });
+    expect(await stow([first, second])).toHaveStatus(200);
+    await processUploads(['1.2.826.0.1.3680043.10.543.102', '1.2.826.0.1.3680043.10.543.104']);
+
+    const study = await retrieve(`/dicomweb/studies/${studyUid}`);
+    expect(study.status).toBe(200);
+    expect(study.headers['content-type']).toMatch(/^multipart\/related; type="application\/dicom"; boundary=/);
+    const parts = parseMultipart(study);
+    expect(parts.map((p) => p.contentType)).toStrictEqual([
+      'application/dicom; transfer-syntax=1.2.840.10008.1.2.1',
+      'application/dicom; transfer-syntax=1.2.840.10008.1.2.1',
+    ]);
+    expect(parts.map((p) => p.body).sort(Buffer.compare)).toStrictEqual([first, second].sort(Buffer.compare));
+
+    const series = await retrieve(`/dicomweb/studies/${studyUid}/series/1.2.826.0.1.3680043.10.543.103`);
+    expect(parseMultipart(series).map((p) => p.body)).toStrictEqual([second]);
+
+    const instance = await retrieve(
+      `/dicomweb/studies/${studyUid}/series/1.2.826.0.1.3680043.10.543.101/instances/1.2.826.0.1.3680043.10.543.102`
+    );
+    expect(parseMultipart(instance).map((p) => p.body)).toStrictEqual([first]);
+
+    const unknown = await retrieve(
+      `/dicomweb/studies/${studyUid}/series/1.2.826.0.1.3680043.10.543.101/instances/unknown`
+    );
+    expect(unknown.status).toBe(404);
+
+    const jpeg = await retrieve(
+      `/dicomweb/studies/${studyUid}`,
+      'multipart/related; type="application/dicom"; transfer-syntax=1.2.840.10008.1.2.4.50'
+    );
+    expect(jpeg.status).toBe(406);
+
+    const json = await retrieve(`/dicomweb/studies/${studyUid}`, 'application/json');
+    expect(json.status).toBe(406);
+  });
+
+  test('An instance stored in Implicit VR Little Endian is stored but not retrievable', async () => {
+    const studyUid = '1.2.826.0.1.3680043.10.543.200';
+    const sopInstanceUid = '1.2.826.0.1.3680043.10.543.202';
+    const file = createDicomBuffer({
+      studyInstanceUid: studyUid,
+      seriesInstanceUid: '1.2.826.0.1.3680043.10.543.201',
+      sopInstanceUid,
+      transferSyntaxUid: '1.2.840.10008.1.2',
+    });
+    expect(await stow([file])).toHaveStatus(200);
+    await processUploads([sopInstanceUid]);
+
+    const instance = await repo.searchOne<DicomInstance>({
+      resourceType: 'DicomInstance',
+      filters: [{ code: 'sop-instance-uid', operator: Operator.EXACT, value: sopInstanceUid }],
+    });
+    expect(instance?.transferSyntaxUid).toBe('1.2.840.10008.1.2');
+
+    // DICOMweb does not allow Implicit VR, and without transcoding there is nothing else to serve
+    for (const accept of [
+      'multipart/related; type="application/dicom"',
+      'multipart/related; type="application/dicom"; transfer-syntax=*',
+    ]) {
+      expect((await retrieve(`/dicomweb/studies/${studyUid}`, accept)).status).toBe(406);
+    }
+  });
+
+  /**
+   * Runs the worker jobs that link uploaded instances to their study and series and compute its
+   * aggregates, which STOW-RS leaves to the DICOM worker.
+   * @param sopInstanceUids - The SOP Instance UIDs of the uploaded instances.
+   */
+  async function processUploads(sopInstanceUids: string[]): Promise<void> {
+    for (const sopInstanceUid of sopInstanceUids) {
+      const instance = await repo.searchOne<DicomInstance>({
+        resourceType: 'DicomInstance',
+        filters: [{ code: 'sop-instance-uid', operator: Operator.EXACT, value: sopInstanceUid }],
+      });
+      await findAndExecDicomJobs(instance as WithId<DicomInstance>);
+    }
+  }
+
+  async function stow(files: Buffer[]): Promise<SuperAgentResponse> {
+    const boundary = `medplum-${randomUUID()}`;
+    const body = Buffer.concat([
+      ...files.flatMap((file) => [
+        Buffer.from(`--${boundary}\r\nContent-Type: application/dicom\r\n\r\n`),
+        file,
+        Buffer.from('\r\n'),
+      ]),
+      Buffer.from(`--${boundary}--\r\n`),
+    ]);
+    return request(app)
+      .post(`/dicomweb/studies`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', `multipart/related; type=application/dicom; boundary=${boundary}`)
+      .send(body);
+  }
+
+  async function retrieve(path: string, accept?: string): Promise<SuperAgentResponse> {
+    const req = request(app)
+      .get(path)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .buffer(true)
+      .parse(binaryParser);
+    return accept ? req.set('Accept', accept) : req;
+  }
 
   test('Direct handler validation errors', async () => {
     await handleSearchSeries({ params: {} } as Request, createMockResponse(400, { error: 'Invalid study UID' }));
@@ -549,6 +649,7 @@ function createDicomBuffer(overrides?: {
   studyInstanceUid?: string;
   seriesInstanceUid?: string;
   instanceNumber?: number;
+  transferSyntaxUid?: string;
 }): Buffer {
   const sopInstanceUid = overrides?.sopInstanceUid ?? '1.2.826.0.1.3680043.10.543.1';
   const elements = {
@@ -556,7 +657,7 @@ function createDicomBuffer(overrides?: {
       FileMetaInformationVersion: new Uint8Array([0, 1]).buffer,
       MediaStorageSOPClassUID: '1.2.840.10008.5.1.4.1.1.7',
       MediaStorageSOPInstanceUID: sopInstanceUid,
-      TransferSyntaxUID: '1.2.840.10008.1.2.1',
+      TransferSyntaxUID: overrides?.transferSyntaxUid ?? '1.2.840.10008.1.2.1',
       ImplementationClassUID: '1.2.826.0.1.3680043.10.543',
       ImplementationVersionName: 'MEDPLUM',
     },
@@ -587,6 +688,24 @@ function createDicomBuffer(overrides?: {
   const dicomDict = new DicomDict(DicomMetaDictionary.denaturalizeDataset(elements._meta));
   dicomDict.dict = DicomMetaDictionary.denaturalizeDataset(elements);
   return Buffer.from(dicomDict.write());
+}
+
+function parseMultipart(res: SuperAgentResponse): { contentType: string; body: Buffer }[] {
+  const boundary = /boundary=([^;]+)/.exec(res.headers['content-type'])?.[1] as string;
+  const body = res.body as Buffer;
+  const parts: { contentType: string; body: Buffer }[] = [];
+  let start = body.indexOf(`--${boundary}\r\n`);
+  while (start >= 0) {
+    const headerEnd = body.indexOf('\r\n\r\n', start);
+    const next = body.indexOf(`\r\n--${boundary}`, headerEnd);
+    const headers = body.toString('latin1', start, headerEnd);
+    parts.push({
+      contentType: /Content-Type: (.*)/.exec(headers)?.[1] as string,
+      body: body.subarray(headerEnd + 4, next),
+    });
+    start = body.indexOf(`--${boundary}\r\n`, next);
+  }
+  return parts;
 }
 
 function binaryParser(res: SuperAgentResponse, callback: (err: Error | null, body: Buffer) => void): void {

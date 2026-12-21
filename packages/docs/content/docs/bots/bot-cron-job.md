@@ -117,9 +117,8 @@ lets a shared project publish a Bot once and each customer project schedule it:
   the `cron` and `bots` features. `onBehalfOf` can never name a membership in another project,
   linked or not — it chooses the access policy the run assumes, so allowing it would let one project
   borrow another's privileges.
-- The Bot lives in the shared project, which the customer project must link to. If the shared
-  project sets `exportedResourceType`, it has to include `Bot`; starting in Medplum v6, the shared
-  project must set it, because omitting it
+- The Bot lives in the shared project, which the customer project must link to. The shared
+  project's `exportedResourceType` must include `Bot`, because omitting it
   [exports nothing](/docs/access/projects#exported-resource-types-v6). The shared project does not itself
   need the `bots` feature to publish a Bot others run — that feature is checked against
   `onBehalfOf`'s project, since that is where the run executes — but it does need it to deploy one.

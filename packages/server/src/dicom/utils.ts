@@ -125,9 +125,10 @@ async function updateWithRetry<T extends Resource>(
  * all converge on the same answer.
  *
  * @param repo - The repository to read and write with.
+ * @param projectId - The project the study belongs to, which every search is confined to.
  * @param studyId - The ID of the `DicomStudy` to update.
  */
-export async function updateStudyAggregates(repo: Repository, studyId: string): Promise<void> {
+export async function updateStudyAggregates(repo: Repository, projectId: string, studyId: string): Promise<void> {
   const studyReference = `DicomStudy/${studyId}`;
 
   await updateWithRetry<DicomStudy>(repo, 'DicomStudy', studyId, async (study) => {
@@ -136,7 +137,10 @@ export async function updateStudyAggregates(repo: Repository, studyId: string): 
     await repo.processAllResources<DicomSeries>(
       {
         resourceType: 'DicomSeries',
-        filters: [{ code: 'study', operator: Operator.EQUALS, value: studyReference }],
+        filters: [
+          { code: '_project', operator: Operator.EQUALS, value: projectId },
+          { code: 'study', operator: Operator.EQUALS, value: studyReference },
+        ],
         count: 1000,
       },
       async (series) => {
@@ -150,7 +154,10 @@ export async function updateStudyAggregates(repo: Repository, studyId: string): 
 
     const instanceBundle = await repo.search<DicomInstance>({
       resourceType: 'DicomInstance',
-      filters: [{ code: 'study', operator: Operator.EQUALS, value: studyReference }],
+      filters: [
+        { code: '_project', operator: Operator.EQUALS, value: projectId },
+        { code: 'study', operator: Operator.EQUALS, value: studyReference },
+      ],
       count: 0,
       total: 'accurate',
     });
@@ -180,17 +187,20 @@ export async function updateStudyAggregates(repo: Repository, studyId: string): 
  * Recomputes NumberOfSeriesRelatedInstances (0020,1209) for a `DicomSeries`.
  *
  * Another Q/R query key absent from the composite IOD, for the same reasons described on
- * {@link updateStudyAggregates}. Only series that actually received instances need this, so STOW
- * calls it for the series it touched rather than every series in the study.
+ * {@link updateStudyAggregates}.
  *
  * @param repo - The repository to read and write with.
+ * @param projectId - The project the series belongs to, which the search is confined to.
  * @param seriesId - The ID of the `DicomSeries` to update.
  */
-export async function updateSeriesAggregates(repo: Repository, seriesId: string): Promise<void> {
+export async function updateSeriesAggregates(repo: Repository, projectId: string, seriesId: string): Promise<void> {
   await updateWithRetry<DicomSeries>(repo, 'DicomSeries', seriesId, async (series) => {
     const instanceBundle = await repo.search<DicomInstance>({
       resourceType: 'DicomInstance',
-      filters: [{ code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${seriesId}` }],
+      filters: [
+        { code: '_project', operator: Operator.EQUALS, value: projectId },
+        { code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${seriesId}` },
+      ],
       count: 0,
       total: 'accurate',
     });

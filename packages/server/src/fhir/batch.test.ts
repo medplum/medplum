@@ -2255,6 +2255,10 @@ describe('Transaction bundle SERIALIZABLE retry', () => {
     let commitFailuresInjected = 0;
 
     vi.spyOn(writerPool, 'connect').mockImplementation(async (...args: any[]) => {
+      // Pool.query passes a callback and gets no client back. It runs one statement, never a transaction.
+      if (typeof args[0] === 'function') {
+        return (originalConnect as any)(...args);
+      }
       const client = (await (originalConnect as any)(...args)) as PoolClient;
       const originalQuery = client.query.bind(client);
       let clientOpenedSerializableTx = false;
@@ -2323,8 +2327,10 @@ describe('Transaction bundle SERIALIZABLE retry', () => {
       .set('Content-Type', ContentType.FHIR_JSON)
       .send(transaction);
 
-    // The failure was injected exactly once, and the transaction was retried (second BEGIN)
-    expect(serializableBegins).toBe(2);
+    // The failure was injected exactly once, and the transaction was retried (second BEGIN).
+    // Test files that run at the same time share the database, so a real serialization failure
+    // can cause one more retry.
+    expect(serializableBegins).toBeGreaterThanOrEqual(2);
     expect(commitFailuresInjected).toBe(1);
 
     // The server reports success to the client...

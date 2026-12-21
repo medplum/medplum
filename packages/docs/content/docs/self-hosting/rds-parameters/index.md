@@ -102,13 +102,15 @@ Create the RDS Proxy and associated AWS resources using the `rdsProxyEnabled` se
 }
 ```
 
-Then run CDK `diff` and `deploy` to apply the change. This should create the RDS Proxy service, as well as the
-necessary ECS configuration to point the server instances to connect to the database cluster through the proxy instead
-of directly.
+Then run CDK `diff` and `deploy` to apply the change. This creates the RDS Proxy service, and sets the `database.host`
+and `database.ssl.require` parameters so the server instances connect through the proxy instead of directly. If you
+created either parameter by hand, delete it before you deploy, because the deploy fails when the parameter already
+exists.
 
 ### Redirect connections through the proxy
 
-First, confirm the `databaseProxyEndpoint` settings is created in [AWS Parameter Store](/docs/self-hosting/server-config).
+First, confirm the `database.host` and `database.ssl.require` parameters are created in
+[AWS Parameter Store](/docs/self-hosting/server-config).
 
 Additionally, since the RDS Proxy uses a self-signed TLS certificate and requires TLS by default, set the
 `database.ssl.rejectUnauthorized` parameter to `false` in order to ensure connectivity with the proxy:
@@ -156,8 +158,9 @@ Once the database instances have all restarted, they should be using the new con
 If your cluster does not use RDS Proxy during normal service, you can remove it once the database instance restarts are
 complete.
 
-First, delete the `databaseProxyEndpoint` server configuration parameter from AWS Parameter Store. Then, force
-another restart of the server ECS instances to connect back to the RDS cluster directly, and wait for it to complete.
+First, delete the `database.host` and `database.ssl.require` server configuration parameters from AWS Parameter Store.
+Then, force another restart of the server ECS instances to connect back to the RDS cluster directly, and wait for it to
+complete.
 
 After this, RDS Proxy can safely be removed via the CDK by setting `rdsProxyEnabled` to `false` in the CDK
 config file, then running CDK `diff` and `deploy` to apply the change.

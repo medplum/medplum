@@ -113,6 +113,7 @@ const skippedConstraintKeys: Record<string, boolean> = {
   'dom-3': true, // If the resource is contained in another resource, it SHALL be referred to from elsewhere in the resource (requires "descendants()")
   'org-1': true, // The organization SHALL at least have a name or an identifier, and possibly more than one (back compat)
   'sdf-19': true, // FHIR Specification models only use FHIR defined types
+  'csd-1': true, // CodeSystem codes are unique (descendants() over every concept costs ~100ms per 100k concepts)
 };
 
 export interface ValidatorOptions {

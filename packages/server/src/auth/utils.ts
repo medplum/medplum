@@ -31,7 +31,7 @@ import { EMAIL_MFA_CODE_EXPIRATION_MS, MAX_PASSWORD_LENGTH, TOTP_ENROLLMENT_EXPI
 import type { AuthenticatedRequestContext } from '../context';
 import { sendEmail } from '../email/email';
 import { getProjectAppName } from '../email/utils';
-import { getDefaultPatientAccessPolicy } from '../fhir/default-access-policies';
+import { getDefaultAccessPolicy } from '../fhir/default-access-policies';
 import { sendOutcome } from '../fhir/outcomes';
 import { getInactiveReason } from '../fhir/projectmembership';
 import type { SystemRepository } from '../fhir/repo';
@@ -173,7 +173,7 @@ export function isPractitionerEmailDomainAllowed(
 
 /**
  * Access policy for a self-registered patient.
- * Requires `Project.setting` `openPatientRegistration` to be `true`, then {@link getDefaultPatientAccessPolicy}.
+ * Requires `Project.setting` `openPatientRegistration` to be `true`, then the `Patient` entry in `Project.defaultAccessPolicies`.
  * @param project - The project a user is attempting to register into.
  * @returns The access policy reference, or undefined when registration is not allowed.
  */
@@ -181,7 +181,7 @@ export function getOpenRegistrationAccessPolicy(project: Project): Reference<Acc
   if (project.setting?.find((s) => s.name === 'openPatientRegistration')?.valueBoolean !== true) {
     return undefined;
   }
-  return getDefaultPatientAccessPolicy(project);
+  return getDefaultAccessPolicy(project, 'Patient');
 }
 
 /**

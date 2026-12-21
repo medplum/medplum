@@ -1,6 +1,6 @@
 {
   "name": "@medplum/mock",
-  "version": "5.3.0",
+  "version": "5.3.1",
   "description": "Medplum Mock Client",
   "keywords": [
     "medplum",
@@ -56,16 +56,16 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@medplum/core": "5.3.0",
-    "@medplum/definitions": "5.3.0",
-    "@medplum/fhir-router": "5.3.0",
-    "@medplum/fhirtypes": "5.3.0",
+    "@medplum/core": "5.3.1",
+    "@medplum/definitions": "5.3.1",
+    "@medplum/fhir-router": "5.3.1",
+    "@medplum/fhirtypes": "5.3.1",
     "dataloader": "2.2.3"
   },
   "devDependencies": {
     "@types/pdfmake": "0.2.12"
   },
   "engines": {
-    "node": "^22.18.0 || >=24.2.0"
+    "node": ">=24.2.0"
   }
 }

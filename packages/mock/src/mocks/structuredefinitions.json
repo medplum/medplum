@@ -12128,18 +12128,6 @@
           ]
         },
         {
-          "id": "Project.defaultPatientAccessPolicy",
-          "path": "Project.defaultPatientAccessPolicy",
-          "min": 0,
-          "max": "1",
-          "type": [
-            {
-              "code": "Reference",
-              "targetProfile": ["https://medplum.com/fhir/StructureDefinition/AccessPolicy"]
-            }
-          ]
-        },
-        {
           "id": "Project.setting",
           "path": "Project.setting",
           "min": 0,

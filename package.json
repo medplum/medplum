@@ -1,6 +1,6 @@
 {
   "name": "root",
-  "version": "5.3.0",
+  "version": "5.3.1",
   "private": true,
   "workspaces": [
     "packages/*",
@@ -40,32 +40,32 @@
     }
   },
   "devDependencies": {
-    "@microsoft/api-documenter": "7.30.22",
-    "@microsoft/api-extractor": "7.61.0",
+    "@microsoft/api-documenter": "7.30.23",
+    "@microsoft/api-extractor": "7.61.1",
     "@types/jsdom": "30.0.0",
-    "@types/node": "22.20.8",
+    "@types/node": "24.19.5",
     "@vitejs/plugin-react": "6.3.1",
     "@vitest/coverage-v8": "4.1.12",
     "esbuild": "0.28.2",
     "jsdom": "29.1.1",
     "npm-check-updates": "22.2.9",
-    "prettier": "3.10.2",
+    "prettier": "3.10.3",
     "prettier-plugin-organize-imports": "4.3.0",
-    "rimraf": "6.1.4",
+    "rimraf": "6.1.5",
     "shx": "0.4.0",
     "sort-package-json": "4.1.0",
     "source-map-explorer": "2.5.3",
-    "storybook": "11.0.4",
+    "storybook": "11.0.7",
     "tslib": "2.9.1",
-    "tsx": "4.23.15",
-    "turbo": "2.11.14",
+    "tsx": "4.23.16",
+    "turbo": "2.11.17",
     "typescript": "6.0.3",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "vitest": "4.1.12",
     "vitest-websocket-mock": "0.5.0"
   },
   "packageManager": "npm@11.21.3+sha512.e427fe8c4f9772d6e11ffce338ea970be8adcbb79e73f4e4938425dfcb5feb0fb586da76c183c7984e1cd51d44b370d8db6ec0735e3e48bae5609c2406271b4e",
   "engines": {
-    "node": ">=22.22.0 <23.0.0 || >=24.2.0 <25.0.0 || >=26.0.0 <27.0.0"
+    "node": ">=24.2.0 <25.0.0 || >=26.0.0 <27.0.0"
   }
 }

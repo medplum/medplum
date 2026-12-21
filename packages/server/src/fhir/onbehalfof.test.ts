@@ -18,7 +18,13 @@ import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import { getAuthenticatedContext, runInAuthenticatedContext } from '../context';
-import { addTestUser, createTestProject, getSuperAdminTestProject, withTestContext } from '../test.setup';
+import {
+  addTestClient,
+  addTestUser,
+  createTestProject,
+  getSuperAdminTestProject,
+  withTestContext,
+} from '../test.setup';
 import { AsyncJobExecutor } from './operations/utils/asyncjobexecutor';
 import { getGlobalSystemRepo, getProjectSystemRepo } from './repo';
 
@@ -280,7 +286,7 @@ describe('On Behalf Of', () => {
 
       const { client, project } = testAccount1;
       const basicAuth = 'Basic ' + Buffer.from(client.id + ':' + client.secret).toString('base64');
-      const testAccount2 = await addTestUser(project);
+      const testAccount2 = await addTestClient(project);
 
       // Try to use onBehalfOf without admin rights
       // This should fail
@@ -288,7 +294,7 @@ describe('On Behalf Of', () => {
         .post(`/fhir/R4/Patient`)
         .set('Authorization', basicAuth)
         .set('X-Medplum', 'extended')
-        .set('X-Medplum-On-Behalf-Of', getReferenceString(testAccount2.profile))
+        .set('X-Medplum-On-Behalf-Of', getReferenceString(testAccount2.client))
         .set('Content-Type', ContentType.FHIR_JSON)
         .send({ resourceType: 'Patient' });
       expect(res1).toHaveStatus(400);
@@ -414,7 +420,7 @@ describe('On Behalf Of', () => {
         withAccessToken: true,
         membership: { admin: true },
       });
-      const { membership } = await addTestUser(adminAccount.project);
+      const { membership } = await addTestClient(adminAccount.project);
       const otherAccount = await createTestProject({ withRepo: true });
       const otherPatient = await otherAccount.repo.createResource<Patient>({
         resourceType: 'Patient',
@@ -477,7 +483,7 @@ describe('On Behalf Of', () => {
       });
 
       const { client, project } = adminAccount;
-      const { membership } = await addTestUser(project);
+      const { membership } = await addTestClient(project);
 
       const repo = await getProjectSystemRepo(project);
       await repo.patchResource('ProjectMembership', membership.id, [{ op: 'add', path: '/active', value: false }]);

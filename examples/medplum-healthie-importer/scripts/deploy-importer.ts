@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getReferenceString, MedplumClient, resolveId } from '@medplum/core';
 import type { WithId } from '@medplum/core';
-import type { Bot } from '@medplum/fhirtypes';
+import type { Bot, Resource } from '@medplum/fhirtypes';
 import { Command } from 'commander';
 import { readFileSync } from 'fs';
 import path from 'path';
@@ -114,7 +114,7 @@ async function createOrUpdateBot(medplum: MedplumClient, botConfig: BotConfig): 
     console.log(`No existing bot found for ${botConfig.name}. Creating...`);
     // Create the bot resource in the project
     existing = await medplum
-      .post('admin/projects/' + projectId + '/bot', {
+      .post<WithId<Resource>>('admin/projects/' + projectId + '/bot', {
         name: botConfig.name,
         description: botConfig.description,
         sourceCode,
@@ -122,9 +122,9 @@ async function createOrUpdateBot(medplum: MedplumClient, botConfig: BotConfig): 
       })
       .then((response) => {
         if (response.resourceType !== 'Bot') {
-          throw new Error('Error Creating Bot: ' + response);
+          throw new Error('Error Creating Bot: ' + JSON.stringify(response));
         }
-        return response as WithId<Bot>;
+        return response;
       })
       .catch((e) => {
         throw new Error(e);

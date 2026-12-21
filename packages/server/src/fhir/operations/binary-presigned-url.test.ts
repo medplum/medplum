@@ -9,7 +9,7 @@ import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import type { ServerConfig } from '../../config/utils';
-import { addTestUser, createTestProject, initTestAuth } from '../../test.setup';
+import { addTestClient, createTestProject, initTestAuth } from '../../test.setup';
 
 const app = express();
 
@@ -108,7 +108,10 @@ describe('Binary/$presigned-url', () => {
   });
 
   test('Linked project cannot generate upload link', async () => {
-    const owner = await createTestProject({ withAccessToken: true });
+    const owner = await createTestProject({
+      withAccessToken: true,
+      project: { exportedResourceType: ['Binary'] },
+    });
     const linked = await createTestProject({
       withAccessToken: true,
       project: { link: [{ project: createReference(owner.project) }] },
@@ -166,7 +169,7 @@ describe('Binary/$presigned-url', () => {
     const binary = binaryRes.body as WithId<Binary>;
 
     // Restricted user: can read Binary, but not Patient (the securityContext target)
-    const restrictedUser = await addTestUser(testProject.project, {
+    const restrictedUser = await addTestClient(testProject.project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
         resource: [{ resourceType: 'Binary', interaction: ['read'] }],
@@ -174,7 +177,7 @@ describe('Binary/$presigned-url', () => {
     });
 
     // Permitted user: can read Binary and Patient
-    const permittedUser = await addTestUser(testProject.project, {
+    const permittedUser = await addTestClient(testProject.project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
         resource: [
