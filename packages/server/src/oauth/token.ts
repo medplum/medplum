@@ -51,6 +51,7 @@ import {
   getClientApplication,
   getClientApplicationMembership,
   getExternalUserInfo,
+  getIdentityProviderAudiences,
   hashCode,
   isExternalEmailUnverified,
   revokeLogin,
@@ -549,7 +550,7 @@ async function handleTokenExchange(req: Request, res: Response): Promise<void> {
  * @param subjectTokenType - The subject token type as defined in Section 3.  Only "urn:ietf:params:oauth:token-type:access_token" is currently supported.
  * @param membershipId - Optional membership ID to restrict the exchange to.
  */
-export async function exchangeExternalAuthToken(
+async function exchangeExternalAuthToken(
   req: Request,
   res: Response,
   clientId: string,
@@ -704,7 +705,7 @@ async function tryGetExternalUserInfo(
     sendTokenError(res, 'invalid_request', 'Missing user info URL', 400);
     return undefined;
   }
-  if (idp.audience && idp.jwksUrl) {
+  if (getIdentityProviderAudiences(idp) && idp.jwksUrl) {
     try {
       await verifyExternalToken(idp, subjectToken);
     } catch (err) {

@@ -14,7 +14,7 @@ const options = {
   loader: { '.ts': 'ts' },
   logLevel: 'info',
   resolveExtensions: ['.ts'],
-  target: 'es2021',
+  target: 'es2022',
   tsconfig: 'tsconfig.json',
   minifyWhitespace: true,
   minifyIdentifiers: false,

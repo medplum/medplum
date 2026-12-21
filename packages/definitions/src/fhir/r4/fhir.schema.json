@@ -61508,10 +61508,6 @@
           },
           "type": "array"
         },
-        "defaultPatientAccessPolicy": {
-          "description": "@deprecated Use defaultAccessPolicies instead. The default access policy for patients using open registration.",
-          "$ref": "#/definitions/Reference"
-        },
         "setting": {
           "description": "Option or parameter that can be adjusted within the Medplum Project to customize its behavior.",
           "items": {
@@ -62979,8 +62975,15 @@
           "$ref": "#/definitions/string"
         },
         "audience": {
-          "description": "Expected audience for tokens issued by the external Identity Provider.",
+          "description": "@deprecated Use audiences instead. Expected audience for tokens issued by the external Identity Provider.",
           "$ref": "#/definitions/string"
+        },
+        "audiences": {
+          "description": "Accepted audiences for tokens issued by the external Identity Provider. A token is accepted if its aud claim contains any of these values.",
+          "items": {
+            "$ref": "#/definitions/string"
+          },
+          "type": "array"
         },
         "jwksUrl": {
           "description": "Remote URL for the external Identity Provider JWKS endpoint.",
@@ -64970,6 +64973,10 @@
             "$ref": "#/definitions/BotCdsServicePrefetch"
           },
           "type": "array"
+        },
+        "extensionJson": {
+          "description": "The service\u0027s CDS Hooks extension object, stored as a JSON string and returned as \u0027extension\u0027 in discovery. See https://cds-hooks.hl7.org/#extensions",
+          "$ref": "#/definitions/string"
         }
       },
       "additionalProperties": false,
@@ -65702,6 +65709,10 @@
           "description": "The number of frames in the image.",
           "$ref": "#/definitions/unsignedInt"
         },
+        "transferSyntaxUid": {
+          "description": "The transfer syntax of the stored DICOM file, from its file meta information (0002,0010).",
+          "$ref": "#/definitions/string"
+        },
         "metadata": {
           "description": "The DICOM metadata of the instance, typically stored as a JSON string containing the DICOM tags and their values.",
           "$ref": "#/definitions/string"
@@ -65721,8 +65732,6 @@
       "additionalProperties": false,
       "required": [
         "resourceType",
-        "study",
-        "series",
         "sopClassUid",
         "sopInstanceUid",
         "metadata",

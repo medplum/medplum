@@ -33,7 +33,7 @@ import * as oathKeysModule from '../../oauth/keys';
 import { getLoginForAccessToken } from '../../oauth/utils';
 import { getBinaryStorage } from '../../storage/loader';
 import {
-  addTestUser,
+  addTestClient,
   createBotMembership,
   createTestProject,
   waitForAsyncJob,
@@ -208,16 +208,20 @@ describe('Execute', () => {
   let app: express.Express;
   let project1: WithId<Project>;
   let accessToken1: string;
+  let smartCaller: Awaited<ReturnType<typeof addTestClient>>;
+  const smartScope = 'openid user/Bot.rs';
   const bots = {} as Record<BotName, WithId<Bot>>;
 
   beforeAll(async () => {
     app = express();
     const config = await loadTestConfig();
     config.vmContextBotsEnabled = true;
+    config.storeBotInput = true;
     await initApp(app, config);
 
     const testSetup = await createTestProject({
       project: {
+        exportedResourceType: ['Bot'],
         systemSecret: [
           { name: 'secret1', valueString: 'proj1systemValue1' },
           { name: 'secret2', valueString: 'proj1systemValue2' },
@@ -232,6 +236,7 @@ describe('Execute', () => {
     });
     project1 = testSetup.project;
     accessToken1 = testSetup.accessToken;
+    smartCaller = await withTestContext(() => addTestClient(project1, { scope: smartScope }));
 
     async function setupBot(
       name: string,
@@ -863,14 +868,12 @@ describe('Execute', () => {
       .send({ code: `exports.handler = async (medplum) => ({ token: medplum.getAccessToken() });` });
     expect(res2).toHaveStatus(200);
 
-    const scope = 'openid user/Bot.rs';
-    const user = await withTestContext(() => addTestUser(project1, { scope }));
     const warnSpy = vi.spyOn(Logger.prototype, 'warn');
     try {
       const res3 = await request(app)
         .post(`/fhir/R4/Bot/${bot.id}/$execute`)
         .set('Content-Type', ContentType.FHIR_JSON)
-        .set('Authorization', 'Bearer ' + user.accessToken)
+        .set('Authorization', 'Bearer ' + smartCaller.accessToken)
         .send({});
       expect(res3).toHaveStatus(200);
       expect(parseJWTPayload(res3.body.token).scope).toBe('openid');
@@ -888,9 +891,9 @@ describe('Execute', () => {
               {
                 botId: bot.id,
                 runAsProject: project1.id,
-                callerMembership: getReferenceString(user.membership),
-                callerProfile: getReferenceString(user.profile),
-                scope,
+                callerMembership: getReferenceString(smartCaller.membership),
+                callerProfile: getReferenceString(smartCaller.client),
+                scope: smartScope,
                 launch: undefined,
                 entryPoint: 'execute',
                 suppressed: 0,

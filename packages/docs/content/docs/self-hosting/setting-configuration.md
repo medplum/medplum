@@ -116,7 +116,7 @@ When you deploy Medplum using the AWS CDK (Cloud Development Kit), the stack aut
 - `/medplum/{environmentName}/DatabaseSecrets`: The ARN of the AWS Secrets Manager secret containing the database credentials.
 - `/medplum/{environmentName}/RedisSecrets`: The ARN of the AWS Secrets Manager secret containing the Redis credentials.
 - `/medplum/{environmentName}/botLambdaRoleArn`: The ARN of the IAM role used by Medplum Bots.
-- `/medplum/{environmentName}/databaseProxyEndpoint`: (Optional) The endpoint for the RDS Proxy, if enabled.
+- `/medplum/{environmentName}/database.host` and `/medplum/{environmentName}/database.ssl.require`: (Optional) The RDS Proxy endpoint, and `true`, if RDS Proxy is enabled.
 
 These parameters are critical for the server's operation and are managed by the CDK.
 

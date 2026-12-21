@@ -169,7 +169,7 @@ Optional AWS RDS Aurora instance type for reader instances. Default value is `rd
 
 ### rdsProxyEnabled
 
-Optional flag to enable [AWS RDS Proxy](https://aws.amazon.com/rds/proxy/).
+Optional flag to enable [AWS RDS Proxy](https://aws.amazon.com/rds/proxy/). The CDK sets the `database.host` parameter to the proxy endpoint and `database.ssl.require` to `true`, so the server connects through the proxy. If you created either parameter by hand, delete it before you deploy, because the deploy fails when the parameter already exists.
 
 ### maxConnections
 

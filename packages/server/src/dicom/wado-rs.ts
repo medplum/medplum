@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { Filter, WithId } from '@medplum/core';
 import { ContentType, isString, Operator } from '@medplum/core';
 import type { Binary, DicomInstance, DicomSeries, DicomStudy } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
+import { randomUUID } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import { getAuthenticatedContext } from '../context';
 import type { Repository } from '../fhir/repo';
 import { getLogger } from '../logger';
@@ -116,6 +119,240 @@ export async function handleRetrieveInstanceFrame(req: Request, res: Response): 
   }
 }
 
+/**
+ * Handles a DICOMweb WADO-RS "Retrieve Study" request.
+ *
+ * Request: GET {s}/studies/{study}
+ *
+ * See: https://dicom.nema.org/medical/dicom/current/output/html/part18.html#sect_10.4
+ *
+ * @param req - The HTTP request object, expected to contain the study UID as a path parameter.
+ * @param res - The HTTP response object, used to stream the stored instances as multipart/related.
+ */
+export async function handleRetrieveStudy(req: Request, res: Response): Promise<void> {
+  const result = await resolveStudy(req.params.studyUid, res);
+  if (!result) {
+    return;
+  }
+  const { repo, study } = result;
+  await sendInstances(req, res, repo, [{ code: 'study', operator: Operator.EQUALS, value: `DicomStudy/${study.id}` }]);
+}
+
+/**
+ * Handles a DICOMweb WADO-RS "Retrieve Series" request.
+ *
+ * Request: GET {s}/studies/{study}/series/{series}
+ *
+ * @param req - The HTTP request object, expected to contain the study and series UIDs as path parameters.
+ * @param res - The HTTP response object, used to stream the stored instances as multipart/related.
+ */
+export async function handleRetrieveSeries(req: Request, res: Response): Promise<void> {
+  const result = await resolveStudySeries(req.params.studyUid, req.params.seriesUid, res);
+  if (!result) {
+    return;
+  }
+  const { repo, series } = result;
+  await sendInstances(req, res, repo, [
+    { code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` },
+  ]);
+}
+
+/**
+ * Handles a DICOMweb WADO-RS "Retrieve Instance" request.
+ *
+ * Request: GET {s}/studies/{study}/series/{series}/instances/{instance}
+ *
+ * @param req - The HTTP request object, expected to contain the study, series and instance UIDs as path parameters.
+ * @param res - The HTTP response object, used to stream the stored instance as multipart/related.
+ */
+export async function handleRetrieveInstance(req: Request, res: Response): Promise<void> {
+  const { instanceUid } = req.params;
+  if (!isString(instanceUid)) {
+    res.status(400).json({ error: 'Invalid instance UID' });
+    return;
+  }
+  const result = await resolveStudySeries(req.params.studyUid, req.params.seriesUid, res);
+  if (!result) {
+    return;
+  }
+  const { repo, series } = result;
+  await sendInstances(req, res, repo, [
+    { code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` },
+    { code: 'sop-instance-uid', operator: Operator.EXACT, value: instanceUid },
+  ]);
+}
+
+const EXPLICIT_VR_LITTLE_ENDIAN = '1.2.840.10008.1.2.1';
+
+/** Implicit VR Little Endian and Explicit VR Big Endian "shall not be used" on DICOMweb (PS3.18 8.7.3.4). */
+const NON_DICOMWEB_TRANSFER_SYNTAXES = new Set(['1.2.840.10008.1.2', '1.2.840.10008.1.2.2']);
+
+/**
+ * Streams the original stored files of the matching instances as a WADO-RS multipart/related response.
+ *
+ * Files are served as stored, without transcoding, so an instance is only returned if its stored
+ * transfer syntax is known, allowed on DICOMweb, and acceptable to the client. If any instance is not,
+ * the whole request fails with 406.
+ *
+ * @param req - The HTTP request, whose Accept header selects the acceptable transfer syntaxes.
+ * @param res - The HTTP response.
+ * @param repo - The caller's repository.
+ * @param filters - The DicomInstance search filters.
+ */
+async function sendInstances(req: Request, res: Response, repo: Repository, filters: Filter[]): Promise<void> {
+  const accepted = parseAcceptedTransferSyntaxes(req.headers.accept);
+  if (!accepted) {
+    res.status(406).json({ error: 'Only multipart/related; type="application/dicom" is supported' });
+    return;
+  }
+
+  const instances: WithId<DicomInstance>[] = [];
+  await repo.processAllResources<DicomInstance>(
+    { resourceType: 'DicomInstance', filters, count: 1000 },
+    async (instance) => {
+      instances.push(instance);
+    }
+  );
+  if (instances.length === 0) {
+    res.status(404).json({ error: 'Instance not found' });
+    return;
+  }
+
+  // Checked before the response starts, because a 406 cannot be sent once the first part is written
+  for (const { transferSyntaxUid } of instances) {
+    if (
+      !transferSyntaxUid ||
+      NON_DICOMWEB_TRANSFER_SYNTAXES.has(transferSyntaxUid) ||
+      (accepted !== '*' && !accepted.has(transferSyntaxUid))
+    ) {
+      res.status(406).json({ error: 'Instance not available in an acceptable transfer syntax' });
+      return;
+    }
+  }
+
+  const binaries = await repo.readReferences<Binary>(instances.map((instance) => instance.raw));
+  if (binaries.some((binary) => binary instanceof Error)) {
+    res.status(404).json({ error: 'Instance file not found' });
+    return;
+  }
+
+  const boundary = `medplum-${randomUUID()}`;
+  res.status(200);
+  res.setHeader('Content-Type', `multipart/related; type="application/dicom"; boundary=${boundary}`);
+  async function* multipartBody(): AsyncGenerator<Buffer> {
+    for (let i = 0; i < instances.length; i++) {
+      const partType = `application/dicom; transfer-syntax=${instances[i].transferSyntaxUid}`;
+      yield Buffer.from(`--${boundary}\r\nContent-Type: ${partType}\r\n\r\n`);
+      yield* await getBinaryStorage().readBinary(binaries[i] as Binary);
+      yield Buffer.from('\r\n');
+    }
+    yield Buffer.from(`--${boundary}--\r\n`);
+  }
+
+  try {
+    await pipeline(multipartBody(), res);
+  } catch (err) {
+    // A client that cancels the download is not a server error
+    if ((err as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+      getLogger().error('Error streaming DICOM instances', { err });
+    }
+  }
+}
+
+/**
+ * Parses the transfer syntaxes a WADO-RS client accepts for native DICOM instances.
+ *
+ * Each `multipart/related; type="application/dicom"` media range names at most one transfer
+ * syntax, defaulting to Explicit VR Little Endian. A missing Accept header, or
+ * a wildcard media range, is treated as a request for the default.
+ *
+ * @param accept - The Accept header.
+ * @returns '*' for any transfer syntax, the set of acceptable UIDs, or undefined if none is acceptable.
+ */
+function parseAcceptedTransferSyntaxes(accept: string | undefined): '*' | Set<string> | undefined {
+  if (!accept) {
+    return new Set([EXPLICIT_VR_LITTLE_ENDIAN]);
+  }
+  const result = new Set<string>();
+  for (const range of splitOutsideQuotes(accept, ',')) {
+    const [mediaType, ...paramParts] = splitOutsideQuotes(range, ';');
+    const params = new Map<string, string>();
+    for (const part of paramParts) {
+      const eq = part.indexOf('=');
+      if (eq > 0) {
+        params.set(
+          part.slice(0, eq).trim().toLowerCase(),
+          part
+            .slice(eq + 1)
+            .trim()
+            .replace(/^"(.*)"$/, '$1')
+        );
+      }
+    }
+    if (params.get('q') !== undefined && Number(params.get('q')) === 0) {
+      continue;
+    }
+    const type = mediaType.trim().toLowerCase();
+    if (type === '*/*' || type === 'multipart/*') {
+      result.add(EXPLICIT_VR_LITTLE_ENDIAN);
+    } else if (
+      type === 'multipart/related' &&
+      (params.get('type') ?? 'application/dicom').toLowerCase() === 'application/dicom'
+    ) {
+      const transferSyntax = params.get('transfer-syntax') ?? EXPLICIT_VR_LITTLE_ENDIAN;
+      if (transferSyntax === '*') {
+        return '*';
+      }
+      result.add(transferSyntax);
+    }
+  }
+  return result.size > 0 ? result : undefined;
+}
+
+function splitOutsideQuotes(value: string, separator: string): string[] {
+  const parts: string[] = [];
+  let current = '';
+  let quoted = false;
+  for (const c of value) {
+    if (c === '"') {
+      quoted = !quoted;
+    }
+    if (c === separator && !quoted) {
+      parts.push(current);
+      current = '';
+    } else {
+      current += c;
+    }
+  }
+  parts.push(current);
+  return parts;
+}
+
+interface StudyResult {
+  readonly repo: Repository;
+  readonly study: DicomStudy;
+}
+
+async function resolveStudy(studyUid: unknown, res: Response): Promise<StudyResult | undefined> {
+  if (!isString(studyUid)) {
+    res.status(400).json({ error: 'Invalid study UID' });
+    return undefined;
+  }
+
+  const { repo } = getAuthenticatedContext();
+  const study = await repo.searchOne<DicomStudy>({
+    resourceType: 'DicomStudy',
+    filters: [{ code: 'study-instance-uid', operator: Operator.EXACT, value: studyUid }],
+  });
+
+  if (!study) {
+    res.status(404).json({ error: 'Study not found' });
+    return undefined;
+  }
+
+  return { repo, study };
+}
+
 interface StudySeriesResult {
   readonly repo: Repository;
   readonly series: DicomSeries;
@@ -136,16 +373,11 @@ async function resolveStudySeries(
     return undefined;
   }
 
-  const { repo } = getAuthenticatedContext();
-  const study = await repo.searchOne<DicomStudy>({
-    resourceType: 'DicomStudy',
-    filters: [{ code: 'study-instance-uid', operator: Operator.EXACT, value: studyUid }],
-  });
-
-  if (!study) {
-    res.status(404).json({ error: 'Study not found' });
+  const result = await resolveStudy(studyUid, res);
+  if (!result) {
     return undefined;
   }
+  const { repo, study } = result;
 
   const series = await repo.searchOne<DicomSeries>({
     resourceType: 'DicomSeries',

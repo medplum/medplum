@@ -40,7 +40,7 @@ export function addDefaults(config: MedplumServerConfig): ServerConfig {
   config.maxSearchOffset ??= 10_000;
   config.bulkExportTransactionTimeMarginMs ??= 60_000;
   config.defaultBotRuntimeVersion ??= 'awslambda';
-  config.storeBotInput ??= true;
+  config.storeBotInput ??= false;
   config.defaultProjectFeatures ??= [];
   config.defaultProjectSystemSetting ??= [];
   config.emailProvider ||= config.smtp ? 'smtp' : 'awsses';

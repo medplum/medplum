@@ -130,7 +130,11 @@ describe('Subscription Worker', () => {
     });
 
     // Create another project, this one with bots enabled
-    const botProjectDetails = await createTestProject({ withClient: true, withRepo: true });
+    const botProjectDetails = await createTestProject({
+      withClient: true,
+      withRepo: true,
+      project: { exportedResourceType: ['Bot'] },
+    });
     botRepo = botProjectDetails.repo;
 
     mockLambdaClient = mockClient(LambdaClient);

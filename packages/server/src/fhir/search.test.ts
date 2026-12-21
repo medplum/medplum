@@ -1139,7 +1139,7 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
       });
 
       expect(searchResult1.entry?.length).toStrictEqual(1);
-      expect(bundleContains(searchResult1 as Bundle, patient as Patient)).toBeDefined();
+      expect(bundleContains(searchResult1, patient)).toBeDefined();
 
       const searchResult2 = await repo.search({
         resourceType: 'Patient',
@@ -1232,7 +1232,7 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
       const searchResult1 = await repo.search(parseSearchRequest('Patient?organization._id=' + organizationId));
 
       expect(searchResult1.entry?.length).toStrictEqual(1);
-      expect(bundleContains(searchResult1 as Bundle, patient as Patient)).toBeDefined();
+      expect(bundleContains(searchResult1, patient)).toBeDefined();
     }));
 
   test('Filter by chained _id presence', () =>
@@ -1411,7 +1411,7 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
       });
 
       expect(searchResult1.entry?.length).toStrictEqual(1);
-      expect(bundleContains(searchResult1 as Bundle, patient as Patient)).toBeDefined();
+      expect(bundleContains(searchResult1, patient)).toBeDefined();
     }));
 
   test.each([
@@ -1996,8 +1996,8 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         ],
       });
 
-      expect(bundleContains(searchResult1 as Bundle, appt1 as Appointment)).toBeDefined();
-      expect(bundleContains(searchResult1 as Bundle, appt2 as Appointment)).toBeUndefined();
+      expect(bundleContains(searchResult1, appt1)).toBeDefined();
+      expect(bundleContains(searchResult1, appt2)).toBeUndefined();
 
       // Greater than (newer than) or equal to 2 seconds ago should return both appts
       const searchResult2 = await repo.search({
@@ -2016,8 +2016,8 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         ],
       });
 
-      expect(bundleContains(searchResult2 as Bundle, appt1 as Appointment)).toBeDefined();
-      expect(bundleContains(searchResult2 as Bundle, appt2 as Appointment)).toBeDefined();
+      expect(bundleContains(searchResult2, appt1)).toBeDefined();
+      expect(bundleContains(searchResult2, appt2)).toBeDefined();
 
       // Less than (older than) to 1 seconds ago should only return appt 2
       const searchResult3 = await repo.search({
@@ -2041,8 +2041,8 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         ],
       });
 
-      expect(bundleContains(searchResult3 as Bundle, appt1 as Appointment)).toBeUndefined();
-      expect(bundleContains(searchResult3 as Bundle, appt2 as Appointment)).toBeDefined();
+      expect(bundleContains(searchResult3, appt1)).toBeUndefined();
+      expect(bundleContains(searchResult3, appt2)).toBeDefined();
 
       // Less than (older than) or equal to 1 seconds ago should return both appts
       const searchResult4 = await repo.search({
@@ -2066,8 +2066,8 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         ],
       });
 
-      expect(bundleContains(searchResult4 as Bundle, appt1 as Appointment)).toBeDefined();
-      expect(bundleContains(searchResult4 as Bundle, appt2 as Appointment)).toBeDefined();
+      expect(bundleContains(searchResult4, appt1)).toBeDefined();
+      expect(bundleContains(searchResult4, appt2)).toBeDefined();
     }));
 
   test('Boolean search', () =>
@@ -5914,8 +5914,8 @@ describe.each([true, false])('systemRepo', (rangeSearch) => {
         ],
       });
       expect(bundle.entry?.length).toStrictEqual(1);
-      expect(bundleContains(bundle as Bundle, patient1 as Patient)).toBeDefined();
-      expect(bundleContains(bundle as Bundle, patient2 as Patient)).toBeUndefined();
+      expect(bundleContains(bundle, patient1)).toBeDefined();
+      expect(bundleContains(bundle, patient2)).toBeUndefined();
 
       const missingBundle = await systemRepo.search({
         resourceType: 'Patient',
@@ -6029,8 +6029,8 @@ describe.each([true, false])('systemRepo', (rangeSearch) => {
         ],
       });
 
-      expect(bundleContains(searchResult1 as Bundle, patient1 as Patient)).toBeDefined();
-      expect(bundleContains(searchResult1 as Bundle, patient2 as Patient)).toBeUndefined();
+      expect(bundleContains(searchResult1, patient1)).toBeDefined();
+      expect(bundleContains(searchResult1, patient2)).toBeUndefined();
 
       // Greater than (newer than) or equal to 2 seconds ago should return both patients
       const searchResult2 = await systemRepo.search({
@@ -6049,8 +6049,8 @@ describe.each([true, false])('systemRepo', (rangeSearch) => {
         ],
       });
 
-      expect(bundleContains(searchResult2 as Bundle, patient1 as Patient)).toBeDefined();
-      expect(bundleContains(searchResult2 as Bundle, patient2 as Patient)).toBeDefined();
+      expect(bundleContains(searchResult2, patient1)).toBeDefined();
+      expect(bundleContains(searchResult2, patient2)).toBeDefined();
 
       // Less than (older than) to 1 seconds ago should only return patient 2
       const searchResult3 = await systemRepo.search({
@@ -6074,8 +6074,8 @@ describe.each([true, false])('systemRepo', (rangeSearch) => {
         ],
       });
 
-      expect(bundleContains(searchResult3 as Bundle, patient1 as Patient)).toBeUndefined();
-      expect(bundleContains(searchResult3 as Bundle, patient2 as Patient)).toBeDefined();
+      expect(bundleContains(searchResult3, patient1)).toBeUndefined();
+      expect(bundleContains(searchResult3, patient2)).toBeDefined();
 
       // Less than (older than) or equal to 1 seconds ago should return both patients
       const searchResult4 = await systemRepo.search({
@@ -6099,8 +6099,8 @@ describe.each([true, false])('systemRepo', (rangeSearch) => {
         ],
       });
 
-      expect(bundleContains(searchResult4 as Bundle, patient1 as Patient)).toBeDefined();
-      expect(bundleContains(searchResult4 as Bundle, patient2 as Patient)).toBeDefined();
+      expect(bundleContains(searchResult4, patient1)).toBeDefined();
+      expect(bundleContains(searchResult4, patient2)).toBeDefined();
     }));
 
   test('Sort by _lastUpdated', () =>

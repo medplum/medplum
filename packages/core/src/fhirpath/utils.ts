@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { Coding, Extension, Period, Quantity } from '@medplum/fhirtypes';
+import type { Coding, Extension, Money, Period, Quantity } from '@medplum/fhirtypes';
 import { getPrimitiveExtensionKey } from '../element-keys';
 import type { TypedValue } from '../types';
 import { PropertyType, getElementDefinition, isResource } from '../types';
@@ -54,7 +54,24 @@ export function toTypedValue(value: unknown): TypedValue {
  * @returns The converted boolean value according to FHIRPath rules.
  */
 export function toJsBoolean(obj: TypedValue[]): boolean {
-  return obj.length === 0 ? false : !!obj[0].value;
+  return obj.length === 0 ? false : itemToBoolean(obj[0]);
+}
+
+/**
+ * Evaluates a collection where a Boolean is expected, per FHIRPath "Singleton Evaluation of Collections":
+ * a single Boolean is its value, any other single item is true, and an empty collection is empty.
+ * See: https://hl7.org/fhirpath/#singleton-evaluation-of-collections
+ * @param collection - The collection to evaluate.
+ * @returns The boolean value, or undefined if the collection is empty.
+ */
+export function toSingletonBoolean(collection: TypedValue[]): boolean | undefined {
+  const item = singleton(collection);
+  return item ? itemToBoolean(item) : undefined;
+}
+
+function itemToBoolean(item: TypedValue): boolean {
+  const value = item.value?.valueOf();
+  return typeof value === 'boolean' ? value : value !== undefined && value !== null;
 }
 
 export function singleton(collection: TypedValue[], type?: string): TypedValue | undefined {
@@ -366,31 +383,86 @@ function getPropertyTypesBySuffix(): Map<string, string> {
 }
 
 /**
+ * Returns the set key for a number. Numbers are equal within 1e-8 (see fhirPathEquals), so the key is the value
+ * rounded to that tolerance. Values within 1e-8 of each other usually, but not always, share a key.
+ * @param value - The number.
+ * @returns The set key.
+ */
+function toNumberKey(value: number): number {
+  const rounded = Math.round(value * 1e8) / 1e8;
+  return Number.isFinite(rounded) ? rounded : value;
+}
+
+function sortKeys(_key: string, value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return value;
+  }
+  const sorted: Record<string, unknown> = {};
+  // Object keys are unique, so a code-unit comparison gives a total order without locale rules
+  for (const key of Object.keys(value).sort((a, b) => (a < b ? -1 : 1))) {
+    sorted[key] = (value as Record<string, unknown>)[key];
+  }
+  return sorted;
+}
+
+/**
+ * A set of FHIRPath values using FHIRPath equality. Primitives are keyed by value and complex values by JSON
+ * with sorted keys, so lookups stay linear. Quantities allow a tolerance and unit aliases, so they are compared pairwise.
+ */
+export class TypedValueSet {
+  private readonly primitives = new Set<unknown>();
+  private readonly objects = new Set<string>();
+  private readonly quantities: TypedValue[] = [];
+
+  constructor(items: TypedValue[] = []) {
+    for (const item of items) {
+      this.add(item);
+    }
+  }
+
+  has(item: TypedValue): boolean {
+    const value = item.value?.valueOf();
+    if (isQuantity(value)) {
+      return this.quantities.some((other) => toJsBoolean(fhirPathEquals(item, other)));
+    }
+    if (typeof value === 'object' && value !== null) {
+      return this.objects.has(JSON.stringify(value, sortKeys));
+    }
+    if (typeof value === 'number') {
+      return !Number.isNaN(value) && this.primitives.has(toNumberKey(value));
+    }
+    return this.primitives.has(value);
+  }
+
+  /**
+   * Adds a value to the set.
+   * @param item - The value to add.
+   * @returns True if the value was added, false if an equal value was already in the set.
+   */
+  add(item: TypedValue): boolean {
+    if (this.has(item)) {
+      return false;
+    }
+    const value = item.value?.valueOf();
+    if (isQuantity(value)) {
+      this.quantities.push(item);
+    } else if (typeof value === 'object' && value !== null) {
+      this.objects.add(JSON.stringify(value, sortKeys));
+    } else {
+      this.primitives.add(typeof value === 'number' ? toNumberKey(value) : value);
+    }
+    return true;
+  }
+}
+
+/**
  * Removes duplicates in array using FHIRPath equality rules.
  * @param arr - The input array.
  * @returns The result array with duplicates removed.
  */
 export function removeDuplicates(arr: TypedValue[]): TypedValue[] {
-  const result: TypedValue[] = [];
-  const seenPrimitives = new Set<string | boolean>();
-  const others: TypedValue[] = [];
-  for (const item of arr) {
-    const value = item.value?.valueOf();
-    // Strings and booleans only equal identical primitives, so a Set suffices; other values need pairwise fhirPathEquals
-    if (typeof value === 'string' || typeof value === 'boolean') {
-      if (seenPrimitives.has(value)) {
-        continue;
-      }
-      seenPrimitives.add(value);
-    } else {
-      if (others.some((other) => toJsBoolean(fhirPathEquals(item, other)))) {
-        continue;
-      }
-      others.push(item);
-    }
-    result.push(item);
-  }
-  return result;
+  const seen = new TypedValueSet();
+  return arr.filter((item) => seen.add(item));
 }
 
 /**
@@ -450,7 +522,7 @@ export function fhirPathEquals(x: TypedValue, y: TypedValue): TypedValue[] {
     return booleanToTypedValue(isQuantityEquivalent(xValue, yValue));
   }
   if (typeof xValue === 'object' && typeof yValue === 'object') {
-    return booleanToTypedValue(deepEquals(x, y));
+    return booleanToTypedValue(deepEquals(xValue, yValue));
   }
   return booleanToTypedValue(xValue === yValue);
 }
@@ -497,7 +569,7 @@ export function fhirPathEquivalent(x: TypedValue, y: TypedValue): TypedValue[] {
     return booleanToTypedValue(Math.abs(xValue - yValue) < 0.01);
   }
   if (isQuantity(xValue) && isQuantity(yValue)) {
-    return booleanToTypedValue(isQuantityEquivalent(xValue, yValue));
+    return booleanToTypedValue(isQuantityEquivalent(xValue, yValue, true));
   }
 
   if (xType === 'Coding' && yType === 'Coding') {
@@ -517,7 +589,7 @@ export function fhirPathEquivalent(x: TypedValue, y: TypedValue): TypedValue[] {
   }
 
   if (typeof xValue === 'object' && typeof yValue === 'object') {
-    return booleanToTypedValue(deepEquals({ ...xValue, id: undefined }, { ...yValue, id: undefined }));
+    return booleanToTypedValue(deepEquivalent({ ...xValue, id: undefined }, { ...yValue, id: undefined }));
   }
   if (typeof xValue === 'string' && typeof yValue === 'string') {
     // String: the strings must be the same, ignoring case and locale, and normalizing whitespace
@@ -669,11 +741,65 @@ export function isQuantity(input: unknown): input is Quantity {
   return !!(input && typeof input === 'object' && 'value' in input && typeof (input as Quantity).value === 'number');
 }
 
-export function isQuantityEquivalent(x: Quantity, y: Quantity): boolean {
+const CALENDAR_KEYWORD = /^(year|month|week|day|hour|minute|second|millisecond)s?$/;
+
+/**
+ * Returns true if the unit is a FHIRPath calendar duration keyword, such as "day" or "days".
+ * @param unit - The unit.
+ * @returns True if the unit is a calendar keyword.
+ */
+export function isCalendarKeyword(unit: string): boolean {
+  return CALENDAR_KEYWORD.test(unit);
+}
+
+// Calendar durations of a week or less equal their UCUM units; years and months are only equivalent (~)
+const CALENDAR_UCUM_UNITS: Record<string, string> = {
+  week: 'wk',
+  day: 'd',
+  hour: 'h',
+  minute: 'min',
+  second: 's',
+  millisecond: 'ms',
+};
+const CALENDAR_UCUM_UNITS_EQUIVALENT: Record<string, string> = { ...CALENDAR_UCUM_UNITS, year: 'a', month: 'mo' };
+
+/**
+ * Returns the unit of a quantity for checking whether two quantities have the same unit:
+ * the UCUM code if present, otherwise the unit. Calendar keywords such as `{days}` map to their UCUM unit
+ * (`d`), except years and months, which map to `a` and `mo` only for equivalence.
+ * A quantity without a unit has the unit "1".
+ * @param quantity - The quantity.
+ * @param equivalent - True to use the equivalence (~) rules for years and months.
+ * @returns The unit key.
+ */
+export function getQuantityUnitKey(quantity: Quantity, equivalent = false): string {
+  // Money has the same shape as Quantity, with a currency instead of a unit
+  const unit = quantity.code ?? quantity.unit ?? (quantity as Money).currency ?? '1';
+  const keyword = /^\{(\w+?)s?\}$/.exec(unit)?.[1];
+  if (!keyword || !isCalendarKeyword(keyword)) {
+    return unit;
+  }
+  return (equivalent ? CALENDAR_UCUM_UNITS_EQUIVALENT : CALENDAR_UCUM_UNITS)[keyword] ?? `{${keyword}}`;
+}
+
+/**
+ * Returns true if two quantities have the same unit: the same unit key (see getQuantityUnitKey),
+ * or a unit on one that matches the unit or code of the other.
+ * @param x - The first quantity.
+ * @param y - The second quantity.
+ * @param equivalent - True to use the equivalence (~) rules for calendar durations.
+ * @returns True if the quantities have the same unit.
+ */
+export function isSameQuantityUnit(x: Quantity, y: Quantity, equivalent = false): boolean {
   return (
-    Math.abs((x.value as number) - (y.value as number)) < 0.01 &&
-    (x.unit === y.unit || x.code === y.code || x.unit === y.code || x.code === y.unit)
+    getQuantityUnitKey(x, equivalent) === getQuantityUnitKey(y, equivalent) ||
+    (!!x.unit && (x.unit === y.unit || x.unit === y.code)) ||
+    (!!x.code && x.code === y.unit)
   );
+}
+
+export function isQuantityEquivalent(x: Quantity, y: Quantity, equivalent = false): boolean {
+  return Math.abs((x.value as number) - (y.value as number)) < 0.01 && isSameQuantityUnit(x, y, equivalent);
 }
 
 /**
@@ -701,6 +827,29 @@ function deepEquals<T1 extends object, T2 extends object>(object1: T1, object2: 
     }
   }
   return true;
+}
+
+/**
+ * Deep equivalence: like deepEquals, but strings are compared ignoring case and numbers within 0.01.
+ * @param a - The first value.
+ * @param b - The second value.
+ * @returns True if the values are equivalent.
+ */
+function deepEquivalent(a: unknown, b: unknown): boolean {
+  if (typeof a === 'string' && typeof b === 'string') {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  if (typeof a === 'number' && typeof b === 'number') {
+    return Math.abs(a - b) < 0.01;
+  }
+  if (!isObject(a) || !isObject(b)) {
+    return a === b;
+  }
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) {
+    return false;
+  }
+  return keys.every((key) => deepEquivalent((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 }
 
 function isObject(obj: unknown): obj is object {

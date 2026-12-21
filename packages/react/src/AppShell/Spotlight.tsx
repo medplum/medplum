@@ -164,8 +164,8 @@ export function Spotlight({ patientsOnly, staticActions }: SpotlightProps): JSX.
     if (patientsOnly) {
       // Only search patients
       medplum
-        .graphql(graphqlQuery)
-        .then((response: SearchGraphQLResponse) => {
+        .graphql<SearchGraphQLResponse>(graphqlQuery)
+        .then((response) => {
           const resources = getResourcesFromResponse(response);
           const patients = resources.filter((r): r is Patient => r.resourceType === 'Patient');
           setActions(patientsToActions(patients));
@@ -175,7 +175,7 @@ export function Spotlight({ patientsOnly, staticActions }: SpotlightProps): JSX.
     } else {
       // Search patients, service requests, and resource types
       Promise.all([
-        medplum.graphql(graphqlQuery),
+        medplum.graphql<SearchGraphQLResponse>(graphqlQuery),
         medplum.valueSetExpand({
           url: 'https://medplum.com/fhir/ValueSet/resource-types',
           filter: searchQuery,
@@ -183,7 +183,7 @@ export function Spotlight({ patientsOnly, staticActions }: SpotlightProps): JSX.
         }),
       ])
         .then(([graphqlResponse, valueSetResult]) => {
-          const resources = getResourcesFromResponse(graphqlResponse as SearchGraphQLResponse);
+          const resources = getResourcesFromResponse(graphqlResponse);
           const resourceTypes = valueSetResult.expansion?.contains ?? [];
           setActions(resourcesToActions(resources, resourceTypes));
         })

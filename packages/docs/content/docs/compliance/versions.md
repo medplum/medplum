@@ -102,12 +102,12 @@ All Medplum components are released in lockstep with the same version number:
 
 - Supports current "Active" and "Maintenance" [LTS Node.js versions](https://nodejs.org/en/about/previous-releases)
 - All unit and integration tests are run against supported versions
-- Follows Node.js even-numbered LTS release schedule (22.x, 24.x, etc.)
+- Follows Node.js even-numbered LTS release schedule (24.x, 26.x, etc.)
 
 #### PostgreSQL
 
 - Supports all [PostgreSQL LTS versions](https://www.postgresql.org/support/versioning/) that overlap with Medplum "Active" releases
-- Integration tests are run against all supported versions
+- Integration tests are run against the oldest and newest supported versions
 - Typically covers 4 major PostgreSQL versions
 
 ### Other Major Dependencies
