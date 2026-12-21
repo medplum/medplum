@@ -75,7 +75,7 @@ function matchesSearchFilter(resource: Resource, searchRequest: SearchRequest, f
   }
   const searchParam = globalSchema.types[searchRequest.resourceType]?.searchParams?.[filter.code];
   if (!searchParam) {
-    return false;
+    throw new Error(`Unknown search parameter: ${searchRequest.resourceType}.${filter.code}`);
   }
   const typedValues = evalFhirPathTyped(getSearchExpression(searchRequest.resourceType, searchParam), [
     toTypedValue(resource),
