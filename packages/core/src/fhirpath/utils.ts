@@ -822,17 +822,13 @@ function getQuantityUcumUnit(quantity: Quantity): UcumUnit | undefined {
  * Calendar years and months only compare with the same unit, so they are not converted.
  * @param x - The first quantity.
  * @param y - The second quantity.
- * @returns The two values in base units; null if both units are supported but measure different things;
- * or undefined if a unit is not supported.
+ * @returns The two values in base units, or undefined if the units do not convert.
  */
-function toBaseValues(x: Quantity, y: Quantity): [number, number] | null | undefined {
+function toBaseValues(x: Quantity, y: Quantity): [number, number] | undefined {
   const xUnit = getQuantityUcumUnit(x);
   const yUnit = getQuantityUcumUnit(y);
-  if (!xUnit || !yUnit) {
+  if (!xUnit || !yUnit || !isSameDimension(xUnit, yUnit) || isCalendarMonthUnit(xUnit)) {
     return undefined;
-  }
-  if (!isSameDimension(xUnit, yUnit) || isCalendarMonthUnit(xUnit)) {
-    return null;
   }
   return [(x.value as number) * xUnit.factor, (y.value as number) * yUnit.factor];
 }
@@ -867,11 +863,12 @@ function quantityEquals(x: Quantity, y: Quantity): boolean | undefined {
   if (isSameQuantityUnit(x, y)) {
     return isQuantityEquivalent(x, y);
   }
-  const values = toBaseValues(x, y);
-  if (values === undefined) {
-    return false;
+  const comparison = compareQuantities(x, y);
+  if (comparison !== undefined) {
+    return comparison === 0;
   }
-  return values === null ? undefined : compareQuantities(x, y) === 0;
+  // An unsupported unit is only equal to itself
+  return getQuantityUcumUnit(x) && getQuantityUcumUnit(y) ? undefined : false;
 }
 
 /**

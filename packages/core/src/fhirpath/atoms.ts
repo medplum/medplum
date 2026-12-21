@@ -10,7 +10,7 @@ import { withPath } from '../typeschema/crawler';
 import { isResourceType } from '../typeschema/types';
 import { addDuration } from './date';
 import { functions, getTypeName } from './functions';
-import { getCalendarUnit, isCalendarMonthUnit, isSameDimension, parseUcumUnit } from './ucum';
+import { isSameDimension, parseUcumUnit } from './ucum';
 import {
   booleanToTypedValue,
   compareQuantities,
@@ -330,12 +330,9 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
     }
     if (this.operator === '*' || this.operator === '/') {
       // Combine the units, such as 'cm' * 'm' = 'cm.m' and 'g' / 'm' = 'g/m'
-      if (!isCombinableUnit(leftUnit) || !isCombinableUnit(rightUnit)) {
-        return undefined;
-      }
       const divisor = /[./]/.test(rightUnit) ? `(${rightUnit})` : rightUnit;
       const unit = this.operator === '*' ? `${leftUnit}.${rightUnit}` : `${leftUnit}/${divisor}`;
-      return this.withUnitOf({ unit }, this.impl(leftValue, rightValue));
+      return parseUcumUnit(unit) ? this.withUnitOf({ unit }, this.impl(leftValue, rightValue)) : undefined;
     }
     return undefined;
   }
@@ -353,11 +350,7 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
     if (!leftUnit || !rightUnit || !isSameDimension(leftUnit, rightUnit)) {
       return undefined;
     }
-    // On a tie, such as 4 days + 1 'd', prefer the UCUM unit over the calendar keyword
-    const useRight =
-      rightUnit.factor < leftUnit.factor ||
-      (rightUnit.factor === leftUnit.factor && isCalendarKeywordQuantity(left) && !isCalendarKeywordQuantity(right));
-    const [target, targetUnit] = useRight ? [right, rightUnit] : [left, leftUnit];
+    const [target, targetUnit] = rightUnit.factor < leftUnit.factor ? [right, rightUnit] : [left, leftUnit];
     const value = this.impl(
       ((left.value as number) * leftUnit.factor) / targetUnit.factor,
       ((right.value as number) * rightUnit.factor) / targetUnit.factor
@@ -394,16 +387,6 @@ const UNIT_FIELDS = ['unit', 'system', 'code', 'currency'] as const;
 
 function toQuantity(value: unknown): Quantity {
   return isQuantity(value) ? value : { value: toQuantityNumber(value), unit: '1' };
-}
-
-// A unit that can be part of a compound unit: a supported UCUM unit other than a calendar year or month
-function isCombinableUnit(unit: string): boolean {
-  const ucum = parseUcumUnit(unit);
-  return !!ucum && !isCalendarMonthUnit(ucum);
-}
-
-function isCalendarKeywordQuantity(quantity: Quantity): boolean {
-  return getCalendarUnit(quantity.code ?? quantity.unit ?? '') !== undefined;
 }
 
 function toQuantityNumber(value: unknown): number {

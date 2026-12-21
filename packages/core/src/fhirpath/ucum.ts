@@ -13,7 +13,7 @@
  */
 
 /** Dimension exponents, in the order mass (g), length (m), time (s), amount (mol), calendar month. */
-export type UcumDimensions = readonly [number, number, number, number, number];
+export type UcumDimensions = readonly number[];
 
 export interface UcumUnit {
   /** Size of the unit in base units (g, m, s, mol, calendar month). */
@@ -115,7 +115,7 @@ const cache = new Map<string, UcumUnit | null>();
  * @param unit - The unit string.
  * @returns The calendar unit, or undefined if the unit is not a calendar keyword.
  */
-export function getCalendarUnit(unit: string): UcumUnit | undefined {
+function getCalendarUnit(unit: string): UcumUnit | undefined {
   const keyword = /^\{(\w+?)s?\}$/.exec(unit)?.[1];
   return keyword ? CALENDAR_UNITS[keyword] : undefined;
 }
@@ -204,14 +204,6 @@ class UnitParser {
     }
     const start = this.pos;
     while (this.pos < this.input.length && !'./(){'.includes(this.input[this.pos])) {
-      // Square-bracketed names such as [in_i'Hg] may contain any character
-      if (this.input[this.pos] === '[') {
-        const end = this.input.indexOf(']', this.pos);
-        if (end === -1) {
-          return undefined;
-        }
-        this.pos = end;
-      }
       this.pos++;
     }
     const symbol = this.input.slice(start, this.pos);
@@ -266,6 +258,6 @@ function findAtom(name: string): UcumUnit | undefined {
 function combine(a: UcumUnit, b: UcumUnit, exponent: number): UcumUnit {
   return {
     factor: a.factor * b.factor ** exponent,
-    dimensions: a.dimensions.map((d, i) => d + b.dimensions[i] * exponent) as unknown as UcumDimensions,
+    dimensions: a.dimensions.map((d, i) => d + b.dimensions[i] * exponent),
   };
 }
