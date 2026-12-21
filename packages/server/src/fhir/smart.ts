@@ -30,6 +30,7 @@ import type { PopulatedAccessPolicy } from './accesspolicy';
 export const SMART_SCOPES_SUPPORTED = [
   'patient/*.rs',
   'user/*.cruds',
+  'system/ImagingStudy.rs',
   'openid',
   'fhirUser',
   'launch',
@@ -106,6 +107,8 @@ export function smartConfigurationHandler(req: Request, res: Response): void {
         'permission-patient',
         'permission-user',
         'sso-openid-connect',
+        // SMART Imaging Access: https://build.fhir.org/ig/argonautproject/smart-imaging/en/
+        'smart-imaging-access',
       ],
       code_challenge_methods_supported: ['S256'],
     });
