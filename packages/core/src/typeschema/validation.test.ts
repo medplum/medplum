@@ -1049,7 +1049,7 @@ describe('FHIR resource validation', () => {
       expect(() => validateResource(binary)).not.toThrow();
     }
 
-    for (const data of [' \n\t', 'AA A', 'AA=A \n', 'AAAA=== \n', 'AAAA! \n']) {
+    for (const data of [' \n\t', 'AA A', 'AA=A \n', 'AAAA=== \n', 'AAAA! \n', 'YW\u00a0Jj']) {
       binary.data = data;
       expect(() => validateResource(binary)).toThrow('Invalid base64Binary format');
     }

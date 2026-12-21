@@ -559,14 +559,14 @@ class ResourceValidator implements CrawlerVisitor {
 
   /**
    * Validate FHIR base64Binary primitive.
-   * - No generic string checks (whitespace trimming or 1MB limit) apply.
+   * - ASCII whitespace is ignored; no generic string checks (trimming or 1MB limit) apply.
    * - Validate base64 alphabet and padding.
    * - Apply an approximate decoded-size limit to guard against pathological payloads.
    * @param str - The base64-encoded string.
    * @param path - The FHIR element path for issue reporting.
    */
   private validateBase64Binary(str: string, path: string): void {
-    str = str.replace(/\s/g, '');
+    str = str.replace(/[ \t\n\r\f]/g, '');
     if (!isValidBase64Binary(str)) {
       this.issues.push(createStructureIssue(path, 'Invalid base64Binary format'));
       return;
