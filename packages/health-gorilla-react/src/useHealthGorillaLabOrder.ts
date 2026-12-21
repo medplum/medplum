@@ -25,6 +25,7 @@ import {
   HEALTH_GORILLA_SYSTEM,
   MEDPLUM_HEALTH_GORILLA_LAB_ORDER_PROFILE,
   createLabOrderBundle,
+  getPractitionerTimeZone,
   isReferenceOfType,
   normalizeAoeQuestionnaire,
   questionnaireItemIterator,
@@ -360,6 +361,8 @@ export function useHealthGorillaLabOrder(opts: UseHealthGorillaLabOrderOptions):
     }
   }, [opts.requester]);
 
+  const requesterTimeZone = useMemo(() => getPractitionerTimeZone(opts.requester), [opts.requester]);
+
   const requestingLocationRef = useMemo<
     (Reference<Location | Organization> & { reference: string }) | undefined
   >(() => {
@@ -542,6 +545,7 @@ export function useHealthGorillaLabOrder(opts: UseHealthGorillaLabOrderOptions):
           diagnoses: state.diagnoses,
           billingInformation: state.billingInformation,
           specimenCollectedDateTime: state.specimenCollectedDateTime,
+          specimenCollectedTimeZone: requesterTimeZone,
           orderNotes: state.orderNotes,
         });
 
@@ -577,6 +581,7 @@ export function useHealthGorillaLabOrder(opts: UseHealthGorillaLabOrderOptions):
     performingLab,
     requestingLocationRef,
     requesterRef,
+    requesterTimeZone,
     state,
     updateBillingInformation,
   ]);

@@ -1,6 +1,16 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { createReference, deepClone, formatCoding, generateId, isReference, SNOMED } from '@medplum/core';
+import {
+  createReference,
+  deepClone,
+  formatCoding,
+  generateId,
+  getExtensionValue,
+  isReference,
+  isResource,
+  SNOMED,
+  TimezoneExtensionURI,
+} from '@medplum/core';
 import type {
   Bundle,
   Coverage,
@@ -61,6 +71,12 @@ export type LabOrderInputs = {
   diagnoses: DiagnosisCodeableConcept[];
   /** (optional) The collection date of the lab order. */
   specimenCollectedDateTime?: Date;
+  /**
+   * (optional) IANA time zone (e.g. `America/New_York`) used to write `specimenCollectedDateTime` as local time
+   * with a UTC offset. Defaults to the `requester`'s timezone extension when `requester` is a `Practitioner`
+   * resource. Without a valid time zone, the collection time is written in UTC.
+   */
+  specimenCollectedTimeZone?: string;
   /** The billing preferences for the order. */
   billingInformation: BillingInformation;
   /** (optional) An order note - any comments that should be included in the requisition. */
@@ -230,6 +246,7 @@ export function createLabOrderBundle(inputs: PartialLabOrderInputs): Bundle {
     testMetadata,
     diagnoses,
     specimenCollectedDateTime,
+    specimenCollectedTimeZone,
     billingInformation,
     orderNotes,
   } = inputs;
@@ -293,7 +310,12 @@ export function createLabOrderBundle(inputs: PartialLabOrderInputs): Bundle {
       resourceType: 'Specimen',
       id: tempId(),
       subject: subjectReference,
-      collection: { collectedDateTime: specimenCollectedDateTime.toISOString() },
+      collection: {
+        collectedDateTime: formatDateTimeInTimeZone(
+          specimenCollectedDateTime,
+          specimenCollectedTimeZone ?? getPractitionerTimeZone(requester)
+        ),
+      },
     };
     bundleEntry.push({
       fullUrl: specimen.id,
@@ -380,4 +402,70 @@ export function createLabOrderBundle(inputs: PartialLabOrderInputs): Bundle {
   bundle.entry = bundleEntry;
 
   return bundle;
+}
+
+/**
+ * Returns the IANA time zone from a `Practitioner`'s `http://hl7.org/fhir/StructureDefinition/timezone` extension.
+ * @param practitioner - The `Practitioner` resource, or a reference to one.
+ * @returns The time zone, or undefined if `practitioner` is not a resource or has no timezone extension.
+ */
+export function getPractitionerTimeZone(
+  practitioner: Practitioner | Reference<Practitioner> | undefined
+): string | undefined {
+  if (!isResource(practitioner)) {
+    return undefined;
+  }
+  const value = getExtensionValue(practitioner, TimezoneExtensionURI);
+  return typeof value === 'string' && value ? value : undefined;
+}
+
+/**
+ * Formats a date as local wall-clock time in the given time zone with that zone's UTC offset,
+ * e.g. `2026-01-15T10:30:00-05:00`. Health Gorilla passes the dateTime's local time through to the lab,
+ * so a UTC (`Z`) value is sent to the lab as UTC.
+ * @param date - The instant to format.
+ * @param timeZone - IANA time zone name.
+ * @returns The formatted dateTime, or `date.toISOString()` if `timeZone` is missing or invalid.
+ */
+function formatDateTimeInTimeZone(date: Date, timeZone: string | undefined): string {
+  if (!timeZone) {
+    return date.toISOString();
+  }
+
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).formatToParts(date);
+  } catch (_err) {
+    // Invalid time zone
+    return date.toISOString();
+  }
+
+  const get = (type: Intl.DateTimeFormatPartTypes): number =>
+    Number.parseInt(parts.find((p) => p.type === type)?.value ?? '', 10);
+  const year = get('year');
+  const month = get('month');
+  const day = get('day');
+  const hour = get('hour');
+  const minute = get('minute');
+  const second = get('second');
+
+  const instant = Math.floor(date.getTime() / 1000) * 1000;
+  const offsetMinutes = Math.round((Date.UTC(year, month - 1, day, hour, minute, second) - instant) / 60000);
+  const sign = offsetMinutes < 0 ? '-' : '+';
+  const absOffset = Math.abs(offsetMinutes);
+
+  const pad = (n: number, len = 2): string => String(n).padStart(len, '0');
+  return (
+    `${pad(year, 4)}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}:${pad(second)}` +
+    `${sign}${pad(Math.floor(absOffset / 60))}:${pad(absOffset % 60)}`
+  );
 }
