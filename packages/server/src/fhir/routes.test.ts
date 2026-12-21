@@ -163,7 +163,8 @@ describe('FHIR Routes', () => {
       expect.arrayContaining(['authorization_code', 'refresh_token', 'client_credentials'])
     );
     expect(res.body.token_endpoint).toMatch(/\/oauth2\/token$/);
-    expect(res.body.capabilities).toBeDefined();
+    expect(res.body.capabilities).toContain('smart-imaging-access');
+    expect(res.body.scopes_supported).toContain('system/*.cruds');
     expect(res.body.code_challenge_methods_supported).toEqual(expect.arrayContaining(['S256']));
 
     // Additional fields
