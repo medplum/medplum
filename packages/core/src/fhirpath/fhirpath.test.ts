@@ -3277,13 +3277,31 @@ describe('FHIRPath Test Suite', () => {
       expect(evalFhirPath('Patient.name.exclude(Patient.name[0]).count()', resource)).toStrictEqual([1]);
     });
 
-    test('quantities with different units are not equal', () => {
-      expect(evalFhirPath("1 'mg' = 1 'cm'", patient)).toStrictEqual([false]);
+    test('quantity equality', () => {
+      expect(evalFhirPath("1 'mg' = 1 'cm'", patient)).toStrictEqual([]);
       expect(evalFhirPath("(1 'mg' | 1 'cm').count()", patient)).toStrictEqual([2]);
       expect(evalFhirPath("(1 'mg' | 1 'mg').count()", patient)).toStrictEqual([1]);
       expect(evalFhirPath("1 day = 1 'd'", patient)).toStrictEqual([true]);
-      expect(evalFhirPath("1 year = 1 'a'", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("1 year = 1 'a'", patient)).toStrictEqual([]);
       expect(evalFhirPath("1 year ~ 1 'a'", patient)).toStrictEqual([true]);
+    });
+
+    test('quantity unit conversion', () => {
+      expect(evalFhirPath("4.0 'g' = 4000 'mg'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1 'kg' <= 999 'g'", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("1 'kg' < 2 'm'", patient)).toStrictEqual([]);
+      expect(evalFhirPath("1 'mg' > 0", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("4 'g' ~ 4040 'mg'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("3 'm' + 3 'cm'", patient)).toStrictEqual([{ value: 303, unit: 'cm' }]);
+      expect(evalFhirPath("1 'g/L' + 1 'mg/dL'", patient)).toStrictEqual([{ value: 101, unit: 'mg/dL' }]);
+      expect(evalFhirPath("5 '%' + 1", patient)).toStrictEqual([{ value: 105, unit: '%' }]);
+      expect(evalFhirPath('(1 year + 6 months) = 18 months', patient)).toStrictEqual([true]);
+      expect(evalFhirPath('1 year < 2 months', patient)).toStrictEqual([]);
+      expect(evalFhirPath("(2 'cm' * 2 'm') = 0.04 'm2'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("120 'mm[Hg]' > 15 'kPa'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("5 '[lb_av]' < 3 'kg'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1 'cm'.comparable(1 '[in_i]')", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1 'cm'.comparable(1 's')", patient)).toStrictEqual([false]);
     });
 
     test('quantity results keep only the unit', () => {
@@ -3294,12 +3312,12 @@ describe('FHIRPath Test Suite', () => {
       expect(evalFhirPath('2 - Observation.value', observation)).toStrictEqual([{ value: -1, unit: 'mg' }]);
     });
 
-    test('quantity arithmetic requires matching units', () => {
-      expect(evalFhirPath("(3 'm' + 3 'cm').exists()", patient)).toStrictEqual([false]);
+    test('quantity arithmetic', () => {
+      expect(evalFhirPath("1 'mg' + 1 'cm'", patient)).toStrictEqual([]);
       expect(evalFhirPath('(4 days + 1 day).value', patient)).toStrictEqual([5]);
       expect(evalFhirPath("(1 + 1 'mg').unit", patient)).toStrictEqual(['mg']);
       expect(evalFhirPath("(6 'mg' / 2 'mg').unit", patient)).toStrictEqual(['1']);
-      expect(evalFhirPath("(2 'cm' * 2 'cm').exists()", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("(2 'cm' * 2 'cm').unit", patient)).toStrictEqual(['cm.cm']);
       expect(evalFhirPath("1 'kg' < 2 'kg'", patient)).toStrictEqual([true]);
       expect(() => evalFhirPath("1 'mg' div 2", patient)).toThrow('not defined for quantities');
       expect(() => evalFhirPath("1 'mg' + 'a'", patient)).toThrow();

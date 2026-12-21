@@ -10,8 +10,10 @@ import { withPath } from '../typeschema/crawler';
 import { isResourceType } from '../typeschema/types';
 import { addDuration } from './date';
 import { functions, getTypeName } from './functions';
+import { getCalendarUnit, isCalendarMonthUnit, isSameDimension, parseUcumUnit } from './ucum';
 import {
   booleanToTypedValue,
+  compareQuantities,
   fhirPathArrayEquals,
   fhirPathArrayEquivalent,
   fhirPathArrayNotEquals,
@@ -270,7 +272,13 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
       throw new Error(`Operator ${this.operator} is not defined for quantities`);
     }
 
-    // Comparisons of quantities compare their values
+    if (isQuantity(leftValue) && isQuantity(rightValue)) {
+      // Comparisons convert units; quantities that are not comparable, such as 1 'kg' < 2 'm', are empty
+      const comparison = compareQuantities(leftValue, rightValue);
+      return comparison === undefined ? [] : booleanToTypedValue(this.impl(comparison, 0) as boolean);
+    }
+
+    // A quantity compared with a number compares its value, so Observation.value > 100 works
     const leftNumber = isQuantity(leftValue) ? leftValue.value : leftValue;
     const rightNumber = isQuantity(rightValue) ? rightValue.value : rightValue;
     const result = this.impl(leftNumber, rightNumber);
@@ -286,41 +294,90 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
 
   /**
    * Evaluates +, -, * or / where at least one operand is a quantity.
-   * Without unit conversion, quantities must have the same unit for + and -, and * and / are only
-   * defined when the units do not need to be combined. Otherwise the result is empty.
+   * A number is a quantity with unit '1'. Results are empty when the units cannot be combined.
    * @param left - The left operand value.
    * @param right - The right operand value.
    * @returns The resulting quantity, or undefined if the result is empty.
    */
   private evalQuantity(left: any, right: any): Quantity | undefined {
-    const leftQuantity: Quantity = isQuantity(left) ? left : { value: toQuantityNumber(left), unit: '1' };
-    const rightQuantity: Quantity = isQuantity(right) ? right : { value: toQuantityNumber(right), unit: '1' };
+    const leftQuantity = toQuantity(left);
+    const rightQuantity = toQuantity(right);
     const leftUnit = getQuantityUnitKey(leftQuantity);
     const rightUnit = getQuantityUnitKey(rightQuantity);
-    const sameUnit = isSameQuantityUnit(leftQuantity, rightQuantity);
+    const leftValue = leftQuantity.value as number;
+    const rightValue = rightQuantity.value as number;
 
-    // A number, or a quantity with unit '1', takes the unit of the other operand, except as a divisor
-    let unitSource: Quantity | undefined;
-    if (sameUnit) {
-      unitSource = this.operator === '/' ? { unit: '1' } : leftQuantity;
-    } else if (rightUnit === '1') {
-      unitSource = leftQuantity;
-    } else if (leftUnit === '1' && this.operator !== '/') {
-      unitSource = rightQuantity;
+    if (this.operator === '+' || this.operator === '-') {
+      if (isSameQuantityUnit(leftQuantity, rightQuantity)) {
+        return this.withUnitOf(leftQuantity, this.impl(leftValue, rightValue));
+      }
+      const converted = this.addConverted(leftQuantity, rightQuantity);
+      if (converted) {
+        return converted;
+      }
+    } else if (this.operator === '/' && isSameQuantityUnit(leftQuantity, rightQuantity)) {
+      return this.withUnitOf({ unit: '1' }, this.impl(leftValue, rightValue));
     }
-    if (!unitSource || (this.operator === '*' && leftUnit !== '1' && rightUnit !== '1')) {
-      // Different units, or a product that needs a combined unit such as 'cm2'
+
+    // A number takes the unit of the other operand, except as a divisor
+    if (rightUnit === '1') {
+      return this.withUnitOf(leftQuantity, this.impl(leftValue, rightValue));
+    }
+    if (leftUnit === '1' && this.operator !== '/') {
+      return this.withUnitOf(rightQuantity, this.impl(leftValue, rightValue));
+    }
+    if (this.operator === '*' || this.operator === '/') {
+      // Combine the units, such as 'cm' * 'm' = 'cm.m' and 'g' / 'm' = 'g/m'
+      if (!isCombinableUnit(leftUnit) || !isCombinableUnit(rightUnit)) {
+        return undefined;
+      }
+      const divisor = /[./]/.test(rightUnit) ? `(${rightUnit})` : rightUnit;
+      const unit = this.operator === '*' ? `${leftUnit}.${rightUnit}` : `${leftUnit}/${divisor}`;
+      return this.withUnitOf({ unit }, this.impl(leftValue, rightValue));
+    }
+    return undefined;
+  }
+
+  /**
+   * Adds or subtracts quantities with different units that convert to each other.
+   * The result uses the finer unit: 3 'm' + 3 'cm' = 303 'cm'.
+   * @param left - The left quantity.
+   * @param right - The right quantity.
+   * @returns The resulting quantity, or undefined if the units do not convert.
+   */
+  private addConverted(left: Quantity, right: Quantity): Quantity | undefined {
+    const leftUnit = parseUcumUnit(getQuantityUnitKey(left));
+    const rightUnit = parseUcumUnit(getQuantityUnitKey(right));
+    if (!leftUnit || !rightUnit || !isSameDimension(leftUnit, rightUnit)) {
       return undefined;
     }
+    // On a tie, such as 4 days + 1 'd', prefer the UCUM unit over the calendar keyword
+    const useRight =
+      rightUnit.factor < leftUnit.factor ||
+      (rightUnit.factor === leftUnit.factor && isCalendarKeywordQuantity(left) && !isCalendarKeywordQuantity(right));
+    const [target, targetUnit] = useRight ? [right, rightUnit] : [left, leftUnit];
+    const value = this.impl(
+      ((left.value as number) * leftUnit.factor) / targetUnit.factor,
+      ((right.value as number) * rightUnit.factor) / targetUnit.factor
+    ) as number;
+    // Drop floating point noise from the conversion, such as 1001.0000000000001
+    return this.withUnitOf({ unit: target.code ?? target.unit ?? '1' }, Number(value.toPrecision(15)));
+  }
 
-    const value = this.impl(leftQuantity.value as number, rightQuantity.value as number) as number;
-    if (!Number.isFinite(value)) {
+  /**
+   * Returns a quantity with the given value and the unit of the source quantity.
+   * Copies only the unit, not the comparator, id or extensions of the operand.
+   * @param source - The quantity whose unit to use.
+   * @param value - The value.
+   * @returns The quantity, or undefined if the value is not finite (division by zero).
+   */
+  private withUnitOf(source: Quantity, value: number | boolean): Quantity | undefined {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
       return undefined;
     }
-    // Copy only the unit, not the comparator, id or extensions of the operand
     const result: Record<string, unknown> = { value };
     for (const key of UNIT_FIELDS) {
-      const field = (unitSource as Record<string, unknown>)[key];
+      const field = (source as Record<string, unknown>)[key];
       if (field !== undefined) {
         result[key] = field;
       }
@@ -331,6 +388,20 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
 
 const QUANTITY_OPERATORS = new Set(['+', '-', '*', '/']);
 const UNIT_FIELDS = ['unit', 'system', 'code', 'currency'] as const;
+
+function toQuantity(value: unknown): Quantity {
+  return isQuantity(value) ? value : { value: toQuantityNumber(value), unit: '1' };
+}
+
+// A unit that can be part of a compound unit: a supported UCUM unit other than a calendar year or month
+function isCombinableUnit(unit: string): boolean {
+  const ucum = parseUcumUnit(unit);
+  return !!ucum && !isCalendarMonthUnit(ucum);
+}
+
+function isCalendarKeywordQuantity(quantity: Quantity): boolean {
+  return getCalendarUnit(quantity.code ?? quantity.unit ?? '') !== undefined;
+}
 
 function toQuantityNumber(value: unknown): number {
   const num = (value as object | undefined)?.valueOf();

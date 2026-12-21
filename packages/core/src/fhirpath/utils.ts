@@ -7,6 +7,8 @@ import { PropertyType, getElementDefinition, isResource } from '../types';
 import type { InternalSchemaElement } from '../typeschema/types';
 import { validationRegexes } from '../typeschema/validation';
 import { capitalize, isCodeableConcept, isCoding, isEmpty } from '../utils';
+import type { UcumUnit } from './ucum';
+import { isCalendarMonthUnit, isSameDimension, parseUcumUnit } from './ucum';
 
 /**
  * Returns a single element array with a typed boolean value.
@@ -487,6 +489,10 @@ export function fhirPathArrayEquals(x: TypedValue[], y: TypedValue[]): TypedValu
   if (x.length !== y.length) {
     return booleanToTypedValue(false);
   }
+  if (x.length === 1) {
+    // Single values can be incomparable (quantities with different dimensions), which is empty
+    return fhirPathEquals(x[0], y[0]);
+  }
   return booleanToTypedValue(x.every((val, index) => toJsBoolean(fhirPathEquals(val, y[index]))));
 }
 
@@ -502,6 +508,10 @@ export function fhirPathArrayNotEquals(x: TypedValue[], y: TypedValue[]): TypedV
   }
   if (x.length !== y.length) {
     return booleanToTypedValue(true);
+  }
+  if (x.length === 1) {
+    const equal = fhirPathEquals(x[0], y[0]);
+    return equal.length === 0 ? [] : booleanToTypedValue(!equal[0].value);
   }
   return booleanToTypedValue(x.some((val, index) => !toJsBoolean(fhirPathEquals(val, y[index]))));
 }
@@ -519,7 +529,8 @@ export function fhirPathEquals(x: TypedValue, y: TypedValue): TypedValue[] {
     return booleanToTypedValue(Math.abs(xValue - yValue) < 1e-8);
   }
   if (isQuantity(xValue) && isQuantity(yValue)) {
-    return booleanToTypedValue(isQuantityEquivalent(xValue, yValue));
+    const equal = quantityEquals(xValue, yValue);
+    return equal === undefined ? [] : booleanToTypedValue(equal);
   }
   if (typeof xValue === 'object' && typeof yValue === 'object') {
     return booleanToTypedValue(deepEquals(xValue, yValue));
@@ -569,7 +580,7 @@ export function fhirPathEquivalent(x: TypedValue, y: TypedValue): TypedValue[] {
     return booleanToTypedValue(Math.abs(xValue - yValue) < 0.01);
   }
   if (isQuantity(xValue) && isQuantity(yValue)) {
-    return booleanToTypedValue(isQuantityEquivalent(xValue, yValue, true));
+    return booleanToTypedValue(quantityEquivalent(xValue, yValue));
   }
 
   if (xType === 'Coding' && yType === 'Coding') {
@@ -800,6 +811,97 @@ export function isSameQuantityUnit(x: Quantity, y: Quantity, equivalent = false)
 
 export function isQuantityEquivalent(x: Quantity, y: Quantity, equivalent = false): boolean {
   return Math.abs((x.value as number) - (y.value as number)) < 0.01 && isSameQuantityUnit(x, y, equivalent);
+}
+
+function getQuantityUcumUnit(quantity: Quantity): UcumUnit | undefined {
+  return parseUcumUnit(getQuantityUnitKey(quantity));
+}
+
+/**
+ * Converts two quantities with different units to values in the same base unit.
+ * Calendar years and months only compare with the same unit, so they are not converted.
+ * @param x - The first quantity.
+ * @param y - The second quantity.
+ * @returns The two values in base units; null if both units are supported but measure different things;
+ * or undefined if a unit is not supported.
+ */
+function toBaseValues(x: Quantity, y: Quantity): [number, number] | null | undefined {
+  const xUnit = getQuantityUcumUnit(x);
+  const yUnit = getQuantityUcumUnit(y);
+  if (!xUnit || !yUnit) {
+    return undefined;
+  }
+  if (!isSameDimension(xUnit, yUnit) || isCalendarMonthUnit(xUnit)) {
+    return null;
+  }
+  return [(x.value as number) * xUnit.factor, (y.value as number) * yUnit.factor];
+}
+
+/**
+ * Compares two quantities, converting units where possible.
+ * @param x - The first quantity.
+ * @param y - The second quantity.
+ * @returns A negative number, zero or a positive number if x is less than, equal to or greater than y;
+ * or undefined if the quantities are not comparable.
+ */
+export function compareQuantities(x: Quantity, y: Quantity): number | undefined {
+  if (isSameQuantityUnit(x, y)) {
+    return (x.value as number) - (y.value as number);
+  }
+  const values = toBaseValues(x, y);
+  if (!values) {
+    return undefined;
+  }
+  const [a, b] = values;
+  // Ignore floating point noise from the conversion, such as 3.0300000000000002 'm' vs 3.03 'm'
+  return Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) ? 0 : a - b;
+}
+
+/**
+ * Returns true if two quantities are equal (=), converting units where possible.
+ * @param x - The first quantity.
+ * @param y - The second quantity.
+ * @returns True or false, or undefined if both units are supported but the quantities are not comparable.
+ */
+function quantityEquals(x: Quantity, y: Quantity): boolean | undefined {
+  if (isSameQuantityUnit(x, y)) {
+    return isQuantityEquivalent(x, y);
+  }
+  const values = toBaseValues(x, y);
+  if (values === undefined) {
+    return false;
+  }
+  return values === null ? undefined : compareQuantities(x, y) === 0;
+}
+
+/**
+ * Returns true if two quantities are equivalent (~): values are converted to the unit of x, then compared
+ * at the precision of the least precise value. Quantities that are not comparable are not equivalent.
+ * @param x - The first quantity.
+ * @param y - The second quantity.
+ * @returns True if the quantities are equivalent.
+ */
+function quantityEquivalent(x: Quantity, y: Quantity): boolean {
+  if (isSameQuantityUnit(x, y, true)) {
+    return isQuantityEquivalent(x, y, true);
+  }
+  const values = toBaseValues(x, y);
+  if (!values) {
+    return false;
+  }
+  const xFactor = (getQuantityUcumUnit(x) as UcumUnit).factor;
+  const decimals = Math.min(countDecimals(x.value as number), countDecimals(y.value as number));
+  return roundTo(values[0] / xFactor, decimals) === roundTo(values[1] / xFactor, decimals);
+}
+
+function countDecimals(value: number): number {
+  const [mantissa, exponent] = String(value).split('e');
+  const decimals = mantissa.split('.')[1]?.length ?? 0;
+  return Math.max(0, decimals - Number(exponent ?? 0));
+}
+
+function roundTo(value: number, decimals: number): number {
+  return Number(value.toFixed(Math.min(decimals, 100)));
 }
 
 /**

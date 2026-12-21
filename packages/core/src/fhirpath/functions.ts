@@ -13,6 +13,7 @@ import { parseDateString } from './date';
 import {
   TypedValueSet,
   booleanToTypedValue,
+  compareQuantities,
   fhirPathIs,
   getTypedPropertyValue,
   isCalendarKeyword,
@@ -1037,6 +1038,28 @@ export const functions: Record<string, FhirPathFunction> = {
       return [];
     }
     return booleanToTypedValue(functions.toDecimal(context, input).length === 1);
+  },
+
+  /**
+   * Returns true if the input and the argument are quantities whose units convert to each other.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#comparablequantity--boolean
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param otherAtom - The quantity to compare with.
+   * @returns True if the units are comparable, false if not, or empty if either value is empty.
+   */
+  comparable: (context: AtomContext, input: TypedValue[], otherAtom: Atom): TypedValue[] => {
+    const other = otherAtom.eval(context, input);
+    if (input.length === 0 || other.length === 0) {
+      return [];
+    }
+    const [x] = validateInput(input, 1);
+    const [y] = validateInput(other, 1);
+    if (!isQuantity(x.value) || !isQuantity(y.value)) {
+      return [];
+    }
+    return booleanToTypedValue(compareQuantities(x.value, y.value) !== undefined);
   },
 
   /**
