@@ -25,6 +25,7 @@ import {
   getSchedulingRequirements,
   getSchedulingTimezone,
   hasSchedulingParameters,
+  isAvailabilitySource,
   minutesToSchedulingDuration,
   PARTICIPATION_TYPE_SYSTEM,
   PRIMARY_PERFORMER_CODE,
@@ -509,6 +510,11 @@ describe('service parameters', () => {
 
     const cleared = clearHealthcareServiceSchedulingParameter(updated, 'bufferBefore');
     expect(getHealthcareServiceSchedulingParameters(cleared, 'bufferBefore')).toEqual([]);
+  });
+
+  test('recognizes the availability source codes', () => {
+    expect(isAvailabilitySource('slots-only')).toBe(true);
+    expect(isAvailabilitySource('weekly')).toBe(false);
   });
 
   test('replaces a parameter rather than appending a second one', () => {
