@@ -278,6 +278,35 @@ describe('FHIR resource validation', () => {
     expect(() => validateResource(medplumBundle)).not.toThrow();
   }, 30000);
 
+  test('R4 blood pressure profile nested slice discriminators', () => {
+    const bundle = readJson('fhir/r4/profiles-others.json') as Bundle<StructureDefinition>;
+    const profile = bundle.entry?.find((entry) => entry.resource?.url === 'http://hl7.org/fhir/StructureDefinition/bp')
+      ?.resource as StructureDefinition;
+    const observation = deepClone(VALID_BP);
+    for (const component of observation.component ?? []) {
+      delete component.dataAbsentReason;
+      component.valueQuantity = { value: 120, unit: 'mm[Hg]', system: UCUM, code: 'mm[Hg]' };
+      component.code.coding?.unshift({ code: 'other', system: 'http://example.org' });
+    }
+
+    expect(() => validateResource(observation, { profile })).not.toThrow();
+
+    const coding = observation.component?.[1].code.coding?.[1];
+    if (!coding) {
+      throw new Error('Missing diastolic coding');
+    }
+    coding.code = 'wrong';
+    expect(() => validateResource(observation, { profile })).toThrow(
+      "Incorrect number of values provided for slice 'DiastolicBP': expected 1..1, but found 0"
+    );
+
+    coding.code = '8462-4';
+    coding.system = 'http://incorrect.system';
+    expect(() => validateResource(observation, { profile })).toThrow(
+      "Incorrect number of values provided for slice 'DiastolicBP': expected 1..1, but found 0"
+    );
+  });
+
   test('StructureDefinition with differential', () => {
     const sd: StructureDefinition = {
       resourceType: 'StructureDefinition',
