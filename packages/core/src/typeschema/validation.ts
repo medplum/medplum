@@ -749,34 +749,23 @@ export function matchDiscriminant(
     return false;
   }
 
-  let sliceElement: InternalSchemaElement | undefined;
-  if (discriminator.path === '$this') {
-    sliceElement = slice;
-  } else {
-    sliceElement = (elements ?? slice.elements)[discriminator.path];
-  }
-
   const sliceType = slice.type;
   switch (discriminator.type) {
     case 'value':
     case 'pattern':
-      if (!value || !sliceElement) {
+      if (!value) {
         return false;
       }
-      if (sliceElement.pattern) {
-        return deepIncludes(value, sliceElement.pattern);
-      }
-      if (sliceElement.fixed) {
-        return deepEquals(value, sliceElement.fixed);
-      }
-
-      if (sliceElement.binding?.strength === 'required' && sliceElement.binding.valueSet) {
-        // This cannot be implemented correctly without asynchronous validation, so make it permissive for now.
-        // Ideally this should check something like value.value.coding.some((code) => isValidCode(sliceElement.binding.valueSet, code))
-        // where isValidCode is a function that checks if the code is included in the expansion of the ValueSet
-        return true;
-      }
-      break;
+      return findDiscriminatorElements(discriminator.path, slice, elements ?? slice.elements).some((sliceElement) => {
+        if (sliceElement.pattern) {
+          return deepIncludes(value, sliceElement.pattern);
+        }
+        if (sliceElement.fixed) {
+          return deepEquals(value, sliceElement.fixed);
+        }
+        // Required value sets cannot be checked without asynchronous validation.
+        return sliceElement.binding?.strength === 'required' && !!sliceElement.binding.valueSet;
+      });
     case 'type':
       if (!value || !sliceType?.length) {
         return false;
@@ -786,6 +775,26 @@ export function matchDiscriminant(
   }
   // Default to no match
   return false;
+}
+
+function findDiscriminatorElements(
+  path: string,
+  slice: SliceDefinition,
+  elements: Record<string, InternalSchemaElement>
+): InternalSchemaElement[] {
+  if (path === '$this') {
+    return [slice];
+  }
+  const result = elements[path] ? [elements[path]] : [];
+  for (const [prefix, element] of Object.entries(elements)) {
+    if (path.startsWith(prefix + '.') && element.slicing) {
+      const nestedPath = path.substring(prefix.length + 1);
+      for (const nestedSlice of element.slicing.slices) {
+        result.push(...findDiscriminatorElements(nestedPath, nestedSlice, nestedSlice.elements));
+      }
+    }
+  }
+  return result;
 }
 
 function checkSliceElement(value: TypedValue, slicingRules: SlicingRules | undefined): string | undefined {
