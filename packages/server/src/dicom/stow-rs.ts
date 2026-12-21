@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { createReference, isString, Operator, resolveId } from '@medplum/core';
-import type { Binary, DicomInstance, DicomSeries, DicomStudy } from '@medplum/fhirtypes';
+import { createReference, isString, Operator } from '@medplum/core';
+import type { Binary, DicomInstance } from '@medplum/fhirtypes';
 import dcmjs from 'dcmjs';
 import DicomwebMultipartParser from 'dicomweb-multipart-parser';
 import type { Request, Response } from 'express';
@@ -9,13 +9,7 @@ import { PassThrough } from 'node:stream';
 import { getAuthenticatedContext } from '../context';
 import { uploadBinaryData } from '../fhir/binary';
 import { getLogger } from '../logger';
-import {
-  cleanDicomJsonDict,
-  dcmjsSeriesToMedplumSeries,
-  dcmjsStudyToMedplumStudy,
-  updateSeriesAggregates,
-  updateStudyAggregates,
-} from './utils';
+import { cleanDicomJsonDict } from './utils';
 
 const { async, data, utilities } = dcmjs;
 const { AsyncDicomReader } = async;
@@ -62,23 +56,6 @@ export async function handleStoreInstances(req: Request, res: Response): Promise
     const dict = cleanDicomJsonDict(reader.dict ?? {});
     const naturalized = DicomMetaDictionary.naturalizeDataset(dict) as Record<string, unknown>;
 
-    const studyResult = await repo.conditionalCreate<DicomStudy>(dcmjsStudyToMedplumStudy(naturalized), {
-      resourceType: 'DicomStudy',
-      filters: [
-        { code: 'study-instance-uid', operator: Operator.EXACT, value: naturalized.StudyInstanceUID as string },
-      ],
-    });
-
-    const seriesResult = await repo.conditionalCreate<DicomSeries>(
-      dcmjsSeriesToMedplumSeries(createReference(studyResult.resource), naturalized),
-      {
-        resourceType: 'DicomSeries',
-        filters: [
-          { code: 'series-instance-uid', operator: Operator.EXACT, value: naturalized.SeriesInstanceUID as string },
-        ],
-      }
-    );
-
     let instanceNumber: string;
     if (isString(naturalized.InstanceNumber)) {
       instanceNumber = naturalized.InstanceNumber;
@@ -92,8 +69,7 @@ export async function handleStoreInstances(req: Request, res: Response): Promise
       {
         resourceType: 'DicomInstance',
         id,
-        study: createReference(studyResult.resource),
-        series: createReference(seriesResult.resource),
+        // `study` and `series` are linked by the DICOM worker, keeping this request to one write per instance
         raw: createReference(binary),
         metadata: JSON.stringify(dict),
         sopClassUid: naturalized.SOPClassUID as string,
@@ -129,38 +105,7 @@ export async function handleStoreInstances(req: Request, res: Response): Promise
     for (const instance of parsed) {
       instances.push(await processInstance(instance));
     }
-    await updateAggregates(instances);
     return instances;
-  }
-
-  /**
-   * Recomputes Study and Series level aggregates once each, after every instance is stored.
-   *
-   * Doing this here rather than in `processInstance` keeps a large series to a single study update
-   * instead of one per instance. Only the series this request touched are updated, since the rest of
-   * the study cannot have changed. Failure is logged but not fatal: the instances are already stored,
-   * and the next upload recomputes them again.
-   *
-   * @param instances - The instances stored by this request.
-   */
-  async function updateAggregates(instances: DicomInstance[]): Promise<void> {
-    const studyIds = new Set(instances.map((instance) => resolveId(instance.study)).filter(isString));
-    for (const studyId of studyIds) {
-      try {
-        await updateStudyAggregates(repo, studyId);
-      } catch (err) {
-        getLogger().error('Error updating DICOM study aggregates', { err, studyId });
-      }
-    }
-
-    const seriesIds = new Set(instances.map((instance) => resolveId(instance.series)).filter(isString));
-    for (const seriesId of seriesIds) {
-      try {
-        await updateSeriesAggregates(repo, seriesId);
-      } catch (err) {
-        getLogger().error('Error updating DICOM series aggregates', { err, seriesId });
-      }
-    }
   }
 
   function sendStowResponse(instances: DicomInstance[]): void {

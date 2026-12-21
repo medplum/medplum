@@ -10860,7 +10860,7 @@
             "id" : "DicomInstance.study",
             "path" : "DicomInstance.study",
             "definition" : "The study that this DICOM instance belongs to.",
-            "min" : 1,
+            "min" : 0,
             "max" : "1",
             "type" : [{
               "code" : "Reference",
@@ -10868,7 +10868,7 @@
             }],
             "base" : {
               "path" : "DicomInstance.study",
-              "min" : 1,
+              "min" : 0,
               "max" : "1"
             }
           },
@@ -10876,7 +10876,7 @@
             "id" : "DicomInstance.series",
             "path" : "DicomInstance.series",
             "definition" : "The series that this DICOM instance belongs to.",
-            "min" : 1,
+            "min" : 0,
             "max" : "1",
             "type" : [{
               "code" : "Reference",
@@ -10884,7 +10884,7 @@
             }],
             "base" : {
               "path" : "DicomInstance.series",
-              "min" : 1,
+              "min" : 0,
               "max" : "1"
             }
           },
