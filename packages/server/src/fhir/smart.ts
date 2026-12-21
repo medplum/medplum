@@ -224,10 +224,16 @@ export function applySmartScopes(accessPolicy: PopulatedAccessPolicy, authState:
  * @returns The scopes, plus the added scopes.
  */
 function addImagingStudyScopedTypes(scopes: SmartScope[]): SmartScope[] {
-  const added = scopes
-    .filter((s) => s.resourceType === 'ImagingStudy' && !s.params)
-    .flatMap((s) => imagingStudyScopedResourceTypes.map((resourceType) => ({ ...s, resourceType })));
-  return [...scopes, ...added];
+  let expanded: SmartScope[] | undefined;
+  for (const s of scopes) {
+    if (s.resourceType === 'ImagingStudy' && !s.params) {
+      expanded ??= scopes.slice();
+      for (const resourceType of imagingStudyScopedResourceTypes) {
+        expanded.push({ ...s, resourceType });
+      }
+    }
+  }
+  return expanded ?? scopes;
 }
 
 /**
