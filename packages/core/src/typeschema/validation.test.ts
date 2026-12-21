@@ -43,6 +43,7 @@ import { resolve } from 'path';
 import { HTTP_HL7_ORG, LOINC, RXNORM, SNOMED, UCUM } from '../constants';
 import { ContentType } from '../contenttype';
 import { generateId } from '../crypto';
+import { evalFhirPath } from '../fhirpath/parse';
 import { OperationOutcomeError, validationError } from '../outcomes';
 import { createReference, deepClone } from '../utils';
 import { indexStructureDefinitionBundle, loadDataType } from './types';
@@ -771,6 +772,53 @@ describe('FHIR resource validation', () => {
       },
     };
     expect(() => validateResource(observation, { profile: bodyWeightProfile as StructureDefinition })).not.toThrow();
+  });
+
+  test.each(['vitalsigns', 'bodyweight'])('Observation effective[x] constraint vs-1 in %s', (profileId) => {
+    const bundle = readJson('fhir/r4/profiles-others.json') as Bundle;
+    const profile = bundle.entry?.find((entry) => entry.resource?.id === profileId)?.resource as StructureDefinition;
+    const observation: Observation = {
+      resourceType: 'Observation',
+      status: 'final',
+      category: [
+        { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/observation-category', code: 'vital-signs' }] },
+      ],
+      code: { coding: [{ system: LOINC, code: '29463-7' }] },
+      subject: { reference: 'Patient/example' },
+      effectivePeriod: { start: '1983-03-17', end: '1983-03-18' },
+      valueQuantity: { value: 99.3, unit: 'kg', system: UCUM, code: 'kg' },
+    };
+
+    expect(() => validateResource(observation, { profile })).not.toThrow();
+    delete observation.effectivePeriod;
+    observation.effectiveDateTime = '1983-03-17';
+    expect(() => validateResource(observation, { profile })).not.toThrow();
+    for (const date of ['1983', '1983-03']) {
+      observation.effectiveDateTime = date;
+      expect(() => validateResource(observation, { profile })).toThrow('Constraint vs-1 not met');
+    }
+
+    delete observation.effectiveDateTime;
+    Object.assign(observation, {
+      _effectiveDateTime: { extension: [{ url: 'http://example.com/unknown-date', valueString: 'unknown' }] },
+    });
+    expect(() => validateResource(observation, { profile })).not.toThrow();
+  });
+
+  test('Bundled vital-sign invariants handle Period and dateTime values', () => {
+    const bundle = readJson('fhir/r4/profiles-others.json') as Bundle<StructureDefinition>;
+    const constraints = (bundle.entry ?? []).flatMap(({ resource }) =>
+      [resource?.snapshot, resource?.differential].flatMap((section) =>
+        (section?.element ?? []).flatMap((element) => (element.constraint ?? []).filter(({ key }) => key === 'vs-1'))
+      )
+    );
+    expect(constraints).toHaveLength(12);
+    for (const constraint of constraints) {
+      const expression = constraint.expression as string;
+      expect(evalFhirPath(expression, { type: 'Period', value: { start: '1983-03-17' } })).toStrictEqual([true]);
+      expect(evalFhirPath(expression, { type: 'dateTime', value: '1983-03-17' })).toStrictEqual([true]);
+      expect(evalFhirPath(expression, { type: 'dateTime', value: '1983-03' })).toStrictEqual([false]);
+    }
   });
 
   describe('Slice with pattern on $this', () => {
