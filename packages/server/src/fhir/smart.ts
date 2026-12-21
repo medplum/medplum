@@ -28,9 +28,9 @@ import { getProjectScopedUrl } from '../util/url';
 import type { PopulatedAccessPolicy } from './accesspolicy';
 
 export const SMART_SCOPES_SUPPORTED = [
-  'patient/*.rs',
+  'patient/*.cruds',
   'user/*.cruds',
-  'system/ImagingStudy.rs',
+  'system/*.cruds',
   'openid',
   'fhirUser',
   'launch',
