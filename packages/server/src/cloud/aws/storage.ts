@@ -8,6 +8,7 @@ import {
   PutObjectCommand,
   PutObjectTaggingCommand,
   S3Client,
+  S3ServiceException,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/cloudfront-signer';
 import { Upload } from '@aws-sdk/lib-storage';
@@ -116,19 +117,25 @@ export class S3Storage extends BaseBinaryStorage {
   }
 
   async copyFile(sourceKey: string, destinationKey: string): Promise<void> {
-    await this.client.send(
-      new CopyObjectCommand({
-        CopySource: `${this.bucket}/${sourceKey}`,
-        Bucket: this.bucket,
-        Key: destinationKey,
-        ...this.sseC,
-        ...(this.sseC && {
-          CopySourceSSECustomerAlgorithm: this.sseC.SSECustomerAlgorithm,
-          CopySourceSSECustomerKey: this.sseC.SSECustomerKey,
-          CopySourceSSECustomerKeyMD5: this.sseC.SSECustomerKeyMD5,
-        }),
-      })
-    );
+    try {
+      await this.client.send(
+        new CopyObjectCommand({
+          CopySource: `${this.bucket}/${sourceKey}`,
+          Bucket: this.bucket,
+          Key: destinationKey,
+          ...this.sseC,
+          ...(this.sseC && {
+            CopySourceSSECustomerAlgorithm: this.sseC.SSECustomerAlgorithm,
+            CopySourceSSECustomerKey: this.sseC.SSECustomerKey,
+            CopySourceSSECustomerKeyMD5: this.sseC.SSECustomerKeyMD5,
+          }),
+        })
+      );
+    } catch (err) {
+      if (!(err instanceof S3ServiceException && err.name === 'NoSuchKey')) {
+        throw err;
+      }
+    }
   }
 
   /**

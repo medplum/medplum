@@ -93,13 +93,23 @@ async function verifyAndLoadBinary(req: Request, res: Response, method: 'GET' | 
   }
 
   const id = singularize(req.params.id) ?? '';
+  const versionId = singularize(req.params.versionId);
   const systemRepo = projectId ? await getProjectSystemRepo(projectId) : getShardSystemRepo(GLOBAL_SHARD_ID);
-  const binary = await systemRepo.readResource<Binary>('Binary', id);
-  if ((binary.meta?.project ?? '') !== projectId) {
+  // Reading the current version first makes deleting the Binary revoke its URLs
+  const current = await systemRepo.readResource<Binary>('Binary', id);
+  if ((current.meta?.project ?? '') !== projectId) {
     res.status(401).send('Invalid signature');
     return undefined;
   }
-  return binary;
+  if (!versionId || versionId === current.meta?.versionId) {
+    return current;
+  }
+  // A URL is signed for one version; earlier versions stay readable, but their content must not change
+  if (method === 'PUT') {
+    res.status(412).send('Binary has a newer version');
+    return undefined;
+  }
+  return systemRepo.readVersion<Binary>('Binary', id, versionId);
 }
 
 function getPublicKey(): KeyObject {

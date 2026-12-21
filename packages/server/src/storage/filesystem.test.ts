@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ContentType } from '@medplum/core';
 import type { Binary } from '@medplum/fhirtypes';
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'stream';
 import { loadTestConfig } from '../config/loader';
 import { streamToString } from '../test.setup';
@@ -72,6 +73,15 @@ describe('FileSystemStorage', () => {
 
     // Deleting a missing key is a no-op (idempotent).
     await expect(storage.deleteFile(key)).resolves.toBeUndefined();
+  });
+
+  test('copyFile skips a missing source', async () => {
+    initBinaryStorage('file:binary');
+    const storage = getBinaryStorage();
+
+    const destination = `binary/${randomUUID()}/destination`;
+    await expect(storage.copyFile(`binary/${randomUUID()}/source`, destination)).resolves.toBeUndefined();
+    await expect(storage.readFile(destination)).rejects.toThrow('File not found');
   });
 
   test('Should throw an error when file is not found in readBinary()', async () => {

@@ -69,7 +69,14 @@ export class AzureBlobStorage extends BaseBinaryStorage {
     const sourceBlobClient = this.containerClient.getBlobClient(sourceKey);
     const destinationBlobClient = this.containerClient.getBlobClient(destinationKey);
 
-    await destinationBlobClient.beginCopyFromURL(sourceBlobClient.url);
+    try {
+      await destinationBlobClient.beginCopyFromURL(sourceBlobClient.url);
+    } catch (err) {
+      // Source and destination share a container, so 404 means the source blob is missing
+      if (!(err instanceof Error && 'statusCode' in err && err.statusCode === 404)) {
+        throw err;
+      }
+    }
   }
 
   async getPresignedUrl(binary: Binary, opts?: PresignedUrlOptions): Promise<string> {
