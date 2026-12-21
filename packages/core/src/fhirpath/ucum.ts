@@ -4,7 +4,7 @@
 /*
  * A small subset of UCUM (https://ucum.org/ucum) for converting FHIRPath quantities.
  *
- * Supports the common clinical units: SI prefixes on g, m, L, s, mol, Pa and m[Hg]; mass, length and time
+ * Supports the common clinical units: SI prefixes on g, m, L, s, mol, U, Pa, bar and m[Hg]; mass, length and time
  * customary units; percent and powers of ten; and compound units built with "." and "/", integer exponents
  * and parentheses (mg/dL, g/L, m2, mmol/L, kg/m2).
  *

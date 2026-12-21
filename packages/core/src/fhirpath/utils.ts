@@ -890,7 +890,10 @@ function quantityEquivalent(x: Quantity, y: Quantity): boolean {
     return false;
   }
   const xFactor = (getQuantityUcumUnit(x) as UcumUnit).factor;
-  const decimals = Math.min(countDecimals(x.value as number), countDecimals(y.value as number));
+  const yFactor = (getQuantityUcumUnit(y) as UcumUnit).factor;
+  // Precision of y in x's unit: 4040 'mg' (whole mg) is 3 decimals in g; 4 'g' is -3 decimals in mg
+  const yDecimals = countDecimals(y.value as number) + Math.round(Math.log10(xFactor / yFactor));
+  const decimals = Math.min(countDecimals(x.value as number), yDecimals);
   return roundTo(values[0] / xFactor, decimals) === roundTo(values[1] / xFactor, decimals);
 }
 
@@ -901,6 +904,10 @@ function countDecimals(value: number): number {
 }
 
 function roundTo(value: number, decimals: number): number {
+  if (decimals < 0) {
+    const scale = 10 ** -decimals;
+    return Math.round(value / scale) * scale;
+  }
   return Number(value.toFixed(Math.min(decimals, 100)));
 }
 

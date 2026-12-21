@@ -300,6 +300,8 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
    * @returns The resulting quantity, or undefined if the result is empty.
    */
   private evalQuantity(left: any, right: any): Quantity | undefined {
+    // A number has unit '1', so it converts to a dimensionless unit (5 '%' + 1 = 105 '%') and otherwise
+    // takes the other operand's unit (5 'mg' + 1 = 6 'mg')
     const leftQuantity = toQuantity(left);
     const rightQuantity = toQuantity(right);
     const leftUnit = getQuantityUnitKey(leftQuantity);
@@ -361,6 +363,7 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
       ((right.value as number) * rightUnit.factor) / targetUnit.factor
     ) as number;
     // Drop floating point noise from the conversion, such as 1001.0000000000001
+    // The result is a System.Quantity, whose unit is the UCUM code (185 '[lb_av]', not 185 'lbs')
     return this.withUnitOf({ unit: target.code ?? target.unit ?? '1' }, Number(value.toPrecision(15)));
   }
 

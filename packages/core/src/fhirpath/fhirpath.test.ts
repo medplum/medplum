@@ -3292,8 +3292,17 @@ describe('FHIRPath Test Suite', () => {
       expect(evalFhirPath("1 'kg' < 2 'm'", patient)).toStrictEqual([]);
       expect(evalFhirPath("1 'mg' > 0", patient)).toStrictEqual([true]);
       expect(evalFhirPath("4 'g' ~ 4040 'mg'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("4040 'mg' ~ 4 'g'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1.5 'g' ~ 1451 'mg'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1.5 'g' ~ 2400 'mg'", patient)).toStrictEqual([false]);
       expect(evalFhirPath("3 'm' + 3 'cm'", patient)).toStrictEqual([{ value: 303, unit: 'cm' }]);
       expect(evalFhirPath("1 'g/L' + 1 'mg/dL'", patient)).toStrictEqual([{ value: 101, unit: 'mg/dL' }]);
+      expect(
+        evalFhirPath("Observation.value + 1 'g'", {
+          resourceType: 'Observation',
+          valueQuantity: { value: 1, unit: 'milligram', system: 'http://unitsofmeasure.org', code: 'mg' },
+        })
+      ).toStrictEqual([{ value: 1001, unit: 'mg' }]);
       expect(evalFhirPath("5 '%' + 1", patient)).toStrictEqual([{ value: 105, unit: '%' }]);
       expect(evalFhirPath('(1 year + 6 months) = 18 months', patient)).toStrictEqual([true]);
       expect(evalFhirPath('1 year < 2 months', patient)).toStrictEqual([]);
