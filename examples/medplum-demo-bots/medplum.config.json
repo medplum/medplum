@@ -119,6 +119,18 @@
       "id": "",
       "source": "src/nppes-lookup.ts",
       "dist": "dist/nppes-lookup.js"
+    },
+    {
+      "name": "submit-visit-to-sandata",
+      "id": "",
+      "source": "src/sandata-evv/submit-visit-to-sandata.ts",
+      "dist": "dist/sandata-evv/submit-visit-to-sandata.js"
+    },
+    {
+      "name": "check-sandata-submissions",
+      "id": "",
+      "source": "src/sandata-evv/check-sandata-submissions.ts",
+      "dist": "dist/sandata-evv/check-sandata-submissions.js"
     }
   ]
 }

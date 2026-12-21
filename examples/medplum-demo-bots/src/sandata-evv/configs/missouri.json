@@ -1,0 +1,29 @@
+{
+  "provider": {
+    "qualifier": "MedicaidID",
+    "identifierSystem": "https://example.com/fhir/mo-medicaid-provider-id"
+  },
+  "client": {
+    "qualifier": "ClientMedicaidID",
+    "visitQualifier": "ClientMedicaidID",
+    "identifierSystem": "https://example.com/fhir/mo-dcn",
+    "idLength": 8
+  },
+  "employee": {
+    "qualifier": "EmployeeCustomID",
+    "identifierSystem": "https://example.com/fhir/mo-fcsr",
+    "idLength": 8
+  },
+  "timeZone": "US/Central",
+  "serviceCodeSystem": "https://example.com/fhir/CodeSystem/home-care-services",
+  "services": {
+    "personal-care": { "payerId": "MODSS", "payerProgram": "DSDS", "procedureCode": "S5120" }
+  },
+  "uppercaseCodes": true,
+  "clientExtras": { "birthDate": true, "phone": true, "county": true },
+  "fixedClientFields": { "MissingMedicaidID": false },
+  "taskCodeSystem": "https://example.com/fhir/CodeSystem/home-care-tasks",
+  "taskIds": {},
+  "reasonCodeSystem": "https://example.com/fhir/CodeSystem/evv-reason-codes",
+  "visitEventSystem": "https://example.com/fhir/CodeSystem/visit-verification-event"
+}
