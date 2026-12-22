@@ -73,7 +73,7 @@ import {
   matchesIpAccessRule,
   safeFetch,
 } from '../util/url';
-import { getClientRedirectUri, getStandardClientById } from './clients';
+import { getClientRedirectUri, getStandardClientById, verifyClientSecret } from './clients';
 import type { MedplumAccessTokenClaims } from './keys';
 import { generateAccessToken, generateIdToken, generateRefreshToken, generateSecret, verifyJwt } from './keys';
 import type { AuthenticationResult, AuthState } from './middleware';
@@ -1275,14 +1275,13 @@ export async function verifyMultipleMatchingException(
   publicKeys: AsyncIterableIterator<any>,
   clientId: string,
   clientAssertion: string,
-  verifyOptions: VerifyOptions,
-  client: ClientApplication
+  verifyOptions: VerifyOptions
 ): Promise<ValidationAssertion> {
   for await (const publicKey of publicKeys) {
     try {
       await jwtVerify(clientAssertion, publicKey, verifyOptions);
       // If we validate successfully inside the catch we can validate the client assertion
-      return { clientId, clientSecret: client.secret };
+      return { clientId };
     } catch (innerError: any) {
       if (innerError?.code === 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED') {
         continue;
@@ -1377,7 +1376,7 @@ export async function getLoginForBasicAuth(req: Request, token: string): Promise
     return undefined;
   }
 
-  if (!timingSafeEqualStr(client.secret, password)) {
+  if (!verifyClientSecret(client, password)) {
     return undefined;
   }
 

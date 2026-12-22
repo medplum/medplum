@@ -54,8 +54,9 @@ export async function meHandler(req: Request, res: Response): Promise<void> {
   profile = repo.removeHiddenFields(profile, undefined, true);
   if (profile.resourceType === 'ClientApplication') {
     profile = { ...profile };
-    deleteElement(profile, 'secret');
-    deleteElement(profile, 'retiringSecret');
+    for (const field of ['secret', 'secretHash', 'retiringSecret', 'retiringSecretHash'] as const) {
+      deleteElement(profile, field);
+    }
   }
   const config = await getUserConfiguration(systemRepo, project, membership);
   const accessPolicy = await getAccessPolicyForLogin(authState);

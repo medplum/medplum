@@ -177,9 +177,13 @@ async function createTestClientMembership(
 }> {
   const { getShardSystemRepo } = await import('./fhir/repo');
   const systemRepo = getShardSystemRepo(PLACEHOLDER_SHARD_ID);
-  const client = await systemRepo.createResource<ClientApplication>({
+  // Stored as a hash, like a real client; the returned client carries the plaintext, as createClient does
+  // Imported lazily: loading it from this setup file first would create an import cycle through otel and workers
+  const { generateHashedSecret } = await import('./oauth/secrets');
+  const { secret, hash } = generateHashedSecret(32);
+  const storedClient = await systemRepo.createResource<ClientApplication>({
     resourceType: 'ClientApplication',
-    secret: randomUUID(),
+    secretHash: hash,
     redirectUris: ['https://example.com/'],
     meta: {
       project: project.id,
@@ -193,6 +197,7 @@ async function createTestClientMembership(
     },
     ...options.client,
   });
+  const client = { ...storedClient, secret };
 
   let accessPolicy: WithId<AccessPolicy> | undefined;
   if (options.accessPolicy) {

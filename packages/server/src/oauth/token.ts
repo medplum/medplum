@@ -42,6 +42,7 @@ import { LogThrottle } from '../util/logthrottle';
 import { isNotFoundOrGone, readIfPresent } from '../util/not-found';
 import { getProjectIdFromUrl, getProjectScopedUrl, safeFetch } from '../util/url';
 import { validateClientCert } from './cert';
+import { hasClientSecret, verifyClientSecret } from './clients';
 import type { MedplumRefreshTokenClaims } from './keys';
 import { generateSecret, verifyJwt } from './keys';
 import {
@@ -133,7 +134,7 @@ export const tokenHandler: RequestHandler = async (req: Request, res: Response):
  * @param res - The HTTP response.
  */
 async function handleClientCredentials(req: Request, res: Response): Promise<void> {
-  const { clientId, clientSecret, error } = await getClientIdAndSecret(req);
+  const { clientId, clientSecret, authMethod, error } = await getClientIdAndSecret(req);
   if (error) {
     sendTokenError(res, 'invalid_request', error);
     return;
@@ -144,7 +145,9 @@ async function handleClientCredentials(req: Request, res: Response): Promise<voi
     return;
   }
 
-  if (!clientSecret) {
+  // JWT and mTLS credentials are verified in getClientIdAndSecret
+  const verifiedByCredential = authMethod === 'private_key_jwt' || authMethod === 'tls_client_auth';
+  if (!clientSecret && !verifiedByCredential) {
     sendTokenError(res, 'invalid_request', 'Missing client_secret');
     return;
   }
@@ -163,7 +166,7 @@ async function handleClientCredentials(req: Request, res: Response): Promise<voi
     return;
   }
 
-  if (!(await validateClientIdAndSecret(res, client, clientSecret))) {
+  if (!verifiedByCredential && !(await validateClientIdAndSecret(res, client, clientSecret as string))) {
     return;
   }
 
@@ -1034,13 +1037,13 @@ async function parseClientAssertion(
     // and we need to iterate through the JWKSMultipleMatchingKeys error
     // and return the first verified match
     if (error?.code === 'ERR_JWKS_MULTIPLE_MATCHING_KEYS') {
-      return verifyMultipleMatchingException(error, clientId, clientAssertion, verifyOptions, client);
+      return verifyMultipleMatchingException(error, clientId, clientAssertion, verifyOptions);
     }
     return { error: 'Invalid client assertion signature' };
   }
 
   // Successfully validated the client assertion
-  return { clientId, clientSecret: client.secret };
+  return { clientId };
 }
 
 /**
@@ -1092,10 +1095,7 @@ async function parseMtlsClientCertificate(req: Request, encodedHeader: string | 
     return { error: `Invalid client certificate: ${normalizeErrorString(err)}` };
   }
 
-  return {
-    clientId,
-    clientSecret: client.secret,
-  };
+  return { clientId };
 }
 
 async function validateClientIdAndSecret(
@@ -1103,31 +1103,15 @@ async function validateClientIdAndSecret(
   client: ClientApplication | undefined,
   clientSecret: string
 ): Promise<boolean> {
-  if (!client?.secret) {
+  if (!client || !hasClientSecret(client)) {
     sendTokenError(res, 'invalid_request', 'Invalid client');
     return false;
   }
-
-  let failed = false;
-
-  // Use a timing-safe-equal here so that we don't expose timing information which could be
-  // used to infer the secret value
-  if (!timingSafeEqualStr(client.secret, clientSecret)) {
-    failed = true;
-  }
-  // Always perform a second comparison, in order to not leak timing information about the presence or absence of
-  // a retiring secret
-  const secondarySecret = client.retiringSecret ?? client.secret;
-  if (timingSafeEqualStr(secondarySecret, clientSecret)) {
-    failed = false;
-  }
-
-  if (failed) {
+  if (!verifyClientSecret(client, clientSecret)) {
     sendTokenError(res, 'invalid_request', 'Invalid secret');
     return false;
-  } else {
-    return true;
   }
+  return true;
 }
 
 /**
