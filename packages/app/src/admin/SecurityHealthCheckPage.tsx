@@ -15,14 +15,16 @@ import {
   Title,
 } from '@mantine/core';
 import { formatDateTime } from '@medplum/core';
+import type { ProjectMembership, Reference } from '@medplum/fhirtypes';
 import { ReferenceDisplay } from '@medplum/react';
 import { IconRefresh, IconShieldCheck } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import type { AdminEntry, ClientEntry, SecurityFinding, SecuritySeverity } from './security/checks';
-import { isAdminFinding, SECRET_MAX_AGE_DAYS, SEVERITY_ORDER } from './security/checks';
-import { useSecurityCheckData } from './security/useSecurityCheckData';
+import type { AdminEntry, ClientEntry, SecurityFinding, SecuritySeverity } from './security/useSecurityHealthCheck';
+import { useSecurityHealthCheck } from './security/useSecurityHealthCheck';
+
+const SEVERITY_ORDER: SecuritySeverity[] = ['critical', 'high', 'medium', 'low'];
 
 const SEVERITY_COLORS: Record<SecuritySeverity, string> = {
   critical: 'red',
@@ -39,7 +41,7 @@ const SEVERITY_LABELS: Record<SecuritySeverity, string> = {
 };
 
 export function SecurityHealthCheckPage(): JSX.Element {
-  const { loading, result, error, reload } = useSecurityCheckData();
+  const { loading, result, error, savedReportUnreadable, run } = useSecurityHealthCheck();
 
   return (
     <Stack>
@@ -49,15 +51,15 @@ export function SecurityHealthCheckPage(): JSX.Element {
           <Button
             variant="default"
             leftSection={<IconRefresh size={16} />}
-            onClick={reload}
+            onClick={run}
             loading={loading}
             disabled={loading}
           >
-            Run again
+            {result ? 'Run again' : 'Run check'}
           </Button>
           {result && (
             <Text size="xs" c="dimmed">
-              Last checked {formatDateTime(result.checkedAt.toISOString())}. Run again to see changes.
+              Last checked {formatDateTime(result.checkedAt)}. Run again to see changes.
             </Text>
           )}
         </Stack>
@@ -83,6 +85,14 @@ export function SecurityHealthCheckPage(): JSX.Element {
         </Group>
       )}
 
+      {!loading && !result && !error && (
+        <Text c="dimmed">
+          {savedReportUnreadable
+            ? "The last saved report could not be read. Run a new check to see this project's findings."
+            : "Run a check to see this project's findings."}
+        </Text>
+      )}
+
       {result && (
         <Tabs defaultValue="findings" keepMounted={false}>
           <Tabs.List>
@@ -94,7 +104,7 @@ export function SecurityHealthCheckPage(): JSX.Element {
             <FindingsPanel findings={result.findings} />
           </Tabs.Panel>
           <Tabs.Panel value="clients" pt="md">
-            <ClientsPanel clients={result.clients} />
+            <ClientsPanel clients={result.clients} secretMaxAgeDays={result.secretMaxAgeDays} />
           </Tabs.Panel>
           <Tabs.Panel value="admins" pt="md">
             <AdminsPanel admins={result.admins} findings={result.findings} />
@@ -159,28 +169,31 @@ function FindingsPanel({ findings }: FindingsPanelProps): JSX.Element {
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {visible.map((finding) => (
-            <Table.Tr key={finding.id}>
-              <Table.Td valign="top">
-                <Badge color={SEVERITY_COLORS[finding.severity]} miw="max-content">
-                  {SEVERITY_LABELS[finding.severity]}
-                </Badge>
-              </Table.Td>
-              <Table.Td>
-                <Text fw={500}>{finding.title}</Text>
-                <Text size="sm" c="dimmed">
-                  {finding.description}
-                </Text>
-              </Table.Td>
-              <Table.Td valign="top">
-                {finding.link && (
-                  <Anchor component={Link} to={finding.link} size="sm">
-                    View
-                  </Anchor>
-                )}
-              </Table.Td>
-            </Table.Tr>
-          ))}
+          {visible.map((finding, index) => {
+            const link = getFindingLink(finding);
+            return (
+              <Table.Tr key={index}>
+                <Table.Td valign="top">
+                  <Badge color={SEVERITY_COLORS[finding.severity]} miw="max-content">
+                    {SEVERITY_LABELS[finding.severity]}
+                  </Badge>
+                </Table.Td>
+                <Table.Td>
+                  <Text fw={500}>{finding.title}</Text>
+                  <Text size="sm" c="dimmed">
+                    {finding.description}
+                  </Text>
+                </Table.Td>
+                <Table.Td valign="top">
+                  {link && (
+                    <Anchor component={Link} to={link} size="sm">
+                      View
+                    </Anchor>
+                  )}
+                </Table.Td>
+              </Table.Tr>
+            );
+          })}
         </Table.Tbody>
       </Table>
     </Stack>
@@ -205,8 +218,8 @@ function AdminsPanel({ admins, findings }: AdminsPanelProps): JSX.Element {
 
   return (
     <Stack>
-      {warnings.map((warning) => (
-        <Alert key={warning.id} color={SEVERITY_COLORS[warning.severity]} title={warning.title}>
+      {warnings.map((warning, index) => (
+        <Alert key={index} color={SEVERITY_COLORS[warning.severity]} title={warning.title}>
           {warning.description}
         </Alert>
       ))}
@@ -224,13 +237,13 @@ function AdminsPanel({ admins, findings }: AdminsPanelProps): JSX.Element {
         </Table.Thead>
         <Table.Tbody>
           {admins.map((admin) => (
-            <Table.Tr key={admin.membershipId}>
+            <Table.Tr key={admin.membership.reference}>
               <Table.Td>
                 <Group gap="xs">
-                  <Anchor component={Link} to={admin.link}>
+                  <Anchor component={Link} to={getMembershipLink(admin.membership, admin.profile)}>
                     {admin.name}
                   </Anchor>
-                  {admin.isOwner && <Badge variant="light">Owner</Badge>}
+                  {admin.owner && <Badge variant="light">Owner</Badge>}
                   {!admin.active && (
                     <Badge variant="light" color="gray">
                       Inactive
@@ -238,13 +251,13 @@ function AdminsPanel({ admins, findings }: AdminsPanelProps): JSX.Element {
                   )}
                 </Group>
               </Table.Td>
-              <Table.Td>{admin.profileType}</Table.Td>
+              <Table.Td>{getProfileType(admin.profile)}</Table.Td>
               <Table.Td>
-                {admin.accessPolicies.length === 0 ? (
+                {admin.accessPolicy.length === 0 ? (
                   <Text c="dimmed">None</Text>
                 ) : (
                   <Stack gap={0}>
-                    {admin.accessPolicies.map((policy) => (
+                    {admin.accessPolicy.map((policy) => (
                       <ReferenceDisplay key={policy.reference} value={policy} link />
                     ))}
                   </Stack>
@@ -260,9 +273,10 @@ function AdminsPanel({ admins, findings }: AdminsPanelProps): JSX.Element {
 
 interface ClientsPanelProps {
   readonly clients: ClientEntry[];
+  readonly secretMaxAgeDays: number;
 }
 
-function ClientsPanel({ clients }: ClientsPanelProps): JSX.Element {
+function ClientsPanel({ clients, secretMaxAgeDays }: ClientsPanelProps): JSX.Element {
   if (clients.length === 0) {
     return <Text c="dimmed">This project has no client applications.</Text>;
   }
@@ -271,7 +285,9 @@ function ClientsPanel({ clients }: ClientsPanelProps): JSX.Element {
     <Stack>
       <Text size="sm" c="dimmed">
         Client applications should have an access policy with IP restrictions, should not be able to write Bots, and
-        should rotate their secret at least every {SECRET_MAX_AGE_DAYS} days.
+        should rotate their secret at least every {secretMaxAgeDays} days. IP restricted means the access policy blocks
+        every address it does not allow. It does not check how wide the allowed ranges are, so review each client's IP
+        access rules.
       </Text>
       <Table>
         <Table.Thead>
@@ -286,10 +302,10 @@ function ClientsPanel({ clients }: ClientsPanelProps): JSX.Element {
         </Table.Thead>
         <Table.Tbody>
           {clients.map((client) => (
-            <Table.Tr key={client.membershipId}>
+            <Table.Tr key={client.membership.reference}>
               <Table.Td>
                 <Group gap="xs">
-                  <Anchor component={Link} to={client.link}>
+                  <Anchor component={Link} to={getMembershipLink(client.membership, client.profile)}>
                     {client.name}
                   </Anchor>
                   {!client.active && (
@@ -302,7 +318,7 @@ function ClientsPanel({ clients }: ClientsPanelProps): JSX.Element {
               <Table.Td>
                 {client.hasPolicy ? (
                   <Stack gap={0}>
-                    {client.accessPolicies.map((policy) => (
+                    {client.accessPolicy.map((policy) => (
                       <ReferenceDisplay key={policy.reference} value={policy} link />
                     ))}
                   </Stack>
@@ -331,7 +347,7 @@ function ClientsPanel({ clients }: ClientsPanelProps): JSX.Element {
                 {client.secretAgeDays === undefined ? (
                   <Text c="dimmed">Unknown</Text>
                 ) : (
-                  <Text c={client.secretAgeDays > SECRET_MAX_AGE_DAYS ? 'red' : undefined}>
+                  <Text c={client.secretAgeDays > secretMaxAgeDays ? 'red' : undefined}>
                     {client.secretAgeIsLowerBound ? 'At least ' : ''}
                     {client.secretAgeDays} days
                   </Text>
@@ -361,4 +377,61 @@ function YesNoBadge(props: YesNoBadgeProps): JSX.Element {
       {props.value ? 'Yes' : 'No'}
     </Badge>
   );
+}
+
+const PAGE_LINKS: Record<string, string> = {
+  'staff-admins': '/admin/users',
+  'staff-public-email': '/admin/users',
+  'email-domain-lock': '/admin/settings',
+};
+
+/**
+ * Returns true for findings about admin privileges, which are also shown on the Admins tab.
+ * @param finding - A security finding.
+ * @returns True for the staff admin count, client admin and patient admin findings.
+ */
+function isAdminFinding(finding: SecurityFinding): boolean {
+  return finding.code === 'staff-admins' || finding.code === 'client-admin' || finding.code === 'patient-admin';
+}
+
+/**
+ * Returns the admin page to fix a finding on.
+ * @param finding - A security finding.
+ * @returns The page link, or undefined when there is none.
+ */
+function getFindingLink(finding: SecurityFinding): string | undefined {
+  if (finding.code === 'client-secret-age' && finding.target?.reference) {
+    return `/${finding.target.reference}`;
+  }
+  if (finding.membership && finding.target) {
+    return getMembershipLink(finding.membership, finding.target);
+  }
+  return PAGE_LINKS[finding.code];
+}
+
+/**
+ * Returns the admin page for a membership.
+ * @param membership - The membership.
+ * @param profile - The membership's profile.
+ * @returns The client, bot or user admin page.
+ */
+function getMembershipLink(membership: Reference<ProjectMembership>, profile: Reference): string {
+  const id = membership.reference?.split('/')[1];
+  const profileType = getProfileType(profile);
+  if (profileType === 'ClientApplication') {
+    return `/admin/clients/${id}`;
+  }
+  if (profileType === 'Bot') {
+    return `/admin/bots/${id}`;
+  }
+  return `/admin/users/${id}`;
+}
+
+/**
+ * Returns a profile's resource type.
+ * @param profile - The membership's profile.
+ * @returns The resource type, or `Unknown`.
+ */
+function getProfileType(profile: Reference): string {
+  return profile.reference?.split('/')[0] ?? 'Unknown';
 }
