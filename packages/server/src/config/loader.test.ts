@@ -71,6 +71,7 @@ describe('Config', () => {
     const config = await loadConfig('env');
     expect(config).toBeDefined();
     expect(config.baseUrl).toStrictEqual('http://localhost:3000/');
+    expect(config.issuer).toStrictEqual('http://localhost:3000');
     expect(config.port).toStrictEqual(3000);
     expect(config.database.port).toStrictEqual(5432);
     expect(config.redis.tls).toStrictEqual({});
@@ -371,6 +372,21 @@ describe('Config', () => {
     const config = await loadConfig('azure:my-vault');
     expect(config.baseUrl).toStrictEqual('http://azure.example.com/');
     loadAzureConfigSpy.mockRestore();
+  });
+
+  test('Env config with trailing slash keeps the same issuer', async () => {
+    setEnv('MEDPLUM_BASE_URL', 'http://localhost:3000/');
+    const config = await loadConfig('env');
+    expect(config.baseUrl).toStrictEqual('http://localhost:3000/');
+    expect(config.issuer).toStrictEqual('http://localhost:3000/');
+  });
+
+  test('Env config with explicit issuer', async () => {
+    setEnv('MEDPLUM_BASE_URL', 'http://localhost:3000');
+    setEnv('MEDPLUM_ISSUER', 'https://issuer.example.com/');
+    const config = await loadConfig('env');
+    expect(config.baseUrl).toStrictEqual('http://localhost:3000/');
+    expect(config.issuer).toStrictEqual('https://issuer.example.com/');
   });
 
   test('Env config workers prefix', async () => {

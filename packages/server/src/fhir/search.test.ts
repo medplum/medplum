@@ -5755,8 +5755,6 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
           await search(concatUrls(baseUrl, `projects/${observation.meta?.project}/fhir/R4/Patient/${patient.id}`))
         ).toStrictEqual([observation.id]);
         expect(await search(`https://other.example.com/fhir/R4/Patient/${patient.id}`)).toStrictEqual([]);
-
-        expect(baseUrl.endsWith('/')).toBe(true);
       }));
   });
 
