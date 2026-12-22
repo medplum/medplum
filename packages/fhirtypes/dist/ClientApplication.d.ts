@@ -138,15 +138,10 @@ export interface ClientApplication {
   secretHash?: string;
 
   /**
-   * Hash of the previous client secret during rotation. If
-   * retiringSecretExpires is set, it stops working then.
+   * Hash of the previous client secret during rotation. It works until it
+   * is removed.
    */
   retiringSecretHash?: string;
-
-  /**
-   * When the retiring secret stops working.
-   */
-  retiringSecretExpires?: string;
 
   /**
    * Optional JWKS URI for public key verification of JWTs issued by the

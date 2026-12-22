@@ -137,7 +137,7 @@ describe('AccessPolicy', () => {
           ],
         },
       });
-      const secretFields = ['secret', 'secretHash', 'retiringSecret', 'retiringSecretHash', 'retiringSecretExpires'];
+      const secretFields = ['secret', 'secretHash', 'retiringSecret', 'retiringSecretHash'];
       expect(repo.getConfig().accessPolicy?.resource?.slice(0, 9)).toStrictEqual([
         { resourceType: 'Patient' },
         { resourceType: 'Bot', criteria: 'Bot?name=Readonly', readonlyFields: ['system'] },

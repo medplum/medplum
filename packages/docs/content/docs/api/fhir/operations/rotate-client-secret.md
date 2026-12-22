@@ -28,44 +28,36 @@ This operation is only available to Project Admins and Super Admins. Project Adm
 The default `ClientApplication` access policy makes `ClientApplication` read-only, so an admin client using it cannot
 rotate secrets.
 
-Without `secret` or `retiringSecret`, the operation returns a working credential for the client, so it also requires
-that the admin's access policy does not hide `secret` or `secretHash` on the `ClientApplication`.
+Without parameters, the operation returns a working credential for the client, so it also requires that the admin's
+access policy does not hide `secret` or `secretHash` on the `ClientApplication`.
 
 {{< /warning >}}
 
 ## Parameters
 
-| Name             | Type      | Description                                                                   | Required |
-| ---------------- | --------- | ----------------------------------------------------------------------------- | -------- |
-| `secret`         | `string`  | The current secret. Optional; if provided, it must match                      | No       |
-| `retiringSecret` | `string`  | The retiring secret, to remove it from use                                    | No       |
-| `revokeRetiring` | `boolean` | Remove the retiring secret without providing its value                        | No       |
-| `force`          | `boolean` | Rotate with no secret even though the retiring secret still works (see below) | No       |
+| Name             | Type     | Description                                              | Required |
+| ---------------- | -------- | -------------------------------------------------------- | -------- |
+| `secret`         | `string` | The current secret. Optional; if provided, it must match | No       |
+| `retiringSecret` | `string` | The retiring secret, to remove it from use               | No       |
 
-At most one of `secret`, `retiringSecret`, and `revokeRetiring` may be provided.
+At most one of `secret` and `retiringSecret` may be provided.
 
 ## Output
 
 The operation returns the `ClientApplication` resource.
 
-- With no parameters, a new secret is generated and returned in `ClientApplication.secret`. The previous secret moves
-  to the retiring slot and keeps working for 7 days, until `ClientApplication.retiringSecretExpires`, so that running
-  instances can be updated.
-- With the current `secret`, a new secret is generated the same way, but the previous secret keeps working until it is
-  removed with `retiringSecret`, as it did before secrets were hashed.
-- With `retiringSecret` or `revokeRetiring` set to `true`, the retiring secret is removed and can no longer be used to
-  grant application access. The current secret is not changed. After a leak, rotate and then revoke the retiring
-  secret, so that the leaked secret stops working at once.
-
-While the retiring secret still works, rotating with no parameters is refused with a `400`, because it would revoke that
-secret immediately. This keeps a retried request from locking out applications that still use it. Pass `force` set to
-`true` to rotate anyway, or pass the current `secret`.
+- With the current `secret`, a new secret is generated and returned in `ClientApplication.secret`. The previous secret
+  moves to the retiring slot and keeps working until it is removed with `retiringSecret`, so that running instances can
+  be updated.
+- With `retiringSecret`, the retiring secret is removed and can no longer be used to grant application access.
+- With no parameters, the secret is reset: a new secret is generated and returned, and the current and retiring secrets
+  stop working immediately. Use this when the current secret is lost or leaked.
 
 {{< note title="The new secret is shown once" >}}
 
 Client secrets are stored only as hashes (`secretHash` and `retiringSecretHash`). The plaintext of a new secret appears
 only in this response, so store it before the response is discarded. Reading the `ClientApplication` afterwards does
-not return it. If it is lost, rotate again.
+not return it. If it is lost, reset it.
 
 {{< /note >}}
 

@@ -61984,12 +61984,8 @@
           "$ref": "#/definitions/string"
         },
         "retiringSecretHash": {
-          "description": "Hash of the previous client secret during rotation. If retiringSecretExpires is set, it stops working then.",
+          "description": "Hash of the previous client secret during rotation. It works until it is removed.",
           "$ref": "#/definitions/string"
-        },
-        "retiringSecretExpires": {
-          "description": "When the retiring secret stops working.",
-          "$ref": "#/definitions/instant"
         },
         "jwksUri": {
           "description": "Optional JWKS URI for public key verification of JWTs issued by the authorization server (client_secret_jwt).",

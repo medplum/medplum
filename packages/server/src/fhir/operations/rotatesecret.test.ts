@@ -49,7 +49,7 @@ describe('ClientApplication $rotate-secret', () => {
     expect(updated.secretHash).toStrictEqual(hashSecret(client.secret as string));
   });
 
-  test('Secret is changed to new value', async () => {
+  test('Reset generates a new secret and revokes the current one', async () => {
     const { client, accessToken } = await createTestProject({
       withAccessToken: true,
       withClient: true,
@@ -65,45 +65,14 @@ describe('ClientApplication $rotate-secret', () => {
     expect(res).toHaveStatus(200);
     const updated = res.body as ClientApplication;
     expect(updated.secret).toBeDefined();
-    expect(updated.secret).not.toStrictEqual(client.secret);
     expect(updated.secretHash).toStrictEqual(hashSecret(updated.secret as string));
-    expect(updated.retiringSecretHash).toStrictEqual(hashSecret(client.secret as string));
+    expect(updated.retiringSecretHash).toBeUndefined();
 
     // The plaintext is not stored
     const stored = await getGlobalSystemRepo().readResource<ClientApplication>('ClientApplication', client.id);
     expect(stored.secret).toBeUndefined();
 
-    // Both secrets work until the retiring secret expires
     expect(await clientCredentials(client, updated.secret)).toBe(200);
-    expect(await clientCredentials(client, client.secret)).toBe(200);
-    await getGlobalSystemRepo().updateResource({
-      ...stored,
-      retiringSecretExpires: new Date(Date.now() - 1000).toISOString(),
-    });
-    expect(await clientCredentials(client, client.secret)).toBe(400);
-    expect(await clientCredentials(client, updated.secret)).toBe(200);
-  });
-
-  test('Rotating again while the retiring secret works requires force', async () => {
-    const { client, accessToken } = await createTestProject({
-      withAccessToken: true,
-      withClient: true,
-      membership: { admin: true },
-    });
-
-    async function rotate(parameter: Parameters['parameter']): Promise<request.Response> {
-      return request(app)
-        .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({ resourceType: 'Parameters', parameter } satisfies Parameters);
-    }
-
-    expect(await rotate([])).toHaveStatus(200);
-    expect(await rotate([])).toHaveStatus(400);
-    expect(await clientCredentials(client, client.secret)).toBe(200);
-
-    expect(await rotate([{ name: 'force', valueBoolean: true }])).toHaveStatus(200);
     expect(await clientCredentials(client, client.secret)).toBe(400);
   });
 
@@ -146,7 +115,7 @@ describe('ClientApplication $rotate-secret', () => {
     expect(res).toHaveStatus(200);
     const updated = res.body as ClientApplication;
     expect(updated.retiringSecretHash).toStrictEqual(hashSecret(client.secret as string));
-    expect(updated.retiringSecretExpires).toBeUndefined();
+    expect(await clientCredentials(client, client.secret)).toBe(200);
 
     const res2 = await request(app)
       .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
@@ -319,35 +288,7 @@ describe('ClientApplication $rotate-secret', () => {
     expect(res.body.issue?.[0]?.code).toStrictEqual('invalid');
   });
 
-  test('Revoke retiring secret without its value', async () => {
-    const { client, accessToken } = await createTestProject({
-      withAccessToken: true,
-      withClient: true,
-      membership: { admin: true },
-    });
-
-    const rotate = (parameter: Parameters['parameter']): request.Test =>
-      request(app)
-        .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .set('X-Medplum', 'extended')
-        .send({ resourceType: 'Parameters', parameter } satisfies Parameters);
-
-    const res = await rotate([]);
-    expect(res).toHaveStatus(200);
-    expect(await clientCredentials(client, client.secret)).toBe(200);
-
-    const res2 = await rotate([{ name: 'revokeRetiring', valueBoolean: true }]);
-    expect(res2).toHaveStatus(200);
-    expect(res2.body.secret).toBeUndefined();
-    expect(res2.body.retiringSecretHash).toBeUndefined();
-    expect(res2.body.retiringSecretExpires).toBeUndefined();
-    expect(await clientCredentials(client, client.secret)).toBe(400);
-    expect(await clientCredentials(client, res.body.secret)).toBe(200);
-  });
-
-  test('Rotating without a secret is forbidden when the policy hides the secret', async () => {
+  test('Reset is forbidden when the policy hides the secret', async () => {
     const { client, accessToken } = await createTestProject({
       withAccessToken: true,
       withClient: true,
@@ -355,14 +296,12 @@ describe('ClientApplication $rotate-secret', () => {
       accessPolicy: { resource: [{ resourceType: 'ClientApplication', hiddenFields: ['secretHash'] }] },
     });
 
-    for (const parameter of [[], [{ name: 'revokeRetiring', valueBoolean: true }]]) {
-      const res = await request(app)
-        .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
-        .set('Authorization', 'Bearer ' + accessToken)
-        .set('Content-Type', ContentType.FHIR_JSON)
-        .send({ resourceType: 'Parameters', parameter } satisfies Parameters);
-      expect(res).toHaveStatus(403);
-    }
+    const res = await request(app)
+      .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({ resourceType: 'Parameters', parameter: [] } satisfies Parameters);
+    expect(res).toHaveStatus(403);
     expect(await clientCredentials(client, client.secret)).toBe(200);
   });
 });
