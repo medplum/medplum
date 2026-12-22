@@ -81,13 +81,30 @@ GET /dicomweb/studies
 Accept: application/dicom+json
 ```
 
-Returns every `DicomStudy` visible to the caller as a DICOM JSON array, one dataset per study, with
-the study-level attributes described in the [data model](/docs/dicom/data-model#dicomstudy).
+Returns the `DicomStudy` resources visible to the caller that match the query, as a DICOM JSON array, one
+dataset per study, with the study-level attributes described in the [data model](/docs/dicom/data-model#dicomstudy).
 
-Query parameters such as `PatientName`, `AccessionNumber`, `ModalitiesInStudy`, `limit`, `offset`,
-`includefield`, and `fuzzymatching` are accepted by the route but are not applied — every study the
-caller can read is returned. For filtered or paginated queries, use the
+Matching keys can be named by keyword or by tag, for example `StudyInstanceUID` or `0020000D`:
+
+| Attribute                | Tag           | Matching                                                                       |
+| ------------------------ | ------------- | ------------------------------------------------------------------------------ |
+| `StudyInstanceUID`       | `(0020,000D)` | Exact. A list of UIDs separated by `\` or `,` matches any of them              |
+| `PatientID`              | `(0010,0020)` | Exact, or a prefix with a trailing `*`                                         |
+| `AccessionNumber`        | `(0008,0050)` | Exact, or a prefix with a trailing `*`                                         |
+| `StudyID`                | `(0020,0010)` | Exact, or a prefix with a trailing `*`                                         |
+| `PatientName`            | `(0010,0010)` | Exact, or a prefix with a trailing `*`, for example `DOE*`                     |
+| `ReferringPhysicianName` | `(0008,0090)` | Exact, or a prefix with a trailing `*`                                         |
+| `ModalitiesInStudy`      | `(0008,0061)` | Any of the codes separated by `\` or `,`                                       |
+| `StudyDate`              | `(0008,0020)` | A date (`YYYYMMDD`) or a range (`YYYYMMDD-YYYYMMDD`, `YYYYMMDD-`, `-YYYYMMDD`) |
+
+An empty value or `*` matches every study. A key that is repeated must match on every value. `limit` and
+`offset` page through the results, and every stored study attribute is returned regardless of `includefield`.
+
+Other matching keys, other wildcards, and `fuzzymatching=true` are not applied. The response then includes a
+`Warning: 299` header that lists them, as the DICOM standard requires. For other queries, use the
 [FHIR search API](/docs/dicom/data-model#search-parameters) against `DicomStudy`.
+
+**Response `400`** — a `StudyDate` value or range is malformed.
 
 ## QIDO-RS: Search for series
 
@@ -98,6 +115,10 @@ Accept: application/dicom+json
 
 Returns the series in one study, as a DICOM JSON array. Each series dataset also repeats the
 study-level attributes, which is what viewers expect when building a study/series tree.
+
+The series can be filtered by `SeriesInstanceUID` (`0020000E`), with the same UID list matching as
+`StudyInstanceUID`, and by `SeriesNumber` (`00200011`). Other matching keys, including `Modality`, are not
+applied and are listed in a `Warning: 299` header.
 
 **Response `404`** — no study with that Study Instance UID is visible to the caller.
 

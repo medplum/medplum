@@ -731,6 +731,104 @@ describe('DICOM Routes', () => {
       createMockResponse(400, { error: 'Invalid frame number' })
     );
   });
+  describe('QIDO-RS matching', () => {
+    let qidoToken: string;
+
+    beforeAll(async () => {
+      const qidoProject = await createTestProject({ withAccessToken: true, withRepo: true });
+      qidoToken = qidoProject.accessToken;
+      const studies = [
+        ['1.2.840.1', 'PAT1', 'ACC1', '2024-01-02', 'DOE^JANE', ['CT']],
+        ['1.2.840.2', 'PAT2', 'ACC2', '2024-06-15', 'DOE^JOHN', ['MR']],
+        ['1.2.840.10', 'PAT1', 'ACC3', '2025-01-01', 'ROE^RICHARD', ['CT', 'SR']],
+      ] as const;
+      for (const [studyInstanceUid, patientId, accessionNumber, studyDate, patientName, modalities] of studies) {
+        const study = await qidoProject.repo.createResource<DicomStudy>({
+          resourceType: 'DicomStudy',
+          studyInstanceUid,
+          patientId,
+          accessionNumber,
+          studyDate,
+          patientName,
+          modalitiesInStudy: [...modalities],
+        });
+        if (studyInstanceUid === '1.2.840.1') {
+          for (const seriesNumber of ['1', '2']) {
+            await qidoProject.repo.createResource<DicomSeries>({
+              resourceType: 'DicomSeries',
+              study: createReference(study),
+              seriesInstanceUid: `1.2.840.1.${seriesNumber}`,
+              seriesNumber,
+              modality: 'CT',
+            });
+          }
+        }
+      }
+    });
+
+    async function query(
+      path: string,
+      params: Record<string, string>
+    ): Promise<{ uids: string[]; res: SuperAgentResponse }> {
+      const res = await request(app)
+        .get(path)
+        .query(params)
+        .set('Authorization', 'Bearer ' + qidoToken);
+      const tag = path.endsWith('/series') ? '0020000E' : '0020000D';
+      const uids = Array.isArray(res.body)
+        ? (res.body as Record<string, { Value: string[] }>[]).map((d) => d[tag].Value[0]).sort()
+        : [];
+      return { uids, res };
+    }
+
+    test.each<[Record<string, string>, string[]]>([
+      [{ StudyInstanceUID: '1.2.840.1' }, ['1.2.840.1']],
+      [{ StudyInstanceUID: '1.2.840.1\\1.2.840.2' }, ['1.2.840.1', '1.2.840.2']],
+      [{ StudyInstanceUID: '1.2.840.1,1.2.840.10' }, ['1.2.840.1', '1.2.840.10']],
+      [{ '0020000d': '1.2.840.2' }, ['1.2.840.2']],
+      [{ PatientID: 'PAT' }, []],
+      [{ PatientID: '' }, ['1.2.840.1', '1.2.840.10', '1.2.840.2']],
+      [{ PatientName: 'DOE*' }, ['1.2.840.1', '1.2.840.2']],
+      [{ ModalitiesInStudy: 'MR\\SR' }, ['1.2.840.10', '1.2.840.2']],
+      [{ StudyDate: '20240102' }, ['1.2.840.1']],
+      [{ StudyDate: '20240601-' }, ['1.2.840.10', '1.2.840.2']],
+      [{ StudyDate: '-20240601' }, ['1.2.840.1']],
+      [{ PatientID: 'PAT1', StudyDate: '20240101-20241231', limit: '101' }, ['1.2.840.1']],
+    ])('Search studies %j', async (params, expected) => {
+      const { uids, res } = await query('/dicomweb/studies', params);
+      expect(res).toHaveStatus(200);
+      expect(uids).toEqual(expected);
+      expect(res.headers['warning']).toBeUndefined();
+    });
+
+    test('Unsupported matching is ignored with a warning', async () => {
+      const { uids, res } = await query('/dicomweb/studies', {
+        PatientName: 'D?E*',
+        fuzzymatching: 'true',
+        'Bad"Key': 'x',
+        includefield: '00081030',
+      });
+      expect(res).toHaveStatus(200);
+      expect(uids).toEqual(['1.2.840.1', '1.2.840.10', '1.2.840.2']);
+      expect(res.headers['warning']).toBe(
+        '299 - "The following query parameters were not applied: PatientName, fuzzymatching, Bad?Key"'
+      );
+    });
+
+    test.each(['2024-01-02', '20240102-2025'])('Malformed StudyDate %s is rejected', async (StudyDate) => {
+      const { res } = await query('/dicomweb/studies', { StudyDate });
+      expect(res).toHaveStatus(400);
+    });
+
+    test.each<[Record<string, string>, string[]]>([
+      [{ SeriesInstanceUID: '1.2.840.1.2' }, ['1.2.840.1.2']],
+      [{ SeriesNumber: '1' }, ['1.2.840.1.1']],
+    ])('Search series %j', async (params, expected) => {
+      const { uids, res } = await query('/dicomweb/studies/1.2.840.1/series', params);
+      expect(res).toHaveStatus(200);
+      expect(uids).toEqual(expected);
+    });
+  });
 });
 
 function createDicomBuffer(overrides?: {

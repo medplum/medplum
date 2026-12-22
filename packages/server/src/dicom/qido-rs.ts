@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { Filter } from '@medplum/core';
 import { ContentType, isString, Operator } from '@medplum/core';
 import type { DicomSeries, DicomStudy } from '@medplum/fhirtypes';
 import dcmjs from 'dcmjs';
@@ -9,6 +10,183 @@ import { medplumSeriesToDcmjsSeries, medplumStudyToDcmjsStudy, parseQueryInt } f
 
 const { data } = dcmjs;
 const { DicomMetaDictionary } = data;
+
+/**
+ * How a QIDO-RS matching key is matched.
+ * - `uid`: UID list matching, values separated by `\` or `,`
+ * - `string`: single value matching, or wildcard matching with one trailing `*`
+ * - `token`: any of the `\` or `,` separated codes
+ * - `date`: single value or range matching on a DICOM date
+ * See: https://dicom.nema.org/medical/dicom/current/output/html/part04.html#sect_C.2.2.2
+ */
+type QidoMatchKind = 'uid' | 'string' | 'token' | 'date';
+
+interface QidoMatchKey {
+  readonly keyword: string;
+  readonly tag: string;
+  readonly code: string;
+  readonly kind: QidoMatchKind;
+}
+
+const studyMatchKeys: QidoMatchKey[] = [
+  { keyword: 'StudyInstanceUID', tag: '0020000D', code: 'study-instance-uid', kind: 'uid' },
+  { keyword: 'PatientID', tag: '00100020', code: 'patient-id', kind: 'string' },
+  { keyword: 'AccessionNumber', tag: '00080050', code: 'accession-number', kind: 'string' },
+  { keyword: 'StudyID', tag: '00200010', code: 'study-id', kind: 'string' },
+  { keyword: 'PatientName', tag: '00100010', code: 'patient-name', kind: 'string' },
+  { keyword: 'ReferringPhysicianName', tag: '00080090', code: 'referring-physicians-name', kind: 'string' },
+  { keyword: 'ModalitiesInStudy', tag: '00080061', code: 'modalities', kind: 'token' },
+  { keyword: 'StudyDate', tag: '00080020', code: 'study-date', kind: 'date' },
+];
+
+const seriesMatchKeys: QidoMatchKey[] = [
+  { keyword: 'SeriesInstanceUID', tag: '0020000E', code: 'series-instance-uid', kind: 'uid' },
+  { keyword: 'SeriesNumber', tag: '00200011', code: 'series-number', kind: 'string' },
+];
+
+/** Query parameters that are not attribute matching, or that every response already satisfies. */
+const nonMatchingParameters = new Set(['limit', 'offset', 'includefield']);
+
+class QidoQueryError extends Error {}
+
+interface QidoFilters {
+  readonly filters: Filter[];
+  readonly ignored: string[];
+}
+
+/**
+ * Escapes a literal value for a search filter, where `,` separates alternatives and `\` escapes.
+ * @param value - The literal value.
+ * @returns The escaped value.
+ */
+function escapeSearchValue(value: string): string {
+  return value.replaceAll('\\', '\\\\').replaceAll(',', '\\,');
+}
+
+function splitMultipleValues(value: string): string[] {
+  return value.split(/[\\,]/).filter(Boolean);
+}
+
+const dicomDateFormat = /^(\d{4})(\d{2})(\d{2})$/;
+
+function dicomDateToFhirDate(value: string): string {
+  const match = dicomDateFormat.exec(value);
+  if (!match) {
+    throw new QidoQueryError(`Invalid date: ${value}`);
+  }
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
+/**
+ * Builds the filters for one matching key value.
+ * @param key - The matching key.
+ * @param value - The query value; empty and `*` values match everything.
+ * @returns The filters, or undefined if the value cannot be matched.
+ */
+function buildMatchFilters(key: QidoMatchKey, value: string): Filter[] | undefined {
+  if (value === '' || value === '*') {
+    return [];
+  }
+  switch (key.kind) {
+    case 'uid':
+      return [{ code: key.code, operator: Operator.EXACT, value: splitMultipleValues(value).join(',') }];
+    case 'token':
+      return [{ code: key.code, operator: Operator.EQUALS, value: splitMultipleValues(value).join(',') }];
+    case 'date': {
+      const range = value.split('-');
+      if (range.length === 1) {
+        return [{ code: key.code, operator: Operator.EQUALS, value: dicomDateToFhirDate(value) }];
+      }
+      if (range.length !== 2 || (!range[0] && !range[1])) {
+        throw new QidoQueryError(`Invalid date range: ${value}`);
+      }
+      const filters: Filter[] = [];
+      if (range[0]) {
+        filters.push({
+          code: key.code,
+          operator: Operator.GREATER_THAN_OR_EQUALS,
+          value: dicomDateToFhirDate(range[0]),
+        });
+      }
+      if (range[1]) {
+        filters.push({ code: key.code, operator: Operator.LESS_THAN_OR_EQUALS, value: dicomDateToFhirDate(range[1]) });
+      }
+      return filters;
+    }
+    case 'string': {
+      const prefix = value.endsWith('*') ? value.slice(0, -1) : undefined;
+      if (/[*?]/.test(prefix ?? value)) {
+        // Only a single trailing `*` maps to a search operator
+        return undefined;
+      }
+      return prefix === undefined
+        ? [{ code: key.code, operator: Operator.EXACT, value: escapeSearchValue(value) }]
+        : [{ code: key.code, operator: Operator.STARTS_WITH, value: escapeSearchValue(prefix) }];
+    }
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Converts QIDO-RS matching query parameters to search filters.
+ * Matching keys are identified by keyword or by tag. Unsupported keys are ignored, as the standard
+ * requires, and reported. Every value of a repeated key must match.
+ * See: https://dicom.nema.org/medical/dicom/current/output/html/part18.html#sect_8.3.4
+ * @param query - The request query parameters.
+ * @param matchKeys - The supported matching keys.
+ * @returns The filters and the ignored parameters.
+ */
+function parseQidoFilters(query: Request['query'], matchKeys: QidoMatchKey[]): QidoFilters {
+  const filters: Filter[] = [];
+  const ignored: string[] = [];
+  for (const [name, raw] of Object.entries(query)) {
+    if (nonMatchingParameters.has(name)) {
+      continue;
+    }
+    if (name === 'fuzzymatching') {
+      if (raw === 'true') {
+        ignored.push(name);
+      }
+      continue;
+    }
+    const key = matchKeys.find((k) => k.keyword === name || k.tag === name.toUpperCase());
+    const values = Array.isArray(raw) ? raw : [raw];
+    const keyFilters = key && values.every(isString) ? values.map((v) => buildMatchFilters(key, v)) : undefined;
+    if (!keyFilters || keyFilters.some((f) => f === undefined)) {
+      ignored.push(name);
+      continue;
+    }
+    filters.push(...(keyFilters as Filter[][]).flat());
+  }
+  return { filters, ignored };
+}
+
+/**
+ * Parses the QIDO-RS filters for a request, or sends a 400 response if the query is invalid.
+ * @param req - The HTTP request.
+ * @param res - The HTTP response.
+ * @param matchKeys - The supported matching keys.
+ * @returns The filters, or undefined if a response was sent.
+ */
+function getQidoFilters(req: Request, res: Response, matchKeys: QidoMatchKey[]): Filter[] | undefined {
+  let result: QidoFilters;
+  try {
+    result = parseQidoFilters(req.query, matchKeys);
+  } catch (err) {
+    if (err instanceof QidoQueryError) {
+      res.status(400).json({ error: err.message });
+      return undefined;
+    }
+    throw err;
+  }
+  if (result.ignored.length > 0) {
+    // Parameter names come from the client; keep only characters that are safe in a quoted header value
+    const names = result.ignored.map((name) => name.replaceAll(/[^\w.-]/g, '?')).join(', ');
+    res.setHeader('Warning', `299 - "The following query parameters were not applied: ${names}"`);
+  }
+  return result.filters;
+}
 
 /**
  * Handles a DICOMweb QIDO-RS "Query based on ID for DICOM Objects" request for the /studies endpoint.
@@ -21,9 +199,14 @@ const { DicomMetaDictionary } = data;
  * @param res - The HTTP response object, used to send back the QIDO-RS response with matching DICOM studies.
  */
 export async function handleSearchStudies(req: Request, res: Response): Promise<void> {
+  const filters = getQidoFilters(req, res, studyMatchKeys);
+  if (!filters) {
+    return;
+  }
   const { repo } = getAuthenticatedContext();
   const studies = await repo.searchResources<DicomStudy>({
     resourceType: 'DicomStudy',
+    filters,
     count: parseQueryInt(req.query.limit),
     offset: parseQueryInt(req.query.offset),
   });
@@ -49,6 +232,10 @@ export async function handleSearchSeries(req: Request, res: Response): Promise<v
     res.status(400).json({ error: 'Invalid study UID' });
     return;
   }
+  const filters = getQidoFilters(req, res, seriesMatchKeys);
+  if (!filters) {
+    return;
+  }
 
   const { repo } = getAuthenticatedContext();
   const study = await repo.searchOne<DicomStudy>({
@@ -63,7 +250,7 @@ export async function handleSearchSeries(req: Request, res: Response): Promise<v
 
   const seriesList = await repo.searchResources<DicomSeries>({
     resourceType: 'DicomSeries',
-    filters: [{ code: 'study', operator: Operator.EQUALS, value: `DicomStudy/${study.id}` }],
+    filters: [{ code: 'study', operator: Operator.EQUALS, value: `DicomStudy/${study.id}` }, ...filters],
     count: parseQueryInt(req.query.limit),
     offset: parseQueryInt(req.query.offset),
   });
