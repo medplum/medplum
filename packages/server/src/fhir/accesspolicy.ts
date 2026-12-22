@@ -104,6 +104,7 @@ export async function getRepoForLogin(
     validateTerminology: project.features?.includes('validate-terminology'),
     onBehalfOf: authState.onBehalfOf ? createReference(authState.onBehalfOf) : undefined,
     client: login.client,
+    membership: createReference(membership),
   });
 }
 

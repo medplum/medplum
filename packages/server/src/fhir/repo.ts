@@ -864,6 +864,9 @@ export class Repository extends FhirRepository implements Disposable {
       if (resource.securityContext.reference?.startsWith('Binary/')) {
         throw new OperationOutcomeError(notFound);
       }
+      if (this.context.membership && resource.securityContext.reference === this.context.membership.reference) {
+        return resource;
+      }
       // Extended mode for meta.project
       const securityContext = await this.withOverrideConfig({ extendedMode: true }).readReference(
         resource.securityContext

@@ -285,6 +285,33 @@ describe('Project $security-health-check', () => {
     expect(await getBinaryStatus(await readSavedBinary(project.id, job), accessToken)).toBe(200);
   });
 
+  test('Admins limited to some memberships can run the check and open their report', async () => {
+    const { accessToken } = await withTestContext(async () => {
+      const systemRepo = await getProjectSystemRepo(project);
+      const limited = await addTestUser(project, {
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [
+            { resourceType: '*' },
+            {
+              resourceType: 'ProjectMembership',
+              criteria: 'ProjectMembership?profile-type=Practitioner&admin:not=true',
+              interaction: ['read', 'vread', 'history', 'search', 'update', 'delete'],
+              readonlyFields: ['admin', 'accessPolicy', 'access'],
+            },
+            { resourceType: 'AccessPolicy', readonly: true },
+          ],
+        },
+      });
+      await systemRepo.updateResource<ProjectMembership>({ ...limited.membership, admin: true });
+      return limited;
+    });
+    const job = await runCheck(project.id, accessToken);
+    expect(job.status).toBe('completed');
+    const binary = await readSavedBinary(project.id, job);
+    expect(await getBinaryStatus(binary, accessToken)).toBe(200);
+  });
+
   test('Reports client secrets hidden from the caller as not checked', async () => {
     const { accessToken } = await withTestContext(async () => {
       const systemRepo = await getProjectSystemRepo(project);
@@ -328,6 +355,7 @@ describe('Project $security-health-check', () => {
     expect(job.status).toBe('completed');
     const report = await readSavedReport(project.id, job);
     expect(report.clients[0]).toMatchObject({ secretAgeDays: 0, secretAgeIsLowerBound: true });
+    expect(report.findings.at(-1)?.description).toContain('client secret ages');
   });
 
   test('Scans for unresolved patient policies in full-size pages', async () => {
@@ -464,6 +492,24 @@ describe('Project $security-health-check', () => {
       .post(`/fhir/R4/Project/${project.id}/$security-health-check`)
       .set('Authorization', `Bearer ${accessToken}`);
     expect(res.status).toBe(403);
+  });
+
+  test('Forbidden for admins whose access policy hides fields the checks need', async () => {
+    const effectiveAccessPolicy = vi.spyOn(Repository.prototype, 'effectiveAccessPolicy').mockReturnValue({
+      resourceType: 'AccessPolicy',
+      resource: [{ resourceType: 'ProjectMembership', hiddenFields: ['accessPolicy'] }],
+    });
+    try {
+      const res = await request(app)
+        .post(`/fhir/R4/Project/${project.id}/$security-health-check`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(403);
+      expect(res.body.issue[0].details.text).toBe(
+        'Your access policy hides fields that this check needs on ProjectMembership. Ask a project admin with full access to run it.'
+      );
+    } finally {
+      effectiveAccessPolicy.mockRestore();
+    }
   });
 
   test('Forbidden for non-admins', async () => {

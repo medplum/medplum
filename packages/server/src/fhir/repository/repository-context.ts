@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { WithId } from '@medplum/core';
-import type { AccessPolicy, ClientApplication, Project, Reference } from '@medplum/fhirtypes';
+import type { AccessPolicy, ClientApplication, Project, ProjectMembership, Reference } from '@medplum/fhirtypes';
 import type { ShardRouting } from '../sharding';
 
 /**
@@ -38,6 +38,13 @@ export interface RepositoryContext {
    * Absent on the pure `client_credentials` / system paths.
    */
   client?: Reference<ClientApplication>;
+
+  /**
+   * The ProjectMembership this repository acts as, when it was created for a login.
+   * A Binary whose `securityContext` is this membership is readable even when the access policy does not include the
+   * membership itself.
+   */
+  membership?: Reference<ProjectMembership>;
 
   remoteAddress?: string;
 

@@ -44,10 +44,12 @@ export interface SecurityFinding {
 /**
  * When a client's current secret was set.
  * - `atLeast` is true when history could not be read back far enough, so `setAt` is the latest possible time.
+ * - `historyDenied` is true when that is because the caller cannot read the client's history.
  */
 export interface SecretRotation {
   readonly setAt: Date;
   readonly atLeast: boolean;
+  readonly historyDenied?: boolean;
 }
 
 /**
@@ -71,6 +73,26 @@ const UNCHECKED_AREA_LABELS: Record<UncheckedArea, string> = {
   'client-secrets': 'client secret ages',
   'staff-emails': 'staff email addresses',
 };
+
+/** The fields that lead to false findings when they are missing, such as reporting that a member has no access policy. */
+const REQUIRED_FIELDS: Partial<Record<ResourceType, string[]>> = {
+  ProjectMembership: ['accessPolicy', 'access', 'active', 'admin', 'profile', 'user'],
+  AccessPolicy: ['resource', 'ipAccessRule'],
+};
+
+/**
+ * Finds the resource types on which an access policy hides a field that the checks cannot do without.
+ * @param accessPolicy - The caller's effective access policy, if any.
+ * @returns The resource types with a hidden required field.
+ */
+export function getTypesHidingRequiredFields(accessPolicy: AccessPolicy | undefined): string[] {
+  const types = accessPolicy?.resource
+    ?.filter((r) =>
+      r.hiddenFields?.some((field) => REQUIRED_FIELDS[r.resourceType as ResourceType]?.includes(field.split('.')[0]))
+    )
+    .map((r) => r.resourceType);
+  return [...new Set(types)];
+}
 
 /**
  * - `memberships` are the project's non-Patient memberships.

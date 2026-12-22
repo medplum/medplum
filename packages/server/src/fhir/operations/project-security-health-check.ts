@@ -26,6 +26,7 @@ import type {
   ClientApplication,
   CodeableConcept,
   DocumentReference,
+  OperationOutcome,
   Parameters,
   Patient,
   Practitioner,
@@ -57,6 +58,7 @@ import type {
 import {
   analyzeProjectSecurity,
   getPolicyReferences,
+  getTypesHidingRequiredFields,
   getWildcardPolicyIds,
   listAdmins,
   listClients,
@@ -68,7 +70,7 @@ const HISTORY_PAGE_SIZE = 100;
 const USER_SEARCH_CHUNK_SIZE = 100;
 const MAX_CONCURRENT_READS = 5;
 export const MAX_FILTERED_SEARCH_PAGES = 10;
-const PERSON_PROFILE_TYPES: readonly ResourceType[] = ['Patient', 'Practitioner', 'RelatedPerson'];
+const PERSON_PROFILE_TYPES: ResourceType[] = ['Patient', 'Practitioner', 'RelatedPerson'];
 
 /** The `DocumentReference.type` of a saved security report. */
 export const SECURITY_REPORT_TYPE: CodeableConcept = {
@@ -109,8 +111,10 @@ const operation = makeOperationDefinition(
  * security practices and saves the result as a report.
  * Everything in the report is read with the caller's own access, so it never shows data the caller cannot read. When
  * that access does not cover the whole project, the report says which areas were not fully checked.
+ * The saved report can be opened by the caller, and by anyone who can read the caller's membership.
  * The job output holds only a reference to the saved DocumentReference, because AsyncJob readers are not limited
  * to project admins.
+ * Admins whose access policy hides fields the checks need are refused, because the report would have false findings.
  * @param req - The FHIR request.
  * @returns Accepted, with the AsyncJob status URL.
  */
@@ -118,6 +122,11 @@ export async function projectSecurityHealthCheckHandler(req: FhirRequest): Promi
   const ctx = getAuthenticatedContext();
   if (!canCheckProject(req.params.id)) {
     return [forbidden];
+  }
+
+  const hiddenTypes = ctx.repo.isSuperAdmin() ? [] : getTypesHidingRequiredFields(ctx.repo.effectiveAccessPolicy());
+  if (hiddenTypes.length > 0) {
+    return [hiddenFieldsOutcome(hiddenTypes)];
   }
 
   await ctx.fhirRateLimiter?.recordSearch();
@@ -135,6 +144,11 @@ export async function projectSecurityHealthCheckHandler(req: FhirRequest): Promi
     return buildOutputParameters(operation, { report: createReference(doc) });
   });
   return [accepted(exec.getContentLocation(baseUrl))];
+}
+
+function hiddenFieldsOutcome(resourceTypes: string[]): OperationOutcome {
+  const text = `Your access policy hides fields that this check needs on ${resourceTypes.join(' and ')}. Ask a project admin with full access to run it.`;
+  return { ...forbidden, issue: [{ severity: 'error', code: 'forbidden', details: { text } }] };
 }
 
 /**
@@ -184,15 +198,14 @@ function canCheckProject(projectId: string): boolean {
     ctx.repo.isProjectAdmin() &&
     projectId === ctx.project.id &&
     ctx.repo.supportsInteraction(AccessPolicyInteraction.READ, 'DocumentReference') &&
-    ctx.repo.supportsInteraction(AccessPolicyInteraction.READ, 'Binary') &&
-    !!ctx.repo.canPerformInteraction(AccessPolicyInteraction.READ, ctx.membership)
+    ctx.repo.supportsInteraction(AccessPolicyInteraction.READ, 'Binary')
   );
 }
 
 /**
  * Saves a report as a DocumentReference with a JSON attachment.
- * The attachment Binary is readable only by those who can read `securityContext`. The DocumentReference holds no
- * findings.
+ * The attachment Binary is readable only by the caller and those who can read `securityContext`. The DocumentReference
+ * holds no findings.
  * @param systemRepo - The system repository.
  * @param project - The checked project.
  * @param report - The report.
@@ -305,7 +318,12 @@ async function loadSecurityCheckInput(
     ...patientsWithUnresolvedPolicy.memberships,
   ]);
 
-  const uncheckedAreas = await findUncheckedAreas(repo, systemRepo, project, { memberships, clients, users });
+  const uncheckedAreas = await findUncheckedAreas(repo, systemRepo, project, {
+    memberships,
+    clients,
+    users,
+    secretRotations,
+  });
 
   return {
     project,
@@ -327,6 +345,7 @@ async function loadSecurityCheckInput(
  * Finds the areas the check could not fully cover because of the caller's access.
  * System access is used only to compare totals and to test whether a hidden secret exists. The result names areas, and
  * never what is hidden or how much.
+ * Hidden Bots and person profiles are left out on purpose: they only change the names shown, not the findings.
  * @param repo - The caller's repository.
  * @param systemRepo - The system repository.
  * @param project - The checked project.
@@ -334,13 +353,16 @@ async function loadSecurityCheckInput(
  * @param loaded.memberships - The project's non-Patient memberships.
  * @param loaded.clients - The project's client applications.
  * @param loaded.users - The project's staff users.
+ * @param loaded.secretRotations - When each client's current secret was set.
  * @returns The areas that were not fully checked.
  */
 async function findUncheckedAreas(
   repo: Repository,
   systemRepo: SystemRepository,
   project: WithId<Project>,
-  loaded: { memberships: ProjectMembership[]; clients: WithId<ClientApplication>[]; users: User[] }
+  loaded: Pick<SecurityCheckInput, 'memberships' | 'users' | 'secretRotations'> & {
+    clients: WithId<ClientApplication>[];
+  }
 ): Promise<UncheckedArea[]> {
   if (repo.isSuperAdmin()) {
     return [];
@@ -363,12 +385,13 @@ async function findUncheckedAreas(
     hidesAny('ClientApplication', projectFilter),
     hidesAnySecret(systemRepo, loaded.clients),
   ]);
+  const historyDenied = [...loaded.secretRotations.values()].some((rotation) => rotation.historyDenied);
   const areas: [UncheckedArea, boolean][] = [
     ['members', members],
     ['access-policies', accessPolicies],
     ['clients', clients],
-    ['client-secrets', secrets],
-    ['staff-emails', loaded.users.length < getStaffUserIds(loaded.memberships).length],
+    ['client-secrets', secrets || historyDenied],
+    ['staff-emails', loaded.users.filter((u) => u.email).length < getStaffUserIds(loaded.memberships).length],
   ];
   return areas.filter(([, unchecked]) => unchecked).map(([area]) => area);
 }
@@ -408,8 +431,9 @@ async function searchAll<T extends Resource>(
   const results: WithId<T>[] = [];
   await repo.processAllResources<T>(
     { resourceType, filters, sortRules: [{ code: '_lastUpdated' }], count: DEFAULT_MAX_SEARCH_COUNT },
-    async (resource) => {
+    (resource) => {
       results.push(resource);
+      return Promise.resolve();
     }
   );
   return results;
@@ -448,10 +472,12 @@ async function searchActivePatientMemberships(
     sortRules: [{ code: '_lastUpdated' }],
     count: keep ? DEFAULT_MAX_SEARCH_COUNT : MAX_FINDINGS_PER_CHECK + 1,
   };
-  for (let pages = 0; searchRequest && memberships.length <= MAX_FINDINGS_PER_CHECK; pages++) {
+  let pages = 0;
+  while (searchRequest && memberships.length <= MAX_FINDINGS_PER_CHECK) {
     if (keep && pages === MAX_FILTERED_SEARCH_PAGES) {
       return { memberships, hasMore: false, incomplete: true };
     }
+    pages++;
     const bundle: Bundle<ProjectMembership> = await repo.search(searchRequest);
     const page = bundle.entry?.map((e) => e.resource as ProjectMembership) ?? [];
     memberships.push(...(keep ? page.filter(keep) : page));
@@ -498,12 +524,14 @@ async function readPersonProfiles(
   repo: Repository,
   memberships: ProjectMembership[]
 ): Promise<WithId<PersonProfile>[]> {
-  const readableTypes = PERSON_PROFILE_TYPES.filter((t) => repo.supportsInteraction(AccessPolicyInteraction.READ, t));
+  const readableTypes = new Set<string>(
+    PERSON_PROFILE_TYPES.filter((t) => repo.supportsInteraction(AccessPolicyInteraction.READ, t))
+  );
   const references = [
     ...new Set(
       memberships
         .map((m) => m.profile.reference)
-        .filter((ref): ref is string => !!ref && readableTypes.includes(ref.split('/')[0] as ResourceType))
+        .filter((ref): ref is string => !!ref && readableTypes.has(ref.split('/')[0]))
     ),
   ].map((reference): Reference<PersonProfile> => ({ reference }));
   if (references.length === 0) {
@@ -579,7 +607,8 @@ async function getSecretRotationTimes(
 
 /**
  * Pages back through a client's history to the first version holding its current secret.
- * If the server refuses a deeper page, the oldest version seen is used and marked `atLeast`.
+ * If the caller cannot read the history, or the server refuses a deeper page, the oldest version seen is used and
+ * marked `atLeast`.
  * @param repo - The caller's repository.
  * @param client - The client application.
  * @returns When the current secret was set.
@@ -589,6 +618,10 @@ async function findSecretRotation(
   client: WithId<ClientApplication>
 ): Promise<SecretRotation | undefined> {
   let setAt = client.meta?.lastUpdated;
+  if (!(await repo.canPerformInteractionById(AccessPolicyInteraction.HISTORY, 'ClientApplication', client.id))) {
+    const rotation = toSecretRotation(setAt, true);
+    return rotation && { ...rotation, historyDenied: true };
+  }
   for (let offset = 0; ; offset += HISTORY_PAGE_SIZE) {
     const entries = await readHistoryPage(repo, client, offset);
     if (!entries) {
@@ -609,20 +642,13 @@ async function findSecretRotation(
  * @param repo - The caller's repository.
  * @param client - The client application.
  * @param offset - The number of versions to skip.
- * @returns The page's entries, or undefined when the caller cannot read the client's history, or the server refuses a
- * page after the first.
+ * @returns The page's entries, or undefined when the server refuses a page after the first.
  */
 async function readHistoryPage(
   repo: Repository,
   client: WithId<ClientApplication>,
   offset: number
 ): Promise<BundleEntry<ClientApplication>[] | undefined> {
-  if (
-    offset === 0 &&
-    !(await repo.canPerformInteractionById(AccessPolicyInteraction.HISTORY, 'ClientApplication', client.id))
-  ) {
-    return undefined;
-  }
   try {
     const history = await repo.readHistory<ClientApplication>('ClientApplication', client.id, {
       limit: HISTORY_PAGE_SIZE,
@@ -639,6 +665,7 @@ async function readHistoryPage(
 
 /**
  * Returns the stored value that changes whenever the client's secret is rotated.
+ * TODO: Return `client.secretHash ?? client.secret` once https://github.com/medplum/medplum/pull/11786 adds the field.
  * @param client - The client application, or one of its versions.
  * @returns The stored secret value, or undefined if the client has none.
  */

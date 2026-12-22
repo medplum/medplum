@@ -331,6 +331,29 @@ describe('FHIR Repo', () => {
     });
   });
 
+  test('Read Binary with own membership as securityContext', async () => {
+    const [own, other] = [randomUUID(), randomUUID()].map((id) => ({ reference: `ProjectMembership/${id}` }));
+    const createBinary = (securityContext: Reference): Promise<WithId<Binary>> =>
+      withTestContext(() =>
+        testProjectRepo.createResource<Binary>({ resourceType: 'Binary', contentType: 'text/plain', securityContext })
+      );
+    const ownBinary = await createBinary(own);
+    const otherBinary = await createBinary(other);
+
+    const repo = new Repository({
+      ...testProjectRepo.getConfig(),
+      membership: own,
+      accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'Binary' }] },
+    });
+    await expect(repo.readResource<Binary>('Binary', ownBinary.id)).resolves.toMatchObject({ id: ownBinary.id });
+    await expect(repo.readResource<Binary>('Binary', otherBinary.id)).rejects.toThrow();
+
+    const repoWithoutBinaryAccess = repo.clone({
+      accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'Patient' }] },
+    });
+    await expect(repoWithoutBinaryAccess.readResource<Binary>('Binary', ownBinary.id)).rejects.toThrow();
+  });
+
   test('Write Binary rejects Binary securityContext', async () => {
     const binary = await withTestContext(() =>
       systemRepo.createResource<Binary>({
