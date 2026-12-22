@@ -89,18 +89,19 @@ Matching keys can be named by keyword or by tag, for example `StudyInstanceUID` 
 | Attribute                | Tag           | Matching                                                                       |
 | ------------------------ | ------------- | ------------------------------------------------------------------------------ |
 | `StudyInstanceUID`       | `(0020,000D)` | Exact. A list of UIDs separated by `\` or `,` matches any of them              |
-| `PatientID`              | `(0010,0020)` | Exact, or a prefix with a trailing `*`                                         |
-| `AccessionNumber`        | `(0008,0050)` | Exact, or a prefix with a trailing `*`                                         |
-| `StudyID`                | `(0020,0010)` | Exact, or a prefix with a trailing `*`                                         |
-| `PatientName`            | `(0010,0010)` | Exact, or a prefix with a trailing `*`, for example `DOE*`                     |
-| `ReferringPhysicianName` | `(0008,0090)` | Exact, or a prefix with a trailing `*`                                         |
+| `PatientID`              | `(0010,0020)` | Exact, or a wildcard match                                                     |
+| `AccessionNumber`        | `(0008,0050)` | Exact, or a wildcard match                                                     |
+| `StudyID`                | `(0020,0010)` | Exact, or a wildcard match                                                     |
+| `PatientName`            | `(0010,0010)` | Exact, or a wildcard match, for example `DOE*` or `*doe*`                      |
+| `ReferringPhysicianName` | `(0008,0090)` | Exact, or a wildcard match                                                     |
 | `ModalitiesInStudy`      | `(0008,0061)` | Any of the codes separated by `\` or `,`                                       |
 | `StudyDate`              | `(0008,0020)` | A date (`YYYYMMDD`) or a range (`YYYYMMDD-YYYYMMDD`, `YYYYMMDD-`, `-YYYYMMDD`) |
 
-An empty value or `*` matches every study. A key that is repeated must match on every value. `limit` and
+A wildcard match is `x*` for a prefix or `*x*` for a substring, both case-insensitive. An empty value or `*` matches
+every study. A key that is repeated must match on every value. `limit` and
 `offset` page through the results, and every stored study attribute is returned regardless of `includefield`.
 
-Other matching keys, other wildcards, and `fuzzymatching=true` are not applied. The response then includes a
+Other matching keys, other wildcard positions, and `fuzzymatching=true` are not applied. The response then includes a
 `Warning: 299` header that lists them, as the DICOM standard requires. For other queries, use the
 [FHIR search API](/docs/dicom/data-model#search-parameters) against `DicomStudy`.
 

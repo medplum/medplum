@@ -14,7 +14,7 @@ const { DicomMetaDictionary } = data;
 /**
  * How a QIDO-RS matching key is matched.
  * - `uid`: UID list matching, values separated by `\` or `,`
- * - `string`: single value matching, or wildcard matching with one trailing `*`
+ * - `string`: single value matching, or wildcard matching as `x*` or `*x*`
  * - `token`: any of the `\` or `,` separated codes
  * - `date`: single value or range matching on a DICOM date
  * See: https://dicom.nema.org/medical/dicom/current/output/html/part04.html#sect_C.2.2.2
@@ -78,6 +78,29 @@ function dicomDateToFhirDate(value: string): string {
 }
 
 /**
+ * Builds the filters for single value or wildcard matching on a string attribute.
+ * `x*` is a prefix and `*x*` a substring, as OHIF sends; other wildcard positions have no search operator.
+ * @param code - The search parameter code.
+ * @param value - The query value.
+ * @returns The filters, or undefined if the value cannot be matched.
+ */
+function buildStringMatchFilters(code: string, value: string): Filter[] | undefined {
+  let operator: Operator = Operator.EXACT;
+  let literal = value;
+  if (value.length > 2 && value.startsWith('*') && value.endsWith('*')) {
+    operator = Operator.CONTAINS;
+    literal = value.slice(1, -1);
+  } else if (value.endsWith('*')) {
+    operator = Operator.STARTS_WITH;
+    literal = value.slice(0, -1);
+  }
+  if (/[*?]/.test(literal)) {
+    return undefined;
+  }
+  return [{ code, operator, value: escapeSearchValue(literal) }];
+}
+
+/**
  * Builds the filters for one matching key value.
  * @param key - The matching key.
  * @param value - The query value; empty and `*` values match everything.
@@ -113,16 +136,8 @@ function buildMatchFilters(key: QidoMatchKey, value: string): Filter[] | undefin
       }
       return filters;
     }
-    case 'string': {
-      const prefix = value.endsWith('*') ? value.slice(0, -1) : undefined;
-      if (/[*?]/.test(prefix ?? value)) {
-        // Only a single trailing `*` maps to a search operator
-        return undefined;
-      }
-      return prefix === undefined
-        ? [{ code: key.code, operator: Operator.EXACT, value: escapeSearchValue(value) }]
-        : [{ code: key.code, operator: Operator.STARTS_WITH, value: escapeSearchValue(prefix) }];
-    }
+    case 'string':
+      return buildStringMatchFilters(key.code, value);
     default:
       return undefined;
   }

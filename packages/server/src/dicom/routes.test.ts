@@ -789,6 +789,8 @@ describe('DICOM Routes', () => {
       [{ PatientID: 'PAT' }, []],
       [{ PatientID: '' }, ['1.2.840.1', '1.2.840.10', '1.2.840.2']],
       [{ PatientName: 'DOE*' }, ['1.2.840.1', '1.2.840.2']],
+      [{ PatientName: '*john*' }, ['1.2.840.2']],
+      [{ '00100020': '*AT1*' }, ['1.2.840.1', '1.2.840.10']],
       [{ ModalitiesInStudy: 'MR\\SR' }, ['1.2.840.10', '1.2.840.2']],
       [{ StudyDate: '20240102' }, ['1.2.840.1']],
       [{ StudyDate: '20240601-' }, ['1.2.840.10', '1.2.840.2']],
@@ -804,6 +806,7 @@ describe('DICOM Routes', () => {
     test('Unsupported matching is ignored with a warning', async () => {
       const { uids, res } = await query('/dicomweb/studies', {
         PatientName: 'D?E*',
+        AccessionNumber: '*1',
         fuzzymatching: 'true',
         'Bad"Key': 'x',
         includefield: '00081030',
@@ -811,7 +814,7 @@ describe('DICOM Routes', () => {
       expect(res).toHaveStatus(200);
       expect(uids).toEqual(['1.2.840.1', '1.2.840.10', '1.2.840.2']);
       expect(res.headers['warning']).toBe(
-        '299 - "The following query parameters were not applied: PatientName, fuzzymatching, Bad?Key"'
+        '299 - "The following query parameters were not applied: PatientName, AccessionNumber, fuzzymatching, Bad?Key"'
       );
     });
 
