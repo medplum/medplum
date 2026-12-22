@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Filter, OperationOutcomeError, SearchRequest, WithId } from '@medplum/core';
 import {
+  concatUrls,
   createReference,
   getReferenceString,
   getSearchParameter,
@@ -58,7 +59,7 @@ import { randomUUID } from 'crypto';
 import assert from 'node:assert';
 import type { MockInstance } from 'vitest';
 import { initAppServices, shutdownApp } from '../app';
-import { loadTestConfig } from '../config/loader';
+import { getConfig, loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
 import { bundleContains, createTestProject, withTestContext } from '../test.setup';
 import type { SystemRepository } from './repo';
@@ -5748,11 +5749,20 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
             (e) => e.resource?.id as string
           ) ?? [];
 
-        expect(await search(`${config.baseUrl}fhir/R4/Patient/${patient.id}`)).toStrictEqual([observation.id]);
+        const baseUrl = config.baseUrl;
+        expect(await search(concatUrls(baseUrl, `fhir/R4/Patient/${patient.id}`))).toStrictEqual([observation.id]);
         expect(
-          await search(`${config.baseUrl}projects/${observation.meta?.project}/fhir/R4/Patient/${patient.id}`)
+          await search(concatUrls(baseUrl, `projects/${observation.meta?.project}/fhir/R4/Patient/${patient.id}`))
         ).toStrictEqual([observation.id]);
         expect(await search(`https://other.example.com/fhir/R4/Patient/${patient.id}`)).toStrictEqual([]);
+
+        // Operators sometimes omit the trailing slash in the configured base URL
+        getConfig().baseUrl = baseUrl.replace(/\/$/, '');
+        try {
+          expect(await search(concatUrls(baseUrl, `fhir/R4/Patient/${patient.id}`))).toStrictEqual([observation.id]);
+        } finally {
+          getConfig().baseUrl = baseUrl;
+        }
       }));
   });
 
