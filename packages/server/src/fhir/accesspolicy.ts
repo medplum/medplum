@@ -32,7 +32,7 @@ import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
 import { LogThrottle } from '../util/logthrottle';
 import { hasAccessPolicy, isLegacyAllowNoAccessPolicy } from './default-access-policies';
-import { membershipProfileTypes, readMembershipReference } from './projectmembership';
+import { membershipProfileTypes, readMembershipReference, readMembershipReferences } from './projectmembership';
 import type { SystemRepository } from './repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from './repo';
 import { PLACEHOLDER_SHARD_ID } from './sharding';
@@ -268,14 +268,12 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
   let compartment: Reference | undefined = undefined;
   const resourcePolicies: AccessPolicyResource[] = [];
   const ipAccessRules: AccessPolicyIpAccessRule[] = [];
-  const accessPolicyMap = new Map<string, AccessPolicy>();
-  for (const entry of access) {
-    const replaced = await buildAccessPolicyResources(
-      systemRepo,
-      membership,
-      entry,
-      membership.profile as Reference<ProfileResource>,
-      accessPolicyMap
+  const accessPolicies = await readAccessPolicies(systemRepo, membership, access);
+  for (let i = 0; i < access.length; i++) {
+    const replaced = replaceAccessPolicyParameters(
+      accessPolicies[i],
+      access[i],
+      membership.profile as Reference<ProfileResource>
     );
     if (replaced.compartment) {
       compartment = replaced.compartment;
@@ -309,51 +307,71 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
 }
 
 /**
- * Reads an access policy and replaces all variables.
+ * Reads the access policies of a membership's access entries, reading each distinct policy once, in one batch.
  * @param systemRepo - The system repository.
- * @param membership - The project membership that references the access policy.
- * @param access - The access policy and parameters.
- * @param profile - The user profile.
- * @param accessPolicyMap - Map of already-fetched access policies to avoid redundant lookups.
- * @returns The AccessPolicy with variables resolved.
+ * @param membership - The project membership that references the access policies.
+ * @param access - The access entries.
+ * @returns The access policy of each access entry, in order.
  */
-async function buildAccessPolicyResources(
+async function readAccessPolicies(
   systemRepo: SystemRepository,
   membership: ProjectMembership,
-  access: ProjectMembershipAccess,
-  profile: Reference<ProfileResource>,
-  accessPolicyMap: Map<string, AccessPolicy>
-): Promise<AccessPolicy> {
-  const accessPolicyReference = access.policy;
-  const policyReferenceString = getReferenceString(accessPolicyReference);
-  if (!isString(policyReferenceString)) {
-    throw new Error('Access policy reference is required');
-  }
-
-  let original = accessPolicyMap.get(policyReferenceString);
-  if (!original) {
-    try {
-      original = await readMembershipReference(
-        systemRepo,
-        membership.project,
-        accessPolicyReference,
-        ['AccessPolicy'],
-        {
-          allowLinkedProjects: true,
-        }
-      );
-      accessPolicyMap.set(policyReferenceString, original);
-    } catch {
-      // Intentionally catch and rethrow with a generic error message for security
-      // (don't expose access policy details during login)
-      throw new OperationOutcomeError(
-        badRequest(
-          'Cannot authenticate: Invalid access policy configuration. Please contact your administrator to update your project membership.'
-        )
-      );
+  access: ProjectMembershipAccess[]
+): Promise<AccessPolicy[]> {
+  const references: Reference<AccessPolicy>[] = [];
+  const referenceIndexes = new Map<string, number>();
+  const entryIndexes: number[] = [];
+  for (const entry of access) {
+    const referenceString = getReferenceString(entry.policy);
+    if (!isString(referenceString)) {
+      throw new Error('Access policy reference is required');
     }
+    let index = referenceIndexes.get(referenceString);
+    if (index === undefined) {
+      index = references.push(entry.policy) - 1;
+      referenceIndexes.set(referenceString, index);
+    }
+    entryIndexes.push(index);
+  }
+  if (references.length === 0) {
+    return [];
   }
 
+  const accessPolicies: AccessPolicy[] = [];
+  try {
+    const results = await readMembershipReferences(systemRepo, membership.project, references, ['AccessPolicy'], {
+      allowLinkedProjects: true,
+    });
+    for (const result of results) {
+      if (result instanceof Error) {
+        throw result;
+      }
+      accessPolicies.push(result);
+    }
+  } catch {
+    // Intentionally catch and rethrow with a generic error message for security
+    // (don't expose access policy details during login)
+    throw new OperationOutcomeError(
+      badRequest(
+        'Cannot authenticate: Invalid access policy configuration. Please contact your administrator to update your project membership.'
+      )
+    );
+  }
+  return entryIndexes.map((index) => accessPolicies[index]);
+}
+
+/**
+ * Replaces all variables in an access policy.
+ * @param original - The access policy.
+ * @param access - The access policy and parameters.
+ * @param profile - The user profile.
+ * @returns The AccessPolicy with variables resolved.
+ */
+function replaceAccessPolicyParameters(
+  original: AccessPolicy,
+  access: ProjectMembershipAccess,
+  profile: Reference<ProfileResource>
+): AccessPolicy {
   const params = access.parameter || [];
   params.push({ name: 'profile', valueReference: profile });
   if (!params.some((p) => p.name === 'patient')) {

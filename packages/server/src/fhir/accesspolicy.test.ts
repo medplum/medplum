@@ -4673,6 +4673,51 @@ describe('AccessPolicy', () => {
       await expect(repo.deleteResource('Condition', condition.id)).rejects.toThrow('Forbidden');
     }));
 
+  test('Build access policy reads each distinct access policy once, in one batch', () =>
+    withTestContext(async () => {
+      const adminRepo = getRepository({ projects: [testProject], strictMode: true, extendedMode: true });
+      const patient = await adminRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const patientPolicy = await adminRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        resource: [{ resourceType: 'Patient', criteria: 'Patient?_id=%patient.id' }],
+      });
+      const observationPolicy = await adminRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        resource: [{ resourceType: 'Observation' }],
+      });
+
+      const readSpy = vi.spyOn(Repository.prototype, 'readReferences');
+      try {
+        const accessPolicy = await buildAccessPolicy({
+          resourceType: 'ProjectMembership',
+          project: createReference(testProject),
+          user: { reference: 'User/' + randomUUID() },
+          profile: { reference: 'Practitioner/' + randomUUID() },
+          accessPolicy: createReference(observationPolicy),
+          access: [
+            {
+              policy: createReference(patientPolicy),
+              parameter: [{ name: 'patient', valueReference: createReference(patient) }],
+            },
+            { policy: createReference(observationPolicy) },
+          ],
+        });
+
+        expect(readSpy).toHaveBeenCalledTimes(1);
+        expect(readSpy.mock.calls[0][0]).toStrictEqual([
+          createReference(observationPolicy),
+          createReference(patientPolicy),
+        ]);
+        expect(accessPolicy.resource.slice(0, 3)).toStrictEqual([
+          { resourceType: 'Observation' },
+          { resourceType: 'Patient', criteria: `Patient?_id=${patient.id}` },
+          { resourceType: 'Observation' },
+        ]);
+      } finally {
+        readSpy.mockRestore();
+      }
+    }));
+
   test('Build access policy with invalid access policy reference', async () =>
     withTestContext(async () => {
       const fakeAccessPolicyId = randomUUID();

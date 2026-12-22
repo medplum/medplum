@@ -7,7 +7,7 @@ import { vi } from 'vitest';
 import { initAppServices, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import { createTestProject, withTestContext } from '../test.setup';
-import { membershipProfileTypes, readMembershipReference } from './projectmembership';
+import { membershipProfileTypes, readMembershipReference, readMembershipReferences } from './projectmembership';
 import type { SystemRepository } from './repo';
 import { getProjectSystemRepo } from './repo';
 
@@ -73,7 +73,7 @@ describe('readMembershipReference', () => {
 
       const readSpy = vi.spyOn(systemRepo, 'readReference');
       await expect(read(ownProfile)).resolves.toMatchObject({ id: ownProfile.id });
-      expect(readSpy).toHaveBeenCalledTimes(1); // Same-project reads skip loading projects
+      expect(readSpy).not.toHaveBeenCalled(); // Same-project reads skip loading projects
       readSpy.mockRestore();
       await expect(read(otherProfile, true)).rejects.toThrow('Not found');
       await expect(read(linkedProfile)).rejects.toThrow('Not found');
@@ -91,6 +91,68 @@ describe('readMembershipReference', () => {
       await expect(read(otherProfile, true)).rejects.toThrow('Not found');
       await expect(read(linkedProfile, true)).rejects.toThrow('Gone');
       await expect(read(linkedProfile)).rejects.toThrow('Not found');
+    }));
+
+  test('Reads references in one batch, loading projects at most once', () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject();
+      const { project: otherProject } = await createTestProject();
+      const { project: linkedProject } = await createTestProject({
+        project: { exportedResourceType: ['Practitioner', 'AccessPolicy'] },
+      });
+      const linkingProject = await systemRepo.updateResource({
+        ...project,
+        link: [{ project: createReference(linkedProject) }],
+      });
+
+      const ownPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: project.id },
+      });
+      const otherPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: otherProject.id },
+      });
+      const linkedPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: linkedProject.id },
+      });
+      const deletedPolicy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: linkedProject.id },
+      });
+      await systemRepo.deleteResource('AccessPolicy', deletedPolicy.id);
+      const linkedProfile = await systemRepo.createResource<Practitioner>({
+        resourceType: 'Practitioner',
+        meta: { project: linkedProject.id },
+      });
+
+      const readSpy = vi.spyOn(systemRepo, 'readReference');
+      const results = await readMembershipReferences<AccessPolicy | Practitioner>(
+        systemRepo,
+        createReference(linkingProject),
+        [
+          createReference(ownPolicy),
+          createReference(otherPolicy),
+          createReference(linkedPolicy),
+          createReference(deletedPolicy),
+          createReference(linkedProfile),
+          { reference: 'invalid' },
+        ],
+        ['AccessPolicy'],
+        { allowLinkedProjects: true }
+      );
+      expect(readSpy).toHaveBeenCalledTimes(1); // Projects load once for every target that needs them
+      readSpy.mockRestore();
+
+      expect(results.map((r) => (r instanceof Error ? r.message : r.id))).toStrictEqual([
+        ownPolicy.id,
+        'Not found',
+        linkedPolicy.id,
+        'Gone',
+        'Not found',
+        'Invalid reference',
+      ]);
     }));
 
   test('Rejects unexpected resource types', () =>
