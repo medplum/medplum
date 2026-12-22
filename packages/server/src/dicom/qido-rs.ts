@@ -74,6 +74,15 @@ function dicomDateToFhirDate(value: string): string {
   if (!match) {
     throw new QidoQueryError(`Invalid date: ${value}`);
   }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  // setUTCFullYear, unlike Date.UTC, does not map years 0-99 to 1900-1999
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    throw new QidoQueryError(`Invalid date: ${value}`);
+  }
   return `${match[1]}-${match[2]}-${match[3]}`;
 }
 
@@ -107,14 +116,20 @@ function buildStringMatchFilters(code: string, value: string): Filter[] | undefi
  * @returns The filters, or undefined if the value cannot be matched.
  */
 function buildMatchFilters(key: QidoMatchKey, value: string): Filter[] | undefined {
-  if (value === '' || value === '*') {
+  if (value === '' || /^\*+$/.test(value)) {
     return [];
   }
   switch (key.kind) {
     case 'uid':
-      return [{ code: key.code, operator: Operator.EXACT, value: splitMultipleValues(value).join(',') }];
-    case 'token':
-      return [{ code: key.code, operator: Operator.EQUALS, value: splitMultipleValues(value).join(',') }];
+    case 'token': {
+      const values = splitMultipleValues(value);
+      if (values.length === 0) {
+        return [];
+      }
+      return [
+        { code: key.code, operator: key.kind === 'uid' ? Operator.EXACT : Operator.EQUALS, value: values.join(',') },
+      ];
+    }
     case 'date': {
       const range = value.split('-');
       if (range.length === 1) {

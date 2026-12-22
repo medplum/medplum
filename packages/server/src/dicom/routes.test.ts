@@ -788,6 +788,9 @@ describe('DICOM Routes', () => {
       [{ '0020000d': '1.2.840.2' }, ['1.2.840.2']],
       [{ PatientID: 'PAT' }, []],
       [{ PatientID: '' }, ['1.2.840.1', '1.2.840.10', '1.2.840.2']],
+      [{ StudyInstanceUID: '\\' }, ['1.2.840.1', '1.2.840.10', '1.2.840.2']],
+      [{ ModalitiesInStudy: ',' }, ['1.2.840.1', '1.2.840.10', '1.2.840.2']],
+      [{ PatientName: '**' }, ['1.2.840.1', '1.2.840.10', '1.2.840.2']],
       [{ PatientName: 'DOE*' }, ['1.2.840.1', '1.2.840.2']],
       [{ PatientName: '*john*' }, ['1.2.840.2']],
       [{ '00100020': '*AT1*' }, ['1.2.840.1', '1.2.840.10']],
@@ -818,10 +821,13 @@ describe('DICOM Routes', () => {
       );
     });
 
-    test.each(['2024-01-02', '20240102-2025'])('Malformed StudyDate %s is rejected', async (StudyDate) => {
-      const { res } = await query('/dicomweb/studies', { StudyDate });
-      expect(res).toHaveStatus(400);
-    });
+    test.each(['2024-01-02', '20240102-2025', '20241399', '20240230', '20230229'])(
+      'Malformed StudyDate %s is rejected',
+      async (StudyDate) => {
+        const { res } = await query('/dicomweb/studies', { StudyDate });
+        expect(res).toHaveStatus(400);
+      }
+    );
 
     test.each<[Record<string, string>, string[]]>([
       [{ SeriesInstanceUID: '1.2.840.1.2' }, ['1.2.840.1.2']],

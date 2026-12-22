@@ -97,8 +97,8 @@ Matching keys can be named by keyword or by tag, for example `StudyInstanceUID` 
 | `ModalitiesInStudy`      | `(0008,0061)` | Any of the codes separated by `\` or `,`                                       |
 | `StudyDate`              | `(0008,0020)` | A date (`YYYYMMDD`) or a range (`YYYYMMDD-YYYYMMDD`, `YYYYMMDD-`, `-YYYYMMDD`) |
 
-A wildcard match is `x*` for a prefix or `*x*` for a substring, both case-insensitive. An empty value or `*` matches
-every study. A key that is repeated must match on every value. `limit` and
+A wildcard match is `x*` for a prefix or `*x*` for a substring, both case-insensitive. An empty value or a value made
+only of `*` matches every study. A key that is repeated must match on every value. `limit` and
 `offset` page through the results, and every stored study attribute is returned regardless of `includefield`.
 
 Other matching keys, other wildcard positions, and `fuzzymatching=true` are not applied. The response then includes a
