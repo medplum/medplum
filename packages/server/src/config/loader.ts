@@ -73,6 +73,12 @@ export async function loadConfig(configName: string): Promise<ServerConfig> {
     throw new Error('Missing required config setting: baseUrl. Please set "baseUrl" in your configuration.');
   }
 
+  // Reference search, discovery documents and other server URLs are built by appending to baseUrl. Normalize the
+  // trailing slash once here rather than at every call site.
+  if (!config.baseUrl.endsWith('/')) {
+    config.baseUrl += '/';
+  }
+
   if ('botCustomFunctionsEnabled' in config) {
     globalLogger.warn('The botCustomFunctionsEnabled config setting is no longer supported and is ignored');
   }

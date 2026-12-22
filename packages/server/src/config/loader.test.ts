@@ -70,7 +70,7 @@ describe('Config', () => {
 
     const config = await loadConfig('env');
     expect(config).toBeDefined();
-    expect(config.baseUrl).toStrictEqual('http://localhost:3000');
+    expect(config.baseUrl).toStrictEqual('http://localhost:3000/');
     expect(config.port).toStrictEqual(3000);
     expect(config.database.port).toStrictEqual(5432);
     expect(config.redis.tls).toStrictEqual({});
@@ -120,7 +120,7 @@ describe('Config', () => {
     setEnv('BASE_URL', 'also-ignored');
 
     const config = await loadConfig('env');
-    expect(config.baseUrl).toStrictEqual('http://localhost:3000');
+    expect(config.baseUrl).toStrictEqual('http://localhost:3000/');
     expect((config as unknown as Record<string, unknown>)['something']).toBeUndefined();
   });
 
@@ -353,7 +353,7 @@ describe('Config', () => {
     const mockConfig = { baseUrl: 'http://aws.example.com', database: {}, redis: {} };
     const loadAwsConfigSpy = vi.spyOn(awsConfigModule, 'loadAwsConfig').mockResolvedValue(mockConfig as never);
     const config = await loadConfig('aws:my-ssm-path');
-    expect(config.baseUrl).toStrictEqual('http://aws.example.com');
+    expect(config.baseUrl).toStrictEqual('http://aws.example.com/');
     loadAwsConfigSpy.mockRestore();
   });
 
@@ -361,7 +361,7 @@ describe('Config', () => {
     const mockConfig = { baseUrl: 'http://gcp.example.com', database: {}, redis: {} };
     const loadGcpConfigSpy = vi.spyOn(gcpConfigModule, 'loadGcpConfig').mockResolvedValue(mockConfig as never);
     const config = await loadConfig('gcp:my-project');
-    expect(config.baseUrl).toStrictEqual('http://gcp.example.com');
+    expect(config.baseUrl).toStrictEqual('http://gcp.example.com/');
     loadGcpConfigSpy.mockRestore();
   });
 
@@ -369,7 +369,7 @@ describe('Config', () => {
     const mockConfig = { baseUrl: 'http://azure.example.com', database: {}, redis: {} };
     const loadAzureConfigSpy = vi.spyOn(azureConfigModule, 'loadAzureConfig').mockResolvedValue(mockConfig as never);
     const config = await loadConfig('azure:my-vault');
-    expect(config.baseUrl).toStrictEqual('http://azure.example.com');
+    expect(config.baseUrl).toStrictEqual('http://azure.example.com/');
     loadAzureConfigSpy.mockRestore();
   });
 

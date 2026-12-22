@@ -1390,9 +1390,8 @@ function buildReferenceSearchFilter(
   const column = new Column(table, impl.columnName);
   if (Array.isArray(values)) {
     const baseUrl = getConfig().baseUrl;
-    const localBaseUrl = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
     values = values.map((value) => {
-      const v = toLocalReference(localBaseUrl, value);
+      const v = toLocalReference(baseUrl, value);
       if (v.includes('/')) {
         return v;
       }

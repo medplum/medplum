@@ -59,7 +59,7 @@ import { randomUUID } from 'crypto';
 import assert from 'node:assert';
 import type { MockInstance } from 'vitest';
 import { initAppServices, shutdownApp } from '../app';
-import { getConfig, loadTestConfig } from '../config/loader';
+import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
 import { bundleContains, createTestProject, withTestContext } from '../test.setup';
 import type { SystemRepository } from './repo';
@@ -5756,13 +5756,7 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         ).toStrictEqual([observation.id]);
         expect(await search(`https://other.example.com/fhir/R4/Patient/${patient.id}`)).toStrictEqual([]);
 
-        // Operators sometimes omit the trailing slash in the configured base URL
-        getConfig().baseUrl = baseUrl.replace(/\/$/, '');
-        try {
-          expect(await search(concatUrls(baseUrl, `fhir/R4/Patient/${patient.id}`))).toStrictEqual([observation.id]);
-        } finally {
-          getConfig().baseUrl = baseUrl;
-        }
+        expect(baseUrl.endsWith('/')).toBe(true);
       }));
   });
 
