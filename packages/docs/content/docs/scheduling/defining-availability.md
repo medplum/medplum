@@ -74,7 +74,7 @@ When using scheduling APIs to interact with multiple `Schedule` resources at onc
 | `alignmentAnchor`   | Code                                                        | 'midnight'                                  | Where the alignment grid starts: `midnight`, or `availability-start` to count from the start of availability. See [`alignmentAnchor`](#alignmentanchor).                |                                                               | Recommended to prefer setting this on `HealthcareService` |
 | `service`           | `Reference(HealthcareService)`                              | *none*                                      | Pointer to the `HealthcareService` that these parameters  should override.                                                                                              | Not permitted                                                 | Required; parameters without it are ignored               |
 | `slotCapacity`      | positiveInt                                                 | 1 (no overbooking)                          | Maximum number of appointments that may occupy a time concurrently. A value above 1 enables [overbooking](#overbooking).                                                |                                                               |                                                           |
-| `availability`      | [Nested Extension](#availability-extension)                 | Always available                            | Weekly recurring availability windows. When set, appointments must fit inside these windows.                                                                            | Not permitted (use `HealthcareService.availableTime` instead) |                                                           |
+| `availability`      | [Nested Extension](#availability-extension)                 | Always available                            | Weekly recurring availability windows. When set, appointments must fit inside these windows. May instead say to [book only into free Slots](#booking-only-into-free-slots). | Only the [availability source](#booking-only-into-free-slots); set hours in `HealthcareService.availableTime` |                                                           |
 
 <details>
 <summary>Example of the <code>SchedulingParameters</code> extension on a <code>HealthcareService</code></summary>
@@ -171,6 +171,8 @@ Medplum's scheduling model uses **implicit availability**: time is assumed to be
 
 This approach avoids the need to pre-generate thousands of Slot resources for every possible time slot. Instead, the system calculates available windows dynamically based on the availability rules you define.
 
+To turn the recurring rules off and offer only time you open with `free` Slots, see [Booking Only into Free Slots](#booking-only-into-free-slots).
+
 ### The Schedule Resource
 
 The [`Schedule`](/docs/api/fhir/resources/schedule) resource is the foundation for defining actor-level availability for a provider, location, or device.
@@ -199,7 +201,7 @@ If a provider's hours at one site differ from that site's default, add a [per-se
 
 ### `availability` Extension
 
-The `availability` sub-extension mirrors the FHIR R5+ [`Availability`](https://hl7.org/fhir/R5/metadatatypes.html#Availability) datatype shape.  It is encoded using nested R4 extensions (because R4 does not have a native `Availability` data type).  This is close to the R4 definition of `HealthcareService.availabileTime`, which is another possible source of scheduling availability data. If this sub-extension is not present, availability is constrained only by the presence of existing `Slot` resources for the schedule.
+The `availability` sub-extension mirrors the FHIR R5+ [`Availability`](https://hl7.org/fhir/R5/metadatatypes.html#Availability) datatype shape.  It is encoded using nested R4 extensions (because R4 does not have a native `Availability` data type).  This is close to the R4 definition of `HealthcareService.availabileTime`, which is another possible source of scheduling availability data. If this sub-extension is not present, the Schedule uses the HealthcareService's hours (see [Override Behavior](#override-behavior)).
 
 | Sub-extension         | Type          | Description                                          | Repeatable |
 | --------------------- | ------------- | ---------------------------------------------------- | ---------- |
@@ -209,6 +211,7 @@ The `availability` sub-extension mirrors the FHIR R5+ [`Availability`](https://h
 | ↳ `availableStartTime`| `valueTime`   | Opening time (not allowed  when `allDay` is present) | No         |
 | ↳ `availableEndTime`  | `valueTime`   | Closing time (not allowed  when `allDay` is present) | No         |
 | `notAvailableTime`    | (nested)      | Typed for future use; not yet processed              | Yes        |
+| `https://medplum.com/fhir/StructureDefinition/SchedulingAvailabilitySource` | `valueCode` | `recurring` or `slots-only`; see [Booking Only into Free Slots](#booking-only-into-free-slots) | No |
 
 {{< code-example file="packages/examples/src/scheduling/defining-availability.ts" language="ts" blocks="scheduleAvailability" >}}
 
@@ -274,7 +277,7 @@ To find these Schedules, search by token: `Schedule?service-type=https://medplum
 
 It decides which services the Schedule accepts and nothing else. Hours resolve exactly as described under [Override Behavior](#override-behavior): the Schedule's `SchedulingParameters` for that service, then the HealthcareService's own, then the system default of always available.
 
-A Schedule that offers all service types is therefore bookable around the clock for any HealthcareService that sets no `availableTime`, unless the Schedule carries its own `availability` for that service. Before using it, either set `availableTime` on every HealthcareService, or add a per-service `SchedulingParameters` override with `availability` to the Schedule for each service.
+A Schedule that offers all service types is therefore bookable around the clock for any HealthcareService that sets no `availableTime` and is not [`slots-only`](#booking-only-into-free-slots), unless the Schedule carries its own `availability` for that service. Before using it, either set `availableTime` on every HealthcareService, or add a per-service `SchedulingParameters` override with `availability` to the Schedule for each service.
 
 {{< /warning >}}
 
@@ -294,6 +297,31 @@ This means you only need to specify what differs. For example, to restrict avail
 4. Per-actor timezone information (via `Schedule.actor`; only for `timezone` attribute)
 
 If a Schedule has **no** `SchedulingParameters` extension at all, all parameters are inherited from this chain.
+
+### Booking Only into Free Slots
+
+Some services are booked only into time opened one block at a time, such as surgery booked into an operating room's block time. FHIR does not allow an empty list of hours, so `availability` says this with a source code instead:
+
+| Code         | Open time                                                                                     |
+| ------------ | --------------------------------------------------------------------------------------------- |
+| `recurring`  | The default. The weekly hours in effect, or around the clock where none are set, plus free Slots |
+| `slots-only` | Only `free` Slots. Scheduling ignores any weekly hours on the same resource                    |
+
+The code is an extension inside `availability`, under the absolute url `https://medplum.com/fhir/StructureDefinition/SchedulingAvailabilitySource`, as it would be on the R5 `Availability` datatype. On a `HealthcareService`, `availability` may hold only this code, since its hours stay in `availableTime`:
+
+{{< code-example file="packages/examples/src/scheduling/defining-availability.ts" language="ts" blocks="slotsOnlyService" >}}
+
+While a HealthcareService is `slots-only`, scheduling ignores its `availableTime`: no times are found or booked from it. The hours stay on the resource for other uses, such as listing the clinic's hours in a directory, and apply again if the source is removed.
+
+A Schedule's `availability` replaces its HealthcareService's, like any other scheduling parameter:
+
+- **Hours** on the Schedule replace the HealthcareService's, even when the HealthcareService is `slots-only`.
+- **`slots-only`** offers only free Slots, even when the HealthcareService has weekly hours. Scheduling ignores any `availableTime` beside it in the Schedule's `availability`.
+- **Neither**, for example an `availability` holding only `notAvailableTime`, changes nothing: the Schedule follows the HealthcareService, hours or `slots-only`.
+
+`recurring` is what hours already mean, so a Schedule may set it only beside hours. Alone it is rejected, since it would read as weekly hours while following a `slots-only` HealthcareService.
+
+With `slots-only`, `$find` offers only times inside free Slots that match the service, and `$book`, `$hold`, and `$reschedule` accept only those times. Under [`alignmentAnchor: availability-start`](#alignmentanchor), each free Slot starts its own grid at the Slot's start.
 
 ### Blocking Time by Service Type
 
@@ -670,7 +698,7 @@ A few constraints trip people up most often when configuring availability:
 - **`Schedule` has no `name` element** in FHIR R4. Use `comment` for a human-readable label — sending `name` fails validation with `Invalid additional property "name"`. See [The Schedule Resource](#the-schedule-resource).
 - **A Schedule's parameters override, they don't merge.** Setting `availability` on a Schedule fully replaces the service's `availableTime` rather than narrowing it. See [Override Behavior](#override-behavior).
 - **To book across multiple schedules at once**, `duration`, `alignmentInterval`, `alignmentOffset`, and `alignmentTimezone` must match across them. Prefer setting these only on the `HealthcareService`.
-- **Offering all service types does not set hours.** A Schedule carrying the `all` code is bookable around the clock for any service that has no `availableTime` of its own. See [Offering All Service Types](#offering-all-service-types).
+- **Offering all service types does not set hours.** A Schedule carrying the `all` code is bookable around the clock for any service that has no `availableTime` of its own and is not [`slots-only`](#booking-only-into-free-slots). See [Offering All Service Types](#offering-all-service-types).
 
 ## Beta Status
 

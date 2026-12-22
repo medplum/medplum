@@ -402,6 +402,36 @@ const scheduleOverride: Schedule =
   };
 // end-block scheduleOverride
 
+// A HealthcareService booked only into free Slots, keeping weekly hours for readers outside scheduling.
+const slotsOnlyService: HealthcareService =
+  // start-block slotsOnlyService
+  {
+    resourceType: 'HealthcareService',
+    id: 'minor-procedure',
+    type: [{ coding: [{ system: 'http://example.org/appointment-types', code: 'minor-procedure' }] }],
+    // Ignored by scheduling while the source below is `slots-only`; kept for other uses, such as a directory listing
+    availableTime: [{ daysOfWeek: ['fri'], availableStartTime: '13:00:00', availableEndTime: '17:00:00' }],
+    extension: [
+      {
+        url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+        extension: [
+          { url: 'duration', valueDuration: { value: 45, unit: 'min' } },
+          {
+            // On a HealthcareService, `availability` holds only the source; hours stay in `availableTime`
+            url: 'availability',
+            extension: [
+              {
+                url: 'https://medplum.com/fhir/StructureDefinition/SchedulingAvailabilitySource',
+                valueCode: 'slots-only',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+// end-block slotsOnlyService
+
 // A Schedule that allows overbooking by setting slotCapacity above 1.
 const overbookingSchedule: Schedule =
   // start-block overbookingSchedule
@@ -1182,6 +1212,7 @@ console.log(
   scheduleServiceTypeLink,
   scheduleAllServiceTypes,
   scheduleOverride,
+  slotsOnlyService,
   overbookingSchedule,
   slotBlocking,
   actorTimezone,
