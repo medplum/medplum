@@ -123,5 +123,6 @@ function getInitialState<T extends Resource>(
     return { reference, resource: undefined, status: { loading: true, outcome: undefined } };
   }
 
+  // Nothing to read: undefined, null, or a value with no resourceType or reference string (e.g. display only)
   return { reference: undefined, resource: undefined, status: { loading: false, outcome: undefined } };
 }
