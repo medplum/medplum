@@ -107,6 +107,9 @@ For example, to search for all `Observation` resources that reference a `Patient
   {{< /tab >}}
 {{< /tabs >}}
 
+An absolute URL of a resource on the same server matches the same references. For example, on Medplum's hosted
+service `subject=https://api.medplum.com/fhir/R4/Patient/1234` is equivalent to `subject=Patient/1234`.
+
 ## Strings vs. Tokens
 
 FHIR defines two different types of "string" search parameters: `string` and `token`. Their search behaviors are quite different, and it's important to understand the difference.

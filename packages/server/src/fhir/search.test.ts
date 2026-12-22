@@ -5733,6 +5733,27 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         const result = await repo.search(parseSearchRequest('DeviceRequest?encounter=not-a-uuid'));
         expect(result.entry ?? []).toHaveLength(0);
       }));
+
+    test('Absolute URL on this server matches the relative reference', () =>
+      withTestContext(async () => {
+        const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+        const observation = await repo.createResource<Observation>({
+          resourceType: 'Observation',
+          status: 'final',
+          code: { text: 'absolute reference probe' },
+          subject: createReference(patient),
+        });
+        const search = async (value: string): Promise<string[]> =>
+          (await repo.search(parseSearchRequest(`Observation?patient=${encodeURIComponent(value)}`))).entry?.map(
+            (e) => e.resource?.id as string
+          ) ?? [];
+
+        expect(await search(`${config.baseUrl}fhir/R4/Patient/${patient.id}`)).toStrictEqual([observation.id]);
+        expect(
+          await search(`${config.baseUrl}projects/${observation.meta?.project}/fhir/R4/Patient/${patient.id}`)
+        ).toStrictEqual([observation.id]);
+        expect(await search(`https://other.example.com/fhir/R4/Patient/${patient.id}`)).toStrictEqual([]);
+      }));
   });
 
   describe('Quantity search', () => {

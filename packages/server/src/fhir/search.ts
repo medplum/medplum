@@ -1361,6 +1361,23 @@ function buildBooleanSearchFilter(
  * @param values - The string values to search against or a Column
  * @returns The select query condition.
  */
+const localReferencePath = /^(?:api\/)?(?:projects\/[^/]+\/)?fhir\/R4\/([A-Z][A-Za-z]*\/[^/]+)$/;
+
+/**
+ * Converts an absolute URL of a resource on this server to the relative `Type/id` form that references are stored in.
+ * FHIR R4: "A relative reference resolving to the same value as a specified absolute URL, or vice versa, qualifies
+ * as a match." See: https://hl7.org/fhir/R4/search.html#reference
+ * @param value - The reference search value.
+ * @returns The relative reference, or the value unchanged if it is not an absolute URL on this server.
+ */
+function toLocalReference(value: string): string {
+  const baseUrl = getConfig().baseUrl.replace(/\/?$/, '/');
+  if (!value.startsWith(baseUrl)) {
+    return value;
+  }
+  return localReferencePath.exec(value.slice(baseUrl.length))?.[1] ?? value;
+}
+
 function buildReferenceSearchFilter(
   table: string,
   impl: ColumnSearchParameterImplementation,
@@ -1372,7 +1389,8 @@ function buildReferenceSearchFilter(
   }
   const column = new Column(table, impl.columnName);
   if (Array.isArray(values)) {
-    values = values.map((v) => {
+    values = values.map((value) => {
+      const v = toLocalReference(value);
       if (v.includes('/')) {
         return v;
       }
