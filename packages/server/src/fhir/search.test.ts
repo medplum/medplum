@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Filter, OperationOutcomeError, SearchRequest, WithId } from '@medplum/core';
 import {
+  concatUrls,
   createReference,
   getReferenceString,
   getSearchParameter,
@@ -5732,6 +5733,28 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         // into an unintended `Type/not-a-uuid` filter.
         const result = await repo.search(parseSearchRequest('DeviceRequest?encounter=not-a-uuid'));
         expect(result.entry ?? []).toHaveLength(0);
+      }));
+
+    test('Absolute URL on this server matches the relative reference', () =>
+      withTestContext(async () => {
+        const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+        const observation = await repo.createResource<Observation>({
+          resourceType: 'Observation',
+          status: 'final',
+          code: { text: 'absolute reference probe' },
+          subject: createReference(patient),
+        });
+        const search = async (value: string): Promise<string[]> =>
+          (await repo.search(parseSearchRequest(`Observation?patient=${encodeURIComponent(value)}`))).entry?.map(
+            (e) => e.resource?.id as string
+          ) ?? [];
+
+        const baseUrl = config.baseUrl;
+        expect(await search(concatUrls(baseUrl, `fhir/R4/Patient/${patient.id}`))).toStrictEqual([observation.id]);
+        expect(
+          await search(concatUrls(baseUrl, `projects/${observation.meta?.project}/fhir/R4/Patient/${patient.id}`))
+        ).toStrictEqual([observation.id]);
+        expect(await search(`https://other.example.com/fhir/R4/Patient/${patient.id}`)).toStrictEqual([]);
       }));
   });
 
