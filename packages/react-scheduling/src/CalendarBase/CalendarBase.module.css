@@ -45,12 +45,20 @@
 
 /* An event with shading behind it stops short of its column's edge, so a strip of the shading shows
  * beside it. The strip is a share of the column, not of the event, so it is as wide beside several events
- * at once as beside one, until it would take more than a third of the event. A draft keeps its full
- * width: it is drawn where the shading is by design. */
+ * at once as beside one. It only gives way to leave the event 8px, so one of many in a narrow column
+ * doesn't vanish. A draft keeps its full width: it is drawn where the shading is by design. */
 .overShading:not(:global(.draft)) {
   --shading-strip: 15cqi;
+  --already-inset: 0px;
 
-  margin-inline-end: min(clamp(12px, var(--shading-strip), 32px), 33%);
+  margin-inline-end: clamp(0px, 100% - 8px, clamp(12px, var(--shading-strip), 32px) - var(--already-inset));
+}
+
+/* FullCalendar insets an event with others stacked in front of it by 20px, set inline on the event's
+ * wrapper. That counts toward the strip, or a long event beside a short one would get a wider strip than
+ * the rest, and gaps would open between events in a narrow column. */
+[style*='margin-inline-end'] > .overShading {
+  --already-inset: 20px;
 }
 
 .selectedRange {

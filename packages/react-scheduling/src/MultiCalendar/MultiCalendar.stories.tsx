@@ -514,7 +514,7 @@ export const ThemeColors = (): JSX.Element => {
 ThemeColors.decorators = [withFixtures([bookedVisit, pendingVisit])];
 
 /**
- * Events with shading behind them, narrowed so a strip of it shows beside them: on Tuesday one, two and three
+ * Events with shading behind them, narrowed so a strip of it shows beside them: on Tuesday one to four
  * appointments at once, on Wednesday blocked time and an appointment only half over the shading, and on
  * Thursday a draft, which keeps its full width. Friday's appointment has no shading behind it.
  * @returns The story.
@@ -528,6 +528,8 @@ export const WithShadingBehindEvents = (): JSX.Element => {
         colorAppointment('blue', 6, 'booked', 1),
         colorAppointment('cyan', 8, 'booked', 1),
         colorAppointment('teal', 10, 'booked', 1),
+        colorAppointment('violet', 12, 'booked', 1),
+        colorAppointment('lime', 12, 'booked', 1),
         colorAppointment('indigo', 11, 'booked', 2),
         colorAppointment('green', 6, 'booked', 4),
       ],
@@ -535,9 +537,17 @@ export const WithShadingBehindEvents = (): JSX.Element => {
     {
       color: 'grape',
       slots: [],
-      appointments: [colorAppointment('grape', 8, 'booked', 1), colorAppointment('pink', 10, 'booked', 1)],
+      appointments: [
+        colorAppointment('grape', 8, 'booked', 1),
+        colorAppointment('pink', 10, 'booked', 1),
+        colorAppointment('red', 12, 'booked', 1),
+      ],
     },
-    { color: 'orange', slots: [], appointments: [colorAppointment('orange', 10, 'pending', 1)] },
+    {
+      color: 'orange',
+      slots: [],
+      appointments: [colorAppointment('orange', 10, 'pending', 1), colorAppointment('yellow', 12, 'pending', 1)],
+    },
     { color: 'teal', slots: [], appointments: [colorAppointment('lime', 6, 'booked', 3)], draft: true },
   ];
 
