@@ -49,9 +49,11 @@ export function useResource<T extends Resource>(
     setState(nextState);
   }
 
+  // Read whatever this render found uncached, even if another read has cached it since
+  const pendingReference = nextState.status.loading ? nextState.reference : undefined;
+
   useEffect(() => {
-    const initialState = getInitialState(medplum, value);
-    if (!initialState.status.loading) {
+    if (!pendingReference) {
       return undefined;
     }
 
@@ -61,13 +63,14 @@ export function useResource<T extends Resource>(
         setState((prev) => (deepEquals(prev, next) ? prev : next));
       }
     };
-    const { reference } = initialState;
     medplum
       .readReference(value as Reference<T>)
-      .then((resource) => setStateIfChanged({ reference, resource, status: { loading: false, outcome: allOk } }))
+      .then((resource) =>
+        setStateIfChanged({ reference: pendingReference, resource, status: { loading: false, outcome: allOk } })
+      )
       .catch((err) =>
         setStateIfChanged({
-          reference,
+          reference: pendingReference,
           resource: undefined,
           status: { loading: false, outcome: normalizeOperationOutcome(err) },
         })
@@ -76,7 +79,7 @@ export function useResource<T extends Resource>(
     return () => {
       subscribed = false;
     };
-  }, [medplum, value]);
+  }, [medplum, value, pendingReference]);
 
   return [current.resource, current.status];
 }

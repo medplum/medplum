@@ -5,7 +5,7 @@ import type { Reference, Resource, ServiceRequest } from '@medplum/fhirtypes';
 import { DrAliceSmith, HomerSimpson, MockClient } from '@medplum/mock';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { JSX, ReactNode } from 'react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { MedplumProvider } from '../MedplumProvider/MedplumProvider';
 import { useResource } from './useResource';
@@ -220,6 +220,30 @@ describe('useResource', () => {
       rerender({ reference: `Patient/${HomerSimpson.id}` });
       await act(() => Promise.allSettled(readReference.mock.results.map((r) => r.value)));
       expect(result.current[1]).toBe(status);
+    });
+
+    test('Uses a resource cached between render and effect', async () => {
+      const medplum = new MockClient({ cacheTime });
+      const homer = await medplum.readReference(createReference(HomerSimpson));
+      let cached = false;
+      vi.spyOn(medplum, 'getCachedReference').mockImplementation(() => (cached ? homer : undefined));
+      // Sibling effects run in order, so this fills the cache after the hook renders but before its effect
+      function FillCache(): null {
+        useEffect(() => {
+          cached = true;
+        }, []);
+        return null;
+      }
+      const { result } = renderHook(() => useResource({ reference: getReferenceString(HomerSimpson) }), {
+        wrapper: ({ children }) => (
+          <MedplumProvider medplum={medplum}>
+            <FillCache />
+            {children}
+          </MedplumProvider>
+        ),
+      });
+      await waitFor(() => expect(result.current[1].loading).toBe(false));
+      expect(result.current[0]).toEqual(homer);
     });
 
     test('Responds to value change', async () => {
