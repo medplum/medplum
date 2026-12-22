@@ -849,18 +849,25 @@ export interface Hl7DateParseOptions {
  *
  * @param hl7DateTime - Date/time string.
  * @param options - Optional parsing options.
- * @returns The date in ISO-8601 format.
+ * @returns The date in ISO-8601 format, or undefined if the input is not a valid date/time.
  */
 export function parseHl7DateTime(hl7DateTime: string | undefined, options?: Hl7DateParseOptions): string | undefined {
   if (!hl7DateTime) {
     return undefined;
   }
 
+  const value = hl7DateTime.trim();
+
   // Split off the optional +/-ZZZZ suffix so it does not shift the fixed-position fields
-  const offsetIndex = hl7DateTime.search(/[+-]/);
-  const dateTime = offsetIndex === -1 ? hl7DateTime : hl7DateTime.slice(0, offsetIndex);
-  const offsetStr = offsetIndex === -1 ? options?.tzOffset : hl7DateTime.slice(offsetIndex);
+  const offsetIndex = value.search(/[+-]/);
+  const dateTime = offsetIndex === -1 ? value : value.slice(0, offsetIndex);
+  const offsetStr = offsetIndex === -1 ? options?.tzOffset : value.slice(offsetIndex);
   const [main, fraction] = dateTime.split('.');
+
+  // Anything else, such as the HL7 null value `""`, must not turn into a date
+  if (!/^\d{4,14}$/.test(main) || (offsetStr && !/^[+-]\d{2}:?\d{2}$/.test(offsetStr))) {
+    return undefined;
+  }
 
   const year = parseIntOrDefault(main.slice(0, 4), 0);
   const month = parseIntOrDefault(main.slice(4, 6), 1) - 1; // Months are 0-indexed in JavaScript Date
@@ -871,6 +878,15 @@ export function parseHl7DateTime(hl7DateTime: string | undefined, options?: Hl7D
   const millisecond = fraction ? Math.round((Number(`0.${fraction}`) || 0) * 1000) : 0;
 
   let date = new Date(Date.UTC(year, month, day, hour, minute, second, millisecond));
+
+  // Date.UTC rolls an out of range part over into the next one, e.g. month 13 into the next year
+  const [y, m, d, h, min, s] = date
+    .toISOString()
+    .split(/[-T:.]/)
+    .map(Number);
+  if (y !== year || m !== month + 1 || d !== day || h !== hour || min !== minute || s !== second) {
+    return undefined;
+  }
 
   const tzOffset = parseTimeZoneOffset(offsetStr);
   if (tzOffset !== 0) {
