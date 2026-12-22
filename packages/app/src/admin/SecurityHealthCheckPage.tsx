@@ -42,6 +42,7 @@ const SEVERITY_LABELS: Record<SecuritySeverity, string> = {
 
 export function SecurityHealthCheckPage(): JSX.Element {
   const { loading, result, error, savedReportUnreadable, run } = useSecurityHealthCheck();
+  const partialCoverage = result?.findings.find((f) => f.code === 'partial-coverage');
 
   return (
     <Stack>
@@ -91,6 +92,12 @@ export function SecurityHealthCheckPage(): JSX.Element {
             ? "The last saved report could not be read. Run a new check to see this project's findings."
             : "Run a check to see this project's findings."}
         </Text>
+      )}
+
+      {partialCoverage && (
+        <Alert color="yellow" title={partialCoverage.title}>
+          {partialCoverage.description}
+        </Alert>
       )}
 
       {result && (
@@ -213,7 +220,7 @@ function AdminsPanel({ admins, findings }: AdminsPanelProps): JSX.Element {
   const warnings = useMemo(() => findings.filter(isAdminFinding), [findings]);
 
   if (admins.length === 0) {
-    return <Text c="dimmed">No members have admin privileges.</Text>;
+    return <Text c="dimmed">No members with admin privileges found.</Text>;
   }
 
   return (
@@ -278,7 +285,7 @@ interface ClientsPanelProps {
 
 function ClientsPanel({ clients, secretMaxAgeDays }: ClientsPanelProps): JSX.Element {
   if (clients.length === 0) {
-    return <Text c="dimmed">This project has no client applications.</Text>;
+    return <Text c="dimmed">No client applications found.</Text>;
   }
 
   return (

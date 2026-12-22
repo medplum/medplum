@@ -72,7 +72,7 @@ export interface ClientEntry extends MembershipRow {
 
 /**
  * - `savedReportUnreadable` is true when the project has a saved report that could not be read, for example because
- *   the admin who ran that check has left the project.
+ *   a super admin ran that check, or the admin who ran it has left the project.
  */
 export interface SecurityHealthCheckState {
   readonly loading: boolean;

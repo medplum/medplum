@@ -244,6 +244,29 @@ describe('SecurityHealthCheckPage', () => {
     expect(await screen.findByRole('alert', { name: title })).toBeInTheDocument();
   });
 
+  test('warns when the check did not cover the whole project', async () => {
+    const title = 'This check did not cover the whole project';
+    const { medplum } = await setup([
+      {
+        ...EMPTY_REPORT,
+        findings: [
+          {
+            code: 'partial-coverage',
+            severity: 'low',
+            title,
+            description: 'Not fully checked: client applications.',
+          },
+        ],
+      },
+    ]);
+    renderAppRoutes(medplum, '/admin/security');
+    await userEvent.click(await screen.findByRole('button', { name: 'Run check' }));
+    expect(await screen.findByRole('alert', { name: title })).toHaveTextContent(
+      'Not fully checked: client applications.'
+    );
+    expect(screen.queryByText('No issues found')).not.toBeInTheDocument();
+  });
+
   test('cancels a running check when the page closes', async () => {
     const { medplum, startAsyncRequest } = await setup([]);
     let signal: AbortSignal | undefined;
@@ -268,9 +291,9 @@ describe('SecurityHealthCheckPage', () => {
     expect(await screen.findByText('No issues found')).toBeInTheDocument();
     expect(startAsyncRequest).toHaveBeenCalledTimes(2);
     await userEvent.click(screen.getByRole('tab', { name: 'Clients (0)' }));
-    expect(await screen.findByText('This project has no client applications.')).toBeInTheDocument();
+    expect(await screen.findByText('No client applications found.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Admins (0)' }));
-    expect(await screen.findByText('No members have admin privileges.')).toBeInTheDocument();
+    expect(await screen.findByText('No members with admin privileges found.')).toBeInTheDocument();
   });
 
   test('shows the job error when the check fails and runs again', async () => {
