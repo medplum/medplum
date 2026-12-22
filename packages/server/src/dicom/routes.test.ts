@@ -18,7 +18,7 @@ import { getBinaryStorage } from '../storage/loader';
 import { addTestClient, createTestProject } from '../test.setup';
 import { findAndExecDicomJobs } from '../workers/test-utils';
 import { handleSearchSeries } from './qido-rs';
-import { handleRetrieveInstanceFrame, handleRetrieveSeriesMetadata } from './wado-rs';
+import { handleRetrieveInstanceFrame, handleRetrieveInstanceMetadata, handleRetrieveSeriesMetadata } from './wado-rs';
 
 const { data } = dcmjs;
 const { DicomDict, DicomMetaDictionary } = data;
@@ -255,11 +255,47 @@ describe('DICOM Routes', () => {
     expect(res).toHaveStatus(200);
   });
 
+  test('Get study metadata', async () => {
+    const res = await request(app)
+      .get(`/dicomweb/studies/123/metadata`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(200);
+    expect(res.headers['content-type']).toContain(ContentType.DICOM_JSON);
+    expect(res.body).toHaveLength(3);
+    expect(res.body).toContainEqual({
+      '00080016': { vr: 'UI', Value: ['1.2.3'] },
+      '00080018': { vr: 'UI', Value: ['789'] },
+    });
+  });
+
+  test('Get study metadata with unknown study', async () => {
+    const res = await request(app)
+      .get(`/dicomweb/studies/unknown/metadata`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(404);
+    expect(res.body).toMatchObject({ error: 'Study not found' });
+  });
+
   test('Get instance metadata', async () => {
     const res = await request(app)
       .get(`/dicomweb/studies/123/series/456/instances/789/metadata`)
       .set('Authorization', 'Bearer ' + accessToken);
     expect(res).toHaveStatus(200);
+    expect(res.headers['content-type']).toContain(ContentType.DICOM_JSON);
+    expect(res.body).toEqual([
+      {
+        '00080016': { vr: 'UI', Value: ['1.2.3'] },
+        '00080018': { vr: 'UI', Value: ['789'] },
+      },
+    ]);
+  });
+
+  test('Get instance metadata with unknown instance', async () => {
+    const res = await request(app)
+      .get(`/dicomweb/studies/123/series/456/instances/unknown/metadata`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(404);
+    expect(res.body).toMatchObject({ error: 'Instance not found' });
   });
 
   test('Get frame', async () => {
@@ -713,6 +749,10 @@ describe('DICOM Routes', () => {
     await handleRetrieveSeriesMetadata(
       { params: { studyUid: '123' } } as unknown as Request,
       createMockResponse(400, { error: 'Invalid series UID' })
+    );
+    await handleRetrieveInstanceMetadata(
+      { params: { studyUid: '123', seriesUid: '456' } } as unknown as Request,
+      createMockResponse(400, { error: 'Invalid instance UID' })
     );
     await handleRetrieveInstanceFrame(
       { params: { seriesUid: '456', instanceUid: '789', frame: '1' } } as unknown as Request,

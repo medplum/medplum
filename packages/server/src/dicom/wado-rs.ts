@@ -20,6 +20,25 @@ import { getLogger } from '../logger';
 import { getBinaryStorage } from '../storage/loader';
 
 /**
+ * Handles a DICOMweb WADO-RS "Retrieve study metadata" request.
+ *
+ * Request: GET {s}/studies/{study}/metadata
+ *
+ * See: https://dicom.nema.org/medical/dicom/current/output/html/part18.html#sect_10.4
+ *
+ * @param req - The HTTP request object, expected to contain the study UID as a path parameter.
+ * @param res - The HTTP response object, used to send the metadata of every instance in the study as DICOM JSON.
+ */
+export async function handleRetrieveStudyMetadata(req: Request, res: Response): Promise<void> {
+  const result = await resolveStudy(req.params.studyUid, res);
+  if (!result) {
+    return;
+  }
+  const { repo, study } = result;
+  await sendMetadata(res, repo, [{ code: 'study', operator: Operator.EQUALS, value: `DicomStudy/${study.id}` }]);
+}
+
+/**
  * Handles a DICOMweb WADO-RS "Retrieve series metadata" request.
  *
  * Request: GET {s}/studies/{study}/series/{series}/metadata
@@ -36,17 +55,62 @@ export async function handleRetrieveSeriesMetadata(req: Request, res: Response):
     return;
   }
   const { repo, series } = result;
-  const instances = await repo.searchResources<DicomInstance>({
-    resourceType: 'DicomInstance',
-    filters: [{ code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` }],
-    // Use the server max page size. A CT/MR series commonly has hundreds of instances;
-    // the default page size of 20 would silently truncate the series in the viewer.
-    count: 1000,
-  });
-  res
-    .status(200)
-    .type(ContentType.DICOM_JSON)
-    .json(instances.map((instance) => JSON.parse(instance.metadata)));
+  await sendMetadata(res, repo, [{ code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` }]);
+}
+
+/**
+ * Handles a DICOMweb WADO-RS "Retrieve instance metadata" request.
+ *
+ * Request: GET {s}/studies/{study}/series/{series}/instances/{instance}/metadata
+ *
+ * See: https://dicom.nema.org/medical/dicom/current/output/html/part18.html#sect_10.4
+ *
+ * @param req - The HTTP request object, expected to contain the study, series and instance UIDs as path parameters.
+ * @param res - The HTTP response object, used to send the instance metadata as a one-element DICOM JSON array.
+ */
+export async function handleRetrieveInstanceMetadata(req: Request, res: Response): Promise<void> {
+  const { instanceUid } = req.params;
+  if (!isString(instanceUid)) {
+    res.status(400).json({ error: 'Invalid instance UID' });
+    return;
+  }
+  const result = await resolveStudySeries(req.params.studyUid, req.params.seriesUid, res);
+  if (!result) {
+    return;
+  }
+  const { repo, series } = result;
+  await sendMetadata(
+    res,
+    repo,
+    [
+      { code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` },
+      { code: 'sop-instance-uid', operator: Operator.EXACT, value: instanceUid },
+    ],
+    true
+  );
+}
+
+/**
+ * Sends the stored DICOM JSON metadata of the matching instances as a DICOM JSON array.
+ *
+ * @param res - The HTTP response.
+ * @param repo - The caller's repository.
+ * @param filters - The DicomInstance search filters.
+ * @param requireMatch - Whether no matching instance is a 404, as for a single instance.
+ */
+async function sendMetadata(res: Response, repo: Repository, filters: Filter[], requireMatch = false): Promise<void> {
+  const metadata: unknown[] = [];
+  await repo.processAllResources<DicomInstance>(
+    { resourceType: 'DicomInstance', filters, count: 1000 },
+    async (instance) => {
+      metadata.push(JSON.parse(instance.metadata));
+    }
+  );
+  if (requireMatch && metadata.length === 0) {
+    res.status(404).json({ error: 'Instance not found' });
+    return;
+  }
+  res.status(200).type(ContentType.DICOM_JSON).json(metadata);
 }
 
 /**

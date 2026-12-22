@@ -8,6 +8,7 @@ not named here is a `notImplementedStub` that returns `200` with an empty body.
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | STOW-RS | `POST /studies`, `POST /studies/{studyUid}`                                                                                                                    |
 | QIDO-RS | `GET /studies`, `GET /studies/{studyUid}/series` (matching keys in `qido-rs.ts`)                                                                               |
+| WADO-RS | `GET /studies/{studyUid}/metadata`, `GET /studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/metadata`                                              |
 | WADO-RS | `GET /studies/{studyUid}/series/{seriesUid}/metadata`, `GET /studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/frames/{frame}` (single frame only) |
 
 WADO-URI is not implemented.

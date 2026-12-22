@@ -9,9 +9,11 @@ import { handleStoreInstances } from './stow-rs';
 import {
   handleRetrieveInstance,
   handleRetrieveInstanceFrame,
+  handleRetrieveInstanceMetadata,
   handleRetrieveSeries,
   handleRetrieveSeriesMetadata,
   handleRetrieveStudy,
+  handleRetrieveStudyMetadata,
 } from './wado-rs';
 
 export const dicomRouter = Router().use(authenticateRequest);
@@ -24,7 +26,7 @@ dicomRouter.get('/studies', handleSearchStudies);
 dicomRouter.get('/studies/:studyUid', handleRetrieveStudy);
 dicomRouter.get('/studies/:studyUid/rendered', notImplementedStub);
 dicomRouter.post('/studies/:studyUid', handleStoreInstances);
-dicomRouter.get('/studies/:studyUid/metadata', notImplementedStub);
+dicomRouter.get('/studies/:studyUid/metadata', handleRetrieveStudyMetadata);
 dicomRouter.get('/studies/:studyUid/series', handleSearchSeries);
 dicomRouter.get('/studies/:studyUid/series/:seriesUid', handleRetrieveSeries);
 dicomRouter.get('/studies/:studyUid/series/:seriesUid/rendered', notImplementedStub);
@@ -32,7 +34,7 @@ dicomRouter.get('/studies/:studyUid/series/:seriesUid/metadata', handleRetrieveS
 dicomRouter.get('/studies/:studyUid/series/:seriesUid/instances', notImplementedStub);
 dicomRouter.get('/studies/:studyUid/series/:seriesUid/instances/:instanceUid', handleRetrieveInstance);
 dicomRouter.get('/studies/:studyUid/series/:seriesUid/instances/:instance/rendered', notImplementedStub);
-dicomRouter.get('/studies/:studyUid/series/:seriesUid/instances/:instance/metadata', notImplementedStub);
+dicomRouter.get('/studies/:studyUid/series/:seriesUid/instances/:instanceUid/metadata', handleRetrieveInstanceMetadata);
 dicomRouter.get(
   '/studies/:studyUid/series/:seriesUid/instances/:instanceUid/frames/:frame',
   handleRetrieveInstanceFrame
