@@ -8,6 +8,7 @@ import {
   MEDPLUM_VERSION,
   parseSearchRequest,
   SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
+  SchedulingAvailabilitySourceURI,
   SchedulingBookedByOperationURI,
   SchedulingParametersURI,
   SchedulingSlotCapacityURI,
@@ -2137,6 +2138,68 @@ describe('Appointment/$book', () => {
         });
 
       expect(response).toHaveStatus(400);
+    });
+
+    test('a visit type booked only into free Slots books inside them, and not in its kept hours', async () => {
+      // Tue-Thu 9am-5pm ET, which scheduling ignores under `slots-only`
+      const service = await systemRepo.createResource<HealthcareService>({
+        resourceType: 'HealthcareService',
+        meta: { project: project.project.id },
+        type: [{ coding: [{ system: 'http://example.com', code: 'surgery' }] }],
+        availableTime: [
+          { daysOfWeek: ['tue', 'wed', 'thu'], availableStartTime: '09:00:00', availableEndTime: '17:00:00' },
+        ],
+        extension: [
+          {
+            url: SchedulingParametersURI,
+            extension: [
+              { url: 'duration', valueDuration: { value: 60, unit: 'min' } },
+              { url: 'availability', extension: [{ url: SchedulingAvailabilitySourceURI, valueCode: 'slots-only' }] },
+            ],
+          },
+        ],
+      });
+      const schedule = await makeScheduleNoParams(practitioner1);
+      await systemRepo.createResource<Slot>({
+        resourceType: 'Slot',
+        meta: { project: project.project.id },
+        schedule: createReference(schedule),
+        status: 'free',
+        start: '2026-01-15T07:00:00-05:00',
+        end: '2026-01-15T08:00:00-05:00',
+      });
+      const book = (start: string, end: string): ReturnType<typeof request.post> =>
+        request
+          .post('/fhir/R4/Appointment/$book')
+          .set('Authorization', `Bearer ${project.accessToken}`)
+          .send({
+            resourceType: 'Parameters',
+            parameter: [
+              {
+                name: 'appointment',
+                resource: {
+                  resourceType: 'Appointment',
+                  status: 'proposed',
+                  start,
+                  end,
+                  serviceType: toServiceTypeCodeableConcepts(service),
+                  participant: [{ actor: schedule.actor[0], status: 'tentative' }],
+                  contained: [
+                    {
+                      resourceType: 'Slot',
+                      status: 'busy',
+                      schedule: createReference(schedule),
+                      start,
+                      end,
+                    } satisfies Slot,
+                  ],
+                } satisfies Appointment,
+              },
+            ],
+          });
+
+      expect(await book('2026-01-15T10:00:00-05:00', '2026-01-15T11:00:00-05:00')).toHaveStatus(400);
+      expect(await book('2026-01-15T07:00:00-05:00', '2026-01-15T08:00:00-05:00')).toHaveStatus(201);
     });
 
     test('Schedule-specific parameters override HealthcareService parameters', async () => {

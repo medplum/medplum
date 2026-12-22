@@ -7,6 +7,8 @@ import {
   createReference,
   PARTICIPATION_TYPE_SYSTEM,
   PRIMARY_PERFORMER_CODE,
+  SchedulingAvailabilitySourceURI,
+  SchedulingParametersURI,
   SchedulingSlotCapacityURI,
   ServiceTypeReferenceURI,
   toServiceTypeCodeableConcepts,
@@ -509,6 +511,58 @@ describe('Appointment/$find', () => {
       new Date('2026-03-17T16:00:00-04:00').toISOString(),
       new Date('2026-03-17T17:00:00-04:00').toISOString(),
     ]);
+  });
+
+  test('a visit type booked only into free Slots offers times inside them, not in its kept hours', async () => {
+    // Monday 8:30am-12pm, which scheduling ignores under `slots-only`
+    const surgery = await systemRepo.createResource<HealthcareService>({
+      resourceType: 'HealthcareService',
+      meta: { project: project.id },
+      type: [{ coding: [{ code: 'surgery' }] }],
+      availableTime: [{ daysOfWeek: ['mon'], availableStartTime: '08:30:00', availableEndTime: '12:00:00' }],
+      extension: [
+        {
+          url: SchedulingParametersURI,
+          extension: [
+            { url: 'duration', valueDuration: { value: 60, unit: 'min' } },
+            { url: 'alignmentAnchor', valueCode: 'availability-start' },
+            { url: 'availability', extension: [{ url: SchedulingAvailabilitySourceURI, valueCode: 'slots-only' }] },
+          ],
+        },
+      ],
+      name: 'Surgery',
+    });
+    const schedule = await systemRepo.createResource<Schedule>({
+      resourceType: 'Schedule',
+      meta: { project: project.id },
+      actor: [createReference(practitioner)],
+      serviceType: toServiceTypeCodeableConcepts(surgery),
+    });
+    const mondayAt = (time: string): string => new Date(`2026-03-16T${time}:00-04:00`).toISOString();
+    const findMonday = async (): Promise<string[]> => {
+      const response = await makeRequest({
+        start: mondayAt('00:00'),
+        end: new Date('2026-03-17T00:00:00-04:00').toISOString(),
+        'service-type-reference': `HealthcareService/${surgery.id}`,
+        schedule: `Schedule/${schedule.id}`,
+      });
+      expect(response).toHaveStatus(200);
+      return (response.body as Bundle<Appointment>).entry?.map((e) => e.resource?.start as string) ?? [];
+    };
+
+    // Without a free Slot, nothing at all
+    expect(await findMonday()).toEqual([]);
+
+    // The block starts its own grid
+    await systemRepo.createResource<Slot>({
+      resourceType: 'Slot',
+      meta: { project: project.id },
+      schedule: createReference(schedule),
+      status: 'free',
+      start: mondayAt('07:15'),
+      end: mondayAt('09:15'),
+    });
+    expect(await findMonday()).toEqual([mondayAt('07:15'), mondayAt('08:15')]);
   });
 
   test('busy slot on second schedule removes that interval from results', async () => {

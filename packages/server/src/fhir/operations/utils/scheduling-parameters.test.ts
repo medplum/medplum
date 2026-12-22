@@ -1,9 +1,17 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createReference, generateId, toServiceTypeCodeableConcepts } from '@medplum/core';
-import type { HealthcareService, Practitioner, Project, Schedule } from '@medplum/fhirtypes';
+import type { WithId } from '@medplum/core';
+import {
+  createReference,
+  generateId,
+  SchedulingAvailabilitySourceURI,
+  toServiceTypeCodeableConcepts,
+} from '@medplum/core';
+import type { Extension, HealthcareService, Practitioner, Project, Schedule } from '@medplum/fhirtypes';
+import type { WithPath } from '../../../util/withpath';
 import { withPath } from '../../../util/withpath';
+import type { SchedulingParameters } from './scheduling-parameters';
 import { getHealthcareServiceSchedulingParameters, getScheduleSchedulingParameters } from './scheduling-parameters';
 
 describe('getHealthcareServiceSchedulingParameters', () => {
@@ -164,25 +172,46 @@ describe('getHealthcareServiceSchedulingParameters', () => {
     });
   });
 
-  test('"availability" subextension is not allowed', () => {
-    const service = withPath(
-      {
-        ...baseService,
-        extension: [
-          {
-            url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
-            extension: [
-              { url: 'duration', valueDuration: { unit: 'h', value: 2 } },
-              { url: 'availability', extension: [] },
-            ],
-          },
-        ],
-      } satisfies HealthcareService,
-      'Path.HealthcareService'
+  test('"availability" says only where open time comes from, keeping the hours in availableTime', () => {
+    const withAvailability = (...extension: Extension[]): WithPath<HealthcareService> =>
+      withPath(
+        {
+          ...baseService,
+          availableTime: [{ daysOfWeek: ['mon'], availableStartTime: '09:00:00', availableEndTime: '17:00:00' }],
+          extension: [
+            {
+              url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+              extension: [{ url: 'availability', extension }],
+            },
+          ],
+        } satisfies HealthcareService,
+        'Path.HealthcareService'
+      );
+    const source = (valueCode: string): Extension => ({ url: SchedulingAvailabilitySourceURI, valueCode });
+
+    // `slots-only` offers no weekly hours. Its `availableTime` stays on the resource, for readers outside scheduling
+    expect(
+      getHealthcareServiceSchedulingParameters(withAvailability(source('slots-only'))).get('availability')
+    ).toEqual([]);
+    // `recurring` is the default, so saying it changes nothing
+    expect(getHealthcareServiceSchedulingParameters(withAvailability(source('recurring'))).get('availability')).toEqual(
+      [{ dayOfWeek: ['mon'], availableStartTime: '09:00:00', availableEndTime: '17:00:00' }]
     );
-    expect(() => getHealthcareServiceSchedulingParameters(service)).toThrow(
-      "Scheduling parameter attribute 'availability' is not allowed on HealthcareService"
+
+    expect(() =>
+      getHealthcareServiceSchedulingParameters(
+        withAvailability(source('slots-only'), {
+          url: 'availableTime',
+          extension: [{ url: 'daysOfWeek', valueCode: 'tue' }],
+        })
+      )
+    ).toThrow("Scheduling parameter attribute 'availability.availableTime' is not allowed on HealthcareService");
+    expect(() => getHealthcareServiceSchedulingParameters(withAvailability(source('weekly')))).toThrow(
+      "Invalid availability source 'weekly'"
     );
+    expect(() =>
+      getHealthcareServiceSchedulingParameters(withAvailability(source('slots-only'), source('recurring')))
+    ).toThrow("Scheduling parameter attribute 'availability.availabilitySource' has too many values");
   });
 
   test('"service" subextension is not allowed', () => {
@@ -556,5 +585,78 @@ describe('getScheduleSchedulingParameters', () => {
       timezone: 'America/New_York',
       slotCapacity: 5,
     });
+  });
+
+  test("a calendar's availability replaces the visit type's, or says nothing and follows it", () => {
+    const source = (valueCode: string): Extension => ({ url: SchedulingAvailabilitySourceURI, valueCode });
+    // A visit type open Mondays 9am-5pm, unless its own `availability` says otherwise
+    const visitType = (...availability: Extension[]): WithPath<WithId<HealthcareService>> =>
+      withPath(
+        {
+          ...baseService,
+          availableTime: [{ daysOfWeek: ['mon'], availableStartTime: '09:00:00', availableEndTime: '17:00:00' }],
+          extension: [
+            {
+              url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+              extension: [
+                { url: 'duration', valueDuration: { unit: 'min', value: 30 } },
+                ...(availability.length ? [{ url: 'availability', extension: availability }] : []),
+              ],
+            },
+          ],
+        } satisfies HealthcareService,
+        'Path.HealthcareService'
+      );
+    // Booked only into free Slots, keeping its Monday hours for readers outside scheduling
+    const slotsOnly = visitType(source('slots-only'));
+    const resolve = (
+      service: WithPath<WithId<HealthcareService>>,
+      ...availability: Extension[]
+    ): SchedulingParameters['availability'] => {
+      const schedule = withPath(
+        {
+          ...baseSchedule,
+          extension: [
+            {
+              url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+              extension: [
+                { url: 'service', valueReference: createReference(service) },
+                { url: 'availability', extension: availability },
+              ],
+            },
+          ],
+        },
+        'Path.Schedule'
+      );
+      return getScheduleSchedulingParameters(schedule, service).get('availability');
+    };
+    const tuesday: Extension = {
+      url: 'availableTime',
+      extension: [
+        { url: 'daysOfWeek', valueCode: 'tue' },
+        { url: 'availableStartTime', valueTime: '10:00:00' },
+        { url: 'availableEndTime', valueTime: '14:00:00' },
+      ],
+    };
+    const mondayHours = [{ dayOfWeek: ['mon'], availableStartTime: '09:00:00', availableEndTime: '17:00:00' }];
+    const tuesdayHours = [{ dayOfWeek: ['tue'], availableStartTime: '10:00:00', availableEndTime: '14:00:00' }];
+
+    // Hours of its own replace the visit type's, whatever the visit type says, and already mean `recurring`
+    expect(resolve(slotsOnly, tuesday)).toEqual(tuesdayHours);
+    expect(resolve(visitType(), tuesday, source('recurring'))).toEqual(tuesdayHours);
+
+    // `slots-only` replaces the visit type's hours with none, setting aside any hours beside it
+    expect(resolve(visitType(), source('slots-only'))).toEqual([]);
+    expect(resolve(visitType(), tuesday, source('slots-only'))).toEqual([]);
+
+    // Neither hours nor a source says nothing, leaving the visit type's in place
+    const closure: Extension = { url: 'notAvailableTime', extension: [{ url: 'description', valueString: 'Leave' }] };
+    expect(resolve(slotsOnly, closure)).toEqual([]);
+    expect(resolve(visitType(), closure)).toEqual(mondayHours);
+
+    // `recurring` alone would read as weekly hours while following a visit type booked only into free Slots
+    expect(() => resolve(slotsOnly, source('recurring'))).toThrow(
+      "Availability source 'recurring' requires availableTime with hours"
+    );
   });
 });
