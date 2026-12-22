@@ -59,8 +59,9 @@
   }
 
   /* FullCalendar insets an event with others stacked in front of it by 20px, set inline on the event's
-   * wrapper. Undone, or a long event beside a short one would get a wider strip than the rest. */
-  [style*='margin-inline-end'] > .overShading:not(:global(.draft)) {
+   * wrapper. Undone, or a long event beside a short one would get a wider strip than the rest. A draft
+   * behind another event ends here too, or its edge would show past the event covering it. */
+  [style*='margin-inline-end'] > .overShading {
     margin-inline-end: -20px;
   }
 }
