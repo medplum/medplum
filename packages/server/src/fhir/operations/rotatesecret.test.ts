@@ -318,4 +318,51 @@ describe('ClientApplication $rotate-secret', () => {
     expect(res).toHaveStatus(400);
     expect(res.body.issue?.[0]?.code).toStrictEqual('invalid');
   });
+
+  test('Revoke retiring secret without its value', async () => {
+    const { client, accessToken } = await createTestProject({
+      withAccessToken: true,
+      withClient: true,
+      membership: { admin: true },
+    });
+
+    const rotate = (parameter: Parameters['parameter']): request.Test =>
+      request(app)
+        .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .set('X-Medplum', 'extended')
+        .send({ resourceType: 'Parameters', parameter } satisfies Parameters);
+
+    const res = await rotate([]);
+    expect(res).toHaveStatus(200);
+    expect(await clientCredentials(client, client.secret)).toBe(200);
+
+    const res2 = await rotate([{ name: 'revokeRetiring', valueBoolean: true }]);
+    expect(res2).toHaveStatus(200);
+    expect(res2.body.secret).toBeUndefined();
+    expect(res2.body.retiringSecretHash).toBeUndefined();
+    expect(res2.body.retiringSecretExpires).toBeUndefined();
+    expect(await clientCredentials(client, client.secret)).toBe(400);
+    expect(await clientCredentials(client, res.body.secret)).toBe(200);
+  });
+
+  test('Rotating without a secret is forbidden when the policy hides the secret', async () => {
+    const { client, accessToken } = await createTestProject({
+      withAccessToken: true,
+      withClient: true,
+      membership: { admin: true },
+      accessPolicy: { resource: [{ resourceType: 'ClientApplication', hiddenFields: ['secretHash'] }] },
+    });
+
+    for (const parameter of [[], [{ name: 'revokeRetiring', valueBoolean: true }]]) {
+      const res = await request(app)
+        .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({ resourceType: 'Parameters', parameter } satisfies Parameters);
+      expect(res).toHaveStatus(403);
+    }
+    expect(await clientCredentials(client, client.secret)).toBe(200);
+  });
 });

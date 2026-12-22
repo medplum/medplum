@@ -117,8 +117,10 @@ export interface ClientApplication {
   signInForm?: ClientApplicationSignInForm;
 
   /**
-   * @deprecated Use secretHash instead. Client secret string used to
-   * verify the identity of a client.
+   * Client secret string used to verify the identity of a client. The
+   * server returns a new secret here once, when it creates or rotates it,
+   * and stores only its hash in secretHash. A stored value is a legacy
+   * plaintext secret.
    */
   secret?: string;
 

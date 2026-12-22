@@ -80,4 +80,28 @@ describe('ClientSecretPage', () => {
     expect(screen.queryByText(/revokes the previous secret/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Generate secret' })).toBeInTheDocument();
   });
+
+  test('Revokes the previous secret', async () => {
+    const client = await medplum.createResource<ClientApplication>({
+      resourceType: 'ClientApplication',
+      secretHash: 'v1:new',
+      retiringSecretHash: 'v1:old',
+      retiringSecretExpires: '2099-01-01T00:00:00.000Z',
+    });
+    const postSpy = vi.spyOn(medplum, 'post').mockResolvedValueOnce({ ...client, retiringSecretHash: undefined });
+
+    await act(async () => {
+      renderAppRoutes(medplum, `/ClientApplication/${client.id}/secret`);
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Revoke previous secret' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Revoke previous secret' }).at(-1) as HTMLElement);
+    });
+
+    expect(postSpy.mock.calls[0][1]).toMatchObject({ parameter: [{ name: 'revokeRetiring', valueBoolean: true }] });
+    expect(screen.queryByText(/revokes the previous secret/)).not.toBeInTheDocument();
+    postSpy.mockRestore();
+  });
 });

@@ -1193,7 +1193,7 @@
           {
             "id" : "ClientApplication.secret",
             "path" : "ClientApplication.secret",
-            "definition" : "@deprecated Use secretHash instead. Client secret string used to verify the identity of a client.",
+            "definition" : "Client secret string used to verify the identity of a client. The server returns a new secret here once, when it creates or rotates it, and stores only its hash in secretHash. A stored value is a legacy plaintext secret.",
             "min" : 0,
             "max" : "1",
             "type" : [{

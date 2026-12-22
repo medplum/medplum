@@ -13,7 +13,7 @@ This tutorial assumes you already have a Medplum account. (If not, please [regis
 
 Create a [ClientApplication](https://app.medplum.com/ClientApplication) if one does not already exist. You can create a new ClientApplication on the [Project Admin page](https://app.medplum.com/admin/clients).
 
-For this example you will need the `ID` and `Secret`.
+For this example you will need the `ID` and `Secret`. The secret is shown only once, when the client is created. If you no longer have it, open the ClientApplication and use its **Secret** tab to get a new one.
 
 ## Connecting to the service
 

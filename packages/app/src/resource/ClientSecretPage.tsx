@@ -4,7 +4,7 @@ import { Alert, Button, Group, Modal, Stack, Text, Title } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { showNotification } from '@mantine/notifications';
 import { formatDateTime, normalizeErrorString } from '@medplum/core';
-import type { ClientApplication } from '@medplum/fhirtypes';
+import type { ClientApplication, ParametersParameter } from '@medplum/fhirtypes';
 import { Document, Loading, useMedplum, useResource } from '@medplum/react';
 import { IconAlertTriangle } from '@tabler/icons-react';
 import type { JSX } from 'react';
@@ -15,9 +15,10 @@ import { CopyableValue } from '../components/CopyableValue';
 export function ClientSecretPage(): JSX.Element {
   const medplum = useMedplum();
   const { id } = useParams() as { id: string };
-  const client = useResource<ClientApplication>({ reference: 'ClientApplication/' + id });
+  const [client] = useResource<ClientApplication>({ reference: 'ClientApplication/' + id });
   const [rotated, setRotated] = useState<ClientApplication>();
   const [opened, { open, close }] = useDisclosure(false);
+  const [revokeOpened, { open: openRevoke, close: closeRevoke }] = useDisclosure(false);
   const [loading, setLoading] = useState(false);
   const [now] = useState(() => Date.now());
 
@@ -34,15 +35,24 @@ export function ClientSecretPage(): JSX.Element {
   const action = hasSecret ? 'Rotate secret' : 'Generate secret';
 
   function rotate(): void {
+    callRotate(retiringActive ? [{ name: 'force', valueBoolean: true }] : [], close);
+  }
+
+  function revoke(): void {
+    callRotate([{ name: 'revokeRetiring', valueBoolean: true }], closeRevoke);
+  }
+
+  function callRotate(parameter: ParametersParameter[], onDone: () => void): void {
     setLoading(true);
     medplum
       .post<ClientApplication>(medplum.fhirUrl('ClientApplication', id, '$rotate-secret'), {
         resourceType: 'Parameters',
-        parameter: retiringActive ? [{ name: 'force', valueBoolean: true }] : [],
+        parameter,
       })
       .then(async (result) => {
-        setRotated(result);
-        close();
+        // Revoking returns no secret, so keep showing a secret that was just rotated
+        setRotated({ ...result, secret: result.secret ?? rotated?.secret });
+        onDone();
         // Refresh the cached client and its history for the other tabs. The re-read carries no plaintext secret.
         medplum.invalidateSearches('ClientApplication');
         medplum.invalidateUrl(medplum.fhirUrl('ClientApplication', id, '_history'));
@@ -58,6 +68,12 @@ export function ClientSecretPage(): JSX.Element {
       {retiringExpires ? ` until ${formatDateTime(retiringExpires)}` : ' until it is removed'}. Rotating again revokes
       it immediately, so any application still using it fails to authenticate.
     </Alert>
+  );
+
+  const revokeButton = (
+    <Button color="red" variant="outline" onClick={openRevoke}>
+      Revoke previous secret
+    </Button>
   );
 
   return (
@@ -85,6 +101,7 @@ export function ClientSecretPage(): JSX.Element {
             {retiringActive && retiringExpires && (
               <Text>The previous secret keeps working until {formatDateTime(retiringExpires)}.</Text>
             )}
+            {retiringActive && <Group>{revokeButton}</Group>}
           </>
         ) : (
           <>
@@ -93,6 +110,7 @@ export function ClientSecretPage(): JSX.Element {
               <Button color={retiringActive ? 'red' : undefined} onClick={open}>
                 {action}
               </Button>
+              {retiringActive && revokeButton}
             </Group>
           </>
         )}
@@ -104,7 +122,8 @@ export function ClientSecretPage(): JSX.Element {
           ) : (
             <Text>
               A new secret is generated and shown once.
-              {hasSecret && ' The current secret keeps working for 7 days, so that your applications can be updated.'}
+              {hasSecret &&
+                ' The current secret keeps working for 7 days, so that your applications can be updated. If it was leaked, revoke it after rotating.'}
             </Text>
           )}
           <Group justify="flex-end">
@@ -113,6 +132,22 @@ export function ClientSecretPage(): JSX.Element {
             </Button>
             <Button color={retiringActive ? 'red' : undefined} loading={loading} onClick={rotate}>
               {action}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+      <Modal opened={revokeOpened} onClose={closeRevoke} title="Revoke previous secret?">
+        <Stack>
+          <Text>
+            The previous secret stops working immediately, so any application still using it fails to authenticate. The
+            current secret is not changed.
+          </Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={closeRevoke}>
+              Cancel
+            </Button>
+            <Button color="red" loading={loading} onClick={revoke}>
+              Revoke previous secret
             </Button>
           </Group>
         </Stack>

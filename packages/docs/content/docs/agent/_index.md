@@ -99,7 +99,7 @@ Finally, set up your [Client Application](https://app.medplum.com/admin/clients/
 At the end of the setup you should have the following items:
 
 - Base Url - The base URL of your Medplum server, or https://api.medplum.com for hosted Medplum
-- `ClientId`/`ClientSecret` - obtain these from the [ClientApplication](https://app.medplum.com/ClientApplication/) you created or will use in the Medplum app.
+- `ClientId`/`ClientSecret` - the Medplum app shows both once, when you create the client. To get a new secret for an existing [ClientApplication](https://app.medplum.com/ClientApplication/), use the **Secret** tab.
 - Agent ID - this is the Agent `id` UUID
 
 You'll need the above to successfully install and connect the agent.

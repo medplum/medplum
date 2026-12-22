@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { AccessPolicyInteraction, allOk, badRequest, forbidden, OperationOutcomeError } from '@medplum/core';
+import { AccessPolicyInteraction, allOk, badRequest, deepClone, forbidden, OperationOutcomeError } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { ClientApplication } from '@medplum/fhirtypes';
 import { getAuthenticatedContext } from '../../context';
@@ -18,6 +18,7 @@ const operation = makeOperationDefinition(
       { use: 'in', name: 'secret', type: 'string', min: 0, max: '1' },
       { use: 'in', name: 'retiringSecret', type: 'string', min: 0, max: '1' },
       { use: 'in', name: 'force', type: 'boolean', min: 0, max: '1' },
+      { use: 'in', name: 'revokeRetiring', type: 'boolean', min: 0, max: '1' },
       { use: 'out', name: 'return', type: 'ClientApplication', min: 1, max: '1' },
     ],
   }
@@ -27,6 +28,7 @@ type RotateSecretParameters = {
   secret?: string;
   retiringSecret?: string;
   force?: boolean;
+  revokeRetiring?: boolean;
 };
 
 /**
@@ -36,7 +38,9 @@ type RotateSecretParameters = {
  * `retiringSecretExpires`. This is refused while a retiring secret still works, unless `force` is set, because it would
  * revoke that secret immediately, for example when a timed-out request is retried.
  * With the current secret, rotates as before hashing: the retiring secret works until it is removed.
- * With the retiring secret, removes it.
+ * With the retiring secret, or with `revokeRetiring`, removes the retiring secret.
+ * Without a secret, the caller gets a working credential for the client, so the caller's access policy must not hide
+ * the client's secret fields.
  * The new secret is stored only as a hash, so the returned client carries it this once.
  *
  * Endpoint - ClientApplication resource type
@@ -52,16 +56,22 @@ export async function rotateSecretHandler(req: FhirRequest): Promise<FhirRespons
   }
 
   const params = parseInputParameters<RotateSecretParameters>(operation, req);
-  if (params.secret && params.retiringSecret) {
+  if ((params.secret && params.retiringSecret) || (params.revokeRetiring && (params.secret || params.retiringSecret))) {
     return [badRequest('Only one secret can be rotated at a time')];
   }
 
   // Authorize before the system repository touches the id
-  await ctx.repo.readCompleteResource<ClientApplication>(
+  const authorized = await ctx.repo.readCompleteResource<ClientApplication>(
     'ClientApplication',
     req.params.id,
     AccessPolicyInteraction.UPDATE
   );
+  if (!params.secret && !params.retiringSecret) {
+    const visible = ctx.repo.removeHiddenFields(deepClone({ ...authorized, secret: '-', secretHash: '-' }));
+    if (!visible.secret || !visible.secretHash) {
+      return [forbidden];
+    }
+  }
 
   // Patch using system repo since the secret fields should not generally be user-writeable
   const systemRepo = ctx.systemRepo;
@@ -70,9 +80,9 @@ export async function rotateSecretHandler(req: FhirRequest): Promise<FhirRespons
     async (txRepo) => {
       const clientApp = await txRepo.readResource<ClientApplication>('ClientApplication', req.params.id);
 
-      if (params.retiringSecret) {
+      if (params.retiringSecret || params.revokeRetiring) {
         const retiring = { hash: clientApp.retiringSecretHash, plaintext: clientApp.retiringSecret };
-        if (!verifySecret(params.retiringSecret, retiring, 'ClientApplication.retiringSecret')) {
+        if (params.retiringSecret && !verifySecret(params.retiringSecret, retiring, undefined)) {
           throw new OperationOutcomeError(badRequest('Provided secret does not match client'));
         }
         return txRepo.updateResource({
@@ -85,7 +95,7 @@ export async function rotateSecretHandler(req: FhirRequest): Promise<FhirRespons
 
       const current = { hash: clientApp.secretHash, plaintext: clientApp.secret };
       if (params.secret) {
-        if (!verifySecret(params.secret, current, 'ClientApplication.secret')) {
+        if (!verifySecret(params.secret, current, undefined)) {
           throw new OperationOutcomeError(badRequest('Provided secret does not match client'));
         }
       } else if (hasActiveRetiringSecret(clientApp) && !params.force) {

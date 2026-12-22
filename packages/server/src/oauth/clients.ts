@@ -139,15 +139,17 @@ export function hasActiveRetiringSecret(client: ClientApplication): boolean {
  * @returns True if the secret matches.
  */
 export function verifyClientSecret(client: ClientApplication, presented: string | undefined): boolean {
+  // Clients from server config keep their plaintext secret, so their use is not a legacy secret to migrate
+  const fromConfig = !!client.id && getStandardClientById(client.id) !== undefined;
   const current = verifySecret(
     presented,
     { hash: client.secretHash, plaintext: client.secret },
-    'ClientApplication.secret'
+    fromConfig ? undefined : { kind: 'ClientApplication.secret', id: client.id }
   );
   const retiring = verifySecret(
     presented,
     { hash: client.retiringSecretHash, plaintext: client.retiringSecret },
-    'ClientApplication.retiringSecret'
+    fromConfig ? undefined : { kind: 'ClientApplication.retiringSecret', id: client.id }
   );
   return current || (retiring && hasActiveRetiringSecret(client));
 }
