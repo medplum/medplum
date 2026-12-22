@@ -30,7 +30,7 @@ Microsoft Entra ID issues a different `sub` for each app registration, so you ca
 }
 ```
 
-Add these fields to the rest of your identity provider configuration, and set each user's `externalId` to their Entra `objectId`, using the invite endpoint below or [SCIM](/docs/api/scim/overview).
+Add these fields to the rest of your identity provider configuration, and set each user's `externalId` to their Entra `objectId`, using the invite endpoint below. For many users, export their object IDs from Entra and send one invite request per user.
 
 - Request the `profile` scope. Entra only includes `oid` in the ID token when it is requested.
 - Use your tenant-specific Entra URLs, and set `issuer` and `jwksUrl`, so that Medplum only accepts tokens from your tenant.
