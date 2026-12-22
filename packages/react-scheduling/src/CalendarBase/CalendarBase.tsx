@@ -618,6 +618,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         listItemEventBeforeClass={cx(props.listItemEventBeforeClass, classes.listItemEventBefore)}
         nonBusinessHoursClass={cx(props.nonBusinessHoursClass, classes.nonBusinessHours)}
         dayLaneClass={cx(props.dayLaneClass, classes.dayLane, selectable && classes.clickable)}
+        dayLaneInnerClass={cx(props.dayLaneInnerClass, classes.dayLaneInner)}
         dayCellClass={cx(props.dayCellClass, selectable && classes.clickable)}
         highlightClass={cx(props.highlightClass, classes.selectedRange)}
       />
