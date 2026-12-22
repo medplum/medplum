@@ -90,6 +90,8 @@ describe('Project $security-health-check', () => {
 
       const owner = await systemRepo.createResource<User>({
         resourceType: 'User',
+        meta: { project: project.id },
+        project: createReference(project),
         firstName: 'Olive',
         lastName: 'Owner',
         email: `${randomUUID()}@gmail.com`,
@@ -183,6 +185,7 @@ describe('Project $security-health-check', () => {
       ])
     );
     expect(report.findings.filter((f) => f.code === 'patient-no-policy')).toHaveLength(1);
+    expect(report.findings.filter((f) => f.code === 'partial-coverage')).toHaveLength(0);
 
     expect(report.admins[0]).toMatchObject({
       membership: { reference: `ProjectMembership/${ownerMembership.id}` },
@@ -233,15 +236,98 @@ describe('Project $security-health-check', () => {
     expect(await getBinaryStatus(binary, other.accessToken)).toBe(404);
   });
 
-  test('Report attachment started by a super admin is readable by the project admins', async () => {
+  test('Report started by a super admin covers the project and is not readable by its admins', async () => {
     const superAdmin = await withTestContext(() =>
       createTestProject({ superAdmin: true, withAccessToken: true, membership: { admin: true } })
     );
     const job = await runCheck(project.id, superAdmin.accessToken);
     expect(job.status).toBe('completed');
+    const report = await readSavedReport(project.id, job);
+    expect(report.clients).toHaveLength(1);
+    expect(report.findings.filter((f) => f.code === 'partial-coverage')).toHaveLength(0);
     const binary = await readSavedBinary(project.id, job);
-    expect(binary.securityContext?.reference).toBe(`ProjectMembership/${adminMembership.id}`);
-    expect(await getBinaryStatus(binary, adminToken)).toBe(200);
+    expect(await getBinaryStatus(binary, superAdmin.accessToken)).toBe(200);
+    expect(await getBinaryStatus(binary, adminToken)).toBe(404);
+  });
+
+  test('Report covers only what the caller can read, and says which areas were not checked', async () => {
+    const { accessToken, staffEmail } = await withTestContext(async () => {
+      const systemRepo = await getProjectSystemRepo(project);
+      const staff = await addTestUser(project);
+      const staffEmail = `${randomUUID()}@gmail.com`;
+      await systemRepo.updateResource<User>({ ...staff.user, email: staffEmail });
+      const limited = await addTestUser(project, {
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [
+            { resourceType: 'AsyncJob' },
+            { resourceType: 'DocumentReference' },
+            { resourceType: 'Binary' },
+            { resourceType: 'Practitioner' },
+          ],
+        },
+      });
+      await systemRepo.updateResource<ProjectMembership>({ ...limited.membership, admin: true });
+      return { accessToken: limited.accessToken, staffEmail };
+    });
+
+    const job = await runCheck(project.id, accessToken);
+    expect(job.status).toBe('completed');
+    const report = await readSavedReport(project.id, job);
+    const text = JSON.stringify(report);
+    expect(report.clients[0].name).toBe(report.clients[0].profile.reference);
+    expect(text).not.toContain('Paula');
+    expect(text).not.toContain(staffEmail);
+    expect(report.findings.at(-1)).toMatchObject({
+      code: 'partial-coverage',
+      description: expect.stringMatching(/Not fully checked: client applications, staff email addresses\.$/),
+    });
+    expect(await getBinaryStatus(await readSavedBinary(project.id, job), accessToken)).toBe(200);
+  });
+
+  test('Reports client secrets hidden from the caller as not checked', async () => {
+    const { accessToken } = await withTestContext(async () => {
+      const systemRepo = await getProjectSystemRepo(project);
+      const limited = await addTestUser(project, {
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [
+            { resourceType: 'ClientApplication', hiddenFields: ['secret'], interaction: ['read', 'search'] },
+            { resourceType: '*' },
+          ],
+        },
+      });
+      await systemRepo.updateResource<ProjectMembership>({ ...limited.membership, admin: true });
+      return limited;
+    });
+    const job = await runCheck(project.id, accessToken);
+    expect(job.status).toBe('completed');
+    const report = await readSavedReport(project.id, job);
+    expect(report.clients[0].secretAgeDays).toBeUndefined();
+    expect(report.findings.at(-1)?.description).toContain('client secret ages');
+  });
+
+  test('Reports a minimum secret age when the caller cannot read client history', async () => {
+    const { accessToken } = await withTestContext(async () => {
+      const systemRepo = await getProjectSystemRepo(project);
+      const limited = await addTestUser(project, {
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [
+            { resourceType: 'ClientApplication', interaction: ['read', 'search'] },
+            { resourceType: 'AsyncJob' },
+            { resourceType: 'DocumentReference' },
+            { resourceType: 'Binary' },
+          ],
+        },
+      });
+      await systemRepo.updateResource<ProjectMembership>({ ...limited.membership, admin: true });
+      return limited;
+    });
+    const job = await runCheck(project.id, accessToken);
+    expect(job.status).toBe('completed');
+    const report = await readSavedReport(project.id, job);
+    expect(report.clients[0]).toMatchObject({ secretAgeDays: 0, secretAgeIsLowerBound: true });
   });
 
   test('Scans for unresolved patient policies in full-size pages', async () => {

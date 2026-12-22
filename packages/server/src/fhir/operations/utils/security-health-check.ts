@@ -61,6 +61,17 @@ export interface PatientSearchResult {
   readonly incomplete?: boolean;
 }
 
+/** An area of the project the check can miss when the caller's access hides part of it. */
+export type UncheckedArea = 'members' | 'access-policies' | 'clients' | 'client-secrets' | 'staff-emails';
+
+const UNCHECKED_AREA_LABELS: Record<UncheckedArea, string> = {
+  members: 'project members',
+  'access-policies': 'access policies',
+  clients: 'client applications',
+  'client-secrets': 'client secret ages',
+  'staff-emails': 'staff email addresses',
+};
+
 /**
  * - `memberships` are the project's non-Patient memberships.
  * - `accessPolicies` are the policies that could be read, from the project and its linked projects.
@@ -69,6 +80,7 @@ export interface PatientSearchResult {
  * - `patientAdmins` are the project's Patient memberships with admin privileges, active or not.
  * - `patientsWithoutPolicy`, `patientsWithWildcardPolicy` and `patientsWithUnresolvedPolicy` are active Patient
  *   memberships found by targeted searches.
+ * - `uncheckedAreas` are the areas that the caller's access did not fully cover.
  */
 export interface SecurityCheckInput {
   readonly project: Project;
@@ -81,6 +93,7 @@ export interface SecurityCheckInput {
   readonly patientsWithoutPolicy: PatientSearchResult;
   readonly patientsWithWildcardPolicy: PatientSearchResult;
   readonly patientsWithUnresolvedPolicy: PatientSearchResult;
+  readonly uncheckedAreas: UncheckedArea[];
   readonly now: Date;
 }
 
@@ -195,6 +208,7 @@ export function listClients(input: SecurityCheckInput): ClientEntry[] {
  * Runs all deterministic security checks against a project's configuration.
  * Each check keeps at most `MAX_FINDINGS_PER_CHECK` findings and the total is capped at `MAX_FINDINGS`; findings
  * beyond a cap are replaced by a summary finding.
+ * A `partial-coverage` finding is added last, past the cap, when the caller's access hid part of the project.
  * @param input - The project resources to analyze.
  * @returns Findings sorted by severity, most severe first.
  */
@@ -230,7 +244,21 @@ export function analyzeProjectSecurity(input: SecurityCheckInput): SecurityFindi
         'This check stopped before reading every patient membership with an access policy, so it may have missed patients whose access policy could not be read. Fix any listed issues and run the check again.',
     });
   }
-  return capTotal(sortFindings(capped));
+  return [...capTotal(sortFindings(capped)), ...getCoverageFindings(input.uncheckedAreas)];
+}
+
+function getCoverageFindings(areas: UncheckedArea[]): SecurityFinding[] {
+  if (areas.length === 0) {
+    return [];
+  }
+  return [
+    {
+      code: 'partial-coverage',
+      severity: 'low',
+      title: 'Your access does not cover the whole project',
+      description: `This check only reads what your account can access, so there may be issues it did not find. Not fully checked: ${areas.map((area) => UNCHECKED_AREA_LABELS[area]).join(', ')}.`,
+    },
+  ];
 }
 
 /**
@@ -635,7 +663,7 @@ function getUnresolvedPolicyFinding(
     severity: 'medium',
     title: `Access policy for "${name}" could not be fully evaluated`,
     description:
-      'At least one access policy assigned to this member could not be read, for example because it was deleted or belongs to a project that is not linked. Its IP restrictions and permissions were not checked.',
+      'At least one access policy assigned to this member could not be read, for example because it was deleted, belongs to another project, or is outside your access. Its IP restrictions and permissions were not checked.',
     membership: createReference(membership),
     target: membership.profile,
   };

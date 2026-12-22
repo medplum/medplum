@@ -62,6 +62,7 @@ function projectInput(
     patientsWithoutPolicy: NO_PATIENTS,
     patientsWithWildcardPolicy: NO_PATIENTS,
     patientsWithUnresolvedPolicy: NO_PATIENTS,
+    uncheckedAreas: [],
     now: NOW,
   };
 }
@@ -421,6 +422,18 @@ describe('security health check', () => {
         code: 'staff-public-email',
         title: '2 staff users have a public email address',
         description: expect.stringContaining('a@yahoo.com, b@gmail.com'),
+      },
+    ]);
+  });
+
+  test('partial coverage is reported last and names only the areas', () => {
+    const input = projectInput([member('x1', 'Practitioner/pr1')]);
+    expect(analyzeProjectSecurity({ ...input, uncheckedAreas: ['clients', 'staff-emails'] })).toMatchObject([
+      { code: 'no-policy' },
+      {
+        code: 'partial-coverage',
+        severity: 'low',
+        description: expect.stringMatching(/Not fully checked: client applications, staff email addresses\.$/),
       },
     ]);
   });
