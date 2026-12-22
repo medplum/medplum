@@ -219,6 +219,7 @@ describe('useResource', () => {
       // A new object for the same reference re-reads it when uncached
       rerender({ reference: `Patient/${HomerSimpson.id}` });
       await act(() => Promise.allSettled(readReference.mock.results.map((r) => r.value)));
+      expect(readReference).toHaveBeenCalledTimes(cacheTime === 0 ? 2 : 1);
       expect(result.current[1]).toBe(status);
     });
 

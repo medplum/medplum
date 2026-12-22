@@ -64,7 +64,7 @@ export function useResource<T extends Resource>(
       }
     };
     medplum
-      .readReference(value as Reference<T>)
+      .readReference<T>({ reference: pendingReference })
       .then((resource) =>
         setStateIfChanged({ reference: pendingReference, resource, status: { loading: false, outcome: allOk } })
       )
@@ -79,6 +79,7 @@ export function useResource<T extends Resource>(
     return () => {
       subscribed = false;
     };
+    // value: a new object for an uncached reference reads it again
   }, [medplum, value, pendingReference]);
 
   return [current.resource, current.status];
