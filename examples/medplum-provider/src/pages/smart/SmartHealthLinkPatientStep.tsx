@@ -47,7 +47,7 @@ export function SmartHealthLinkPatientStep(props: SmartHealthLinkPatientStepProp
     canContinue,
     onContinue,
   } = props;
-  const sharedPatient = useResource<Patient>(props.sharedPatient);
+  const [sharedPatient] = useResource<Patient>(props.sharedPatient);
 
   if (!sharedPatient) {
     return null;

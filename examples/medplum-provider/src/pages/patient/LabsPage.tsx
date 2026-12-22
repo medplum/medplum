@@ -20,7 +20,7 @@ export function LabsPage(props: LabsPageProps): JSX.Element {
   const { patientId, serviceRequestId, diagnosticReportId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const patient = usePatient();
+  const [patient] = usePatient();
 
   // The "Revoked" tab shares the ServiceRequest route with the "Open" tab, so
   // it is identified by the URL's status filter rather than by the route.

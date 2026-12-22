@@ -13,7 +13,7 @@ import { prependPatientPath } from './PatientPage.utils';
 
 export function PatientSearchPage(): JSX.Element {
   const medplum = useMedplum();
-  const patient = usePatient();
+  const [patient] = usePatient();
   const navigate = useNavigate();
   const location = useLocation();
   const [search, setSearch] = useState<SearchRequest>();

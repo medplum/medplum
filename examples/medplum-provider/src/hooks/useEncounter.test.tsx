@@ -36,7 +36,7 @@ describe('useEncounter', () => {
 
     const { result } = renderHook(() => useEncounter(), { wrapper });
 
-    expect(result.current).toBeUndefined();
+    expect(result.current[0]).toBeUndefined();
   });
 
   test('loads encounter resource by ID from URL params', async () => {
@@ -54,10 +54,10 @@ describe('useEncounter', () => {
     const { result } = renderHook(() => useEncounter(), { wrapper });
 
     await waitFor(() => {
-      expect(result.current).toBeDefined();
-      expect(result.current?.id).toBe('encounter-123');
-      expect(result.current?.status).toBe('in-progress');
-      expect(result.current?.class?.code).toBe('AMB');
+      expect(result.current[0]).toBeDefined();
+      expect(result.current[0]?.id).toBe('encounter-123');
+      expect(result.current[0]?.status).toBe('in-progress');
+      expect(result.current[0]?.class?.code).toBe('AMB');
     });
   });
 
@@ -76,9 +76,9 @@ describe('useEncounter', () => {
     const { result } = renderHook(() => useEncounter(), { wrapper });
 
     await waitFor(() => {
-      expect(result.current?.id).toBe('encounter-456');
-      expect(result.current?.status).toBe('finished');
-      expect(result.current?.class?.code).toBe('IMP');
+      expect(result.current[0]?.id).toBe('encounter-456');
+      expect(result.current[0]?.status).toBe('finished');
+      expect(result.current[0]?.class?.code).toBe('IMP');
     });
   });
 
@@ -88,7 +88,7 @@ describe('useEncounter', () => {
     const { result } = renderHook(() => useEncounter(), { wrapper });
 
     await waitFor(() => {
-      expect(result.current).toBeUndefined();
+      expect(result.current[0]).toBeUndefined();
     });
   });
 });

@@ -12,7 +12,7 @@ import classes from './DetailsPage.module.css';
 
 export function DetailsPage(): JSX.Element | null {
   const { resourceType, id } = useParams() as { resourceType: ResourceType; id: string };
-  const resource = useResource({ reference: resourceType + '/' + id });
+  const [resource] = useResource({ reference: resourceType + '/' + id });
   const [profileUrl, setProfileUrl] = useState<string>();
 
   const combobox = useCombobox({

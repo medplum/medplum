@@ -740,7 +740,7 @@ export function OrderMedicationPage(props: Readonly<OrderMedicationPageProps>): 
       (patientId ? { reference: `Patient/${patientId}` } : undefined)
     );
   }, [patientProp, patientId, replacementMedicationRequest]);
-  const loadedPatient = useResource<Patient>(patientReference);
+  const [loadedPatient] = useResource<Patient>(patientReference);
   const [patientSelection, setPatientSelection] = useState<{ value: Patient | undefined }>();
   const patient = patientSelection ? patientSelection.value : (patientProp ?? loadedPatient);
   const setPatient = useCallback((value: Patient | undefined): void => {
@@ -764,7 +764,7 @@ export function OrderMedicationPage(props: Readonly<OrderMedicationPageProps>): 
     }
     return undefined;
   }, [profile, profilePractitionerReference, replacementRequesterReference]);
-  const loadedRequester = useResource<Practitioner>(requesterReference);
+  const [loadedRequester] = useResource<Practitioner>(requesterReference);
   const defaultRequester =
     replacementRequesterReference?.reference === profilePractitionerReference
       ? profilePractitioner
@@ -830,9 +830,9 @@ export function OrderMedicationPage(props: Readonly<OrderMedicationPageProps>): 
     () => narrowReference<Organization>(replacementMedicationRequest?.dispenseRequest?.performer, 'Organization'),
     [replacementMedicationRequest]
   );
-  const loadedPrimaryCondition = useResource<Condition>(primaryConditionReference);
-  const loadedCoverage = useResource<Coverage>(coverageReference);
-  const loadedPharmacy = useResource<Organization>(pharmacyReference);
+  const [loadedPrimaryCondition] = useResource<Condition>(primaryConditionReference);
+  const [loadedCoverage] = useResource<Coverage>(coverageReference);
+  const [loadedPharmacy] = useResource<Organization>(pharmacyReference);
   const [primaryConditionSelection, setPrimaryConditionSelection] = useState<{
     value: Condition | undefined;
   }>();

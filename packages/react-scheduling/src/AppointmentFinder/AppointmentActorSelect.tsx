@@ -60,7 +60,7 @@ export interface AppointmentActorSelectProps {
 export function AppointmentActorSelect(props: AppointmentActorSelectProps): JSX.Element {
   const { actorType, service, serviceFacility, defaultValue, onChange, error, disabled, candidates } = props;
   const medplum = useMedplum();
-  const resolvedService = useResource<HealthcareService>(service);
+  const [resolvedService] = useResource<HealthcareService>(service);
   const serviceFacilityReference = serviceFacility && getReferenceString(serviceFacility);
   const lowercaseLabel = getActorTypeLabel(actorType).toLowerCase();
   const label = props.label ?? getActorTypeLabel(actorType);
