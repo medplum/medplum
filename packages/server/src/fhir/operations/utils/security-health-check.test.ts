@@ -427,18 +427,6 @@ describe('security health check', () => {
     ]);
   });
 
-  test('partial coverage is reported last and names only the areas', () => {
-    const input = projectInput([member('x1', 'Practitioner/pr1')]);
-    expect(analyzeProjectSecurity({ ...input, uncheckedAreas: ['clients', 'staff-emails'] })).toMatchObject([
-      { code: 'no-policy' },
-      {
-        code: 'partial-coverage',
-        severity: 'low',
-        description: expect.stringMatching(/Not fully checked: client applications, staff email addresses\.$/),
-      },
-    ]);
-  });
-
   test.each<[string, AccessPolicy['resource'], string[]]>([
     ['required field', [{ resourceType: 'AccessPolicy', hiddenFields: ['ipAccessRule'] }], ['AccessPolicy']],
     [

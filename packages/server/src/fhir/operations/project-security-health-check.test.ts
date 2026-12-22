@@ -17,6 +17,7 @@ import type {
 } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
+import type { Test } from 'supertest';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
@@ -28,14 +29,29 @@ import { MAX_FILTERED_SEARCH_PAGES, SECURITY_REPORT_TYPE } from './project-secur
 import type { SecurityReport } from './utils/security-health-check';
 import { SECRET_MAX_AGE_DAYS } from './utils/security-health-check';
 
+type TestUserOptions = { accessPolicy?: AccessPolicy; scope?: string };
+
 const app = express();
 
-async function runCheck(projectId: string, accessToken: string): Promise<AsyncJob> {
-  const res = await request(app)
+function postCheck(projectId: string, accessToken: string): Test {
+  return request(app)
     .post(`/fhir/R4/Project/${projectId}/$security-health-check`)
     .set('Authorization', `Bearer ${accessToken}`);
+}
+
+async function runCheck(projectId: string, accessToken: string): Promise<AsyncJob> {
+  const res = await postCheck(projectId, accessToken);
   expect(res.status).toBe(202);
-  return waitForAsyncJob(res.headers['content-location'], app, accessToken);
+  const job = await waitForAsyncJob(res.headers['content-location'], app, accessToken);
+  expect(job.status).toBe('completed');
+  return job;
+}
+
+async function addAdmin(project: WithId<Project>, options?: TestUserOptions): Promise<string> {
+  const { accessToken, membership } = await withTestContext(() => addTestUser(project, options));
+  const systemRepo = await getProjectSystemRepo(project);
+  await systemRepo.updateResource<ProjectMembership>({ ...membership, admin: true });
+  return accessToken;
 }
 
 async function readSavedBinary(projectId: string, job: AsyncJob): Promise<WithId<Binary>> {
@@ -157,7 +173,6 @@ describe('Project $security-health-check', () => {
 
   test('Reports findings, admins and clients', async () => {
     const job = await runCheck(project.id, adminToken);
-    expect(job.status).toBe('completed');
     const report = await readSavedReport(project.id, job);
     expect(report.secretMaxAgeDays).toBe(SECRET_MAX_AGE_DAYS);
 
@@ -202,7 +217,6 @@ describe('Project $security-health-check', () => {
 
   test('Report attachment is readable by the project admins only', async () => {
     const job = await runCheck(project.id, adminToken);
-    expect(job.status).toBe('completed');
     const binary = await readSavedBinary(project.id, job);
     expect(binary.securityContext?.reference).toBe(`ProjectMembership/${adminMembership.id}`);
 
@@ -241,7 +255,6 @@ describe('Project $security-health-check', () => {
       createTestProject({ superAdmin: true, withAccessToken: true, membership: { admin: true } })
     );
     const job = await runCheck(project.id, superAdmin.accessToken);
-    expect(job.status).toBe('completed');
     const report = await readSavedReport(project.id, job);
     expect(report.clients).toHaveLength(1);
     expect(report.findings.filter((f) => f.code === 'partial-coverage')).toHaveLength(0);
@@ -251,28 +264,23 @@ describe('Project $security-health-check', () => {
   });
 
   test('Report covers only what the caller can read, and says which areas were not checked', async () => {
-    const { accessToken, staffEmail } = await withTestContext(async () => {
-      const systemRepo = await getProjectSystemRepo(project);
-      const staff = await addTestUser(project);
-      const staffEmail = `${randomUUID()}@gmail.com`;
-      await systemRepo.updateResource<User>({ ...staff.user, email: staffEmail });
-      const limited = await addTestUser(project, {
-        accessPolicy: {
-          resourceType: 'AccessPolicy',
-          resource: [
-            { resourceType: 'AsyncJob' },
-            { resourceType: 'DocumentReference' },
-            { resourceType: 'Binary' },
-            { resourceType: 'Practitioner' },
-          ],
-        },
-      });
-      await systemRepo.updateResource<ProjectMembership>({ ...limited.membership, admin: true });
-      return { accessToken: limited.accessToken, staffEmail };
+    const staff = await withTestContext(() => addTestUser(project));
+    const systemRepo = await getProjectSystemRepo(project);
+    const staffEmail = `${randomUUID()}@gmail.com`;
+    await systemRepo.updateResource<User>({ ...staff.user, email: staffEmail });
+    const accessToken = await addAdmin(project, {
+      accessPolicy: {
+        resourceType: 'AccessPolicy',
+        resource: [
+          { resourceType: 'AsyncJob' },
+          { resourceType: 'DocumentReference' },
+          { resourceType: 'Binary' },
+          { resourceType: 'Practitioner' },
+        ],
+      },
     });
 
     const job = await runCheck(project.id, accessToken);
-    expect(job.status).toBe('completed');
     const report = await readSavedReport(project.id, job);
     const text = JSON.stringify(report);
     expect(report.clients[0].name).toBe(report.clients[0].profile.reference);
@@ -280,98 +288,63 @@ describe('Project $security-health-check', () => {
     expect(text).not.toContain(staffEmail);
     expect(report.findings.at(-1)).toMatchObject({
       code: 'partial-coverage',
+      severity: 'low',
+      title: 'This check did not cover the whole project',
       description: expect.stringMatching(/Not fully checked: client applications, staff email addresses\.$/),
     });
     expect(await getBinaryStatus(await readSavedBinary(project.id, job), accessToken)).toBe(200);
   });
 
-  test('Admins limited to some memberships can run the check and open their report', async () => {
-    const { accessToken } = await withTestContext(async () => {
-      const systemRepo = await getProjectSystemRepo(project);
-      const limited = await addTestUser(project, {
-        accessPolicy: {
-          resourceType: 'AccessPolicy',
-          resource: [
-            { resourceType: '*' },
-            {
-              resourceType: 'ProjectMembership',
-              criteria: 'ProjectMembership?profile-type=Practitioner&admin:not=true',
-              interaction: ['read', 'vread', 'history', 'search', 'update', 'delete'],
-              readonlyFields: ['admin', 'accessPolicy', 'access'],
-            },
-            { resourceType: 'AccessPolicy', readonly: true },
-          ],
-        },
-      });
-      await systemRepo.updateResource<ProjectMembership>({ ...limited.membership, admin: true });
-      return limited;
+  test('Admins who cannot read their own membership can open their report', async () => {
+    const original = Repository.prototype.canPerformInteraction;
+    const canPerform = vi.spyOn(Repository.prototype, 'canPerformInteraction').mockImplementation(function (
+      this: Repository,
+      interaction,
+      resource
+    ) {
+      return resource.resourceType === 'ProjectMembership' ? undefined : original.call(this, interaction, resource);
     });
-    const job = await runCheck(project.id, accessToken);
-    expect(job.status).toBe('completed');
-    const binary = await readSavedBinary(project.id, job);
-    expect(await getBinaryStatus(binary, accessToken)).toBe(200);
+    try {
+      const binary = await readSavedBinary(project.id, await runCheck(project.id, adminToken));
+      expect(binary.securityContext?.reference).toBe(`Project/${project.id}`);
+      expect(await getBinaryStatus(binary, adminToken)).toBe(200);
+    } finally {
+      canPerform.mockRestore();
+    }
   });
 
   test('Reports client secrets hidden from the caller as not checked', async () => {
-    const { accessToken } = await withTestContext(async () => {
-      const systemRepo = await getProjectSystemRepo(project);
-      const limited = await addTestUser(project, {
-        accessPolicy: {
-          resourceType: 'AccessPolicy',
-          resource: [
-            { resourceType: 'ClientApplication', hiddenFields: ['secret'], interaction: ['read', 'search'] },
-            { resourceType: '*' },
-          ],
-        },
-      });
-      await systemRepo.updateResource<ProjectMembership>({ ...limited.membership, admin: true });
-      return limited;
+    const accessToken = await addAdmin(project, {
+      accessPolicy: {
+        resourceType: 'AccessPolicy',
+        resource: [
+          { resourceType: 'ClientApplication', hiddenFields: ['secret'], interaction: ['read', 'search'] },
+          { resourceType: '*' },
+        ],
+      },
     });
     const job = await runCheck(project.id, accessToken);
-    expect(job.status).toBe('completed');
     const report = await readSavedReport(project.id, job);
     expect(report.clients[0].secretAgeDays).toBeUndefined();
     expect(report.findings.at(-1)?.description).toContain('client secret ages');
   });
 
   test('Reports a minimum secret age when the caller cannot read client history', async () => {
-    const { accessToken } = await withTestContext(async () => {
-      const systemRepo = await getProjectSystemRepo(project);
-      const limited = await addTestUser(project, {
-        accessPolicy: {
-          resourceType: 'AccessPolicy',
-          resource: [
-            { resourceType: 'ClientApplication', interaction: ['read', 'search'] },
-            { resourceType: 'AsyncJob' },
-            { resourceType: 'DocumentReference' },
-            { resourceType: 'Binary' },
-          ],
-        },
-      });
-      await systemRepo.updateResource<ProjectMembership>({ ...limited.membership, admin: true });
-      return limited;
+    const accessToken = await addAdmin(project, {
+      accessPolicy: {
+        resourceType: 'AccessPolicy',
+        resource: [
+          { resourceType: 'ClientApplication', interaction: ['read', 'search'] },
+          { resourceType: 'AsyncJob' },
+          { resourceType: 'DocumentReference' },
+          { resourceType: 'Binary' },
+        ],
+      },
     });
     const job = await runCheck(project.id, accessToken);
-    expect(job.status).toBe('completed');
     const report = await readSavedReport(project.id, job);
     expect(report.clients[0]).toMatchObject({ secretAgeDays: 0, secretAgeIsLowerBound: true });
     expect(report.findings.at(-1)?.description).toContain('client secret ages');
-  });
-
-  test('Scans for unresolved patient policies in full-size pages', async () => {
-    const search = vi.spyOn(Repository.prototype, 'search');
-    try {
-      const job = await runCheck(project.id, adminToken);
-      expect(job.status).toBe('completed');
-      const unresolvedSearch = search.mock.calls
-        .map(([searchRequest]) => searchRequest)
-        .find((r) =>
-          r.filters?.some((f) => f.code === 'access-policy' && f.operator === Operator.MISSING && f.value === 'false')
-        );
-      expect(unresolvedSearch?.count).toBe(DEFAULT_MAX_SEARCH_COUNT);
-    } finally {
-      search.mockRestore();
-    }
   });
 
   test('Names profiles only from the project and its linked projects', async () => {
@@ -403,7 +376,6 @@ describe('Project $security-health-check', () => {
     });
 
     const job = await runCheck(project.id, adminToken);
-    expect(job.status).toBe('completed');
     const report = await readSavedReport(project.id, job);
     const titleOf = (membership: ProjectMembership): string | undefined =>
       report.findings.find((f) => f.membership?.reference === `ProjectMembership/${membership.id}`)?.title;
@@ -418,17 +390,11 @@ describe('Project $security-health-check', () => {
     try {
       vi.setSystemTime(start);
       const checked = await withTestContext(() => createTestProject({ withClient: true, membership: { admin: true } }));
-      const systemRepo = await getProjectSystemRepo(checked.project);
-      const addAdmin = async (): Promise<string> => {
-        const { accessToken, membership } = await withTestContext(() => addTestUser(checked.project));
-        await systemRepo.updateResource<ProjectMembership>({ ...membership, admin: true });
-        return accessToken;
-      };
 
       vi.setSystemTime(start + 200 * day);
       const rotateRes = await request(app)
         .post(`/fhir/R4/ClientApplication/${checked.client.id}/$rotate-secret`)
-        .set('Authorization', `Bearer ${await addAdmin()}`)
+        .set('Authorization', `Bearer ${await addAdmin(checked.project)}`)
         .set('Content-Type', ContentType.FHIR_JSON)
         .send({
           resourceType: 'Parameters',
@@ -438,8 +404,7 @@ describe('Project $security-health-check', () => {
       expect((rotateRes.body as ClientApplication).meta?.lastUpdated).toBe(new Date(start + 200 * day).toISOString());
 
       vi.setSystemTime(start + 210 * day);
-      const job = await runCheck(checked.project.id, await addAdmin());
-      expect(job.status).toBe('completed');
+      const job = await runCheck(checked.project.id, await addAdmin(checked.project));
       const report = await readSavedReport(checked.project.id, job);
       expect(report.clients).toEqual([expect.objectContaining({ secretAgeDays: 10 })]);
       expect(report.findings.filter((f) => f.code === 'client-secret-age')).toHaveLength(0);
@@ -448,9 +413,9 @@ describe('Project $security-health-check', () => {
     }
   });
 
-  test('Reports an incomplete scan for unresolved patient policies', async () => {
+  test('Scans for unresolved patient policies in full-size pages and reports an incomplete scan', async () => {
     const original = Repository.prototype.search;
-    let filteredPages = 0;
+    const pageSizes: (number | undefined)[] = [];
     const search = vi.spyOn(Repository.prototype, 'search').mockImplementation(async function (
       this: Repository,
       searchRequest
@@ -461,7 +426,7 @@ describe('Project $security-health-check', () => {
       if (!isFilteredScan) {
         return original.call(this, searchRequest);
       }
-      filteredPages++;
+      pageSizes.push(searchRequest.count);
       return {
         resourceType: 'Bundle',
         type: 'searchset',
@@ -471,8 +436,8 @@ describe('Project $security-health-check', () => {
     });
     try {
       const job = await runCheck(project.id, adminToken);
-      expect(job.status).toBe('completed');
-      expect(filteredPages).toBe(MAX_FILTERED_SEARCH_PAGES);
+      expect(pageSizes).toHaveLength(MAX_FILTERED_SEARCH_PAGES);
+      expect(pageSizes[0]).toBe(DEFAULT_MAX_SEARCH_COUNT);
       const report = await readSavedReport(project.id, job);
       expect(report.findings.filter((f) => f.code === 'patient-policy-unresolved')).toEqual([
         expect.objectContaining({ title: 'Not every patient access policy was evaluated', severity: 'medium' }),
@@ -482,16 +447,19 @@ describe('Project $security-health-check', () => {
     }
   });
 
-  test('Forbidden for admins who cannot read saved reports', async () => {
-    const { accessToken, membership } = await withTestContext(() =>
-      addTestUser(project, { accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'Patient' }] } })
-    );
-    const systemRepo = await getProjectSystemRepo(project);
-    await systemRepo.updateResource<ProjectMembership>({ ...membership, admin: true });
-    const res = await request(app)
-      .post(`/fhir/R4/Project/${project.id}/$security-health-check`)
-      .set('Authorization', `Bearer ${accessToken}`);
-    expect(res.status).toBe(403);
+  test('Forbidden for non-admins', async () => {
+    const { accessToken } = await withTestContext(() => addTestUser(project));
+    expect((await postCheck(project.id, accessToken)).status).toBe(403);
+  });
+
+  test.each<[string, TestUserOptions]>([
+    [
+      'who cannot read saved reports',
+      { accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'AsyncJob' }] } },
+    ],
+    ['with SMART resource scopes', { scope: 'openid user/AsyncJob.cruds user/DocumentReference.rs user/Binary.rs' }],
+  ])('Forbidden for admins %s', async (_name, options) => {
+    expect((await postCheck(project.id, await addAdmin(project, options))).status).toBe(403);
   });
 
   test('Forbidden for admins whose access policy hides fields the checks need', async () => {
@@ -500,9 +468,7 @@ describe('Project $security-health-check', () => {
       resource: [{ resourceType: 'ProjectMembership', hiddenFields: ['accessPolicy'] }],
     });
     try {
-      const res = await request(app)
-        .post(`/fhir/R4/Project/${project.id}/$security-health-check`)
-        .set('Authorization', `Bearer ${adminToken}`);
+      const res = await postCheck(project.id, adminToken);
       expect(res.status).toBe(403);
       expect(res.body.issue[0].details.text).toBe(
         'Your access policy hides fields that this check needs on ProjectMembership. Ask a project admin with full access to run it.'
@@ -512,31 +478,9 @@ describe('Project $security-health-check', () => {
     }
   });
 
-  test('Forbidden for non-admins', async () => {
-    const { accessToken } = await withTestContext(() => addTestUser(project));
-    const res = await request(app)
-      .post(`/fhir/R4/Project/${project.id}/$security-health-check`)
-      .set('Authorization', `Bearer ${accessToken}`);
-    expect(res.status).toBe(403);
-  });
-
-  test('Forbidden for admins with SMART resource scopes', async () => {
-    const { accessToken, membership } = await withTestContext(() =>
-      addTestUser(project, { scope: 'openid user/Observation.rs' })
-    );
-    const systemRepo = await getProjectSystemRepo(project);
-    await systemRepo.updateResource<ProjectMembership>({ ...membership, admin: true });
-    const res = await request(app)
-      .post(`/fhir/R4/Project/${project.id}/$security-health-check`)
-      .set('Authorization', `Bearer ${accessToken}`);
-    expect(res.status).toBe(403);
-  });
-
   test('Forbidden for another project', async () => {
     const other = await withTestContext(() => createTestProject());
-    const res = await request(app)
-      .post(`/fhir/R4/Project/${other.project.id}/$security-health-check`)
-      .set('Authorization', `Bearer ${adminToken}`);
+    const res = await postCheck(other.project.id, adminToken);
     expect(res.status).toBe(403);
   });
 });

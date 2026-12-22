@@ -22,11 +22,9 @@ import type {
   Binary,
   Bot,
   Bundle,
-  BundleEntry,
   ClientApplication,
   CodeableConcept,
   DocumentReference,
-  OperationOutcome,
   Parameters,
   Patient,
   Practitioner,
@@ -53,7 +51,6 @@ import type {
   SecretRotation,
   SecurityCheckInput,
   SecurityReport,
-  UncheckedArea,
 } from './utils/security-health-check';
 import {
   analyzeProjectSecurity,
@@ -109,74 +106,43 @@ const operation = makeOperationDefinition(
  * Handles `POST /Project/:id/$security-health-check`.
  * Starts an AsyncJob that reviews the project's memberships, clients and access policies against recommended
  * security practices and saves the result as a report.
- * Everything in the report is read with the caller's own access, so it never shows data the caller cannot read. When
- * that access does not cover the whole project, the report says which areas were not fully checked.
- * The saved report can be opened by the caller, and by anyone who can read the caller's membership.
- * The job output holds only a reference to the saved DocumentReference, because AsyncJob readers are not limited
- * to project admins.
+ * Everything in the report is read with the caller's own access. When that does not cover the whole project, the
+ * report says which areas were not fully checked.
+ * The saved report can be opened by those who can read the caller's membership. A caller who cannot read it gets a
+ * report that the project's admins can open.
+ * The job output holds only a reference to it, because AsyncJob readers are not limited to project admins.
  * Admins whose access policy hides fields the checks need are refused, because the report would have false findings.
  * @param req - The FHIR request.
  * @returns Accepted, with the AsyncJob status URL.
  */
 export async function projectSecurityHealthCheckHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
-  if (!canCheckProject(req.params.id)) {
+  const projectId = req.params.id;
+  if (!canCheckProject(projectId)) {
     return [forbidden];
   }
 
   const hiddenTypes = ctx.repo.isSuperAdmin() ? [] : getTypesHidingRequiredFields(ctx.repo.effectiveAccessPolicy());
   if (hiddenTypes.length > 0) {
-    return [hiddenFieldsOutcome(hiddenTypes)];
+    const text = `Your access policy hides fields that this check needs on ${hiddenTypes.join(' and ')}. Ask a project admin with full access to run it.`;
+    return [{ ...forbidden, issue: [{ severity: 'error', code: 'forbidden', details: { text } }] }];
   }
 
   await ctx.fhirRateLimiter?.recordSearch();
 
-  const projectId = req.params.id;
-  const author = isReference<Practitioner>(ctx.profile, 'Practitioner')
-    ? { reference: ctx.profile.reference }
-    : undefined;
   const caller = ctx.membership;
   const { baseUrl } = getConfig();
   const exec = new AsyncJobExecutor(ctx.repo);
   await exec.init(concatUrls(baseUrl, 'fhir/R4' + req.pathname));
   exec.start(async (): Promise<Parameters> => {
-    const doc = await runSecurityHealthCheck(exec.repo, projectId, caller, author);
+    const systemRepo = await getProjectSystemRepo(projectId);
+    const project = await exec.repo.readResource<Project>('Project', projectId);
+    const input = await loadSecurityCheckInput(exec.repo, systemRepo, project);
+    const canReadCaller = exec.repo.canPerformInteraction(AccessPolicyInteraction.READ, caller);
+    const doc = await saveReport(systemRepo, input, caller, createReference(canReadCaller ? caller : project));
     return buildOutputParameters(operation, { report: createReference(doc) });
   });
   return [accepted(exec.getContentLocation(baseUrl))];
-}
-
-function hiddenFieldsOutcome(resourceTypes: string[]): OperationOutcome {
-  const text = `Your access policy hides fields that this check needs on ${resourceTypes.join(' and ')}. Ask a project admin with full access to run it.`;
-  return { ...forbidden, issue: [{ severity: 'error', code: 'forbidden', details: { text } }] };
-}
-
-/**
- * Runs the security health check for a project and saves the report.
- * The report is written by the system repository, because the app only trusts reports whose author is the server.
- * @param repo - The caller's repository.
- * @param projectId - The project to check.
- * @param caller - The membership of the user who started the check.
- * @param author - The Practitioner who started the check, if any.
- * @returns The saved report's DocumentReference.
- */
-async function runSecurityHealthCheck(
-  repo: Repository,
-  projectId: string,
-  caller: WithId<ProjectMembership>,
-  author: Reference<Practitioner> | undefined
-): Promise<WithId<DocumentReference>> {
-  const systemRepo = await getProjectSystemRepo(projectId);
-  const project = await repo.readResource<Project>('Project', projectId);
-  const input = await loadSecurityCheckInput(repo, systemRepo, project);
-  const report: SecurityReport = {
-    checkedAt: input.now.toISOString(),
-    secretMaxAgeDays: SECRET_MAX_AGE_DAYS,
-    findings: analyzeProjectSecurity(input),
-    admins: listAdmins(input),
-    clients: listClients(input),
-  };
-  return saveReport(systemRepo, project, report, createReference(caller), author);
 }
 
 /**
@@ -187,43 +153,45 @@ async function runSecurityHealthCheck(
  * @returns True if the caller may check the project.
  */
 function canCheckProject(projectId: string): boolean {
-  const ctx = getAuthenticatedContext();
-  if (hasSmartResourceScopes(ctx.login)) {
+  const { login, project, repo } = getAuthenticatedContext();
+  if (hasSmartResourceScopes(login)) {
     return false;
   }
-  if (ctx.repo.isSuperAdmin()) {
-    return true;
-  }
   return (
-    ctx.repo.isProjectAdmin() &&
-    projectId === ctx.project.id &&
-    ctx.repo.supportsInteraction(AccessPolicyInteraction.READ, 'DocumentReference') &&
-    ctx.repo.supportsInteraction(AccessPolicyInteraction.READ, 'Binary')
+    repo.isSuperAdmin() ||
+    (repo.isProjectAdmin() &&
+      projectId === project.id &&
+      repo.supportsInteraction(AccessPolicyInteraction.READ, 'DocumentReference') &&
+      repo.supportsInteraction(AccessPolicyInteraction.READ, 'Binary'))
   );
 }
 
 /**
- * Saves a report as a DocumentReference with a JSON attachment.
- * The attachment Binary is readable only by the caller and those who can read `securityContext`. The DocumentReference
- * holds no findings.
+ * Analyzes the project and saves the report as a DocumentReference with a JSON attachment.
+ * It is written with system access, because the app only trusts reports whose author is the server.
+ * The findings are only in the attachment, which is limited by its `securityContext`.
  * @param systemRepo - The system repository.
- * @param project - The checked project.
- * @param report - The report.
- * @param securityContext - The caller's membership.
- * @param author - The Practitioner who ran the check, if any.
+ * @param input - The project resources to analyze.
+ * @param caller - The membership of the user who started the check.
+ * @param securityContext - The resource whose readers can open the attachment.
  * @returns The saved DocumentReference.
  */
 async function saveReport(
   systemRepo: SystemRepository,
-  project: WithId<Project>,
-  report: SecurityReport,
-  securityContext: Reference<ProjectMembership>,
-  author: Reference<Practitioner> | undefined
+  input: SecurityCheckInput,
+  caller: WithId<ProjectMembership>,
+  securityContext: Reference
 ): Promise<WithId<DocumentReference>> {
-  const meta = { project: project.id };
-  const { checkedAt } = report;
+  const meta = { project: input.project.id };
+  const checkedAt = input.now.toISOString();
   const filename = `security-health-check-${checkedAt.slice(0, 10)}.json`;
-  const content = JSON.stringify(report);
+  const content = JSON.stringify({
+    checkedAt,
+    secretMaxAgeDays: SECRET_MAX_AGE_DAYS,
+    findings: analyzeProjectSecurity(input),
+    admins: listAdmins(input),
+    clients: listClients(input),
+  } satisfies SecurityReport);
   const binary = await systemRepo.createResource<Binary>({
     resourceType: 'Binary',
     meta,
@@ -237,7 +205,9 @@ async function saveReport(
     status: 'current',
     type: SECURITY_REPORT_TYPE,
     date: checkedAt,
-    author: author ? [author] : undefined,
+    author: isReference<Practitioner>(caller.profile, 'Practitioner')
+      ? [{ reference: caller.profile.reference }]
+      : undefined,
     content: [
       {
         attachment: {
@@ -252,40 +222,32 @@ async function saveReport(
   });
 }
 
-/**
- * Loads the project resources to analyze, with the caller's access.
- * @param repo - The caller's repository.
- * @param systemRepo - The system repository, used only to learn whether the caller's access hides anything.
- * @param project - The checked project.
- * @returns The input to the security analysis.
- */
+function equals(code: string, value: string): Filter {
+  return { code, operator: Operator.EQUALS, value };
+}
+
 async function loadSecurityCheckInput(
   repo: Repository,
   systemRepo: SystemRepository,
   project: WithId<Project>
 ): Promise<SecurityCheckInput> {
-  const projectIds = [project.id, ...(project.link?.map((l) => resolveId(l.project)) ?? [])].filter(
-    (id): id is string => !!id
-  );
-  const projectFilter: Filter = { code: 'project', operator: Operator.EQUALS, value: getReferenceString(project) };
+  const projectIds = [project.id, ...(project.link?.map((l) => resolveId(l.project)) ?? [])].filter(Boolean);
+  const memberFilter = equals('project', getReferenceString(project));
+  const projectFilter = equals('_project', project.id);
 
   const [memberships, patientAdmins, accessPolicies, clients, bots] = await Promise.all([
     searchAll<ProjectMembership>(repo, 'ProjectMembership', [
-      projectFilter,
+      memberFilter,
       { code: 'profile-type', operator: Operator.NOT, value: 'Patient' },
     ]),
     searchAll<ProjectMembership>(repo, 'ProjectMembership', [
-      projectFilter,
-      { code: 'profile-type', operator: Operator.EQUALS, value: 'Patient' },
-      { code: 'admin', operator: Operator.EQUALS, value: 'true' },
+      memberFilter,
+      equals('profile-type', 'Patient'),
+      equals('admin', 'true'),
     ]),
-    searchAll<AccessPolicy>(repo, 'AccessPolicy', [
-      { code: '_project', operator: Operator.EQUALS, value: projectIds.join(',') },
-    ]),
-    searchAll<ClientApplication>(repo, 'ClientApplication', [
-      { code: '_project', operator: Operator.EQUALS, value: project.id },
-    ]),
-    searchAll<Bot>(repo, 'Bot', [{ code: '_project', operator: Operator.EQUALS, value: project.id }]),
+    searchAll<AccessPolicy>(repo, 'AccessPolicy', [equals('_project', projectIds.join(','))]),
+    searchAll<ClientApplication>(repo, 'ClientApplication', [projectFilter]),
+    searchAll<Bot>(repo, 'Bot', [projectFilter]),
   ]);
 
   const wildcardPolicies = getWildcardPolicyIds(accessPolicies).map((id) => `AccessPolicy/${id}`);
@@ -294,18 +256,16 @@ async function loadSecurityCheckInput(
     await Promise.all([
       readStaffUsers(repo, memberships),
       getSecretRotationTimes(repo, clients),
-      searchActivePatientMemberships(repo, projectFilter, [
+      searchActivePatientMemberships(repo, [
+        memberFilter,
         { code: 'access-policy', operator: Operator.MISSING, value: 'true' },
       ]),
       wildcardPolicies.length > 0
-        ? searchActivePatientMemberships(repo, projectFilter, [
-            { code: 'access-policy', operator: Operator.EQUALS, value: wildcardPolicies.join(',') },
-          ])
+        ? searchActivePatientMemberships(repo, [memberFilter, equals('access-policy', wildcardPolicies.join(','))])
         : { memberships: [], hasMore: false },
       searchActivePatientMemberships(
         repo,
-        projectFilter,
-        [{ code: 'access-policy', operator: Operator.MISSING, value: 'false' }],
+        [memberFilter, { code: 'access-policy', operator: Operator.MISSING, value: 'false' }],
         (m) => getPolicyReferences(m).some((r) => !loadedPolicies.has(r.reference as string))
       ),
     ]);
@@ -318,27 +278,20 @@ async function loadSecurityCheckInput(
     ...patientsWithUnresolvedPolicy.memberships,
   ]);
 
-  const uncheckedAreas = await findUncheckedAreas(repo, systemRepo, project, {
-    memberships,
-    clients,
-    users,
-    secretRotations,
-  });
-
-  return {
+  const input = {
     project,
     memberships,
     accessPolicies,
     users,
     secretRotations,
-    names: getProfileNames(memberships, clients, bots, users, profiles),
+    names: getProfileNames(memberships, [...clients, ...bots], users, profiles),
     patientAdmins,
     patientsWithoutPolicy,
     patientsWithWildcardPolicy,
     patientsWithUnresolvedPolicy,
-    uncheckedAreas,
     now: new Date(),
   };
+  return { ...input, uncheckedAreas: await findUncheckedAreas(repo, systemRepo, input, clients) };
 }
 
 /**
@@ -348,94 +301,65 @@ async function loadSecurityCheckInput(
  * Hidden Bots and person profiles are left out on purpose: they only change the names shown, not the findings.
  * @param repo - The caller's repository.
  * @param systemRepo - The system repository.
- * @param project - The checked project.
- * @param loaded - What the caller could read.
- * @param loaded.memberships - The project's non-Patient memberships.
- * @param loaded.clients - The project's client applications.
- * @param loaded.users - The project's staff users.
- * @param loaded.secretRotations - When each client's current secret was set.
- * @returns The areas that were not fully checked.
+ * @param input - What the caller could read.
+ * @param clients - The client applications the caller could read.
+ * @returns The names of the areas that were not fully checked.
  */
 async function findUncheckedAreas(
   repo: Repository,
   systemRepo: SystemRepository,
-  project: WithId<Project>,
-  loaded: Pick<SecurityCheckInput, 'memberships' | 'users' | 'secretRotations'> & {
-    clients: WithId<ClientApplication>[];
-  }
-): Promise<UncheckedArea[]> {
+  input: Omit<SecurityCheckInput, 'uncheckedAreas'>,
+  clients: WithId<ClientApplication>[]
+): Promise<string[]> {
   if (repo.isSuperAdmin()) {
     return [];
   }
   const hidesAny = async (resourceType: ResourceType, filter: Filter): Promise<boolean> => {
-    const [visible, total] = await Promise.all([
-      countResources(repo, resourceType, filter),
-      countResources(systemRepo, resourceType, filter),
+    const request: SearchRequest = { resourceType, filters: [filter], count: 0, total: 'accurate' };
+    const canSearch = repo.supportsInteraction(AccessPolicyInteraction.SEARCH, resourceType);
+    const [visible, stored] = await Promise.all([
+      canSearch ? repo.search(request) : undefined,
+      systemRepo.search(request),
     ]);
-    return visible < total;
+    return (visible?.total ?? 0) < (stored.total ?? 0);
   };
-  const projectFilter: Filter = { code: '_project', operator: Operator.EQUALS, value: project.id };
-  const [members, accessPolicies, clients, secrets] = await Promise.all([
-    hidesAny('ProjectMembership', {
-      code: 'project',
-      operator: Operator.EQUALS,
-      value: getReferenceString(project),
-    }),
+  const hidesAnySecret = async (): Promise<boolean> => {
+    const references = clients.filter((c) => !getSecretValue(c)).map((c) => createReference(c));
+    const stored = references.length > 0 ? await systemRepo.readReferences(references) : [];
+    return stored.some((c) => !(c instanceof Error) && !!getSecretValue(c));
+  };
+  const projectFilter = equals('_project', input.project.id as string);
+  const [members, accessPolicies, clientApplications, secrets] = await Promise.all([
+    hidesAny('ProjectMembership', equals('project', getReferenceString(input.project as WithId<Project>))),
     hidesAny('AccessPolicy', projectFilter),
     hidesAny('ClientApplication', projectFilter),
-    hidesAnySecret(systemRepo, loaded.clients),
+    hidesAnySecret(),
   ]);
-  const historyDenied = [...loaded.secretRotations.values()].some((rotation) => rotation.historyDenied);
-  const areas: [UncheckedArea, boolean][] = [
-    ['members', members],
-    ['access-policies', accessPolicies],
-    ['clients', clients],
-    ['client-secrets', secrets || historyDenied],
-    ['staff-emails', loaded.users.filter((u) => u.email).length < getStaffUserIds(loaded.memberships).length],
+  const areas: [string, boolean][] = [
+    ['project members', members],
+    ['access policies', accessPolicies],
+    ['client applications', clientApplications],
+    ['client secret ages', secrets || [...input.secretRotations.values()].some((r) => r.historyDenied)],
+    ['staff email addresses', input.users.filter((u) => u.email).length < getStaffUserIds(input.memberships).length],
   ];
   return areas.filter(([, unchecked]) => unchecked).map(([area]) => area);
 }
 
-async function countResources(repo: Repository, resourceType: ResourceType, filter: Filter): Promise<number> {
-  if (!repo.supportsInteraction(AccessPolicyInteraction.SEARCH, resourceType)) {
-    return 0;
-  }
-  const bundle = await repo.search({ resourceType, filters: [filter], count: 0, total: 'accurate' });
-  return bundle.total ?? 0;
-}
-
-async function hidesAnySecret(systemRepo: SystemRepository, clients: WithId<ClientApplication>[]): Promise<boolean> {
-  const references = clients.filter((client) => !getSecretValue(client)).map((client) => createReference(client));
-  if (references.length === 0) {
-    return false;
-  }
-  const stored = await systemRepo.readReferences<ClientApplication>(references);
-  return stored.some((client) => !(client instanceof Error) && !!getSecretValue(client));
-}
-
-/**
- * Loads every matching resource the caller can read, following cursor pagination.
- * @param repo - The caller's repository.
- * @param resourceType - The resource type to search.
- * @param filters - The search filters.
- * @returns All matching resources, or none when the caller cannot search the resource type.
- */
 async function searchAll<T extends Resource>(
   repo: Repository,
   resourceType: T['resourceType'],
   filters: Filter[]
 ): Promise<WithId<T>[]> {
-  if (!repo.supportsInteraction(AccessPolicyInteraction.SEARCH, resourceType)) {
-    return [];
-  }
   const results: WithId<T>[] = [];
-  await repo.processAllResources<T>(
-    { resourceType, filters, sortRules: [{ code: '_lastUpdated' }], count: DEFAULT_MAX_SEARCH_COUNT },
-    (resource) => {
-      results.push(resource);
-      return Promise.resolve();
-    }
-  );
+  if (repo.supportsInteraction(AccessPolicyInteraction.SEARCH, resourceType)) {
+    await repo.processAllResources<T>(
+      { resourceType, filters, sortRules: [{ code: '_lastUpdated' }], count: DEFAULT_MAX_SEARCH_COUNT },
+      (resource) => {
+        results.push(resource);
+        return Promise.resolve();
+      }
+    );
+  }
   return results;
 }
 
@@ -444,8 +368,7 @@ async function searchAll<T extends Resource>(
  * It asks for one extra row to learn whether more exist, so no count query runs.
  * `active:not=false` also matches memberships where `active` is unset, which count as active.
  * @param repo - The caller's repository.
- * @param projectFilter - The filter for the project's memberships.
- * @param filters - The access policy filters.
+ * @param filters - The project and access policy filters.
  * @param keep - Keeps only the memberships it accepts, paging on in full-size pages until enough are found or
  * `MAX_FILTERED_SEARCH_PAGES` pages have been read.
  * @returns Up to `MAX_FINDINGS_PER_CHECK` memberships, whether the search found more, and whether it stopped before
@@ -453,7 +376,6 @@ async function searchAll<T extends Resource>(
  */
 async function searchActivePatientMemberships(
   repo: Repository,
-  projectFilter: Filter,
   filters: Filter[],
   keep?: (membership: ProjectMembership) => boolean
 ): Promise<PatientSearchResult> {
@@ -464,10 +386,9 @@ async function searchActivePatientMemberships(
   let searchRequest: SearchRequest<ProjectMembership> | undefined = {
     resourceType: 'ProjectMembership',
     filters: [
-      projectFilter,
-      { code: 'profile-type', operator: Operator.EQUALS, value: 'Patient' },
-      { code: 'active', operator: Operator.NOT, value: 'false' },
       ...filters,
+      equals('profile-type', 'Patient'),
+      { code: 'active', operator: Operator.NOT, value: 'false' },
     ],
     sortRules: [{ code: '_lastUpdated' }],
     count: keep ? DEFAULT_MAX_SEARCH_COUNT : MAX_FINDINGS_PER_CHECK + 1,
@@ -490,18 +411,12 @@ async function searchActivePatientMemberships(
   };
 }
 
-/**
- * Finds the User of each staff membership. Server-scoped users belong to no project, so project admins cannot find them.
- * @param repo - The caller's repository.
- * @param memberships - The project's memberships.
- * @returns The staff users the caller can read.
- */
 async function readStaffUsers(repo: Repository, memberships: ProjectMembership[]): Promise<User[]> {
   const ids = getStaffUserIds(memberships);
   const users: User[] = [];
   for (let i = 0; i < ids.length; i += USER_SEARCH_CHUNK_SIZE) {
-    const value = ids.slice(i, i + USER_SEARCH_CHUNK_SIZE).join(',');
-    users.push(...(await searchAll<User>(repo, 'User', [{ code: '_id', operator: Operator.EQUALS, value }])));
+    const chunk = ids.slice(i, i + USER_SEARCH_CHUNK_SIZE);
+    users.push(...(await searchAll<User>(repo, 'User', [equals('_id', chunk.join(','))])));
   }
   return users;
 }
@@ -514,30 +429,18 @@ function getStaffUserIds(memberships: ProjectMembership[]): string[] {
   return [...new Set(ids)];
 }
 
-/**
- * Reads the current Patient, Practitioner and RelatedPerson profile of each membership.
- * @param repo - The caller's repository.
- * @param memberships - The memberships to read profiles for.
- * @returns The profiles the caller can read.
- */
 async function readPersonProfiles(
   repo: Repository,
   memberships: ProjectMembership[]
 ): Promise<WithId<PersonProfile>[]> {
-  const readableTypes = new Set<string>(
-    PERSON_PROFILE_TYPES.filter((t) => repo.supportsInteraction(AccessPolicyInteraction.READ, t))
+  const readableTypes = PERSON_PROFILE_TYPES.filter((t) => repo.supportsInteraction(AccessPolicyInteraction.READ, t));
+  const references = new Set(
+    memberships.map((m) => m.profile.reference).filter((ref) => readableTypes.some((t) => ref?.startsWith(`${t}/`)))
   );
-  const references = [
-    ...new Set(
-      memberships
-        .map((m) => m.profile.reference)
-        .filter((ref): ref is string => !!ref && readableTypes.has(ref.split('/')[0]))
-    ),
-  ].map((reference): Reference<PersonProfile> => ({ reference }));
-  if (references.length === 0) {
+  if (references.size === 0) {
     return [];
   }
-  const results = await repo.readReferences<PersonProfile>(references);
+  const results = await repo.readReferences<PersonProfile>([...references].map((reference) => ({ reference })));
   return results.filter((r): r is WithId<PersonProfile> => !(r instanceof Error));
 }
 
@@ -545,60 +448,38 @@ async function readPersonProfiles(
  * Maps membership profile references to the profile's current name: the client or Bot name, the person profile's
  * name, or the staff User's name.
  * @param memberships - The project's memberships.
- * @param clients - The project's client applications.
- * @param bots - The project's Bots.
+ * @param apps - The project's client applications and Bots.
  * @param users - The project's staff users.
  * @param profiles - The memberships' current person profiles.
  * @returns Current names keyed by profile reference string.
  */
 function getProfileNames(
   memberships: ProjectMembership[],
-  clients: WithId<ClientApplication>[],
-  bots: WithId<Bot>[],
+  apps: WithId<ClientApplication | Bot>[],
   users: User[],
   profiles: WithId<PersonProfile>[]
 ): Map<string, string> {
-  const names = new Map<string, string>();
-  for (const resource of [...clients, ...bots]) {
-    if (resource.name) {
-      names.set(getReferenceString(resource), resource.name);
-    }
-  }
   const usersById = new Map(users.map((u) => [u.id, u]));
-  for (const membership of memberships) {
-    const user = usersById.get(resolveId(membership.user));
-    const name = user && ([user.firstName, user.lastName].filter(Boolean).join(' ') || user.email);
-    if (name && membership.profile.reference) {
-      names.set(membership.profile.reference, name);
-    }
-  }
-  for (const profile of profiles) {
-    const name = formatHumanName(profile.name?.[0]);
-    if (name) {
-      names.set(getReferenceString(profile), name);
-    }
-  }
-  return names;
+  const names: [string | undefined, string | undefined][] = [
+    ...apps.map((app): [string, string | undefined] => [getReferenceString(app), app.name]),
+    ...memberships.map((m): [string | undefined, string | undefined] => {
+      const user = usersById.get(resolveId(m.user));
+      return [m.profile.reference, [user?.firstName, user?.lastName].filter(Boolean).join(' ') || user?.email];
+    }),
+    ...profiles.map((p): [string, string] => [getReferenceString(p), formatHumanName(p.name?.[0])]),
+  ];
+  return new Map(names.filter((entry): entry is [string, string] => !!entry[0] && !!entry[1]));
 }
 
-/**
- * Finds when each client's current secret was set.
- * @param repo - The caller's repository.
- * @param clients - The project's client applications.
- * @returns Map of ClientApplication reference string to when the current secret was set.
- */
 async function getSecretRotationTimes(
   repo: Repository,
   clients: WithId<ClientApplication>[]
 ): Promise<Map<string, SecretRotation>> {
   const result = new Map<string, SecretRotation>();
-  const queue = clients.filter((client) => getSecretValue(client));
+  const queue = clients.filter((client) => getSecretValue(client) && client.meta?.lastUpdated);
   const worker = async (): Promise<void> => {
     for (let client = queue.shift(); client; client = queue.shift()) {
-      const rotation = await findSecretRotation(repo, client);
-      if (rotation) {
-        result.set(getReferenceString(client), rotation);
-      }
+      result.set(getReferenceString(client), await findSecretRotation(repo, client));
     }
   };
   await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_READS, queue.length) }, worker));
@@ -607,59 +488,39 @@ async function getSecretRotationTimes(
 
 /**
  * Pages back through a client's history to the first version holding its current secret.
- * If the caller cannot read the history, or the server refuses a deeper page, the oldest version seen is used and
- * marked `atLeast`.
+ * If the caller cannot read the history, or the server refuses a page after the first, the oldest version seen is used
+ * and marked `atLeast`.
  * @param repo - The caller's repository.
  * @param client - The client application.
  * @returns When the current secret was set.
  */
-async function findSecretRotation(
-  repo: Repository,
-  client: WithId<ClientApplication>
-): Promise<SecretRotation | undefined> {
-  let setAt = client.meta?.lastUpdated;
+async function findSecretRotation(repo: Repository, client: WithId<ClientApplication>): Promise<SecretRotation> {
+  let setAt = new Date(client.meta?.lastUpdated as string);
   if (!(await repo.canPerformInteractionById(AccessPolicyInteraction.HISTORY, 'ClientApplication', client.id))) {
-    const rotation = toSecretRotation(setAt, true);
-    return rotation && { ...rotation, historyDenied: true };
+    return { setAt, atLeast: true, historyDenied: true };
   }
   for (let offset = 0; ; offset += HISTORY_PAGE_SIZE) {
-    const entries = await readHistoryPage(repo, client, offset);
-    if (!entries) {
-      return toSecretRotation(setAt, true);
+    let history: Bundle<ClientApplication>;
+    try {
+      history = await repo.readHistory('ClientApplication', client.id, { limit: HISTORY_PAGE_SIZE, offset });
+    } catch (err) {
+      if (offset === 0) {
+        throw err;
+      }
+      return { setAt, atLeast: true };
     }
-    const versions = entries.map((e) => e.resource).filter((v): v is ClientApplication => !!v);
-    const changed = versions.findIndex((v) => getSecretValue(v) !== getSecretValue(client));
-    const holding = changed === -1 ? versions : versions.slice(0, changed);
-    setAt = holding.at(-1)?.meta?.lastUpdated ?? setAt;
-    if (changed !== -1 || entries.length < HISTORY_PAGE_SIZE) {
-      return toSecretRotation(setAt, false);
+    const entries = history.entry ?? [];
+    for (const { resource } of entries) {
+      if (resource && getSecretValue(resource) !== getSecretValue(client)) {
+        return { setAt, atLeast: false };
+      }
+      if (resource?.meta?.lastUpdated) {
+        setAt = new Date(resource.meta.lastUpdated);
+      }
     }
-  }
-}
-
-/**
- * Reads one page of a client's history, newest first.
- * @param repo - The caller's repository.
- * @param client - The client application.
- * @param offset - The number of versions to skip.
- * @returns The page's entries, or undefined when the server refuses a page after the first.
- */
-async function readHistoryPage(
-  repo: Repository,
-  client: WithId<ClientApplication>,
-  offset: number
-): Promise<BundleEntry<ClientApplication>[] | undefined> {
-  try {
-    const history = await repo.readHistory<ClientApplication>('ClientApplication', client.id, {
-      limit: HISTORY_PAGE_SIZE,
-      offset,
-    });
-    return history.entry ?? [];
-  } catch (err) {
-    if (offset === 0) {
-      throw err;
+    if (entries.length < HISTORY_PAGE_SIZE) {
+      return { setAt, atLeast: false };
     }
-    return undefined;
   }
 }
 
@@ -671,8 +532,4 @@ async function readHistoryPage(
  */
 function getSecretValue(client: ClientApplication): string | undefined {
   return client.secret;
-}
-
-function toSecretRotation(setAt: string | undefined, atLeast: boolean): SecretRotation | undefined {
-  return setAt ? { setAt: new Date(setAt), atLeast } : undefined;
 }

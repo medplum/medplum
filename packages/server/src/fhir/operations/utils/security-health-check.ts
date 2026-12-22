@@ -63,17 +63,6 @@ export interface PatientSearchResult {
   readonly incomplete?: boolean;
 }
 
-/** An area of the project the check can miss when the caller's access hides part of it. */
-export type UncheckedArea = 'members' | 'access-policies' | 'clients' | 'client-secrets' | 'staff-emails';
-
-const UNCHECKED_AREA_LABELS: Record<UncheckedArea, string> = {
-  members: 'project members',
-  'access-policies': 'access policies',
-  clients: 'client applications',
-  'client-secrets': 'client secret ages',
-  'staff-emails': 'staff email addresses',
-};
-
 /** The fields that lead to false findings when they are missing, such as reporting that a member has no access policy. */
 const REQUIRED_FIELDS: Partial<Record<ResourceType, string[]>> = {
   ProjectMembership: ['accessPolicy', 'access', 'active', 'admin', 'profile', 'user'],
@@ -102,7 +91,7 @@ export function getTypesHidingRequiredFields(accessPolicy: AccessPolicy | undefi
  * - `patientAdmins` are the project's Patient memberships with admin privileges, active or not.
  * - `patientsWithoutPolicy`, `patientsWithWildcardPolicy` and `patientsWithUnresolvedPolicy` are active Patient
  *   memberships found by targeted searches.
- * - `uncheckedAreas` are the areas that the caller's access did not fully cover.
+ * - `uncheckedAreas` names the areas that the caller's access did not fully cover, as shown in the report.
  */
 export interface SecurityCheckInput {
   readonly project: Project;
@@ -115,20 +104,15 @@ export interface SecurityCheckInput {
   readonly patientsWithoutPolicy: PatientSearchResult;
   readonly patientsWithWildcardPolicy: PatientSearchResult;
   readonly patientsWithUnresolvedPolicy: PatientSearchResult;
-  readonly uncheckedAreas: UncheckedArea[];
+  readonly uncheckedAreas: string[];
   readonly now: Date;
 }
 
 /**
  * A membership with project admin privileges.
  */
-export interface AdminEntry {
-  readonly membership: Reference<ProjectMembership>;
-  readonly profile: Reference;
-  readonly name: string;
+export interface AdminEntry extends Pick<ClientEntry, 'membership' | 'profile' | 'name' | 'active' | 'accessPolicy'> {
   readonly owner: boolean;
-  readonly active: boolean;
-  readonly accessPolicy: Reference<AccessPolicy>[];
 }
 
 /**
@@ -266,21 +250,16 @@ export function analyzeProjectSecurity(input: SecurityCheckInput): SecurityFindi
         'This check stopped before reading every patient membership with an access policy, so it may have missed patients whose access policy could not be read. Fix any listed issues and run the check again.',
     });
   }
-  return [...capTotal(sortFindings(capped)), ...getCoverageFindings(input.uncheckedAreas)];
-}
-
-function getCoverageFindings(areas: UncheckedArea[]): SecurityFinding[] {
-  if (areas.length === 0) {
-    return [];
-  }
-  return [
-    {
+  const result = capTotal(sortFindings(capped));
+  if (input.uncheckedAreas.length > 0) {
+    result.push({
       code: 'partial-coverage',
       severity: 'low',
-      title: 'Your access does not cover the whole project',
-      description: `This check only reads what your account can access, so there may be issues it did not find. Not fully checked: ${areas.map((area) => UNCHECKED_AREA_LABELS[area]).join(', ')}.`,
-    },
-  ];
+      title: 'This check did not cover the whole project',
+      description: `It only read what the person who ran it can access, so there may be issues it did not find. Not fully checked: ${input.uncheckedAreas.join(', ')}.`,
+    });
+  }
+  return result;
 }
 
 /**
@@ -685,7 +664,7 @@ function getUnresolvedPolicyFinding(
     severity: 'medium',
     title: `Access policy for "${name}" could not be fully evaluated`,
     description:
-      'At least one access policy assigned to this member could not be read, for example because it was deleted, belongs to another project, or is outside your access. Its IP restrictions and permissions were not checked.',
+      'At least one access policy assigned to this member could not be read, for example because it was deleted, belongs to another project, or is outside the access of the person who ran this check. Its IP restrictions and permissions were not checked.',
     membership: createReference(membership),
     target: membership.profile,
   };
