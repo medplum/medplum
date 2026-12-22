@@ -185,8 +185,40 @@ describe('Token Exchange', () => {
     expect(res2.body.error_description).toBe('External token does not contain subject');
   });
 
+  test('Object ID identity source', async () => {
+    const systemRepo = await getProjectSystemRepo(project);
+    const client = await withTestContext(() =>
+      createClient(systemRepo, {
+        project,
+        name: 'Object ID Client',
+        redirectUri,
+        identityProvider: {
+          ...identityProvider,
+          identitySource: 'object-id',
+          identityMappingMode: 'project-membership-external-id',
+        },
+      })
+    );
+
+    // The email claim names a different user; the object ID is used
+    fetchMock.mockImplementation(() => mockFetchJson({ email, sub: randomUUID(), oid: externalId }));
+
+    const res = await exchangeToken(client.id, 'xyz');
+    expect(res).toHaveStatus(200);
+    expect(res.body.profile.reference).toMatch(/^Patient\//);
+
+    // No fallback to the subject, even if it matches a membership
+    fetchMock.mockImplementation(() => mockFetchJson({ email, sub: externalId }));
+
+    const res2 = await exchangeToken(client.id, 'xyz');
+    expect(res2).toHaveStatus(400);
+    expect(res2.body.error).toBe('invalid_request');
+    expect(res2.body.error_description).toBe('External token does not contain object ID');
+  });
+
   test.each<Partial<IdentityProvider>>([
     { identitySource: 'fhir-user' },
+    { identitySource: 'object-id' },
     { identitySource: 'subject', identityMappingMode: 'user-email' },
     { identitySource: 'email', identityMappingMode: 'project-membership-external-id' },
   ])('Unsupported identity provider configuration %j', async (identityMapping) => {

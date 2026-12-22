@@ -89,7 +89,7 @@ export interface IdentityProvider {
   /**
    * External credential field used to identify the user.
    */
-  identitySource?: 'email' | 'subject' | 'fhir-user';
+  identitySource?: 'email' | 'subject' | 'object-id' | 'fhir-user';
 
   /**
    * Medplum identity mapping target.

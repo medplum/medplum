@@ -1091,6 +1091,11 @@
             "definition": "Use the subject claim from the external identity provider."
           },
           {
+            "code": "object-id",
+            "display": "Object ID",
+            "definition": "Use the oid (object ID) claim from the external identity provider, such as Microsoft Entra ID."
+          },
+          {
             "code": "fhir-user",
             "display": "FHIR User",
             "definition": "Use the fhirUser claim from the external identity provider."

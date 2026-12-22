@@ -1073,6 +1073,52 @@ describe('External', () => {
     expect(res.body.issue[0].details.text).toBe('Invalid redirect URI');
   });
 
+  test('Object ID auth', async () => {
+    const objectIdClient = await withTestContext(() =>
+      createClient(systemRepo, {
+        project,
+        name: 'Object ID Auth Client',
+        redirectUri,
+        identityProvider: {
+          ...identityProvider,
+          identitySource: 'object-id',
+          identityMappingMode: 'project-membership-external-id',
+        },
+      })
+    );
+
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({
+        redirectUri,
+        clientId: objectIdClient.id,
+        codeChallenge: 'xyz',
+        codeChallengeMethod: 'plain',
+      }),
+    });
+
+    // The email and subject do not identify the user; the object ID does
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email, randomUUID(), externalId)));
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(302);
+
+    const code = new URL(res.header.location).searchParams.get('code');
+    const tokenResponse = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: 'xyz',
+    });
+    expect(tokenResponse.body.profile.display).toBe('External User');
+
+    // No fallback to the subject, even if it matches a membership
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email, externalId)));
+
+    const res2 = await request(app).get(url);
+    expect(res2).toHaveStatus(400);
+    expect(res2.body.issue[0].details.text).toBe('External token does not contain object ID');
+  });
+
   test('Missing subject', async () => {
     const subjectAuthClient = await withTestContext(async () => {
       // Create a new client application with external subject auth
@@ -1565,11 +1611,12 @@ describe('External', () => {
  * Returns fake tokens to mock the external identity provider.
  * @param email - The user email address to include in the ID token.
  * @param sub - The user subject to include as the sub claim.
+ * @param oid - Optional Microsoft Entra ID object ID claim.
  * @returns Fake tokens to mock the external identity provider.
  */
-function buildTokens(email: string | undefined, sub?: string): Record<string, string> {
+function buildTokens(email: string | undefined, sub?: string, oid?: string): Record<string, string> {
   return {
-    id_token: 'header.' + Buffer.from(JSON.stringify({ email, sub }), 'ascii').toString('base64') + '.signature',
+    id_token: 'header.' + Buffer.from(JSON.stringify({ email, sub, oid }), 'ascii').toString('base64') + '.signature',
   };
 }
 
