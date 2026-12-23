@@ -8,6 +8,7 @@ import { ResourceAvatar, useMedplum, useResource, useWhisper } from '@medplum/re
 import {
   IconArrowRight,
   IconBrain,
+  IconBrandAnthropic,
   IconCheck,
   IconCircleFilled,
   IconMicrophone,
@@ -57,6 +58,10 @@ function PatientPill({
       </span>
     </div>
   );
+}
+
+function ModelLogo({ model }: { model: string }): JSX.Element {
+  return model.includes('anthropic.') ? <IconBrandAnthropic size={24} /> : <OpenAILogo size={24} />;
 }
 
 interface PromptComposerProps {
@@ -355,7 +360,7 @@ export function PromptComposer({
                         }
                       }}
                     >
-                      <OpenAILogo size={24} />
+                      <ModelLogo model={selectedModel} />
                       <Text fz="sm" fw={450} lh={1}>
                         {selectedModelLabel}
                       </Text>
@@ -382,7 +387,7 @@ export function PromptComposer({
                         }}
                       >
                         <Group gap={4} wrap="nowrap">
-                          <OpenAILogo size={24} />
+                          <ModelLogo model={model.value} />
                           <Text size="sm">{model.label}</Text>
                         </Group>
                       </Menu.Item>
