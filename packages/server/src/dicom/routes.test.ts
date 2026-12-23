@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { SearchRequest, WithId } from '@medplum/core';
-import { ContentType, createReference, getReferenceString, Operator } from '@medplum/core';
+import { ContentType, createReference, getReferenceString, Logger, Operator } from '@medplum/core';
 import type { Binary, DicomInstance, DicomSeries, DicomStudy, Project, Reference } from '@medplum/fhirtypes';
 import dcmjs from 'dcmjs';
 import type { Request, Response } from 'express';
@@ -276,6 +276,15 @@ describe('DICOM Routes', () => {
     expect(res.body).toMatchObject({ error: 'Study not found' });
   });
 
+  test('Get study metadata with no instances', async () => {
+    const study = await repo.createResource<DicomStudy>({ resourceType: 'DicomStudy', studyInstanceUid: randomUUID() });
+    const res = await request(app)
+      .get(`/dicomweb/studies/${study.studyInstanceUid}/metadata`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(200);
+    expect(res.body).toEqual([]);
+  });
+
   test('Study metadata reads every page once and skips invalid metadata', async () => {
     const study = await repo.createResource<DicomStudy>({ resourceType: 'DicomStudy', studyInstanceUid: randomUUID() });
     const raw = createReference(
@@ -322,6 +331,30 @@ describe('DICOM Routes', () => {
       expect(res.body).toEqual(expected);
     } finally {
       searchSpy.mockRestore();
+    }
+
+    // A search that fails after the response has started aborts the response
+    let instanceSearches = 0;
+    const failingSpy = vi.spyOn(Repository.prototype, 'search').mockImplementation(async function (
+      this: Repository,
+      searchRequest: SearchRequest
+    ) {
+      if (searchRequest.resourceType === 'DicomInstance' && ++instanceSearches > 1) {
+        throw new Error('search failed');
+      }
+      return search.call(this, { ...searchRequest, count: 20 });
+    });
+    const errorSpy = vi.spyOn(Logger.prototype, 'error');
+    try {
+      await expect(
+        request(app)
+          .get(`/dicomweb/studies/${study.studyInstanceUid}/metadata`)
+          .set('Authorization', 'Bearer ' + accessToken)
+      ).rejects.toThrow();
+      expect(errorSpy).toHaveBeenCalledWith('Error streaming DICOM metadata', expect.anything());
+    } finally {
+      failingSpy.mockRestore();
+      errorSpy.mockRestore();
     }
   });
 
@@ -798,6 +831,10 @@ describe('DICOM Routes', () => {
     await handleRetrieveSeriesMetadata(
       { params: { studyUid: '123' } } as unknown as Request,
       createMockResponse(400, { error: 'Invalid series UID' })
+    );
+    await handleRetrieveInstanceMetadata(
+      { params: { seriesUid: '456', instanceUid: '789' } } as unknown as Request,
+      createMockResponse(400, { error: 'Invalid study UID' })
     );
     await handleRetrieveInstanceMetadata(
       { params: { studyUid: '123', seriesUid: '456' } } as unknown as Request,
