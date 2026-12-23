@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { WithId } from '@medplum/core';
+import type { SearchRequest, WithId } from '@medplum/core';
 import { ContentType, createReference, getReferenceString, Operator } from '@medplum/core';
 import type { Binary, DicomInstance, DicomSeries, DicomStudy, Project, Reference } from '@medplum/fhirtypes';
 import dcmjs from 'dcmjs';
@@ -12,7 +12,7 @@ import type { Response as SuperAgentResponse } from 'superagent';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
-import type { Repository } from '../fhir/repo';
+import { Repository } from '../fhir/repo';
 import { generateAccessToken } from '../oauth/keys';
 import { getBinaryStorage } from '../storage/loader';
 import { addTestClient, createTestProject } from '../test.setup';
@@ -274,6 +274,55 @@ describe('DICOM Routes', () => {
       .set('Authorization', 'Bearer ' + accessToken);
     expect(res).toHaveStatus(404);
     expect(res.body).toMatchObject({ error: 'Study not found' });
+  });
+
+  test('Study metadata reads every page once and skips invalid metadata', async () => {
+    const study = await repo.createResource<DicomStudy>({ resourceType: 'DicomStudy', studyInstanceUid: randomUUID() });
+    const raw = createReference(
+      await repo.createResource<Binary>({ resourceType: 'Binary', contentType: 'application/dicom' })
+    );
+    const instances: WithId<DicomInstance>[] = [];
+    for (let i = 0; i < 45; i++) {
+      instances.push(
+        await repo.createResource<DicomInstance>({
+          resourceType: 'DicomInstance',
+          sopInstanceUid: String(i),
+          sopClassUid: '1.2.3',
+          study: createReference(study),
+          raw,
+          metadata: i === 0 ? 'not json' : JSON.stringify({ '00080018': { vr: 'UI', Value: [String(i)] } }),
+        })
+      );
+    }
+
+    // Use the smallest cursor page size, and update an instance once its page is read, as the DICOM worker can
+    const search = Repository.prototype.search;
+    let updated = false;
+    const searchSpy = vi.spyOn(Repository.prototype, 'search').mockImplementation(async function (
+      this: Repository,
+      searchRequest: SearchRequest
+    ) {
+      const result = await search.call(this, { ...searchRequest, count: 20 });
+      if (searchRequest.resourceType === 'DicomInstance' && !updated) {
+        updated = true;
+        await repo.updateResource({ ...instances[1], sopClassUid: '1.2.4' });
+      }
+      return result;
+    });
+
+    try {
+      const res = await request(app)
+        .get(`/dicomweb/studies/${study.studyInstanceUid}/metadata`)
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(res).toHaveStatus(200);
+      const expected = [];
+      for (let i = 1; i < instances.length; i++) {
+        expected.push(JSON.parse(instances[i].metadata));
+      }
+      expect(res.body).toEqual(expected);
+    } finally {
+      searchSpy.mockRestore();
+    }
   });
 
   test('Get instance metadata', async () => {

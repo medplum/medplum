@@ -33,7 +33,7 @@ dicomRouter.get('/studies/:studyUid/series/:seriesUid/rendered', notImplementedS
 dicomRouter.get('/studies/:studyUid/series/:seriesUid/metadata', handleRetrieveSeriesMetadata);
 dicomRouter.get('/studies/:studyUid/series/:seriesUid/instances', notImplementedStub);
 dicomRouter.get('/studies/:studyUid/series/:seriesUid/instances/:instanceUid', handleRetrieveInstance);
-dicomRouter.get('/studies/:studyUid/series/:seriesUid/instances/:instance/rendered', notImplementedStub);
+dicomRouter.get('/studies/:studyUid/series/:seriesUid/instances/:instanceUid/rendered', notImplementedStub);
 dicomRouter.get('/studies/:studyUid/series/:seriesUid/instances/:instanceUid/metadata', handleRetrieveInstanceMetadata);
 dicomRouter.get(
   '/studies/:studyUid/series/:seriesUid/instances/:instanceUid/frames/:frame',
