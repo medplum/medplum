@@ -7,6 +7,7 @@ import {
   EMPTY,
   getReferenceString,
   isNotFound,
+  isReference,
   isResource,
   isString,
   OperationOutcomeError,
@@ -378,15 +379,19 @@ function substituteParameters<T>(value: T, params: ProjectMembershipAccessParame
   const values = new Map<string, ParameterValue>();
   const names: string[] = [];
   for (const param of params) {
-    if (!values.has(param.name) && (param.valueString || param.valueReference)) {
-      values.set(
-        param.name,
-        param.valueString
-          ? { plain: param.valueString, id: param.valueString + '.id' }
-          : { plain: String(param.valueReference?.reference), id: String(resolveId(param.valueReference)) }
-      );
-      names.push(escapeRegexString(param.name));
+    if (values.has(param.name)) {
+      continue;
     }
+    let value: ParameterValue;
+    if (param.valueString) {
+      value = { plain: param.valueString, id: param.valueString + '.id' };
+    } else if (isReference(param.valueReference) && param.valueReference.reference) {
+      value = { plain: param.valueReference.reference, id: resolveId(param.valueReference) };
+    } else {
+      continue;
+    }
+    values.set(param.name, value);
+    names.push(escapeRegexString(param.name));
   }
   if (names.length === 0 || !value || typeof value !== 'object') {
     return structuredClone(value);
@@ -410,7 +415,8 @@ function substituteParameters<T>(value: T, params: ProjectMembershipAccessParame
 
 interface ParameterValue {
   plain: string;
-  id: string;
+  /** Undefined for a reference without an id, which leaves `%name.id` unreplaced */
+  id: string | undefined;
 }
 
 type Template = (values: Map<string, ParameterValue>) => unknown;
@@ -436,7 +442,8 @@ function compileTemplate(value: unknown, variable: RegExp): Template {
       let result = pieces[0];
       for (let i = 1; i < pieces.length; i += 3) {
         const parameter = values.get(pieces[i]) as ParameterValue;
-        result += (pieces[i + 1] ? parameter.id : parameter.plain) + pieces[i + 2];
+        const replacement = pieces[i + 1] ? parameter.id : parameter.plain;
+        result += (replacement ?? '%' + pieces[i] + pieces[i + 1]) + pieces[i + 2];
       }
       return result;
     };

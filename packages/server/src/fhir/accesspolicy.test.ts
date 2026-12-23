@@ -2288,7 +2288,7 @@ describe('AccessPolicy', () => {
         ],
       });
       const patientId = randomUUID();
-      const profileId = randomUUID();
+      const urn = 'urn:uuid:' + randomUUID();
       const parameter = [
         { name: 'pat', valueReference: { reference: 'Practitioner/p1' } },
         { name: 'patient', valueReference: { reference: 'Patient/' + patientId } },
@@ -2299,11 +2299,20 @@ describe('AccessPolicy', () => {
         resourceType: 'ProjectMembership',
         project: createReference(testProject),
         user: { reference: 'User/' + randomUUID() },
-        profile: { reference: 'Practitioner/' + profileId },
+        profile: { reference: 'Practitioner/' + randomUUID() },
         access: [
           { policy: createReference(accessPolicy), parameter },
           // Same policy with other parameter names
-          { policy: createReference(accessPolicy), parameter: [{ name: 'org', valueString: 'Acme' }] },
+          {
+            policy: createReference(accessPolicy),
+            parameter: [
+              { name: 'org', valueString: 'Acme' },
+              // A reference without an id, and values that are not references, replace nothing
+              { name: 'patient', valueReference: { reference: urn } },
+              { name: 'quoted', valueReference: { display: 'Clinic' } },
+              { name: 'pat', valueReference: { reference: '' } },
+            ],
+          },
         ],
       };
 
@@ -2313,8 +2322,8 @@ describe('AccessPolicy', () => {
         { resourceType: 'Observation', criteria: `Observation?subject=Patient/${patientId}&performer=Practitioner/p1` },
         { resourceType: 'Organization', criteria: 'Organization?name=%profile' },
         { resourceType: 'Location', criteria: 'Location?name=Clinic "North" \\ Annex' },
-        { resourceType: 'Patient', criteria: `Patient?_id=${profileId}` },
-        { resourceType: 'Observation', criteria: `Observation?subject=Practitioner/${profileId}&performer=%pat` },
+        { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id' },
+        { resourceType: 'Observation', criteria: `Observation?subject=${urn}&performer=%pat` },
         { resourceType: 'Organization', criteria: 'Organization?name=Acme' },
         { resourceType: 'Location', criteria: 'Location?name=%quoted' },
       ]);
