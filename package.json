@@ -77,6 +77,7 @@
   },
   "packageManager": "npm@12.2.3+sha512.a2f98d4517bbe89bdca7513a88e78f43a1fd66be1730eaea81f69e18d86d46f3f75d29762e8fdaf42d4de7f8d194b2ebb2a09e9bfa268067591e96796baca7d5",
   "engines": {
-    "node": ">=24.2.0 <25.0.0 || >=26.0.0 <27.0.0"
+    "node": ">=24.2.0 <25.0.0 || >=26.0.0 <27.0.0",
+    "npm": ">=11.18.0"
   }
 }
