@@ -137,6 +137,20 @@ export const SatelliteRoom: WithId<Location> = {
   partOf: { reference: 'Location/satellite-clinic' },
 };
 
+type AvailableDays = NonNullable<HealthcareServiceAvailableTime['daysOfWeek']>;
+
+function weeklyHours(days: AvailableDays, start: string, end: string): HealthcareServiceAvailableTime {
+  return { daysOfWeek: days, availableStartTime: start, availableEndTime: end };
+}
+
+const WEEKDAYS: AvailableDays = ['mon', 'tue', 'wed', 'thu', 'fri'];
+
+/**
+ * Weekdays 9 to 5, the hours most fixtures are booked in. Scheduling reads a visit type that sets no hours as
+ * open around the clock, so a fixture that is booked against sets its hours, as a real one has to.
+ */
+const WEEKDAY_CLINIC_HOURS: HealthcareServiceAvailableTime[] = [weeklyHours(WEEKDAYS, '09:00:00', '17:00:00')];
+
 export interface SchedulableServiceOptions {
   readonly id: string;
   readonly name: string;
@@ -153,6 +167,8 @@ export interface SchedulableServiceOptions {
   readonly alignmentOffsetMinutes?: number;
   readonly slotCapacity?: number;
   readonly active?: boolean;
+  /** Its default hours. Omitted, it sets none, which scheduling reads as open around the clock. */
+  readonly availableTime?: HealthcareServiceAvailableTime[];
 }
 
 /**
@@ -177,6 +193,7 @@ export function buildSchedulableService(options: SchedulableServiceOptions): Wit
       })),
     }),
     ...(options.active !== undefined && { active: options.active }),
+    ...(options.availableTime && { availableTime: options.availableTime }),
     extension: [
       {
         url: SchedulingParametersURI,
@@ -232,6 +249,7 @@ export const UltrasoundImagingService = buildSchedulableService({
   durationMinutes: 30,
   alignmentMinutes: 15,
   locationIds: ['main-clinic'],
+  availableTime: WEEKDAY_CLINIC_HOURS,
 });
 
 /**
@@ -245,6 +263,7 @@ export const TelehealthService = buildSchedulableService({
   category: 'Telehealth',
   durationMinutes: 20,
   alignmentMinutes: 20,
+  availableTime: WEEKDAY_CLINIC_HOURS,
 });
 
 /** A service with no SchedulingParameters, which must never be offered. */
@@ -512,6 +531,7 @@ export const SurgeryService = buildSchedulableService({
   durationMinutes: 120,
   alignmentMinutes: 30,
   locationIds: ['main-clinic'],
+  availableTime: WEEKDAY_CLINIC_HOURS,
 });
 
 export const OperatingRoom3: WithId<Location> = {
@@ -579,6 +599,7 @@ export const InfusionService = buildSchedulableService({
   locationIds: ['main-clinic'],
   requirements: SCHEDULING_REQUIREMENT_CODES,
   bufferAfterMinutes: 15,
+  availableTime: WEEKDAY_CLINIC_HOURS,
 });
 
 /**
@@ -597,6 +618,7 @@ export const IronInfusionService = buildSchedulableService({
   alignmentMinutes: 30,
   locationIds: ['main-clinic'],
   requirements: [REQUIRES_DIAGNOSIS_CODE],
+  availableTime: WEEKDAY_CLINIC_HOURS,
 });
 
 export const DrChenInfusionSchedule = buildSchedule(
@@ -669,14 +691,6 @@ export const DiscontinuedService = buildSchedulableService({
   alignmentMinutes: 30,
   active: false,
 });
-
-type AvailableDays = NonNullable<HealthcareServiceAvailableTime['daysOfWeek']>;
-
-function weeklyHours(days: AvailableDays, start: string, end: string): HealthcareServiceAvailableTime {
-  return { daysOfWeek: days, availableStartTime: start, availableEndTime: end };
-}
-
-const WEEKDAYS: AvailableDays = ['mon', 'tue', 'wed', 'thu', 'fri'];
 
 /** Offered at both clinics, with prep and turnover time, and a lunch break in its hours. */
 export const InitialConsultationService: WithId<HealthcareService> = {
