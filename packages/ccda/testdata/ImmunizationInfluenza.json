@@ -127,7 +127,7 @@
         "vaccineCode": {
           "coding": [
             {
-              "system": "http://nucc.org/cvx",
+              "system": "http://hl7.org/fhir/sid/cvx",
               "code": "88",
               "display": "influenza virus vaccine, unspecified formulation"
             }
