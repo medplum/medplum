@@ -2288,6 +2288,7 @@ describe('AccessPolicy', () => {
         ],
       });
       const patientId = randomUUID();
+      const profileId = randomUUID();
       const parameter = [
         { name: 'pat', valueReference: { reference: 'Practitioner/p1' } },
         { name: 'patient', valueReference: { reference: 'Patient/' + patientId } },
@@ -2298,16 +2299,24 @@ describe('AccessPolicy', () => {
         resourceType: 'ProjectMembership',
         project: createReference(testProject),
         user: { reference: 'User/' + randomUUID() },
-        profile: { reference: 'Practitioner/' + randomUUID() },
-        access: [{ policy: createReference(accessPolicy), parameter }],
+        profile: { reference: 'Practitioner/' + profileId },
+        access: [
+          { policy: createReference(accessPolicy), parameter },
+          // Same policy with other parameter names
+          { policy: createReference(accessPolicy), parameter: [{ name: 'org', valueString: 'Acme' }] },
+        ],
       };
 
       const built = await buildAccessPolicy(membership);
-      expect(built.resource.slice(0, 4)).toStrictEqual([
+      expect(built.resource.slice(0, 8)).toStrictEqual([
         { resourceType: 'Patient', criteria: `Patient?_id=${patientId}` },
         { resourceType: 'Observation', criteria: `Observation?subject=Patient/${patientId}&performer=Practitioner/p1` },
         { resourceType: 'Organization', criteria: 'Organization?name=%profile' },
         { resourceType: 'Location', criteria: 'Location?name=Clinic "North" \\ Annex' },
+        { resourceType: 'Patient', criteria: `Patient?_id=${profileId}` },
+        { resourceType: 'Observation', criteria: `Observation?subject=Practitioner/${profileId}&performer=%pat` },
+        { resourceType: 'Organization', criteria: 'Organization?name=Acme' },
+        { resourceType: 'Location', criteria: 'Location?name=%quoted' },
       ]);
       // The server-added `profile` and `patient` parameters are not written back to the membership
       expect(membership.access?.[0].parameter).toHaveLength(4);

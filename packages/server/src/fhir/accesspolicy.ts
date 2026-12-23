@@ -375,57 +375,99 @@ async function buildAccessPolicyResources(
  * @returns A copy of the value with the variables replaced.
  */
 function substituteParameters<T>(value: T, params: ProjectMembershipAccessParameter[]): T {
-  const byName = new Map<string, ProjectMembershipAccessParameter>();
+  const values = new Map<string, ParameterValue>();
   const names: string[] = [];
   for (const param of params) {
-    if (!byName.has(param.name) && (param.valueString || param.valueReference)) {
-      byName.set(param.name, param);
+    if (!values.has(param.name) && (param.valueString || param.valueReference)) {
+      values.set(
+        param.name,
+        param.valueString
+          ? { plain: param.valueString, id: param.valueString + '.id' }
+          : { plain: String(param.valueReference?.reference), id: String(resolveId(param.valueReference)) }
+      );
       names.push(escapeRegexString(param.name));
     }
   }
-  if (names.length === 0) {
+  if (names.length === 0 || !value || typeof value !== 'object') {
     return structuredClone(value);
   }
 
   // Longest first, so that a name is preferred over a name it starts with
-  names.sort((a, b) => b.length - a.length);
-  const variable = new RegExp(`%(${names.join('|')})(\\.id)?(?![A-Za-z0-9_])`, 'g');
-  return substituteStrings(value, (text) =>
-    text.replaceAll(variable, (_match, name: string, idSuffix: string | undefined) => {
-      const param = byName.get(name) as ProjectMembershipAccessParameter;
-      if (param.valueString) {
-        return param.valueString + (idSuffix ?? '');
-      }
-      return String(idSuffix ? resolveId(param.valueReference) : param.valueReference?.reference);
-    })
-  ) as T;
+  names.sort((a, b) => b.length - a.length || a.localeCompare(b));
+  const source = names.join('|');
+  let templates = policyTemplates.get(value);
+  if (!templates) {
+    templates = new Map();
+    policyTemplates.set(value, templates);
+  }
+  let template = templates.get(source);
+  if (!template) {
+    template = compileTemplate(value, new RegExp(`%(${source})(\\.id)?(?![A-Za-z0-9_])`));
+    templates.set(source, template);
+  }
+  return template(values) as T;
 }
 
+interface ParameterValue {
+  plain: string;
+  id: string;
+}
+
+type Template = (values: Map<string, ParameterValue>) => unknown;
+
+/** Templates of each policy for each set of parameter names; every access entry with the policy reuses them. */
+const policyTemplates = new WeakMap<object, Map<string, Template>>();
+
 /**
- * Copies a JSON value, replacing every string in it. Object keys are kept.
+ * Compiles a JSON value into a function that copies it with variables filled in. Each string is split at its
+ * variables once, so filling it in only joins the pieces with the values.
  * @param value - The JSON value.
- * @param replace - Returns the replacement for a string.
- * @returns The copy.
+ * @param variable - Matches a variable, capturing its name and an optional `.id` suffix.
+ * @returns The template.
  */
-function substituteStrings(value: unknown, replace: (text: string) => string): unknown {
+function compileTemplate(value: unknown, variable: RegExp): Template {
   if (typeof value === 'string') {
-    return replace(value);
+    // [text, name, suffix, text, name, suffix, ..., text]
+    const pieces = value.includes('%') ? value.split(variable) : [value];
+    if (pieces.length === 1) {
+      return () => value;
+    }
+    return (values) => {
+      let result = pieces[0];
+      for (let i = 1; i < pieces.length; i += 3) {
+        const parameter = values.get(pieces[i]) as ParameterValue;
+        result += (pieces[i + 1] ? parameter.id : parameter.plain) + pieces[i + 2];
+      }
+      return result;
+    };
   }
   if (Array.isArray(value)) {
-    const result: unknown[] = [];
+    const items: Template[] = [];
     for (const item of value) {
-      result.push(substituteStrings(item, replace));
+      items.push(compileTemplate(item, variable));
     }
-    return result;
+    return (values) => {
+      const result: unknown[] = [];
+      for (const item of items) {
+        result.push(item(values));
+      }
+      return result;
+    };
   }
   if (value && typeof value === 'object') {
-    const result: Record<string, unknown> = {};
+    const entries: [string, Template][] = [];
     for (const [key, item] of Object.entries(value)) {
-      result[key] = substituteStrings(item, replace);
+      entries.push([key, compileTemplate(item, variable)]);
     }
-    return result;
+    return (values) => {
+      const result: Record<string, unknown> = {};
+      for (const [key, item] of entries) {
+        result[key] = item(values);
+      }
+      return result;
+    };
   }
-  return value;
+  return () => value;
 }
 
 /**
