@@ -25,7 +25,9 @@ FROM dhi.io/node:24.22-dev@sha256:20cf36e12660c68b1e28887d1e71a7f2494bcea9d03470
 ENV NODE_ENV=production
 WORKDIR /usr/src/medplum
 ADD ./medplum-server-metadata.tar.gz ./
-RUN sh scripts/install-npm.sh && \
+# The base image owns /usr/bin/npm, so `npm install -g` cannot replace it (EEXIST).
+ENV PATH=/opt/npm/bin:$PATH
+RUN NPM_CONFIG_PREFIX=/opt/npm sh scripts/install-npm.sh && \
   npm ci --omit=dev && \
   rm -r package-lock.json scripts
 
