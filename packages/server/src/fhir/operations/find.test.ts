@@ -31,6 +31,7 @@ import { loadTestConfig } from '../../config/loader';
 import type { SystemRepository } from '../../fhir/repo';
 import { addTestClient, createTestProject } from '../../test.setup';
 import type { SchedulingParametersExtensionExtension, WeekOfMonth } from './utils/scheduling-parameters';
+import { SchedulingAvailableTimeWeeksURI } from './utils/scheduling-parameters';
 
 const app = express();
 const request = supertest(app);
@@ -503,6 +504,58 @@ describe('Appointment/$find', () => {
     expect(await findStarts(officeVisit, ...january)).toEqual(['2027-01-28T14:00:00.000Z']);
     // April has five Thursdays: `last` is the 29th, not the fourth (22nd)
     expect(await findStarts(officeVisit, ...april)).toEqual(['2027-04-29T13:00:00.000Z']);
+  });
+
+  test('a HealthcareService selects weeks on its native availableTime', async () => {
+    const weeks = (extension: Extension[]): Extension[] => [{ url: SchedulingAvailableTimeWeeksURI, extension }];
+    const service = await systemRepo.createResource<HealthcareService>({
+      resourceType: 'HealthcareService',
+      meta: { project: project.id },
+      type: [{ coding: [{ code: 'week-selecting-visit' }] }],
+      extension: [
+        {
+          url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+          extension: [{ url: 'duration', valueDuration: { value: 30, unit: 'min' } }],
+        },
+      ],
+      availableTime: [
+        {
+          daysOfWeek: ['mon'],
+          availableStartTime: '09:00:00',
+          availableEndTime: '10:00:00',
+          extension: weeks([
+            { url: 'weekInterval', valuePositiveInt: 2 },
+            { url: 'weekOffset', valueUnsignedInt: 0 },
+          ]),
+        },
+        {
+          daysOfWeek: ['thu'],
+          availableStartTime: '09:00:00',
+          availableEndTime: '10:00:00',
+          extension: weeks([{ url: 'nthWeekOfMonth', valueCode: 'third' }]),
+        },
+      ],
+    });
+    // No availability of its own, so the service's hours apply
+    const schedule = await systemRepo.createResource<Schedule>({
+      resourceType: 'Schedule',
+      meta: { project: project.id },
+      actor: [createReference(practitioner)],
+      serviceType: toServiceTypeCodeableConcepts(service),
+    });
+
+    const response = await makeRequest({
+      start: '2027-01-01T00:00:00-05:00',
+      end: '2027-02-01T00:00:00-05:00',
+      'service-type-reference': `HealthcareService/${service.id}`,
+      schedule: `Schedule/${schedule.id}`,
+    });
+    expect(response).toHaveStatus(200);
+    expect((response.body as Bundle<Appointment>).entry?.map((entry) => entry.resource?.start)).toEqual([
+      '2027-01-04T14:00:00.000Z', // Monday, even week
+      '2027-01-18T14:00:00.000Z', // Monday, even week
+      '2027-01-21T14:00:00.000Z', // third Thursday
+    ]);
   });
 
   test('no overlapping availability returns empty bundle', async () => {

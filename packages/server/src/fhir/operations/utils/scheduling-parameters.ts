@@ -31,7 +31,7 @@ import {
 } from '../../../util/extension';
 import { LayeredDict } from '../../../util/layereddict';
 import type { WithPath } from '../../../util/withpath';
-import { getPath, withPath } from '../../../util/withpath';
+import { getPath, withPath, withPaths } from '../../../util/withpath';
 
 // The duration units we allow in the SchedulingParameters extension
 // - "ms", "s" are not allowed due to being too fine grained (scheduling works at minute intervals only)
@@ -99,6 +99,11 @@ type AlignmentAnchor = (typeof ALIGNMENT_ANCHORS)[number];
 
 // Repeats every `interval` weeks, on the weeks whose count since `WEEK_EPOCH` leaves `offset`.
 export type WeekRepeat = { interval: number; offset: number };
+
+// On a HealthcareService's native `availableTime` entry: holds the same `weekInterval`, `weekOffset` and
+// `nthWeekOfMonth` children a Schedule's `availability.availableTime` sets directly.
+export const SchedulingAvailableTimeWeeksURI =
+  'https://medplum.com/fhir/StructureDefinition/SchedulingAvailableTimeWeeks';
 
 // R5's `week-of-month` codes. Each names the Nth occurrence of a weekday in its month.
 const WEEKS_OF_MONTH = ['first', 'second', 'third', 'fourth', 'last'] as const;
@@ -408,13 +413,21 @@ function extractAvailabilityR4(ext: WithPath<Extension>): SchedulingParametersAv
 // Convert HealthcareService.availability entries into a format matching
 // our extension.availability values
 function extractAvailability(
-  availableTime: HealthcareServiceAvailableTime
+  availableTime: WithPath<HealthcareServiceAvailableTime>
 ): SchedulingParametersAvailability | undefined {
+  // A native element can't hold the short-named children, so they ride in one absolute-url extension
+  const weeksExtension = atMostOne(
+    getExtensions(availableTime, SchedulingAvailableTimeWeeksURI),
+    'availableTime.extension:SchedulingAvailableTimeWeeks'
+  );
+  const weeks = weeksExtension ? extractWeekSelection(weeksExtension) : {};
+
   if (availableTime.allDay) {
     return {
       dayOfWeek: availableTime.daysOfWeek ?? [],
       availableStartTime: '00:00:00',
       availableEndTime: '00:00:00',
+      ...weeks,
     };
   }
 
@@ -423,6 +436,7 @@ function extractAvailability(
       dayOfWeek: availableTime.daysOfWeek ?? [],
       availableStartTime: availableTime.availableStartTime as WallClockTime,
       availableEndTime: availableTime.availableEndTime as WallClockTime,
+      ...weeks,
     };
   }
 
@@ -477,7 +491,9 @@ export function getHealthcareServiceSchedulingParameters(
     result = result.addLayer(
       withPath(
         {
-          availability: healthcareService.availableTime.map(extractAvailability).filter(isDefined),
+          availability: withPaths(healthcareService.availableTime, `${getPath(healthcareService)}.availableTime`)
+            .map(extractAvailability)
+            .filter(isDefined),
         },
         getPath(healthcareService)
       )
