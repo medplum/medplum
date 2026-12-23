@@ -301,7 +301,7 @@ function logCmsAuditEvent(ctx: AuthenticatedRequestContext, matches: ScoredPatie
     outcome === 'released' || outcome === 'no-match' ? AuditEventOutcome.Success : AuditEventOutcome.MinorFailure,
     {
       description,
-      resource: released ? createReference(matches[0].patient) : undefined,
+      resources: released ? [createReference(matches[0].patient)] : undefined,
     }
   );
   logAuditEvent(auditEvent);
