@@ -438,6 +438,14 @@ export async function resolveExternalLoginIdentity(
     return { externalId };
   }
 
+  if (identitySource === 'object-id' && identityMappingMode === 'project-membership-external-id') {
+    // Microsoft Entra ID user object ID. Unlike `sub`, it is the same for every app registration in the tenant.
+    if (!isString(userInfo.oid) || !userInfo.oid) {
+      throw new OperationOutcomeError(badRequest('External token does not contain object ID'));
+    }
+    return { externalId: userInfo.oid };
+  }
+
   throw new OperationOutcomeError(badRequest('Unsupported identity provider configuration'));
 }
 

@@ -65,7 +65,7 @@ If your identity provider is registered with the shared callback `https://api.me
 
 Without `legacyExternalAuth`, the shared callback returns `400 Client identity provider must use the per-client callback` for `ClientApplication` identity providers. Domain-level identity providers (`DomainConfiguration`) keep using the shared callback.
 
-The provider must support OIDC and return an `id_token` from its token endpoint. Request the `openid` scope; the SDK helper defaults to `openid profile email`. Configure the provider to return `email` for email matching or `sub` for subject matching.
+The provider must support OIDC and return an `id_token` from its token endpoint. Request the `openid` scope; the SDK helper defaults to `openid profile email`. Configure the provider to return `email` for email matching, `sub` for subject matching, or `oid` for [Microsoft Entra object ID matching](/docs/user-management/external-ids#microsoft-entra-id).
 
 Configure `jwksUrl` and `issuer` on the identity provider to enable ID-token signature and issuer verification. Medplum accepts the ID token if its audience matches any value in `audiences` (or the deprecated `audience`) when configured, otherwise the provider's `clientId`.
 
