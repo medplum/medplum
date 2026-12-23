@@ -11,7 +11,7 @@ import { Outlet, useNavigate, useParams } from 'react-router';
 export function PatientPage(): JSX.Element {
   const navigate = useNavigate();
   const { id } = useParams();
-  const patient = useResource<Patient>({ reference: `Patient/${id}` });
+  const [patient] = useResource<Patient>({ reference: `Patient/${id}` });
   if (!patient) {
     return <Loader />;
   }

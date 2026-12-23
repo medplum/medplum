@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { WithId } from '@medplum/core';
 import type { Binary, Resource } from '@medplum/fhirtypes';
 import { getConfig } from '../config/loader';
 import { getLogger } from '../logger';
@@ -31,6 +32,20 @@ export const RewriteMode = {
   REFERENCE: 'REFERENCE',
 } as const;
 export type RewriteMode = (typeof RewriteMode)[keyof typeof RewriteMode];
+
+const binaryUrlFree = new WeakSet<object>();
+
+/**
+ * Cheap pre-parse check on the raw JSON text of a stored resource.
+ * Must be called with the exact text that `resource` was parsed from, before `resource` is mutated.
+ * @param content - The raw JSON text of the resource.
+ * @param resource - The object parsed from `content`.
+ */
+export function flagBinaryUrlFree(content: string | null | undefined, resource: object): void {
+  if (!content || (!content.includes('Binary/') && !content.includes(getConfig().storageBaseUrl))) {
+    binaryUrlFree.add(resource);
+  }
+}
 
 /**
  * Rewrites an object to replace any attachment references with signed URLs.
@@ -68,7 +83,7 @@ function containsBinaryUrl(input: unknown): boolean {
     return input.some(containsBinaryUrl);
   }
 
-  if ((input as Resource).resourceType === 'Binary') {
+  if (binaryUrlFree.has(input) || (input as Resource).resourceType === 'Binary') {
     return false;
   }
 
@@ -96,6 +111,7 @@ class Rewriter {
   readonly cache: Record<string, string> = {};
   private readonly mode: RewriteMode;
   private readonly repo: Repository;
+  private extendedRepo?: Repository;
 
   constructor(mode: RewriteMode, repo: Repository) {
     this.mode = mode;
@@ -121,6 +137,10 @@ class Rewriter {
     }
 
     if (typeof input === 'object') {
+      if (binaryUrlFree.has(input)) {
+        return input;
+      }
+
       if ((input as unknown as Resource).resourceType === 'Binary') {
         // Be careful to never rewrite URLs within a Binary resource.
         // Even though Binary does not have a URL property,
@@ -197,19 +217,21 @@ class Rewriter {
    * @returns The attachment presigned URL.
    */
   async getAttachmentPresignedUrl(id: string, versionId?: string): Promise<string> {
-    let binary: Binary;
+    // Extended mode returns meta.project, so presigning does not read the Binary again
+    const repo = (this.extendedRepo ??= this.repo.withOverrideConfig({ extendedMode: true }));
+    let binary: WithId<Binary>;
     try {
       if (versionId) {
-        binary = await this.repo.readVersion<Binary>('Binary', id, versionId);
+        binary = await repo.readVersion<Binary>('Binary', id, versionId);
       } else {
-        binary = await this.repo.readResource<Binary>('Binary', id);
+        binary = await repo.readResource<Binary>('Binary', id);
       }
     } catch (err: any) {
       getLogger().debug('Error reading binary to generate presigned URL', err);
       return `Binary/${id}`;
     }
 
-    return getPresignedUrl(binary);
+    return getPresignedUrl(repo, binary);
   }
 }
 

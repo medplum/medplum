@@ -344,6 +344,27 @@ describe('FHIR resource and data type representations', () => {
     });
   });
 
+  test('subsetResource keeps primitive extensions of choice-of-type elements', () => {
+    const extension = [{ url: 'http://example.com/ext', valueString: 'ext' }];
+    const observation = {
+      resourceType: 'Observation',
+      status: 'final',
+      _status: { extension },
+      code: { text: 'test' },
+      valueString: 'value',
+      _valueString: { extension },
+    } as Observation;
+
+    expect(subsetResource(observation, ['value', 'status'])).toEqual({
+      resourceType: 'Observation',
+      status: 'final',
+      _status: { extension },
+      valueString: 'value',
+      _valueString: { extension },
+      meta: { tag: [{ system: 'http://hl7.org/fhir/v3/ObservationValue', code: 'SUBSETTED' }] },
+    });
+  });
+
   test('Deeply nested content reference', () => {
     // Make sure we can handle contentReference more than 2 layers down
     const structureMapGroupRuleType = getDataType('StructureMapGroupRule');
@@ -482,5 +503,41 @@ describe('FHIR resource and data type representations', () => {
     expect(other.type.map((t) => t.code)).toStrictEqual(['ProvenanceAgent']);
     expect(other.min).toBe(0);
     expect(other.max).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  test('Profile with nested slices', () => {
+    const bundle = readJson('fhir/r4/profiles-others.json') as Bundle<StructureDefinition>;
+    const sd = bundle.entry?.find((entry) => entry.resource?.url === 'http://hl7.org/fhir/StructureDefinition/bp')
+      ?.resource as StructureDefinition;
+    const slices = parseStructureDefinition(sd).elements['component'].slicing?.slices;
+
+    expect(slices?.map((slice) => slice.name)).toStrictEqual(['SystolicBP', 'DiastolicBP']);
+    const systolic = slices?.[0];
+    expect(systolic?.elements['code.coding'].slicing?.slices).toMatchObject([
+      {
+        name: 'SBPCode',
+        elements: {
+          system: { fixed: { type: 'uri', value: LOINC } },
+          code: { fixed: { type: 'code', value: '8480-6' } },
+        },
+      },
+    ]);
+    expect(systolic?.elements['code.text']).toBeDefined();
+    expect(slices?.[1].elements['code.coding'].slicing?.slices[0].name).toBe('DBPCode');
+
+    const elements = sd.snapshot?.element;
+    if (!elements) {
+      throw new Error('Missing snapshot');
+    }
+    elements.splice(
+      elements.findIndex((element) => element.id === 'Observation.component:SystolicBP.code.coding:SBPCode'),
+      0,
+      {
+        id: 'Observation.component:SystolicBP.code.coding.system',
+        path: 'Observation.component.code.coding.system',
+      }
+    );
+    const systolicWithBase = parseStructureDefinition(sd).elements['component'].slicing?.slices[0];
+    expect(systolicWithBase?.elements['code.coding.system']).toBeDefined();
   });
 });

@@ -27,7 +27,7 @@ interface MedListItemProps {
 export function MedListItem(props: MedListItemProps): JSX.Element {
   const { item, selectedItem, activeTab, getItemUrl, medicationOrderExtensions, actions } = props;
   const isSelected = selectedItem?.id === item.id;
-  const requester = useResource(item.requester) as Practitioner | undefined;
+  const requester = useResource(item.requester)[0] as Practitioner | undefined;
   const pendingStatus = getPendingMedicationOrderStatus(item, medicationOrderExtensions);
 
   return (

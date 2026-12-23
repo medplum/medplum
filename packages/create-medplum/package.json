@@ -1,6 +1,6 @@
 {
   "name": "create-medplum",
-  "version": "5.2.13",
+  "version": "5.3.1",
   "description": "Medplum NPM Initializer",
   "keywords": [
     "medplum",
@@ -44,6 +44,6 @@
     "test": "vitest run"
   },
   "engines": {
-    "node": "^22.18.0 || >=24.2.0"
+    "node": ">=24.2.0"
   }
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { showNotification } from '@mantine/notifications';
 import type { WithId } from '@medplum/core';
-import type { Patient, QuestionnaireResponse, ServiceRequest } from '@medplum/fhirtypes';
+import type { Encounter, Patient, QuestionnaireResponse, ServiceRequest, Task } from '@medplum/fhirtypes';
 import type { LabOrganization, TestCoding } from '@medplum/health-gorilla-core';
 import { LabOrderValidationError } from '@medplum/health-gorilla-core';
 import { HomerSimpson, MockClient } from '@medplum/mock';
@@ -123,6 +123,8 @@ describe('OrderLabsModal', () => {
     props: {
       patientId?: string;
       patient?: Patient;
+      encounter?: Encounter;
+      task?: Task;
       draftOrder?: ServiceRequest;
       onSaveDraft?: (draft: WithId<ServiceRequest>) => void;
     } = {}
@@ -140,6 +142,8 @@ describe('OrderLabsModal', () => {
             opened
             onClose={vi.fn()}
             patient={props.patient}
+            encounter={props.encounter}
+            task={props.task}
             draftOrder={props.draftOrder}
             onSubmitLabOrder={mockOnSubmitLabOrder}
             onSaveDraft={props.onSaveDraft}
@@ -162,6 +166,7 @@ describe('OrderLabsModal', () => {
 
     expect(screen.getByText('Requester')).toBeInTheDocument();
     expect(screen.getByLabelText(/^Patient/)).toBeInTheDocument();
+    expect(screen.getByText('Practice location')).toBeInTheDocument();
     expect(screen.getByText('Selected tests')).toBeInTheDocument();
     expect(screen.getByText('Diagnoses')).toBeInTheDocument();
     expect(screen.getByText('Bill to')).toBeInTheDocument();
@@ -171,6 +176,24 @@ describe('OrderLabsModal', () => {
     expect(screen.queryByRole('button', { name: 'Save Draft' })).not.toBeInTheDocument();
     // Drain pending async state updates (e.g. ResourceInput defaultValue resolution)
     await act(async () => {});
+  });
+
+  test('Practice location search only returns HG location organizations', async () => {
+    const searchSpy = vi.spyOn(medplum, 'searchResources');
+    setup();
+
+    const input = document.querySelector('input[name="requestingLocation"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { value: 'Clinic' } });
+    });
+
+    await waitFor(() => {
+      const call = searchSpy.mock.calls.find(([resourceType]) => resourceType === 'Organization');
+      expect(call).toBeDefined();
+      const params = call?.[1] as URLSearchParams;
+      expect(params.get('identifier')).toBe('https://www.healthgorilla.com|');
+      expect(params.get('type')).toBe('https://www.healthgorilla.com/fhir/organization-type|PRL');
+    });
   });
 
   test('Saves a new order as a draft without sending it', async () => {
@@ -341,6 +364,98 @@ describe('OrderLabsModal', () => {
     expect(mockOnSubmitLabOrder).toHaveBeenCalled();
   });
 
+  describe('Submitting from an encounter task', () => {
+    const diagnosis = { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'E11.9' }] };
+
+    async function setupTaskSubmission(
+      createOrderBundle = vi.fn().mockResolvedValue(orderBundle('order-123'))
+    ): Promise<string> {
+      const encounter = await medplum.createResource<Encounter>({
+        resourceType: 'Encounter',
+        status: 'in-progress',
+        class: { code: 'AMB' },
+      });
+      const task = await medplum.createResource<Task>({
+        resourceType: 'Task',
+        status: 'requested',
+        intent: 'order',
+        focus: { reference: 'ServiceRequest/draft-sr-1' },
+      });
+      const chargeItem = await medplum.createResource({
+        resourceType: 'ChargeItem',
+        status: 'planned',
+        code: { coding: [{ system: 'http://www.ama-assn.org/go/cpt', code: '80053' }] },
+        subject: { reference: `Patient/${HomerSimpson.id}` },
+        context: { reference: `Encounter/${encounter.id}` },
+        supportingInformation: [{ reference: 'ServiceRequest/draft-sr-1' }],
+      });
+      mockLabOrderReturn.createOrderBundle = createOrderBundle;
+      vi.mocked(useHealthGorillaLabOrder).mockReturnValue(mockLabOrderReturn);
+
+      setup({ encounter, task });
+      return chargeItem.id;
+    }
+
+    function orderBundle(id: string): { serviceRequest: ServiceRequest } {
+      return {
+        serviceRequest: {
+          resourceType: 'ServiceRequest',
+          id,
+          status: 'draft',
+          intent: 'order',
+          subject: { reference: `Patient/${HomerSimpson.id}` },
+          reasonCode: [diagnosis],
+        },
+      };
+    }
+
+    async function clickSubmit(): Promise<void> {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Submit Order' }));
+      });
+    }
+
+    async function submitFromTask(): Promise<string> {
+      const chargeItemId = await setupTaskSubmission();
+      await clickSubmit();
+      await waitFor(() => expect(mockOnSubmitLabOrder).toHaveBeenCalled());
+      return chargeItemId;
+    }
+
+    test('links the charge item to the submitted order and its diagnoses', async () => {
+      const chargeItemId = await submitFromTask();
+
+      const chargeItem = await medplum.readResource('ChargeItem', chargeItemId, { cache: 'no-cache' });
+      expect(chargeItem.supportingInformation).toEqual([{ reference: 'ServiceRequest/order-123' }]);
+      expect(chargeItem.reason).toEqual([diagnosis]);
+    });
+
+    test('links the charge item to the retried order after a failed send', async () => {
+      vi.spyOn(medplum, 'executeBot').mockRejectedValueOnce(new Error('Send failed')).mockResolvedValue({});
+      const chargeItemId = await setupTaskSubmission(
+        vi.fn().mockResolvedValueOnce(orderBundle('order-1')).mockResolvedValueOnce(orderBundle('order-2'))
+      );
+
+      await clickSubmit();
+      await waitFor(() => expect(notifications.showErrorNotification).toHaveBeenCalled());
+      await clickSubmit();
+      await waitFor(() => expect(mockOnSubmitLabOrder).toHaveBeenCalled());
+
+      const chargeItem = await medplum.readResource('ChargeItem', chargeItemId, { cache: 'no-cache' });
+      expect(chargeItem.supportingInformation).toEqual([{ reference: 'ServiceRequest/order-2' }]);
+    });
+
+    test('still submits the order when linking the charge item fails', async () => {
+      const error = new Error('Patch failed');
+      vi.spyOn(medplum, 'patchResource').mockRejectedValue(error);
+
+      await submitFromTask();
+
+      expect(notifications.showErrorNotification).toHaveBeenCalledWith(error);
+      expect(medplum.executeBot).toHaveBeenCalled();
+    });
+  });
+
   test('Shows error when order submission fails', async () => {
     const error = new Error('Submission failed');
     mockLabOrderReturn.createOrderBundle = vi.fn().mockRejectedValue(error);
@@ -355,7 +470,7 @@ describe('OrderLabsModal', () => {
     });
 
     await waitFor(() => {
-      expect(notifications.showErrorNotification).toHaveBeenCalledWith(error);
+      expect(notifications.showErrorNotification).toHaveBeenCalledWith('Submission failed');
     });
 
     expect(showNotification).not.toHaveBeenCalledWith(
@@ -389,7 +504,7 @@ describe('OrderLabsModal', () => {
     });
 
     await waitFor(() => {
-      expect(notifications.showErrorNotification).toHaveBeenCalledWith(botError);
+      expect(notifications.showErrorNotification).toHaveBeenCalledWith('Bot execution failed');
     });
 
     expect(showNotification).not.toHaveBeenCalledWith(
@@ -464,6 +579,7 @@ describe('OrderLabsModal', () => {
       vi.mocked(getLabOrderDraftDefaults).mockResolvedValue({
         patient: HomerSimpson,
         requester: { resourceType: 'Practitioner', id: 'req-1', name: [{ given: ['Dr'], family: 'Who' }] },
+        requestingLocation: { resourceType: 'Organization', id: 'loc-1', name: 'Main Street Clinic' },
         performingLab: { resourceType: 'Organization', id: 'lab-123', name: 'Test Lab' },
         encounter: { reference: 'Encounter/enc-1' },
         task: { resourceType: 'Task', id: 'task-1', status: 'requested', intent: 'order' },
@@ -520,6 +636,10 @@ describe('OrderLabsModal', () => {
       expect(screen.getByLabelText('Order notes')).toHaveValue('Fasting');
       expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
       expect(screen.getByText('Dr Who')).toBeInTheDocument();
+      expect(screen.getByText('Main Street Clinic')).toBeInTheDocument();
+      expect(useHealthGorillaLabOrder).toHaveBeenLastCalledWith(
+        expect.objectContaining({ requestingLocation: expect.objectContaining({ id: 'loc-1' }) })
+      );
       expect(showNotification).toHaveBeenCalledWith(
         expect.objectContaining({ color: 'yellow', message: expect.stringContaining('Metabolic panel') })
       );
@@ -562,7 +682,11 @@ describe('OrderLabsModal', () => {
       await waitFor(() => {
         expect(onSaveDraft).toHaveBeenCalledWith(draftOrder);
       });
-      expect(saveLabOrderDraft).toHaveBeenCalledWith(medplum, expect.anything(), draftOrder);
+      expect(saveLabOrderDraft).toHaveBeenCalledWith(
+        medplum,
+        expect.objectContaining({ requestingLocation: expect.objectContaining({ id: 'loc-1' }) }),
+        draftOrder
+      );
     });
 
     test('still shows the form when the draft cannot be loaded', async () => {

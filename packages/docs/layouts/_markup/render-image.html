@@ -1,0 +1,19 @@
+{{- /* Resolve bundle-relative images to absolute URLs: page URLs have no trailing slash, so the browser would resolve
+  a relative src against the parent directory */ -}}
+{{- $src := .Destination -}}
+{{- $file := "" -}}
+{{- if strings.HasPrefix $src "/" -}}
+  {{- $file = path.Join "static" $src -}}
+{{- else if not (urls.Parse $src).IsAbs -}}
+  {{- $rel := strings.TrimPrefix "./" $src -}}
+  {{- with .Page.Resources.Get $rel -}}
+    {{- $src = .RelPermalink -}}
+    {{- with $.Page.File }}{{ $file = path.Join "content" .Dir $rel }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- $size := partialCached "image-size" $file $file -}}
+{{- if strings.HasPrefix $src "/img/tenancy-design/" -}}
+<span class="tenancy-diagram"><span class="tenancy-diagram-scroll" role="group" aria-label="Scrollable diagram" tabindex="0"><img src="{{ $src }}" alt="{{ .PlainText }}"{{ with .Title }} title="{{ . }}"{{ end }} width="760"{{ with $size }} height="{{ math.Round (div (mul 760.0 .height) .width) }}"{{ end }} loading="lazy" /></span><span class="tenancy-diagram-hint">Scroll horizontally to view the full diagram.</span></span>
+{{- else -}}
+<img src="{{ $src }}" alt="{{ .PlainText }}"{{ with .Title }} title="{{ . }}"{{ end }}{{ with $size }} width="{{ .width }}" height="{{ .height }}"{{ end }} loading="lazy" />
+{{- end -}}

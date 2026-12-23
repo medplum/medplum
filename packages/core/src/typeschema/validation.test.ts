@@ -8,11 +8,13 @@ import type {
   AppointmentParticipant,
   AuditEvent,
   Binary,
+  Bot,
   Bundle,
   CarePlan,
   CodeSystem,
   Condition,
   Consent,
+  Cron,
   DiagnosticReport,
   DocumentReference,
   ElementDefinition,
@@ -41,6 +43,7 @@ import { resolve } from 'path';
 import { HTTP_HL7_ORG, LOINC, RXNORM, SNOMED, UCUM } from '../constants';
 import { ContentType } from '../contenttype';
 import { generateId } from '../crypto';
+import { evalFhirPath } from '../fhirpath/parse';
 import { OperationOutcomeError, validationError } from '../outcomes';
 import { createReference, deepClone } from '../utils';
 import { indexStructureDefinitionBundle, loadDataType } from './types';
@@ -275,6 +278,35 @@ describe('FHIR resource validation', () => {
     expect(() => validateResource(resourcesBundle)).not.toThrow();
     expect(() => validateResource(medplumBundle)).not.toThrow();
   }, 30000);
+
+  test('R4 blood pressure profile nested slice discriminators', () => {
+    const bundle = readJson('fhir/r4/profiles-others.json') as Bundle<StructureDefinition>;
+    const profile = bundle.entry?.find((entry) => entry.resource?.url === 'http://hl7.org/fhir/StructureDefinition/bp')
+      ?.resource as StructureDefinition;
+    const observation = deepClone(VALID_BP);
+    for (const component of observation.component ?? []) {
+      delete component.dataAbsentReason;
+      component.valueQuantity = { value: 120, unit: 'mm[Hg]', system: UCUM, code: 'mm[Hg]' };
+      component.code.coding?.unshift({ code: 'other', system: 'http://example.org' });
+    }
+
+    expect(() => validateResource(observation, { profile })).not.toThrow();
+
+    const coding = observation.component?.[1].code.coding?.[1];
+    if (!coding) {
+      throw new Error('Missing diastolic coding');
+    }
+    coding.code = 'wrong';
+    expect(() => validateResource(observation, { profile })).toThrow(
+      "Incorrect number of values provided for slice 'DiastolicBP': expected 1..1, but found 0"
+    );
+
+    coding.code = '8462-4';
+    coding.system = 'http://incorrect.system';
+    expect(() => validateResource(observation, { profile })).toThrow(
+      "Incorrect number of values provided for slice 'DiastolicBP': expected 1..1, but found 0"
+    );
+  });
 
   test('StructureDefinition with differential', () => {
     const sd: StructureDefinition = {
@@ -742,6 +774,53 @@ describe('FHIR resource validation', () => {
     expect(() => validateResource(observation, { profile: bodyWeightProfile as StructureDefinition })).not.toThrow();
   });
 
+  test.each(['vitalsigns', 'bodyweight'])('Observation effective[x] constraint vs-1 in %s', (profileId) => {
+    const bundle = readJson('fhir/r4/profiles-others.json') as Bundle;
+    const profile = bundle.entry?.find((entry) => entry.resource?.id === profileId)?.resource as StructureDefinition;
+    const observation: Observation = {
+      resourceType: 'Observation',
+      status: 'final',
+      category: [
+        { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/observation-category', code: 'vital-signs' }] },
+      ],
+      code: { coding: [{ system: LOINC, code: '29463-7' }] },
+      subject: { reference: 'Patient/example' },
+      effectivePeriod: { start: '1983-03-17', end: '1983-03-18' },
+      valueQuantity: { value: 99.3, unit: 'kg', system: UCUM, code: 'kg' },
+    };
+
+    expect(() => validateResource(observation, { profile })).not.toThrow();
+    delete observation.effectivePeriod;
+    observation.effectiveDateTime = '1983-03-17';
+    expect(() => validateResource(observation, { profile })).not.toThrow();
+    for (const date of ['1983', '1983-03']) {
+      observation.effectiveDateTime = date;
+      expect(() => validateResource(observation, { profile })).toThrow('Constraint vs-1 not met');
+    }
+
+    delete observation.effectiveDateTime;
+    Object.assign(observation, {
+      _effectiveDateTime: { extension: [{ url: 'http://example.com/unknown-date', valueString: 'unknown' }] },
+    });
+    expect(() => validateResource(observation, { profile })).not.toThrow();
+  });
+
+  test('Bundled vital-sign invariants handle Period and dateTime values', () => {
+    const bundle = readJson('fhir/r4/profiles-others.json') as Bundle<StructureDefinition>;
+    const constraints = (bundle.entry ?? []).flatMap(({ resource }) =>
+      [resource?.snapshot, resource?.differential].flatMap((section) =>
+        (section?.element ?? []).flatMap((element) => (element.constraint ?? []).filter(({ key }) => key === 'vs-1'))
+      )
+    );
+    expect(constraints).toHaveLength(12);
+    for (const constraint of constraints) {
+      const expression = constraint.expression as string;
+      expect(evalFhirPath(expression, { type: 'Period', value: { start: '1983-03-17' } })).toStrictEqual([true]);
+      expect(evalFhirPath(expression, { type: 'dateTime', value: '1983-03-17' })).toStrictEqual([true]);
+      expect(evalFhirPath(expression, { type: 'dateTime', value: '1983-03' })).toStrictEqual([false]);
+    }
+  });
+
   describe('Slice with pattern on $this', () => {
     const healthConcernsProfile = JSON.parse(
       readFileSync(resolve(__dirname, '__test__/us-core-condition-problems-health-concerns.json'), 'utf8')
@@ -1037,6 +1116,40 @@ describe('FHIR resource validation', () => {
     // Long invalid base64 (valid chars but invalid char at end) don't cause catastrophic backtracking
     binary.data = 'A'.repeat(10000) + '!'; // Invalid: '!' not in base64 alphabet
     expect(() => validateResource(binary)).toThrow('Invalid base64Binary format');
+  });
+
+  test('base64Binary accepts whitespace without changing format validation', () => {
+    const binary: Binary = { resourceType: 'Binary', contentType: ContentType.TEXT };
+
+    for (const data of [' \taGVs\r\nbG8=\n', 'YQ= \n= ', 'YW Jj']) {
+      binary.data = data;
+      expect(() => validateResource(binary)).not.toThrow();
+    }
+
+    for (const data of [' \n\t', 'AA A', 'AA=A \n', 'AAAA=== \n', 'AAAA! \n', 'YW\u00a0Jj']) {
+      binary.data = data;
+      expect(() => validateResource(binary)).toThrow('Invalid base64Binary format');
+    }
+
+    expect(() =>
+      validateResource({ resourceType: 'Device', udiCarrier: [{ carrierAIDC: 'aGVs\nbG8=\n' }] })
+    ).not.toThrow();
+  });
+
+  test('base64Binary byte cap ignores whitespace and accounts for padding', () => {
+    const binary: Binary = { resourceType: 'Binary', contentType: ContentType.TEXT };
+
+    for (const [data, bytes] of [
+      ['YQ==', 1],
+      ['YWI=', 2],
+      ['YWJj', 3],
+    ] as const) {
+      binary.data = ` \n${data}\n `;
+      expect(() => validateResource(binary, { base64BinaryMaxBytes: bytes })).not.toThrow();
+      expect(() => validateResource(binary, { base64BinaryMaxBytes: bytes - 1 })).toThrow(
+        `base64Binary exceeds ${bytes - 1} bytes`
+      );
+    }
   });
 
   test('Binary.data can exceed default when cap override is provided', () => {
@@ -1784,6 +1897,26 @@ describe('FHIR resource validation', () => {
     expect(() => validateTypedValue({ type: 'Address', value: { foo: 'bar' } })).toThrow(
       'Invalid additional property "foo" (Address.foo)'
     );
+  });
+
+  test('Cron schedules must be valid cron expressions', () => {
+    const cron: Cron = {
+      resourceType: 'Cron',
+      active: true,
+      cronString: '*/5 * * * *',
+      targetReference: { reference: 'Bot/123' },
+      onBehalfOf: { reference: 'ProjectMembership/456' },
+    };
+    expect(() => validateResource(cron)).not.toThrow();
+    expect(() => validateResource({ ...cron, cronString: '10-2 * * * *' })).toThrow('cron-4');
+    expect(() => validateResource({ ...cron, cronString: '0 */5 * * * *' })).toThrow('cron-4');
+
+    const bot: Bot = { resourceType: 'Bot', cronString: '0 0 * * MON-FRI' };
+    expect(() => validateResource(bot)).not.toThrow();
+    expect(() => validateResource({ ...bot, cronString: 'not a cron' })).toThrow('bot-1');
+    expect(() => validateResource({ ...bot, cronString: '30 0 0 * * MON-FRI' })).toThrow('bot-1');
+    const legacyBot = { ...bot, cronTiming: { repeat: { period: 1 } } };
+    expect(() => validateResource(legacyBot)).toThrow('Invalid additional property');
   });
 
   describe('Value collection', () => {

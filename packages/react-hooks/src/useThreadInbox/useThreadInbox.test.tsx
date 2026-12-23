@@ -68,7 +68,7 @@ describe('useThreadInbox', () => {
       data: {
         thread_comm1: [mockCommunication4],
       },
-    } as any);
+    });
 
     const { result } = renderHook(() => useThreadInbox({ query: 'status=completed', threadId: undefined }), {
       wrapper,
@@ -128,7 +128,7 @@ describe('useThreadInbox', () => {
         thread_commnoreplies: [],
         thread_commwithreplies: [replyMessage],
       },
-    } as any);
+    });
 
     const { result } = renderHook(() => useThreadInbox({ query: 'status=completed', threadId: undefined }), {
       wrapper,
@@ -154,7 +154,7 @@ describe('useThreadInbox', () => {
       data: {
         thread_comm1: [mockCommunication2],
       },
-    } as any);
+    });
 
     const { result } = renderHook(() => useThreadInbox({ query: 'status=completed', threadId: 'comm-1' }), {
       wrapper,
@@ -233,7 +233,7 @@ describe('useThreadInbox', () => {
       data: {
         thread_comm1: [mockCommunication2],
       },
-    } as any);
+    });
 
     const updatedCommunication: Communication = {
       ...mockCommunication1,
@@ -285,7 +285,7 @@ describe('useThreadInbox', () => {
       data: {
         thread_comm1: [mockCommunication2],
       },
-    } as any);
+    });
 
     const error = new Error('Update failed');
     vi.spyOn(medplum, 'updateResource').mockRejectedValue(error);
@@ -358,7 +358,7 @@ describe('useThreadInbox', () => {
       data: {
         thread_comm1: [mockCommunication2],
       },
-    } as any);
+    });
 
     const { result, rerender } = renderHook<ReturnType<typeof useThreadInbox>, { query: string }>(
       ({ query }) => useThreadInbox({ query, threadId: undefined }),
@@ -391,7 +391,7 @@ describe('useThreadInbox', () => {
       data: {
         thread_comm1: [mockCommunication2],
       },
-    } as any);
+    });
 
     const { result, rerender } = renderHook<ReturnType<typeof useThreadInbox>, { threadId: string | undefined }>(
       ({ threadId }) => useThreadInbox({ query: 'status=completed', threadId }),

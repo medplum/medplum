@@ -11,7 +11,7 @@ import type { RegisterResponse } from '../auth/register';
 import { registerNew } from '../auth/register';
 import { loadTestConfig } from '../config/loader';
 import { getGlobalSystemRepo } from '../fhir/repo';
-import { addTestUser, setupRecaptchaMock, withTestContext } from '../test.setup';
+import { addTestClient, setupRecaptchaMock, withTestContext } from '../test.setup';
 import { inviteUser } from './invite';
 
 const fetchMock = vi.spyOn(globalThis, 'fetch');
@@ -98,6 +98,8 @@ describe('Project Admin routes', () => {
     expect(res4.body.resourceType).toStrictEqual('ProjectMembership');
     expect(res4.body.id).toBeDefined();
     expect(res4.body.meta.project).toStrictEqual(project.id);
+    const practitionerDefault = project.defaultAccessPolicies?.find((p) => p.profileType === 'Practitioner');
+    expect(res4.body.accessPolicy).toStrictEqual(practitionerDefault?.accessPolicy);
 
     // Try a naughty request using a different resource type
     const res5 = await request(app)
@@ -139,6 +141,8 @@ describe('Project Admin routes', () => {
       .set('Authorization', 'Bearer ' + accessToken);
     expect(res8).toHaveStatus(200);
     expect(res8.body.admin).toBe(true);
+    // Promoting to admin does not change the access policy
+    expect(res8.body.accessPolicy).toStrictEqual(practitionerDefault?.accessPolicy);
   });
 
   test('Get project access denied', async () => {
@@ -152,7 +156,7 @@ describe('Project Admin routes', () => {
       })
     );
 
-    const bobRegistration = await addTestUser(aliceRegistration.project, {
+    const bobRegistration = await addTestClient(aliceRegistration.project, {
       accessPolicy: { resourceType: 'AccessPolicy' },
     });
 
@@ -627,7 +631,7 @@ describe('Project Admin routes', () => {
 
   test('Set password access denied', async () => {
     // Create test user in project
-    const testProjectUser = await addTestUser(testProjectAdmin.project, {
+    const testProjectUser = await addTestClient(testProjectAdmin.project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
       },
@@ -891,7 +895,7 @@ describe('Project Admin routes', () => {
     const membershipId = inviteRes.body.id as string;
 
     // Add a non-admin member to the same project and use their token
-    const nonAdminUser = await withTestContext(() => addTestUser(project));
+    const nonAdminUser = await withTestContext(() => addTestClient(project));
 
     const resetRes = await request(app)
       .post(`/admin/projects/${project.id}/members/${membershipId}/mfa/reset`)
@@ -1136,7 +1140,7 @@ describe('Project Admin routes', () => {
     expect(inviteRes).toHaveStatus(200);
     const membershipId = inviteRes.body.id as string;
 
-    const nonAdminUser = await withTestContext(() => addTestUser(project));
+    const nonAdminUser = await withTestContext(() => addTestClient(project));
 
     const resetRes = await request(app)
       .post(`/admin/projects/${project.id}/members/${membershipId}/resetpassword`)

@@ -3,9 +3,11 @@
 import { ContentType } from '@medplum/core';
 import type { Binary, ClientApplication } from '@medplum/fhirtypes';
 import express from 'express';
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
+import { getGlobalSystemRepo } from '../fhir/repo';
 import { createTestClient, createTestProject, withTestContext } from '../test.setup';
 
 const app = express();
@@ -85,6 +87,21 @@ describe('OAuth utils', () => {
     expect(res).toHaveStatus(200);
     expect(res.body.logo.url).toBe(`Binary/${binary.id}`);
   });
+
+  test('Deleted client is not found', () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject();
+      const systemRepo = getGlobalSystemRepo();
+      const deleted = await systemRepo.createResource<ClientApplication>({
+        resourceType: 'ClientApplication',
+        secret: randomUUID(),
+        meta: { project: project.id },
+      });
+      await systemRepo.deleteResource('ClientApplication', deleted.id);
+
+      const res = await request(app).get(`/auth/clientinfo/${deleted.id}`).type('json');
+      expect(res).toHaveStatus(404);
+    }));
 
   test('Registered redirect URI', async () => {
     const redirectUri = client.redirectUris?.[0] as string;

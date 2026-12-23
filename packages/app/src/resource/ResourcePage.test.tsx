@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { OperationOutcomeError } from '@medplum/core';
-import { getReferenceString } from '@medplum/core';
+import { getReferenceString, gone, OperationOutcomeError } from '@medplum/core';
 import type { Bot, Practitioner, Questionnaire, Subscription, ValueSet } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { act, fireEvent, renderAppRoutes, screen, userEvent } from '../test-utils/render';
@@ -28,6 +27,22 @@ describe('ResourcePage', () => {
     await setup('/Practitioner/not-found');
     expect(await screen.findByText('Not found')).toBeInTheDocument();
     expect(screen.getByText('Not found')).toBeInTheDocument();
+  });
+
+  test('Restore deleted resource', async () => {
+    const medplum = new MockClient();
+    const practitioner = await medplum.createResource<Practitioner>({ resourceType: 'Practitioner' });
+    medplum.invalidateAll();
+    vi.spyOn(medplum, 'readReference').mockRejectedValue(new OperationOutcomeError(gone));
+    await setup(`/Practitioner/${practitioner.id}/details`, medplum);
+    expect(await screen.findByText('Deleted')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Restore'));
+    });
+
+    expect(await screen.findByText('Success')).toBeInTheDocument();
+    expect(screen.queryByText('Deleted')).not.toBeInTheDocument();
   });
 
   test('Details tab renders', async () => {

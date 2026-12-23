@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { JWTPayload, Operation, ProfileResource, WithId } from '@medplum/core';
+import type { JWTPayload, Operation, WithId } from '@medplum/core';
 import {
   ContentType,
   OAuthClientAssertionType,
@@ -9,8 +9,10 @@ import {
   OAuthTokenType,
   OperationOutcomeError,
   Operator,
+  assert,
   badRequest,
   createReference,
+  getReferenceString,
   getStatus,
   isJwt,
   isString,
@@ -19,47 +21,58 @@ import {
   parseJWTPayload,
   resolveId,
 } from '@medplum/core';
-import type {
-  ClientApplication,
-  IdentityProvider,
-  Login,
-  ProjectMembership,
-  Reference,
-  User,
-} from '@medplum/fhirtypes';
+import type { ClientApplication, IdentityProvider, Login, ProjectMembership, User } from '@medplum/fhirtypes';
 import type { Request, RequestHandler, Response } from 'express';
 import type { JWTVerifyOptions } from 'jose';
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import { createHash, randomUUID } from 'node:crypto';
+import type { ExternalLoginIdentity } from '../auth/external';
+import { resolveExternalLoginIdentity } from '../auth/external';
 import { getUserConfiguration } from '../auth/me';
 import { getProjectIdByClientId } from '../auth/utils';
 import { getConfig } from '../config/loader';
 import { AUTH_CODE_EXPIRATION_MS } from '../constants';
 import { getAccessPolicyForLogin } from '../fhir/accesspolicy';
 import { getInactiveReason } from '../fhir/projectmembership';
+import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo } from '../fhir/repo';
 import { getTopicForUser } from '../fhircast/utils';
 import { getLogger } from '../logger';
+import { LogThrottle } from '../util/logthrottle';
+import { isNotFoundOrGone, readIfPresent } from '../util/not-found';
 import { getProjectIdFromUrl, getProjectScopedUrl, safeFetch } from '../util/url';
 import { validateClientCert } from './cert';
 import type { MedplumRefreshTokenClaims } from './keys';
 import { generateSecret, verifyJwt } from './keys';
 import {
   checkIpAccessRules,
+  findLoginUser,
   getAuthTokens,
   getClientApplication,
   getClientApplicationMembership,
   getExternalUserInfo,
+  getIdentityProviderAudiences,
   hashCode,
   isExternalEmailUnverified,
   revokeLogin,
   timingSafeEqualStr,
   tryLogin,
+  verifyExternalToken,
   verifyMultipleMatchingException,
 } from './utils';
 
-type ClientIdAndSecret = { error?: string; clientId?: string; clientSecret?: string };
+type TokenEndpointAuthMethod =
+  'private_key_jwt' | 'client_secret_basic' | 'tls_client_auth' | 'client_secret_post' | 'none';
+type ClientIdAndSecret = {
+  error?: string;
+  clientId?: string;
+  clientSecret?: string;
+  authMethod?: TokenEndpointAuthMethod;
+};
+
 type FhircastProps = { 'hub.topic': string; 'hub.url': string };
+
+const pkceOptionalLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
 
 /**
  * How long after a rotation the previous refresh token is still accepted from the same IP address,
@@ -208,7 +221,7 @@ async function handleClientCredentials(req: Request, res: Response): Promise<voi
  * @param res - The HTTP response.
  */
 async function handleAuthorizationCode(req: Request, res: Response): Promise<void> {
-  const { clientId, clientSecret, error } = await getClientIdAndSecret(req);
+  const { clientId, clientSecret, authMethod, error } = await getClientIdAndSecret(req);
   if (error) {
     sendTokenError(res, 'invalid_request', error);
     return;
@@ -300,6 +313,10 @@ async function handleAuthorizationCode(req: Request, res: Response): Promise<voi
     }
   }
 
+  if (client?.pkceOptional) {
+    logPkceOptionalCodeRedemption(req, client, login, authMethod, clientId, clientSecret);
+  }
+
   await sendTokenResponse(req, res, login, client);
 }
 
@@ -353,7 +370,7 @@ async function handleRefreshToken(req: Request, res: Response): Promise<void> {
   if (login.client) {
     const clientId = resolveId(login.client) ?? '';
     try {
-      client = await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
+      client = await getClientApplication(clientId);
     } catch {
       sendTokenError(res, 'invalid_request', 'Invalid client');
       return;
@@ -533,7 +550,7 @@ async function handleTokenExchange(req: Request, res: Response): Promise<void> {
  * @param subjectTokenType - The subject token type as defined in Section 3.  Only "urn:ietf:params:oauth:token-type:access_token" is currently supported.
  * @param membershipId - Optional membership ID to restrict the exchange to.
  */
-export async function exchangeExternalAuthToken(
+async function exchangeExternalAuthToken(
   req: Request,
   res: Response,
   clientId: string,
@@ -566,18 +583,21 @@ export async function exchangeExternalAuthToken(
     return;
   }
 
+  const userInfo = await tryGetExternalUserInfo(res, idp, subjectToken);
+  if (!userInfo) {
+    return;
+  }
+
+  const identity = await tryResolveExternalLoginIdentity(res, idp, userInfo);
+  if (!identity) {
+    return;
+  }
+
   let projectId: string | undefined;
   if (useServerExternalAuth) {
     if (membershipId) {
-      let membership: ProjectMembership;
-      try {
-        membership = await systemRepo.readResource<ProjectMembership>('ProjectMembership', membershipId);
-      } catch {
-        sendTokenError(res, 'invalid_request', 'Invalid membership');
-        return;
-      }
-
-      projectId = resolveId(membership.project);
+      // Checked after the subject token, with one error for every rejection
+      projectId = await getTokenExchangeMembershipProjectId(systemRepo, membershipId, identity);
       if (!projectId) {
         sendTokenError(res, 'invalid_request', 'Invalid membership');
         return;
@@ -587,12 +607,7 @@ export async function exchangeExternalAuthToken(
     projectId = await getProjectIdByClientId(clientId, undefined);
   }
 
-  const userInfo = await tryGetExternalUserInfo(res, idp, subjectToken);
-  if (!userInfo) {
-    return;
-  }
-
-  if (!idp.useSubject && isExternalEmailUnverified(userInfo)) {
+  if (identity.email && isExternalEmailUnverified(userInfo)) {
     getLogger().warn('External identity provider reported unverified email', {
       clientId,
       projectId,
@@ -600,11 +615,10 @@ export async function exchangeExternalAuthToken(
     });
   }
 
-  const { email, externalId } = getExternalAuthLoginIdentity(idp, userInfo);
   const login = await tryLogin({
     authMethod: 'exchange',
-    email,
-    externalId,
+    email: identity.email,
+    externalId: identity.externalId,
     projectId,
     clientId: client?.id,
     scope: req.body.scope || 'openid offline_access',
@@ -659,6 +673,29 @@ async function tryReadTokenExchangeClient(
   }
 }
 
+/**
+ * Resolves the project of a membership named in a token exchange.
+ * @param systemRepo - The system repository.
+ * @param membershipId - The requested membership ID.
+ * @param identity - The identity resolved from the subject token.
+ * @returns The membership's project ID, or undefined unless the membership is active and belongs to the identity's user.
+ */
+async function getTokenExchangeMembershipProjectId(
+  systemRepo: SystemRepository,
+  membershipId: string,
+  identity: ExternalLoginIdentity
+): Promise<string | undefined> {
+  const membership = await readIfPresent(() =>
+    systemRepo.readResource<ProjectMembership>('ProjectMembership', membershipId)
+  );
+  const projectId = resolveId(membership?.project);
+  if (!membership || !projectId || membership.active === false) {
+    return undefined;
+  }
+  const user = await findLoginUser(systemRepo, { ...identity, projectId });
+  return user && membership.user?.reference === getReferenceString(user) ? projectId : undefined;
+}
+
 async function tryGetExternalUserInfo(
   res: Response,
   idp: IdentityProvider,
@@ -667,6 +704,14 @@ async function tryGetExternalUserInfo(
   if (!idp.userInfoUrl) {
     sendTokenError(res, 'invalid_request', 'Missing user info URL', 400);
     return undefined;
+  }
+  if (getIdentityProviderAudiences(idp) && idp.jwksUrl) {
+    try {
+      await verifyExternalToken(idp, subjectToken);
+    } catch (err) {
+      sendTokenError(res, 'invalid_request', 'Invalid subject_token: ' + normalizeErrorString(err), 400);
+      return undefined;
+    }
   }
   try {
     return await getExternalUserInfo(idp.userInfoUrl, subjectToken, idp);
@@ -677,15 +722,20 @@ async function tryGetExternalUserInfo(
   }
 }
 
-function getExternalAuthLoginIdentity(
+async function tryResolveExternalLoginIdentity(
+  res: Response,
   idp: IdentityProvider,
   userInfo: JWTPayload
-): { email?: string; externalId?: string } {
-  if (idp.useSubject) {
-    return { externalId: userInfo.sub };
+): Promise<ExternalLoginIdentity | undefined> {
+  try {
+    return await resolveExternalLoginIdentity(idp, userInfo);
+  } catch (err) {
+    if (err instanceof OperationOutcomeError) {
+      sendTokenError(res, 'invalid_request', normalizeErrorString(err), getStatus(err.outcome));
+      return undefined;
+    }
+    throw err;
   }
-
-  return { email: userInfo.email as string };
 }
 
 function resolveExternalAuthProvider(clientId: string, client?: ClientApplication): IdentityProvider | undefined {
@@ -694,7 +744,7 @@ function resolveExternalAuthProvider(clientId: string, client?: ClientApplicatio
   );
   if (externalAuthConfig) {
     if (externalAuthConfig.identityProvider) {
-      return externalAuthConfig.identityProvider;
+      return { issuer: externalAuthConfig.issuer, ...externalAuthConfig.identityProvider };
     }
 
     const userInfoUrl = externalAuthConfig.userInfoUrl;
@@ -812,26 +862,91 @@ async function handlePreAuthorizedCode(req: Request, res: Response): Promise<voi
  */
 async function getClientIdAndSecret(req: Request): Promise<ClientIdAndSecret> {
   if (req.body.client_assertion_type) {
-    return parseClientAssertion(req, req.body.client_assertion_type, req.body.client_assertion);
+    return {
+      ...(await parseClientAssertion(req, req.body.client_assertion_type, req.body.client_assertion)),
+      authMethod: 'private_key_jwt',
+    };
   }
 
   const authHeader = req.headers.authorization;
   if (authHeader) {
-    return parseAuthorizationHeader(authHeader);
+    return { ...(await parseAuthorizationHeader(authHeader)), authMethod: 'client_secret_basic' };
   }
 
   const mtlsHeaderName = getConfig().mtlsCertHeader;
   if (mtlsHeaderName) {
     const mtlsHeader = req.headers[mtlsHeaderName];
     if (mtlsHeader) {
-      return parseMtlsClientCertificate(req, mtlsHeader);
+      return { ...(await parseMtlsClientCertificate(req, mtlsHeader)), authMethod: 'tls_client_auth' };
     }
   }
 
   return {
     clientId: req.body.client_id,
     clientSecret: req.body.client_secret,
+    authMethod: req.body.client_secret ? 'client_secret_post' : 'none',
   };
+}
+
+/**
+ * Diagnostic logging for an authorization code redeemed by a `pkceOptional` client in a way that would be
+ * rejected if PKCE or client authentication were required: no valid `code_verifier` and no client authentication,
+ * or a `code_verifier` that does not match the code challenge. Behavior is otherwise unchanged.
+ * @param req - The token request.
+ * @param client - The `pkceOptional` client application.
+ * @param login - The login being redeemed.
+ * @param authMethod - How the client presented credentials to the token endpoint.
+ * @param clientId - The client ID presented in the request, if any.
+ * @param clientSecret - The client secret, if one was presented and validated.
+ */
+function logPkceOptionalCodeRedemption(
+  req: Request,
+  client: ClientApplication,
+  login: WithId<Login>,
+  authMethod: TokenEndpointAuthMethod | undefined,
+  clientId: string | undefined,
+  clientSecret: string | undefined
+): void {
+  // Log-only: must never affect the response
+  try {
+    const verifierPresented = !!req.body.code_verifier;
+    const codeVerifier = typeof req.body.code_verifier === 'string' ? req.body.code_verifier : undefined;
+    const verifierValid =
+      !!login.codeChallenge &&
+      !!codeVerifier &&
+      verifyCode(login.codeChallenge, login.codeChallengeMethod as string, codeVerifier);
+
+    // authMethod is how credentials were presented, not whether they were verified.
+    // JWT and mTLS are verified in getClientIdAndSecret; secret-based methods only count if a secret was checked.
+    const clientAuthenticated = authMethod === 'private_key_jwt' || authMethod === 'tls_client_auth' || !!clientSecret;
+
+    let reason: string;
+    if (verifierPresented && !verifierValid) {
+      reason = 'invalid-code-verifier';
+    } else if (!verifierValid && !clientAuthenticated) {
+      reason = 'no-pkce-no-client-auth';
+    } else {
+      return;
+    }
+
+    pkceOptionalLogThrottle.maybeLog([client.id, reason].join('|'), (suppressed) => {
+      getLogger().warn('Authorization code redeemed by pkceOptional client without verification', {
+        reason,
+        clientId: client.id,
+        clientIdPresented: !!clientId,
+        projectId: client.meta?.project,
+        loginId: login.id,
+        authMethod,
+        hasCodeChallenge: !!login.codeChallenge,
+        codeChallengeMethod: login.codeChallengeMethod,
+        hasCodeVerifier: verifierPresented,
+        userAgent: req.get('User-Agent'),
+        suppressed,
+      });
+    });
+  } catch (err) {
+    getLogger().debug('Failed to log pkceOptional code redemption', { err });
+  }
 }
 
 /**
@@ -869,7 +984,12 @@ async function parseClientAssertion(
 
   const config = getConfig();
   const tokenUrl = getProjectScopedUrl(req.originalUrl, config.baseUrl, config.tokenUrl);
-  const claims = parseJWTPayload(clientAssertion);
+  let claims: JWTPayload;
+  try {
+    claims = parseJWTPayload(clientAssertion);
+  } catch {
+    return { error: 'Invalid client assertion' };
+  }
 
   if (claims.aud !== tokenUrl) {
     return { error: 'Invalid client assertion audience' };
@@ -955,6 +1075,9 @@ async function parseMtlsClientCertificate(req: Request, encodedHeader: string | 
   try {
     client = await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
   } catch (err) {
+    if (isNotFoundOrGone(err)) {
+      return { error: 'Invalid client' };
+    }
     return { error: `Error reading client: ${normalizeErrorString(err)}` };
   }
 
@@ -1022,13 +1145,16 @@ async function sendTokenResponse(
 ): Promise<void> {
   const config = getConfig();
 
-  const systemRepo = getGlobalSystemRepo();
-  const user = await systemRepo.readReference<User>(login.user as Reference<User>);
-  const membership = await systemRepo.readReference<ProjectMembership>(
-    login.membership as Reference<ProjectMembership>
-  );
+  if (!login.membership) {
+    sendTokenError(res, 'invalid_request', 'Invalid profile');
+    return;
+  }
 
-  const tokens = await getAuthTokens(user, login, membership.profile as Reference<ProfileResource>, {
+  const systemRepo = getGlobalSystemRepo();
+  const user = await systemRepo.readReference(login.user);
+  const membership = await systemRepo.readReference(login.membership);
+
+  const tokens = await getAuthTokens(user, login, membership.profile, {
     accessLifetime: client?.accessTokenLifetime,
     refreshLifetime: client?.refreshTokenLifetime,
     issuer: getProjectScopedUrl(req.originalUrl, config.issuer),
@@ -1050,18 +1176,24 @@ async function sendTokenResponse(
     patient = membership.profile.reference.replace('Patient/', '');
   }
 
-  const fhircastProps = {} as FhircastProps;
+  let fhircastProps: FhircastProps | undefined;
   if (login.scope?.includes('fhircast/')) {
-    const userId = resolveId(login.user) as string;
-    let topic: string;
     try {
-      topic = await getTopicForUser(userId);
+      const projectId = resolveId(membership.project);
+      assert(projectId, 'Membership has no project');
+      fhircastProps = {
+        'hub.url': `${config.baseUrl}fhircast/STU3`, // TODO: Figure out how to handle the split between STU2 and STU3...
+        'hub.topic': await getTopicForUser(projectId, user.id),
+      };
     } catch (err: unknown) {
+      // A FHIRcast scope grant must come with the hub URL and topic, so no tokens are issued without them
+      getLogger().error('Failed to get FHIRcast topic for token response', {
+        loginId: login.id,
+        err: normalizeErrorString(err),
+      });
       sendTokenError(res, normalizeErrorString(err));
       return;
     }
-    fhircastProps['hub.url'] = `${config.baseUrl}fhircast/STU3`; // TODO: Figure out how to handle the split between STU2 and STU3...
-    fhircastProps['hub.topic'] = topic;
   }
 
   const { exp, iat } = parseJWTPayload(tokens.accessToken);

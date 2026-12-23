@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readJson } from '@medplum/definitions';
 import type { Bundle, StructureDefinition } from '@medplum/fhirtypes';
-import { getDataType, indexStructureDefinitionBundle } from './types';
+import { getDataType, indexStructureDefinitionBundle, parseStructureDefinition } from './types';
 import { generateTypeScriptDefinition, generateTypeScriptDefinitions } from './typescript';
 
 describe('generateTypeScriptDefinition', () => {
@@ -61,6 +61,53 @@ describe('generateTypeScriptDefinition', () => {
     expect(files['USCoreImplantableDeviceProfile.d.ts']).toContain(
       'udiCarrier?: USCoreImplantableDeviceProfileUdiCarrier[];'
     );
+  });
+
+  test('Deprecated type of a choice element', () => {
+    const sd: StructureDefinition = {
+      resourceType: 'StructureDefinition',
+      url: 'https://example.com/StructureDefinition/DeprecatedChoiceTest',
+      name: 'DeprecatedChoiceTest',
+      status: 'active',
+      kind: 'resource',
+      abstract: false,
+      type: 'DeprecatedChoiceTest',
+      snapshot: {
+        element: [
+          { id: 'DeprecatedChoiceTest', path: 'DeprecatedChoiceTest', min: 0, max: '*' },
+          {
+            id: 'DeprecatedChoiceTest.run[x]',
+            path: 'DeprecatedChoiceTest.run[x]',
+            definition: 'When to run.',
+            min: 0,
+            max: '1',
+            type: [
+              {
+                extension: [
+                  {
+                    url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status',
+                    valueCode: 'deprecated',
+                  },
+                ],
+                code: 'Timing',
+              },
+              { code: 'string' },
+            ],
+          },
+        ],
+      },
+    };
+    const schema = parseStructureDefinition(sd);
+    const result = generateTypeScriptDefinition(schema, { getValueSetValues: () => [] });
+    expect(result).toMatch(/\* @deprecated\n\s*\*\/\n\s*runTiming\?: Timing;/);
+    expect(result).not.toMatch(/\* @deprecated\n\s*\*\/\n\s*runString\?: string;/);
+
+    const run = { ...schema.elements['run[x]'], description: '' };
+    const undocumented = generateTypeScriptDefinition(
+      { ...schema, elements: { ...schema.elements, 'run[x]': run } },
+      { getValueSetValues: () => [] }
+    );
+    expect(undocumented).toMatch(/\/\*\*\n\s*\* @deprecated\n\s*\*\/\n\s*runTiming\?: Timing;/);
   });
 
   test('No elements', () => {

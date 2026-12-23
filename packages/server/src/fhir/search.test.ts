@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Filter, OperationOutcomeError, SearchRequest, WithId } from '@medplum/core';
 import {
+  concatUrls,
   createReference,
   getReferenceString,
   getSearchParameter,
@@ -14,6 +15,7 @@ import {
   UCUM,
 } from '@medplum/core';
 import type {
+  AccessPolicyResource,
   ActivityDefinition,
   AllergyIntolerance,
   Appointment,
@@ -21,6 +23,7 @@ import type {
   Binary,
   Bundle,
   BundleEntry,
+  CarePlan,
   CareTeam,
   Coding,
   Communication,
@@ -743,6 +746,53 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
       expect(bundle.entry?.[0]?.resource?.id).toStrictEqual(response1.id);
     }));
 
+  test('Search Questionnaire by canonical URL with version', () =>
+    withTestContext(async () => {
+      const url = 'https://example.com/questionnaire-' + randomUUID();
+      const v1 = await repo.createResource<Questionnaire>({
+        resourceType: 'Questionnaire',
+        url,
+        version: '1.0.0',
+        status: 'active',
+      });
+      const v2 = await repo.createResource<Questionnaire>({
+        resourceType: 'Questionnaire',
+        url,
+        version: '2.0.0',
+        status: 'active',
+      });
+
+      const search = (value: string): Promise<Bundle<Questionnaire>> =>
+        repo.search<Questionnaire>({
+          resourceType: 'Questionnaire',
+          filters: [{ code: 'url', operator: Operator.EQUALS, value }],
+        });
+
+      const all = await search(url);
+      expect(all.entry?.map((e) => e.resource?.id).sort()).toStrictEqual([v1.id, v2.id].sort());
+
+      const versioned = await search(url + '|1.0.0');
+      expect(versioned.entry?.length).toStrictEqual(1);
+      expect(versioned.entry?.[0]?.resource?.id).toStrictEqual(v1.id);
+
+      const missing = await search(url + '|3.0.0');
+      expect(missing.entry?.length ?? 0).toStrictEqual(0);
+
+      // A list: any value matches
+      const list = await search(`${url}|3.0.0,${url}|2.0.0`);
+      expect(list.entry?.map((e) => e.resource?.id)).toStrictEqual([v2.id]);
+
+      // :not excludes only the listed versions of this canonical
+      const notV1 = await repo.search<Questionnaire>({
+        resourceType: 'Questionnaire',
+        filters: [
+          { code: 'url', operator: Operator.EQUALS, value: url },
+          { code: 'url', operator: Operator.NOT, value: url + '|1.0.0' },
+        ],
+      });
+      expect(notV1.entry?.map((e) => e.resource?.id)).toStrictEqual([v2.id]);
+    }));
+
   test('Search for token in array', async () =>
     withTestContext(async () => {
       const bundle = await repo.search({
@@ -1090,7 +1140,7 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
       });
 
       expect(searchResult1.entry?.length).toStrictEqual(1);
-      expect(bundleContains(searchResult1 as Bundle, patient as Patient)).toBeDefined();
+      expect(bundleContains(searchResult1, patient)).toBeDefined();
 
       const searchResult2 = await repo.search({
         resourceType: 'Patient',
@@ -1183,7 +1233,7 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
       const searchResult1 = await repo.search(parseSearchRequest('Patient?organization._id=' + organizationId));
 
       expect(searchResult1.entry?.length).toStrictEqual(1);
-      expect(bundleContains(searchResult1 as Bundle, patient as Patient)).toBeDefined();
+      expect(bundleContains(searchResult1, patient)).toBeDefined();
     }));
 
   test('Filter by chained _id presence', () =>
@@ -1362,7 +1412,7 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
       });
 
       expect(searchResult1.entry?.length).toStrictEqual(1);
-      expect(bundleContains(searchResult1 as Bundle, patient as Patient)).toBeDefined();
+      expect(bundleContains(searchResult1, patient)).toBeDefined();
     }));
 
   test.each([
@@ -1947,8 +1997,8 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         ],
       });
 
-      expect(bundleContains(searchResult1 as Bundle, appt1 as Appointment)).toBeDefined();
-      expect(bundleContains(searchResult1 as Bundle, appt2 as Appointment)).toBeUndefined();
+      expect(bundleContains(searchResult1, appt1)).toBeDefined();
+      expect(bundleContains(searchResult1, appt2)).toBeUndefined();
 
       // Greater than (newer than) or equal to 2 seconds ago should return both appts
       const searchResult2 = await repo.search({
@@ -1967,8 +2017,8 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         ],
       });
 
-      expect(bundleContains(searchResult2 as Bundle, appt1 as Appointment)).toBeDefined();
-      expect(bundleContains(searchResult2 as Bundle, appt2 as Appointment)).toBeDefined();
+      expect(bundleContains(searchResult2, appt1)).toBeDefined();
+      expect(bundleContains(searchResult2, appt2)).toBeDefined();
 
       // Less than (older than) to 1 seconds ago should only return appt 2
       const searchResult3 = await repo.search({
@@ -1992,8 +2042,8 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         ],
       });
 
-      expect(bundleContains(searchResult3 as Bundle, appt1 as Appointment)).toBeUndefined();
-      expect(bundleContains(searchResult3 as Bundle, appt2 as Appointment)).toBeDefined();
+      expect(bundleContains(searchResult3, appt1)).toBeUndefined();
+      expect(bundleContains(searchResult3, appt2)).toBeDefined();
 
       // Less than (older than) or equal to 1 seconds ago should return both appts
       const searchResult4 = await repo.search({
@@ -2017,8 +2067,8 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         ],
       });
 
-      expect(bundleContains(searchResult4 as Bundle, appt1 as Appointment)).toBeDefined();
-      expect(bundleContains(searchResult4 as Bundle, appt2 as Appointment)).toBeDefined();
+      expect(bundleContains(searchResult4, appt1)).toBeDefined();
+      expect(bundleContains(searchResult4, appt2)).toBeDefined();
     }));
 
   test('Boolean search', () =>
@@ -2654,6 +2704,50 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
       expect(bundleContains(bundle, response)).toMatchObject<BundleEntry>({ search: { mode: 'match' } });
       expect(bundleContains(bundle, questionnaire)).toMatchObject<BundleEntry>({ search: { mode: 'include' } });
     }));
+
+  test.each<[string, AccessPolicyResource[]]>([
+    ['default', []],
+    ['read interaction', [{ resourceType: 'Questionnaire', interaction: ['read'] }]],
+  ])('Include canonical with access policy (%s)', (_, questionnairePolicy) =>
+    withTestContext(async () => {
+      const { repo, project } = await createTestProject({
+        withRepo: true,
+        accessPolicy: {
+          resource: [{ resourceType: 'CarePlan' }, { resourceType: 'PlanDefinition' }, ...questionnairePolicy],
+        },
+      });
+
+      const canonicalURL = 'http://example.com/fhir/definition/' + randomUUID();
+      const questionnaire = await repo.getSystemRepo().createResource<Questionnaire>({
+        resourceType: 'Questionnaire',
+        meta: { project: project.id },
+        status: 'active',
+        url: canonicalURL,
+      });
+      const planDefinition = await repo.createResource<PlanDefinition>({
+        resourceType: 'PlanDefinition',
+        status: 'active',
+        url: canonicalURL,
+      });
+      const carePlan = await repo.createResource<CarePlan>({
+        resourceType: 'CarePlan',
+        status: 'active',
+        intent: 'plan',
+        subject: { reference: 'Patient/' + randomUUID() },
+        instantiatesCanonical: [canonicalURL],
+      });
+
+      const bundle = await repo.search({
+        resourceType: 'CarePlan',
+        include: [{ resourceType: 'CarePlan', searchParam: 'instantiates-canonical' }],
+        filters: [{ code: '_id', operator: Operator.EQUALS, value: carePlan.id }],
+      });
+      expect(bundle.entry).toHaveLength(2);
+      expect(bundleContains(bundle, carePlan)).toMatchObject<BundleEntry>({ search: { mode: 'match' } });
+      expect(bundleContains(bundle, planDefinition)).toMatchObject<BundleEntry>({ search: { mode: 'include' } });
+      expect(bundleContains(bundle, questionnaire)).toBeUndefined();
+    })
+  );
 
   test('Include PlanDefinition mixed types', () =>
     withTestContext(async () => {
@@ -4608,6 +4702,16 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
       ).rejects.toThrow(/^Unknown search parameter: xyz$/);
     }));
 
+  test('ValueSet code search parameter is not supported', async () =>
+    withTestContext(async () => {
+      await expect(
+        repo.search({
+          resourceType: 'ValueSet',
+          filters: [{ code: 'code', operator: Operator.EQUALS, value: 'abc' }],
+        })
+      ).rejects.toThrow(/^Unknown search parameter: code$/);
+    }));
+
   test('Date range search', () =>
     withTestContext(async () => {
       const ident = randomUUID();
@@ -5630,6 +5734,28 @@ describe.each<Project['features']>([undefined, ['range-search']])('project-scope
         const result = await repo.search(parseSearchRequest('DeviceRequest?encounter=not-a-uuid'));
         expect(result.entry ?? []).toHaveLength(0);
       }));
+
+    test('Absolute URL on this server matches the relative reference', () =>
+      withTestContext(async () => {
+        const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+        const observation = await repo.createResource<Observation>({
+          resourceType: 'Observation',
+          status: 'final',
+          code: { text: 'absolute reference probe' },
+          subject: createReference(patient),
+        });
+        const search = async (value: string): Promise<string[]> =>
+          (await repo.search(parseSearchRequest(`Observation?patient=${encodeURIComponent(value)}`))).entry?.map(
+            (e) => e.resource?.id as string
+          ) ?? [];
+
+        const baseUrl = config.baseUrl;
+        expect(await search(concatUrls(baseUrl, `fhir/R4/Patient/${patient.id}`))).toStrictEqual([observation.id]);
+        expect(
+          await search(concatUrls(baseUrl, `projects/${observation.meta?.project}/fhir/R4/Patient/${patient.id}`))
+        ).toStrictEqual([observation.id]);
+        expect(await search(`https://other.example.com/fhir/R4/Patient/${patient.id}`)).toStrictEqual([]);
+      }));
   });
 
   describe('Quantity search', () => {
@@ -5811,8 +5937,8 @@ describe.each([true, false])('systemRepo', (rangeSearch) => {
         ],
       });
       expect(bundle.entry?.length).toStrictEqual(1);
-      expect(bundleContains(bundle as Bundle, patient1 as Patient)).toBeDefined();
-      expect(bundleContains(bundle as Bundle, patient2 as Patient)).toBeUndefined();
+      expect(bundleContains(bundle, patient1)).toBeDefined();
+      expect(bundleContains(bundle, patient2)).toBeUndefined();
 
       const missingBundle = await systemRepo.search({
         resourceType: 'Patient',
@@ -5851,6 +5977,34 @@ describe.each([true, false])('systemRepo', (rangeSearch) => {
       expect(bundleContains(presentBundle, patient1)).toBeDefined();
       expect(bundleContains(presentBundle, patient2)).toBeDefined();
     }));
+
+  test.each([true, false])('Sort by _project; desc=%s', (descending) =>
+    withTestContext(async () => {
+      const idValue = randomUUID();
+      const projectA = await systemRepo.createResource<Project>({ resourceType: 'Project' });
+      const projectB = await systemRepo.createResource<Project>({ resourceType: 'Project' });
+      const [project1, project2] = [projectA.id, projectB.id].sort();
+      const patient1 = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        identifier: [{ system: 'id', value: idValue }],
+        meta: { project: project1 },
+      });
+      const patient2 = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        identifier: [{ system: 'id', value: idValue }],
+        meta: { project: project2 },
+      });
+
+      const bundle = await systemRepo.search<Patient>({
+        resourceType: 'Patient',
+        filters: [{ code: 'identifier', operator: Operator.EQUALS, value: idValue }],
+        sortRules: [{ code: '_project', descending }],
+      });
+
+      const expected = descending ? [patient2.id, patient1.id] : [patient1.id, patient2.id];
+      expect(bundle.entry?.map((e) => e.resource?.id)).toStrictEqual(expected);
+    })
+  );
 
   test('Filter by _lastUpdated', () =>
     withTestContext(async () => {
@@ -5898,8 +6052,8 @@ describe.each([true, false])('systemRepo', (rangeSearch) => {
         ],
       });
 
-      expect(bundleContains(searchResult1 as Bundle, patient1 as Patient)).toBeDefined();
-      expect(bundleContains(searchResult1 as Bundle, patient2 as Patient)).toBeUndefined();
+      expect(bundleContains(searchResult1, patient1)).toBeDefined();
+      expect(bundleContains(searchResult1, patient2)).toBeUndefined();
 
       // Greater than (newer than) or equal to 2 seconds ago should return both patients
       const searchResult2 = await systemRepo.search({
@@ -5918,8 +6072,8 @@ describe.each([true, false])('systemRepo', (rangeSearch) => {
         ],
       });
 
-      expect(bundleContains(searchResult2 as Bundle, patient1 as Patient)).toBeDefined();
-      expect(bundleContains(searchResult2 as Bundle, patient2 as Patient)).toBeDefined();
+      expect(bundleContains(searchResult2, patient1)).toBeDefined();
+      expect(bundleContains(searchResult2, patient2)).toBeDefined();
 
       // Less than (older than) to 1 seconds ago should only return patient 2
       const searchResult3 = await systemRepo.search({
@@ -5943,8 +6097,8 @@ describe.each([true, false])('systemRepo', (rangeSearch) => {
         ],
       });
 
-      expect(bundleContains(searchResult3 as Bundle, patient1 as Patient)).toBeUndefined();
-      expect(bundleContains(searchResult3 as Bundle, patient2 as Patient)).toBeDefined();
+      expect(bundleContains(searchResult3, patient1)).toBeUndefined();
+      expect(bundleContains(searchResult3, patient2)).toBeDefined();
 
       // Less than (older than) or equal to 1 seconds ago should return both patients
       const searchResult4 = await systemRepo.search({
@@ -5968,8 +6122,8 @@ describe.each([true, false])('systemRepo', (rangeSearch) => {
         ],
       });
 
-      expect(bundleContains(searchResult4 as Bundle, patient1 as Patient)).toBeDefined();
-      expect(bundleContains(searchResult4 as Bundle, patient2 as Patient)).toBeDefined();
+      expect(bundleContains(searchResult4, patient1)).toBeDefined();
+      expect(bundleContains(searchResult4, patient2)).toBeDefined();
     }));
 
   test('Sort by _lastUpdated', () =>

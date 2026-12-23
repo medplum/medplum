@@ -12,11 +12,12 @@ import type {
 import type { DataTypesMap } from '../base-schema-utils';
 import { inflateBaseSchema } from '../base-schema-utils';
 import baseSchema from '../base-schema.json';
+import { getElementName, isElementKey } from '../element-keys';
 import { getTypedPropertyValue } from '../fhirpath/utils';
 import { OperationOutcomeError, badRequest } from '../outcomes';
 import type { TypedValue } from '../types';
 import { getElementDefinitionTypeName, indexDefaultSearchParameters, isResourceTypeSchema } from '../types';
-import { capitalize, getExtension, isEmpty } from '../utils';
+import { getExtension, isEmpty, isString } from '../utils';
 
 /**
  * Internal representation of a non-primitive FHIR type, suitable for use in resource validation
@@ -31,6 +32,8 @@ export interface InternalTypeSchema {
   kind?: string;
   description?: string;
   elements: Record<string, InternalSchemaElement>;
+  /** Keys of `elements`; iterate this instead of `Object.keys(elements)`, which hits V8's slow dictionary-mode path. */
+  elementKeys?: string[];
   constraints?: Constraint[];
   parentType?: InternalTypeSchema;
   innerTypes: InternalTypeSchema[];
@@ -56,6 +59,8 @@ export interface ElementType {
   code: string;
   targetProfile?: string[];
   profile?: string[];
+  /** Set when a standards-status extension marks this type deprecated, e.g. one type of a choice element. */
+  deprecated?: boolean;
 }
 
 export interface Constraint {
@@ -102,6 +107,8 @@ const PROFILE_SCHEMAS_BY_URL: { [profileUrl: string]: InternalTypeSchema } = Obj
 // Since profiles alter the schemas of their elements, a mapping of type names to schemas
 // is maintained per profile URL
 const PROFILE_DATA_TYPES: { [profileUrl: string]: DataTypesMap } = Object.create(null);
+
+const STANDARDS_STATUS_URL = 'http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status';
 
 // Special case names for StructureDefinitions that are technically "profiles", but are used as base types.
 // This is for backwards compatibility with R4 StructureDefinitions that are used as base types.
@@ -218,6 +225,9 @@ export function getDataType(type: string, profileUrl?: string): InternalTypeSche
  * @returns True if the resource type is a valid FHIR resource type.
  */
 export function isResourceType(resourceType: string): resourceType is ResourceType {
+  if (!isString(resourceType)) {
+    return false;
+  }
   const typeSchema = DATA_TYPES[resourceType];
   return typeSchema && isResourceTypeSchema(typeSchema);
 }
@@ -236,6 +246,14 @@ interface BackboneContext {
   parent?: BackboneContext;
 }
 
+interface SlicingContext {
+  field: SlicingRules;
+  current?: SliceDefinition;
+  path: string;
+  id: string;
+  parent?: SlicingContext;
+}
+
 /**
  * @experimental
  */
@@ -245,7 +263,7 @@ class StructureDefinitionParser {
   private readonly elementIndex: Record<string, ElementDefinition>;
   private index: number;
   private readonly resourceSchema: InternalTypeSchema;
-  private slicingContext: { field: SlicingRules; current?: SliceDefinition; path: string } | undefined;
+  private slicingContext: SlicingContext | undefined;
   private readonly innerTypes: InternalTypeSchema[];
   private backboneContext: BackboneContext | undefined;
 
@@ -272,6 +290,7 @@ class StructureDefinitionParser {
       kind: sd.kind,
       description: getDescription(sd),
       elements: {},
+      elementKeys: [],
       constraints: this.parseElementDefinition(this.root).constraints,
       innerTypes: [],
       summaryProperties: new Set(),
@@ -283,14 +302,29 @@ class StructureDefinitionParser {
   parse(): InternalTypeSchema {
     let element = this.next();
     while (element) {
+      while (
+        this.slicingContext?.parent &&
+        !element.id?.startsWith(this.slicingContext.id + ':') &&
+        !element.id?.startsWith(this.slicingContext.id + '.')
+      ) {
+        this.slicingContext = this.slicingContext.parent;
+      }
       if (element.sliceName) {
         // Start of slice: this ElementDefinition defines the top-level element of a slice value
         this.parseSliceStart(element);
       } else if (element.id?.includes(':')) {
         // Slice element, part of some slice definition
-        if (this.slicingContext?.current) {
-          const path = elementPath(element, this.slicingContext.path);
-          this.slicingContext.current.elements[path] = this.parseElementDefinition(element);
+        let context = this.slicingContext;
+        while (context && !context.current) {
+          context = context.parent;
+        }
+        if (context?.current) {
+          const path = elementPath(element, context.path);
+          const field = this.parseElementDefinition(element);
+          context.current.elements[path] = field;
+          if (element.slicing) {
+            this.enterSlice(element, field);
+          }
         }
       } else {
         // Normal field definition
@@ -330,6 +364,10 @@ class StructureDefinitionParser {
 
     // Wrap up if the StructureDefinition ends on a slice or backbone element
     this.checkFieldExit();
+    this.resourceSchema.elementKeys = Object.keys(this.resourceSchema.elements);
+    for (const innerType of this.innerTypes) {
+      innerType.elementKeys = Object.keys(innerType.elements);
+    }
     if (this.innerTypes.length > 0) {
       this.resourceSchema.innerTypes = this.innerTypes;
     }
@@ -366,6 +404,7 @@ class StructureDefinitionParser {
         title: element.label,
         description: element.definition,
         elements: {},
+        elementKeys: [],
         constraints: this.parseElementDefinition(element).constraints,
         innerTypes: [],
       },
@@ -395,7 +434,12 @@ class StructureDefinitionParser {
       ordered: element.slicing?.ordered ?? false,
       rule: element.slicing?.rules,
     };
-    this.slicingContext = { field: field.slicing, path: element.path ?? '' };
+    this.slicingContext = {
+      field: field.slicing,
+      path: element.path ?? '',
+      id: element.id ?? element.path ?? '',
+      parent: this.slicingContext,
+    };
   }
 
   private checkFieldExit(element: ElementDefinition | undefined = undefined): void {
@@ -494,11 +538,11 @@ class StructureDefinitionParser {
         code = type.code ?? '';
       }
 
-      return {
-        code,
-        targetProfile: type.targetProfile,
-        profile: type.profile,
-      };
+      const result: ElementType = { code, targetProfile: type.targetProfile, profile: type.profile };
+      if (getExtension(type, STANDARDS_STATUS_URL)?.valueCode === 'deprecated') {
+        result.deprecated = true;
+      }
+      return result;
     });
   }
 
@@ -538,20 +582,21 @@ export function subsetResource<T extends Resource>(resource: T | undefined, prop
   if (!resource) {
     return undefined;
   }
-  const extraProperties = [];
+  const elements = DATA_TYPES[resource.resourceType].elements;
+  const exactNames = new Set<string>(mandatorySubsetProperties);
+  const choiceNames: string[] = [];
   for (const property of properties) {
-    extraProperties.push('_' + property);
-    const choiceTypeField = DATA_TYPES[resource.resourceType].elements[property + '[x]'];
-    if (choiceTypeField) {
-      extraProperties.push(...choiceTypeField.type.map((t) => property + capitalize(t.code)));
+    const name = getElementName(property);
+    const choiceName = name + '[x]';
+    if (elements[choiceName]) {
+      choiceNames.push(choiceName);
+    } else {
+      exactNames.add(name);
     }
   }
   for (const property of Object.getOwnPropertyNames(resource)) {
-    if (
-      !properties.includes(property) &&
-      !extraProperties.includes(property) &&
-      !mandatorySubsetProperties.includes(property)
-    ) {
+    const name = getElementName(property);
+    if (!exactNames.has(name) && !choiceNames.some((choiceName) => isElementKey(name, choiceName))) {
       Object.defineProperty(resource, property, {
         enumerable: false,
         writable: false,

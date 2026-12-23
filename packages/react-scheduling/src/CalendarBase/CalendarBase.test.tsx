@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import { createReference, sleep } from '@medplum/core';
-import type { Appointment, Slot } from '@medplum/fhirtypes';
+import type { Appointment, Patient, Slot } from '@medplum/fhirtypes';
 import { DrAliceSmith, DrAliceSmithSchedule, HomerSimpson, MockClient } from '@medplum/mock';
 import { createRef } from 'react';
-import { describe, expect, test, vi } from 'vitest';
-import { act, renderWithMedplum, screen, userEvent } from '../test-utils/render';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { act, fireEvent, renderWithMedplum, screen, userEvent } from '../test-utils/render';
 import type { CalendarBaseProps, CalendarHandle } from './CalendarBase';
 import { CalendarBase } from './CalendarBase';
 
@@ -66,6 +66,20 @@ describe('CalendarBase', () => {
       setup({ eventSources: [{ appointments: [appointment], slots: [] }] });
       expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
       expect(screen.queryByText('Old Name')).not.toBeInTheDocument();
+    });
+
+    test('marks a patient who has died', async () => {
+      const medplum = new MockClient();
+      const patient = await medplum.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ given: ['Lee'], family: 'Whitfield' }],
+        deceasedDateTime: '2026-07-30T15:45:00.000Z',
+      });
+      const appointment = createAppointment({
+        participant: [{ actor: createReference(patient), status: 'accepted' }],
+      });
+      renderWithMedplum(<CalendarBase eventSources={[{ appointments: [appointment], slots: [] }]} />, medplum);
+      expect(await screen.findByText('Lee Whitfield (deceased)')).toBeInTheDocument();
     });
 
     test('says the patient is loading when the reference has no display', async () => {
@@ -212,7 +226,7 @@ describe('CalendarBase', () => {
       expect(headers).toHaveLength(1);
       expect(headers[0]).toHaveTextContent(today);
 
-      await userEvent.click(screen.getByText('Month'));
+      await userEvent.selectOptions(screen.getByLabelText('View'), 'Month');
       const cells = document.querySelectorAll('[aria-current=date] .dayCellTopInner');
       expect(cells).toHaveLength(1);
       expect(cells[0]).toHaveTextContent(today);
@@ -235,11 +249,11 @@ describe('CalendarBase', () => {
       expect(screen.getByText(/Homer Simpson/)).toBeInTheDocument();
       expect(screen.getByText(/Available/)).toBeInTheDocument();
 
-      await userEvent.click(screen.getByText('Month'));
+      await userEvent.selectOptions(screen.getByLabelText('View'), 'Month');
       expect(screen.getByText(/Homer Simpson/)).toBeInTheDocument();
       expect(screen.queryByText(/Available/)).not.toBeInTheDocument();
 
-      await userEvent.click(screen.getByText('Week'));
+      await userEvent.selectOptions(screen.getByLabelText('View'), 'Week');
       expect(screen.getByText(/Available/)).toBeInTheDocument();
     });
 
@@ -268,13 +282,6 @@ describe('CalendarBase', () => {
       expect(screen.getByText('Today')).toBeInTheDocument();
       expect(screen.getByLabelText('Next')).toBeInTheDocument();
       expect(screen.getByLabelText('Previous')).toBeInTheDocument();
-    });
-
-    test('renders view switcher with Month, Week, Day options', async () => {
-      setup({ eventSources: [] });
-      expect(screen.getByText('Month')).toBeInTheDocument();
-      expect(screen.getByText('Week')).toBeInTheDocument();
-      expect(screen.getByText('Day')).toBeInTheDocument();
     });
 
     test('displays current month/year in title for non-day views', async () => {
@@ -350,8 +357,7 @@ describe('CalendarBase', () => {
 
       const initialCallCount = onRangeChange.mock.calls.length;
 
-      // Click on the Day option in the SegmentedControl
-      await userEvent.click(screen.getByText('Day'));
+      await userEvent.selectOptions(screen.getByLabelText('View'), 'Day');
 
       // Day view should trigger a range change with different range
       expect(onRangeChange.mock.calls.length).toBeGreaterThan(initialCallCount);
@@ -359,44 +365,63 @@ describe('CalendarBase', () => {
 
     test('switches between views', async () => {
       setup({ eventSources: [] });
-
-      const monthRadio = screen.getByLabelText<HTMLInputElement>('Month');
-      const weekRadio = screen.getByLabelText<HTMLInputElement>('Week');
-      const dayRadio = screen.getByLabelText<HTMLInputElement>('Day');
-      expect(monthRadio).toBeInTheDocument();
-      expect(weekRadio).toBeInTheDocument();
-      expect(dayRadio).toBeInTheDocument();
+      const select = screen.getByLabelText<HTMLSelectElement>('View');
 
       // defaults to Week view on first render — time grid has a "Timed" rowheader
-      expect(monthRadio).toHaveProperty('checked', false);
-      expect(weekRadio).toHaveProperty('checked', true);
-      expect(dayRadio).toHaveProperty('checked', false);
+      expect(select).toHaveValue('timeGridWeek');
       expect(screen.getByRole('rowheader', { name: 'Timed' })).toBeInTheDocument();
       expect(screen.getAllByRole('columnheader')).toHaveLength(7);
 
       // Switch to month view — column headers become day names ("Sunday", "Monday", …)
-      await userEvent.click(screen.getByText('Month'));
-      expect(monthRadio).toHaveProperty('checked', true);
-      expect(weekRadio).toHaveProperty('checked', false);
-      expect(dayRadio).toHaveProperty('checked', false);
+      await userEvent.selectOptions(select, 'Month');
+      expect(select).toHaveValue('dayGridMonth');
       expect(screen.getByRole('columnheader', { name: 'Sunday' })).toBeInTheDocument();
       expect(screen.getAllByRole('columnheader')).toHaveLength(7);
 
       // Switch back to week view — time grid returns
-      await userEvent.click(screen.getByText('Week'));
-      expect(monthRadio).toHaveProperty('checked', false);
-      expect(weekRadio).toHaveProperty('checked', true);
-      expect(dayRadio).toHaveProperty('checked', false);
+      await userEvent.selectOptions(select, 'Week');
+      expect(select).toHaveValue('timeGridWeek');
       expect(screen.getByRole('rowheader', { name: 'Timed' })).toBeInTheDocument();
       expect(screen.getAllByRole('columnheader')).toHaveLength(7);
 
+      // Switch to weekdays view — the week's time grid, Monday to Friday
+      await userEvent.selectOptions(select, 'Weekdays');
+      expect(select).toHaveValue('timeGridWeekdays');
+      expect(screen.getAllByRole('columnheader')).toHaveLength(5);
+      expect(
+        getWeekGridCells(document.body).map((cell) => new Date(`${cell.getAttribute('data-date')}T00:00`).getDay())
+      ).toEqual([1, 2, 3, 4, 5]);
+
+      // Switch to 4 day view — four columns of the time grid
+      await userEvent.selectOptions(select, '4 Day');
+      expect(select).toHaveValue('timeGridFourDay');
+      expect(screen.getAllByRole('columnheader')).toHaveLength(4);
+
       // Switch to day view — single column (one columnheader for the day), with "Timed" rowheader
-      await userEvent.click(screen.getByText('Day'));
-      expect(monthRadio).toHaveProperty('checked', false);
-      expect(weekRadio).toHaveProperty('checked', false);
-      expect(dayRadio).toHaveProperty('checked', true);
+      await userEvent.selectOptions(select, 'Day');
+      expect(select).toHaveValue('timeGridDay');
       expect(screen.getByRole('rowheader', { name: 'Timed' })).toBeInTheDocument();
       expect(screen.getAllByRole('columnheader')).toHaveLength(1);
+    });
+
+    test('opens a month on its first weekday in the Weekdays view', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 5, 17, 10, 0, 0) });
+      try {
+        setup({ eventSources: [], initialView: 'timeGridWeekdays' });
+
+        // August 2026 starts on a Saturday, whose week is otherwise Monday to Friday of July.
+        await userEvent.click(screen.getByRole('button', { name: /2026/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'Aug' }));
+        expect(getWeekGridCells(document.body).map((cell) => cell.getAttribute('data-date'))).toEqual([
+          '2026-08-03',
+          '2026-08-04',
+          '2026-08-05',
+          '2026-08-06',
+          '2026-08-07',
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -481,6 +506,28 @@ describe('CalendarBase', () => {
   });
 
   describe('onRangeChange', () => {
+    test('reports a month view’s own month as its period, inside the weeks on its grid', async () => {
+      const onRangeChange = vi.fn();
+      setup({ eventSources: [], onRangeChange, initialView: 'dayGridMonth', initialDate: '2026-05-15' });
+
+      const [range, { period }] = onRangeChange.mock.lastCall ?? [];
+      expect({ range, period }).toStrictEqual({
+        range: { start: new Date(2026, 3, 26), end: new Date(2026, 5, 7) },
+        period: { start: new Date(2026, 4, 1), end: new Date(2026, 5, 1) },
+      });
+    });
+
+    test('reports a Weekdays view’s whole week as its period, around the weekdays on its grid', async () => {
+      const onRangeChange = vi.fn();
+      setup({ eventSources: [], onRangeChange, initialView: 'timeGridWeekdays', initialDate: '2026-05-13' });
+
+      const [range, { period }] = onRangeChange.mock.lastCall ?? [];
+      expect({ range, period }).toStrictEqual({
+        range: { start: new Date(2026, 4, 11), end: new Date(2026, 4, 16) },
+        period: { start: new Date(2026, 4, 10), end: new Date(2026, 4, 17) },
+      });
+    });
+
     test('calls onRangeChange on initial render', async () => {
       const onRangeChange = vi.fn();
       setup({ eventSources: [], onRangeChange });
@@ -514,7 +561,7 @@ describe('CalendarBase', () => {
       const initialCallCount = onRangeChange.mock.calls.length;
 
       // Switch to month view
-      await userEvent.click(screen.getByText('Month'));
+      await userEvent.selectOptions(screen.getByLabelText('View'), 'Month');
       expect(onRangeChange.mock.calls.length).toBeGreaterThan(initialCallCount);
     });
   });
@@ -680,6 +727,167 @@ describe('CalendarBase', () => {
     });
   });
 
+  describe('shading', () => {
+    // A Wednesday, so the week on show also holds the Thursday a block runs into.
+    const initialDate = new Date(2030, 0, 2);
+    const at = (day: number, hour: number, minute = 0): Date => new Date(2030, 0, day, hour, minute);
+    const morning = { start: at(2, 10), end: at(2, 12) };
+
+    // jsdom has no layout: each block is 200px tall, starting 100px down.
+    const layOut = (block: Element): void => {
+      vi.spyOn(block, 'getBoundingClientRect').mockReturnValue({ top: 100, height: 200 } as DOMRect);
+    };
+
+    // jsdom has no `elementsFromPoint` either: list what is under the pointer, topmost first.
+    const underPointer = (...elements: Element[]): void => {
+      Object.defineProperty(document, 'elementsFromPoint', {
+        configurable: true,
+        value: () => [...elements, document.body],
+      });
+    };
+
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'elementsFromPoint');
+    });
+
+    test('draws the shading in its color, alongside the non-business hours, in the time-grid views only', async () => {
+      const { container } = setup({
+        eventSources: [],
+        initialDate,
+        shading: [morning],
+        shadingColor: 'teal',
+        availableTime: [{ daysOfWeek: ['wed'], availableStartTime: '09:00:00', availableEndTime: '17:00:00' }],
+      });
+      const block = screen.getByTestId('shading');
+      expect(block.style.getPropertyValue('--shading-color')).toBe('var(--mantine-color-teal-filled)');
+      expect(block.closest('[role="cell"][data-date]')).toHaveAttribute('data-date', '2030-01-02');
+      expect(container.querySelectorAll('.nonBusinessHours').length).toBeGreaterThan(0);
+
+      await userEvent.selectOptions(screen.getByLabelText('View'), 'Month');
+      expect(screen.queryByTestId('shading')).not.toBeInTheDocument();
+
+      await userEvent.selectOptions(screen.getByLabelText('View'), 'Day');
+      expect(screen.getByTestId('shading')).toBeInTheDocument();
+    });
+
+    test('reports the minute under the pointer as it moves or the grid scrolls, and undefined over an event or off the calendar', () => {
+      const onHoverShading = vi.fn();
+      const appointment = createAppointment({ start: at(2, 10).toISOString(), end: at(2, 10, 30).toISOString() });
+      setup({
+        eventSources: [{ appointments: [appointment], slots: [] }],
+        initialDate,
+        shading: [morning],
+        onHoverShading,
+      });
+      const calendar = screen.getByTestId('calendar');
+      const block = screen.getByTestId('shading');
+      layOut(block);
+
+      underPointer(block);
+      fireEvent.mouseMove(calendar, { clientY: 150 }); // A quarter of the way through two hours.
+      fireEvent.mouseMove(calendar, { clientY: 151 }); // The same minute.
+      fireEvent.mouseMove(calendar, { clientY: 300 }); // The bottom edge reads as the block's last minute.
+      underPointer(screen.getByText('Homer Simpson'), block);
+      fireEvent.mouseMove(calendar, { clientY: 110 });
+      underPointer(block);
+      fireEvent.mouseMove(calendar, { clientY: 110 });
+      vi.mocked(block.getBoundingClientRect).mockReturnValue({ top: 0, height: 200 } as DOMRect);
+      fireEvent.scroll(block); // Up by 100px, under a pointer that stays put.
+      fireEvent.mouseLeave(calendar);
+
+      expect(onHoverShading.mock.calls).toEqual([
+        [at(2, 10, 30)],
+        [at(2, 11, 59)],
+        [undefined],
+        [at(2, 10, 6)],
+        [at(2, 11, 6)],
+        [undefined],
+      ]);
+    });
+
+    test('rechecks a still pointer when the shading changes, and stops listening once the shading is removed', () => {
+      const onHoverShading = vi.fn();
+      const { rerender } = setup({ eventSources: [], initialDate, shading: [morning], onHoverShading });
+      const calendar = screen.getByTestId('calendar');
+      const block = screen.getByTestId('shading');
+      layOut(block);
+      underPointer(block);
+      fireEvent.mouseMove(calendar, { clientY: 150 });
+
+      underPointer(); // The afternoon's shading leaves none under the pointer.
+      const afternoon = { start: at(2, 14), end: at(2, 16) };
+      rerender(
+        <CalendarBase
+          eventSources={[]}
+          initialDate={initialDate}
+          shading={[afternoon]}
+          onHoverShading={onHoverShading}
+        />
+      );
+      expect(onHoverShading.mock.calls).toEqual([[at(2, 10, 30)], [undefined]]);
+
+      rerender(<CalendarBase eventSources={[]} initialDate={initialDate} onHoverShading={onHoverShading} />);
+      underPointer(block);
+      fireEvent.mouseMove(calendar, { clientY: 160 });
+      expect(onHoverShading).toHaveBeenCalledTimes(2);
+    });
+
+    // The US spring-forward. Skipped in the runner's default UTC; run with `TZ=America/New_York npm test`.
+    const springForward = new Date(2030, 2, 10);
+    test.runIf(springForward.getTimezoneOffset() !== new Date(2030, 2, 11).getTimezoneOffset())(
+      'reads the rows by wall-clock time on a day the clocks change',
+      () => {
+        const onHoverShading = vi.fn();
+        setup({
+          eventSources: [],
+          initialDate: springForward,
+          shading: [{ start: springForward, end: new Date(2030, 2, 11) }],
+          onHoverShading,
+        });
+        layOut(screen.getByTestId('shading'));
+        underPointer(screen.getByTestId('shading'));
+
+        fireEvent.mouseMove(screen.getByTestId('calendar'), { clientY: 200 }); // Halfway down the day's 24 rows.
+
+        expect(onHoverShading).toHaveBeenCalledWith(new Date(2030, 2, 10, 12));
+      }
+    );
+
+    test('reads each day of shading that runs past midnight from its own times', () => {
+      const onHoverShading = vi.fn();
+      setup({ eventSources: [], initialDate, shading: [{ start: at(2, 20), end: at(3, 4) }], onHoverShading });
+      const calendar = screen.getByTestId('calendar');
+      const [evening, night] = screen.getAllByTestId('shading');
+      layOut(evening);
+      layOut(night);
+
+      underPointer(evening);
+      fireEvent.mouseMove(calendar, { clientY: 150 });
+      underPointer(night);
+      fireEvent.mouseMove(calendar, { clientY: 150 });
+
+      // A quarter of the way through each day's four hours.
+      expect(onHoverShading.mock.calls).toEqual([[at(2, 21)], [at(3, 1)]]);
+    });
+
+    test('opens nothing on a click or double click', async () => {
+      const handlers = {
+        onSelectAppointment: vi.fn(),
+        onSelectSlot: vi.fn(),
+        onDoubleClickAppointment: vi.fn(),
+        onDoubleClickSlot: vi.fn(),
+      };
+      setup({ eventSources: [], initialDate, shading: [morning], ...handlers });
+
+      await userEvent.dblClick(screen.getByTestId('shading'));
+      await sleep(150); // Past the click's debounce.
+
+      for (const handler of Object.values(handlers)) {
+        expect(handler).not.toHaveBeenCalled();
+      }
+    });
+  });
+
   describe('gotoDate', () => {
     test('pages to the week holding the date it is given', async () => {
       const onRangeChange = vi.fn();
@@ -692,6 +900,35 @@ describe('CalendarBase', () => {
       const range = onRangeChange.mock.lastCall?.[0];
       expect(range.start.getTime()).toBeLessThanOrEqual(threeWeeksOut.getTime());
       expect(range.end.getTime()).toBeGreaterThan(threeWeeksOut.getTime());
+    });
+
+    test('stays put in the 4 Day view when the date is already on screen', async () => {
+      const onRangeChange = vi.fn();
+      const ref = createRef<CalendarHandle>();
+      renderWithMedplum(
+        <CalendarBase ref={ref} eventSources={[]} onRangeChange={onRangeChange} initialView="timeGridFourDay" />,
+        new MockClient()
+      );
+      const initialStart = onRangeChange.mock.lastCall?.[0].start.getTime();
+      const twoDaysOut = new Date(baseDate.getTime() + 2 * 24 * 60 * 60 * 1000);
+
+      act(() => ref.current?.gotoDate(twoDaysOut));
+
+      expect(onRangeChange.mock.lastCall?.[0].start.getTime()).toBe(initialStart);
+    });
+
+    test('leaves Weekdays for Week only when the date is on a weekend', async () => {
+      const ref = createRef<CalendarHandle>();
+      renderWithMedplum(<CalendarBase ref={ref} eventSources={[]} initialView="timeGridWeekdays" />, new MockClient());
+      const select = screen.getByLabelText('View');
+
+      act(() => ref.current?.gotoDate(new Date(2030, 0, 2))); // A Wednesday
+      expect(select).toHaveValue('timeGridWeekdays');
+      expect(getWeekGridCells(document.body).map((cell) => cell.getAttribute('data-date'))).toContain('2030-01-02');
+
+      act(() => ref.current?.gotoDate(new Date(2030, 0, 5))); // A Saturday
+      expect(select).toHaveValue('timeGridWeek');
+      expect(getWeekGridCells(document.body).map((cell) => cell.getAttribute('data-date'))).toContain('2030-01-05');
     });
   });
 });

@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { WithId } from '@medplum/core';
 import { normalizeErrorString } from '@medplum/core';
 import type { Binary } from '@medplum/fhirtypes';
 import { S3Storage } from '../cloud/aws/storage';
 import { AzureBlobStorage } from '../cloud/azure/storage';
 import { GoogleCloudStorage } from '../cloud/gcp/storage';
 import { getConfig } from '../config/loader';
+import type { Repository } from '../fhir/repo';
 import { getLogger } from '../logger';
 import type { PresignedUrlOptions } from './base';
 import { FileSystemStorage } from './filesystem';
@@ -59,14 +61,27 @@ export async function deleteBinaryStorageObjects(storageKeys: string[]): Promise
   }
 }
 
-export async function getPresignedUrl(binary: Binary, opts?: PresignedUrlOptions): Promise<string> {
+/**
+ * Returns a presigned URL to read or write the Binary content.
+ * @param repo - The repository that read or wrote the Binary. Used to look up `meta.project` when the Binary lacks it.
+ * @param binary - The Binary resource.
+ * @param opts - Optional parameters.
+ * @returns The presigned URL.
+ */
+export async function getPresignedUrl(
+  repo: Repository,
+  binary: WithId<Binary>,
+  opts?: PresignedUrlOptions
+): Promise<string> {
   const config = getConfig();
 
-  if (config.storageBaseUrl.startsWith(config.baseUrl)) {
-    // If the storage base URL is the same as the FHIR base URL, generate a presigned URL
-    // This URL will be handled by the built-in storage handler
+  if (config.storageBaseUrl.startsWith(config.baseUrl) || binaryStorage instanceof FileSystemStorage) {
+    // The URL will be handled by the built-in storage handler, which needs the project
     // See packages/server/src/storage/routes.ts
-    return generatePresignedUrl(binary, opts);
+    // Reads outside extended mode omit meta.project
+    const project =
+      binary.meta?.project ?? (await repo.getSystemRepo().readResource<Binary>('Binary', binary.id)).meta?.project;
+    return generatePresignedUrl({ ...binary, meta: { ...binary.meta, project } }, opts);
   } else {
     // Otherwise, return the presigned URL from the storage backend
     // This URL will be handled by the storage backend (e.g., S3, Azure Blob Storage, etc.)

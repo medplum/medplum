@@ -10,12 +10,13 @@ import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
 import { withTestContext } from '../test.setup';
 import { Repository, getShardSystemRepo } from './repo';
-import { RewriteMode, rewriteAttachments } from './rewrite';
+import { RewriteMode, flagBinaryUrlFree, rewriteAttachments } from './rewrite';
 import { PLACEHOLDER_SHARD_ID } from './sharding';
 
 describe('URL rewrite', () => {
   const shardId = PLACEHOLDER_SHARD_ID;
   const systemRepo = getShardSystemRepo(shardId);
+  const projectId = randomUUID();
   let config: ServerConfig;
   let binary: WithId<Binary>;
 
@@ -104,6 +105,37 @@ describe('URL rewrite', () => {
     const result = await rewriteAttachments(RewriteMode.PRESIGNED_URL, systemRepo, bundle);
     const photo = (result.entry?.[0].resource as Practitioner).photo?.[0];
     expect(photo?.url).toContain('Signature');
+  });
+
+  test('Rewrites flagged resources and leaves binary-URL-free resources untouched', async () => {
+    const withBinaryText = JSON.stringify({
+      resourceType: 'Practitioner',
+      photo: [{ contentType: 'image/jpeg', url: `Binary/${binary.id}` }],
+    });
+    const cleanText = JSON.stringify({
+      resourceType: 'Practitioner',
+      extension: [{ url: 'http://example.com/not-a-binary' }],
+      photo: [{ contentType: 'image/jpeg', url: 'https://example.com/picture.jpg' }],
+    });
+
+    const withBinary = JSON.parse(withBinaryText) as Practitioner;
+    const clean = JSON.parse(cleanText) as Practitioner;
+    flagBinaryUrlFree(withBinaryText, withBinary);
+    flagBinaryUrlFree(cleanText, clean);
+
+    const bundle: Bundle = {
+      resourceType: 'Bundle',
+      type: 'searchset',
+      entry: [{ resource: withBinary }, { resource: clean }],
+    };
+
+    const result = await rewriteAttachments(RewriteMode.PRESIGNED_URL, systemRepo, bundle);
+
+    const rewritten = result.entry?.[0].resource as Practitioner;
+    expect(rewritten).not.toBe(withBinary);
+    expect(rewritten.photo?.[0].url).toContain('Signature');
+    expect(withBinary.photo?.[0].url).toBe(`Binary/${binary.id}`);
+    expect(result.entry?.[1].resource).toBe(clean);
   });
 
   test('Other URL', async () => {
@@ -295,6 +327,7 @@ describe('URL rewrite', () => {
     const binaryWithSecurityContext = await withTestContext(() =>
       systemRepo.createResource<Binary>({
         resourceType: 'Binary',
+        meta: { project: projectId },
         contentType: ContentType.TEXT,
         securityContext: createReference(patient),
       })
@@ -321,6 +354,7 @@ describe('URL rewrite', () => {
     const result1 = await rewriteAttachments(RewriteMode.PRESIGNED_URL, repo1, media);
     expect(result1.content?.url).not.toBe(`Binary/${binaryWithSecurityContext.id}`);
     expect(result1.content?.url).toContain('Expires=');
+    expect(new URL(result1.content?.url as string).searchParams.get('Project')).toBe(projectId);
 
     // Repo2: Can only read Binary, not Patient
     // This should not rewrite the binary to a presigned URL

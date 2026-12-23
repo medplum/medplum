@@ -305,6 +305,47 @@ describe('Expand', () => {
     });
   });
 
+  test('Instance level expansion', async () => {
+    const res1 = await request(app)
+      .post(`/fhir/R4/ValueSet`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'ValueSet',
+        status: 'active',
+        url: 'https://example.com/fhir/ValueSet/instance-' + randomUUID(),
+        compose: {
+          include: [
+            { system: 'http://hl7.org/fhir/resource-types', concept: [{ code: 'Patient' }, { code: 'Practitioner' }] },
+          ],
+        },
+      } satisfies ValueSet);
+    expect(res1).toHaveStatus(201);
+    const id = res1.body.id;
+
+    const res2 = await request(app)
+      .get(`/fhir/R4/ValueSet/${id}/$expand?filter=practitioner`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res2).toHaveStatus(200);
+    expect(res2.body.id).toStrictEqual(id);
+    expect(res2.body.expansion.contains).toStrictEqual([
+      { system: 'http://hl7.org/fhir/resource-types', code: 'Practitioner', display: 'Practitioner' },
+    ]);
+
+    const res3 = await request(app)
+      .post(`/fhir/R4/ValueSet/${id}/$expand`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({ resourceType: 'Parameters', parameter: [{ name: 'count', valueInteger: 1 }] });
+    expect(res3).toHaveStatus(200);
+    expect(res3.body.expansion.contains).toHaveLength(1);
+
+    const res4 = await request(app)
+      .get(`/fhir/R4/ValueSet/${randomUUID()}/$expand`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res4).toHaveStatus(404);
+  });
+
   test('CodeSystem resolution', async () => {
     const codeSystem: CodeSystem = {
       resourceType: 'CodeSystem',
@@ -588,7 +629,10 @@ describe('Expand', () => {
       url,
     };
 
-    const { project: p2, accessToken: a2 } = await createTestProject({ withAccessToken: true });
+    const { project: p2, accessToken: a2 } = await createTestProject({
+      withAccessToken: true,
+      project: { exportedResourceType: ['CodeSystem'] },
+    });
     const cs2 = await request(app)
       .post(`/fhir/R4/CodeSystem`)
       .set('Authorization', 'Bearer ' + a2)
@@ -596,7 +640,10 @@ describe('Expand', () => {
       .send({ ...codeSystem, concept: [{ code: '1', display: 'Incorrect coding' }] });
     expect(cs2).toHaveStatus(201);
 
-    const { project: p1, accessToken: a1 } = await createTestProject({ withAccessToken: true });
+    const { project: p1, accessToken: a1 } = await createTestProject({
+      withAccessToken: true,
+      project: { exportedResourceType: ['CodeSystem'] },
+    });
     const cs1 = await request(app)
       .post(`/fhir/R4/CodeSystem`)
       .set('Authorization', 'Bearer ' + a1)
@@ -604,7 +651,10 @@ describe('Expand', () => {
       .send({ ...codeSystem, concept: [{ code: '1', display: 'Correct coding' }] });
     expect(cs1).toHaveStatus(201);
 
-    const { project: p3, accessToken: a3 } = await createTestProject({ withAccessToken: true });
+    const { project: p3, accessToken: a3 } = await createTestProject({
+      withAccessToken: true,
+      project: { exportedResourceType: ['CodeSystem'] },
+    });
     const cs3 = await request(app)
       .post(`/fhir/R4/CodeSystem`)
       .set('Authorization', 'Bearer ' + a3)
@@ -651,6 +701,7 @@ describe('Expand', () => {
 
     const { accessToken: linkedAccessToken, project: linkedProject } = await createTestProject({
       withAccessToken: true,
+      project: { exportedResourceType: ['ValueSet'] },
     });
     const linkedRes = await request(app)
       .post(`/fhir/R4/ValueSet`)

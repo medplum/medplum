@@ -14,7 +14,7 @@ export function CommunicationTab(): JSX.Element {
   const { patientId, messageId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const patient = usePatient();
+  const [patient] = usePatient();
 
   const currentSearch = useMemo(() => (location.search ? location.search.substring(1) : ''), [location.search]);
 

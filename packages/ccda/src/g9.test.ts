@@ -1167,7 +1167,7 @@ function createCompositionBundle(patient: Patient, code?: string, ...resources: 
               ],
             },
             entry: (resources as WithId<Resource>[])
-              .filter((r) => !['Device', 'Location', 'Practitioner'].includes(r.resourceType as string))
+              .filter((r) => !['Device', 'Location', 'Practitioner'].includes(r.resourceType))
               .map(createReference),
           },
         ]

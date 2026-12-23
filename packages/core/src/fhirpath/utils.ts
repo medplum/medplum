@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { Coding, Extension, Period, Quantity } from '@medplum/fhirtypes';
+import type { Coding, Extension, Money, Period, Quantity } from '@medplum/fhirtypes';
+import { getPrimitiveExtensionKey } from '../element-keys';
 import type { TypedValue } from '../types';
 import { PropertyType, getElementDefinition, isResource } from '../types';
 import type { InternalSchemaElement } from '../typeschema/types';
 import { validationRegexes } from '../typeschema/validation';
 import { capitalize, isCodeableConcept, isCoding, isEmpty } from '../utils';
+import type { UcumUnit } from './ucum';
+import { isCalendarMonthUnit, isSameDimension, parseUcumUnit } from './ucum';
 
 /**
  * Returns a single element array with a typed boolean value.
@@ -53,17 +56,36 @@ export function toTypedValue(value: unknown): TypedValue {
  * @returns The converted boolean value according to FHIRPath rules.
  */
 export function toJsBoolean(obj: TypedValue[]): boolean {
-  return obj.length === 0 ? false : !!obj[0].value;
+  return obj.length === 0 ? false : itemToBoolean(obj[0]);
+}
+
+/**
+ * Evaluates a collection where a Boolean is expected, per FHIRPath "Singleton Evaluation of Collections":
+ * a single Boolean is its value, any other single item is true, and an empty collection is empty.
+ * See: https://hl7.org/fhirpath/#singleton-evaluation-of-collections
+ * @param collection - The collection to evaluate.
+ * @returns The boolean value, or undefined if the collection is empty.
+ */
+export function toSingletonBoolean(collection: TypedValue[]): boolean | undefined {
+  const item = singleton(collection);
+  return item ? itemToBoolean(item) : undefined;
+}
+
+function itemToBoolean(item: TypedValue): boolean {
+  const value = item.value?.valueOf();
+  return typeof value === 'boolean' ? value : value !== undefined && value !== null;
 }
 
 export function singleton(collection: TypedValue[], type?: string): TypedValue | undefined {
   if (collection.length === 0) {
     return undefined;
-  } else if (collection.length === 1 && (!type || collection[0].type === type)) {
-    return collection[0];
+  } else if (collection.length > 1) {
+    const ofTypePhrase = type ? `(${type})` : '';
+    throw new Error(`Expected singleton${ofTypePhrase}, but found ${collection.length} values`);
+  } else if (type && collection[0].type !== type) {
+    throw new Error(`Expected singleton(${type}), but found ${collection[0].type} value`);
   } else {
-    const ofTypePhrase = type ? ` of type ${type}` : '';
-    throw new Error(`Expected singleton${ofTypePhrase}, but found ${JSON.stringify(collection)}`);
+    return collection[0];
   }
 }
 
@@ -140,31 +162,15 @@ export function getTypedPropertyValueWithSchema(
   }
 
   // The path parameter can be in both "value[x]" form and "valueBoolean" form.
-  // So we need to use the element path to find the type.
-  let resultValue: any = undefined;
-  let resultType = 'undefined';
-  let primitiveExtension: Extension[] | undefined = undefined;
+  // So we need to use the element path to find the property key and type.
+  const propertyKey = findPropertyKey(value, getElementPropertyKeys(element));
+  if (!propertyKey) {
+    return undefined;
+  }
 
-  const lastPathSegmentIndex = element.path.lastIndexOf('.');
-  const lastPathSegment = element.path.substring(lastPathSegmentIndex + 1);
-  let lastPathSegmentTrimmed = lastPathSegment;
-  let choiceOfType = false;
-  if (lastPathSegment.endsWith('[x]')) {
-    lastPathSegmentTrimmed = lastPathSegment.substring(0, lastPathSegment.length - 3);
-    choiceOfType = true;
-  }
-  for (const type of types) {
-    let candidatePath = lastPathSegmentTrimmed;
-    if (choiceOfType) {
-      candidatePath += capitalize(type.code);
-    }
-    resultValue = value[candidatePath];
-    primitiveExtension = value['_' + candidatePath];
-    if (resultValue !== undefined || primitiveExtension !== undefined) {
-      resultType = type.code;
-      break;
-    }
-  }
+  let resultValue: any = value[propertyKey.name];
+  const primitiveExtension: Extension[] | undefined = value[propertyKey.extName];
+  const resultType = propertyKey.type;
 
   // When checking for primitive extensions, we must use the "resolved" path.
   // In the case of [x] choice-of-type, the type must be resolved to a single type.
@@ -189,10 +195,6 @@ export function getTypedPropertyValueWithSchema(
     return undefined;
   }
 
-  if (resultType === 'Element' || resultType === 'BackboneElement') {
-    resultType = element.type[0].code;
-  }
-
   if (Array.isArray(resultValue)) {
     return resultValue.map((element) => toTypedValueWithType(element, resultType));
   } else {
@@ -205,6 +207,99 @@ function toTypedValueWithType(value: any, type: string): TypedValue {
     type = value.resourceType;
   }
   return { type, value };
+}
+
+interface ElementPropertyKey {
+  /** Resolved type code, with Element and BackboneElement resolved to the element's first type */
+  readonly type: string;
+  /** JSON property name, e.g. "given" or "valueString" */
+  readonly name: string;
+  /** Primitive extension property name, e.g. "_given" or "_valueString" */
+  readonly extName: string;
+}
+
+interface ElementPropertyKeys {
+  /** Set for elements that are not choice-of-type */
+  readonly single?: ElementPropertyKey;
+  /** Set for choice-of-type elements with few types, in declared type order */
+  readonly candidates?: readonly ElementPropertyKey[];
+  /** Set for choice-of-type elements with many types; both "valueString" and "_valueString" map to the same key */
+  readonly byName?: Map<string, ElementPropertyKey>;
+}
+
+/**
+ * Choice-of-type elements with at most this many types probe each candidate name in declared order.
+ * Larger ones scan the object's keys instead. In R4, choice elements allow at most 12 types, except for
+ * ~50-type elements such as Extension.value[x], whose holding objects are small.
+ */
+const MAX_PROBED_CANDIDATES = 16;
+
+// Building property name strings on every lookup is expensive, so compute them once per element.
+// Schema elements are not mutated after parsing, so entries never go stale.
+const elementPropertyKeysCache = new WeakMap<InternalSchemaElement, ElementPropertyKeys>();
+
+function getElementPropertyKeys(element: InternalSchemaElement): ElementPropertyKeys {
+  let keys = elementPropertyKeysCache.get(element);
+  if (!keys) {
+    keys = buildElementPropertyKeys(element);
+    elementPropertyKeysCache.set(element, keys);
+  }
+  return keys;
+}
+
+function buildElementPropertyKeys(element: InternalSchemaElement): ElementPropertyKeys {
+  const firstType = element.type[0].code;
+  const lastPathSegment = element.path.substring(element.path.lastIndexOf('.') + 1);
+  if (!lastPathSegment.endsWith('[x]')) {
+    return {
+      single: { type: firstType, name: lastPathSegment, extName: getPrimitiveExtensionKey(lastPathSegment) },
+    };
+  }
+  const baseName = lastPathSegment.slice(0, -3);
+  const candidates: ElementPropertyKey[] = [];
+  const byName = new Map<string, ElementPropertyKey>();
+  for (const { code } of element.type) {
+    const name = baseName + capitalize(code);
+    if (!byName.has(name)) {
+      const type = code === 'Element' || code === 'BackboneElement' ? firstType : code;
+      const key = { type, name, extName: getPrimitiveExtensionKey(name) };
+      candidates.push(key);
+      byName.set(name, key);
+      byName.set(key.extName, key);
+    }
+  }
+  return candidates.length > MAX_PROBED_CANDIDATES ? { byName } : { candidates };
+}
+
+/**
+ * Finds the property key present in the value.
+ * Valid FHIR has at most one choice-of-type property per element. If several are present, the first declared type wins,
+ * except for elements with more than MAX_PROBED_CANDIDATES types, where the first matching object key wins.
+ * @param value - The object holding the property.
+ * @param keys - The candidate property keys of the element.
+ * @returns The matching property key, if any.
+ */
+function findPropertyKey(value: Record<string, unknown>, keys: ElementPropertyKeys): ElementPropertyKey | undefined {
+  const single = keys.single;
+  if (single) {
+    return value[single.name] !== undefined || value[single.extName] !== undefined ? single : undefined;
+  }
+  const candidates = keys.candidates;
+  if (candidates) {
+    for (const key of candidates) {
+      if (value[key.name] !== undefined || value[key.extName] !== undefined) {
+        return key;
+      }
+    }
+    return undefined;
+  }
+  const byName = keys.byName as Map<string, ElementPropertyKey>;
+  for (const key in value) {
+    if (byName.has(key) && value[key] !== undefined) {
+      return byName.get(key);
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -241,16 +336,19 @@ export function getTypedPropertyValueWithoutSchema(
     // id + identifier = not ok, because "entifier" is not a valid type
     // resource + resourceType = not ok, because "type" is not a valid type
     const trimmedPath = path.endsWith('[x]') ? path.substring(0, path.length - 3) : path;
-    for (const propertyType of Object.values(PropertyType)) {
-      const propertyName = trimmedPath + capitalize(propertyType);
-      if (propertyName in input) {
-        const propertyValue = (input as { [key: string]: unknown })[propertyName];
-        if (Array.isArray(propertyValue)) {
-          result = propertyValue.map((v) => ({ type: propertyType, value: v }));
-        } else {
-          result = { type: propertyType, value: propertyValue };
+    const propertyTypesBySuffix = getPropertyTypesBySuffix();
+    for (const key in input) {
+      if (key.startsWith(trimmedPath)) {
+        const propertyType = propertyTypesBySuffix.get(key.slice(trimmedPath.length));
+        if (propertyType) {
+          const propertyValue: unknown = input[key];
+          if (Array.isArray(propertyValue)) {
+            result = propertyValue.map((v) => ({ type: propertyType, value: v }));
+          } else {
+            result = { type: propertyType, value: propertyValue };
+          }
+          break;
         }
-        break;
       }
     }
   }
@@ -266,26 +364,107 @@ export function getTypedPropertyValueWithoutSchema(
   return result;
 }
 
+let propertyTypesBySuffixCache: Map<string, string> | undefined;
+
+/**
+ * Returns a map from capitalized property type to property type, e.g. "Quantity" in "valueQuantity" to "Quantity".
+ * Built lazily because PropertyType is not yet initialized when this module is first evaluated.
+ * @returns Map from choice-of-type property name suffix to property type.
+ */
+function getPropertyTypesBySuffix(): Map<string, string> {
+  if (!propertyTypesBySuffixCache) {
+    propertyTypesBySuffixCache = new Map();
+    for (const propertyType of Object.values(PropertyType)) {
+      const suffix = capitalize(propertyType);
+      if (!propertyTypesBySuffixCache.has(suffix)) {
+        propertyTypesBySuffixCache.set(suffix, propertyType);
+      }
+    }
+  }
+  return propertyTypesBySuffixCache;
+}
+
+/**
+ * Returns the set key for a number. Numbers are equal within 1e-8 (see fhirPathEquals), so the key is the value
+ * rounded to that tolerance. Values within 1e-8 of each other usually, but not always, share a key.
+ * @param value - The number.
+ * @returns The set key.
+ */
+function toNumberKey(value: number): number {
+  const rounded = Math.round(value * 1e8) / 1e8;
+  return Number.isFinite(rounded) ? rounded : value;
+}
+
+function sortKeys(_key: string, value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return value;
+  }
+  const sorted: Record<string, unknown> = {};
+  // Object keys are unique, so a code-unit comparison gives a total order without locale rules
+  for (const key of Object.keys(value).sort((a, b) => (a < b ? -1 : 1))) {
+    sorted[key] = (value as Record<string, unknown>)[key];
+  }
+  return sorted;
+}
+
+/**
+ * A set of FHIRPath values using FHIRPath equality. Primitives are keyed by value and complex values by JSON
+ * with sorted keys, so lookups stay linear. Quantities allow a tolerance and unit aliases, so they are compared pairwise.
+ */
+export class TypedValueSet {
+  private readonly primitives = new Set<unknown>();
+  private readonly objects = new Set<string>();
+  private readonly quantities: TypedValue[] = [];
+
+  constructor(items: TypedValue[] = []) {
+    for (const item of items) {
+      this.add(item);
+    }
+  }
+
+  has(item: TypedValue): boolean {
+    const value = item.value?.valueOf();
+    if (isQuantity(value)) {
+      return this.quantities.some((other) => toJsBoolean(fhirPathEquals(item, other)));
+    }
+    if (typeof value === 'object' && value !== null) {
+      return this.objects.has(JSON.stringify(value, sortKeys));
+    }
+    if (typeof value === 'number') {
+      return !Number.isNaN(value) && this.primitives.has(toNumberKey(value));
+    }
+    return this.primitives.has(value);
+  }
+
+  /**
+   * Adds a value to the set.
+   * @param item - The value to add.
+   * @returns True if the value was added, false if an equal value was already in the set.
+   */
+  add(item: TypedValue): boolean {
+    if (this.has(item)) {
+      return false;
+    }
+    const value = item.value?.valueOf();
+    if (isQuantity(value)) {
+      this.quantities.push(item);
+    } else if (typeof value === 'object' && value !== null) {
+      this.objects.add(JSON.stringify(value, sortKeys));
+    } else {
+      this.primitives.add(typeof value === 'number' ? toNumberKey(value) : value);
+    }
+    return true;
+  }
+}
+
 /**
  * Removes duplicates in array using FHIRPath equality rules.
  * @param arr - The input array.
  * @returns The result array with duplicates removed.
  */
 export function removeDuplicates(arr: TypedValue[]): TypedValue[] {
-  const result: TypedValue[] = [];
-  for (const i of arr) {
-    let found = false;
-    for (const j of result) {
-      if (toJsBoolean(fhirPathEquals(i, j))) {
-        found = true;
-        break;
-      }
-    }
-    if (!found) {
-      result.push(i);
-    }
-  }
-  return result;
+  const seen = new TypedValueSet();
+  return arr.filter((item) => seen.add(item));
 }
 
 /**
@@ -310,6 +489,10 @@ export function fhirPathArrayEquals(x: TypedValue[], y: TypedValue[]): TypedValu
   if (x.length !== y.length) {
     return booleanToTypedValue(false);
   }
+  if (x.length === 1) {
+    // Single values can be incomparable (quantities with different dimensions), which is empty
+    return fhirPathEquals(x[0], y[0]);
+  }
   return booleanToTypedValue(x.every((val, index) => toJsBoolean(fhirPathEquals(val, y[index]))));
 }
 
@@ -325,6 +508,10 @@ export function fhirPathArrayNotEquals(x: TypedValue[], y: TypedValue[]): TypedV
   }
   if (x.length !== y.length) {
     return booleanToTypedValue(true);
+  }
+  if (x.length === 1) {
+    const equal = fhirPathEquals(x[0], y[0]);
+    return equal.length === 0 ? [] : booleanToTypedValue(!equal[0].value);
   }
   return booleanToTypedValue(x.some((val, index) => !toJsBoolean(fhirPathEquals(val, y[index]))));
 }
@@ -342,10 +529,11 @@ export function fhirPathEquals(x: TypedValue, y: TypedValue): TypedValue[] {
     return booleanToTypedValue(Math.abs(xValue - yValue) < 1e-8);
   }
   if (isQuantity(xValue) && isQuantity(yValue)) {
-    return booleanToTypedValue(isQuantityEquivalent(xValue, yValue));
+    const equal = quantityEquals(xValue, yValue);
+    return equal === undefined ? [] : booleanToTypedValue(equal);
   }
   if (typeof xValue === 'object' && typeof yValue === 'object') {
-    return booleanToTypedValue(deepEquals(x, y));
+    return booleanToTypedValue(deepEquals(xValue, yValue));
   }
   return booleanToTypedValue(xValue === yValue);
 }
@@ -363,9 +551,14 @@ export function fhirPathArrayEquivalent(x: TypedValue[], y: TypedValue[]): Typed
   if (x.length !== y.length) {
     return booleanToTypedValue(false);
   }
-  x.sort(fhirPathEquivalentCompare);
-  y.sort(fhirPathEquivalentCompare);
-  return booleanToTypedValue(x.every((val, index) => toJsBoolean(fhirPathEquivalent(val, y[index]))));
+  const xSorted = x.toSorted(fhirPathEquivalentCompare);
+  const ySorted = y.toSorted(fhirPathEquivalentCompare);
+  for (let i = 0; i < xSorted.length; i++) {
+    if (!toJsBoolean(fhirPathEquivalent(xSorted[i], ySorted[i]))) {
+      return booleanToTypedValue(false);
+    }
+  }
+  return booleanToTypedValue(true);
 }
 
 /**
@@ -387,7 +580,7 @@ export function fhirPathEquivalent(x: TypedValue, y: TypedValue): TypedValue[] {
     return booleanToTypedValue(Math.abs(xValue - yValue) < 0.01);
   }
   if (isQuantity(xValue) && isQuantity(yValue)) {
-    return booleanToTypedValue(isQuantityEquivalent(xValue, yValue));
+    return booleanToTypedValue(quantityEquivalent(xValue, yValue));
   }
 
   if (xType === 'Coding' && yType === 'Coding') {
@@ -407,7 +600,7 @@ export function fhirPathEquivalent(x: TypedValue, y: TypedValue): TypedValue[] {
   }
 
   if (typeof xValue === 'object' && typeof yValue === 'object') {
-    return booleanToTypedValue(deepEquals({ ...xValue, id: undefined }, { ...yValue, id: undefined }));
+    return booleanToTypedValue(deepEquivalent({ ...xValue, id: undefined }, { ...yValue, id: undefined }));
   }
   if (typeof xValue === 'string' && typeof yValue === 'string') {
     // String: the strings must be the same, ignoring case and locale, and normalizing whitespace
@@ -559,11 +752,162 @@ export function isQuantity(input: unknown): input is Quantity {
   return !!(input && typeof input === 'object' && 'value' in input && typeof (input as Quantity).value === 'number');
 }
 
-export function isQuantityEquivalent(x: Quantity, y: Quantity): boolean {
+const CALENDAR_KEYWORD = /^(year|month|week|day|hour|minute|second|millisecond)s?$/;
+
+/**
+ * Returns true if the unit is a FHIRPath calendar duration keyword, such as "day" or "days".
+ * @param unit - The unit.
+ * @returns True if the unit is a calendar keyword.
+ */
+export function isCalendarKeyword(unit: string): boolean {
+  return CALENDAR_KEYWORD.test(unit);
+}
+
+// Calendar durations of a week or less equal their UCUM units; years and months are only equivalent (~)
+const CALENDAR_UCUM_UNITS: Record<string, string> = {
+  week: 'wk',
+  day: 'd',
+  hour: 'h',
+  minute: 'min',
+  second: 's',
+  millisecond: 'ms',
+};
+const CALENDAR_UCUM_UNITS_EQUIVALENT: Record<string, string> = { ...CALENDAR_UCUM_UNITS, year: 'a', month: 'mo' };
+
+/**
+ * Returns the unit of a quantity for checking whether two quantities have the same unit:
+ * the UCUM code if present, otherwise the unit. Calendar keywords such as `{days}` map to their UCUM unit
+ * (`d`), except years and months, which map to `a` and `mo` only for equivalence.
+ * A quantity without a unit has the unit "1".
+ * @param quantity - The quantity.
+ * @param equivalent - True to use the equivalence (~) rules for years and months.
+ * @returns The unit key.
+ */
+export function getQuantityUnitKey(quantity: Quantity, equivalent = false): string {
+  // Money has the same shape as Quantity, with a currency instead of a unit
+  const unit = quantity.code ?? quantity.unit ?? (quantity as Money).currency ?? '1';
+  const keyword = /^\{(\w+?)s?\}$/.exec(unit)?.[1];
+  if (!keyword || !isCalendarKeyword(keyword)) {
+    return unit;
+  }
+  return (equivalent ? CALENDAR_UCUM_UNITS_EQUIVALENT : CALENDAR_UCUM_UNITS)[keyword] ?? `{${keyword}}`;
+}
+
+/**
+ * Returns true if two quantities have the same unit: the same unit key (see getQuantityUnitKey),
+ * or a unit on one that matches the unit or code of the other.
+ * @param x - The first quantity.
+ * @param y - The second quantity.
+ * @param equivalent - True to use the equivalence (~) rules for calendar durations.
+ * @returns True if the quantities have the same unit.
+ */
+export function isSameQuantityUnit(x: Quantity, y: Quantity, equivalent = false): boolean {
   return (
-    Math.abs((x.value as number) - (y.value as number)) < 0.01 &&
-    (x.unit === y.unit || x.code === y.code || x.unit === y.code || x.code === y.unit)
+    getQuantityUnitKey(x, equivalent) === getQuantityUnitKey(y, equivalent) ||
+    (!!x.unit && (x.unit === y.unit || x.unit === y.code)) ||
+    (!!x.code && x.code === y.unit)
   );
+}
+
+export function isQuantityEquivalent(x: Quantity, y: Quantity, equivalent = false): boolean {
+  return Math.abs((x.value as number) - (y.value as number)) < 0.01 && isSameQuantityUnit(x, y, equivalent);
+}
+
+function getQuantityUcumUnit(quantity: Quantity): UcumUnit | undefined {
+  return parseUcumUnit(getQuantityUnitKey(quantity));
+}
+
+/**
+ * Converts two quantities with different units to values in the same base unit.
+ * Calendar years and months only compare with the same unit, so they are not converted.
+ * @param x - The first quantity.
+ * @param y - The second quantity.
+ * @returns The two values in base units, or undefined if the units do not convert.
+ */
+function toBaseValues(x: Quantity, y: Quantity): [number, number] | undefined {
+  const xUnit = getQuantityUcumUnit(x);
+  const yUnit = getQuantityUcumUnit(y);
+  if (!xUnit || !yUnit || !isSameDimension(xUnit, yUnit) || isCalendarMonthUnit(xUnit)) {
+    return undefined;
+  }
+  return [(x.value as number) * xUnit.factor, (y.value as number) * yUnit.factor];
+}
+
+/**
+ * Compares two quantities, converting units where possible.
+ * @param x - The first quantity.
+ * @param y - The second quantity.
+ * @returns A negative number, zero or a positive number if x is less than, equal to or greater than y;
+ * or undefined if the quantities are not comparable.
+ */
+export function compareQuantities(x: Quantity, y: Quantity): number | undefined {
+  if (isSameQuantityUnit(x, y)) {
+    return (x.value as number) - (y.value as number);
+  }
+  const values = toBaseValues(x, y);
+  if (!values) {
+    return undefined;
+  }
+  const [a, b] = values;
+  // Ignore floating point noise from the conversion, such as 3.0300000000000002 'm' vs 3.03 'm'
+  return Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) ? 0 : a - b;
+}
+
+/**
+ * Returns true if two quantities are equal (=), converting units where possible.
+ * @param x - The first quantity.
+ * @param y - The second quantity.
+ * @returns True or false, or undefined if both units are supported but the quantities are not comparable.
+ */
+function quantityEquals(x: Quantity, y: Quantity): boolean | undefined {
+  if (isSameQuantityUnit(x, y)) {
+    return isQuantityEquivalent(x, y);
+  }
+  const comparison = compareQuantities(x, y);
+  if (comparison !== undefined) {
+    return comparison === 0;
+  }
+  // An unsupported unit is only equal to itself
+  return getQuantityUcumUnit(x) && getQuantityUcumUnit(y) ? undefined : false;
+}
+
+/**
+ * Returns true if two quantities are equivalent (~): values are converted to the unit of x, then compared
+ * at the precision of the least precise value. Quantities that are not comparable are not equivalent.
+ * @param x - The first quantity.
+ * @param y - The second quantity.
+ * @returns True if the quantities are equivalent.
+ */
+function quantityEquivalent(x: Quantity, y: Quantity): boolean {
+  if (isSameQuantityUnit(x, y, true)) {
+    return isQuantityEquivalent(x, y, true);
+  }
+  const values = toBaseValues(x, y);
+  if (!values) {
+    return false;
+  }
+  const xFactor = (getQuantityUcumUnit(x) as UcumUnit).factor;
+  const yFactor = (getQuantityUcumUnit(y) as UcumUnit).factor;
+  // Precision of y in x's unit: 4040 'mg' (whole mg) is 3 decimals in g; 4 'g' is -3 decimals in mg.
+  // Round up for factors that are not powers of ten, so 1 '[lb_av]' is whole 100 g, not whole kg.
+  // The epsilon keeps log10(1000) = 2.9999999999999996 at 3.
+  const yDecimals = countDecimals(y.value as number) + Math.ceil(Math.log10(xFactor / yFactor) - 1e-9);
+  const decimals = Math.min(countDecimals(x.value as number), yDecimals);
+  return roundTo(values[0] / xFactor, decimals) === roundTo(values[1] / xFactor, decimals);
+}
+
+function countDecimals(value: number): number {
+  const [mantissa, exponent] = String(value).split('e');
+  const decimals = mantissa.split('.')[1]?.length ?? 0;
+  return Math.max(0, decimals - Number(exponent ?? 0));
+}
+
+function roundTo(value: number, decimals: number): number {
+  if (decimals < 0) {
+    const scale = 10 ** -decimals;
+    return Math.round(value / scale) * scale;
+  }
+  return Number(value.toFixed(Math.min(decimals, 100)));
 }
 
 /**
@@ -593,6 +937,29 @@ function deepEquals<T1 extends object, T2 extends object>(object1: T1, object2: 
   return true;
 }
 
+/**
+ * Deep equivalence: like deepEquals, but strings are compared ignoring case and numbers within 0.01.
+ * @param a - The first value.
+ * @param b - The second value.
+ * @returns True if the values are equivalent.
+ */
+function deepEquivalent(a: unknown, b: unknown): boolean {
+  if (typeof a === 'string' && typeof b === 'string') {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  if (typeof a === 'number' && typeof b === 'number') {
+    return Math.abs(a - b) < 0.01;
+  }
+  if (!isObject(a) || !isObject(b)) {
+    return a === b;
+  }
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) {
+    return false;
+  }
+  return keys.every((key) => deepEquivalent((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+}
+
 function isObject(obj: unknown): obj is object {
   return obj !== null && typeof obj === 'object';
 }
@@ -614,8 +981,16 @@ function assignPrimitiveExtension(target: any, primitiveExtension: any): any {
  * @param source - An object to be assigned to `target`.
  * @returns The `target` value with the properties of `source` assigned to it.
  */
-function safeAssign(target: any, source: any): any {
-  delete source.__proto__; //eslint-disable-line no-proto
-  delete source.constructor;
-  return Object.assign(target, source);
+function safeAssign(target: unknown, source: Record<string, unknown>): object {
+  // Copy object targets and box primitives so neither the caller's value nor `source` is modified
+  const result = isObject(target) ? { ...target } : Object(target);
+  if (!Object.hasOwn(source, '__proto__') && !Object.hasOwn(source, 'constructor')) {
+    return Object.assign(result, source);
+  }
+  for (const key of Object.keys(source)) {
+    if (key !== '__proto__' && key !== 'constructor') {
+      result[key] = source[key];
+    }
+  }
+  return result;
 }

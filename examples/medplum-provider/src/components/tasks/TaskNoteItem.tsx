@@ -5,7 +5,7 @@ import { Anchor, Divider, Group, Stack, Text } from '@mantine/core';
 import { formatDateTime, getDisplayString } from '@medplum/core';
 import type { Annotation } from '@medplum/fhirtypes';
 import { ResourceAvatar, useResource } from '@medplum/react';
-import React from 'react';
+import type React from 'react';
 
 interface TaskNoteItemProps {
   note: Annotation;
@@ -30,7 +30,7 @@ function renderTextWithLinks(text: string): React.ReactNode {
 
 export function TaskNoteItem(props: TaskNoteItemProps): React.JSX.Element {
   const { note } = props;
-  const author = useResource(note.authorReference);
+  const [author] = useResource(note.authorReference);
 
   return (
     <Stack gap="md" pt="sm" pb="sm">

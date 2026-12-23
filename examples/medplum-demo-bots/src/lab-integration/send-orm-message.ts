@@ -11,7 +11,8 @@ import type {
   Specimen,
 } from '@medplum/fhirtypes';
 
-import Client from 'ssh2-sftp-client';
+import type Client from 'ssh2-sftp-client';
+import { connectWithRetry } from '../sftp-utils';
 
 const FACILITY_CODE = '52054';
 
@@ -30,16 +31,15 @@ export async function handler(medplum: MedplumClient, event: BotEvent<Questionna
   const key = event.secrets['SFTP_PRIVATE_KEY'].valueString;
 
   try {
-    const client = new Client();
-
-    await client.connect({
-      host: host,
-      username: user,
-      privateKey: key,
-      retries: 5,
-      retry_factor: 2,
-      retry_minTimeout: 1000,
-    });
+    const client = await connectWithRetry(
+      {
+        host: host,
+        username: user,
+        privateKey: key,
+      },
+      5,
+      1000
+    );
 
     // Subscription criteria is QuestionnaireResponse
     const { serviceRequest, specimen, patient } = await readExistingResources(event.input, medplum);

@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { OAuthGrantType, OAuthSigningAlgorithm, OAuthTokenAuthMethod } from '@medplum/core';
+import { concatUrls, OAuthGrantType, OAuthSigningAlgorithm, OAuthTokenAuthMethod } from '@medplum/core';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
 import { apiCatalogHandler } from './api-catalog';
 import { getConfig } from './config/loader';
 import { smartConfigurationHandler, smartStylingHandler } from './fhir/smart';
+import { aiCatalogHandler } from './mcp/server-card';
 import { getJwks } from './oauth/keys';
 import { getProjectScopedUrl } from './util/url';
 
@@ -50,10 +51,15 @@ function handleOAuthConfig(req: Request, res: Response): void {
   });
 }
 
+const PROTECTED_RESOURCE_PATH = '/oauth-protected-resource';
+
 function handleOauthProtectedResource(req: Request, res: Response): void {
   const config = getConfig();
   const baseUrl = getProjectScopedUrl(req.originalUrl, config.baseUrl);
-  let resource = baseUrl;
+
+  // RFC 9728 section 3.1: path-inserted form, e.g. /.well-known/oauth-protected-resource/mcp/stream
+  const pathSuffix = req.path.substring(PROTECTED_RESOURCE_PATH.length + 1);
+  let resource = pathSuffix ? concatUrls(baseUrl, pathSuffix) : baseUrl;
 
   const requestedResource = req.query.resource;
   if (requestedResource) {
@@ -78,9 +84,14 @@ function handleOauthProtectedResource(req: Request, res: Response): void {
 // Express routes HEAD requests to the GET handler, which is how HEAD support is provided.
 wellKnownRouter.get('/api-catalog', apiCatalogHandler);
 
+// MCP AI Catalog, which points at the MCP Server Card.
+// Always served, but lists the card only when MCP is enabled, which is also when app.ts registers the card route.
+wellKnownRouter.get('/ai-catalog.json', aiCatalogHandler);
+
 wellKnownRouter.get('/oauth-authorization-server', handleOAuthConfig);
 wellKnownRouter.get('/openid-configuration', handleOAuthConfig);
-wellKnownRouter.get('/oauth-protected-resource', handleOauthProtectedResource);
+wellKnownRouter.get(PROTECTED_RESOURCE_PATH, handleOauthProtectedResource);
+wellKnownRouter.get(`${PROTECTED_RESOURCE_PATH}/*path`, handleOauthProtectedResource);
 
 // SMART-on-FHIR configuration
 // Medplum hosts the SMART well-known both at the root and at the /fhir/R4 paths.

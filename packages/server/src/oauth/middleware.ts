@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ProfileResource, WithId } from '@medplum/core';
-import { forbidden, OperationOutcomeError, unauthorized } from '@medplum/core';
+import { concatUrls, forbidden, isUUID, OperationOutcomeError, unauthorized } from '@medplum/core';
 import type {
   Bot,
   ClientApplication,
@@ -16,7 +16,7 @@ import type { IncomingMessage } from 'node:http';
 import { getConfig } from '../config/loader';
 import { AuthenticatedRequestContext, getRequestContext } from '../context';
 import type { Repository } from '../fhir/repo';
-import { getProjectIdFromUrl } from '../util/url';
+import { getNormalizedPath, getProjectIdFromUrl } from '../util/url';
 import { getLoginForAccessToken, getLoginForBasicAuth } from './utils';
 
 export type AuthState = {
@@ -51,9 +51,34 @@ export function authenticateRequest(req: Request, res: Response, next: NextFunct
   } else {
     const requestAuthScheme = req.headers.authorization?.split(' ')[0] ?? 'Bearer';
     const responseAuthScheme = res.req.query[PROMPT_BASIC_AUTH_PARAM] ? 'Basic' : requestAuthScheme;
-    res.set('WWW-Authenticate', `${responseAuthScheme} realm="${getConfig().baseUrl}"`);
+    const { baseUrl } = getConfig();
+    let challenge = `${responseAuthScheme} realm="${baseUrl}"`;
+    if (responseAuthScheme.toLowerCase() === 'bearer') {
+      challenge += `, resource_metadata="${getResourceMetadataUrl(req.originalUrl, baseUrl)}"`;
+    }
+    res.set('WWW-Authenticate', challenge);
     next(new OperationOutcomeError(unauthorized));
   }
+}
+
+/**
+ * Returns the RFC 9728 protected resource metadata URL for a request.
+ * Uses the path-inserted form (RFC 9728 section 3.1), so that the metadata's resource is identical
+ * to the requested URL, as section 3.3 requires when clients follow the WWW-Authenticate challenge.
+ * @param originalUrl - The request URL, including any `/api` and `/projects/{projectId}` prefixes.
+ * @param baseUrl - The server base URL.
+ * @returns The protected resource metadata URL.
+ */
+function getResourceMetadataUrl(originalUrl: string, baseUrl: string): string {
+  const projectId = getProjectIdFromUrl(originalUrl);
+  const scoped = !!projectId && isUUID(projectId);
+  const metadataBaseUrl = scoped ? concatUrls(baseUrl, `projects/${projectId}/`) : baseUrl;
+  const resourcePath = scoped
+    ? getNormalizedPath(originalUrl)
+    : originalUrl.split('?', 1)[0].replace(/^\/api(?=\/)/, '');
+  const suffix = resourcePath === '/' ? '' : resourcePath;
+  // Round-trip through URL to percent-encode characters such as quotes that cannot appear in the header
+  return new URL(concatUrls(metadataBaseUrl, '.well-known/oauth-protected-resource' + suffix)).href;
 }
 
 export async function authenticateTokenImpl(req: Request): Promise<AuthenticationResult | undefined> {

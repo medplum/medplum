@@ -10,7 +10,7 @@ export interface SpecimenHeaderProps {
 }
 
 export function SpecimenHeader(props: SpecimenHeaderProps): JSX.Element | null {
-  const specimen = useResource(props.specimen);
+  const [specimen] = useResource(props.specimen);
   if (!specimen) {
     return null;
   }

@@ -25,7 +25,8 @@ FROM dhi.io/node:24.22-dev@sha256:20cf36e12660c68b1e28887d1e71a7f2494bcea9d03470
 ENV NODE_ENV=production
 WORKDIR /usr/src/medplum
 ADD ./medplum-server-metadata.tar.gz ./
-RUN npm ci --omit=dev && \
+# --engine-strict enforces engines.npm, the oldest npm that obeys allowScripts.
+RUN npm ci --omit=dev --engine-strict && \
   rm package-lock.json
 
 # Stage 2: Create the runtime image
@@ -33,6 +34,13 @@ FROM dhi.io/node:24.22@sha256:ed3fabe4078bb9d72244e1befc441ed5e827e92cb64932a014
 ENV NODE_ENV=production
 WORKDIR /usr/src/medplum
 COPY --from=build-stage /usr/src/medplum/ ./
+
+# The runtime tarball includes DB-IP Lite ASN and Country databases in packages/server/geoip,
+# licensed separately under CC BY 4.0.
+LABEL com.medplum.geoip.provider="DB-IP" \
+  com.medplum.geoip.license="CC-BY-4.0" \
+  com.medplum.geoip.url="https://db-ip.com"
+
 ADD ./medplum-server-runtime.tar.gz ./
 
 EXPOSE 5000 8103

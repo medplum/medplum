@@ -73,6 +73,13 @@ export async function loadConfig(configName: string): Promise<ServerConfig> {
     throw new Error('Missing required config setting: baseUrl. Please set "baseUrl" in your configuration.');
   }
 
+  // URLs are built by appending to baseUrl, so normalize the trailing slash once here rather than at every call site.
+  // Preserve the value as configured for the issuer, which tokens and clients must keep matching exactly.
+  if (!config.baseUrl.endsWith('/')) {
+    config.issuer ||= config.baseUrl;
+    config.baseUrl += '/';
+  }
+
   if ('botCustomFunctionsEnabled' in config) {
     globalLogger.warn('The botCustomFunctionsEnabled config setting is no longer supported and is ignored');
   }
@@ -213,6 +220,8 @@ export async function loadTestConfig(opts?: { sharded?: boolean }): Promise<Serv
     username: 'medplum_test_readonly',
     password: 'medplum_test_readonly',
   };
+  // Tests export resources right after creating them; a margin would exclude them via the transactionTime bound
+  config.bulkExportTransactionTimeMarginMs = 0;
   config.redis.db = 7; // Select logical DB `7` so we don't collide with existing dev Redis cache.
   // leave cacheRedis on the default DB
   config.rateLimitRedis = {
@@ -227,6 +236,9 @@ export async function loadTestConfig(opts?: { sharded?: boolean }): Promise<Serv
     ...config.redis,
     db: 10,
   };
+  // reCAPTCHA is off by default; enable it in tests so the verification paths are exercised.
+  config.recaptchaSiteKey = 'test-recaptcha-site-key';
+  config.recaptchaSecretKey = 'test-recaptcha-secret-key';
   config.approvedSenderEmails = 'no-reply@example.com';
   config.emailProvider = 'none';
   config.logLevel = 'error';

@@ -1,24 +1,32 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { ResourceType } from '@medplum/fhirtypes';
+import type { Quantity, ResourceType } from '@medplum/fhirtypes';
+import { HTTP_HL7_ORG, LOINC, SNOMED, UCUM } from '../constants';
 import type { Atom, AtomContext } from '../fhirlexer/parse';
 import { InfixOperatorAtom, PrefixOperatorAtom } from '../fhirlexer/parse';
 import type { TypedValue } from '../types';
 import { isResource, PropertyType } from '../types';
-import type { TypedValueWithPath } from '../typeschema/crawler';
-import { getTypedPropertyValueWithPath } from '../typeschema/crawler';
+import { withPath } from '../typeschema/crawler';
+import { isResourceType } from '../typeschema/types';
+import { addDuration } from './date';
 import { functions, getTypeName } from './functions';
+import { isSameDimension, parseUcumUnit } from './ucum';
 import {
   booleanToTypedValue,
+  compareQuantities,
   fhirPathArrayEquals,
   fhirPathArrayEquivalent,
   fhirPathArrayNotEquals,
   fhirPathEquals,
   fhirPathIs,
   fhirPathNot,
+  getQuantityUnitKey,
+  getTypedPropertyValue,
   isQuantity,
+  isSameQuantityUnit,
   removeDuplicates,
   singleton,
+  toSingletonBoolean,
   toTypedValue,
 } from './utils';
 
@@ -33,15 +41,19 @@ export class FhirPathAtom implements Atom {
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
     try {
-      if (input.length > 0) {
-        const result = [];
-        for (const e of input) {
-          result.push(this.child.eval({ parent: context, variables: { $this: e } }, [e]));
-        }
-        return result.flat();
-      } else {
-        return this.child.eval(context, []);
+      if (input.length === 1) {
+        return this.child.eval({ parent: context, variables: { $this: input[0] } }, input);
       }
+      if (input.length > 1) {
+        const result: TypedValue[] = [];
+        for (const e of input) {
+          for (const value of this.child.eval({ parent: context, variables: { $this: e } }, [e])) {
+            result.push(value);
+          }
+        }
+        return result;
+      }
+      return this.child.eval(context, []);
     } catch (error) {
       throw new Error(`FhirPathError on "${this.original}": ${error}`, { cause: error });
     }
@@ -74,9 +86,13 @@ export class LiteralAtom implements Atom {
 
 export class SymbolAtom implements Atom {
   readonly name: string;
+  /** Capitalized names may be resource types, e.g. "Patient" in "Patient.name" */
+  private readonly capitalized: boolean;
 
   constructor(name: string) {
     this.name = name;
+    const firstChar = name.codePointAt(0) ?? -1;
+    this.capitalized = firstChar >= 65 && firstChar <= 90; // 'A' to 'Z'
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
@@ -88,9 +104,26 @@ export class SymbolAtom implements Atom {
       return [variableValue];
     }
     if (this.name.startsWith('%')) {
+      const constant = getEnvironmentConstant(this.name);
+      if (constant) {
+        return [constant];
+      }
       throw new Error(`Undefined variable ${this.name}`);
     }
-    return input.flatMap((e) => this.evalValue(e)).filter((e) => e?.value !== undefined) as TypedValue[];
+    const result: TypedValue[] = [];
+    for (const e of input) {
+      const value = this.evalValue(e);
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item.value !== undefined) {
+            result.push(item);
+          }
+        }
+      } else if (value?.value !== undefined) {
+        result.push(value);
+      }
+    }
+    return result;
   }
 
   private getVariable(context: AtomContext): TypedValue | undefined {
@@ -106,24 +139,57 @@ export class SymbolAtom implements Atom {
     return undefined;
   }
 
-  private evalValue(typedValue: TypedValue): TypedValue[] | TypedValue | undefined {
+  private evalValue(
+    typedValue: TypedValue & { path?: string }
+  ): TypedValue[] | (TypedValue & { path?: string }) | undefined {
     const input = typedValue.value;
     if (!input || typeof input !== 'object') {
       return undefined;
     }
 
     if (isResource(input, this.name as ResourceType)) {
-      if (!('path' in typedValue)) {
-        (typedValue as TypedValueWithPath).path = input.resourceType;
-      }
-      return typedValue;
+      // Copy rather than mutate the caller's value, so its paths don't depend on earlier evaluations
+      return 'path' in typedValue ? typedValue : { type: typedValue.type, value: input, path: input.resourceType };
     }
-    return getTypedPropertyValueWithPath(typedValue, this.name);
+    if (this.capitalized && isResourceType(this.name)) {
+      // A resource type other than the input's, e.g. "Practitioner" in "Patient.name | Practitioner.name"
+      return undefined;
+    }
+    const propertyValue = getTypedPropertyValue(typedValue, this.name);
+    if (propertyValue === undefined) {
+      return undefined;
+    }
+    return withPath(propertyValue, typedValue.path, this.name);
   }
 
   toString(): string {
     return this.name;
   }
+}
+
+/**
+ * Returns the value of a FHIR-defined environment variable, such as %loinc or %`vs-administrative-gender`.
+ * See: https://hl7.org/fhir/R4/fhirpath.html#vars
+ * @param name - The variable name, including the leading "%".
+ * @returns The variable value, or undefined if the name is not a FHIR-defined environment variable.
+ */
+function getEnvironmentConstant(name: string): TypedValue | undefined {
+  const unquoted = name.replaceAll('`', '');
+  switch (unquoted) {
+    case '%sct':
+      return toTypedValue(SNOMED);
+    case '%loinc':
+      return toTypedValue(LOINC);
+    case '%ucum':
+      return toTypedValue(UCUM);
+  }
+  if (unquoted.startsWith('%vs-')) {
+    return toTypedValue(`${HTTP_HL7_ORG}/fhir/ValueSet/${unquoted.slice(4)}`);
+  }
+  if (unquoted.startsWith('%ext-')) {
+    return toTypedValue(`${HTTP_HL7_ORG}/fhir/StructureDefinition/${unquoted.slice(5)}`);
+  }
+  return undefined;
 }
 
 export class EmptySetAtom implements Atom {
@@ -181,17 +247,154 @@ export class ArithmeticOperatorAtom extends InfixOperatorAtom {
     const leftValue = singleton(leftEvalResult)?.value;
     const rightValue = singleton(rightEvalResult)?.value;
 
+    const leftType = leftEvalResult[0].type;
+    const isAddOrSubtract = this.operator === '+' || this.operator === '-';
+    if (isAddOrSubtract && leftType === PropertyType.time) {
+      throw new Error('Time arithmetic is not supported');
+    }
+    if (
+      isAddOrSubtract &&
+      (leftType === PropertyType.date || leftType === PropertyType.dateTime || leftType === PropertyType.instant)
+    ) {
+      if (!isQuantity(rightValue)) {
+        throw new Error('Can only add a time-valued quantity to a date');
+      }
+      const amount = (rightValue.value as number) * (this.operator === '-' ? -1 : 1);
+      return [{ type: leftType, value: addDuration(leftValue.valueOf() as string, amount, rightValue.unit) }];
+    }
+
+    if (QUANTITY_OPERATORS.has(this.operator) && (isQuantity(leftValue) || isQuantity(rightValue))) {
+      const quantity = this.evalQuantity(leftValue, rightValue);
+      return quantity ? [{ type: PropertyType.Quantity, value: quantity }] : [];
+    }
+
+    if ((this.operator === 'div' || this.operator === 'mod') && (isQuantity(leftValue) || isQuantity(rightValue))) {
+      throw new Error(`Operator ${this.operator} is not defined for quantities`);
+    }
+
+    if (isQuantity(leftValue) && isQuantity(rightValue)) {
+      // Comparisons convert units; quantities that are not comparable, such as 1 'kg' < 2 'm', are empty
+      const comparison = compareQuantities(leftValue, rightValue);
+      return comparison === undefined ? [] : booleanToTypedValue(this.impl(comparison, 0) as boolean);
+    }
+
+    // A quantity compared with a number compares its value, so Observation.value > 100 works
     const leftNumber = isQuantity(leftValue) ? leftValue.value : leftValue;
     const rightNumber = isQuantity(rightValue) ? rightValue.value : rightValue;
     const result = this.impl(leftNumber, rightNumber);
     if (typeof result === 'boolean') {
       return booleanToTypedValue(result);
-    } else if (isQuantity(leftValue)) {
-      return [{ type: PropertyType.Quantity, value: { ...leftValue, value: result } }];
+    } else if (typeof result === 'number' && !Number.isFinite(result)) {
+      // Division by zero
+      return [];
     } else {
       return [toTypedValue(result)];
     }
   }
+
+  /**
+   * Evaluates +, -, * or / where at least one operand is a quantity.
+   * A number is a quantity with unit '1'. Results are empty when the units cannot be combined.
+   * @param left - The left operand value.
+   * @param right - The right operand value.
+   * @returns The resulting quantity, or undefined if the result is empty.
+   */
+  private evalQuantity(left: any, right: any): Quantity | undefined {
+    // A number has unit '1', so it converts to a dimensionless unit (5 '%' + 1 = 105 '%') and otherwise
+    // takes the other operand's unit (5 'mg' + 1 = 6 'mg')
+    const leftQuantity = toQuantity(left);
+    const rightQuantity = toQuantity(right);
+    const leftUnit = getQuantityUnitKey(leftQuantity);
+    const rightUnit = getQuantityUnitKey(rightQuantity);
+    const leftValue = leftQuantity.value as number;
+    const rightValue = rightQuantity.value as number;
+
+    if (this.operator === '+' || this.operator === '-') {
+      if (isSameQuantityUnit(leftQuantity, rightQuantity)) {
+        return this.withUnitOf(leftQuantity, this.impl(leftValue, rightValue));
+      }
+      const converted = this.addConverted(leftQuantity, rightQuantity);
+      if (converted) {
+        return converted;
+      }
+    } else if (this.operator === '/' && isSameQuantityUnit(leftQuantity, rightQuantity)) {
+      return this.withUnitOf({ unit: '1' }, this.impl(leftValue, rightValue));
+    }
+
+    // A number takes the unit of the other operand, except as a divisor
+    if (rightUnit === '1') {
+      return this.withUnitOf(leftQuantity, this.impl(leftValue, rightValue));
+    }
+    if (leftUnit === '1' && this.operator !== '/') {
+      return this.withUnitOf(rightQuantity, this.impl(leftValue, rightValue));
+    }
+    if (this.operator === '*' || this.operator === '/') {
+      // Combine the units, such as 'cm' * 'm' = 'cm.m' and 'g' / 'm' = 'g/m'
+      const divisor = /[./]/.test(rightUnit) ? `(${rightUnit})` : rightUnit;
+      const unit = this.operator === '*' ? `${leftUnit}.${rightUnit}` : `${leftUnit}/${divisor}`;
+      return parseUcumUnit(unit) ? this.withUnitOf({ unit }, this.impl(leftValue, rightValue)) : undefined;
+    }
+    return undefined;
+  }
+
+  /**
+   * Adds or subtracts quantities with different units that convert to each other.
+   * The result uses the finer unit: 3 'm' + 3 'cm' = 303 'cm'.
+   * @param left - The left quantity.
+   * @param right - The right quantity.
+   * @returns The resulting quantity, or undefined if the units do not convert.
+   */
+  private addConverted(left: Quantity, right: Quantity): Quantity | undefined {
+    const leftUnit = parseUcumUnit(getQuantityUnitKey(left));
+    const rightUnit = parseUcumUnit(getQuantityUnitKey(right));
+    if (!leftUnit || !rightUnit || !isSameDimension(leftUnit, rightUnit)) {
+      return undefined;
+    }
+    const [target, targetUnit] = rightUnit.factor < leftUnit.factor ? [right, rightUnit] : [left, leftUnit];
+    const value = this.impl(
+      ((left.value as number) * leftUnit.factor) / targetUnit.factor,
+      ((right.value as number) * rightUnit.factor) / targetUnit.factor
+    ) as number;
+    // Drop floating point noise from the conversion, such as 1001.0000000000001
+    // The result is a System.Quantity, whose unit is the UCUM code (185 '[lb_av]', not 185 'lbs')
+    return this.withUnitOf({ unit: target.code ?? target.unit ?? '1' }, Number(value.toPrecision(15)));
+  }
+
+  /**
+   * Returns a quantity with the given value and the unit of the source quantity.
+   * Copies only the unit, not the comparator, id or extensions of the operand.
+   * @param source - The quantity whose unit to use.
+   * @param value - The value.
+   * @returns The quantity, or undefined if the value is not finite (division by zero).
+   */
+  private withUnitOf(source: Quantity, value: number | boolean): Quantity | undefined {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return undefined;
+    }
+    const result: Record<string, unknown> = { value };
+    for (const key of UNIT_FIELDS) {
+      const field = (source as Record<string, unknown>)[key];
+      if (field !== undefined) {
+        result[key] = field;
+      }
+    }
+    return result;
+  }
+}
+
+const QUANTITY_OPERATORS = new Set(['+', '-', '*', '/']);
+const UNIT_FIELDS = ['unit', 'system', 'code', 'currency'] as const;
+
+function toQuantity(value: unknown): Quantity {
+  return isQuantity(value) ? value : { value: toQuantityNumber(value), unit: '1' };
+}
+
+function toQuantityNumber(value: unknown): number {
+  const num = (value as object | undefined)?.valueOf();
+  if (typeof num !== 'number') {
+    throw new TypeError(`Cannot combine a quantity with a ${typeof num}`);
+  }
+  return num;
 }
 
 const EMPTY_STRING: TypedValue = Object.freeze({ type: 'string', value: '' });
@@ -346,12 +549,12 @@ export class AndAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (left?.value === true && right?.value === true) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (left === true && right === true) {
       return booleanToTypedValue(true);
     }
-    if (left?.value === false || right?.value === false) {
+    if (left === false || right === false) {
       return booleanToTypedValue(false);
     }
     return [];
@@ -370,11 +573,11 @@ export class OrAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (left?.value === false && right?.value === false) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (left === false && right === false) {
       return booleanToTypedValue(false);
-    } else if (left?.value || right?.value) {
+    } else if (left || right) {
       return booleanToTypedValue(true);
     } else {
       return [];
@@ -394,12 +597,12 @@ export class XorAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (!left || !right) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (left === undefined || right === undefined) {
       return [];
     }
-    return booleanToTypedValue(left.value !== right.value);
+    return booleanToTypedValue(left !== right);
   }
 }
 
@@ -415,11 +618,11 @@ export class ImpliesAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const left = singleton(this.left.eval(context, input), 'boolean');
-    const right = singleton(this.right.eval(context, input), 'boolean');
-    if (right?.value === true || left?.value === false) {
+    const left = toSingletonBoolean(this.left.eval(context, input));
+    const right = toSingletonBoolean(this.right.eval(context, input));
+    if (right === true || left === false) {
       return booleanToTypedValue(true);
-    } else if (!left || !right) {
+    } else if (left === undefined || right === undefined) {
       return [];
     }
     return booleanToTypedValue(false);

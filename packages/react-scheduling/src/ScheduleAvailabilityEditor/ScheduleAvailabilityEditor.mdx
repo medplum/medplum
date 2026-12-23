@@ -102,7 +102,7 @@ Schedule parameters, then the service parameters, then the actor's
 operations do. Only the last of those needs a fetch, so the caller loads the actor:
 
 ```tsx
-const actor = useResource(schedule.actor[0]);
+const [actor] = useResource(schedule.actor[0]);
 
 <ScheduleAvailabilityEditor
   schedule={schedule}

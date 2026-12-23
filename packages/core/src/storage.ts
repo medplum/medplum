@@ -12,6 +12,21 @@ export interface IClientStorage {
   makeKey(key: string): string;
 }
 
+// Node.js 25+ (or 22/24 with `--experimental-webstorage`) defines a `localStorage` global. Without
+// `--localstorage-file` it may be unusable: an object without Storage methods, or a getter that throws.
+// Check that it is actually usable before selecting it, and otherwise fall back to MemoryStorage.
+function getBrowserLocalStorage(): Storage | undefined {
+  try {
+    const storage = globalThis.localStorage;
+    if (storage && typeof storage.getItem === 'function') {
+      return storage;
+    }
+  } catch {
+    // Node may throw when web storage is enabled but --localstorage-file was not provided.
+  }
+  return undefined;
+}
+
 /**
  * The ClientStorage class is a utility class for storing strings and objects.
  *
@@ -24,7 +39,7 @@ export class ClientStorage implements IClientStorage {
   private readonly prefix: string = '';
 
   constructor(storage?: Storage, prefix = '') {
-    this.storage = storage ?? globalThis.localStorage ?? new MemoryStorage();
+    this.storage = storage ?? getBrowserLocalStorage() ?? new MemoryStorage();
     this.prefix = prefix;
   }
 
@@ -34,7 +49,7 @@ export class ClientStorage implements IClientStorage {
 
   clear(): void {
     // We only care about checking the keys for localStorage when a prefix is present
-    if (this.storage === globalThis.localStorage && this.prefix) {
+    if (this.prefix && this.storage === getBrowserLocalStorage()) {
       for (let i = this.storage.length - 1; i >= 0; i--) {
         const key = this.storage.key(i);
         if (key?.startsWith(this.prefix)) {

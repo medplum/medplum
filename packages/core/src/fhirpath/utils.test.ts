@@ -17,6 +17,7 @@ import {
   getTypedPropertyValueWithSchema,
   isDateString,
   isDateTimeString,
+  removeDuplicates,
   toJsBoolean,
   toPeriod,
   toTypedValue,
@@ -39,13 +40,34 @@ describe('FHIRPath utils', () => {
     indexStructureDefinitionBundle(readJson('fhir/r4/profiles-resources.json') as Bundle);
   });
 
+  test('removeDuplicates', () => {
+    const str1 = { type: PropertyType.string, value: '1' };
+    const strTrue = { type: PropertyType.string, value: 'true' };
+    const nearly1 = { type: PropertyType.decimal, value: 1 + 1e-10 };
+    expect(
+      removeDuplicates([
+        str1,
+        TYPED_1,
+        TYPED_TRUE,
+        strTrue,
+        { type: PropertyType.code, value: '1' },
+        nearly1,
+        { ...TYPED_TRUE },
+        TYPED_CODING_MEDPLUM123,
+        { type: PropertyType.Coding, value: { code: 'MEDPLUM123' } },
+        TYPED_CODING_MEDPLUM123_W_SYSTEM,
+      ])
+    ).toStrictEqual([str1, TYPED_1, TYPED_TRUE, strTrue, TYPED_CODING_MEDPLUM123, TYPED_CODING_MEDPLUM123_W_SYSTEM]);
+  });
+
   test('toJsBoolean', () => {
     expect(toJsBoolean([{ type: PropertyType.BackboneElement, value: undefined }])).toStrictEqual(false);
     expect(toJsBoolean([{ type: PropertyType.BackboneElement, value: null }])).toStrictEqual(false);
     expect(toJsBoolean([{ type: PropertyType.boolean, value: false }])).toStrictEqual(false);
     expect(toJsBoolean([{ type: PropertyType.boolean, value: true }])).toStrictEqual(true);
-    expect(toJsBoolean([{ type: PropertyType.string, value: '' }])).toStrictEqual(false);
+    expect(toJsBoolean([{ type: PropertyType.string, value: '' }])).toStrictEqual(true);
     expect(toJsBoolean([{ type: PropertyType.string, value: 'hi' }])).toStrictEqual(true);
+    expect(toJsBoolean([{ type: PropertyType.integer, value: 0 }])).toStrictEqual(true);
   });
 
   test('toTypedValue', () => {
@@ -131,6 +153,13 @@ describe('FHIRPath utils', () => {
     // Sort order does not matter
     expect(fhirPathArrayEquivalent([TYPED_1, TYPED_2], [TYPED_2, TYPED_1])).toStrictEqual([TYPED_TRUE]);
     expect(fhirPathArrayEquivalent([TYPED_1, TYPED_2], [TYPED_1, TYPED_1])).toStrictEqual([TYPED_FALSE]);
+
+    // Inputs must not be reordered
+    const a = [TYPED_2, TYPED_1];
+    const b = [TYPED_1, TYPED_2];
+    expect(fhirPathArrayEquivalent(a, b)).toStrictEqual([TYPED_TRUE]);
+    expect(a).toStrictEqual([TYPED_2, TYPED_1]);
+    expect(b).toStrictEqual([TYPED_1, TYPED_2]);
   });
 
   test('getTypedPropertyValue', () => {

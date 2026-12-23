@@ -1,10 +1,19 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import { createRemoteJWKSet, customFetch, exportJWK, generateKeyPair, jwtVerify, SignJWT } from 'jose';
 import dns from 'node:dns';
-import { createServer } from 'node:http';
+import { once } from 'node:events';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { fetch } from 'undici';
+import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import tls from 'node:tls';
+import { gzipSync } from 'node:zlib';
 import { vi } from 'vitest';
+import { getConfig, loadTestConfig } from '../config/loader';
+import { generateSelfSignedCert } from '../test.setup';
 import {
   createSafeConnect,
   getNormalizedPath,
@@ -13,7 +22,7 @@ import {
   isAllowedOutboundUrlForQueue,
   isUnsafeHostname,
   isUnsafeIpAddress,
-  safeAgent,
+  safeFetch,
   validateOutboundUrl,
 } from './url';
 
@@ -188,43 +197,290 @@ describe('createSafeConnect', () => {
   });
 });
 
-describe('safeAgent', () => {
-  test('requires HTTPS', async () => {
-    await expect(fetch('http://example.com/', { dispatcher: safeAgent })).rejects.toThrow('fetch failed');
+describe('safeFetch', () => {
+  beforeAll(async () => {
+    await loadTestConfig();
   });
 
-  test('blocks localhost fetches before opening a socket', async () => {
-    const server = createServer((_req, res) => res.end('ok'));
-    await listen(server);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    getConfig().allowUnsafeOutbound = undefined;
+  });
 
-    try {
-      await expect(fetch(`https://localhost:${getPort(server)}`, { dispatcher: safeAgent })).rejects.toThrow(
-        'fetch failed'
+  test('fetches public HTTPS hosts', async () => {
+    const { cert, privateKey } = generateSelfSignedCert('CN=example.com');
+    const server = createHttpsServer({ cert, key: privateKey }, (_req, res) => res.end('ok'));
+
+    // Route the TLS connection for the public address to the local server and trust its certificate.
+    // Relies on undici's connector calling tls.connect through the module object at call time.
+    const tlsConnect = tls.connect;
+    const connectSpy = vi
+      .spyOn(tls, 'connect')
+      .mockImplementation(((options: tls.ConnectionOptions) =>
+        tlsConnect({ ...options, host: '127.0.0.1', ca: cert })) as typeof tls.connect);
+
+    await withServer(server, async (port) => {
+      mockDnsLookup(null, [{ address: '93.184.216.34', family: 4 }]);
+      const response = await safeFetch(`https://example.com:${port}/`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('ok');
+      expect(connectSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ host: '93.184.216.34', servername: 'example.com' })
       );
-    } finally {
-      await close(server);
-    }
+    });
+  });
+
+  test('allows local HTTP targets when unsafe outbound is enabled', async () => {
+    getConfig().allowUnsafeOutbound = true;
+    const server = createHttpServer((_req, res) => res.end('ok'));
+
+    await withServer(server, async (port) => {
+      const response = await safeFetch(`http://127.0.0.1:${port}/`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('ok');
+    });
+  });
+
+  test('requires HTTPS', async () => {
+    await expect(safeFetch('http://example.com/')).rejects.toMatchObject({
+      cause: { message: 'Outbound request blocked: HTTPS is required' },
+    });
+  });
+
+  test('blocks localhost', async () => {
+    await expect(safeFetch('https://localhost/')).rejects.toMatchObject({
+      cause: { message: 'Outbound request to unsafe hostname localhost is blocked' },
+    });
   });
 
   test('blocks private literal targets', async () => {
-    await expect(fetch('https://127.0.0.1/', { dispatcher: safeAgent })).rejects.toThrow('fetch failed');
+    await expect(safeFetch('https://127.0.0.1/')).rejects.toMatchObject({
+      cause: { message: 'Outbound request to unsafe hostname 127.0.0.1 is blocked' },
+    });
+  });
+
+  test('blocks hostnames that resolve to private addresses', async () => {
+    mockDnsLookup(null, [{ address: '169.254.169.254', family: 4 }]);
+    await expect(safeFetch('https://metadata.example.com/')).rejects.toMatchObject({
+      cause: { message: 'Outbound request to unsafe address metadata.example.com is blocked' },
+    });
   });
 });
 
-function getPort(server: ReturnType<typeof createServer>): number {
-  return (server.address() as AddressInfo).port;
-}
+// Exercises safeFetch end to end through the real dispatcher, as production does, so that a dispatcher or
+// fetch implementation change (such as an undici major upgrade) cannot pass with only mocked fetch tests.
+describe('safeFetch contract', () => {
+  let cert: string;
+  let privateKey: string;
 
-function listen(server: ReturnType<typeof createServer>): Promise<void> {
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', resolve);
+  beforeAll(async () => {
+    await loadTestConfig();
+    ({ cert, privateKey } = generateSelfSignedCert('CN=example.com'));
   });
-}
 
-function close(server: ReturnType<typeof createServer>): Promise<void> {
-  return new Promise((resolve, reject) => {
-    server.close((err) => (err ? reject(err) : resolve()));
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
+
+  // Serves `handler` as https://example.com:{port}, which resolves to a public address but connects locally.
+  async function withPublicServer(
+    handler: (req: IncomingMessage, res: ServerResponse) => void,
+    fn: (baseUrl: string) => Promise<void>,
+    dnsRecords: Record<string, string> = {}
+  ): Promise<void> {
+    const records: Record<string, string> = { 'example.com': '93.184.216.34', ...dnsRecords };
+    vi.spyOn(dns, 'lookup').mockImplementation(((
+      hostname: string,
+      _options: unknown,
+      callback: (err: Error | null, addresses: dns.LookupAddress[]) => void
+    ) => {
+      callback(null, [{ address: records[hostname], family: 4 }]);
+    }) as any);
+    const tlsConnect = tls.connect;
+    vi.spyOn(tls, 'connect').mockImplementation(((options: tls.ConnectionOptions) =>
+      tlsConnect({ ...options, host: '127.0.0.1', ca: cert })) as typeof tls.connect);
+
+    await withServer(createHttpsServer({ cert, key: privateKey }, handler), (port) =>
+      fn(`https://example.com:${port}`)
+    );
+  }
+
+  test('sends method, headers, and string body', async () => {
+    await withPublicServer(
+      async (req, res) => {
+        let body = '';
+        for await (const chunk of req) {
+          body += chunk;
+        }
+        res.setHeader('content-type', 'application/json');
+        res.end(
+          JSON.stringify({
+            method: req.method,
+            auth: req.headers.authorization,
+            trace: req.headers['x-trace-id'],
+            body,
+          })
+        );
+      },
+      async (baseUrl) => {
+        const response = await safeFetch(`${baseUrl}/hook`, {
+          method: 'POST',
+          headers: new Headers({ Authorization: 'Bearer abc', 'x-trace-id': 't1' }),
+          body: '{"resourceType":"Patient"}',
+        });
+        expect(response.headers.get('content-type')).toBe('application/json');
+        expect(await response.json()).toEqual({
+          method: 'POST',
+          auth: 'Bearer abc',
+          trace: 't1',
+          body: '{"resourceType":"Patient"}',
+        });
+      }
+    );
+  });
+
+  test('returns error statuses without throwing', async () => {
+    await withPublicServer(
+      (_req, res) => {
+        res.statusCode = 503;
+        res.end('unavailable');
+      },
+      async (baseUrl) => {
+        const response = await safeFetch(baseUrl);
+        expect(response.status).toBe(503);
+        expect(await response.text()).toBe('unavailable');
+      }
+    );
+  });
+
+  test('decodes gzip and chunked responses', async () => {
+    await withPublicServer(
+      (req, res) => {
+        if (req.url === '/gzip') {
+          res.setHeader('content-encoding', 'gzip');
+          res.end(gzipSync('compressed'));
+        } else {
+          res.write('chunk1,');
+          res.end('chunk2');
+        }
+      },
+      async (baseUrl) => {
+        expect(await (await safeFetch(`${baseUrl}/gzip`)).text()).toBe('compressed');
+        expect(await (await safeFetch(`${baseUrl}/chunked`)).text()).toBe('chunk1,chunk2');
+      }
+    );
+  });
+
+  test('follows redirects to public hosts', async () => {
+    await withPublicServer(
+      (req, res) => {
+        if (req.url === '/start') {
+          res.writeHead(302, { location: '/final' });
+          res.end();
+        } else {
+          res.end('final');
+        }
+      },
+      async (baseUrl) => {
+        const response = await safeFetch(`${baseUrl}/start`, { redirect: 'follow' });
+        expect(response.url).toBe(`${baseUrl}/final`);
+        expect(await response.text()).toBe('final');
+      }
+    );
+  });
+
+  test('blocks redirects to private addresses', async () => {
+    await withPublicServer(
+      (_req, res) => {
+        res.writeHead(302, { location: 'https://internal.example.com/' });
+        res.end();
+      },
+      async (baseUrl) => {
+        await expect(safeFetch(baseUrl)).rejects.toMatchObject({
+          cause: { message: 'Outbound request to unsafe address internal.example.com is blocked' },
+        });
+      },
+      { 'internal.example.com': '10.0.0.1' }
+    );
+  });
+
+  test('honors manual and error redirect modes', async () => {
+    await withPublicServer(
+      (_req, res) => {
+        res.writeHead(302, { location: '/final' });
+        res.end();
+      },
+      async (baseUrl) => {
+        const response = await safeFetch(baseUrl, { redirect: 'manual' });
+        expect(response.status).toBe(302);
+        expect(response.headers.get('location')).toBe('/final');
+        await expect(safeFetch(baseUrl, { redirect: 'error' })).rejects.toThrow('fetch failed');
+      }
+    );
+  });
+
+  test('aborts a stalled body when the signal times out', async () => {
+    await withPublicServer(
+      (_req, res) => {
+        res.writeHead(200, { 'content-length': '100' });
+        res.write('partial');
+      },
+      async (baseUrl) => {
+        const response = await safeFetch(baseUrl, { signal: AbortSignal.timeout(200) });
+        await expect(response.text()).rejects.toMatchObject({ name: 'TimeoutError' });
+      }
+    );
+  });
+
+  test('streams a large body to a Node.js stream', async () => {
+    const size = 5 * 1024 * 1024;
+    await withPublicServer(
+      (_req, res) => res.end(Buffer.alloc(size, 'a')),
+      async (baseUrl) => {
+        const response = await safeFetch(baseUrl);
+        let received = 0;
+        const sink = new Writable({
+          write(chunk: Buffer, _encoding, callback) {
+            received += chunk.length;
+            callback();
+          },
+        });
+        await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), sink);
+        expect(received).toBe(size);
+      }
+    );
+  });
+
+  test('works as the jose remote JWKS fetch', async () => {
+    const { publicKey, privateKey: signingKey } = await generateKeyPair('ES256');
+    const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'ES256' };
+    const token = await new SignJWT({ sub: 'client' }).setProtectedHeader({ alg: 'ES256', kid: 'k1' }).sign(signingKey);
+
+    await withPublicServer(
+      (_req, res) => {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ keys: [jwk] }));
+      },
+      async (baseUrl) => {
+        const jwks = createRemoteJWKSet(new URL(`${baseUrl}/jwks`), { [customFetch]: safeFetch });
+        const { payload } = await jwtVerify(token, jwks);
+        expect(payload.sub).toBe('client');
+      }
+    );
+  });
+});
+
+async function withServer(server: Server, fn: (port: number) => Promise<void>): Promise<void> {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    await fn((server.address() as AddressInfo).port);
+  } finally {
+    // close() waits for active connections, so drop them to keep a failed assertion from stalling teardown
+    server.closeAllConnections();
+    server.close();
+    await once(server, 'close');
+  }
 }
 
 function callConnect(

@@ -18,6 +18,7 @@ import type {
   Patient,
   Practitioner,
   Reference,
+  Resource,
 } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react';
 import { IconCircleOff, IconDownload, IconFileText, IconSend } from '@tabler/icons-react';
@@ -30,6 +31,7 @@ import { refreshCandidClaimResponse } from '../../utils/candid';
 import { getChargeItemsForEncounter } from '../../utils/chargeitems';
 import { buildClaimFromEncounter } from '../../utils/claims';
 import { createSelfPayCoverage, isSelfPayCoverage } from '../../utils/coverage';
+import { getBotErrorMessage } from '../../utils/errors';
 import { showErrorNotification } from '../../utils/notifications';
 import {
   CANDID_SUBMIT_CLAIM_OPERATION,
@@ -311,28 +313,23 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
       setSubmitting(true);
       try {
         const saved = await generateClaim(coverageRefs);
-        const result = await medplum.post(medplum.fhirUrl('Claim', saved.id, operation), {
+        const result = await medplum.post<WithId<Resource>>(medplum.fhirUrl('Claim', saved.id, operation), {
           resourceType: 'Parameters',
           parameter: [],
         });
         showNotification({ title: successTitle, message: successMessage, color: 'green' });
         if (result?.resourceType === 'ClaimResponse') {
-          setClaimResponse(result as WithId<ClaimResponse>);
+          setClaimResponse(result);
         } else {
           await fetchClaimResponse();
         }
       } catch (err) {
-        try {
-          const parsed = JSON.parse((err as Error).message);
-          notifications.show({
-            color: 'red',
-            icon: <IconCircleOff />,
-            title: 'Error',
-            message: parsed?.errorMessage,
-          });
-        } catch {
-          showErrorNotification(err);
-        }
+        notifications.show({
+          color: 'red',
+          icon: <IconCircleOff />,
+          title: 'Error',
+          message: getBotErrorMessage(err),
+        });
       } finally {
         setSubmitting(false);
       }

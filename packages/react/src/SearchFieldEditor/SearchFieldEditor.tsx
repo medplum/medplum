@@ -16,6 +16,12 @@ export interface SearchFieldEditorProps {
   readonly onCancel: () => void;
 }
 
+/**
+ * Modal for choosing which columns a search table shows.
+ * @deprecated Use `SearchColumnEditor`, the popover that replaced this modal in the `SearchControl` toolbar.
+ * @param props - The field editor props.
+ * @returns The field editor modal, or null when not visible.
+ */
 export function SearchFieldEditor(props: SearchFieldEditorProps): JSX.Element | null {
   const wasDropdownOpen = useRef(false);
   const [state, setState] = useState({
@@ -135,7 +141,7 @@ function getFieldsList(
   const names = new Set<string>();
 
   // Add properties first
-  for (const key of Object.keys(typeSchema.elements)) {
+  for (const key of typeSchema.elementKeys ?? Object.keys(typeSchema.elements)) {
     result.push(key);
     keys.add(key.toLowerCase());
     names.add(buildFieldNameString(key));

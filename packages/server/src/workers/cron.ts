@@ -5,28 +5,24 @@ import {
   ContentType,
   createReference,
   DEFAULT_MAX_SEARCH_COUNT,
-  isGone,
-  isNotFound,
+  isValidCronString,
   normalizeErrorString,
-  normalizeOperationOutcome,
   resolveId,
 } from '@medplum/core';
-import type { Bot, Cron, Project, ProjectMembership, Resource, ResourceType, Timing } from '@medplum/fhirtypes';
+import type { Bot, Cron, Project, ProjectMembership, Resource, ResourceType } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import { Queue, Worker } from 'bullmq';
-import { isValidCron } from 'cron-validator';
 import { executeBot } from '../bots/execute';
 import { canProjectReadBot } from '../bots/utils';
 import { findProjectMembership, getInactiveReason } from '../fhir/projectmembership';
 import type { Repository } from '../fhir/repo';
 import { getShardSystemRepo } from '../fhir/repo';
 import { getLogger, globalLogger } from '../logger';
+import { readIfPresent } from '../util/not-found';
 import type { ProjectJobTarget } from './base';
 import { getJobSystemRepo, getProjectJobTarget } from './base';
 import type { WorkerInitializer, WorkerInitializerOptions } from './utils';
 import { defaultQueueOptions, getWorkerBullmqConfig, queueRegistry, trackJobMetrics } from './utils';
-
-const daysOfWeekConversion = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
 // A lone ascending `_lastUpdated` sort opts the reload into cursor pagination, which has no `maxSearchOffset` cap
 const CURSOR_SORT_RULES = [{ code: '_lastUpdated' }];
@@ -80,7 +76,7 @@ export function getCronQueue(): Queue<CronJobData> | undefined {
 
 /**
  * Updates the Cron job for the given resource.
- * Only applies changes if the effective cron string has changed.
+ * Only applies changes if `shouldUpdateSchedule` says the schedule needs it.
  * @param resource - The resource that was created, updated, or deleted.
  * @param previousVersion - The previous version of the resource, if available.
  * @param context - The background job context.
@@ -96,7 +92,7 @@ export async function addCronJobs(
     return;
   }
 
-  if (!isSchedulable(resource)) {
+  if (!isSchedulable(resource) || (previousVersion && !isSchedulable(previousVersion))) {
     return;
   }
 
@@ -119,14 +115,11 @@ export async function addCronJobs(
     return;
   }
 
-  const oldCronStr = isSchedulable(previousVersion) ? getCronString(previousVersion) : undefined;
-  const newCronStr = getCronString(resource);
-  logger.debug('Cron job for resource', { schedulerId, ...resourceIds, oldCronStr, newCronStr });
-
-  if (oldCronStr === newCronStr) {
-    // No change in cron job
+  if (!shouldUpdateSchedule(previousVersion, resource)) {
     return;
   }
+
+  const newCronStr = getCronString(resource);
 
   if (newCronStr) {
     logger.info('Upsert cron job for resource', { schedulerId, ...resourceIds });
@@ -149,6 +142,32 @@ const SCHEDULABLE_TYPES: readonly ResourceType[] = ['Bot', 'Cron'];
 
 function isSchedulable(resource: Resource | undefined): resource is Bot | Cron {
   return resource !== undefined && SCHEDULABLE_TYPES.includes(resource.resourceType);
+}
+
+/**
+ * Returns true if a write changes something the registered job depends on.
+ * @param previousVersion - The previous version of the resource, if available.
+ * @param resource - The new version of the resource.
+ * @returns True if the job scheduler should be upserted or removed.
+ */
+function shouldUpdateSchedule(previousVersion: Bot | Cron | undefined, resource: Bot | Cron): boolean {
+  const oldCronStr = previousVersion ? getCronString(previousVersion) : undefined;
+  if (oldCronStr !== getCronString(resource)) {
+    return true;
+  }
+
+  // The tick unregisters a Cron whose target or identity no longer resolves, so repointing it
+  // has to register the job again even when the schedule is unchanged
+  if (resource.resourceType === 'Cron' && previousVersion?.resourceType === 'Cron') {
+    if (
+      previousVersion.targetReference.reference !== resource.targetReference.reference ||
+      previousVersion.onBehalfOf.reference !== resource.onBehalfOf.reference
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -195,7 +214,7 @@ function getCronString(resource: Bot | Cron): string | undefined {
  * @returns The cron string, or undefined if the job should not be scheduled.
  */
 function getCronStringForCron(cron: Cron): string | undefined {
-  if (!cron.active || isPastEndTime(cron) || !isValidCron(cron.cronString)) {
+  if (!cron.active || isPastEndTime(cron) || !isValidCronString(cron.cronString)) {
     return undefined;
   }
 
@@ -206,83 +225,8 @@ function isPastEndTime(cron: Cron): boolean {
   return cron.endTime !== undefined && Date.parse(cron.endTime) <= Date.now();
 }
 
-function getCronStringForBot(bot: Bot | undefined): string | undefined {
-  if (bot?.cronTiming) {
-    const timingStr = convertTimingToCron(bot.cronTiming);
-    if (timingStr) {
-      return timingStr;
-    }
-  }
-
-  if (bot?.cronString && isValidCron(bot.cronString)) {
-    return bot.cronString;
-  }
-
-  // Otherwise, this is not a valid cron job
-  return undefined;
-}
-
-/**
- * BullMQ repeat option, which conducts the job has a cron-parser's pattern
- * @param timing - The Cron property from the bot, which is a Timing Type.
- * @returns The cron string.
- */
-export function convertTimingToCron(timing: Timing): string | undefined {
-  let minute = '0';
-  let hour = '*';
-  // The timing input doesn't have a feature for this
-  const dayOfMonth = '*';
-  // The timing input doesn't have a feature for this
-  const month = '*';
-  let dayOfWeek = '*';
-
-  if (!timing.repeat) {
-    return undefined;
-  }
-
-  // if period isn't available, we'll have it at 1
-  const repeat = timing.repeat.period ? timing.repeat.period : 1;
-
-  // Keep it a max rate of Once a minute for the time being
-  if (repeat > 24 && repeat < 60) {
-    // If more than once an hour we'll need to add to the rate of every Nth min
-    const timesAnHour = Math.ceil((24 * 60) / repeat);
-    minute = `*/${timesAnHour}`;
-  } else {
-    const timesADay = Math.ceil(24 / repeat);
-    hour = `*/${timesADay}`;
-  }
-
-  // Days of the week
-  const days = timing.repeat.dayOfWeek;
-  if (days) {
-    const daysCronFormat = [];
-    for (const day of days) {
-      daysCronFormat.push(daysOfWeekConversion[day]);
-    }
-    dayOfWeek = daysCronFormat.join(',');
-  }
-  return `${minute} ${hour} ${dayOfMonth} ${month} ${dayOfWeek}`;
-}
-
-/**
- * Reads a resource a registered job depends on, treating one that is gone as `undefined`.
- *
- * A deleted resource never comes back, so the caller can stop the job; any other failure
- * propagates, so a transient read error retries rather than costing the schedule.
- * @param read - Reads the resource.
- * @returns The resource, or undefined if it no longer exists.
- */
-async function readIfPresent<T extends Resource>(read: () => Promise<WithId<T>>): Promise<WithId<T> | undefined> {
-  try {
-    return await read();
-  } catch (err: unknown) {
-    const outcome = normalizeOperationOutcome(err);
-    if (isNotFound(outcome) || isGone(outcome)) {
-      return undefined;
-    }
-    throw err;
-  }
+function getCronStringForBot(bot: Bot): string | undefined {
+  return bot.cronString && isValidCronString(bot.cronString) ? bot.cronString : undefined;
 }
 
 async function unregisterCronJob(cron: WithId<Cron>, reason: string): Promise<void> {
@@ -417,7 +361,7 @@ export async function reloadCronBots(shardId: string): Promise<void> {
       { resourceType: 'Bot', count: DEFAULT_MAX_SEARCH_COUNT, sortRules: CURSOR_SORT_RULES },
       async (bot) => {
         // If the bot has a cron, then add a scheduler for it
-        if (bot.cronString || bot.cronTiming) {
+        if (bot.cronString) {
           await reloadCronJob(systemRepo, projects, bot);
         }
       },

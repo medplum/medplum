@@ -10,8 +10,10 @@ import { awsTextractHandler } from '../cloud/aws/textract';
 import { getConfig } from '../config/loader';
 import { getAuthenticatedContext, tryGetRequestContext } from '../context';
 import { authenticateRequest } from '../oauth/middleware';
+import { getRawBody } from '../response-locals';
 import { addBatchTelemetryListeners } from './batch-telemetry';
 import { bulkDataRouter } from './bulkdata';
+import { getBatchFhirQuotaCost } from './fhirquota';
 import { jobRouter } from './job';
 import { getCapabilityStatement } from './metadata';
 import { agentBulkStatusHandler } from './operations/agentbulkstatus';
@@ -22,6 +24,7 @@ import { agentStatsHandler } from './operations/agentstats';
 import { agentStatusHandler } from './operations/agentstatus';
 import { agentUpgradeHandler } from './operations/agentupgrade';
 import { aiOperationHandler } from './operations/ai';
+import { assembleHandler } from './operations/assemble';
 import { asyncJobCancelHandler } from './operations/asyncjobcancel';
 import { binaryPresignedUrlHandler } from './operations/binary-presigned-url';
 import { binaryScanHandler } from './operations/binary-scan';
@@ -96,6 +99,7 @@ import type { ResendSubscriptionsOptions } from './repo';
 import { validateRepositoryResourceStrictly } from './repository/validation';
 import { sendFhirResponse } from './response';
 import { smartConfigurationHandler, smartStylingHandler } from './smart';
+import { getTerminologyCapabilities } from './terminology-capabilities';
 
 export const fhirRouter = Router();
 
@@ -167,8 +171,9 @@ const publicRoutes = Router();
 fhirRouter.use(publicRoutes);
 
 // Metadata / CapabilityStatement
-publicRoutes.get('/metadata', (_req: Request, res: Response) => {
-  res.status(200).json(getCapabilityStatement());
+publicRoutes.get('/metadata', async (req: Request, res: Response) => {
+  const metadata = req.query.mode === 'terminology' ? await getTerminologyCapabilities() : getCapabilityStatement();
+  res.status(200).json(metadata);
 });
 
 // FHIR Versions
@@ -278,6 +283,8 @@ function initInternalFhirRouter(): FhirRouter {
   // ValueSet $expand operation
   router.add('GET', '/ValueSet/$expand', expandOperator);
   router.add('POST', '/ValueSet/$expand', expandOperator);
+  router.add('GET', '/ValueSet/:id/$expand', expandOperator);
+  router.add('POST', '/ValueSet/:id/$expand', expandOperator);
 
   // CodeSystem $import operation
   router.add('POST', '/CodeSystem/$import', codeSystemImportHandler);
@@ -406,6 +413,11 @@ function initInternalFhirRouter(): FhirRouter {
   router.add('POST', '/Patient/:id/$generate-smart-health-link', generateSmartHealthLinkHandler);
   router.add('POST', '/$resolve-smart-health-link', resolveSmartHealthLinkHandler);
 
+  // Questionnaire $assemble operation
+  router.add('GET', '/Questionnaire/:id/$assemble', assembleHandler);
+  router.add('POST', '/Questionnaire/:id/$assemble', assembleHandler);
+  router.add('POST', '/Questionnaire/$assemble', assembleHandler);
+
   // QuestionnaireResponse $extract operation
   router.add('GET', '/QuestionnaireResponse/:id/$extract', extractHandler);
   router.add('POST', '/QuestionnaireResponse/:id/$extract', extractHandler);
@@ -455,12 +467,22 @@ function initInternalFhirRouter(): FhirRouter {
     return [allOk];
   });
 
-  // Resend subscriptions
+  // Resend subscriptions for the current version
   router.add('POST', '/:resourceType/:id/$resend', async (req: FhirRequest) => {
     const ctx = getAuthenticatedContext();
     const { resourceType, id } = req.params as { resourceType: ResourceType; id: string };
     const options = req.body as ResendSubscriptionsOptions | undefined;
-    await ctx.repo.resendSubscriptions(resourceType, id, options);
+    // The version is only specified in the URL, using the versioned route below
+    await ctx.repo.resendSubscriptions(resourceType, id, { ...options, versionId: undefined });
+    return [allOk];
+  });
+
+  // Resend subscriptions for a specific historical version
+  router.add('POST', '/:resourceType/:id/_history/:vid/$resend', async (req: FhirRequest) => {
+    const ctx = getAuthenticatedContext();
+    const { resourceType, id, vid } = req.params as { resourceType: ResourceType; id: string; vid: string };
+    const options = req.body as ResendSubscriptionsOptions | undefined;
+    await ctx.repo.resendSubscriptions(resourceType, id, { ...options, versionId: vid });
     return [allOk];
   });
 
@@ -509,14 +531,24 @@ protectedRoutes.use('{*splat}', async function routeFhirRequest(req: Request, re
       graphqlMaxSearches: ctx.project.systemSetting?.find((s) => s.name === 'graphqlMaxSearches')?.valueInteger,
       readonlyBatchOnReader: ctx.project.systemSetting?.find((s) => s.name === 'readonlyBatchOnReader')?.valueBoolean,
       searchOnReader: ctx.project.systemSetting?.find((s) => s.name === 'searchOnReader')?.valueBoolean,
+      searchOnReaderResourceTypes: ctx.project.systemSetting
+        ?.find((s) => s.name === 'searchOnReaderResourceTypes')
+        ?.valueString?.split(',')
+        .map((t) => t.trim()),
       transactions: ctx.project.features?.includes('transaction-bundles'),
     },
   };
 
-  let result = await getInternalFhirRouter().handleRequest(request, ctx.repo);
+  const router = getInternalFhirRouter();
+  const batchQuotaCost = getBatchFhirQuotaCost(router, request);
+  let result =
+    batchQuotaCost === undefined
+      ? await router.handleRequest(request, ctx.repo)
+      : // Charge the whole Bundle once up front instead of once per entry
+        await ctx.repo.withPrepaidFhirQuota(batchQuotaCost, () => router.handleRequest(request, ctx.repo));
 
   if (isNotFound(result[0])) {
-    const customOperationResponse = await tryCustomOperation(request, ctx.repo, res.locals.rawBody);
+    const customOperationResponse = await tryCustomOperation(request, ctx.repo, getRawBody(res));
     if (customOperationResponse) {
       result = customOperationResponse;
     }
