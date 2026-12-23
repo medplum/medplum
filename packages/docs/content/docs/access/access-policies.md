@@ -341,7 +341,7 @@ In this example, the user with the parameterized policy shown above will only ha
 }
 ```
 
-We can set these variables on the user's [ProjectMembership](/docs/api/fhir/medplum/projectmembership) resource, as follows
+We can set these variables on the user's [ProjectMembership](/docs/api/fhir/medplum/projectmembership) resource, as follows. Parameter names may only contain letters, digits and underscores.
 
 ```js
 {

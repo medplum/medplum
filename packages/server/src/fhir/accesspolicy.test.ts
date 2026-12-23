@@ -2418,6 +2418,26 @@ describe('AccessPolicy', () => {
         { resourceType: 'Patient', criteria: `Patient?_id=${p1},${p2}` },
         { resourceType: 'Observation', criteria: `Observation?_compartment=Patient/${p1},Patient/${p2}` },
       ]);
+
+      // Stored before names were checked: `%patient.id` is the `patient.id` parameter, so the values must not merge
+      const other = randomUUID();
+      const stored = await buildAccessPolicy({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(testProject),
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        access: [
+          {
+            policy: createReference(accessPolicy),
+            parameter: [
+              { name: 'patient', valueReference: { reference: 'Patient/' + p1 } },
+              { name: 'patient', valueReference: { reference: 'Patient/' + p2 } },
+              { name: 'patient.id', valueString: other },
+            ],
+          },
+        ],
+      });
+      expect(stored.resource[0]).toStrictEqual({ resourceType: 'Patient', criteria: `Patient?_id=${other}` });
     }));
 
   test('Repeated parameter grants exactly what separate entries grant', () =>
@@ -2630,6 +2650,27 @@ describe('AccessPolicy', () => {
       };
       await expect(buildAccessPolicy(membership)).rejects.toThrow('Only one parameter name may repeat');
       await expect(systemRepo.createResource(membership)).rejects.toThrow('Only one parameter name may repeat');
+    }));
+
+  test('Access policy parameter names may only contain letters, digits and underscores', () =>
+    withTestContext(async () => {
+      const membership = (name: string): ProjectMembership => ({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(testProject),
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        access: [
+          {
+            policy: { reference: 'AccessPolicy/' + randomUUID() },
+            parameter: [{ name, valueReference: { reference: 'Patient/' + randomUUID() } }],
+          },
+        ],
+      });
+      for (const name of ['patient.id', 'care-team', 'pati\u00e9nt']) {
+        await expect(systemRepo.createResource(membership(name))).rejects.toThrow(
+          'Access policy parameter names may only contain letters, digits and underscores'
+        );
+      }
     }));
 
   test('Default RelatedPerson policy limits RelatedPerson writes to own profile', () =>

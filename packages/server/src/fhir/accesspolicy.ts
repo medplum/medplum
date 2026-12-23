@@ -399,6 +399,27 @@ function substituteAccessParameters(
   return substituteParameters(policy, params);
 }
 
+const PARAMETER_NAME = /^[A-Za-z0-9_]+$/;
+
+/**
+ * Checks the parameters of an access entry when a membership is written: names are letters, digits and `_`, and at
+ * most one name repeats.
+ * @param access - The access entry.
+ */
+export function validateAccessParameters(access: ProjectMembershipAccess): void {
+  for (const { name } of access.parameter ?? EMPTY) {
+    if (!PARAMETER_NAME.test(name)) {
+      throw new OperationOutcomeError(
+        badRequest(
+          'Access policy parameter names may only contain letters, digits and underscores',
+          'ProjectMembership.access.parameter.name'
+        )
+      );
+    }
+  }
+  findRepeatedParameterName(access);
+}
+
 /**
  * Finds the parameter name that repeats in an access entry. Each value grants what a separate entry with that one value
  * would. At most one name may repeat: entries that pair values of two parameters must stay separate.
@@ -480,6 +501,10 @@ function mergeRepeatedParameter(
   const values: ProjectMembershipAccessParameter[] = [];
   const others: ProjectMembershipAccessParameter[] = [];
   for (const param of parameters) {
+    // A stored name such as `patient.id` would claim the variable `%patient.id` from the repeated name
+    if (!PARAMETER_NAME.test(param.name)) {
+      return undefined;
+    }
     if (param.name === name) {
       values.push(param);
     } else {
