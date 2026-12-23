@@ -373,6 +373,24 @@ We can set these variables on the user's [ProjectMembership](/docs/api/fhir/medp
 
 </details>
 
+#### Repeated parameters {#repeated-parameters}
+
+One `access` entry can list the same parameter name more than once. Each value grants exactly what a separate entry with that one value would, so the two entries above can be written as one:
+
+```json
+{
+  "policy": { "reference": "AccessPolicy/123" },
+  "parameter": [
+    { "name": "provider_organization", "valueReference": { "reference": "Organization/abc" } },
+    { "name": "provider_organization", "valueReference": { "reference": "Organization/def" } }
+  ]
+}
+```
+
+Only one name can repeat in an entry. An entry that pairs values of two parameters, such as one organization with one care team, must stay a separate entry for each pair; otherwise every combination would be granted. A membership that repeats two names is rejected.
+
+To keep searches fast for users with many values, Medplum combines the values into one rule when that is certain to grant the same access: every rule that uses the variable takes it as the whole value of `_id` (`Patient?_id=%patient.id`) or `_compartment` (`Observation?_compartment=%patient`), every value is a `Type/id` reference, and no two rules for the same resource type differ in anything but their criteria. Otherwise Medplum applies the policy once for each value, exactly as it would separate entries.
+
 Some common use cases for parameterized policies include:
 
 - Granting access to parents of pediatric patients
@@ -609,7 +627,7 @@ At login, Medplum replaces every `%patient` in the policy. A parameter named `pa
 
 If that parameter is missing, `%patient` falls back to the user's profile. That is the right value for a Patient, whose profile is the patient, so the default Patient policy needs no parameter. It is the wrong value for a RelatedPerson: `%patient` would be the RelatedPerson, and the criteria would not match the patient's compartment.
 
-A caregiver of more than one patient gets one `access` entry per patient, each with its own `patient` parameter and the same policy. Each caregiver has their own membership, so several caregivers of one patient are several memberships.
+A caregiver of more than one patient gets one `access` entry per patient, each with its own `patient` parameter and the same policy, or one entry that [repeats](#repeated-parameters) the `patient` parameter. Each caregiver has their own membership, so several caregivers of one patient are several memberships.
 
 #### 3. Pass the Patient when you invite
 

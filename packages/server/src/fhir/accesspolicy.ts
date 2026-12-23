@@ -10,6 +10,7 @@ import {
   isReference,
   isResource,
   isString,
+  isUUID,
   OperationOutcomeError,
   parseReference,
   projectAdminResourceTypes,
@@ -30,6 +31,7 @@ import type {
   Reference,
   Resource,
 } from '@medplum/fhirtypes';
+import { isDeepStrictEqual } from 'node:util';
 import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
 import { LogThrottle } from '../util/logthrottle';
@@ -273,24 +275,26 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
   const ipAccessRules: AccessPolicyIpAccessRule[] = [];
   const accessPolicyMap = new Map<string, AccessPolicy>();
   for (const entry of access) {
-    const replaced = await buildAccessPolicyResources(
+    const policies = await buildAccessPolicyResources(
       systemRepo,
       membership,
       entry,
       membership.profile as Reference<ProfileResource>,
       accessPolicyMap
     );
-    if (replaced.compartment) {
-      compartment = replaced.compartment;
-    }
-    for (const resourcePolicy of replaced.resource ?? EMPTY) {
-      if (!resourcePolicy.interaction && resourcePolicy.readonly) {
-        resourcePolicy.interaction = ['search', 'read', 'history', 'vread'];
+    for (const replaced of policies) {
+      if (replaced.compartment) {
+        compartment = replaced.compartment;
       }
-      resourcePolicies.push(resourcePolicy);
-    }
-    if (replaced.ipAccessRule) {
-      ipAccessRules.push(...replaced.ipAccessRule);
+      for (const resourcePolicy of replaced.resource ?? EMPTY) {
+        if (!resourcePolicy.interaction && resourcePolicy.readonly) {
+          resourcePolicy.interaction = ['search', 'read', 'history', 'vread'];
+        }
+        resourcePolicies.push(resourcePolicy);
+      }
+      if (replaced.ipAccessRule) {
+        ipAccessRules.push(...replaced.ipAccessRule);
+      }
     }
   }
 
@@ -318,7 +322,7 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
  * @param access - The access policy and parameters.
  * @param profile - The user profile.
  * @param accessPolicyMap - Map of already-fetched access policies to avoid redundant lookups.
- * @returns The AccessPolicy with variables resolved.
+ * @returns The access policies with variables resolved: one, or one per value of a repeated parameter.
  */
 async function buildAccessPolicyResources(
   systemRepo: SystemRepository,
@@ -326,7 +330,7 @@ async function buildAccessPolicyResources(
   access: ProjectMembershipAccess,
   profile: Reference<ProfileResource>,
   accessPolicyMap: Map<string, AccessPolicy>
-): Promise<AccessPolicy> {
+): Promise<AccessPolicy[]> {
   const accessPolicyReference = access.policy;
   const policyReferenceString = getReferenceString(accessPolicyReference);
   if (!isString(policyReferenceString)) {
@@ -357,12 +361,256 @@ async function buildAccessPolicyResources(
     }
   }
 
-  const params = [...(access.parameter ?? EMPTY)];
+  const repeatedName = findRepeatedParameterName(access);
+  if (!repeatedName) {
+    return [substituteAccessParameters(original, access.parameter ?? EMPTY, profile)];
+  }
+
+  const merged = mergeRepeatedParameter(original, access.parameter ?? EMPTY, repeatedName, profile);
+  if (merged) {
+    return [merged];
+  }
+  // Each value builds the policy a separate entry with that one value would
+  const policies: AccessPolicy[] = [];
+  for (const parameters of splitRepeatedParameter(access.parameter ?? EMPTY, repeatedName)) {
+    policies.push(substituteAccessParameters(original, parameters, profile));
+  }
+  return policies;
+}
+
+/**
+ * Replaces the variables of an access policy with an access entry's parameters, then `profile`, then `patient` if the
+ * entry has none.
+ * @param policy - The access policy.
+ * @param parameters - The access entry's parameters.
+ * @param profile - The user profile.
+ * @returns The AccessPolicy with variables resolved.
+ */
+function substituteAccessParameters(
+  policy: AccessPolicy,
+  parameters: readonly ProjectMembershipAccessParameter[],
+  profile: Reference<ProfileResource>
+): AccessPolicy {
+  const params = [...parameters];
   params.push({ name: 'profile', valueReference: profile });
   if (!params.some((p) => p.name === 'patient')) {
     params.push({ name: 'patient', valueReference: profile });
   }
-  return substituteParameters(original, params);
+  return substituteParameters(policy, params);
+}
+
+/**
+ * Finds the parameter name that repeats in an access entry. Each value grants what a separate entry with that one value
+ * would. At most one name may repeat: entries that pair values of two parameters must stay separate.
+ * @param access - The access entry.
+ * @returns The repeated parameter name, or undefined if every name is unique.
+ */
+export function findRepeatedParameterName(access: ProjectMembershipAccess): string | undefined {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { name } of access.parameter ?? EMPTY) {
+    if (seen.has(name)) {
+      repeated.add(name);
+    }
+    seen.add(name);
+  }
+  if (repeated.size > 1) {
+    throw new OperationOutcomeError(
+      badRequest('Only one parameter name may repeat in an access entry', 'ProjectMembership.access.parameter')
+    );
+  }
+  return repeated.values().next().value;
+}
+
+/**
+ * Splits the parameters of an access entry whose parameter repeats into the parameters of one entry per value.
+ * @param parameters - The access entry's parameters.
+ * @param name - The repeated parameter name.
+ * @returns For each value of the repeated parameter, the parameters with only that value.
+ */
+function splitRepeatedParameter(
+  parameters: readonly ProjectMembershipAccessParameter[],
+  name: string
+): ProjectMembershipAccessParameter[][] {
+  const result: ProjectMembershipAccessParameter[][] = [];
+  for (const value of parameters) {
+    if (value.name !== name) {
+      continue;
+    }
+    const single: ProjectMembershipAccessParameter[] = [];
+    for (const param of parameters) {
+      if (param.name !== name || param === value) {
+        single.push(param);
+      }
+    }
+    result.push(single);
+  }
+  return result;
+}
+
+/**
+ * Builds one access policy for every value of a repeated parameter, where it is certain to grant exactly what one
+ * policy per value would.
+ *
+ * Every rule that uses the variable must take it as the whole value of exactly one `_id` or `_compartment` parameter,
+ * which search ORs across a comma-separated list, and every value must be a `Type/id` reference. A user
+ * gets the first rule that matches a resource, and one policy per value would order rules by value rather than by rule,
+ * so no two rules that can match the same resource type may differ in anything but their criteria.
+ * @param policy - The access policy.
+ * @param parameters - The access entry's parameters.
+ * @param name - The repeated parameter name.
+ * @param profile - The user profile.
+ * @returns The access policy, or undefined if it must be built once per value.
+ */
+function mergeRepeatedParameter(
+  policy: AccessPolicy,
+  parameters: readonly ProjectMembershipAccessParameter[],
+  name: string,
+  profile: Reference<ProfileResource>
+): AccessPolicy | undefined {
+  const placeholder = `%${name}`;
+  if (mentions(policy.compartment, placeholder) || mentions(policy.ipAccessRule, placeholder)) {
+    return undefined;
+  }
+  const rules = policy.resource ?? EMPTY;
+  if (!rulesAreOrderIndependent(rules)) {
+    return undefined;
+  }
+
+  const values: ProjectMembershipAccessParameter[] = [];
+  const others: ProjectMembershipAccessParameter[] = [];
+  for (const param of parameters) {
+    if (param.name === name) {
+      values.push(param);
+    } else {
+      others.push(param);
+    }
+  }
+
+  const mergedRules: AccessPolicyResource[] = [];
+  for (const rule of rules) {
+    if (!mentions(rule, placeholder)) {
+      mergedRules.push(rule);
+      continue;
+    }
+    const criteria = mergeCriteria(rule, placeholder, values);
+    if (!criteria) {
+      return undefined;
+    }
+    mergedRules.push({ ...rule, criteria });
+  }
+
+  // One value keeps the `profile` and `patient` defaults as in a single entry; the merged rules no longer use it
+  return substituteAccessParameters({ ...policy, resource: mergedRules }, [...others, values[0]], profile);
+}
+
+/**
+ * Returns a rule's criteria with every value of a repeated parameter in place of its variable.
+ * @param rule - The access policy rule.
+ * @param placeholder - The variable, such as `%patient`.
+ * @param values - The values of the repeated parameter.
+ * @returns The criteria, or undefined if the rule cannot take every value in one criteria.
+ */
+function mergeCriteria(
+  rule: AccessPolicyResource,
+  placeholder: string,
+  values: readonly ProjectMembershipAccessParameter[]
+): string | undefined {
+  const { criteria, ...ruleFields } = rule;
+  const queryIndex = criteria?.indexOf('?') ?? -1;
+  if (
+    !criteria ||
+    queryIndex < 0 ||
+    criteria.slice(0, queryIndex).includes(placeholder) ||
+    mentions(ruleFields, placeholder)
+  ) {
+    return undefined;
+  }
+
+  const parts = criteria.slice(queryIndex + 1).split('&');
+  let slot = -1;
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].includes(placeholder)) {
+      if (slot >= 0) {
+        // Two parameters are ANDed, so merging both would match values from different entries
+        return undefined;
+      }
+      slot = i;
+    }
+  }
+
+  let useId: boolean;
+  if (slot < 0) {
+    return undefined;
+  } else if (parts[slot] === `_id=${placeholder}.id` || parts[slot] === `_compartment=${placeholder}.id`) {
+    useId = true;
+  } else if (parts[slot] === `_compartment=${placeholder}`) {
+    useId = false;
+  } else {
+    return undefined;
+  }
+
+  const merged: string[] = [];
+  for (const param of values) {
+    // As substituteParameters would replace the variable
+    let text: string | undefined;
+    if (param.valueString) {
+      text = useId ? `${param.valueString}.id` : param.valueString;
+    } else {
+      text = useId ? resolveId(param.valueReference) : param.valueReference?.reference;
+    }
+    if (!text || !(useId ? isUUID(text) : isTypeAndUuid(text))) {
+      return undefined;
+    }
+    merged.push(text);
+  }
+
+  parts[slot] = `${parts[slot].slice(0, parts[slot].indexOf('='))}=${merged.join(',')}`;
+  return `${criteria.slice(0, queryIndex + 1)}${parts.join('&')}`;
+}
+
+function isTypeAndUuid(text: string): boolean {
+  const slash = text.indexOf('/');
+  return slash > 0 && /^[A-Z][A-Za-z]+$/.test(text.slice(0, slash)) && isUUID(text.slice(slash + 1));
+}
+
+/**
+ * Returns true if any string in a JSON value contains the text.
+ * @param value - The JSON value.
+ * @param text - The text to find.
+ * @returns True if a string in the value contains the text.
+ */
+function mentions(value: unknown, text: string): boolean {
+  if (typeof value === 'string') {
+    return value.includes(text);
+  }
+  if (value && typeof value === 'object') {
+    for (const item of Object.values(value)) {
+      if (mentions(item, text)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true if no two rules that can match the same resource type differ in anything but their criteria, so which
+ * of them matches first does not change what a user can do.
+ * @param rules - The access policy rules.
+ * @returns True if the order of the rules does not matter.
+ */
+function rulesAreOrderIndependent(rules: readonly AccessPolicyResource[]): boolean {
+  for (let i = 0; i < rules.length; i++) {
+    const { criteria: _a, resourceType: typeA, ...fieldsA } = rules[i];
+    for (let j = i + 1; j < rules.length; j++) {
+      const { criteria: _b, resourceType: typeB, ...fieldsB } = rules[j];
+      if ((typeA === typeB || typeA === '*' || typeB === '*') && !isDeepStrictEqual(fieldsA, fieldsB)) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 /**

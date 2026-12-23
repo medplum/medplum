@@ -31,7 +31,7 @@ import { getLogger } from '../../logger';
 import { recordHistogramValue } from '../../otel/otel';
 import { LogThrottle } from '../../util/logthrottle';
 import { readIfPresent } from '../../util/not-found';
-import { getAllowedProjects } from '../accesspolicy';
+import { findRepeatedParameterName, getAllowedProjects } from '../accesspolicy';
 import { hasAccessPolicy, isLegacyAllowNoAccessPolicy } from '../default-access-policies';
 import { validateResourceWithJsonSchema } from '../jsonschema';
 import { findTerminologyResource } from '../operations/utils/terminology';
@@ -64,6 +64,9 @@ export async function validateRepositoryResource(
   if (resource.resourceType === 'ProjectMembership') {
     await validateProjectMembershipUser(repo, resource, existing as ProjectMembership | undefined);
     await validateProjectMembershipAccessPolicy(repo, resource, existing as ProjectMembership | undefined);
+    for (const access of resource.access ?? []) {
+      findRepeatedParameterName(access);
+    }
   }
 
   if (resource.resourceType === 'DicomInstance') {

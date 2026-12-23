@@ -32,11 +32,14 @@ import type {
   Practitioner,
   Project,
   ProjectMembership,
+  ProjectMembershipAccess,
+  ProjectMembershipAccessParameter,
   Quantity,
   Questionnaire,
   Reference,
   RelatedPerson,
   Resource,
+  RiskAssessment,
   ServiceRequest,
   SmartAppLaunch,
   StructureDefinition,
@@ -2383,6 +2386,250 @@ describe('AccessPolicy', () => {
       await expect(repo2.readResource<Patient>('Patient', p1.id)).resolves.toBeDefined();
       await expect(repo2.readResource<Patient>('Patient', p2.id)).resolves.toBeDefined();
       await expect(repo2.readResource<Patient>('Patient', p3.id)).rejects.toThrow('Not found');
+    }));
+
+  test('Repeated parameter merges _id and _compartment values into one rule', () =>
+    withTestContext(async () => {
+      const adminRepo = getRepository({ projects: [testProject], strictMode: true, extendedMode: true });
+      const accessPolicy = await adminRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        resource: [
+          { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id' },
+          { resourceType: 'Observation', criteria: 'Observation?_compartment=%patient' },
+        ],
+      });
+      const [p1, p2] = [randomUUID(), randomUUID()];
+      const built = await buildAccessPolicy({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(testProject),
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        access: [
+          {
+            policy: createReference(accessPolicy),
+            parameter: [
+              { name: 'patient', valueReference: { reference: 'Patient/' + p1 } },
+              { name: 'patient', valueReference: { reference: 'Patient/' + p2 } },
+            ],
+          },
+        ],
+      });
+      expect(built.resource.slice(0, 2)).toStrictEqual([
+        { resourceType: 'Patient', criteria: `Patient?_id=${p1},${p2}` },
+        { resourceType: 'Observation', criteria: `Observation?_compartment=Patient/${p1},Patient/${p2}` },
+      ]);
+    }));
+
+  test('Repeated parameter grants exactly what separate entries grant', () =>
+    withTestContext(async () => {
+      const adminRepo = getRepository({ projects: [testProject], strictMode: true, extendedMode: true });
+      const a = await adminRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        telecom: [{ system: 'phone', value: '1' }],
+      });
+      const b = await adminRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        telecom: [{ system: 'phone', value: '2' }],
+        link: [{ other: createReference(a), type: 'seealso' }],
+      });
+      const victim = await adminRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const resources: WithId<Patient | Observation | RiskAssessment>[] = [a, b, victim];
+      const dates = ['2020-01-01', '2021-01-01', '2022-01-01'];
+      for (let i = 0; i < 3; i++) {
+        resources.push(
+          await adminRepo.createResource<Observation>({
+            resourceType: 'Observation',
+            status: 'final',
+            code: { text: 'test' },
+            subject: createReference(resources[i] as WithId<Patient>),
+            effectiveDateTime: dates[i],
+          })
+        );
+      }
+      for (const probability of [0.1, 0.3, 0.7, 0.9]) {
+        resources.push(
+          await adminRepo.createResource<RiskAssessment>({
+            resourceType: 'RiskAssessment',
+            status: 'final',
+            subject: createReference(a),
+            prediction: [{ probabilityDecimal: probability }],
+          })
+        );
+      }
+
+      // What a user can search and read, with one entry per value or with every value in one entry
+      const outcomes = async (
+        policy: WithId<AccessPolicy>,
+        parameter: ProjectMembershipAccessParameter[],
+        separate: boolean
+      ): Promise<string[]> => {
+        const access: ProjectMembershipAccess[] = [];
+        if (separate) {
+          for (const param of parameter) {
+            access.push({ policy: createReference(policy), parameter: [param] });
+          }
+        } else {
+          access.push({ policy: createReference(policy), parameter });
+        }
+        let repo: Repository;
+        try {
+          repo = await getRepoForLogin({
+            login: { resourceType: 'Login' } as Login,
+            membership: {
+              resourceType: 'ProjectMembership',
+              id: randomUUID(),
+              user: { reference: 'User/' + randomUUID() },
+              project: createReference(testProject),
+              profile: { reference: 'Practitioner/' + randomUUID() },
+              access,
+            },
+            project: testProject,
+            userConfig: {} as UserConfiguration,
+          });
+        } catch (err) {
+          return ['login: ' + normalizeErrorString(err)];
+        }
+        const result: string[] = [];
+        for (const resourceType of ['Patient', 'Observation', 'RiskAssessment'] as const) {
+          try {
+            const ids: string[] = [];
+            for (const found of await repo.searchResources({ resourceType, count: 1000 })) {
+              ids.push(found.id);
+            }
+            result.push(`${resourceType}: ${ids.sort().join(',')}`);
+          } catch (err) {
+            result.push(`${resourceType}: ${normalizeErrorString(err)}`);
+          }
+        }
+        for (const resource of resources) {
+          try {
+            result.push(JSON.stringify(await repo.readResource(resource.resourceType, resource.id)));
+          } catch (err) {
+            result.push(normalizeErrorString(err));
+          }
+        }
+        return result;
+      };
+
+      const ref = (resource: WithId<Patient | Observation>): ProjectMembershipAccessParameter => ({
+        name: 'patient',
+        valueReference: createReference(resource),
+      });
+      const text = (name: string, valueString: string): ProjectMembershipAccessParameter => ({ name, valueString });
+      const cases: [AccessPolicyResource[], ProjectMembershipAccessParameter[]][] = [
+        [
+          [
+            { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id' },
+            { resourceType: 'Observation', criteria: 'Observation?_compartment=%patient' },
+          ],
+          [ref(a), ref(b)],
+        ],
+        // The first matching rule decides which fields are hidden
+        [
+          [
+            { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id' },
+            { resourceType: 'Patient', criteria: 'Patient?link=%patient', hiddenFields: ['telecom'] },
+          ],
+          [ref(a), ref(b)],
+        ],
+        [
+          [
+            { resourceType: '*', criteria: '*?_compartment=%patient', readonly: true },
+            { resourceType: 'Observation', criteria: 'Observation?_compartment=%patient' },
+          ],
+          [ref(a), ref(b)],
+        ],
+        // Values with search syntax in them
+        [
+          [{ resourceType: 'Observation', criteria: 'Observation?subject=%patient' }],
+          [text('patient', `Patient/nope\\,Patient/${victim.id}`), ref(a)],
+        ],
+        [
+          [{ resourceType: 'Observation', criteria: 'Observation?subject=%patient' }],
+          [
+            text('patient', `Patient/${victim.id}&_id=00000000-0000-0000-0000-000000000000`),
+            text('patient', `Patient/${resources[5].id}`),
+          ],
+        ],
+        [
+          [{ resourceType: 'Observation', criteria: 'Observation?_compartment=%patient' }],
+          [ref(a), text('patient', `Patient/${victim.id},Patient/${b.id}`)],
+        ],
+        // Parameters that do not OR a comma-separated list
+        [
+          [{ resourceType: 'RiskAssessment', criteria: 'RiskAssessment?probability=%p' }],
+          [text('p', 'gt0.5'), text('p', '0.1')],
+        ],
+        [
+          [{ resourceType: 'RiskAssessment', criteria: 'RiskAssessment?probability=%p' }],
+          [text('p', 'ne0.3'), text('p', '0.9')],
+        ],
+        [
+          [{ resourceType: 'Observation', criteria: 'Observation?date=%d' }],
+          [text('d', dates[0]), text('d', dates[1])],
+        ],
+      ];
+      for (const [rules, parameter] of cases) {
+        const policy = await adminRepo.createResource<AccessPolicy>({ resourceType: 'AccessPolicy', resource: rules });
+        expect(await outcomes(policy, parameter, false)).toStrictEqual(await outcomes(policy, parameter, true));
+      }
+    }));
+
+  test('Repeated profile parameter does not add the login profile', () =>
+    withTestContext(async () => {
+      const adminRepo = getRepository({ projects: [testProject], strictMode: true, extendedMode: true });
+      const accessPolicy = await adminRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        resource: [{ resourceType: 'Encounter', criteria: 'Encounter?_compartment=%profile' }],
+      });
+      const [p1, p2] = [randomUUID(), randomUUID()];
+      const built = await buildAccessPolicy({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(testProject),
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        access: [
+          {
+            policy: createReference(accessPolicy),
+            parameter: [
+              { name: 'profile', valueReference: { reference: 'Practitioner/' + p1 } },
+              { name: 'profile', valueReference: { reference: 'Practitioner/' + p2 } },
+            ],
+          },
+        ],
+      });
+      expect(built.resource.find((r) => r.resourceType === 'Encounter')?.criteria).toBe(
+        `Encounter?_compartment=Practitioner/${p1},Practitioner/${p2}`
+      );
+    }));
+
+  test('Repeated parameter allows only one repeated name', () =>
+    withTestContext(async () => {
+      const adminRepo = getRepository({ projects: [testProject], strictMode: true, extendedMode: true });
+      const accessPolicy = await adminRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        resource: [{ resourceType: 'Patient', criteria: 'Patient?_compartment=%organization&_compartment=%patient' }],
+      });
+      // Pairs of values from two parameters must stay in separate entries
+      const membership: ProjectMembership = {
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(testProject),
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        access: [
+          {
+            policy: createReference(accessPolicy),
+            parameter: [
+              { name: 'organization', valueReference: { reference: 'Organization/' + randomUUID() } },
+              { name: 'organization', valueReference: { reference: 'Organization/' + randomUUID() } },
+              { name: 'patient', valueReference: { reference: 'Patient/' + randomUUID() } },
+              { name: 'patient', valueReference: { reference: 'Patient/' + randomUUID() } },
+            ],
+          },
+        ],
+      };
+      await expect(buildAccessPolicy(membership)).rejects.toThrow('Only one parameter name may repeat');
+      await expect(systemRepo.createResource(membership)).rejects.toThrow('Only one parameter name may repeat');
     }));
 
   test('Default RelatedPerson policy limits RelatedPerson writes to own profile', () =>
