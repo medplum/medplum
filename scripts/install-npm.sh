@@ -21,4 +21,8 @@ if [ "$ACTUAL" != "$EXPECTED" ]; then
 fi
 npm install -g "$TARBALL"
 hash -r
+if [ "$(npm -v)" != "${SPEC#npm@}" ]; then
+  echo "::error::$(command -v npm) is npm $(npm -v), not ${SPEC#npm@}. Put the npm install prefix first on PATH."
+  exit 1
+fi
 echo "npm $(npm -v)"
