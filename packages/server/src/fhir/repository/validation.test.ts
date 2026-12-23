@@ -18,7 +18,6 @@ import assert from 'node:assert';
 import { resolve } from 'path';
 import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
-import { getLogger } from '../../logger';
 import { addTestUser, createTestProject, withTestContext } from '../../test.setup';
 import type { Repository } from '../repo';
 import { getProjectSystemRepo } from '../repo';
@@ -237,6 +236,7 @@ describe('Repository validation', () => {
         resourceType: 'ProjectMembership',
         project: createReference(project),
         profile: createReference(own.profile),
+        accessPolicy: own.membership.accessPolicy,
       } satisfies Partial<ProjectMembership>;
 
       // A project admin cannot name a User of another project, or a server-scoped User, by id
@@ -270,7 +270,6 @@ describe('Repository validation', () => {
       const { project: legacyProject } = await createTestProject({
         project: { systemSetting: [{ name: 'legacyAllowNoAccessPolicy', valueBoolean: true }] },
       });
-      const warnSpy = vi.spyOn(getLogger(), 'warn');
       const write = async (
         target: typeof project,
         membership: Partial<ProjectMembership> = {}
@@ -282,23 +281,22 @@ describe('Repository validation', () => {
           profile: { reference: `Practitioner/${randomUUID()}` },
           ...membership,
         });
-      const writtenWithout = expect.objectContaining({ project: project.id });
 
-      await write(project);
-      expect(warnSpy).toHaveBeenCalledWith('ProjectMembership written without an access policy', writtenWithout);
+      await expect(write(project)).rejects.toThrow('ProjectMembership must have an access policy');
 
-      warnSpy.mockClear();
-      const legacy = await write(legacyProject, { accessPolicy: { reference: `AccessPolicy/${randomUUID()}` } });
-      await (await getProjectSystemRepo(legacyProject)).updateResource({ ...legacy, accessPolicy: undefined });
-      expect(warnSpy).toHaveBeenCalledWith(
-        'ProjectMembership access policy removed',
-        expect.objectContaining({ project: legacyProject.id })
-      );
+      // Removing the access policy is rejected even in a project with the legacy setting
+      const legacy = await write(legacyProject, {
+        access: [{ policy: { reference: `AccessPolicy/${randomUUID()}` } }],
+      });
+      await expect(
+        (await getProjectSystemRepo(legacyProject)).updateResource({ ...legacy, access: undefined })
+      ).rejects.toThrow('Cannot remove the access policy from a ProjectMembership');
 
       // A membership that never had an access policy is allowed in a project with the legacy setting
-      warnSpy.mockClear();
-      await write(legacyProject);
-      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringMatching(/^ProjectMembership/), expect.anything());
+      const allowed = await write(legacyProject);
+      await expect(
+        (await getProjectSystemRepo(legacyProject)).updateResource({ ...allowed, active: false })
+      ).resolves.toMatchObject({ active: false });
     }));
 
   test('DicomInstance raw must be readable by the author', async () =>

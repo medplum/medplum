@@ -8,7 +8,6 @@ import type {
   OperationOutcomeIssue,
   Patient,
   Practitioner,
-  Project,
   ProjectMembership,
 } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
@@ -23,10 +22,11 @@ import {
   addTestUser,
   createTestProject,
   getSuperAdminTestProject,
+  getTestAccessPolicy,
   withTestContext,
 } from '../test.setup';
 import { AsyncJobExecutor } from './operations/utils/asyncjobexecutor';
-import { getGlobalSystemRepo, getProjectSystemRepo } from './repo';
+import { getProjectSystemRepo } from './repo';
 
 describe('On Behalf Of', () => {
   const app = express();
@@ -512,11 +512,12 @@ describe('On Behalf Of', () => {
   test('Forbidden for a super admin on behalf of a member of an inactive project', () =>
     withTestContext(async () => {
       const { accessToken } = await getSuperAdminTestProject();
-      const project = await getGlobalSystemRepo().createResource<Project>({ resourceType: 'Project', active: false });
+      const { project } = await createTestProject({ project: { active: false } });
       const projectRepo = await getProjectSystemRepo(project);
       const profile = await projectRepo.createResource<Practitioner>({ resourceType: 'Practitioner' });
       const membership = await projectRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getTestAccessPolicy(project),
         project: createReference(project),
         user: { reference: `User/${randomUUID()}` },
         profile: createReference(profile),

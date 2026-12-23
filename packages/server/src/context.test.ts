@@ -18,10 +18,10 @@ import {
   tryRunInRequestContext,
 } from './context';
 import type { SystemRepository } from './fhir/repo';
-import { getGlobalSystemRepo, Repository } from './fhir/repo';
+import { Repository } from './fhir/repo';
 import type { AuthState } from './oauth/middleware';
 import { requestContextStore } from './request-context-store';
-import { createTestProject, withTestContext } from './test.setup';
+import { createTestProject, getTestAccessPolicy, withTestContext } from './test.setup';
 
 describe('RequestContext', () => {
   beforeAll(async () => {
@@ -181,6 +181,7 @@ describe('RequestContext', () => {
         membership: await systemRepo.createResource<ProjectMembership>({
           resourceType: 'ProjectMembership',
           project: createReference(authState.project),
+          accessPolicy: getTestAccessPolicy(authState.project),
           user: { reference: `User/${randomUUID()}` },
           profile: createReference(profile),
           ...membership,
@@ -232,12 +233,10 @@ describe('RequestContext', () => {
     });
 
     test('Rejects an on-behalf-of membership whose own project is inactive', async () => {
-      const otherProject = await getGlobalSystemRepo().createResource<Project>({
-        resourceType: 'Project',
-        active: false,
-      });
+      const { project: otherProject } = await createTestProject({ project: { active: false } });
       const { profile: onBehalfOf, membership: onBehalfOfMembership } = await createMembership({
         project: createReference(otherProject),
+        accessPolicy: getTestAccessPolicy(otherProject),
       });
 
       const err = await runInAuthenticatedContext(

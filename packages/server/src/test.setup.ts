@@ -12,6 +12,7 @@ import type {
   Login,
   Project,
   ProjectMembership,
+  Reference,
   Resource,
 } from '@medplum/fhirtypes';
 import { generateKeyPairSync } from 'crypto';
@@ -38,6 +39,8 @@ import './test-matchers';
 // `context`) while setupFiles still run. Vitest hoists `vi.mock` per file, not across setupFiles and test
 // files, so modules that import `node-fetch`, `../constants`, or `pg` statically would bind to the wrong
 // instances before test files register their mocks.
+import type { DefaultAccessPolicyProfileType } from './fhir/default-access-policies';
+import { DEFAULT_ACCESS_POLICIES } from './fhir/default-access-policies';
 import type { Repository } from './fhir/repo';
 import { PLACEHOLDER_SHARD_ID } from './fhir/sharding';
 import type { PgQueryable } from './fhir/sql';
@@ -118,23 +121,41 @@ export async function createTestProject<T extends StrictTestProjectOptions<T> = 
   const { getRepoForLogin } = await import('./fhir/accesspolicy');
   const { getShardSystemRepo } = await import('./fhir/repo');
   const systemRepo = getShardSystemRepo(PLACEHOLDER_SHARD_ID); // shardId will be an optional input parameter
-  const project = await systemRepo.createResource<Project>({
-    resourceType: 'Project',
-    name: 'Test Project',
-    owner: {
-      reference: 'User/' + randomUUID(),
+  // Every membership needs an access policy. Unless the caller says otherwise, members of a test project get
+  // unrestricted access, as `invite`, `Bot/$init`, and new clients use the project defaults.
+  // One transaction, as in `$init`: the policy's post-commit jobs then find the Project
+  const { project, unrestrictedPolicy } = await systemRepo.withTransaction(
+    async (txRepo) => {
+      const projectId = options?.project?.id ?? txRepo.generateId('Project');
+      const unrestrictedPolicy = createReference(await createUnrestrictedAccessPolicy(txRepo, projectId));
+      const project = await txRepo.createResource<Project>(
+        {
+          resourceType: 'Project',
+          id: projectId,
+          name: 'Test Project',
+          owner: {
+            reference: 'User/' + randomUUID(),
+          },
+          strictMode: true,
+          features: ['bots', 'email', 'graphql-introspection', 'cron'],
+          secret: [
+            {
+              name: 'foo',
+              valueString: 'bar',
+            },
+          ],
+          superAdmin: options?.superAdmin,
+          defaultAccessPolicies: (Object.keys(DEFAULT_ACCESS_POLICIES) as DefaultAccessPolicyProfileType[]).map(
+            (profileType) => ({ profileType, accessPolicy: unrestrictedPolicy })
+          ),
+          ...options?.project,
+        },
+        { assignedId: true }
+      );
+      return { project, unrestrictedPolicy };
     },
-    strictMode: true,
-    features: ['bots', 'email', 'graphql-introspection', 'cron'],
-    secret: [
-      {
-        name: 'foo',
-        valueString: 'bar',
-      },
-    ],
-    superAdmin: options?.superAdmin,
-    ...options?.project,
-  });
+    { resourceTypes: ['AccessPolicy', 'Project'], source: 'createTestProject' }
+  );
 
   let client: WithId<ClientApplication> | undefined;
   let accessPolicy: AccessPolicy | undefined;
@@ -144,7 +165,7 @@ export async function createTestProject<T extends StrictTestProjectOptions<T> = 
   let repo: Repository | undefined;
 
   if (options?.withClient || options?.withAccessToken || options?.withRepo) {
-    ({ client, accessPolicy, membership } = await createTestClientMembership(project, options));
+    ({ client, accessPolicy, membership } = await createTestClientMembership(project, options, unrestrictedPolicy));
 
     if (options?.withAccessToken || options?.withRepo) {
       ({ login, accessToken } = await loginTestClient(client, membership, 'openid'));
@@ -169,7 +190,8 @@ export async function createTestProject<T extends StrictTestProjectOptions<T> = 
 
 async function createTestClientMembership(
   project: WithId<Project>,
-  options: Pick<TestProjectOptions, 'client' | 'accessPolicy' | 'membership'>
+  options: Pick<TestProjectOptions, 'client' | 'accessPolicy' | 'membership'>,
+  fallbackPolicy?: Reference<AccessPolicy>
 ): Promise<{
   client: WithId<ClientApplication>;
   accessPolicy: WithId<AccessPolicy> | undefined;
@@ -208,7 +230,7 @@ async function createTestClientMembership(
     user: createReference(client),
     profile: createReference(client),
     project: createReference(project),
-    accessPolicy: accessPolicy ? createReference(accessPolicy) : undefined,
+    accessPolicy: accessPolicy ? createReference(accessPolicy) : fallbackPolicy,
     ...options.membership,
   });
 
@@ -257,9 +279,45 @@ export async function addTestClient(
   project: WithId<Project>,
   options?: { accessPolicy?: Partial<AccessPolicy>; scope?: string }
 ): Promise<{ client: WithId<ClientApplication>; membership: WithId<ProjectMembership>; accessToken: string }> {
-  const { client, membership } = await createTestClientMembership(project, { accessPolicy: options?.accessPolicy });
+  const { getShardSystemRepo } = await import('./fhir/repo');
+  const fallbackPolicy = options?.accessPolicy
+    ? undefined
+    : createReference(await createUnrestrictedAccessPolicy(getShardSystemRepo(PLACEHOLDER_SHARD_ID), project.id));
+  const { client, membership } = await createTestClientMembership(
+    project,
+    { accessPolicy: options?.accessPolicy },
+    fallbackPolicy
+  );
   const { accessToken } = await loginTestClient(client, membership, options?.scope ?? 'openid');
   return { client, membership, accessToken };
+}
+
+/**
+ * Returns the unrestricted AccessPolicy that `createTestProject` sets as the default for every profile type.
+ * Use it for ProjectMemberships that a test writes directly.
+ * @param project - A project from `createTestProject`.
+ * @returns A reference to the project's unrestricted test AccessPolicy.
+ */
+export function getTestAccessPolicy(project: Project): Reference<AccessPolicy> | undefined {
+  return project.defaultAccessPolicies?.[0]?.accessPolicy;
+}
+
+/**
+ * Creates an AccessPolicy that allows everything, for test memberships that do not name a policy.
+ * @param systemRepo - A system repository.
+ * @param projectId - The ID of the project to create the policy in.
+ * @returns The new AccessPolicy.
+ */
+async function createUnrestrictedAccessPolicy(
+  systemRepo: Repository,
+  projectId: string
+): Promise<WithId<AccessPolicy>> {
+  return systemRepo.createResource<AccessPolicy>({
+    resourceType: 'AccessPolicy',
+    meta: { project: projectId },
+    name: 'Unrestricted Test Access',
+    resource: [{ resourceType: '*' }],
+  });
 }
 
 export async function createTestClient(options?: TestProjectOptions): Promise<WithId<ClientApplication>> {
@@ -343,17 +401,12 @@ export async function addTestUser(
     scope?: string;
   }
 ): Promise<ServerInviteResponse & { accessToken: string }> {
-  let accessPolicy = options?.accessPolicy;
   const resourceType = options?.resourceType ?? 'Practitioner';
-
-  if (accessPolicy) {
-    const { getProjectSystemRepo } = await import('./fhir/repo');
-    const systemRepo = await getProjectSystemRepo(project);
-    accessPolicy = await systemRepo.createResource<AccessPolicy>({
-      ...accessPolicy,
-      meta: { project: project.id },
-    });
-  }
+  const { getProjectSystemRepo } = await import('./fhir/repo');
+  const systemRepo = await getProjectSystemRepo(project);
+  const accessPolicy = options?.accessPolicy
+    ? await systemRepo.createResource<AccessPolicy>({ ...options.accessPolicy, meta: { project: project.id } })
+    : await createUnrestrictedAccessPolicy(systemRepo, project.id);
 
   const email = randomUUID() + '@example.com';
   const password = randomUUID();
@@ -367,7 +420,7 @@ export async function addTestUser(
     lastName: 'Jones',
     sendEmail: false,
     membership: {
-      accessPolicy: accessPolicy && createReference(accessPolicy),
+      accessPolicy: createReference(accessPolicy),
     },
   });
 
@@ -398,22 +451,25 @@ export async function addTestUser(
 /**
  * Creates a Bot's ProjectMembership in its project, like `Bot/$init` and the admin bot route do.
  * Executing a Bot without `runAsUser` requires one.
- * @param project - The Bot's project.
+ * @param project - The Bot's project, or its ID.
  * @param bot - The Bot.
  * @returns The Bot's ProjectMembership.
  */
 export async function createBotMembership(
-  project: WithId<Project>,
+  project: WithId<Project> | string,
   bot: WithId<Bot>
 ): Promise<WithId<ProjectMembership>> {
+  const projectId = typeof project === 'string' ? project : project.id;
   const { getProjectSystemRepo } = await import('./fhir/repo');
-  const systemRepo = await getProjectSystemRepo(project);
+  const systemRepo = await getProjectSystemRepo(projectId);
+  const accessPolicy = await createUnrestrictedAccessPolicy(systemRepo, projectId);
   return systemRepo.createResource<ProjectMembership>({
     resourceType: 'ProjectMembership',
-    project: createReference(project),
+    project: { reference: 'Project/' + projectId },
     user: createReference(bot),
     profile: createReference(bot),
-    meta: { project: project.id },
+    accessPolicy: createReference(accessPolicy),
+    meta: { project: projectId },
   });
 }
 

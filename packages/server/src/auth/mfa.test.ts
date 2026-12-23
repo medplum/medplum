@@ -20,7 +20,7 @@ import { MFA_LOGIN_ATTEMPT_LIMIT, MFA_LOGIN_EXPIRATION_MS, MFA_USER_ATTEMPT_LIMI
 import { getGlobalSystemRepo } from '../fhir/repo';
 import { rotateLoginRefreshSecret } from '../oauth/token';
 import { getRateLimitRedis } from '../redis';
-import { addTestUser, createTestProject, withTestContext } from '../test.setup';
+import { addTestUser, createTestProject, getTestAccessPolicy, withTestContext } from '../test.setup';
 import { verifyConnectedFactor } from './mfa';
 import { registerNew } from './register';
 import {
@@ -307,6 +307,7 @@ describe('MFA', () => {
     const membership = await withTestContext(() =>
       getGlobalSystemRepo().createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getTestAccessPolicy(project),
         project: createReference(project),
         user: createReference(user),
         profile: createReference(profile),

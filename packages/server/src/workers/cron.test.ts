@@ -30,7 +30,7 @@ import { Repository } from '../fhir/repo';
 import { PLACEHOLDER_SHARD_ID } from '../fhir/sharding';
 import { getBinaryStorage } from '../storage/loader';
 import type { TestProjectResult } from '../test.setup';
-import { createTestProject, withTestContext } from '../test.setup';
+import { createTestProject, getTestAccessPolicy, withTestContext } from '../test.setup';
 import type { CronJobData } from './cron';
 import { buildCronJobData, execBot, getCronQueue } from './cron';
 import { getDispatchQueue } from './dispatch';
@@ -184,6 +184,7 @@ describe('Cron Worker', () => {
       await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
         project: createReference(botProject),
+        accessPolicy: getTestAccessPolicy(botProject),
         user: createReference(bot),
         profile: createReference(bot),
       });
@@ -243,6 +244,7 @@ describe('Cron resource', () => {
       systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
         project: createReference(project),
+        accessPolicy: getTestAccessPolicy(project),
         user: createReference(bot),
         profile: createReference(bot),
       })
@@ -452,6 +454,7 @@ describe('Cron resource', () => {
       const plainMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
         project: createReference(plain.project),
+        accessPolicy: getTestAccessPolicy(plain.project),
         user: createReference(plainBot),
         profile: createReference(plainBot),
       });
@@ -529,6 +532,7 @@ describe('Cron resource', () => {
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
         project: createReference(project),
+        accessPolicy: getTestAccessPolicy(project),
         user: { reference: 'User/' + randomUUID() },
         profile: createReference(practitioner),
       });
@@ -572,6 +576,7 @@ describe('Cron resource', () => {
       const otherMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
         project: createReference(other.project),
+        accessPolicy: getTestAccessPolicy(other.project),
         user: { reference: 'User/' + randomUUID() },
         profile: createReference(other.client),
       });
@@ -627,6 +632,7 @@ describe('Cron resource', () => {
     const membership = await systemRepo.createResource<ProjectMembership>({
       resourceType: 'ProjectMembership',
       project: createReference(project),
+      accessPolicy: getTestAccessPolicy(project),
       user: createReference(target),
       profile: createReference(target),
     });
@@ -735,6 +741,7 @@ describe('Cron resource', () => {
       const gatedMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
         project: createReference(gated.project),
+        accessPolicy: getTestAccessPolicy(gated.project),
         user: createReference(gatedBot),
         profile: createReference(gatedBot),
       });
@@ -797,6 +804,7 @@ describe('Cron across linked projects', () => {
       systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
         project: createReference(customer.project),
+        accessPolicy: getTestAccessPolicy(customer.project),
         user: createReference(sharedBot),
         profile: createReference(sharedBot),
       })
@@ -892,6 +900,7 @@ describe('Cron across linked projects', () => {
       const sharedMembership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
         project: createReference(sharedProject),
+        accessPolicy: getTestAccessPolicy(sharedProject),
         user: createReference(sharedBot),
         profile: createReference(sharedBot),
       });
@@ -919,6 +928,7 @@ describe('Cron across linked projects', () => {
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
         project: createReference(customer.project),
+        accessPolicy: getTestAccessPolicy(customer.project),
         user: createReference(closedBot),
         profile: createReference(closedBot),
       });
@@ -958,6 +968,7 @@ describe('Cron across linked projects', () => {
       const membership = await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
         project: createReference(customer.project),
+        accessPolicy: getTestAccessPolicy(customer.project),
         user: createReference(bot),
         profile: createReference(bot),
       });

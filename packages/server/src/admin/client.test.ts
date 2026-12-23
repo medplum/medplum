@@ -233,6 +233,32 @@ describe('Client admin', () => {
     expect(membership3?.accessPolicy?.reference).toBe(defaultPolicy?.accessPolicy.reference);
   });
 
+  test('Rejects a client without an access policy when the project has no ClientApplication default', async () => {
+    const { project, accessToken } = await createTestProject({
+      project: { defaultAccessPolicies: undefined },
+      membership: { admin: true },
+      withAccessToken: true,
+    });
+    const name = 'No policy client ' + randomUUID();
+
+    const res = await request(app)
+      .post('/admin/projects/' + project.id + '/client')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .type('json')
+      .send({ name });
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('ProjectMembership must have an access policy');
+
+    // The ClientApplication is not created without its membership
+    const systemRepo = await getProjectSystemRepo(project);
+    await expect(
+      systemRepo.searchOne<ClientApplication>({
+        resourceType: 'ClientApplication',
+        filters: [{ code: 'name', operator: Operator.EXACT, value: name }],
+      })
+    ).resolves.toBeUndefined();
+  });
+
   test('Project admin cannot create client in another project', async () => {
     const { project: otherProject } = await createTestProject();
     const { accessToken } = await createTestProject({ membership: { admin: true }, withAccessToken: true });

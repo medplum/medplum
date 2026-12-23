@@ -31,6 +31,7 @@ import {
   createTestProject,
   generateSelfSignedCert,
   getSuperAdminTestProject,
+  getTestAccessPolicy,
   withTestContext,
 } from '../test.setup';
 import { mockFetchJson, mockFetchStatus, mockFetchText } from '../test.setup.fetch';
@@ -533,6 +534,7 @@ describe('OAuth2 Token', () => {
     await withTestContext(() =>
       getGlobalSystemRepo().createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getTestAccessPolicy(otherProject),
         project: createReference(otherProject),
         user: createReference(client),
         profile: createReference(client),
@@ -572,6 +574,7 @@ describe('OAuth2 Token', () => {
     await withTestContext(() =>
       systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
+        accessPolicy: getTestAccessPolicy(otherProject),
         project: createReference(otherProject),
         user: createReference(client),
         profile: createReference(client),
@@ -2944,7 +2947,7 @@ describe('OAuth2 Token', () => {
 
   test('Refresh tokens disabled for super admins', async () => {
     // Create a super admin project
-    const { project: superAdminProject } = await getSuperAdminTestProject();
+    const { project: superAdminProject, membership } = await getSuperAdminTestProject();
 
     // Create a test user
     const email = `test-${randomUUID()}@example.com`;
@@ -2956,6 +2959,7 @@ describe('OAuth2 Token', () => {
       lastName: 'Test',
       email,
       password,
+      membership: { accessPolicy: membership.accessPolicy },
     });
 
     const res = await request(app).post('/auth/login').type('json').send({

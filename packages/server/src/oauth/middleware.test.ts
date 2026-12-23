@@ -383,6 +383,46 @@ describe('Auth middleware', () => {
     }
   });
 
+  test('Membership without an access policy', async () => {
+    const { project, client, accessToken } = await withTestContext(() =>
+      createTestProject({
+        project: { systemSetting: [{ name: 'legacyAllowNoAccessPolicy', valueBoolean: true }] },
+        membership: { accessPolicy: undefined },
+        withClient: true,
+        withAccessToken: true,
+      })
+    );
+    const basicAuth = 'Basic ' + Buffer.from(client.id + ':' + client.secret).toString('base64');
+    const getToken = (): request.Test =>
+      request(app)
+        .post('/oauth2/token')
+        .type('form')
+        .send({ grant_type: 'client_credentials', client_id: client.id, client_secret: client.secret });
+
+    // A project with the legacy setting keeps working
+    expect(
+      await request(app)
+        .get('/fhir/R4/Patient')
+        .set('Authorization', 'Bearer ' + accessToken)
+    ).toHaveStatus(200);
+    expect(await request(app).get('/fhir/R4/Patient').set('Authorization', basicAuth)).toHaveStatus(200);
+    expect(await getToken()).toHaveStatus(200);
+
+    await withTestContext(() => systemRepo.updateResource({ ...project, systemSetting: undefined }));
+
+    for (const authorization of ['Bearer ' + accessToken, basicAuth]) {
+      const res = await request(app).get('/fhir/R4/Patient').set('Authorization', authorization);
+      expect(res).toHaveStatus(403);
+      expect(res.body.issue[0].details.text).toBe('ProjectMembership has no access policy');
+    }
+    const tokenRes = await getToken();
+    expect(tokenRes).toHaveStatus(400);
+    expect(tokenRes.body).toMatchObject({
+      error: 'invalid_request',
+      error_description: 'ProjectMembership has no access policy',
+    });
+  });
+
   test('Basic auth with super admin client', async () => {
     const { client, project } = await getSuperAdminTestProject();
     const { project: otherProject } = await createTestProject({ withClient: false });

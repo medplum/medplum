@@ -23,7 +23,14 @@ import { initApp, shutdownApp } from './app';
 import { loadTestConfig } from './config/loader';
 import type { SystemRepository } from './fhir/repo';
 import { getProjectSystemRepo } from './fhir/repo';
-import { addTestClient, addTestUser, createTestProject, setupRecaptchaMock, withTestContext } from './test.setup';
+import {
+  addTestClient,
+  addTestUser,
+  createTestProject,
+  getTestAccessPolicy,
+  setupRecaptchaMock,
+  withTestContext,
+} from './test.setup';
 
 type Attacker = { project: WithId<Project>; accessToken: string; userAccessToken: string; onBehalfOf: string };
 
@@ -80,6 +87,7 @@ const endpoints: Endpoint[] = [
         project: createReference(project),
         user: createReference(client),
         profile: createReference(client),
+        accessPolicy: getTestAccessPolicy(project),
       });
     },
     send: (agent, id) =>

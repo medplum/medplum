@@ -17,6 +17,8 @@ Creates a new [Medplum Bot](/docs/). Posting to this endpoint creates a [`Bot`](
 }
 ```
 
+If you leave out `accessPolicy`, the Bot's membership gets the project's `Bot` [default access policy](/docs/access/access-policies#default-access-policies). If the project has no `Bot` default, the request fails with `400 Bad Request`.
+
 ### Example request
 
 {{< tabs groupId="language" >}}
