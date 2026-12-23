@@ -97,6 +97,7 @@ import {
 import type { ProposalFormTestProps } from '../test-utils/formsWithDraft';
 import { ProposalFormWithDraft } from '../test-utils/formsWithDraft';
 import { act, fireEvent, renderWithMedplum, screen, waitFor, within } from '../test-utils/render';
+import type { TourTargetId } from '../TourTarget';
 import { createActorRequirement } from './AppointmentFinder.schedules';
 import { AppointmentProposalForm } from './AppointmentProposalForm';
 import { useBookingDraft } from './useBookingDraft';
@@ -2008,6 +2009,36 @@ describe('AppointmentProposalForm', () => {
       await clickBook();
 
       expect(proposedAppointment().reasonCode).toHaveLength(1);
+    });
+  });
+
+  describe('Marking stops for a host’s product tour', () => {
+    function tourTarget(id: TourTargetId): HTMLElement | null {
+      return document.querySelector(`[data-tour-id="${id}"]`);
+    }
+
+    test('Marks each group of fields under the id a host targets, once it is shown', async () => {
+      setup(medplum, { allowRecurring: true, defaultService: InfusionService });
+      await settleAutocomplete();
+
+      // Host application's guides target these ids from outside the package: a
+      // rename would break them silently.
+      expect(tourTarget('booking-facility-and-visit-type')).toHaveTextContent('Uro Associates - Main Clinic');
+      expect(tourTarget('booking-facility-and-visit-type')).toHaveTextContent('Infusion Therapy');
+      expect(tourTarget('booking-patient')).toContainElement(field(/patient/i));
+      expect(tourTarget('booking-provider')).toContainElement(field(/provider/i));
+      expect(tourTarget('booking-room-and-device')).toContainElement(field(/room/i));
+      expect(tourTarget('booking-room-and-device')).toContainElement(field(/device/i));
+      expect(tourTarget('booking-repeat')).toContainElement(screen.getByRole('textbox', { name: 'Repeat' }));
+      expect(tourTarget('booking-notes')).toContainElement(screen.getByRole('textbox', { name: /notes/i }));
+      expect(tourTarget('booking-requirement-fields')).toContainElement(field(/procedure code/i));
+      expect(tourTarget('booking-requirement-fields')).toContainElement(medicalNecessityBox());
+
+      // A field not yet shown leaves no empty target for a guide to point at.
+      expect(tourTarget('booking-date-time')).toBeNull();
+      await chooseActor(/provider/i, 'chen', 'Dr. Wei Chen');
+      await chooseFirstOfferedTime();
+      expect(tourTarget('booking-date-time')).toContainElement(chosenTimeField());
     });
   });
 

@@ -48,6 +48,7 @@ import { useChanged } from '../hooks/useChanged';
 import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
 import { ServiceFacilityInput } from '../ServiceFacilityInput';
 import { formatTimezoneLabel, getFormatter, isViewerTimezone } from '../timezones';
+import { TourTarget } from '../TourTarget';
 import { AppointmentActorSelections } from './AppointmentActorSelections';
 import { AppointmentDayTimes } from './AppointmentDayTimes';
 import classes from './AppointmentFinder.module.css';
@@ -386,44 +387,48 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
   return (
     <div className={classes.layout}>
       <Stack className={classes.form} gap="sm">
-        <ServiceFacilityInput
-          key={facilityKey}
-          label="Service facility"
-          placeholder="Choose a service facility"
-          searchCriteria={BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA}
-          defaultValue={draft.serviceFacility}
-          onChange={chooseServiceFacility}
-          required
-        />
-
-        {draft.fixedService && draft.service ? (
-          <TextInput
-            label="Visit type"
-            readOnly
-            disabled
-            value={getDisplayString(draft.service)}
-            // Mantine puts the description above the input by default.
-            inputWrapperOrder={['label', 'input', 'description']}
-            description="Changing the visit type needs a new booking."
-          />
-        ) : (
-          <AppointmentServiceSelect
-            key={serviceKey}
-            serviceFacility={draft.serviceFacility}
-            defaultValue={draft.service}
-            onChange={chooseService}
+        <TourTarget id="booking-facility-and-visit-type">
+          <ServiceFacilityInput
+            key={facilityKey}
+            label="Service facility"
+            placeholder="Choose a service facility"
+            searchCriteria={BOOKABLE_SERVICE_FACILITY_SEARCH_CRITERIA}
+            defaultValue={draft.serviceFacility}
+            onChange={chooseServiceFacility}
             required
-            disabled={!draft.serviceFacility}
           />
-        )}
+
+          {draft.fixedService && draft.service ? (
+            <TextInput
+              label="Visit type"
+              readOnly
+              disabled
+              value={getDisplayString(draft.service)}
+              // Mantine puts the description above the input by default.
+              inputWrapperOrder={['label', 'input', 'description']}
+              description="Changing the visit type needs a new booking."
+            />
+          ) : (
+            <AppointmentServiceSelect
+              key={serviceKey}
+              serviceFacility={draft.serviceFacility}
+              defaultValue={draft.service}
+              onChange={chooseService}
+              required
+              disabled={!draft.serviceFacility}
+            />
+          )}
+        </TourTarget>
 
         {takesDetails && (
-          <AppointmentPatientInput
-            defaultValue={defaultPatient}
-            mrnSystem={mrnSystem}
-            required
-            onChange={choosePatient}
-          />
+          <TourTarget id="booking-patient">
+            <AppointmentPatientInput
+              defaultValue={defaultPatient}
+              mrnSystem={mrnSystem}
+              required
+              onChange={choosePatient}
+            />
+          </TourTarget>
         )}
 
         <AppointmentActorSelections
@@ -437,13 +442,15 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
         />
 
         {draft.offersRecurring && (
-          <Select
-            label="Repeat"
-            data={OCCURRENCE_OPTIONS}
-            allowDeselect={false}
-            value={draft.occurrenceCount.toString()}
-            onChange={(value) => draft.setOccurrenceCount(Number(value ?? 1))}
-          />
+          <TourTarget id="booking-repeat">
+            <Select
+              label="Repeat"
+              data={OCCURRENCE_OPTIONS}
+              allowDeselect={false}
+              value={draft.occurrenceCount.toString()}
+              onChange={(value) => draft.setOccurrenceCount(Number(value ?? 1))}
+            />
+          </TourTarget>
         )}
 
         <ChosenTime
@@ -469,26 +476,30 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
         />
 
         {takesDetails && (
-          <AppointmentNotesInput
-            value={comment}
-            maxLength={commentMaxLength}
-            onChange={(value) => {
-              setComment(value);
-              setWritten(false);
-            }}
-          />
+          <TourTarget id="booking-notes">
+            <AppointmentNotesInput
+              value={comment}
+              maxLength={commentMaxLength}
+              onChange={(value) => {
+                setComment(value);
+                setWritten(false);
+              }}
+            />
+          </TourTarget>
         )}
 
         {/* Each field is shown only for a visit type whose eligibility asks for it. */}
         {takesDetails && draft.service && requirements.size > 0 && (
-          <BookingRequirementFields
-            key={draft.service.id}
-            requirements={requirements}
-            values={requirementValues}
-            procedureBinding={procedureBinding}
-            diagnosisBinding={diagnosisBinding}
-            onChange={chooseRequirementValues}
-          />
+          <TourTarget id="booking-requirement-fields">
+            <BookingRequirementFields
+              key={draft.service.id}
+              requirements={requirements}
+              values={requirementValues}
+              procedureBinding={procedureBinding}
+              diagnosisBinding={diagnosisBinding}
+              onChange={chooseRequirementValues}
+            />
+          </TourTarget>
         )}
 
         <Stack gap="sm" className={classes.controls}>
@@ -701,32 +712,36 @@ function ChosenTime(props: ChosenTimeProps): JSX.Element {
   return (
     <>
       {manualTime && (
-        <ManualTime
-          // Remounted on each change, so the flash replays even when the field was already showing.
-          key={flashKey}
-          {...manualTime}
-          flash={flash}
-          timezone={timezone}
-          disabled={!!blockedBy}
-        />
+        <TourTarget id="booking-date-time">
+          <ManualTime
+            // Remounted on each change, so the flash replays even when the field was already showing.
+            key={flashKey}
+            {...manualTime}
+            flash={flash}
+            timezone={timezone}
+            disabled={!!blockedBy}
+          />
+        </TourTarget>
       )}
       {!manualTime && appointment?.start && (
-        <TextInput
-          key={flashKey}
-          {...flash}
-          label="Date & Time"
-          withAsterisk
-          readOnly
-          value={formatZonedDateTime(new Date(appointment.start), timezone)}
-          // Mantine puts the description above the input by default.
-          inputWrapperOrder={['label', 'input', 'description']}
-          description={
-            <>
-              {durationMinutes > 0 && `${durationMinutes} min visit`}
-              <LaterOccurrences appointment={appointment} timezone={timezone} />
-            </>
-          }
-        />
+        <TourTarget id="booking-date-time">
+          <TextInput
+            key={flashKey}
+            {...flash}
+            label="Date & Time"
+            withAsterisk
+            readOnly
+            value={formatZonedDateTime(new Date(appointment.start), timezone)}
+            // Mantine puts the description above the input by default.
+            inputWrapperOrder={['label', 'input', 'description']}
+            description={
+              <>
+                {durationMinutes > 0 && `${durationMinutes} min visit`}
+                <LaterOccurrences appointment={appointment} timezone={timezone} />
+              </>
+            }
+          />
+        </TourTarget>
       )}
     </>
   );
