@@ -36,14 +36,11 @@ export const REASONING_EFFORTS: ReasoningEffortOption[] = [
 /** Reasoning effort preselected for a new conversation. */
 export const DEFAULT_REASONING_EFFORT: ReasoningEffort = 'high';
 
-/** Built-in fallback used when the project has not configured `aiModels`. */
+/** Built-in fallback used when the project has not configured `aiModels`. Values are Bedrock inference profile IDs. */
 export const DEFAULT_MODELS: SpaceModelOption[] = [
-  { value: 'gpt-6-astra', label: 'GPT-6 Astra' },
-  { value: 'gpt-5.5', label: 'GPT-5.5' },
-  { value: 'gpt-5.5-pro', label: 'GPT-5.5 Pro' },
-  { value: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
-  { value: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' },
-  { value: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
+  { value: 'us.anthropic.claude-opus-5-5', label: 'Claude Opus 5.5' },
+  { value: 'us.anthropic.claude-opus-5-6', label: 'Claude Opus 5.6' },
+  { value: 'us.anthropic.claude-sonnet-5-6', label: 'Claude Sonnet 5.6' },
 ];
 
 /**
