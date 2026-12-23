@@ -132,7 +132,7 @@ const LABEL = 'Constant preview';
   test('Renders resources and reports clicks', async () => {
     const reference = `Patient/${HomerSimpson.id}`;
     const onResourceClick = vi.fn();
-    setup(<ComponentPreview code={simpleCode} resources={[reference]} onResourceClick={onResourceClick} />);
+    setup(<ComponentPreview code={simpleCode} resources={[{ reference }]} onResourceClick={onResourceClick} />);
 
     fireEvent.click(screen.getByRole('tab', { name: 'Resources' }));
 
@@ -140,12 +140,12 @@ const LABEL = 'Constant preview';
     expect(box).toHaveTextContent('Patient');
 
     fireEvent.click(box);
-    expect(onResourceClick).toHaveBeenCalledWith(reference);
+    expect(onResourceClick).toHaveBeenCalledWith({ reference });
   });
 
   test('Renders resources without an onResourceClick handler', async () => {
     const reference = `Patient/${HomerSimpson.id}`;
-    setup(<ComponentPreview code={simpleCode} resources={[reference]} />);
+    setup(<ComponentPreview code={simpleCode} resources={[{ reference }]} />);
 
     fireEvent.click(screen.getByRole('tab', { name: 'Resources' }));
 

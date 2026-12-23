@@ -279,7 +279,7 @@ describe('useSpacesConversation', () => {
       expect(result.current.streamingContent).toBeUndefined();
       const reply = result.current.messages.at(-1);
       expect(reply?.content).toBe('Hello world');
-      expect(reply?.resources).toEqual(['Patient/patient-1']);
+      expect(reply?.resources).toEqual([{ reference: 'Patient/patient-1' }]);
       expect(result.current.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
     });
 
@@ -312,7 +312,7 @@ describe('useSpacesConversation', () => {
       expect(result.current.streamingComponentCode).toBeUndefined();
       expect(result.current.generatedComponent).toEqual({
         code: 'const Chart = () => null;',
-        resources: ['Patient/patient-1'],
+        resources: [{ reference: 'Patient/patient-1' }],
       });
       expect(result.current.messages.at(-1)?.componentCode).toBe('const Chart = () => null;');
     });

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as Mantine from '@mantine/core';
 import { Alert, Box, Code, ScrollArea, Stack, Tabs } from '@mantine/core';
+import type { Reference } from '@medplum/fhirtypes';
 import type { ComponentType, JSX, ReactNode } from 'react';
 import { Children, Component, isValidElement, useState } from 'react';
 import { LiveError, LivePreview, LiveProvider } from 'react-live';
@@ -29,8 +30,8 @@ class ComponentErrorBoundary extends Component<{ children: ReactNode }, ErrorBou
 
 interface ComponentPreviewProps {
   code: string;
-  resources?: string[];
-  onResourceClick?: (ref: string) => void;
+  resources?: Reference[];
+  onResourceClick?: (ref: Reference) => void;
 }
 
 /**
@@ -168,7 +169,7 @@ export function ComponentPreview({ code, resources, onResourceClick }: Component
         <Tabs.Panel value="resources" pt="md">
           <Stack gap="xs">
             {resources.map((ref) => (
-              <ResourceBox key={ref} resourceReference={ref} onClick={onResourceClick ?? (() => undefined)} />
+              <ResourceBox key={ref.reference} reference={ref} onClick={onResourceClick ?? (() => undefined)} />
             ))}
           </Stack>
         </Tabs.Panel>

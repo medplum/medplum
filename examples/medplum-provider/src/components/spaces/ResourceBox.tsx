@@ -6,22 +6,17 @@ import type { Reference } from '@medplum/fhirtypes';
 import { useResource } from '@medplum/react';
 import { IconFileText } from '@tabler/icons-react';
 import type { JSX } from 'react';
-import { useMemo } from 'react';
 import classes from './ResourceBox.module.css';
 
 interface ResourceBoxProps {
-  resourceReference: string;
-  onClick: (resourceReference: string) => void;
+  reference: Reference;
+  onClick: (reference: Reference) => void;
 }
 
-export function ResourceBox({ resourceReference, onClick }: ResourceBoxProps): JSX.Element {
-  const [resourceType, resourceId] = resourceReference.split('/');
+export function ResourceBox({ reference, onClick }: ResourceBoxProps): JSX.Element {
+  const [resourceType, resourceId] = (reference.reference ?? '').split('/');
   const valid = Boolean(resourceType && resourceId);
-  const reference = useMemo<Reference | undefined>(
-    () => (valid ? { reference: resourceReference } : undefined),
-    [valid, resourceReference]
-  );
-  const [resource, { loading, outcome }] = useResource(reference);
+  const [resource, { loading, outcome }] = useResource(valid ? reference : undefined);
 
   if (loading) {
     return (
@@ -52,7 +47,7 @@ export function ResourceBox({ resourceReference, onClick }: ResourceBoxProps): J
       withBorder
       p="sm"
       className={classes.resourceBox}
-      onClick={() => onClick(resourceReference)}
+      onClick={() => onClick(reference)}
       data-testid="resource-box"
     >
       <Group gap="sm" wrap="nowrap">

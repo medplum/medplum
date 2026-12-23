@@ -1,15 +1,16 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { Reference } from '@medplum/fhirtypes';
 import { useState } from 'react';
 import type { GeneratedComponent } from '../../types/spaces';
 
 type InspectorPreview = { status: 'streaming' } | { status: 'ready'; component: GeneratedComponent };
 
 /** A panel that a resource can be opened from, and that Back returns to. */
-type InspectorOrigin = { kind: 'results'; refs: string[] } | { kind: 'component'; preview: InspectorPreview };
+type InspectorOrigin = { kind: 'results'; refs: Reference[] } | { kind: 'component'; preview: InspectorPreview };
 
 export type InspectorState =
-  { kind: 'closed' } | InspectorOrigin | { kind: 'resource'; ref: string; back?: InspectorOrigin };
+  { kind: 'closed' } | InspectorOrigin | { kind: 'resource'; ref: Reference; back?: InspectorOrigin };
 
 export interface UseSpaceInspectorOptions {
   readonly generating: boolean;
@@ -18,11 +19,11 @@ export interface UseSpaceInspectorOptions {
 
 export interface UseSpaceInspectorResult {
   readonly state: InspectorState;
-  readonly openResults: (refs: string[]) => void;
+  readonly openResults: (refs: Reference[]) => void;
   /** Shows one resource with no Back, as when it is opened from the thread. */
-  readonly openResource: (ref: string) => void;
+  readonly openResource: (ref: Reference) => void;
   /** Shows one resource picked in the open results list or component; Back returns there. */
-  readonly drillIn: (ref: string) => void;
+  readonly drillIn: (ref: Reference) => void;
   readonly openComponent: (component: GeneratedComponent) => void;
   readonly openStreaming: () => void;
   /** Leaves a resource for the panel it was opened from, or closes when there is none. */

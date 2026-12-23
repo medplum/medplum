@@ -11,10 +11,10 @@ import { ResourceBox } from './ResourceBox';
 
 const onClick = vi.fn();
 
-function setup(medplum: MockClient, resourceReference: string): void {
+function setup(medplum: MockClient, reference: string): void {
   render(
     <MedplumProvider medplum={medplum}>
-      <ResourceBox resourceReference={resourceReference} onClick={onClick} />
+      <ResourceBox reference={{ reference }} onClick={onClick} />
     </MedplumProvider>
   );
 }
@@ -25,7 +25,7 @@ test('shows a loading state, then the loaded resource, and reports clicks with t
   const box = await screen.findByTestId('resource-box');
   expect(box).toHaveTextContent('Homer Simpson');
   await userEvent.click(box);
-  expect(onClick).toHaveBeenCalledWith('Patient/123');
+  expect(onClick).toHaveBeenCalledWith({ reference: 'Patient/123' });
 });
 
 test('reports an invalid reference without fetching, and shows the message when the fetch rejects', async () => {

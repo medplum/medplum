@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { ActionIcon, CloseButton, Code, Group, ScrollArea, Stack, Text } from '@mantine/core';
+import type { Reference } from '@medplum/fhirtypes';
 import { IconArrowLeft } from '@tabler/icons-react';
 import type { JSX, ReactNode } from 'react';
 import { ComponentPreview } from './ComponentPreview';
@@ -12,7 +13,7 @@ import type { InspectorState } from './useSpaceInspector';
 export interface SpaceInspectorProps {
   readonly state: InspectorState;
   readonly streamingCode: string | undefined;
-  readonly onDrillIn: (ref: string) => void;
+  readonly onDrillIn: (ref: Reference) => void;
   readonly onBack: () => void;
   readonly onClose: () => void;
 }
@@ -32,7 +33,7 @@ export function SpaceInspector(props: SpaceInspectorProps): JSX.Element | null {
         <InspectorPanel key={state.kind} title={`Results (${state.refs.length})`} onClose={onClose}>
           <Stack gap="xs">
             {state.refs.map((ref, idx) => (
-              <ResourceBox key={idx} resourceReference={ref} onClick={onDrillIn} />
+              <ResourceBox key={idx} reference={ref} onClick={onDrillIn} />
             ))}
           </Stack>
         </InspectorPanel>
@@ -45,7 +46,7 @@ export function SpaceInspector(props: SpaceInspectorProps): JSX.Element | null {
           onBack={state.back ? onBack : undefined}
           onClose={onClose}
         >
-          <ResourcePanel key={state.ref} resource={{ reference: state.ref }} />
+          <ResourcePanel key={state.ref.reference} resource={state.ref} />
         </InspectorPanel>
       );
     case 'component':

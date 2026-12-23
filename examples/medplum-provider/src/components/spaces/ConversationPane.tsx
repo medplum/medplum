@@ -326,7 +326,7 @@ export function ConversationPane(props: ConversationPaneProps): JSX.Element {
                         <Stack gap="xs" mt="sm" w={300} ml={message.role === 'assistant' ? 0 : 'auto'}>
                           {message.resources.length <= 2 ? (
                             message.resources.map((resourceRef, idx) => (
-                              <ResourceBox key={idx} resourceReference={resourceRef} onClick={inspector.openResource} />
+                              <ResourceBox key={idx} reference={resourceRef} onClick={inspector.openResource} />
                             ))
                           ) : (
                             <Paper
