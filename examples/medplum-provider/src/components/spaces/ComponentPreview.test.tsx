@@ -90,6 +90,26 @@ const LABEL = 'Constant preview';
     expect(screen.queryByText('Component failed to render')).not.toBeInTheDocument();
   });
 
+  test.each([
+    ['adds one when the chart has none', ''],
+    ['keeps the one the chart declares', '<Tooltip />'],
+  ])('Chart tooltip: %s', async (_name, tooltip) => {
+    const chartCode = `function Chart() {
+  return (
+    <BarChart width={400} height={200} data={[{ x: 'Jan', y: 2 }]}>
+      <XAxis dataKey="x" />
+      ${tooltip}
+      <Bar dataKey="y" isAnimationActive={false} />
+    </BarChart>
+  );
+}
+`;
+    setup(<ComponentPreview code={chartCode} />);
+
+    const panel = await screen.findByRole('tabpanel');
+    await waitFor(() => expect(panel.querySelectorAll('.recharts-tooltip-wrapper')).toHaveLength(1));
+  });
+
   test('Shows the untransformed source on the Code tab', async () => {
     setup(<ComponentPreview code={simpleCode} />);
 

@@ -1,0 +1,79 @@
+// SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
+// SPDX-License-Identifier: Apache-2.0
+import { useState } from 'react';
+import type { GeneratedComponent } from '../../types/spaces';
+
+type InspectorPreview = { status: 'streaming' } | { status: 'ready'; component: GeneratedComponent };
+
+/** A panel that a resource can be opened from, and that Back returns to. */
+type InspectorOrigin = { kind: 'results'; refs: string[] } | { kind: 'component'; preview: InspectorPreview };
+
+export type InspectorState =
+  { kind: 'closed' } | InspectorOrigin | { kind: 'resource'; ref: string; back?: InspectorOrigin };
+
+export interface UseSpaceInspectorOptions {
+  readonly generating: boolean;
+  readonly generatedComponent: GeneratedComponent | undefined;
+}
+
+export interface UseSpaceInspectorResult {
+  readonly state: InspectorState;
+  readonly openResults: (refs: string[]) => void;
+  /** Shows one resource with no Back, as when it is opened from the thread. */
+  readonly openResource: (ref: string) => void;
+  /** Shows one resource picked in the open results list or component; Back returns there. */
+  readonly drillIn: (ref: string) => void;
+  readonly openComponent: (component: GeneratedComponent) => void;
+  readonly openStreaming: () => void;
+  /** Leaves a resource for the panel it was opened from, or closes when there is none. */
+  readonly back: () => void;
+  readonly close: () => void;
+}
+
+const CLOSED: InspectorState = { kind: 'closed' };
+const STREAMING: InspectorState = { kind: 'component', preview: { status: 'streaming' } };
+
+/**
+ * Holds which right-hand panel a conversation shows. It follows component generation: opens on
+ * the streaming code, switches to the finished component, and closes if none arrives.
+ * @param options - The conversation's generation state.
+ * @returns The panel state and the actions that change it.
+ */
+export function useSpaceInspector(options: UseSpaceInspectorOptions): UseSpaceInspectorResult {
+  const { generating, generatedComponent } = options;
+  const [state, setState] = useState<InspectorState>(CLOSED);
+
+  const [prevGenerating, setPrevGenerating] = useState(generating);
+  if (generating !== prevGenerating) {
+    setPrevGenerating(generating);
+    if (generating) {
+      setState(STREAMING);
+    } else if (state.kind === 'component' && state.preview.status === 'streaming') {
+      setState(CLOSED);
+    }
+  }
+
+  const [prevGenerated, setPrevGenerated] = useState(generatedComponent);
+  if (generatedComponent !== prevGenerated) {
+    setPrevGenerated(generatedComponent);
+    if (generatedComponent) {
+      setState({ kind: 'component', preview: { status: 'ready', component: generatedComponent } });
+    }
+  }
+
+  return {
+    state,
+    openResults: (refs) => setState({ kind: 'results', refs }),
+    openResource: (ref) => setState({ kind: 'resource', ref }),
+    drillIn: (ref) =>
+      setState((current) => ({
+        kind: 'resource',
+        ref,
+        back: current.kind === 'results' || current.kind === 'component' ? current : undefined,
+      })),
+    openComponent: (component) => setState({ kind: 'component', preview: { status: 'ready', component } }),
+    openStreaming: () => setState(STREAMING),
+    back: () => setState((current) => (current.kind === 'resource' && current.back) || CLOSED),
+    close: () => setState(CLOSED),
+  };
+}

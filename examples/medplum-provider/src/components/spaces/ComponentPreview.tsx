@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as Mantine from '@mantine/core';
 import { Alert, Box, Code, ScrollArea, Stack, Tabs } from '@mantine/core';
-import type { JSX, ReactNode } from 'react';
-import { Component, useState } from 'react';
+import type { ComponentType, JSX, ReactNode } from 'react';
+import { Children, Component, isValidElement, useState } from 'react';
 import { LiveError, LivePreview, LiveProvider } from 'react-live';
 import * as Recharts from 'recharts';
 import { ResourceBox } from './ResourceBox';
@@ -34,6 +34,34 @@ interface ComponentPreviewProps {
 }
 
 /**
+ * Adds a hover tooltip to a Recharts chart unless the generated code already declares one.
+ * @param Chart - The Recharts chart component.
+ * @returns The chart with a default tooltip.
+ */
+function withDefaultTooltip<P extends { children?: ReactNode }>(Chart: ComponentType<P>): ComponentType<P> {
+  return function ChartWithTooltip(props: P): JSX.Element {
+    const hasTooltip = Children.toArray(props.children).some(
+      (child) => isValidElement(child) && child.type === Recharts.Tooltip
+    );
+    return (
+      <Chart {...props}>
+        {props.children}
+        {!hasTooltip && (
+          <Recharts.Tooltip
+            contentStyle={{
+              backgroundColor: 'var(--mantine-color-body)',
+              borderColor: 'var(--mantine-color-default-border)',
+            }}
+            itemStyle={{ color: 'var(--mantine-color-text)' }}
+            cursor={{ fill: 'var(--mantine-color-default-hover)' }}
+          />
+        )}
+      </Chart>
+    );
+  };
+}
+
+/**
  * Everything generated code may reference. Recharts and Mantine both export `Text` and `Tooltip`.
  * Mantine wins for `Text`, since prose is far more common than SVG text. Recharts wins for
  * `Tooltip`: a chart tooltip is what generated code means by it, and Mantine's throws when it
@@ -45,6 +73,14 @@ const scope = {
   Tooltip: Recharts.Tooltip,
   ChartTooltip: Recharts.Tooltip,
   MantineTooltip: Mantine.Tooltip,
+  AreaChart: withDefaultTooltip(Recharts.AreaChart),
+  BarChart: withDefaultTooltip(Recharts.BarChart),
+  ComposedChart: withDefaultTooltip(Recharts.ComposedChart),
+  LineChart: withDefaultTooltip(Recharts.LineChart),
+  PieChart: withDefaultTooltip(Recharts.PieChart),
+  RadarChart: withDefaultTooltip(Recharts.RadarChart),
+  RadialBarChart: withDefaultTooltip(Recharts.RadialBarChart),
+  ScatterChart: withDefaultTooltip(Recharts.ScatterChart),
 };
 
 /**
