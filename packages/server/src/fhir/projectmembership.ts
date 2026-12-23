@@ -114,7 +114,9 @@ export async function readMembershipReference<T extends Resource>(
  * @param options - Optional read options.
  * @param options.allowLinkedProjects - Whether a target may belong to a project linked from the membership's project.
  *   Do not set this when a result is written back with a system repository, which would write into the linked project.
- * @returns For each reference, in order, the resource or the error `readMembershipReference` would throw.
+ * @returns For each reference, in order, the resource, or the error for an invalid reference or for one that is not
+ *   found, gone, or forbidden.
+ * @throws Any other error, such as a database error, which fails the whole batch.
  */
 export async function readMembershipReferences<T extends Resource>(
   systemRepo: SystemRepository,
@@ -125,6 +127,7 @@ export async function readMembershipReferences<T extends Resource>(
 ): Promise<(WithId<T> | Error)[]> {
   const results: (WithId<T> | Error)[] = new Array(references.length);
   const toRead: number[] = [];
+  const referencesToRead: Reference<T>[] = [];
   for (let i = 0; i < references.length; i++) {
     let resourceType: string;
     try {
@@ -135,12 +138,13 @@ export async function readMembershipReferences<T extends Resource>(
     }
     if (allowedTypes.includes(resourceType as ResourceType)) {
       toRead.push(i);
+      referencesToRead.push(references[i]);
     } else {
       results[i] = new OperationOutcomeError(notFound);
     }
   }
 
-  const read = await systemRepo.readReferences<T>(toRead.map((i) => references[i]));
+  const read = await systemRepo.readReferences<T>(referencesToRead);
   let projects: WithId<Project>[] | undefined;
   for (let j = 0; j < toRead.length; j++) {
     const i = toRead[j];

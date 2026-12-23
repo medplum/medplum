@@ -4732,6 +4732,11 @@ describe('AccessPolicy', () => {
       await expect(buildAccessPolicy(membership)).rejects.toThrow();
       await expect(buildAccessPolicy(membership)).rejects.toThrow(/Invalid access policy configuration/);
       await expect(buildAccessPolicy(membership)).rejects.toThrow(/contact your administrator/);
+
+      // An entry with no policy reference gets the same generic error
+      await expect(
+        buildAccessPolicy({ ...membership, access: [{ policy: { display: 'No reference' } }] })
+      ).rejects.toThrow(/Invalid access policy configuration/);
     }));
 
   test('Combined access policies with overlapping entries', () =>

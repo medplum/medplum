@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { WithId } from '@medplum/core';
 import { createReference } from '@medplum/core';
 import type { AccessPolicy, Bot, ClientApplication, Practitioner, ProjectMembership } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
@@ -100,56 +101,76 @@ describe('readMembershipReference', () => {
       const { project: linkedProject } = await createTestProject({
         project: { exportedResourceType: ['Practitioner', 'AccessPolicy'] },
       });
+      const { project: unexportedProject } = await createTestProject({
+        project: { exportedResourceType: ['Bot'] },
+      });
       const linkingProject = await systemRepo.updateResource({
         ...project,
-        link: [{ project: createReference(linkedProject) }],
+        link: [{ project: createReference(linkedProject) }, { project: createReference(unexportedProject) }],
       });
 
-      const ownPolicy = await systemRepo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        meta: { project: project.id },
-      });
-      const otherPolicy = await systemRepo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        meta: { project: otherProject.id },
-      });
-      const linkedPolicy = await systemRepo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        meta: { project: linkedProject.id },
-      });
-      const deletedPolicy = await systemRepo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        meta: { project: linkedProject.id },
-      });
-      await systemRepo.deleteResource('AccessPolicy', deletedPolicy.id);
+      const createPolicy = async (projectId: string, deleted?: boolean): Promise<WithId<AccessPolicy>> => {
+        const policy = await systemRepo.createResource<AccessPolicy>({
+          resourceType: 'AccessPolicy',
+          meta: { project: projectId },
+        });
+        if (deleted) {
+          await systemRepo.deleteResource('AccessPolicy', policy.id);
+        }
+        return policy;
+      };
+      const ownPolicy = await createPolicy(project.id);
+      const ownDeleted = await createPolicy(project.id, true);
+      const otherPolicy = await createPolicy(otherProject.id);
+      const otherDeleted = await createPolicy(otherProject.id, true);
+      const linkedPolicy = await createPolicy(linkedProject.id);
+      const linkedDeleted = await createPolicy(linkedProject.id, true);
+      const unexportedPolicy = await createPolicy(unexportedProject.id);
+      const unexportedDeleted = await createPolicy(unexportedProject.id, true);
       const linkedProfile = await systemRepo.createResource<Practitioner>({
         resourceType: 'Practitioner',
         meta: { project: linkedProject.id },
       });
 
       const readSpy = vi.spyOn(systemRepo, 'readReference');
-      const results = await readMembershipReferences<AccessPolicy | Practitioner>(
-        systemRepo,
-        createReference(linkingProject),
-        [
-          createReference(ownPolicy),
-          createReference(otherPolicy),
-          createReference(linkedPolicy),
-          createReference(deletedPolicy),
-          createReference(linkedProfile),
-          { reference: 'invalid' },
-        ],
-        ['AccessPolicy'],
-        { allowLinkedProjects: true }
-      );
-      expect(readSpy).toHaveBeenCalledTimes(1); // Projects load once for every target that needs them
-      readSpy.mockRestore();
+      let results: (WithId<AccessPolicy | Practitioner> | Error)[];
+      try {
+        results = await readMembershipReferences<AccessPolicy | Practitioner>(
+          systemRepo,
+          createReference(linkingProject),
+          [
+            createReference(ownPolicy),
+            createReference(otherPolicy),
+            createReference(linkedPolicy),
+            createReference(unexportedPolicy),
+            createReference(ownDeleted),
+            createReference(otherDeleted),
+            createReference(linkedDeleted),
+            createReference(unexportedDeleted),
+            createReference(linkedProfile),
+            { reference: 'invalid' },
+          ],
+          ['AccessPolicy'],
+          { allowLinkedProjects: true }
+        );
+        expect(readSpy).toHaveBeenCalledTimes(1); // Projects load once for every target that needs them
+      } finally {
+        readSpy.mockRestore();
+      }
 
-      expect(results.map((r) => (r instanceof Error ? r.message : r.id))).toStrictEqual([
+      const outcomes: string[] = [];
+      for (const result of results) {
+        outcomes.push(result instanceof Error ? result.message : result.id);
+      }
+      expect(outcomes).toStrictEqual([
         ownPolicy.id,
         'Not found',
         linkedPolicy.id,
+        'Not found',
         'Gone',
+        'Not found',
+        'Gone',
+        'Not found',
         'Not found',
         'Invalid reference',
       ]);

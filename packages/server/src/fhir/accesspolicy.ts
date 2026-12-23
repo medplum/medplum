@@ -324,7 +324,7 @@ async function readAccessPolicies(
   for (const entry of access) {
     const referenceString = getReferenceString(entry.policy);
     if (!isString(referenceString)) {
-      throw new Error('Access policy reference is required');
+      throw invalidAccessPolicyConfiguration();
     }
     let index = referenceIndexes.get(referenceString);
     if (index === undefined) {
@@ -337,27 +337,37 @@ async function readAccessPolicies(
     return [];
   }
 
-  const accessPolicies: AccessPolicy[] = [];
+  let results: (AccessPolicy | Error)[];
   try {
-    const results = await readMembershipReferences(systemRepo, membership.project, references, ['AccessPolicy'], {
+    results = await readMembershipReferences(systemRepo, membership.project, references, ['AccessPolicy'], {
       allowLinkedProjects: true,
     });
-    for (const result of results) {
-      if (result instanceof Error) {
-        throw result;
-      }
-      accessPolicies.push(result);
-    }
   } catch {
-    // Intentionally catch and rethrow with a generic error message for security
-    // (don't expose access policy details during login)
-    throw new OperationOutcomeError(
-      badRequest(
-        'Cannot authenticate: Invalid access policy configuration. Please contact your administrator to update your project membership.'
-      )
-    );
+    throw invalidAccessPolicyConfiguration();
   }
-  return entryIndexes.map((index) => accessPolicies[index]);
+
+  const accessPolicies: AccessPolicy[] = [];
+  for (const index of entryIndexes) {
+    const result = results[index];
+    if (result instanceof Error) {
+      throw invalidAccessPolicyConfiguration();
+    }
+    accessPolicies.push(result);
+  }
+  return accessPolicies;
+}
+
+/**
+ * Returns the error for any access policy that cannot be read. It is deliberately generic, so that login does not
+ * expose access policy details.
+ * @returns The error.
+ */
+function invalidAccessPolicyConfiguration(): OperationOutcomeError {
+  return new OperationOutcomeError(
+    badRequest(
+      'Cannot authenticate: Invalid access policy configuration. Please contact your administrator to update your project membership.'
+    )
+  );
 }
 
 /**
