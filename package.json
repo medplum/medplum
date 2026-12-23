@@ -59,7 +59,7 @@
     "@vitest/coverage-v8": "4.1.12",
     "esbuild": "0.28.2",
     "jsdom": "29.1.1",
-    "npm-check-updates": "22.2.9",
+    "npm-check-updates": "23.1.0",
     "prettier": "3.10.3",
     "prettier-plugin-organize-imports": "4.3.0",
     "rimraf": "6.1.5",
