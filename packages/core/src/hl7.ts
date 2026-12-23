@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isValidCalendarDate } from './typeschema/validation';
+
 export const AckCode = {
   /** AA - Application Accept */
   AA: 'AA',
@@ -877,16 +879,14 @@ export function parseHl7DateTime(hl7DateTime: string | undefined, options?: Hl7D
   const second = parseIntOrDefault(main.slice(12, 14), 0);
   const millisecond = fraction ? Math.round((Number(`0.${fraction}`) || 0) * 1000) : 0;
 
-  let date = new Date(Date.UTC(year, month, day, hour, minute, second, millisecond));
-
-  // Date.UTC rolls an out of range part over into the next one, e.g. month 13 into the next year
-  const [y, m, d, h, min, s] = date
-    .toISOString()
-    .split(/[-T:.]/)
-    .map(Number);
-  if (y !== year || m !== month + 1 || d !== day || h !== hour || min !== minute || s !== second) {
+  // Date.UTC would roll an out of range part over into the next one, and reads years 0-99 as 1900-1999
+  const calendarDate = `${main.slice(0, 4)}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const inRange = year >= 100 && month >= 0 && month <= 11 && day >= 1 && hour <= 23 && minute <= 59 && second <= 59;
+  if (!inRange || !isValidCalendarDate(calendarDate)) {
     return undefined;
   }
+
+  let date = new Date(Date.UTC(year, month, day, hour, minute, second, millisecond));
 
   const tzOffset = parseTimeZoneOffset(offsetStr);
   if (tzOffset !== 0) {
