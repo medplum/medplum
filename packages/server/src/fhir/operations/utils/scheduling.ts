@@ -43,7 +43,7 @@ import { copyPaths, filterWithPaths, getPath, withPath } from '../../../util/wit
 import type { Repository } from '../../repo';
 import type { AnchoredAlignment } from './alignment';
 import { advanceToMinuteMark, alignmentFromParameters, eachDayOfInterval, isAlignedToGrid } from './alignment';
-import type { SchedulingParameters, WeekRepeat } from './scheduling-parameters';
+import type { SchedulingParameters, WeekOfMonth, WeekRepeat } from './scheduling-parameters';
 import { getHealthcareServiceSchedulingParameters, getScheduleSchedulingParameters } from './scheduling-parameters';
 import { uniqueOn } from './terminology';
 
@@ -56,12 +56,27 @@ const dayNames: DayOfWeek[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 
 // boundary the way ISO week numbers do in 53-week years.
 const WEEK_EPOCH = Temporal.PlainDate.from('1970-01-05');
 
-function isInRepeatedWeek(day: Temporal.ZonedDateTime, weeks: WeekRepeat | undefined): boolean {
-  if (!weeks) {
-    return true;
+const NTH_OCCURRENCE: Record<Exclude<WeekOfMonth, 'last'>, number> = { first: 1, second: 2, third: 3, fourth: 4 };
+
+function isInSelectedWeek(
+  day: Temporal.ZonedDateTime,
+  availability: { weeks?: WeekRepeat; weeksOfMonth?: WeekOfMonth[] }
+): boolean {
+  if (availability.weeks) {
+    const weekCount = Math.floor(day.toPlainDate().since(WEEK_EPOCH).days / 7);
+    return weekCount % availability.weeks.interval === availability.weeks.offset;
   }
-  const weekCount = Math.floor(day.toPlainDate().since(WEEK_EPOCH).days / 7);
-  return weekCount % weeks.interval === weeks.offset;
+  if (availability.weeksOfMonth) {
+    // Days 1-7 hold each weekday's first occurrence, 8-14 its second, and so on
+    const occurrence = Math.ceil(day.day / 7);
+    for (const weekOfMonth of availability.weeksOfMonth) {
+      if (weekOfMonth === 'last' ? day.day + 7 > day.daysInMonth : NTH_OCCURRENCE[weekOfMonth] === occurrence) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return true;
 }
 
 function hasMatchingServiceType(slot: Slot, concepts: readonly CodeableConcept[]): boolean {
@@ -160,9 +175,7 @@ export function resolveAvailability(
     const dayOfWeek = dayNames[dayStart.dayOfWeek];
     return schedulingParameters
       .get('availability')
-      .filter(
-        (availability) => availability.dayOfWeek.includes(dayOfWeek) && isInRepeatedWeek(dayStart, availability.weeks)
-      )
+      .filter((availability) => availability.dayOfWeek.includes(dayOfWeek) && isInSelectedWeek(dayStart, availability))
       .map((availability) => {
         const [sH, sM, sS] = availability.availableStartTime.split(':').map(Number);
         const [eH, eM, eS] = availability.availableEndTime.split(':').map(Number);

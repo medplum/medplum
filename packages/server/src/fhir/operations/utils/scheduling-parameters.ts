@@ -62,6 +62,7 @@ type AvailabilityR4AvailableTime = {
     | { url: 'availableEndTime'; valueTime: WallClockTime }
     | { url: 'weekInterval'; valuePositiveInt: number }
     | { url: 'weekOffset'; valueUnsignedInt: number }
+    | { url: 'nthWeekOfMonth'; valueCode: WeekOfMonth }
   )[];
 };
 
@@ -99,11 +100,16 @@ type AlignmentAnchor = (typeof ALIGNMENT_ANCHORS)[number];
 // Repeats every `interval` weeks, on the weeks whose count since `WEEK_EPOCH` leaves `offset`.
 export type WeekRepeat = { interval: number; offset: number };
 
+// R5's `week-of-month` codes. Each names the Nth occurrence of a weekday in its month.
+const WEEKS_OF_MONTH = ['first', 'second', 'third', 'fourth', 'last'] as const;
+export type WeekOfMonth = (typeof WEEKS_OF_MONTH)[number];
+
 type SchedulingParametersAvailability = {
   dayOfWeek: DayOfWeek[];
   availableStartTime: WallClockTime;
   availableEndTime: WallClockTime;
   weeks?: WeekRepeat;
+  weeksOfMonth?: WeekOfMonth[];
 };
 
 type BaseSchedulingParameters = {
@@ -281,14 +287,50 @@ function extractWeekRepeat(availTime: WithPath<Extension>): WeekRepeat | undefin
   return { interval: interval.valuePositiveInt, offset: offsetValue };
 }
 
+function extractWeeksOfMonth(availTime: WithPath<Extension>): WeekOfMonth[] | undefined {
+  const extensions = getExtensions(availTime, 'nthWeekOfMonth');
+  if (extensions.length === 0) {
+    return undefined;
+  }
+  const weeksOfMonth: WeekOfMonth[] = [];
+  for (const ext of extensions) {
+    assertExtensionCode(ext);
+    if (!WEEKS_OF_MONTH.includes(ext.valueCode as WeekOfMonth)) {
+      throw new OperationOutcomeError(
+        badRequest(`nthWeekOfMonth must be one of ${WEEKS_OF_MONTH.join(', ')}`, getPath(ext))
+      );
+    }
+    weeksOfMonth.push(ext.valueCode as WeekOfMonth);
+  }
+  return weeksOfMonth;
+}
+
+function extractWeekSelection(
+  availTime: WithPath<Extension>
+): Pick<SchedulingParametersAvailability, 'weeks' | 'weeksOfMonth'> {
+  const weeks = extractWeekRepeat(availTime);
+  const weeksOfMonth = extractWeeksOfMonth(availTime);
+  if (weeks && weeksOfMonth) {
+    throw new OperationOutcomeError(
+      badRequest('availableTime may set weekInterval or nthWeekOfMonth, not both', getPath(availTime))
+    );
+  }
+  if (weeks) {
+    return { weeks };
+  }
+  if (weeksOfMonth) {
+    return { weeksOfMonth };
+  }
+  return {};
+}
+
 // Convert a single availability extension into SchedulingParametersAvailability entries.
 // notAvailableTime sub-extensions are ignored for now.
 function extractAvailabilityR4(ext: WithPath<Extension>): SchedulingParametersAvailability[] {
   // Intentionally ignored for now: any subextensions with URL `notAvailableTime`
   return getExtensions(ext, 'availableTime')
     .map((availTime) => {
-      const weekRepeat = extractWeekRepeat(availTime);
-      const weeks = weekRepeat ? { weeks: weekRepeat } : {};
+      const weeks = extractWeekSelection(availTime);
       const dayOfWeek = getExtensions(availTime, 'daysOfWeek').map((e) => {
         assertExtensionCode(e);
         if (!isDayOfWeek(e.valueCode)) {

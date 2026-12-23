@@ -30,7 +30,7 @@ import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import type { SystemRepository } from '../../fhir/repo';
 import { addTestClient, createTestProject } from '../../test.setup';
-import type { SchedulingParametersExtensionExtension } from './utils/scheduling-parameters';
+import type { SchedulingParametersExtensionExtension, WeekOfMonth } from './utils/scheduling-parameters';
 
 const app = express();
 const request = supertest(app);
@@ -458,6 +458,51 @@ describe('Appointment/$find', () => {
     // ISO weeks 2026-W53 (Dec 28) and 2027-W01 (Jan 4) are both odd; the epoch count still alternates
     expect(await findStarts(genericVisit)).toEqual(['2026-12-21T14:00:00.000Z', '2027-01-04T14:00:00.000Z']);
     expect(await findStarts(officeVisit)).toEqual(['2026-12-28T14:00:00.000Z', '2027-01-11T14:00:00.000Z']);
+  });
+
+  test('nthWeekOfMonth offers only that occurrence of the weekday each month', async () => {
+    const thursdayMorning = (nthWeekOfMonth: WeekOfMonth): SchedulingParametersExtensionExtension => ({
+      url: 'availability',
+      extension: [
+        {
+          url: 'availableTime',
+          extension: [
+            { url: 'daysOfWeek', valueCode: 'thu' },
+            { url: 'availableStartTime', valueTime: '09:00:00' },
+            { url: 'availableEndTime', valueTime: '10:00:00' },
+            { url: 'nthWeekOfMonth', valueCode: nthWeekOfMonth },
+          ],
+        },
+      ],
+    });
+    const schedule = await makeSchedule([
+      { service: genericVisit, availability: thursdayMorning('third') },
+      { service: officeVisit, availability: thursdayMorning('last') },
+    ]);
+
+    const findStarts = async (
+      service: WithId<HealthcareService>,
+      start: string,
+      end: string
+    ): Promise<(string | undefined)[] | undefined> => {
+      const response = await makeRequest({
+        start,
+        end,
+        'service-type-reference': `HealthcareService/${service.id}`,
+        schedule: `Schedule/${schedule.id}`,
+      });
+      expect(response).toHaveStatus(200);
+      return (response.body as Bundle<Appointment>).entry?.map((entry) => entry.resource?.start);
+    };
+    const january = ['2027-01-01T00:00:00-05:00', '2027-02-01T00:00:00-05:00'] as const;
+    const april = ['2027-04-01T00:00:00-04:00', '2027-05-01T00:00:00-04:00'] as const;
+
+    // 9am Eastern
+    expect(await findStarts(genericVisit, ...january)).toEqual(['2027-01-21T14:00:00.000Z']);
+    expect(await findStarts(genericVisit, ...april)).toEqual(['2027-04-15T13:00:00.000Z']);
+    expect(await findStarts(officeVisit, ...january)).toEqual(['2027-01-28T14:00:00.000Z']);
+    // April has five Thursdays: `last` is the 29th, not the fourth (22nd)
+    expect(await findStarts(officeVisit, ...april)).toEqual(['2027-04-29T13:00:00.000Z']);
   });
 
   test('no overlapping availability returns empty bundle', async () => {
