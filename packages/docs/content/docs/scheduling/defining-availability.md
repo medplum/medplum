@@ -249,6 +249,12 @@ Entries that repeat weekly and on alternate weeks may sit side by side. This Sch
 
 `nthWeekOfMonth` may repeat: `first` and `third` give the first and third Thursdays. The codes are those of the R5 [`week-of-month`](https://hl7.org/fhir/R5/valueset-week-of-month.html) value set.
 
+Entries add to each other, and none can take hours away from another, so a weekly Tuesday entry still applies on the first Tuesday. To give one occurrence of a weekday different hours from the rest, give it its own entry, and list the other occurrences on a second entry. This Schedule offers afternoons on the first Tuesday of each month and mornings on its other Tuesdays:
+
+{{< code-example file="packages/examples/src/scheduling/defining-availability.ts" language="ts" blocks="firstTuesdaySchedule" >}}
+
+The second entry lists `last` as well as `fourth`, because a month's fifth Tuesday matches only `last`. In a month with four Tuesdays, the fourth matches both, and is offered once. If the first Tuesday only adds hours, such as a longer day, a weekly Tuesday entry and a `first` entry are enough.
+
 ##### On a HealthcareService
 
 The native `HealthcareService.availableTime` element can't hold these sub-extensions directly. Each entry instead carries one `https://medplum.com/fhir/StructureDefinition/SchedulingAvailableTimeWeeks` extension, holding the same `weekInterval`, `weekOffset` or `nthWeekOfMonth`:

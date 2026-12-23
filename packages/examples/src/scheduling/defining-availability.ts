@@ -356,6 +356,64 @@ const nthWeekdayService: HealthcareService =
   };
 // end-block nthWeekdayService
 
+// A Schedule with different hours on the first Tuesday of each month than on its other Tuesdays.
+const firstTuesdaySchedule: Schedule =
+  // start-block firstTuesdaySchedule
+  {
+    resourceType: 'Schedule',
+    id: 'dr-garcia-schedule',
+    comment: 'Dr. Garcia - Office Visit, afternoons on the first Tuesday, mornings on other Tuesdays',
+    actor: [{ reference: 'Practitioner/dr-garcia' }],
+    serviceType: [
+      {
+        coding: [{ code: 'office-visit' }],
+        extension: [
+          {
+            url: 'https://medplum.com/fhir/service-type-reference',
+            valueReference: { reference: 'HealthcareService/23c3f1cc-4f55-4990-9775-511b02487e7e' },
+          },
+        ],
+      },
+    ],
+    extension: [
+      {
+        url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+        extension: [
+          { url: 'service', valueReference: { reference: 'HealthcareService/23c3f1cc-4f55-4990-9775-511b02487e7e' } },
+          {
+            url: 'availability',
+            extension: [
+              {
+                // the first Tuesday: afternoon only
+                url: 'availableTime',
+                extension: [
+                  { url: 'daysOfWeek', valueCode: 'tue' },
+                  { url: 'availableStartTime', valueTime: '13:00:00' },
+                  { url: 'availableEndTime', valueTime: '17:00:00' },
+                  { url: 'nthWeekOfMonth', valueCode: 'first' },
+                ],
+              },
+              {
+                // every other Tuesday: `last` covers a fifth Tuesday, which `fourth` doesn't
+                url: 'availableTime',
+                extension: [
+                  { url: 'daysOfWeek', valueCode: 'tue' },
+                  { url: 'availableStartTime', valueTime: '09:00:00' },
+                  { url: 'availableEndTime', valueTime: '12:00:00' },
+                  { url: 'nthWeekOfMonth', valueCode: 'second' },
+                  { url: 'nthWeekOfMonth', valueCode: 'third' },
+                  { url: 'nthWeekOfMonth', valueCode: 'fourth' },
+                  { url: 'nthWeekOfMonth', valueCode: 'last' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+// end-block firstTuesdaySchedule
+
 // A HealthcareService that defines shared scheduling parameters for an appointment type.
 const healthcareServiceServiceLevel: HealthcareService =
   // start-block healthcareServiceServiceLevel
@@ -1267,6 +1325,7 @@ console.log(
   scheduleAvailability,
   alternatingWeeksSchedule,
   nthWeekdayService,
+  firstTuesdaySchedule,
   healthcareServiceServiceLevel,
   scheduleServiceTypeLink,
   scheduleAllServiceTypes,
