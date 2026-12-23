@@ -25,6 +25,7 @@ import type {
   Project,
   ProjectMembership,
   ProjectMembershipAccess,
+  ProjectMembershipAccessParameter,
   Reference,
   Resource,
 } from '@medplum/fhirtypes';
@@ -37,6 +38,7 @@ import type { SystemRepository } from './repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from './repo';
 import { PLACEHOLDER_SHARD_ID } from './sharding';
 import { applySmartScopes, parseSmartScopes } from './smart';
+import { escapeRegexString } from './token-column';
 
 export type PopulatedAccessPolicy = AccessPolicy & { resource: AccessPolicyResource[] };
 
@@ -354,21 +356,76 @@ async function buildAccessPolicyResources(
     }
   }
 
-  const params = access.parameter || [];
+  const params = [...(access.parameter ?? EMPTY)];
   params.push({ name: 'profile', valueReference: profile });
   if (!params.some((p) => p.name === 'patient')) {
     params.push({ name: 'patient', valueReference: profile });
   }
-  let json = JSON.stringify(original);
+  return substituteParameters(original, params);
+}
+
+/**
+ * Replaces each `%name` and `%name.id` variable in the strings of an access policy with its parameter's value.
+ *
+ * A variable matches a whole parameter name only, so `%pat` never matches inside `%patient`. Values are inserted in
+ * one pass, into strings only, so a value is kept as literal text and never substituted into again.
+ * When a name repeats, the first parameter with a value is used.
+ * @param value - The access policy, or part of one.
+ * @param params - The parameters.
+ * @returns A copy of the value with the variables replaced.
+ */
+function substituteParameters<T>(value: T, params: ProjectMembershipAccessParameter[]): T {
+  const byName = new Map<string, ProjectMembershipAccessParameter>();
+  const names: string[] = [];
   for (const param of params) {
-    if (param.valueString) {
-      json = json.replaceAll(`%${param.name}`, param.valueString);
-    } else if (param.valueReference) {
-      json = json.replaceAll(`%${param.name}.id`, resolveId(param.valueReference) as string);
-      json = json.replaceAll(`%${param.name}`, param.valueReference.reference as string);
+    if (!byName.has(param.name) && (param.valueString || param.valueReference)) {
+      byName.set(param.name, param);
+      names.push(escapeRegexString(param.name));
     }
   }
-  return JSON.parse(json) as AccessPolicy;
+  if (names.length === 0) {
+    return structuredClone(value);
+  }
+
+  // Longest first, so that a name is preferred over a name it starts with
+  names.sort((a, b) => b.length - a.length);
+  const variable = new RegExp(`%(${names.join('|')})(\\.id)?(?![A-Za-z0-9_])`, 'g');
+  return substituteStrings(value, (text) =>
+    text.replaceAll(variable, (_match, name: string, idSuffix: string | undefined) => {
+      const param = byName.get(name) as ProjectMembershipAccessParameter;
+      if (param.valueString) {
+        return param.valueString + (idSuffix ?? '');
+      }
+      return String(idSuffix ? resolveId(param.valueReference) : param.valueReference?.reference);
+    })
+  ) as T;
+}
+
+/**
+ * Copies a JSON value, replacing every string in it. Object keys are kept.
+ * @param value - The JSON value.
+ * @param replace - Returns the replacement for a string.
+ * @returns The copy.
+ */
+function substituteStrings(value: unknown, replace: (text: string) => string): unknown {
+  if (typeof value === 'string') {
+    return replace(value);
+  }
+  if (Array.isArray(value)) {
+    const result: unknown[] = [];
+    for (const item of value) {
+      result.push(substituteStrings(item, replace));
+    }
+    return result;
+  }
+  if (value && typeof value === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      result[key] = substituteStrings(item, replace);
+    }
+    return result;
+  }
+  return value;
 }
 
 /**
