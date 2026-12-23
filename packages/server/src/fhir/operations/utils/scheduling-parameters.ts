@@ -388,6 +388,23 @@ function extractAvailabilitySource(availabilityExts: WithPath<Extension>[]): Ava
   return ext.valueCode;
 }
 
+// A Schedule's own availability: its hours, none under `slots-only`, or undefined to follow the HealthcareService.
+function extractScheduleAvailability(
+  availabilityExts: WithPath<Extension>[]
+): SchedulingParametersAvailability[] | undefined {
+  const hours = availabilityExts.flatMap(extractAvailabilityR4);
+  const source = extractAvailabilitySource(availabilityExts);
+  if (source === 'slots-only') {
+    return [];
+  }
+  if (source === 'recurring' && !hours.length) {
+    throw new OperationOutcomeError(
+      badRequest("Availability source 'recurring' requires availableTime with hours", getPath(availabilityExts[0]))
+    );
+  }
+  return hours.length ? hours : undefined;
+}
+
 function extractSlotCapacity(ext: WithPath<Extension>): number {
   assertExtensionPositiveInt(ext);
   return ext.valuePositiveInt;
@@ -548,19 +565,11 @@ export function getScheduleSchedulingParameters(
   // The "availability" sub-extension uses format that mirrors
   // `HealthcareService.availableTime` attribute. When Medplum moves to FHIR
   // R5+, this can use the native `Availability` Metadata type instead.
-  const availabilityExt = getExtensions(extension, 'availability');
-  const hours = availabilityExt.flatMap(extractAvailabilityR4);
-  const availabilitySource = extractAvailabilitySource(availabilityExt);
-  if (availabilitySource === 'recurring' && !hours.length) {
-    throw new OperationOutcomeError(
-      badRequest("Availability source 'recurring' requires availableTime with hours", getPath(availabilityExt[0]))
-    );
-  }
-  const availability = availabilitySource === 'slots-only' ? [] : hours;
+  const availability = extractScheduleAvailability(getExtensions(extension, 'availability'));
 
   const layer = withPath(
     {
-      ...((availabilitySource || availability.length) && { availability }),
+      ...(availability && { availability }),
       ...(durationExt && { duration: extensionDurationToMinutes(durationExt) }),
       ...(bufferBeforeExt && { bufferBefore: extensionDurationToMinutes(bufferBeforeExt) }),
       ...(bufferAfterExt && { bufferAfter: extensionDurationToMinutes(bufferAfterExt) }),
