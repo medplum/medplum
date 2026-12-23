@@ -76,6 +76,8 @@ The same applies to `--dangerously-allow-all-scripts`. It runs every dependency 
 
 npm 12 does not run dependency install scripts (`preinstall`, `install`, `postinstall`, and implicit `node-gyp` builds) unless the project allows them. An install script runs arbitrary code on every developer machine and CI runner that installs the package, so it is a common way to attack the supply chain.
 
+npm 11.18.0 and later obey the same policy because `.npmrc` sets `strict-allow-scripts=true`. The server Docker image uses the npm that ships with its Node base image. Older npm versions ignore `allowScripts` and run every install script, so `engines.npm` in the root `package.json` sets 11.18.0 as the minimum. The Docker build runs `npm ci --engine-strict`, which fails when its npm is older.
+
 The `allowScripts` field in the root `package.json` records the decision for each dependency that has an install script:
 
 - `"name": false` denies the scripts of every version of the package. Use it when the runtime does not use what the script makes. For example, the package already ships prebuilt binaries for the platforms that Medplum supports, or the script only prints a message.
