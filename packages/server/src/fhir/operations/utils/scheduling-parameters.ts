@@ -60,6 +60,8 @@ type AvailabilityR4AvailableTime = {
     | { url: 'allDay'; valueBoolean: boolean }
     | { url: 'availableStartTime'; valueTime: WallClockTime }
     | { url: 'availableEndTime'; valueTime: WallClockTime }
+    | { url: 'weekInterval'; valuePositiveInt: number }
+    | { url: 'weekOffset'; valueUnsignedInt: number }
   )[];
 };
 
@@ -94,10 +96,14 @@ export type SchedulingParametersExtension = {
 const ALIGNMENT_ANCHORS = ['midnight', 'availability-start'] as const;
 type AlignmentAnchor = (typeof ALIGNMENT_ANCHORS)[number];
 
+// Repeats every `interval` weeks, on the weeks whose count since `WEEK_EPOCH` leaves `offset`.
+export type WeekRepeat = { interval: number; offset: number };
+
 type SchedulingParametersAvailability = {
   dayOfWeek: DayOfWeek[];
   availableStartTime: WallClockTime;
   availableEndTime: WallClockTime;
+  weeks?: WeekRepeat;
 };
 
 type BaseSchedulingParameters = {
@@ -248,12 +254,41 @@ export function extractCommonParameters(
   };
 }
 
+function extractWeekRepeat(availTime: WithPath<Extension>): WeekRepeat | undefined {
+  const interval = atMostOne(getExtensions(availTime, 'weekInterval'), 'availability.availableTime.weekInterval');
+  const offset = atMostOne(getExtensions(availTime, 'weekOffset'), 'availability.availableTime.weekOffset');
+  if (!interval) {
+    if (offset) {
+      throw new OperationOutcomeError(badRequest('weekOffset requires weekInterval', getPath(offset)));
+    }
+    return undefined;
+  }
+  assertExtensionPositiveInt(interval);
+  if (interval.valuePositiveInt !== 2) {
+    throw new OperationOutcomeError(badRequest('weekInterval must be 2', getPath(interval)));
+  }
+  const offsetValue = offset ? offset.valueUnsignedInt : 0;
+  if (
+    offsetValue === undefined ||
+    !Number.isInteger(offsetValue) ||
+    offsetValue < 0 ||
+    offsetValue >= interval.valuePositiveInt
+  ) {
+    throw new OperationOutcomeError(
+      badRequest('weekOffset must be an unsignedInt less than weekInterval', getPath(offset ?? interval))
+    );
+  }
+  return { interval: interval.valuePositiveInt, offset: offsetValue };
+}
+
 // Convert a single availability extension into SchedulingParametersAvailability entries.
 // notAvailableTime sub-extensions are ignored for now.
 function extractAvailabilityR4(ext: WithPath<Extension>): SchedulingParametersAvailability[] {
   // Intentionally ignored for now: any subextensions with URL `notAvailableTime`
   return getExtensions(ext, 'availableTime')
     .map((availTime) => {
+      const weekRepeat = extractWeekRepeat(availTime);
+      const weeks = weekRepeat ? { weeks: weekRepeat } : {};
       const dayOfWeek = getExtensions(availTime, 'daysOfWeek').map((e) => {
         assertExtensionCode(e);
         if (!isDayOfWeek(e.valueCode)) {
@@ -278,7 +313,12 @@ function extractAvailabilityR4(ext: WithPath<Extension>): SchedulingParametersAv
           // Note that we don't use a sentinel value like `23:59:59`, as we
           // don't want to introduce a 1sec gap in availability; some events
           // are scheduled to cross that boundary.
-          return { dayOfWeek, availableStartTime: '00:00:00' as const, availableEndTime: '00:00:00' as const };
+          return {
+            dayOfWeek,
+            availableStartTime: '00:00:00' as const,
+            availableEndTime: '00:00:00' as const,
+            ...weeks,
+          };
         }
       }
 
@@ -302,6 +342,7 @@ function extractAvailabilityR4(ext: WithPath<Extension>): SchedulingParametersAv
           dayOfWeek,
           availableStartTime: start.valueTime as WallClockTime,
           availableEndTime: end.valueTime as WallClockTime,
+          ...weeks,
         };
       }
 

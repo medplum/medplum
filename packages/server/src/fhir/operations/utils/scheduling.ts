@@ -34,6 +34,7 @@ import type {
   Slot,
 } from '@medplum/fhirtypes';
 import assert from 'node:assert';
+import { Temporal } from 'temporal-polyfill';
 import type { Interval } from '../../../util/date';
 import { addMinutes, areIntervalsOverlapping, clamp, earliest, latest } from '../../../util/date';
 import type { LayeredDict } from '../../../util/layereddict';
@@ -42,7 +43,7 @@ import { copyPaths, filterWithPaths, getPath, withPath } from '../../../util/wit
 import type { Repository } from '../../repo';
 import type { AnchoredAlignment } from './alignment';
 import { advanceToMinuteMark, alignmentFromParameters, eachDayOfInterval, isAlignedToGrid } from './alignment';
-import type { SchedulingParameters } from './scheduling-parameters';
+import type { SchedulingParameters, WeekRepeat } from './scheduling-parameters';
 import { getHealthcareServiceSchedulingParameters, getScheduleSchedulingParameters } from './scheduling-parameters';
 import { uniqueOn } from './terminology';
 
@@ -50,6 +51,18 @@ import { uniqueOn } from './terminology';
 // (Date#getDay() uses zero-based indexing and Temporal#dayOfWeek uses one-based indexing)
 type DayOfWeek = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 const dayNames: DayOfWeek[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
+// A Monday. Alternating weeks count whole weeks from here, so the count never repeats at a year
+// boundary the way ISO week numbers do in 53-week years.
+const WEEK_EPOCH = Temporal.PlainDate.from('1970-01-05');
+
+function isInRepeatedWeek(day: Temporal.ZonedDateTime, weeks: WeekRepeat | undefined): boolean {
+  if (!weeks) {
+    return true;
+  }
+  const weekCount = Math.floor(day.toPlainDate().since(WEEK_EPOCH).days / 7);
+  return weekCount % weeks.interval === weeks.offset;
+}
 
 function hasMatchingServiceType(slot: Slot, concepts: readonly CodeableConcept[]): boolean {
   const serviceType = slot.serviceType ?? [];
@@ -147,7 +160,9 @@ export function resolveAvailability(
     const dayOfWeek = dayNames[dayStart.dayOfWeek];
     return schedulingParameters
       .get('availability')
-      .filter((availability) => availability.dayOfWeek.includes(dayOfWeek))
+      .filter(
+        (availability) => availability.dayOfWeek.includes(dayOfWeek) && isInRepeatedWeek(dayStart, availability.weeks)
+      )
       .map((availability) => {
         const [sH, sM, sS] = availability.availableStartTime.split(':').map(Number);
         const [eH, eM, eS] = availability.availableEndTime.split(':').map(Number);

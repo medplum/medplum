@@ -422,6 +422,44 @@ describe('Appointment/$find', () => {
     ]);
   });
 
+  test('alternating weeks keep alternating across a 53-week ISO year', async () => {
+    // Mondays 9-10am, on the even or odd weeks counted from the epoch
+    const mondayMorning = (weekOffset: number): SchedulingParametersExtensionExtension => ({
+      url: 'availability',
+      extension: [
+        {
+          url: 'availableTime',
+          extension: [
+            { url: 'daysOfWeek', valueCode: 'mon' },
+            { url: 'availableStartTime', valueTime: '09:00:00' },
+            { url: 'availableEndTime', valueTime: '10:00:00' },
+            { url: 'weekInterval', valuePositiveInt: 2 },
+            { url: 'weekOffset', valueUnsignedInt: weekOffset },
+          ],
+        },
+      ],
+    });
+    const schedule = await makeSchedule([
+      { service: genericVisit, availability: mondayMorning(0) },
+      { service: officeVisit, availability: mondayMorning(1) },
+    ]);
+
+    const findStarts = async (service: WithId<HealthcareService>): Promise<(string | undefined)[] | undefined> => {
+      const response = await makeRequest({
+        start: '2026-12-21T00:00:00-05:00',
+        end: '2027-01-12T00:00:00-05:00',
+        'service-type-reference': `HealthcareService/${service.id}`,
+        schedule: `Schedule/${schedule.id}`,
+      });
+      expect(response).toHaveStatus(200);
+      return (response.body as Bundle<Appointment>).entry?.map((entry) => entry.resource?.start);
+    };
+
+    // ISO weeks 2026-W53 (Dec 28) and 2027-W01 (Jan 4) are both odd; the epoch count still alternates
+    expect(await findStarts(genericVisit)).toEqual(['2026-12-21T14:00:00.000Z', '2027-01-04T14:00:00.000Z']);
+    expect(await findStarts(officeVisit)).toEqual(['2026-12-28T14:00:00.000Z', '2027-01-11T14:00:00.000Z']);
+  });
+
   test('no overlapping availability returns empty bundle', async () => {
     // Schedule A: Monday+Tuesday only; Schedule B: Friday only — no shared days
     const scheduleA = await makeSchedule(
