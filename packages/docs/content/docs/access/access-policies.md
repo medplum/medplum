@@ -389,7 +389,14 @@ One `access` entry can list the same parameter name more than once. Each value g
 
 Only one name can repeat in an entry. An entry that pairs values of two parameters, such as one organization with one care team, must stay a separate entry for each pair; otherwise every combination would be granted. A membership that repeats two names is rejected.
 
-To keep searches fast for users with many values, Medplum combines the values into one rule when that is certain to grant the same access: every rule that uses the variable takes it as the whole value of `_id` (`Patient?_id=%patient.id`) or `_compartment` (`Observation?_compartment=%patient`), every value is a `Type/id` reference, and no two rules for the same resource type differ in anything but their criteria. Otherwise Medplum applies the policy once for each value, exactly as it would separate entries.
+To keep searches fast for users with many values, Medplum combines the values into one rule when that is certain to grant the same access. That needs all of the following:
+
+- The variable appears only in `criteria`, never in another part of the policy such as `hiddenFields`, `writeConstraint`, the policy `compartment` or an `ipAccessRule`.
+- In each criteria, the variable is the whole value of one `_id` or `_compartment` parameter: `Patient?_id=%patient.id`, `Observation?_compartment=%patient` or `Observation?_compartment=%patient.id`.
+- Every value is a reference whose id is a UUID, such as `Patient/<uuid>`. For `_compartment=%patient`, a `valueString` such as `Patient/<uuid>` also works.
+- No two rules for the same resource type differ in anything but their criteria. A `*` rule counts as every resource type.
+
+Otherwise Medplum applies the policy once for each value, exactly as it would separate entries.
 
 Some common use cases for parameterized policies include:
 
@@ -627,7 +634,7 @@ At login, Medplum replaces every `%patient` in the policy. A parameter named `pa
 
 If that parameter is missing, `%patient` falls back to the user's profile. That is the right value for a Patient, whose profile is the patient, so the default Patient policy needs no parameter. It is the wrong value for a RelatedPerson: `%patient` would be the RelatedPerson, and the criteria would not match the patient's compartment.
 
-A caregiver of more than one patient gets one `access` entry per patient, each with its own `patient` parameter and the same policy, or one entry that [repeats](#repeated-parameters) the `patient` parameter. Each caregiver has their own membership, so several caregivers of one patient are several memberships.
+A caregiver of more than one patient gets one `access` entry per patient, each with its own `patient` parameter and the same policy, or one entry that [repeats](#repeated-parameters) the `patient` parameter. The default Patient and RelatedPerson policies use `%patient` in write constraints, so Medplum applies them once per patient either way: repeating the parameter grants the same access but is not faster. Each caregiver has their own membership, so several caregivers of one patient are several memberships.
 
 #### 3. Pass the Patient when you invite
 

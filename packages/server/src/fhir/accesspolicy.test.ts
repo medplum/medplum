@@ -2452,8 +2452,8 @@ describe('AccessPolicy', () => {
         telecom: [{ system: 'phone', value: '2' }],
         link: [{ other: createReference(a), type: 'seealso' }],
       });
-      const victim = await adminRepo.createResource<Patient>({ resourceType: 'Patient' });
-      const resources: WithId<Patient | Observation | RiskAssessment>[] = [a, b, victim];
+      const unrelated = await adminRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const resources: WithId<Patient | Observation | RiskAssessment>[] = [a, b, unrelated];
       const dates = ['2020-01-01', '2021-01-01', '2022-01-01'];
       for (let i = 0; i < 3; i++) {
         resources.push(
@@ -2477,12 +2477,14 @@ describe('AccessPolicy', () => {
         );
       }
 
-      // What a user can search and read, with one entry per value or with every value in one entry
+      type LoginOptions = { admin?: boolean; scope?: string };
+      // What a user can search, read, update and create, with one entry per value or with every value in one entry
       const outcomes = async (
         policy: WithId<AccessPolicy>,
         parameter: ProjectMembershipAccessParameter[],
-        separate: boolean
-      ): Promise<string[]> => {
+        separate: boolean,
+        { admin, scope }: LoginOptions = {}
+      ): Promise<{ rules: number; found: number; result: string[] }> => {
         const access: ProjectMembershipAccess[] = [];
         if (separate) {
           for (const param of parameter) {
@@ -2491,31 +2493,38 @@ describe('AccessPolicy', () => {
         } else {
           access.push({ policy: createReference(policy), parameter });
         }
+        const membership: WithId<ProjectMembership> = {
+          resourceType: 'ProjectMembership',
+          id: randomUUID(),
+          user: { reference: 'User/' + randomUUID() },
+          project: createReference(testProject),
+          profile: { reference: 'Practitioner/' + randomUUID() },
+          admin,
+          access,
+        };
         let repo: Repository;
+        let rules: number;
         try {
+          rules = (await buildAccessPolicy(membership)).resource.length;
           repo = await getRepoForLogin({
-            login: { resourceType: 'Login' } as Login,
-            membership: {
-              resourceType: 'ProjectMembership',
-              id: randomUUID(),
-              user: { reference: 'User/' + randomUUID() },
-              project: createReference(testProject),
-              profile: { reference: 'Practitioner/' + randomUUID() },
-              access,
-            },
+            login: { resourceType: 'Login', scope } as Login,
+            membership,
             project: testProject,
             userConfig: {} as UserConfiguration,
+            smartAppLaunch: { resourceType: 'SmartAppLaunch', id: randomUUID(), patient: createReference(a) },
           });
         } catch (err) {
-          return ['login: ' + normalizeErrorString(err)];
+          return { rules: 0, found: 0, result: ['login: ' + normalizeErrorString(err)] };
         }
+        let found = 0;
         const result: string[] = [];
         for (const resourceType of ['Patient', 'Observation', 'RiskAssessment'] as const) {
           try {
             const ids: string[] = [];
-            for (const found of await repo.searchResources({ resourceType, count: 1000 })) {
-              ids.push(found.id);
+            for (const resource of await repo.searchResources({ resourceType, count: 1000 })) {
+              ids.push(resource.id);
             }
+            found += ids.length;
             result.push(`${resourceType}: ${ids.sort().join(',')}`);
           } catch (err) {
             result.push(`${resourceType}: ${normalizeErrorString(err)}`);
@@ -2523,12 +2532,40 @@ describe('AccessPolicy', () => {
         }
         for (const resource of resources) {
           try {
-            result.push(JSON.stringify(await repo.readResource(resource.resourceType, resource.id)));
+            result.push(
+              JSON.stringify({ ...(await repo.readResource(resource.resourceType, resource.id)), meta: undefined })
+            );
           } catch (err) {
             result.push(normalizeErrorString(err));
           }
         }
-        return result;
+        for (const resource of resources) {
+          const stored = await adminRepo.readReference(createReference(resource));
+          let updated = 'updated';
+          try {
+            await repo.updateResource({ ...stored, identifier: [{ value: 'updated' }] });
+          } catch (err) {
+            updated = normalizeErrorString(err);
+          }
+          const after = await adminRepo.readReference(createReference(resource));
+          result.push(`${updated}: ${JSON.stringify(after.identifier)}`);
+          await adminRepo.updateResource(stored);
+        }
+        for (const patient of [a, b, unrelated]) {
+          try {
+            const created = await repo.createResource<Observation>({
+              resourceType: 'Observation',
+              status: 'final',
+              code: { text: 'created' },
+              subject: createReference(patient),
+            });
+            await adminRepo.deleteResource('Observation', created.id);
+            result.push('created');
+          } catch (err) {
+            result.push(normalizeErrorString(err));
+          }
+        }
+        return { rules, found, result };
       };
 
       const ref = (resource: WithId<Patient | Observation>): ProjectMembershipAccessParameter => ({
@@ -2536,21 +2573,33 @@ describe('AccessPolicy', () => {
         valueReference: createReference(resource),
       });
       const text = (name: string, valueString: string): ProjectMembershipAccessParameter => ({ name, valueString });
-      const cases: [AccessPolicyResource[], ProjectMembershipAccessParameter[]][] = [
+      const wildcard: AccessPolicyResource[] = [
+        { resourceType: '*', criteria: '*?_compartment=%patient', readonlyFields: ['identifier'] },
+      ];
+      // Rules, parameters, whether the values merge into one rule, and login options
+      const cases: [AccessPolicyResource[], ProjectMembershipAccessParameter[], boolean, LoginOptions?][] = [
         [
           [
-            { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id' },
-            { resourceType: 'Observation', criteria: 'Observation?_compartment=%patient' },
+            { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id', readonlyFields: ['identifier'] },
+            {
+              resourceType: 'Observation',
+              criteria: 'Observation?_compartment=%patient.id',
+              writeConstraint: [{ language: 'text/fhirpath', expression: 'identifier.empty()' }],
+            },
           ],
           [ref(a), ref(b)],
+          true,
         ],
-        // The first matching rule decides which fields are hidden
+        [wildcard, [ref(a), ref(b)], true],
+        [wildcard, [ref(a), ref(b)], true, { admin: true, scope: 'patient/*.rs user/*.cu' }],
+        // The first matching rule decides which fields are hidden, and b's link puts it in a's compartment too
         [
           [
             { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id' },
-            { resourceType: 'Patient', criteria: 'Patient?link=%patient', hiddenFields: ['telecom'] },
+            { resourceType: 'Patient', criteria: 'Patient?_compartment=%patient', hiddenFields: ['telecom'] },
           ],
           [ref(a), ref(b)],
+          false,
         ],
         [
           [
@@ -2558,40 +2607,53 @@ describe('AccessPolicy', () => {
             { resourceType: 'Observation', criteria: 'Observation?_compartment=%patient' },
           ],
           [ref(a), ref(b)],
+          false,
         ],
         // Values with search syntax in them
         [
           [{ resourceType: 'Observation', criteria: 'Observation?subject=%patient' }],
-          [text('patient', `Patient/nope\\,Patient/${victim.id}`), ref(a)],
+          [text('patient', `Patient/nope\\,Patient/${unrelated.id}`), ref(a)],
+          false,
         ],
         [
           [{ resourceType: 'Observation', criteria: 'Observation?subject=%patient' }],
           [
-            text('patient', `Patient/${victim.id}&_id=00000000-0000-0000-0000-000000000000`),
+            text('patient', `Patient/${unrelated.id}&_id=00000000-0000-0000-0000-000000000000`),
             text('patient', `Patient/${resources[5].id}`),
+            ref(a),
           ],
+          false,
         ],
         [
           [{ resourceType: 'Observation', criteria: 'Observation?_compartment=%patient' }],
-          [ref(a), text('patient', `Patient/${victim.id},Patient/${b.id}`)],
+          [ref(a), text('patient', `Patient/${unrelated.id}&_id=00000000-0000-0000-0000-000000000000`)],
+          false,
         ],
         // Parameters that do not OR a comma-separated list
         [
           [{ resourceType: 'RiskAssessment', criteria: 'RiskAssessment?probability=%p' }],
           [text('p', 'gt0.5'), text('p', '0.1')],
+          false,
         ],
         [
           [{ resourceType: 'RiskAssessment', criteria: 'RiskAssessment?probability=%p' }],
           [text('p', 'ne0.3'), text('p', '0.9')],
+          false,
         ],
         [
           [{ resourceType: 'Observation', criteria: 'Observation?date=%d' }],
           [text('d', dates[0]), text('d', dates[1])],
+          false,
         ],
       ];
-      for (const [rules, parameter] of cases) {
+      for (const [rules, parameter, merges, login] of cases) {
         const policy = await adminRepo.createResource<AccessPolicy>({ resourceType: 'AccessPolicy', resource: rules });
-        expect(await outcomes(policy, parameter, false)).toStrictEqual(await outcomes(policy, parameter, true));
+        const oneEntry = await outcomes(policy, parameter, false, login);
+        const separate = await outcomes(policy, parameter, true, login);
+        const label = JSON.stringify([rules, login]);
+        expect(oneEntry.result, label).toStrictEqual(separate.result);
+        expect(oneEntry.found, label).toBeGreaterThan(0);
+        expect(oneEntry.rules < separate.rules, label).toBe(merges);
       }
     }));
 
