@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isValidCalendarDate } from './typeschema/validation';
+
 export const AckCode = {
   /** AA - Application Accept */
   AA: 'AA',
@@ -849,18 +851,25 @@ export interface Hl7DateParseOptions {
  *
  * @param hl7DateTime - Date/time string.
  * @param options - Optional parsing options.
- * @returns The date in ISO-8601 format.
+ * @returns The date in ISO-8601 format, or undefined if the input is not a valid date/time.
  */
 export function parseHl7DateTime(hl7DateTime: string | undefined, options?: Hl7DateParseOptions): string | undefined {
   if (!hl7DateTime) {
     return undefined;
   }
 
+  const value = hl7DateTime.trim();
+
   // Split off the optional +/-ZZZZ suffix so it does not shift the fixed-position fields
-  const offsetIndex = hl7DateTime.search(/[+-]/);
-  const dateTime = offsetIndex === -1 ? hl7DateTime : hl7DateTime.slice(0, offsetIndex);
-  const offsetStr = offsetIndex === -1 ? options?.tzOffset : hl7DateTime.slice(offsetIndex);
+  const offsetIndex = value.search(/[+-]/);
+  const dateTime = offsetIndex === -1 ? value : value.slice(0, offsetIndex);
+  const offsetStr = offsetIndex === -1 ? options?.tzOffset : value.slice(offsetIndex);
   const [main, fraction] = dateTime.split('.');
+
+  // Anything else, such as the HL7 null value `""`, must not turn into a date
+  if (!/^\d{4,14}(\.\d+)?$/.test(dateTime) || (offsetStr && !/^[+-]\d{2}:?\d{2}$/.test(offsetStr))) {
+    return undefined;
+  }
 
   const year = parseIntOrDefault(main.slice(0, 4), 0);
   const month = parseIntOrDefault(main.slice(4, 6), 1) - 1; // Months are 0-indexed in JavaScript Date
@@ -869,6 +878,13 @@ export function parseHl7DateTime(hl7DateTime: string | undefined, options?: Hl7D
   const minute = parseIntOrDefault(main.slice(10, 12), 0);
   const second = parseIntOrDefault(main.slice(12, 14), 0);
   const millisecond = fraction ? Math.round((Number(`0.${fraction}`) || 0) * 1000) : 0;
+
+  // Date.UTC would roll an out of range part over into the next one, and reads years 0-99 as 1900-1999
+  const calendarDate = `${main.slice(0, 4)}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const inRange = year >= 100 && month >= 0 && month <= 11 && day >= 1 && hour <= 23 && minute <= 59 && second <= 59;
+  if (!inRange || !isValidCalendarDate(calendarDate)) {
+    return undefined;
+  }
 
   let date = new Date(Date.UTC(year, month, day, hour, minute, second, millisecond));
 

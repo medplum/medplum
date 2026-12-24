@@ -595,6 +595,35 @@ describe('Date time parsing', () => {
   ])('DTM precision %s', (hl7Date, expectedResult) => {
     expect(parseHl7DateTime(hl7Date)).toBe(expectedResult);
   });
+
+  test.each([
+    'abc',
+    '""',
+    ' ',
+    '202',
+    '00000000',
+    '20241301',
+    '20240100',
+    '20240230',
+    '20230229',
+    '2024011524',
+    '202401150960',
+    '20240115093060',
+    '2024-01-15',
+    '20240115093045+05',
+    '20240115093045-abcd',
+    '20240115093045.',
+    '20240115093045.abc',
+    '20240115093045.5e3',
+    '20240115093045.1.2',
+  ])('Undefined for invalid DTM %s', (hl7Date) => {
+    expect(parseHl7DateTime(hl7Date)).toBeUndefined();
+  });
+
+  test('Accepts a leap day and surrounding spaces', () => {
+    expect(parseHl7DateTime('20240229')).toBe('2024-02-29T00:00:00.000Z');
+    expect(parseHl7DateTime(' 20240115093045 ')).toBe('2024-01-15T09:30:45.000Z');
+  });
 });
 
 describe('Date time formatting', () => {
