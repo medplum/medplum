@@ -1,0 +1,28 @@
+/*
+ * Pill tabs that stick as their scroll area scrolls, shared by the task, claim and visit details.
+ * Put `.root` on the strip, with `data-stuck` set while it is stuck (see useStuck). The pills sit at xs, like the
+ * list header's, and never move; sticking only adds a shadow. The strip has no `top` of its own: `.inPaddedBody`
+ * gives it one, or the caller does.
+ */
+.root {
+  position: sticky;
+  z-index: 2;
+  padding: var(--mantine-spacing-xs);
+  background-color: var(--mantine-color-body);
+  transition: box-shadow 150ms ease;
+}
+
+.root[data-stuck] {
+  box-shadow: var(--mantine-shadow-sm);
+}
+
+/* For a strip inside a body padded by lg: sticky offsets count from inside the padding, so pull it up into it. */
+.inPaddedBody {
+  top: calc(var(--mantine-spacing-lg) * -1);
+  margin-inline: calc(var(--mantine-spacing-lg) * -1);
+}
+
+/* For a strip that opens the body, right under the header: pulled up over the body's top padding too. */
+.atTop {
+  margin-top: calc(var(--mantine-spacing-lg) * -1);
+}

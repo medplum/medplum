@@ -1,93 +1,82 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Stack, Title } from '@mantine/core';
-import { Document } from '@medplum/react';
 import type { JSX } from 'react';
-import { Outlet, useNavigate, useOutletContext, useParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { CandidBillingOrganizations } from '../../components/billing/CandidBillingOrganizations';
 import { CandidBillingPractitioners } from '../../components/billing/CandidBillingPractitioners';
-import { CandidDirectoryPayers } from '../../components/billing/CandidDirectoryPayers';
 import { CandidImportedPayers } from '../../components/billing/CandidImportedPayers';
-import type { CandidPayerDirectory } from '../../hooks/useCandidPayerDirectory';
+import { ChargeItemDefinitions } from '../../components/billing/ChargeItemDefinitions';
+import { FeeSchedulesList } from '../../components/billing/FeeSchedulesList';
+import { SettingsPage, SettingsPanel } from '../../components/settings/SettingsLayout';
 import { useCandidPayerDirectory } from '../../hooks/useCandidPayerDirectory';
-import { BILLING_SETTINGS_BASE_URL } from './settingsMenus';
 
 /**
- * The parent route of the billing settings pages. It owns the Candid payer directory so imports and search
- * results carry over between the Enrolled Payers and Payer Directory pages.
- * @returns The billing settings layout.
+ * The open resource lives in the `id` search param rather than the path, so the settings navbar link stays
+ * active while a modal is open and the modal survives a reload.
+ * @returns The open resource ID and a setter that updates the URL.
  */
-export function BillingSettingsLayout(): JSX.Element {
+function useResourceIdParam(): [string | undefined, (id?: string) => void] {
+  const [searchParams, setSearchParams] = useSearchParams();
+  return [searchParams.get('id') ?? undefined, (id) => setSearchParams(id ? { id } : {})];
+}
+
+export function BillingOrganizationsSettingsPage(): JSX.Element {
+  const [resourceId, setResourceId] = useResourceIdParam();
+  return (
+    <SettingsPage title="Billing Organizations" description="The organizations you bill under through Candid.">
+      <SettingsPanel>
+        <CandidBillingOrganizations resourceId={resourceId} onNavigate={setResourceId} />
+      </SettingsPanel>
+    </SettingsPage>
+  );
+}
+
+export function BillingPractitionersSettingsPage(): JSX.Element {
+  const [resourceId, setResourceId] = useResourceIdParam();
+  return (
+    <SettingsPage title="Billing Practitioners" description="Rendering and billing providers registered with Candid.">
+      <SettingsPanel>
+        <CandidBillingPractitioners resourceId={resourceId} onNavigate={setResourceId} />
+      </SettingsPanel>
+    </SettingsPage>
+  );
+}
+
+export function BillingPayersSettingsPage(): JSX.Element {
+  const [resourceId, setResourceId] = useResourceIdParam();
   const directory = useCandidPayerDirectory();
   return (
-    <Document>
-      <Stack gap="lg">
-        <Outlet context={directory} />
-      </Stack>
-    </Document>
+    <SettingsPage title="Payers" description="Payers you are enrolled with and can submit claims to.">
+      <SettingsPanel>
+        <CandidImportedPayers directory={directory} resourceId={resourceId} onNavigate={setResourceId} />
+      </SettingsPanel>
+    </SettingsPage>
   );
 }
 
-interface BillingSection {
-  readonly resourceId: string | undefined;
-  readonly onNavigate: (resourceId?: string) => void;
-  readonly directory: CandidPayerDirectory;
-}
-
-/**
- * Wires a billing settings page to its route: the resource the URL opens, navigation to another resource of the
- * section, and the shared payer directory.
- * @param path - The section's path below the billing settings root, e.g. `Payers/Organization`.
- * @returns The open resource ID, navigate callback and payer directory.
- */
-function useBillingSection(path: string): BillingSection {
-  const { id } = useParams();
-  const navigate = useNavigate();
-  const directory = useOutletContext<CandidPayerDirectory>();
-  const baseUrl = `${BILLING_SETTINGS_BASE_URL}/${path}`;
-  return {
-    resourceId: id,
-    onNavigate: (resourceId) => navigate(resourceId ? `${baseUrl}/${resourceId}` : baseUrl),
-    directory,
-  };
-}
-
-export function BillingOrganizationsPage(): JSX.Element {
-  const { resourceId, onNavigate } = useBillingSection('Organizations');
+export function ChargeItemsSettingsPage(): JSX.Element {
+  const [resourceId, setResourceId] = useResourceIdParam();
   return (
-    <>
-      <Title order={1}>Billing Organizations</Title>
-      <CandidBillingOrganizations resourceId={resourceId} onNavigate={onNavigate} />
-    </>
+    <SettingsPage
+      title="Charge Items"
+      description="The fee schedule used to price charge items when you code an encounter."
+    >
+      <SettingsPanel>
+        <ChargeItemDefinitions resourceId={resourceId} onNavigate={setResourceId} />
+      </SettingsPanel>
+    </SettingsPage>
   );
 }
 
-export function BillingPractitionersPage(): JSX.Element {
-  const { resourceId, onNavigate } = useBillingSection('Practitioners');
+export function FeeSchedulesSettingsPage(): JSX.Element {
   return (
-    <>
-      <Title order={1}>Billing Practitioners</Title>
-      <CandidBillingPractitioners resourceId={resourceId} onNavigate={onNavigate} />
-    </>
-  );
-}
-
-export function EnrolledPayersPage(): JSX.Element {
-  const { resourceId, onNavigate, directory } = useBillingSection('Payers/Organization');
-  return (
-    <>
-      <Title order={1}>Enrolled Payers</Title>
-      <CandidImportedPayers directory={directory} resourceId={resourceId} onNavigate={onNavigate} />
-    </>
-  );
-}
-
-export function PayerDirectoryPage(): JSX.Element {
-  const { directory } = useBillingSection('Directory');
-  return (
-    <>
-      <Title order={1}>Payer Directory</Title>
-      <CandidDirectoryPayers directory={directory} />
-    </>
+    <SettingsPage
+      title="Fee Schedules"
+      description="What each payer agreed to pay per code, used to check the allowed amounts on remits."
+    >
+      <SettingsPanel>
+        <FeeSchedulesList />
+      </SettingsPanel>
+    </SettingsPage>
   );
 }

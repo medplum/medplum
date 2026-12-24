@@ -145,15 +145,15 @@ Conditional create returns the existing Organization if one matches; it does not
 
 ## Medplum Provider App
 
-The [Medplum Provider](https://github.com/medplum/medplum/tree/main/examples/medplum-provider) example app includes React components for the payer directory. Add `billing` to your [Project](/docs/access/projects#settings) `features` to enable them. The app then adds a **Candid Billing** section to its Settings navbar, which you open from the user menu's **Settings** item.
+The [Medplum Provider](https://github.com/medplum/medplum/tree/main/examples/medplum-provider) example app includes React components for the payer directory. Add `billing` to your [Project](/docs/access/projects#settings) `features` to enable them. The app then adds billing pages to the **Billing** section of its Settings navbar, which you open from the user menu's **Settings** item.
 
-The **Payer Directory** page (`/Settings/Billing/Directory`) renders the `PayerDirectorySearch` component. It searches the directory through the `candid-get-payers` bot and lists each payer's name, claims payer ID, and Candid category. Select payers and click **Import selected** to save them as Organizations with the identifiers described above. Payers that are already imported show a check mark.
-
-![Payer Directory page with Aetna search results](/img/integrations/candid/payer-directory-search.png)
-
-The **Enrolled Payers** page (`/Settings/Billing/Payers/Organization`) renders the `ImportedPayerList` component, which lists the payer Organizations saved in your project. Open a payer to view its identifiers and clearinghouse support, or refresh it to re-sync from the directory. A payer that has been removed from the directory is marked inactive rather than deleted.
+The **Payers** page (`/settings/billing/payers`) renders the `ImportedPayerList` component, which lists the payer Organizations saved in your project. Open a payer to view its identifiers and clearinghouse support, or refresh it to re-sync from the directory. A payer that has been removed from the directory is marked inactive rather than deleted.
 
 ![Enrolled Payers page listing imported payers](/img/integrations/candid/enrolled-payers.png)
+
+The page's **+** button opens the **Import Payers from Directory** modal, which renders the `PayerDirectorySearch` component. It searches the directory through the `candid-get-payers` bot and lists each payer's name, claims payer ID, and Candid category. Select payers and click **Import selected** to save them as Organizations with the identifiers described above. Payers that are already imported show a check mark.
+
+![Import Payers from Directory modal with Aetna search results](/img/integrations/candid/payer-directory-search.png)
 
 ## Errors
 

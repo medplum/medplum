@@ -206,7 +206,7 @@ export function isContractInForce(contract: Contract, today: Date = new Date()):
  * @param date - The date to format.
  * @returns The local calendar date.
  */
-function toLocalCalendarDate(date: Date): string {
+export function toLocalCalendarDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${date.getFullYear()}-${month}-${day}`;
@@ -220,4 +220,22 @@ function toLocalCalendarDate(date: Date): string {
 export function getContractPayerNames(contracts: Contract[]): string[] {
   const names = contracts.map((contract) => contract.authority?.[0]?.display).filter((name): name is string => !!name);
   return Array.from(new Set(names));
+}
+
+/**
+ * Opens a claim's page in Candid, using the bot that looks up its URL.
+ * @param medplum - The Medplum client.
+ * @param response - The claim's Candid ClaimResponse.
+ */
+export async function openCandidClaim(medplum: MedplumClient, response: ClaimResponse): Promise<void> {
+  const bot = await medplum.searchOne('Bot', {
+    identifier: `${CANDID_CLAIM_URL_BOT_IDENTIFIER.system}|${CANDID_CLAIM_URL_BOT_IDENTIFIER.value}`,
+  });
+  if (!bot?.id) {
+    throw new Error('The Candid claim link bot is not deployed in this project');
+  }
+  const result = (await medplum.executeBot(bot.id, response, 'application/fhir+json')) as { url?: string };
+  if (result?.url) {
+    window.open(result.url, '_blank');
+  }
 }
