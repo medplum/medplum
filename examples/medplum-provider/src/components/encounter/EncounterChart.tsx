@@ -233,6 +233,7 @@ export const EncounterChart = (props: EncounterChartProps): JSX.Element => {
       <Stack justify="space-between" gap={0}>
         <EncounterHeader
           encounter={encounter}
+          appointment={appointment}
           chartNoteStatus={chartNoteStatus}
           practitioner={practitioner}
           onStatusChange={handleEncounterStatusChange}

@@ -492,4 +492,29 @@ describe('AppointmentDetails', () => {
     // button is not rendered when status is "booked"
     expect(screen.queryByRole('button', { name: 'Confirm Appointment' })).not.toBeInTheDocument();
   });
+
+  test('shows video visit actions when the appointment has a meeting', async () => {
+    const appointment = createAppointment({
+      extension: [
+        {
+          url: 'https://medplum.com/zoom',
+          extension: [
+            { url: 'meeting-start-url', valueString: 'https://zoom.us/s/1' },
+            { url: 'meeting-join-url', valueString: 'https://zoom.us/j/1' },
+          ],
+        },
+      ],
+    });
+    await setup({ appointment });
+
+    expect(screen.getByRole('link', { name: 'Start Video Visit' })).toHaveAttribute('href', 'https://zoom.us/s/1');
+    expect(screen.getByRole('button', { name: 'Copy Patient Link' })).toBeInTheDocument();
+  });
+
+  test('hides video visit actions without a meeting', async () => {
+    await setup({ appointment: createAppointment() });
+
+    expect(screen.queryByRole('link', { name: 'Start Video Visit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copy Patient Link' })).not.toBeInTheDocument();
+  });
 });

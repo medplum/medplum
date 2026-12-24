@@ -3,16 +3,18 @@
 import { ActionIcon, Box, Button, Flex, Group, Menu, Modal, Paper, SegmentedControl, Stack, Text } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { formatDate, formatHumanName } from '@medplum/core';
-import type { Encounter, Patient, Practitioner, Reference } from '@medplum/fhirtypes';
+import type { Appointment, Encounter, Patient, Practitioner, Reference } from '@medplum/fhirtypes';
 import { IconChevronDown, IconLock, IconLockOpen, IconShieldCheck } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { useState } from 'react';
 import { ChartNoteStatus } from '../../types/encounter';
+import { VideoVisitActions } from '../schedule/VideoVisitActions';
 import { EncounterCoverageEligibilityModal } from './EncounterCoverageEligibilityModal';
 import { SignLockDialog } from './SignLockDialog';
 
 interface EncounterHeaderProps {
   encounter: Encounter;
+  appointment?: Appointment | undefined;
   practitioner?: Practitioner | undefined;
   chartNoteStatus?: ChartNoteStatus;
   onStatusChange?: (status: Encounter['status']) => void;
@@ -24,6 +26,7 @@ interface EncounterHeaderProps {
 export const EncounterHeader = (props: EncounterHeaderProps): JSX.Element => {
   const {
     encounter,
+    appointment,
     practitioner,
     chartNoteStatus = ChartNoteStatus.Unsigned,
     onStatusChange,
@@ -128,6 +131,9 @@ export const EncounterHeader = (props: EncounterHeaderProps): JSX.Element => {
             </Text>
           </Stack>
           <Group wrap="nowrap" flex="0 0 auto">
+            {appointment && status !== 'finished' && status !== 'cancelled' && (
+              <VideoVisitActions appointment={appointment} size="sm" radius="xl" />
+            )}
             <Button
               variant="light"
               color="blue"

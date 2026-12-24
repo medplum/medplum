@@ -36,6 +36,7 @@ import { encounterUrl } from '../../utils/encounter';
 import { showErrorNotification } from '../../utils/notifications';
 import classes from './AppointmentDetails.module.css';
 import { CreateEncounterForm } from './CreateEncounterForm';
+import { VideoVisitActions } from './VideoVisitActions';
 
 // Medplum `serviceType` values may include an extension linking to a
 // HealthcareService; if present, use that as our display name first.
@@ -271,6 +272,7 @@ export function AppointmentDetails(props: { appointment: WithId<Appointment> }):
           View Encounter
         </Button>
       )}
+      <VideoVisitActions appointment={appointment} />
       {confirmable && (
         <Button
           loading={confirmLoading}
