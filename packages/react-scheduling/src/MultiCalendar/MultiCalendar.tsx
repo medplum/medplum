@@ -100,6 +100,9 @@ export const MultiCalendar = forwardRef<CalendarHandle, MultiCalendarProps>(func
         ...source,
         color: theme.colors[resolved][7],
         className: cx(`color-${resolved}`, { draft, preview }),
+        // Saved events, then the draft, then the preview, so a time previewed from the shading beside an
+        // appointment is drawn there, under the pointer.
+        columnOrder: (draft ? 1 : 0) + (preview ? 2 : 0),
       };
     });
   }, [sources, theme]);

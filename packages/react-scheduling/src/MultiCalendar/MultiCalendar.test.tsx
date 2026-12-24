@@ -178,6 +178,29 @@ describe('MultiCalendar', () => {
     expect(screen.getByText('Preview').closest('.event')).not.toHaveClass('draft');
   });
 
+  test('stacks a draft, then a preview, in front of the saved appointments they overlap', () => {
+    const appointment = (id: string, minutes: number): Appointment => ({
+      resourceType: 'Appointment',
+      id,
+      status: 'booked',
+      start: baseDate.toISOString(),
+      end: new Date(baseDate.getTime() + minutes * 60 * 1000).toISOString(),
+      participant: [{ actor: { reference: `Patient/${id}`, display: id }, status: 'accepted' }],
+    });
+    // By length and then title, as FullCalendar orders them, the preview would come first and the saved one last.
+    const sources: MultiCalendarSource[] = [
+      { appointments: [appointment('preview', 60)], slots: [], draft: true, preview: true, label: '10:00 AM' },
+      { appointments: [appointment('draft', 60)], slots: [], draft: true, label: 'Draft' },
+      { appointments: [appointment('Saved', 30)], slots: [] },
+    ];
+    renderWithMedplum(<MultiCalendar sources={sources} />, medplum);
+
+    // jsdom lays nothing out, but FullCalendar stacks each column in front of the one to its left.
+    const stackLevel = (text: string): string | undefined =>
+      screen.getByText(text).closest<HTMLElement>('[role="listitem"]')?.style.zIndex;
+    expect(['Saved', 'Draft', '10:00 AM'].map(stackLevel)).toEqual(['1', '2', '3']);
+  });
+
   test('names everyone a slot holds time for, and gives its time when its schedule is unknown', async () => {
     const room = await medplum.createResource({ resourceType: 'Location', name: 'Exam Room A' });
     const schedule: WithId<Schedule> = {

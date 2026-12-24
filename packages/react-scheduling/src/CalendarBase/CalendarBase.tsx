@@ -62,6 +62,8 @@ export interface FhirEventSource {
   interactive?: boolean;
   /** Names each of the source's appointments in place of its patient. */
   label?: string;
+  /** Among events at the same time, a source with a higher number is laid out further right. Defaults to 0. */
+  columnOrder?: number;
 }
 
 export type ExtendedEvent = (
@@ -150,6 +152,10 @@ function renderDayHeaderContent(info: DayHeaderInfo): JSX.Element {
 const SLOT_DURATION = { minutes: SLOT_DURATION_MINUTES };
 
 const VIEWS = {
+  // FullCalendar's default order, after `columnOrder`. Month view keeps the default, listing a day by time.
+  timeGrid: {
+    eventOrder: 'columnOrder,start,-duration,allDay,title',
+  },
   timeGridWeekdays: {
     type: 'timeGridWeek',
     weekends: false,
@@ -325,15 +331,17 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
   const fhirEventSources = useMemo(
     () =>
       props.eventSources.map((fhirSource): EventSourceInput => {
-        const { schedule, slots, appointments, interactive, label, ...source } = fhirSource;
+        const { schedule, slots, appointments, interactive, label, columnOrder = 0, ...source } = fhirSource;
         const filteredSlots = filterBookedSlots(slots, appointments);
 
         const appointmentExtra = {
           interactive: interactive ?? Boolean(props.onSelectAppointment || props.onDoubleClickAppointment),
+          columnOrder,
         };
 
         const slotExtra = {
           interactive: interactive ?? Boolean(props.onSelectSlot || props.onDoubleClickSlot),
+          columnOrder,
           display: viewType === 'dayGridMonth' ? 'none' : 'auto', // Hide slots in month view
         };
 
