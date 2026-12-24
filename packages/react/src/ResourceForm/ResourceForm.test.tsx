@@ -586,4 +586,20 @@ describe('ResourceForm', () => {
     expect(onSubmit).toHaveBeenCalled();
     expect((onSubmit.mock.calls[0][0] as Patient).resourceType).toBe('Practitioner');
   });
+
+  test('Wildcard policy allows creating SmartAppLaunch but denies editing existing one', async () => {
+    indexStructureDefinitionBundle(readJson('fhir/r4/profiles-medplum.json') as Bundle);
+    const client = new MockClient();
+    vi.spyOn(client, 'getAccessPolicy').mockReturnValue({
+      resourceType: 'AccessPolicy',
+      resource: [{ resourceType: '*' }],
+    });
+
+    await setup({ defaultValue: { resourceType: 'SmartAppLaunch' }, onSubmit: vi.fn() }, client);
+    expect(await screen.findByText('Resource Type')).toBeInTheDocument();
+    expect(screen.queryByText('Permission denied')).not.toBeInTheDocument();
+
+    await setup({ defaultValue: { resourceType: 'SmartAppLaunch', id: '123' }, onSubmit: vi.fn() }, client);
+    expect(await screen.findByText('Permission denied')).toBeInTheDocument();
+  });
 });
