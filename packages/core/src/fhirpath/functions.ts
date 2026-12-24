@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Reference, Resource } from '@medplum/fhirtypes';
 import { decodeBase64, decodeBase64Url, encodeBase64 } from '../base64';
+import { isValidDateParts } from '../calendar';
 import { isValidCronString } from '../cron';
 import type { Atom, AtomContext } from '../fhirlexer/parse';
 import { PrefixOperatorAtom } from '../fhirlexer/parse';
@@ -2451,9 +2452,7 @@ function isSortEmpty(value: unknown): boolean {
  */
 function isValidDate(str: string): boolean {
   const [year, month = 1, day = 1] = str.split('-').map(Number);
-  const date = new Date(0);
-  date.setUTCFullYear(year, month - 1, day);
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  return isValidDateParts(year, month, day);
 }
 
 /**
