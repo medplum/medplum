@@ -10,7 +10,7 @@ export interface ResourceHeaderProps {
 }
 
 export function ResourceHeader(props: ResourceHeaderProps): JSX.Element | null {
-  const resource = useResource(props.resource);
+  const [resource] = useResource(props.resource);
   if (!resource) {
     return null;
   }

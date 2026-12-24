@@ -4,8 +4,10 @@ import {
   CopyObjectCommand,
   CreateMultipartUploadCommand,
   GetObjectCommand,
+  NoSuchKey,
   PutObjectCommand,
   S3Client,
+  S3ServiceException,
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { ContentType } from '@medplum/core';
@@ -231,6 +233,20 @@ describe('Storage', () => {
         Key: 'binary/789/012',
       })
     ).toHaveLength(1);
+  });
+
+  test('Copy skips a missing source object', async () => {
+    initBinaryStorage('s3:foo');
+    const storage = getBinaryStorage();
+
+    mockS3Client
+      .on(CopyObjectCommand)
+      .rejectsOnce(new NoSuchKey({ $metadata: { httpStatusCode: 404 }, message: 'The specified key does not exist.' }))
+      .rejectsOnce(
+        new S3ServiceException({ name: 'AccessDenied', $fault: 'client', $metadata: {}, message: 'Access Denied' })
+      );
+    await expect(storage.copyFile('binary/123/456', 'binary/789/012')).resolves.toBeUndefined();
+    await expect(storage.copyFile('binary/123/456', 'binary/789/012')).rejects.toThrow('Access Denied');
   });
 
   describe('SSE-C encryption', () => {

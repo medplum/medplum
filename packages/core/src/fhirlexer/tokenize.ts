@@ -138,8 +138,11 @@ export class Tokenizer {
     const next = this.peek();
 
     if (c === '/' && next === '*') {
-      const end = str.indexOf('*/', start);
-      this.index = end === -1 ? str.length : end + 2;
+      const end = str.indexOf('*/', start + 2);
+      if (end === -1) {
+        throw new Error('Unterminated comment at index ' + start);
+      }
+      this.index = end + 2;
       return buildToken('Comment', str.substring(start, this.index), start);
     }
 

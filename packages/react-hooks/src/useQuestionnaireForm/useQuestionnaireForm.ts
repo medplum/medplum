@@ -131,8 +131,8 @@ export type QuestionnaireFormState =
   QuestionnaireFormLoadingState | QuestionnaireFormSinglePageState | QuestionnaireFormPaginationState;
 
 export function useQuestionnaireForm(props: UseQuestionnaireFormProps): Readonly<QuestionnaireFormState> {
-  const questionnaire = useResource(props.questionnaire);
-  const defaultResponse = useResource(props.defaultValue);
+  const [questionnaire] = useResource(props.questionnaire);
+  const [defaultResponse] = useResource(props.defaultValue);
   const [, forceUpdate] = useReducer((x) => x + 1, 0);
 
   const state = useRef<Partial<QuestionnaireFormPaginationState>>({

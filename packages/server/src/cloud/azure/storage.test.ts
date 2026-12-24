@@ -146,6 +146,15 @@ describe('AzureBlobStorage', () => {
 
       expect(mockBeginCopyFromURL).toHaveBeenCalledWith('https://example.blob.core.windows.net/container/source-file');
     });
+
+    test('should skip a missing source blob', async () => {
+      mockBeginCopyFromURL
+        .mockRejectedValueOnce(Object.assign(new Error('The specified blob does not exist.'), { statusCode: 404 }))
+        .mockRejectedValueOnce(Object.assign(new Error('Server failed to authenticate'), { statusCode: 403 }));
+
+      await expect(storage.copyFile('source', 'destination')).resolves.toBeUndefined();
+      await expect(storage.copyFile('source', 'destination')).rejects.toThrow('Server failed to authenticate');
+    });
   });
 
   describe('getPresignedUrl', () => {

@@ -11,7 +11,7 @@ export interface QuestionnaireResponseDisplayProps {
 }
 
 export function QuestionnaireResponseDisplay(props: QuestionnaireResponseDisplayProps): JSX.Element {
-  const questionnaireResponse = useResource(props.questionnaireResponse);
+  const [questionnaireResponse] = useResource(props.questionnaireResponse);
 
   return (
     <Stack gap={0}>

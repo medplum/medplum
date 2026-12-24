@@ -453,4 +453,40 @@ describe('FHIR resource and data type representations', () => {
     expect(profile.elements['specialty']).toBeDefined();
     expect(profile.elements['specialty'].slicing?.slices.length).toBe(1);
   });
+
+  test('Profile with nested slices', () => {
+    const bundle = readJson('fhir/r4/profiles-others.json') as Bundle<StructureDefinition>;
+    const sd = bundle.entry?.find((entry) => entry.resource?.url === 'http://hl7.org/fhir/StructureDefinition/bp')
+      ?.resource as StructureDefinition;
+    const slices = parseStructureDefinition(sd).elements['component'].slicing?.slices;
+
+    expect(slices?.map((slice) => slice.name)).toStrictEqual(['SystolicBP', 'DiastolicBP']);
+    const systolic = slices?.[0];
+    expect(systolic?.elements['code.coding'].slicing?.slices).toMatchObject([
+      {
+        name: 'SBPCode',
+        elements: {
+          system: { fixed: { type: 'uri', value: LOINC } },
+          code: { fixed: { type: 'code', value: '8480-6' } },
+        },
+      },
+    ]);
+    expect(systolic?.elements['code.text']).toBeDefined();
+    expect(slices?.[1].elements['code.coding'].slicing?.slices[0].name).toBe('DBPCode');
+
+    const elements = sd.snapshot?.element;
+    if (!elements) {
+      throw new Error('Missing snapshot');
+    }
+    elements.splice(
+      elements.findIndex((element) => element.id === 'Observation.component:SystolicBP.code.coding:SBPCode'),
+      0,
+      {
+        id: 'Observation.component:SystolicBP.code.coding.system',
+        path: 'Observation.component.code.coding.system',
+      }
+    );
+    const systolicWithBase = parseStructureDefinition(sd).elements['component'].slicing?.slices[0];
+    expect(systolicWithBase?.elements['code.coding.system']).toBeDefined();
+  });
 });

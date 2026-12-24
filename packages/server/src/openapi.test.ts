@@ -61,7 +61,7 @@ describe('OpenAPI', () => {
     expect(oauth2.type).toBe('oauth2');
     expect(oauth2.flows.authorizationCode.authorizationUrl).toMatch(/\/oauth2\/authorize$/);
     expect(oauth2.flows.clientCredentials.tokenUrl).toMatch(/\/oauth2\/token$/);
-    expect(oauth2.flows.authorizationCode.scopes['patient/*.rs']).toBeDefined();
+    expect(oauth2.flows.authorizationCode.scopes['patient/*.cruds']).toBeDefined();
 
     // Each scheme is a separate alternative
     expect(res.body.security).toContainEqual({ BearerAuth: [] });

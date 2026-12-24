@@ -51,6 +51,7 @@ import {
   getClientApplication,
   getClientApplicationMembership,
   getExternalUserInfo,
+  getIdentityProviderAudiences,
   hashCode,
   isExternalEmailUnverified,
   revokeLogin,
@@ -704,7 +705,7 @@ async function tryGetExternalUserInfo(
     sendTokenError(res, 'invalid_request', 'Missing user info URL', 400);
     return undefined;
   }
-  if (idp.audience && idp.jwksUrl) {
+  if (getIdentityProviderAudiences(idp) && idp.jwksUrl) {
     try {
       await verifyExternalToken(idp, subjectToken);
     } catch (err) {

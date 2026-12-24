@@ -185,8 +185,40 @@ describe('Token Exchange', () => {
     expect(res2.body.error_description).toBe('External token does not contain subject');
   });
 
+  test('Object ID identity source', async () => {
+    const systemRepo = await getProjectSystemRepo(project);
+    const client = await withTestContext(() =>
+      createClient(systemRepo, {
+        project,
+        name: 'Object ID Client',
+        redirectUri,
+        identityProvider: {
+          ...identityProvider,
+          identitySource: 'object-id',
+          identityMappingMode: 'project-membership-external-id',
+        },
+      })
+    );
+
+    // The email claim names a different user; the object ID is used
+    fetchMock.mockImplementation(() => mockFetchJson({ email, sub: randomUUID(), oid: externalId }));
+
+    const res = await exchangeToken(client.id, 'xyz');
+    expect(res).toHaveStatus(200);
+    expect(res.body.profile.reference).toMatch(/^Patient\//);
+
+    // No fallback to the subject, even if it matches a membership
+    fetchMock.mockImplementation(() => mockFetchJson({ email, sub: externalId }));
+
+    const res2 = await exchangeToken(client.id, 'xyz');
+    expect(res2).toHaveStatus(400);
+    expect(res2.body.error).toBe('invalid_request');
+    expect(res2.body.error_description).toBe('External token does not contain object ID');
+  });
+
   test.each<Partial<IdentityProvider>>([
     { identitySource: 'fhir-user' },
+    { identitySource: 'object-id' },
     { identitySource: 'subject', identityMappingMode: 'user-email' },
     { identitySource: 'email', identityMappingMode: 'project-membership-external-id' },
   ])('Unsupported identity provider configuration %j', async (identityMapping) => {
@@ -247,6 +279,28 @@ describe('Token Exchange', () => {
       const res = await exchangeToken(audienceClient.id, await signToken('https://other.example.com/api'));
       expect(res).toHaveStatus(400);
       expect(res.body.access_token).toBeUndefined();
+    });
+
+    test('Accepts token with any of the configured audiences', async () => {
+      const audiencesClient = await withTestContext(async () =>
+        createClient(await getProjectSystemRepo(project), {
+          project,
+          name: 'Audiences Client',
+          redirectUri,
+          identityProvider: {
+            ...identityProvider,
+            issuer: externalAuthIssuer,
+            audiences: ['https://first.example.com/api', 'https://second.example.com/api'],
+            jwksUrl,
+          },
+        })
+      );
+      for (const aud of ['https://first.example.com/api', 'https://second.example.com/api']) {
+        const res = await exchangeToken(audiencesClient.id, await signToken(aud));
+        expect(res).toHaveStatus(200);
+      }
+      const res = await exchangeToken(audiencesClient.id, await signToken(audience));
+      expect(res).toHaveStatus(400);
     });
 
     test('Server external auth provider uses top-level issuer', async () => {

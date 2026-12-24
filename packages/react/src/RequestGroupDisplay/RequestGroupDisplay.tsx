@@ -18,7 +18,7 @@ export interface RequestGroupDisplayProps {
 
 export function RequestGroupDisplay(props: RequestGroupDisplayProps): JSX.Element | null {
   const medplum = useMedplum();
-  const requestGroup = useResource(props.value);
+  const [requestGroup] = useResource(props.value);
   const [startedLoading, setStartedLoading] = useState(false);
   const [responseBundle, setResponseBundle] = useState<Bundle>();
 

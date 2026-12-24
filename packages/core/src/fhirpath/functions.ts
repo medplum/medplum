@@ -1,20 +1,27 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Reference, Resource } from '@medplum/fhirtypes';
+import { decodeBase64, decodeBase64Url, encodeBase64 } from '../base64';
 import { isValidCronString } from '../cron';
 import type { Atom, AtomContext } from '../fhirlexer/parse';
+import { PrefixOperatorAtom } from '../fhirlexer/parse';
 import type { TypedValue } from '../types';
 import { PropertyType, isResource } from '../types';
-import { calculateAge, getExtensions, isEmpty, resolveId } from '../utils';
+import { arrayBufferToHex, calculateAge, getExtensions, isEmpty, parseJsonObject, resolveId } from '../utils';
 import { DotAtom, SymbolAtom } from './atoms';
 import { parseDateString } from './date';
 import {
+  TypedValueSet,
   booleanToTypedValue,
+  compareQuantities,
   fhirPathIs,
+  getTypedPropertyValue,
+  isCalendarKeyword,
   isQuantity,
   removeDuplicates,
   singleton,
   toJsBoolean,
+  toSingletonBoolean,
   toTypedValue,
 } from './utils';
 
@@ -24,12 +31,6 @@ import {
  */
 
 export type FhirPathFunction = (context: AtomContext, input: TypedValue[], ...args: Atom[]) => TypedValue[];
-
-/**
- * Temporary placholder for unimplemented methods.
- * @returns Empty array.
- */
-const stub: FhirPathFunction = (): [] => [];
 
 /**
  * Resolves a FHIRPath type specifier atom (as used by `is`, `as`, and `ofType`)
@@ -76,7 +77,8 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns True if the input collection is not empty ({ }) and false otherwise.
    */
   hasValue: (_context: AtomContext, input: TypedValue[]): TypedValue[] => {
-    return booleanToTypedValue(input.length !== 0);
+    // Complex values, and primitives with only an id or extensions, have no primitive value
+    return booleanToTypedValue(input.length > 0 && input.every(hasPrimitiveValue));
   },
 
   /**
@@ -217,8 +219,8 @@ export const functions: Record<string, FhirPathFunction> = {
       return booleanToTypedValue(false);
     }
 
-    const otherValues = new Set(otherArray.map((o) => o.value));
-    return booleanToTypedValue(input.every((e) => hasRawValue(otherValues, e.value)));
+    const otherValues = new TypedValueSet(otherArray);
+    return booleanToTypedValue(input.every((e) => otherValues.has(e)));
   },
 
   /**
@@ -246,8 +248,8 @@ export const functions: Record<string, FhirPathFunction> = {
       return booleanToTypedValue(false);
     }
 
-    const inputValues = new Set(input.map((o) => o.value));
-    return booleanToTypedValue(otherArray.every((e) => hasRawValue(inputValues, e.value)));
+    const inputValues = new TypedValueSet(input);
+    return booleanToTypedValue(otherArray.every((e) => inputValues.has(e)));
   },
 
   /**
@@ -279,16 +281,7 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns The integer count of the number of items in the input collection.
    */
   distinct: (_context: AtomContext, input: TypedValue[]): TypedValue[] => {
-    const result: TypedValue[] = [];
-    const seen = new Set<unknown>();
-    for (const typedValue of input) {
-      const value = typedValue.value;
-      if (!hasRawValue(seen, value)) {
-        seen.add(value);
-        result.push(typedValue);
-      }
-    }
-    return result;
+    return removeDuplicates(input);
   },
 
   /**
@@ -356,8 +349,35 @@ export const functions: Record<string, FhirPathFunction> = {
    * the = (Equals) (=) operator).
    *
    * See: http://hl7.org/fhirpath/#repeatprojection-expression-collection
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param criteria - The projection atom.
+   * @returns All items produced by repeatedly applying the projection.
    */
-  repeat: stub,
+  repeat: (context: AtomContext, input: TypedValue[], criteria: Atom): TypedValue[] => {
+    const result: TypedValue[] = [];
+    const seen = new Set<unknown>();
+    let current = input;
+    for (let depth = 1; current.length > 0; depth++) {
+      if (depth > MAX_REPEAT_DEPTH) {
+        throw new Error(`repeat() exceeded ${MAX_REPEAT_DEPTH} iterations`);
+      }
+      const next: TypedValue[] = [];
+      for (const item of functions.select(context, current, criteria)) {
+        const key = typeof item.value === 'object' ? JSON.stringify(item.value) : item.value;
+        if (!seen.has(key)) {
+          if (result.length >= MAX_REPEAT_RESULTS) {
+            throw new Error(`repeat() exceeded ${MAX_REPEAT_RESULTS} results`);
+          }
+          seen.add(key);
+          result.push(item);
+          next.push(item);
+        }
+      }
+      current = next;
+    }
+    return result;
+  },
 
   /**
    * Returns a collection that contains all items in the input collection that
@@ -455,6 +475,9 @@ export const functions: Record<string, FhirPathFunction> = {
    */
   skip: (context: AtomContext, input: TypedValue[], num: Atom): TypedValue[] => {
     const numValue = num.eval(context, input)[0]?.value;
+    if (numValue === undefined) {
+      return [];
+    }
     if (typeof numValue !== 'number') {
       throw new TypeError('Expected a number for skip(num)');
     }
@@ -481,6 +504,9 @@ export const functions: Record<string, FhirPathFunction> = {
    */
   take: (context: AtomContext, input: TypedValue[], num: Atom): TypedValue[] => {
     const numValue = num.eval(context, input)[0]?.value;
+    if (numValue === undefined) {
+      return [];
+    }
     if (typeof numValue !== 'number') {
       throw new TypeError('Expected a number for take(num)');
     }
@@ -506,16 +532,9 @@ export const functions: Record<string, FhirPathFunction> = {
       return input;
     }
     const otherArray = other.eval(context, getRootInput(context));
-    const otherValues = new Set(otherArray.map((e) => e.value));
-    const seen = new Set<unknown>();
-    const result: TypedValue[] = [];
-    for (const value of input) {
-      if (hasRawValue(otherValues, value.value) && !seen.has(value.value)) {
-        seen.add(value.value);
-        result.push(value);
-      }
-    }
-    return result;
+    const otherValues = new TypedValueSet(otherArray);
+    const seen = new TypedValueSet();
+    return input.filter((value) => otherValues.has(value) && seen.add(value));
   },
 
   /**
@@ -535,14 +554,8 @@ export const functions: Record<string, FhirPathFunction> = {
       return input;
     }
     const otherArray = other.eval(context, getRootInput(context));
-    const otherValues = new Set(otherArray.map((e) => e.value));
-    const result: TypedValue[] = [];
-    for (const value of input) {
-      if (!hasRawValue(otherValues, value.value)) {
-        result.push(value);
-      }
-    }
-    return result;
+    const otherValues = new TypedValueSet(otherArray);
+    return input.filter((value) => !otherValues.has(value));
   },
 
   /*
@@ -591,6 +604,64 @@ export const functions: Record<string, FhirPathFunction> = {
     }
     const otherArray = other.eval(context, getRootInput(context));
     return [...input, ...otherArray];
+  },
+
+  /**
+   * Returns the input collection sorted by the given key expressions, or by the items themselves if no keys are given.
+   * A key prefixed with unary minus sorts in descending order. Empty keys sort first.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#sortkeyselector-expression-collection
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param keyAtoms - The key expressions.
+   * @returns The sorted collection.
+   */
+  sort: (context: AtomContext, input: TypedValue[], ...keyAtoms: Atom[]): TypedValue[] => {
+    const keys = keyAtoms.map((atom) =>
+      atom instanceof PrefixOperatorAtom && atom.operator === '-'
+        ? { atom: atom.child, descending: true }
+        : { atom, descending: false }
+    );
+    const rows = input.map((item) => ({
+      item,
+      values:
+        keys.length > 0
+          ? keys.map((key) => key.atom.eval({ parent: context, variables: { $this: item } }, [item])[0]?.value)
+          : [item.value],
+    }));
+    rows.sort((a, b) => {
+      for (let i = 0; i < a.values.length; i++) {
+        const result = compareSortValues(a.values[i], b.values[i]);
+        if (result !== 0) {
+          return keys[i]?.descending && !isSortEmpty(a.values[i]) && !isSortEmpty(b.values[i]) ? -result : result;
+        }
+      }
+      return 0;
+    });
+    return rows.map((row) => row.item);
+  },
+
+  /**
+   * Performs general-purpose aggregation by evaluating the aggregator expression for each element of the input collection.
+   * Within the expression, $this is the current item and $total is the result of the previous iteration.
+   *
+   * See: https://hl7.org/fhirpath/#aggregateaggregator-expression-init-value-value
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param aggregatorAtom - The aggregator expression.
+   * @param initAtom - Optional initial value of $total.
+   * @returns The final value of $total.
+   */
+  aggregate: (context: AtomContext, input: TypedValue[], aggregatorAtom: Atom, initAtom?: Atom): TypedValue[] => {
+    let total = initAtom ? initAtom.eval(context, input) : [];
+    for (const item of input) {
+      const variables: Record<string, TypedValue> = { $this: item };
+      if (total.length > 0) {
+        variables.$total = singleton(total) as TypedValue;
+      }
+      total = aggregatorAtom.eval({ parent: context, variables }, [item]);
+    }
+    return total;
   },
 
   /**
@@ -811,11 +882,21 @@ export const functions: Record<string, FhirPathFunction> = {
     if (input.length === 0) {
       return [];
     }
-    const [{ value }] = validateInput(input, 1);
-    if (typeof value === 'string' && /^\d{4}(-\d{2}(-\d{2})?)?/.exec(value)) {
-      return [{ type: PropertyType.date, value: parseDateString(value) }];
+    const [{ type, value }] = validateInput(input, 1);
+    const str = value?.valueOf();
+    if (typeof str !== 'string') {
+      return [];
     }
-    return [];
+    const match = /^(\d{4}(-\d{2}(-\d{2})?)?)(T.*)?$/.exec(str);
+    if (!match || !isValidDate(match[1])) {
+      return [];
+    }
+    if (match[4] && type === PropertyType.string) {
+      // A string with a time is a dateTime, not a date
+      return [];
+    }
+    // The date part as written; the timezone is not applied
+    return [{ type: PropertyType.date, value: match[1] }];
   },
 
   /**
@@ -960,6 +1041,28 @@ export const functions: Record<string, FhirPathFunction> = {
   },
 
   /**
+   * Returns true if the input and the argument are quantities whose units convert to each other.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#comparablequantity--boolean
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param otherAtom - The quantity to compare with.
+   * @returns True if the units are comparable, false if not, or empty if either value is empty.
+   */
+  comparable: (context: AtomContext, input: TypedValue[], otherAtom: Atom): TypedValue[] => {
+    const other = otherAtom.eval(context, input);
+    if (input.length === 0 || other.length === 0) {
+      return [];
+    }
+    const [x] = validateInput(input, 1);
+    const [y] = validateInput(other, 1);
+    if (!isQuantity(x.value) || !isQuantity(y.value)) {
+      return [];
+    }
+    return booleanToTypedValue(compareQuantities(x.value, y.value) !== undefined);
+  },
+
+  /**
    * If the input collection contains a single item, this function will return a single quantity if:
    *   1) the item is an Integer, or Decimal, where the resulting quantity will have the default unit ('1')
    *   2) the item is a Quantity
@@ -984,8 +1087,14 @@ export const functions: Record<string, FhirPathFunction> = {
     if (typeof value === 'number') {
       return [{ type: PropertyType.Quantity, value: { value, unit: '1' } }];
     }
-    if (typeof value === 'string' && /^-?\d{1,9}(\.\d{1,9})?/.exec(value)) {
-      return [{ type: PropertyType.Quantity, value: { value: Number.parseFloat(value), unit: '1' } }];
+    if (typeof value === 'string') {
+      // A quoted UCUM unit, or an unquoted calendar keyword such as "4 days"
+      const match = /^([+-]?\d+(?:\.\d+)?)\s*(?:'([^']+)'|([a-zA-Z]+))?$/.exec(value);
+      if (!match || (match[3] && !isCalendarKeyword(match[3]))) {
+        return [];
+      }
+      const unit = match[2] ?? (match[3] ? `{${match[3]}}` : '1');
+      return [{ type: PropertyType.Quantity, value: { value: Number.parseFloat(match[1]), unit } }];
     }
     if (typeof value === 'boolean') {
       return [{ type: PropertyType.Quantity, value: { value: value ? 1 : 0, unit: '1' } }];
@@ -1179,16 +1288,22 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns The substring.
    */
   substring: (context: AtomContext, input: TypedValue[], startAtom: Atom, lengthAtom?: Atom): TypedValue[] => {
+    // An empty length is the same as no length, unlike other empty arguments
+    const length = lengthAtom?.eval(context, input)[0]?.value;
     return applyStringFunc(
-      (str, start, length) => {
+      (str, start) => {
         const startIndex = start as number;
-        const endIndex = length ? startIndex + (length as number) : str.length;
-        return startIndex < 0 || startIndex >= str.length ? undefined : str.substring(startIndex, endIndex);
+        if (startIndex < 0 || startIndex >= str.length) {
+          return undefined;
+        }
+        if (length === undefined) {
+          return str.substring(startIndex);
+        }
+        return str.substring(startIndex, startIndex + Math.max(0, length as number));
       },
       context,
       input,
-      startAtom,
-      lengthAtom
+      startAtom
     );
   },
 
@@ -1320,7 +1435,26 @@ export const functions: Record<string, FhirPathFunction> = {
    * @returns True if the input string matches the given regular expression.
    */
   matches: (context: AtomContext, input: TypedValue[], regexAtom: Atom): TypedValue[] => {
-    return applyStringFunc((str, regex) => !!new RegExp(regex as string).exec(str), context, input, regexAtom);
+    // Single-line mode: "." matches newlines
+    return applyStringFunc((str, regex) => new RegExp(regex as string, 's').test(str), context, input, regexAtom);
+  },
+
+  /**
+   * Returns true when the regular expression matches the entire input string.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#matchesfullregex--string--boolean
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param regexAtom - The regular expression atom.
+   * @returns True if the regex matches the entire input string.
+   */
+  matchesFull: (context: AtomContext, input: TypedValue[], regexAtom: Atom): TypedValue[] => {
+    return applyStringFunc(
+      (str, regex) => new RegExp(`^(?:${regex as string})$`, 's').test(str),
+      context,
+      input,
+      regexAtom
+    );
   },
 
   /**
@@ -1340,12 +1474,14 @@ export const functions: Record<string, FhirPathFunction> = {
   replaceMatches: (context: AtomContext, input: TypedValue[], regexAtom: Atom, substitionAtom: Atom): TypedValue[] => {
     return applyStringFunc(
       (str, pattern, substition) =>
-        str.replaceAll(
-          new RegExp(pattern as string, 'g'),
-          // The substition string may contain ${...} placeholders. Replace them with $<...>
-          // See https://build.fhir.org/ig/HL7/FHIRPath/#replacematchesregex--string-substitution-string--string
-          (substition as string).replaceAll(/\$\{(\w+)\}/g, '$<$1>')
-        ),
+        pattern === ''
+          ? str
+          : str.replaceAll(
+              new RegExp(pattern as string, 'g'),
+              // The substition string may contain ${...} placeholders. Replace them with $<...>
+              // See https://build.fhir.org/ig/HL7/FHIRPath/#replacematchesregex--string-substitution-string--string
+              (substition as string).replaceAll(/\$\{(\w+)\}/g, '$<$1>')
+            ),
       context,
       input,
       regexAtom,
@@ -1380,12 +1516,144 @@ export const functions: Record<string, FhirPathFunction> = {
    * STU Note: the contents of this section are Standard for Trial Use (STU)
    */
 
-  encode: stub,
-  decode: stub,
-  escape: stub,
-  unescape: stub,
-  trim: stub,
-  split: stub,
+  /**
+   * Encodes the input string using the given format: 'hex', 'base64', or 'urlbase64'.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#encodeformat--string--string
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param formatAtom - The format atom.
+   * @returns The encoded string.
+   */
+  encode: (context: AtomContext, input: TypedValue[], formatAtom: Atom): TypedValue[] => {
+    return applyStringFunc(
+      (str, format) => {
+        switch (format) {
+          case 'hex':
+            return arrayBufferToHex(new TextEncoder().encode(str));
+          case 'base64':
+            return encodeBase64(str);
+          case 'urlbase64':
+            return encodeBase64(str).replaceAll('+', '-').replaceAll('/', '_');
+          default:
+            return undefined;
+        }
+      },
+      context,
+      input,
+      formatAtom
+    );
+  },
+
+  /**
+   * Decodes the input string using the given format: 'hex', 'base64', or 'urlbase64'.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#decodeformat--string--string
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param formatAtom - The format atom.
+   * @returns The decoded string.
+   */
+  decode: (context: AtomContext, input: TypedValue[], formatAtom: Atom): TypedValue[] => {
+    return applyStringFunc(
+      (str, format) => {
+        switch (format) {
+          case 'hex':
+            return new TextDecoder().decode(Uint8Array.from(str.match(/../g) ?? [], (b) => Number.parseInt(b, 16)));
+          case 'base64':
+            return decodeBase64(str);
+          case 'urlbase64':
+            return decodeBase64Url(str);
+          default:
+            return undefined;
+        }
+      },
+      context,
+      input,
+      formatAtom
+    );
+  },
+
+  /**
+   * Escapes the input string for the given target: 'html' or 'json'.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#escapetarget--string--string
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param targetAtom - The target atom.
+   * @returns The escaped string.
+   */
+  escape: (context: AtomContext, input: TypedValue[], targetAtom: Atom): TypedValue[] => {
+    return applyStringFunc(
+      (str, target) => {
+        switch (target) {
+          case 'html':
+            return str.replaceAll(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+          case 'json':
+            return JSON.stringify(str).slice(1, -1);
+          default:
+            return undefined;
+        }
+      },
+      context,
+      input,
+      targetAtom
+    );
+  },
+
+  /**
+   * Unescapes the input string for the given target: 'html' or 'json'.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#unescapetarget--string--string
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param targetAtom - The target atom.
+   * @returns The unescaped string.
+   */
+  unescape: (context: AtomContext, input: TypedValue[], targetAtom: Atom): TypedValue[] => {
+    return applyStringFunc(
+      (str, target) => {
+        switch (target) {
+          case 'html':
+            return str.replaceAll(/&(amp|lt|gt|quot|#39);/g, (entity) => HTML_UNESCAPES[entity]);
+          case 'json':
+            return str.replaceAll(/\\(u[\dA-Fa-f]{4}|.)/g, (_, c: string) =>
+              c.length > 1 ? String.fromCodePoint(Number.parseInt(c.slice(1), 16)) : (JSON_UNESCAPES[c] ?? c)
+            );
+          default:
+            return undefined;
+        }
+      },
+      context,
+      input,
+      targetAtom
+    );
+  },
+
+  /**
+   * Returns the input string with leading and trailing whitespace removed.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#trim--string
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @returns The trimmed string.
+   */
+  trim: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
+    return applyStringFunc((str) => str.trim(), context, input);
+  },
+
+  /**
+   * Splits the input string into a collection of strings around the given separator.
+   *
+   * See: https://build.fhir.org/ig/HL7/FHIRPath/#splitseparator-string--collection
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @param separatorAtom - The separator atom.
+   * @returns The split strings.
+   */
+  split: (context: AtomContext, input: TypedValue[], separatorAtom: Atom): TypedValue[] => {
+    return applyStringFunc((str, separator) => str.split(separator as string), context, input, separatorAtom);
+  },
 
   /**
    * The join function takes a collection of strings and joins them into a single string, optionally using the given separator.
@@ -1405,6 +1673,9 @@ export const functions: Record<string, FhirPathFunction> = {
     const separator = separatorAtom?.eval(context, getRootInput(context))[0]?.value ?? '';
     if (typeof separator !== 'string') {
       throw new TypeError('Separator must be a string.');
+    }
+    if (input.length === 0) {
+      return [];
     }
     return [{ type: PropertyType.string, value: input.map((i) => i.value?.toString() ?? '').join(separator) }];
   },
@@ -1609,9 +1880,40 @@ export const functions: Record<string, FhirPathFunction> = {
    * 5.8. Tree navigation
    */
 
-  children: stub,
+  /**
+   * Returns a collection with all immediate child nodes of all items in the input collection.
+   *
+   * See: https://hl7.org/fhirpath/#children-collection
+   * @param _context - The evaluation context.
+   * @param input - The input collection.
+   * @returns The child nodes.
+   */
+  children: (_context: AtomContext, input: TypedValue[]): TypedValue[] => {
+    const result: TypedValue[] = [];
+    for (const item of input) {
+      appendChildren(result, item);
+    }
+    return result;
+  },
 
-  descendants: stub,
+  /**
+   * Returns a collection with all descendant nodes of all items in the input collection.
+   *
+   * See: https://hl7.org/fhirpath/#descendants-collection
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @returns The descendant nodes.
+   */
+  descendants: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
+    const result = functions.children(context, input);
+    // Breadth-first: the result array doubles as the queue of nodes to expand.
+    // An index loop, because for-of over the growing array is ~50% slower on large resources.
+    // eslint-disable-next-line @typescript-eslint/prefer-for-of
+    for (let i = 0; i < result.length; i++) {
+      appendChildren(result, result[i]);
+    }
+    return result;
+  },
 
   /*
    * 5.9. Utility functions
@@ -1737,12 +2039,13 @@ export const functions: Record<string, FhirPathFunction> = {
    * 6.5.3. not() : Boolean
    *
    * Returns true if the input collection evaluates to false, and false if it evaluates to true. Otherwise, the result is empty ({ }):
-   * @param context - The evaluation context.
+   * @param _context - The evaluation context.
    * @param input - The input collection.
    * @returns True if the input evaluates to false.
    */
-  not: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
-    return functions.toBoolean(context, input).map((value) => ({ type: PropertyType.boolean, value: !value.value }));
+  not: (_context: AtomContext, input: TypedValue[]): TypedValue[] => {
+    const value = toSingletonBoolean(input);
+    return value === undefined ? [] : booleanToTypedValue(!value);
   },
 
   /*
@@ -1939,6 +2242,23 @@ export const functions: Record<string, FhirPathFunction> = {
   },
 
   /**
+   * Returns true if the input string is a JSON object, such as `{"a": 1}`.
+   * Arrays, primitives, and invalid JSON return false.
+   *
+   * This is a Medplum extension, not part of the FHIRPath specification.
+   *
+   * If the input collection is empty, the result is empty ({ }).
+   *
+   * If the input collection contains multiple items, the evaluation of the expression will end and signal an error to the calling environment.
+   * @param context - The evaluation context.
+   * @param input - The input collection.
+   * @returns True if the input string is a JSON object.
+   */
+  isJsonObject: (context: AtomContext, input: TypedValue[]): TypedValue[] => {
+    return applyStringFunc((str) => parseJsonObject(str) !== undefined, context, input);
+  },
+
+  /**
    * Returns every extension with the given URL on every item in the input collection.
    *
    * Equivalent to `.extension.where(url = string)`.
@@ -1962,6 +2282,70 @@ export const functions: Record<string, FhirPathFunction> = {
  * Helper utilities
  */
 
+function hasPrimitiveValue(item: TypedValue): boolean {
+  const value = item.value?.valueOf();
+  return value !== undefined && value !== null && typeof value !== 'object';
+}
+
+/**
+ * Stops repeat() from running away when the projection keeps producing new values.
+ * The depth limit stops linear growth, e.g. 'a'.repeat($this & 'a'), and the result limit stops
+ * exponential growth, e.g. 'a'.repeat(($this & 'a') | ($this & 'b')). Real FHIR trees are far shallower,
+ * and large ValueSet expansions and CodeSystems fit within the result limit.
+ */
+const MAX_REPEAT_DEPTH = 100;
+const MAX_REPEAT_RESULTS = 100_000;
+
+/**
+ * Appends the immediate child nodes of a FHIRPath node to the result array.
+ * @param result - The array to append to.
+ * @param item - The parent node.
+ */
+function appendChildren(result: TypedValue[], item: TypedValue): void {
+  const obj = item.value;
+  if (typeof obj !== 'object' || obj === null) {
+    // Plain primitives have no children
+    return;
+  }
+  if (typeof obj.valueOf() !== 'object') {
+    // Primitives with an id or extensions are wrapped in String/Number/Boolean objects; those are their only children
+    appendProperty(result, item, 'id');
+    appendProperty(result, item, 'extension');
+    return;
+  }
+  for (const key in obj) {
+    if (key === 'resourceType') {
+      continue;
+    }
+    if (key.startsWith('_')) {
+      // Primitive extensions are merged into the primitive's value, so only visit "_foo" when "foo" is absent
+      const name = key.slice(1);
+      if (!(name in obj)) {
+        appendProperty(result, item, name);
+      }
+      continue;
+    }
+    appendProperty(result, item, key);
+  }
+}
+
+/**
+ * Appends the typed values of one property of a FHIRPath node to the result array.
+ * @param result - The array to append to.
+ * @param item - The parent node.
+ * @param key - The property name.
+ */
+function appendProperty(result: TypedValue[], item: TypedValue, key: string): void {
+  const value = getTypedPropertyValue(item, key);
+  if (Array.isArray(value)) {
+    for (const v of value) {
+      result.push(v);
+    }
+  } else if (value) {
+    result.push(value);
+  }
+}
+
 function applyStringFunc<T>(
   func: (str: string, ...args: unknown[]) => T | undefined,
   context: AtomContext,
@@ -1976,7 +2360,19 @@ function applyStringFunc<T>(
     throw new TypeError('String function cannot be called with non-string');
   }
 
-  const args = argsAtoms.map((atom) => atom?.eval(context, input)[0]?.value);
+  const args: unknown[] = [];
+  for (const atom of argsAtoms) {
+    if (!atom) {
+      args.push(undefined);
+      continue;
+    }
+    const arg = atom.eval(context, input)[0]?.value;
+    if (arg === undefined) {
+      // An argument that evaluates to empty makes the result empty
+      return [];
+    }
+    args.push(arg);
+  }
   const result = func(value, ...args);
   if (result === undefined) {
     return [];
@@ -2003,6 +2399,10 @@ function applyMathFunc(
     throw new TypeError('Math function cannot be called with non-number');
   }
   const result = func(numberInput, ...argsAtoms.map((atom) => atom.eval(context, input)[0]?.value));
+  if (!Number.isFinite(result)) {
+    // e.g. (-1).sqrt()
+    return [];
+  }
   const type = quantity ? PropertyType.Quantity : input[0].type;
   const returnValue = quantity ? { ...value, value: result } : result;
   return [{ type, value: returnValue }];
@@ -2020,6 +2420,18 @@ function validateInput(input: TypedValue[], count: number): TypedValue[] {
   return input;
 }
 
+const HTML_ESCAPES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+const HTML_UNESCAPES = Object.fromEntries(Object.entries(HTML_ESCAPES).map(([k, v]) => [v, k]));
+
+const JSON_UNESCAPES: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+
 function getRootInput(context: AtomContext): [TypedValue] {
   let last = context;
   while (last.parent?.variables.$this) {
@@ -2028,13 +2440,41 @@ function getRootInput(context: AtomContext): [TypedValue] {
   return [last.variables.$this];
 }
 
+function isSortEmpty(value: unknown): boolean {
+  return value === undefined || value === null;
+}
+
 /**
- * Returns true if the set contains a value that is `===` to the given value.
- * Same as `Set.has`, except NaN never matches, as with `===`.
- * @param values - The set of raw values.
- * @param value - The raw value to look up.
- * @returns True if the value is in the set.
+ * Returns true if the string is a real calendar date with year, month, or day precision.
+ * @param str - The date string, e.g. "2015", "2015-02", or "2015-02-28".
+ * @returns True if the date is valid.
  */
-function hasRawValue(values: Set<unknown>, value: unknown): boolean {
-  return !Number.isNaN(value) && values.has(value);
+function isValidDate(str: string): boolean {
+  const [year, month = 1, day = 1] = str.split('-').map(Number);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/**
+ * Compares two values for sort(). Empty values sort first, in both ascending and descending order.
+ * @param a - The first value.
+ * @param b - The second value.
+ * @returns Negative if a sorts before b, positive if after, zero if equal.
+ */
+function compareSortValues(a: unknown, b: unknown): number {
+  const aEmpty = isSortEmpty(a);
+  const bEmpty = isSortEmpty(b);
+  if (aEmpty || bEmpty) {
+    return Number(bEmpty) - Number(aEmpty);
+  }
+  const x = isQuantity(a) ? a.value : (a as object).valueOf();
+  const y = isQuantity(b) ? b.value : (b as object).valueOf();
+  if (typeof x !== typeof y || typeof x === 'object') {
+    throw new Error('sort() keys must be comparable');
+  }
+  if (x === y) {
+    return 0;
+  }
+  return (x as number | string) < (y as number | string) ? -1 : 1;
 }

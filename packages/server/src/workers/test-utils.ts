@@ -1,35 +1,18 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { BackgroundJobInteraction, WithId } from '@medplum/core';
-import { ContentType } from '@medplum/core';
-import type { Bot, Resource, Subscription, Timing } from '@medplum/fhirtypes';
+import { ContentType, resolveId } from '@medplum/core';
+import type { DicomInstance, Resource, Subscription } from '@medplum/fhirtypes';
 import type { Job, Queue } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
 import type { Mock } from 'vitest';
 import { vi } from 'vitest';
-import { DatabaseMode, getDatabasePool } from '../database';
-import { buildResourceCacheDelete, writeResourceCache } from '../fhir/repository/resource-cache';
-import { GLOBAL_SHARD_ID } from '../fhir/sharding';
+import { getGlobalSystemRepo } from '../fhir/repo';
+import type { DicomJobData, DicomStudyJobData } from './dicom';
+import { execDicomJob, execDicomStudyJob, getDicomQueue } from './dicom';
 import { execDispatchJob, getDispatchQueue } from './dispatch';
 import { execDownloadJob, getDownloadQueue } from './download';
 import { execSubscriptionJob, getSubscriptionQueue } from './subscription';
-
-/**
- * Stores a legacy `Bot.cronTiming` directly, bypassing the write path that rejects it.
- * PENDING{v6}: delete along with `Bot.cronTiming`.
- * @param bot - The stored Bot.
- * @param cronTiming - The legacy schedule to store on it.
- * @returns The Bot as now stored.
- */
-export async function writeLegacyBotCronTiming(bot: WithId<Bot>, cronTiming: Timing): Promise<WithId<Bot>> {
-  const legacy = { ...bot, cronTiming };
-  await getDatabasePool(DatabaseMode.WRITER, GLOBAL_SHARD_ID).query('UPDATE "Bot" SET content = $1 WHERE id = $2', [
-    JSON.stringify(legacy),
-    bot.id,
-  ]);
-  await writeResourceCache([buildResourceCacheDelete('Bot', [bot.id])]);
-  return legacy;
-}
 
 /**
  * Finds the dispatch job for the given resource and interaction, and executes it.
@@ -99,6 +82,30 @@ export async function findAndExecDownloadJob(
     (jobData) =>
       jobData.resourceType === resource.resourceType && jobData.id === resource.id && (!url || jobData.url === url),
     `download job for ${resource.resourceType}/${resource.id} ${interaction}` + (url ? ` matching ${url}` : '')
+  );
+}
+
+/**
+ * Runs the jobs that process a newly created DICOM instance: its dispatch job, its DICOM job, and
+ * the study job that DICOM job schedules.
+ *
+ * @param instance - The created `DicomInstance`.
+ */
+export async function findAndExecDicomJobs(instance: WithId<DicomInstance>): Promise<void> {
+  await findAndExecDispatchJob(instance, 'create');
+  await findAndExecJob(
+    getDicomQueue,
+    execDicomJob,
+    (jobData: DicomJobData) => jobData.id === instance.id,
+    `DICOM job for DicomInstance/${instance.id}`
+  );
+  const linked = await getGlobalSystemRepo().readResource<DicomInstance>('DicomInstance', instance.id);
+  const studyId = resolveId(linked.study);
+  await findAndExecJob(
+    getDicomQueue,
+    execDicomStudyJob,
+    (jobData: DicomStudyJobData) => jobData.studyId === studyId,
+    `DICOM study job for DicomStudy/${studyId}`
   );
 }
 

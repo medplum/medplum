@@ -326,18 +326,6 @@
         "result": {
           "passed": true
         }
-      },
-      {
-        "name": "string join",
-        "result": {
-          "passed": true
-        }
-      },
-      {
-        "name": "string join: default separator",
-        "result": {
-          "passed": true
-        }
       }
     ]
   },

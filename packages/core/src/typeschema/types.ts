@@ -246,6 +246,14 @@ interface BackboneContext {
   parent?: BackboneContext;
 }
 
+interface SlicingContext {
+  field: SlicingRules;
+  current?: SliceDefinition;
+  path: string;
+  id: string;
+  parent?: SlicingContext;
+}
+
 /**
  * @experimental
  */
@@ -255,7 +263,7 @@ class StructureDefinitionParser {
   private readonly elementIndex: Record<string, ElementDefinition>;
   private index: number;
   private readonly resourceSchema: InternalTypeSchema;
-  private slicingContext: { field: SlicingRules; current?: SliceDefinition; path: string } | undefined;
+  private slicingContext: SlicingContext | undefined;
   private readonly innerTypes: InternalTypeSchema[];
   private backboneContext: BackboneContext | undefined;
 
@@ -294,14 +302,29 @@ class StructureDefinitionParser {
   parse(): InternalTypeSchema {
     let element = this.next();
     while (element) {
+      while (
+        this.slicingContext?.parent &&
+        !element.id?.startsWith(this.slicingContext.id + ':') &&
+        !element.id?.startsWith(this.slicingContext.id + '.')
+      ) {
+        this.slicingContext = this.slicingContext.parent;
+      }
       if (element.sliceName) {
         // Start of slice: this ElementDefinition defines the top-level element of a slice value
         this.parseSliceStart(element);
       } else if (element.id?.includes(':')) {
         // Slice element, part of some slice definition
-        if (this.slicingContext?.current) {
-          const path = elementPath(element, this.slicingContext.path);
-          this.slicingContext.current.elements[path] = this.parseElementDefinition(element);
+        let context = this.slicingContext;
+        while (context && !context.current) {
+          context = context.parent;
+        }
+        if (context?.current) {
+          const path = elementPath(element, context.path);
+          const field = this.parseElementDefinition(element);
+          context.current.elements[path] = field;
+          if (element.slicing) {
+            this.enterSlice(element, field);
+          }
         }
       } else {
         // Normal field definition
@@ -411,7 +434,12 @@ class StructureDefinitionParser {
       ordered: element.slicing?.ordered ?? false,
       rule: element.slicing?.rules,
     };
-    this.slicingContext = { field: field.slicing, path: element.path ?? '' };
+    this.slicingContext = {
+      field: field.slicing,
+      path: element.path ?? '',
+      id: element.id ?? element.path ?? '',
+      parent: this.slicingContext,
+    };
   }
 
   private checkFieldExit(element: ElementDefinition | undefined = undefined): void {

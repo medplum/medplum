@@ -16,7 +16,7 @@ export interface QuickServiceRequestsProps {
 
 export function QuickServiceRequests(props: QuickServiceRequestsProps): JSX.Element | null {
   const medplum = useMedplum();
-  const resource = useResource(props.value);
+  const [resource] = useResource(props.value);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>();
 
   useEffect(() => {

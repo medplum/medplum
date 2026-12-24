@@ -27,12 +27,12 @@ Contact us at [hello@medplum.com](mailto:hello@medplum.com) to talk through it.
 
 ## How OHIF uses the API
 
-| OHIF screen     | Request                                                                                       | Status in Medplum             |
-| --------------- | --------------------------------------------------------------------------------------------- | ----------------------------- |
-| Study list      | `GET /dicomweb/studies?limit=101&offset=0&fuzzymatching=false&includefield=00081030,00080060` | Works; parameters are ignored |
-| Study → series  | `GET /dicomweb/studies/{studyUid}/series`                                                     | Works                         |
-| Series metadata | `GET /dicomweb/studies/{studyUid}/series/{seriesUid}/metadata`                                | Works                         |
-| Image display   | `GET /dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/frames/{frame}`  | Works, one frame per request  |
+| OHIF screen     | Request                                                                                       | Status in Medplum                                                          |
+| --------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Study list      | `GET /dicomweb/studies?limit=101&offset=0&fuzzymatching=false&includefield=00081030,00080060` | Works; see [matching](/docs/dicom/dicomweb-api#qido-rs-search-for-studies) |
+| Study → series  | `GET /dicomweb/studies/{studyUid}/series`                                                     | Works                                                                      |
+| Series metadata | `GET /dicomweb/studies/{studyUid}/series/{seriesUid}/metadata`                                | Works                                                                      |
+| Image display   | `GET /dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/frames/{frame}`  | Works, one frame per request                                               |
 
 Image retrieval goes through **WADO-RS**, not WADO-URI — Medplum implements frame retrieval and does
 not implement WADO-URI at all. Any DICOMweb viewer pointed at Medplum needs to be configured the same

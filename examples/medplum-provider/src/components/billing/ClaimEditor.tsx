@@ -124,7 +124,7 @@ function toDiagnosisLetter(sequence: number): string {
 export function ClaimVisitDetails(props: { readonly claim: Claim; readonly showVisitLink?: boolean }): JSX.Element {
   const { claim, showVisitLink = true } = props;
   const encounterRef = getClaimEncounter(claim);
-  const encounter = useResource<Encounter>(encounterRef);
+  const [encounter] = useResource<Encounter>(encounterRef);
   const practitioner = getRenderingPractitioner(claim);
   const billingOrganization = claim.provider.reference?.startsWith('Organization/') ? claim.provider : undefined;
   const placeOfService = claim.item?.find((i) => i.locationCodeableConcept)?.locationCodeableConcept?.coding?.[0];

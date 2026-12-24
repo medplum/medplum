@@ -1353,6 +1353,23 @@ function buildBooleanSearchFilter(
   return new Condition(new Column(table, impl.columnName), negated ? 'IS_DISTINCT_FROM' : '=', filter.value);
 }
 
+const localReferencePath = /^(?:api\/)?(?:projects\/[^/]+\/)?fhir\/R4\/([A-Z][A-Za-z]*\/[^/]+)$/;
+
+/**
+ * Converts an absolute URL of a resource on this server to the relative `Type/id` form that references are stored in.
+ * FHIR R4: "A relative reference resolving to the same value as a specified absolute URL, or vice versa, qualifies
+ * as a match." See: https://hl7.org/fhir/R4/search.html#reference
+ * @param baseUrl - The base URL of this server, with a trailing slash.
+ * @param value - The reference search value.
+ * @returns The relative reference, or the value unchanged if it is not an absolute URL on this server.
+ */
+function toLocalReference(baseUrl: string, value: string): string {
+  if (!value.startsWith(baseUrl)) {
+    return value;
+  }
+  return localReferencePath.exec(value.slice(baseUrl.length))?.[1] ?? value;
+}
+
 /**
  * Adds a reference search filter as "WHERE" clause to the query builder.
  * @param table - The table in which to search.
@@ -1372,7 +1389,9 @@ function buildReferenceSearchFilter(
   }
   const column = new Column(table, impl.columnName);
   if (Array.isArray(values)) {
-    values = values.map((v) => {
+    const baseUrl = getConfig().baseUrl;
+    values = values.map((value) => {
+      const v = toLocalReference(baseUrl, value);
       if (v.includes('/')) {
         return v;
       }

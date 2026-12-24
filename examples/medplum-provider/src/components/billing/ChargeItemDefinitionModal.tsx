@@ -43,7 +43,7 @@ export interface ChargeItemDefinitionModalProps {
  */
 export function ChargeItemDefinitionModal(props: ChargeItemDefinitionModalProps): JSX.Element {
   const { chargeItemId, opened, onClose, onSaved } = props;
-  const existing = useResource<ChargeItemDefinition>(
+  const [existing] = useResource<ChargeItemDefinition>(
     chargeItemId ? { reference: `ChargeItemDefinition/${chargeItemId}` } : undefined
   );
   const definition = chargeItemId ? existing : NEW_CHARGE_ITEM_DEFINITION;

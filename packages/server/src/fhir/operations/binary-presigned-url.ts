@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { AccessPolicyInteraction, allOk, forbidden, OperationOutcomeError } from '@medplum/core';
+import { allOk } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { Binary } from '@medplum/fhirtypes';
 import { getAuthenticatedContext } from '../../context';
@@ -30,9 +30,16 @@ export async function binaryPresignedUrlHandler(req: FhirRequest): Promise<FhirR
   const params = parseInputParameters<PresignedUrlParams>(operation, req);
 
   // Extended mode returns meta.project, so presigning does not read the Binary again
-  const resource = await repo.withOverrideConfig({ extendedMode: true }).readResource<Binary>('Binary', id);
-  if (params.upload && !(await repo.canPerformInteractionById(AccessPolicyInteraction.UPDATE, 'Binary', id))) {
-    throw new OperationOutcomeError(forbidden);
+  const extendedRepo = repo.withOverrideConfig({ extendedMode: true });
+  let resource = await extendedRepo.readResource<Binary>('Binary', id);
+  if (params.upload) {
+    // Like a raw PUT, an upload writes a new version, so the full write checks run and earlier content is kept.
+    // The previous content is copied forward so the new version stays readable until the upload replaces it.
+    // ifMatch keeps this write-back of the read copy from reverting a concurrent update.
+    resource = await extendedRepo.updateResource(resource, {
+      ifMatch: resource.meta?.versionId,
+      forceNewVersion: true,
+    });
   }
 
   const url = await getPresignedUrl(repo, resource, params);

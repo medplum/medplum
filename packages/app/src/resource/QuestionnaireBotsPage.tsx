@@ -24,7 +24,7 @@ type SubscriptionInteractionKey = keyof typeof SUBSCRIPTION_INTERACTION_MAP;
 export function QuestionnaireBotsPage(): JSX.Element {
   const medplum = useMedplum();
   const { id } = useParams() as { id: string };
-  const questionnaire = useResource<WithId<Questionnaire>>({ reference: `Questionnaire/${id}` });
+  const [questionnaire] = useResource<WithId<Questionnaire>>({ reference: `Questionnaire/${id}` });
   const [connectBot, setConnectBot] = useState<Bot | undefined>();
   const [supportedInteraction, setSupportedInteraction] = useState<'create' | 'update' | 'delete' | undefined>(
     'create'

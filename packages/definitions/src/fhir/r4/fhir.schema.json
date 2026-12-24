@@ -62594,12 +62594,8 @@
           "description": "Image of the bot.",
           "$ref": "#/definitions/Attachment"
         },
-        "cronTiming": {
-          "description": "A schedule for the bot to be executed. A string schedule is a five-field cron expression; bots run at most once a minute, so a seconds field is not supported. The Timing schedule, cronTiming, is deprecated and will be removed in v6; use cronString instead.",
-          "$ref": "#/definitions/Timing"
-        },
         "cronString": {
-          "description": "A schedule for the bot to be executed. A string schedule is a five-field cron expression; bots run at most once a minute, so a seconds field is not supported. The Timing schedule, cronTiming, is deprecated and will be removed in v6; use cronString instead.",
+          "description": "A schedule for the bot to be executed, as a five-field cron expression; bots run at most once a minute, so a seconds field is not supported.",
           "$ref": "#/definitions/string"
         },
         "category": {
@@ -62975,8 +62971,15 @@
           "$ref": "#/definitions/string"
         },
         "audience": {
-          "description": "Expected audience for tokens issued by the external Identity Provider.",
+          "description": "@deprecated Use audiences instead. Expected audience for tokens issued by the external Identity Provider.",
           "$ref": "#/definitions/string"
+        },
+        "audiences": {
+          "description": "Accepted audiences for tokens issued by the external Identity Provider. A token is accepted if its aud claim contains any of these values.",
+          "items": {
+            "$ref": "#/definitions/string"
+          },
+          "type": "array"
         },
         "jwksUrl": {
           "description": "Remote URL for the external Identity Provider JWKS endpoint.",
@@ -63033,6 +63036,7 @@
           "enum": [
             "email",
             "subject",
+            "object-id",
             "fhir-user"
           ]
         },
@@ -64966,6 +64970,10 @@
             "$ref": "#/definitions/BotCdsServicePrefetch"
           },
           "type": "array"
+        },
+        "extensionJson": {
+          "description": "The service\u0027s CDS Hooks extension object, stored as a JSON string and returned as \u0027extension\u0027 in discovery. See https://cds-hooks.hl7.org/#extensions",
+          "$ref": "#/definitions/string"
         }
       },
       "additionalProperties": false,
@@ -65698,6 +65706,10 @@
           "description": "The number of frames in the image.",
           "$ref": "#/definitions/unsignedInt"
         },
+        "transferSyntaxUid": {
+          "description": "The transfer syntax of the stored DICOM file, from its file meta information (0002,0010).",
+          "$ref": "#/definitions/string"
+        },
         "metadata": {
           "description": "The DICOM metadata of the instance, typically stored as a JSON string containing the DICOM tags and their values.",
           "$ref": "#/definitions/string"
@@ -65717,8 +65729,6 @@
       "additionalProperties": false,
       "required": [
         "resourceType",
-        "study",
-        "series",
         "sopClassUid",
         "sopInstanceUid",
         "metadata",

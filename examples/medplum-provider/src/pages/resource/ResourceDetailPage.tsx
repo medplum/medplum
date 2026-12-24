@@ -13,7 +13,7 @@ import { useParams } from 'react-router';
  */
 export function ResourceDetailPage(): JSX.Element | null {
   const { resourceType, id } = useParams();
-  const resource = useResource({ reference: resourceType + '/' + id });
+  const [resource] = useResource({ reference: resourceType + '/' + id });
 
   if (!resource) {
     return null;

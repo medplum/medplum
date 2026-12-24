@@ -4,7 +4,7 @@ import type { Encounter } from '@medplum/fhirtypes';
 import { useResource } from '@medplum/react';
 import { useParams } from 'react-router';
 
-export function useEncounter(): Encounter | undefined {
+export function useEncounter(): ReturnType<typeof useResource<Encounter>> {
   const { encounterId } = useParams();
 
   return useResource<Encounter>({ reference: `Encounter/${encounterId}` });

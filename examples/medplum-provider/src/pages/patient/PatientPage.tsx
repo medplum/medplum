@@ -3,7 +3,6 @@
 import { Loader, Paper, ScrollArea } from '@mantine/core';
 import { useElementSize } from '@mantine/hooks';
 import { getReferenceString, isOk } from '@medplum/core';
-import type { OperationOutcome } from '@medplum/fhirtypes';
 import {
   createPharmaciesSection,
   Document,
@@ -29,8 +28,7 @@ export function PatientPage(): JSX.Element {
   const navigate = useNavigate();
   const medplum = useMedplum();
   const membership = medplum.getProjectMembership();
-  const [outcome, setOutcome] = useState<OperationOutcome>();
-  const patient = usePatient({ setOutcome });
+  const [patient, { outcome }] = usePatient();
   const [isLabsModalOpen, setIsLabsModalOpen] = useState(false);
   const { ref: contentRef, width: contentWidth } = useElementSize<HTMLDivElement>();
   const { headerMenuItems, actionsModals, openEditModal } = usePatientActionsMenu(patient);

@@ -19,8 +19,8 @@ export interface SmartAppLaunchLinkProps extends AnchorProps {
 export function SmartAppLaunchLink(props: Readonly<SmartAppLaunchLinkProps>): JSX.Element | null {
   const medplum = useMedplum();
   const { client, patient, encounter, children, ...rest } = props;
-  const patientResource = useResource(patient);
-  const encounterResource = useResource(encounter);
+  const [patientResource] = useResource(patient);
+  const [encounterResource] = useResource(encounter);
 
   function launchApp(): void {
     const launchUrl = parseLaunchUrl(client.launchUri);

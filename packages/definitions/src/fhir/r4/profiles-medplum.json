@@ -2519,22 +2519,16 @@
             }
           },
           {
-            "id": "Bot.cron[x]",
-            "path": "Bot.cron[x]",
-            "definition": "A schedule for the bot to be executed. A string schedule is a five-field cron expression; bots run at most once a minute, so a seconds field is not supported. The Timing schedule, cronTiming, is deprecated and will be removed in v6; use cronString instead.",
+            "id": "Bot.cronString",
+            "path": "Bot.cronString",
+            "definition": "A schedule for the bot to be executed, as a five-field cron expression; bots run at most once a minute, so a seconds field is not supported.",
             "min": 0,
             "max": "1",
             "type": [{
-              "extension": [{
-                "url": "http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status",
-                "valueCode": "deprecated"
-              }],
-              "code": "Timing"
-            }, {
               "code": "string"
             }],
             "base": {
-              "path": "Bot.cron[x]",
+              "path": "Bot.cronString",
               "min": 0,
               "max": "1"
             },
@@ -2542,7 +2536,7 @@
               "key": "bot-1",
               "severity": "error",
               "human": "cronString must be a valid five-field cron expression; seconds are not supported",
-              "expression": "ofType(string).all(isValidCron())"
+              "expression": "isValidCron()"
             }]
           },
           {
@@ -2824,6 +2818,29 @@
               "min" : 1,
               "max" : "1"
             }
+          },
+          {
+            "id" : "Bot.cdsService.extensionJson",
+            "path" : "Bot.cdsService.extensionJson",
+            "short" : "The CDS Hooks extension object, as a JSON string",
+            "definition" : "The service's CDS Hooks extension object, stored as a JSON string and returned as 'extension' in discovery. See https://cds-hooks.hl7.org/#extensions",
+            "comment" : "CDS Hooks defines 'extension' as an open object whose namespaced keys hold arbitrary JSON values (for example Da Vinci CRD's 'davinci-crd.version' and 'davinci-crd.configuration-options'), so it has no structured FHIR representation. It cannot be a FHIR Extension either, because the keys are not URLs and the values are not FHIR data types. HAPI FHIR, the reference CDS Hooks implementation, stores it the same way.",
+            "min" : 0,
+            "max" : "1",
+            "type" : [{
+              "code" : "string"
+            }],
+            "base": {
+              "path" : "Bot.cdsService.extensionJson",
+              "min" : 0,
+              "max" : "1"
+            },
+            "constraint" : [{
+              "key" : "bot-2",
+              "severity" : "error",
+              "human" : "extensionJson must be a JSON object",
+              "expression" : "isJsonObject()"
+            }]
           },
           {
             "id" : "Bot.code",
@@ -6183,7 +6200,7 @@
           {
             "id" : "IdentityProvider.audience",
             "path" : "IdentityProvider.audience",
-            "definition" : "Expected audience for tokens issued by the external Identity Provider.",
+            "definition" : "@deprecated Use audiences instead. Expected audience for tokens issued by the external Identity Provider.",
             "min" : 0,
             "max" : "1",
             "type" : [{
@@ -6193,6 +6210,21 @@
               "path" : "IdentityProvider.audience",
               "min" : 0,
               "max" : "1"
+            }
+          },
+          {
+            "id" : "IdentityProvider.audiences",
+            "path" : "IdentityProvider.audiences",
+            "definition" : "Accepted audiences for tokens issued by the external Identity Provider. A token is accepted if its aud claim contains any of these values.",
+            "min" : 0,
+            "max" : "*",
+            "type" : [{
+              "code" : "string"
+            }],
+            "base" : {
+              "path" : "IdentityProvider.audiences",
+              "min" : 0,
+              "max" : "*"
             }
           },
           {
@@ -10822,7 +10854,7 @@
             "id" : "DicomInstance.study",
             "path" : "DicomInstance.study",
             "definition" : "The study that this DICOM instance belongs to.",
-            "min" : 1,
+            "min" : 0,
             "max" : "1",
             "type" : [{
               "code" : "Reference",
@@ -10830,7 +10862,7 @@
             }],
             "base" : {
               "path" : "DicomInstance.study",
-              "min" : 1,
+              "min" : 0,
               "max" : "1"
             }
           },
@@ -10838,7 +10870,7 @@
             "id" : "DicomInstance.series",
             "path" : "DicomInstance.series",
             "definition" : "The series that this DICOM instance belongs to.",
-            "min" : 1,
+            "min" : 0,
             "max" : "1",
             "type" : [{
               "code" : "Reference",
@@ -10846,7 +10878,7 @@
             }],
             "base" : {
               "path" : "DicomInstance.series",
-              "min" : 1,
+              "min" : 0,
               "max" : "1"
             }
           },
@@ -10990,6 +11022,22 @@
             }],
             "base" : {
               "path" : "DicomInstance.numberOfFrames",
+              "min" : 0,
+              "max" : "1"
+            }
+          },
+          {
+            "id" : "DicomInstance.transferSyntaxUid",
+            "path" : "DicomInstance.transferSyntaxUid",
+            "short" : "Transfer Syntax UID",
+            "definition" : "The transfer syntax of the stored DICOM file, from its file meta information (0002,0010).",
+            "min" : 0,
+            "max" : "1",
+            "type" : [{
+              "code" : "string"
+            }],
+            "base" : {
+              "path" : "DicomInstance.transferSyntaxUid",
               "min" : 0,
               "max" : "1"
             }

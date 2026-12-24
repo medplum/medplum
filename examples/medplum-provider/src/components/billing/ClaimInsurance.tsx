@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { Anchor, Badge, Group, Loader, Stack, Table, Text } from '@mantine/core';
-import { formatDate, formatDateTime, formatMoney, formatPeriod, normalizeErrorString } from '@medplum/core';
-import type { Claim, Coverage, CoverageEligibilityResponse, Money, OperationOutcome } from '@medplum/fhirtypes';
+import { formatDate, formatDateTime, formatMoney, formatPeriod, isOk, normalizeErrorString } from '@medplum/core';
+import type { Claim, Coverage, CoverageEligibilityResponse, Money } from '@medplum/fhirtypes';
 import { ResourceName, useResource, useSearchResources } from '@medplum/react';
 import type { JSX } from 'react';
-import { useState } from 'react';
 import { Link } from 'react-router';
 import { BenefitsTable } from '../insurance/BenefitsTable';
 import classes from './ClaimDetailPane.module.css';
@@ -28,8 +27,10 @@ export function ClaimInsurance(props: { readonly claim: Claim }): JSX.Element {
   const { claim } = props;
   const insurance = claim.insurance?.find((i) => i.focal) ?? claim.insurance?.[0];
   const coverageRef = insurance?.coverage?.reference;
-  const [coverageError, setCoverageError] = useState<OperationOutcome>();
-  const coverage = useResource<Coverage>(coverageRef ? { reference: coverageRef } : undefined, setCoverageError);
+  const [coverage, { outcome: coverageOutcome }] = useResource<Coverage>(
+    coverageRef ? { reference: coverageRef } : undefined
+  );
+  const coverageError = coverageOutcome && !isOk(coverageOutcome) ? coverageOutcome : undefined;
   const [responses] = useSearchResources('CoverageEligibilityResponse', {
     patient: claim.patient.reference ?? '',
     _sort: '-created',
