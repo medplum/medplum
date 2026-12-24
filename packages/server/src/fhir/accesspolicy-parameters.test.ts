@@ -191,19 +191,14 @@ describe('Access policy parameters', () => {
     })
   );
 
-  test('A long name', () =>
+  test('Long names', () =>
     withTestContext(async () => {
-      const name = 'n'.repeat(10_000);
+      const name = 'n'.repeat(1024);
       expect(await substitute([`%${name}`, `%${name}x`], [str(name, 'L')])).toStrictEqual(['L', `%${name}x`]);
+      // Too long to compile into a regular expression, so the parameter is ignored
+      const tooLong = 'n'.repeat(40_000);
+      expect(await substitute([`%${tooLong}`], [str(tooLong, 'L')])).toStrictEqual([`%${tooLong}`]);
     }));
-
-  // V8 rejects a regular expression literal longer than 32767 characters
-  test.fails('A name longer than the regular expression literal limit', () =>
-    withTestContext(async () => {
-      const name = 'n'.repeat(40_000);
-      expect(await substitute([`%${name}`], [str(name, 'L')])).toStrictEqual(['L']);
-    })
-  );
 
   test('Variable positions', () =>
     withTestContext(async () => {

@@ -379,7 +379,7 @@ function substituteParameters<T>(value: T, params: ProjectMembershipAccessParame
   const values = new Map<string, ParameterValue>();
   const names: string[] = [];
   for (const param of params) {
-    if (values.has(param.name)) {
+    if (values.has(param.name) || param.name.length > MAX_PARAMETER_NAME_LENGTH) {
       continue;
     }
     let value: ParameterValue;
@@ -428,6 +428,9 @@ interface ParameterValue {
 }
 
 type Template = (values: Map<string, ParameterValue>) => unknown;
+
+/** Longer names are ignored, leaving their variables unreplaced: V8 limits a regular expression literal to 32767 characters. */
+const MAX_PARAMETER_NAME_LENGTH = 1024;
 
 /** Templates of each policy for each list of parameter names; every access entry with the policy reuses them. */
 const policyTemplates = new WeakMap<object, Map<string, Template>>();
