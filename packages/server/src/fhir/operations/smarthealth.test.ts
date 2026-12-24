@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { badRequest, ContentType, generateId, parseSearchRequest } from '@medplum/core';
-import type { Binary, Bundle, Parameters, Patient, Project, SmartHealthLink } from '@medplum/fhirtypes';
+import { badRequest, ContentType, createReference, generateId, parseSearchRequest } from '@medplum/core';
+import type { AccessPolicy, Binary, Bundle, Parameters, Patient, Project, SmartHealthLink } from '@medplum/fhirtypes';
 import bcrypt from 'bcrypt';
 import express from 'express';
 import { base64url, CompactEncrypt, CompactSign, exportJWK, generateKeyPair } from 'jose';
@@ -13,7 +13,9 @@ import { initApp, shutdownApp } from '../../app';
 import { getConfig, loadTestConfig } from '../../config/loader';
 import type { KeyLike } from '../../oauth/keys';
 import { addTestClient, createTestProject } from '../../test.setup';
+import { DEFAULT_ACCESS_POLICIES } from '../default-access-policies';
 import type { Repository } from '../repo';
+import { getProjectSystemRepo } from '../repo';
 import { SMART_HEALTH_LINK_PASSCODE_ATTEMPT_LIMIT } from './smarthealthlinks';
 
 const app = express();
@@ -441,6 +443,65 @@ describe('SMART Health operations', () => {
     expect(
       await repo.searchResources(parseSearchRequest(`SmartHealthLink?subject=Patient/${patient.id}`))
     ).toHaveLength(0);
+  });
+
+  test('Default Patient policy can generate and delete its own links only', async () => {
+    const patient = await createPatient();
+    const otherPatient = await createPatient();
+    const accessPolicy = await (
+      await getProjectSystemRepo(project as WithId<Project>)
+    ).createResource<AccessPolicy>({
+      resourceType: 'AccessPolicy',
+      meta: { project: project.id },
+      ...DEFAULT_ACCESS_POLICIES.Patient(),
+    });
+    const { accessToken: patientToken } = await addTestClient(project as WithId<Project>, {
+      membership: {
+        access: [
+          {
+            policy: createReference(accessPolicy),
+            parameter: [{ name: 'patient', valueReference: createReference(patient as WithId<Patient>) }],
+          },
+        ],
+      },
+    });
+
+    const generateResponse = await request(app)
+      .post(`/fhir/R4/Patient/${patient.id}/$generate-smart-health-link`)
+      .set('Authorization', 'Bearer ' + patientToken)
+      .set('Content-Type', ContentType.JSON)
+      .send({ passcode: '123456' });
+    expect(generateResponse).toHaveStatus(200);
+    const id = (generateResponse.body as Parameters).parameter?.find((p) => p.name === 'id')?.valueId;
+
+    const readResponse = await request(app)
+      .get(`/fhir/R4/SmartHealthLink/${id}`)
+      .set('Authorization', 'Bearer ' + patientToken);
+    expect(readResponse).toHaveStatus(200);
+    expect(readResponse.body.file).toHaveLength(1);
+    expect(readResponse.body.passcodeHash).toBeUndefined();
+
+    // Fields the operation sets are removed from a direct create
+    const createResponse = await request(app)
+      .post('/fhir/R4/SmartHealthLink')
+      .set('Authorization', 'Bearer ' + patientToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({ ...readResponse.body, id: undefined, meta: undefined });
+    expect(createResponse).toHaveStatus(400);
+
+    const otherResponse = await request(app)
+      .post(`/fhir/R4/Patient/${otherPatient.id}/$generate-smart-health-link`)
+      .set('Authorization', 'Bearer ' + patientToken)
+      .set('Content-Type', ContentType.JSON)
+      .send({});
+    expect(otherResponse).toHaveStatus(403);
+
+    const deleteResponse = await request(app)
+      .delete(`/fhir/R4/SmartHealthLink/${id}`)
+      .set('Authorization', 'Bearer ' + patientToken);
+    expect(deleteResponse).toHaveStatus(200);
+    const manifestResponse = await request(app).post(`/shl/${id}/manifest`).send({ passcode: '123456' });
+    expect(manifestResponse).toHaveStatus(404);
   });
 
   test('Generate direct SMART Health Link and resolve payload', async () => {
