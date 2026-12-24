@@ -2,12 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { WithId } from '@medplum/core';
-import {
-  createReference,
-  generateId,
-  SchedulingAvailabilitySourceURI,
-  toServiceTypeCodeableConcepts,
-} from '@medplum/core';
+import { createReference, generateId, toServiceTypeCodeableConcepts } from '@medplum/core';
 import type { Extension, HealthcareService, Practitioner, Project, Schedule } from '@medplum/fhirtypes';
 import type { WithPath } from '../../../util/withpath';
 import { withPath } from '../../../util/withpath';
@@ -187,7 +182,7 @@ describe('getHealthcareServiceSchedulingParameters', () => {
         } satisfies HealthcareService,
         'Path.HealthcareService'
       );
-    const source = (valueCode: string): Extension => ({ url: SchedulingAvailabilitySourceURI, valueCode });
+    const source = (valueCode: string): Extension => ({ url: 'availabilitySource', valueCode });
 
     // `slots-only` offers no weekly hours. Its `availableTime` stays on the resource, for readers outside scheduling
     expect(
@@ -588,7 +583,7 @@ describe('getScheduleSchedulingParameters', () => {
   });
 
   test("a calendar's availability replaces the visit type's, or says nothing and follows it", () => {
-    const source = (valueCode: string): Extension => ({ url: SchedulingAvailabilitySourceURI, valueCode });
+    const source = (valueCode: string): Extension => ({ url: 'availabilitySource', valueCode });
     // A visit type open Mondays 9am-5pm, unless its own `availability` says otherwise
     const visitType = (...availability: Extension[]): WithPath<WithId<HealthcareService>> =>
       withPath(

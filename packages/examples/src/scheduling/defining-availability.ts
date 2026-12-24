@@ -419,12 +419,7 @@ const slotsOnlyService: HealthcareService =
           {
             // On a HealthcareService, `availability` holds only the source; hours stay in `availableTime`
             url: 'availability',
-            extension: [
-              {
-                url: 'https://medplum.com/fhir/StructureDefinition/SchedulingAvailabilitySource',
-                valueCode: 'slots-only',
-              },
-            ],
+            extension: [{ url: 'availabilitySource', valueCode: 'slots-only' }],
           },
         ],
       },

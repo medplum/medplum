@@ -7,7 +7,6 @@ import {
   createReference,
   PARTICIPATION_TYPE_SYSTEM,
   PRIMARY_PERFORMER_CODE,
-  SchedulingAvailabilitySourceURI,
   SchedulingParametersURI,
   SchedulingSlotCapacityURI,
   ServiceTypeReferenceURI,
@@ -526,7 +525,7 @@ describe('Appointment/$find', () => {
           extension: [
             { url: 'duration', valueDuration: { value: 60, unit: 'min' } },
             { url: 'alignmentAnchor', valueCode: 'availability-start' },
-            { url: 'availability', extension: [{ url: SchedulingAvailabilitySourceURI, valueCode: 'slots-only' }] },
+            { url: 'availability', extension: [{ url: 'availabilitySource', valueCode: 'slots-only' }] },
           ],
         },
       ],

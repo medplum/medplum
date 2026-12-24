@@ -8,7 +8,6 @@ import {
   MEDPLUM_VERSION,
   parseSearchRequest,
   SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
-  SchedulingAvailabilitySourceURI,
   SchedulingBookedByOperationURI,
   SchedulingParametersURI,
   SchedulingSlotCapacityURI,
@@ -2154,7 +2153,7 @@ describe('Appointment/$book', () => {
             url: SchedulingParametersURI,
             extension: [
               { url: 'duration', valueDuration: { value: 60, unit: 'min' } },
-              { url: 'availability', extension: [{ url: SchedulingAvailabilitySourceURI, valueCode: 'slots-only' }] },
+              { url: 'availability', extension: [{ url: 'availabilitySource', valueCode: 'slots-only' }] },
             ],
           },
         ],

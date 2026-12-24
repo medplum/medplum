@@ -8,7 +8,6 @@ import {
   isDayOfWeek,
   isDefined,
   OperationOutcomeError,
-  SchedulingAvailabilitySourceURI,
   schedulingDurationToMinutes,
   SchedulingParametersURI,
 } from '@medplum/core';
@@ -375,7 +374,7 @@ function extractAlignmentAnchor(ext: WithPath<Extension>): AlignmentAnchor {
 // Reads the source an `availability` sub-extension may hold, at most one across all of a resource's.
 function extractAvailabilitySource(availabilityExts: WithPath<Extension>[]): AvailabilitySource | undefined {
   const ext = atMostOne(
-    availabilityExts.flatMap((availability) => getExtensions(availability, SchedulingAvailabilitySourceURI)),
+    availabilityExts.flatMap((availability) => getExtensions(availability, 'availabilitySource')),
     'availability.availabilitySource'
   );
   if (!ext) {

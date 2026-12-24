@@ -211,7 +211,7 @@ The `availability` sub-extension mirrors the FHIR R5+ [`Availability`](https://h
 | ↳ `availableStartTime`| `valueTime`   | Opening time (not allowed  when `allDay` is present) | No         |
 | ↳ `availableEndTime`  | `valueTime`   | Closing time (not allowed  when `allDay` is present) | No         |
 | `notAvailableTime`    | (nested)      | Typed for future use; not yet processed              | Yes        |
-| `https://medplum.com/fhir/StructureDefinition/SchedulingAvailabilitySource` | `valueCode` | `recurring` or `slots-only`; see [Booking Only into Free Slots](#booking-only-into-free-slots) | No |
+| `availabilitySource`  | `valueCode`   | `recurring` or `slots-only`; see [Booking Only into Free Slots](#booking-only-into-free-slots) | No |
 
 {{< code-example file="packages/examples/src/scheduling/defining-availability.ts" language="ts" blocks="scheduleAvailability" >}}
 
@@ -307,7 +307,7 @@ Some services are booked only into time opened one block at a time, such as surg
 | `recurring`  | The default. The weekly hours in effect, or around the clock where none are set, plus free Slots |
 | `slots-only` | Only `free` Slots. Scheduling ignores any weekly hours on the same resource                    |
 
-The code is an extension inside `availability`, under the absolute url `https://medplum.com/fhir/StructureDefinition/SchedulingAvailabilitySource`, as it would be on the R5 `Availability` datatype. On a `HealthcareService`, `availability` may hold only this code, since its hours stay in `availableTime`:
+The code is the `availabilitySource` sub-extension inside `availability`. On a `HealthcareService`, `availability` may hold only this code, since its hours stay in `availableTime`:
 
 {{< code-example file="packages/examples/src/scheduling/defining-availability.ts" language="ts" blocks="slotsOnlyService" >}}
 

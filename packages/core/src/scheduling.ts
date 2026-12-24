@@ -34,15 +34,7 @@ export const SchedulingColorURI = 'https://medplum.com/fhir/StructureDefinition/
 export const SchedulingScheduleColorURI = SchedulingColorURI;
 
 /**
- * Extension inside a `SchedulingParameters` `availability` sub-extension, saying where open time comes from. Its
- * absolute url marks it as an extension on the R5 `Availability` the sub-extension mirrors, rather than one of
- * that type's own elements.
- */
-export const SchedulingAvailabilitySourceURI =
-  'https://medplum.com/fhir/StructureDefinition/SchedulingAvailabilitySource';
-
-/**
- * Where open time comes from. `recurring`, the default, is the weekly hours in effect, or around the clock where
+ * Where open time comes from, set by the `availabilitySource` code inside a `SchedulingParameters` `availability`. `recurring`, the default, is the weekly hours in effect, or around the clock where
  * none are set. `slots-only` is free Slots alone. Either way, free Slots add to it.
  */
 export const AVAILABILITY_SOURCE_CODES = ['recurring', 'slots-only'] as const;
