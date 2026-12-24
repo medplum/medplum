@@ -21,8 +21,11 @@ import { getConfig } from '../../config/loader';
 import { requireSuperAdmin } from '../../context';
 import { getLogger } from '../../logger';
 import { getUserByEmailWithoutProject } from '../../oauth/utils';
-import type { DefaultAccessPolicyProfileType } from '../default-access-policies';
-import { DEFAULT_ACCESS_POLICIES, getDefaultAccessPolicy } from '../default-access-policies';
+import {
+  DEFAULT_ACCESS_POLICIES,
+  getDefaultAccessPolicy,
+  isDefaultAccessPolicyProfileType,
+} from '../default-access-policies';
 import type { SystemRepository } from '../repo';
 import { getShardSystemRepo } from '../repo';
 import { PLACEHOLDER_SHARD_ID } from '../sharding';
@@ -198,16 +201,18 @@ async function createDefaultAccessPolicies(
   projectId: string
 ): Promise<ProjectDefaultAccessPolicies[]> {
   const result: ProjectDefaultAccessPolicies[] = [];
-  for (const [profileType, buildAccessPolicy] of Object.entries(DEFAULT_ACCESS_POLICIES)) {
+  for (const [key, buildAccessPolicy] of Object.entries(DEFAULT_ACCESS_POLICIES)) {
     const accessPolicy = await systemRepo.createResource<AccessPolicy>({
       ...buildAccessPolicy(),
       resourceType: 'AccessPolicy',
       meta: { project: projectId },
     });
-    result.push({
-      profileType: profileType as DefaultAccessPolicyProfileType,
-      accessPolicy: createReference(accessPolicy),
-    });
+    if (isDefaultAccessPolicyProfileType(key)) {
+      result.push({
+        profileType: key,
+        accessPolicy: createReference(accessPolicy),
+      });
+    }
   }
   return result;
 }

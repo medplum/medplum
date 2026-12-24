@@ -11,13 +11,13 @@ import {
 } from '@medplum/core';
 import { readJson } from '@medplum/definitions';
 import type { AccessPolicy, Bundle, Resource, ResourceType } from '@medplum/fhirtypes';
-import type { DefaultAccessPolicyProfileType } from './default-access-policies';
+import type { DefaultAccessPolicyKey, DefaultAccessPolicyProfileType } from './default-access-policies';
 import { DEFAULT_ACCESS_POLICIES } from './default-access-policies';
 
 type Access = 'write' | 'create' | 'read' | 'none';
 
-function buildPolicy(profileType: DefaultAccessPolicyProfileType): AccessPolicy {
-  return { resourceType: 'AccessPolicy', ...DEFAULT_ACCESS_POLICIES[profileType]() };
+function buildPolicy(key: DefaultAccessPolicyKey): AccessPolicy {
+  return { resourceType: 'AccessPolicy', ...DEFAULT_ACCESS_POLICIES[key]() };
 }
 
 function getAccess(policy: AccessPolicy, resourceType: ResourceType): Access {
@@ -165,4 +165,38 @@ describe('Default access policies', () => {
       ).toBeUndefined();
     }
   );
+
+  test('Limited Data Set default access policy', () => {
+    const policy = buildPolicy('LimitedDataSet');
+    expect(policy.name).toBe('Limited Data Set - Patient PHI Masked [Medplum Default AccessPolicy]');
+
+    // Practitioner-facing administrative resources stay writable
+    for (const resourceType of [
+      'Practitioner',
+      'PractitionerRole',
+      'Organization',
+      'Location',
+      'HealthcareService',
+      'Schedule',
+      'Slot',
+      'Device',
+    ] as ResourceType[]) {
+      expect([resourceType, getAccess(policy, resourceType)]).toStrictEqual([resourceType, 'write']);
+    }
+
+    expect(getAccess(policy, 'Patient')).toBe('read');
+    expect(getAccess(policy, 'Observation')).toBe('read');
+    expect(getAccess(policy, 'StructureDefinition')).toBe('read');
+    expect(getAccess(policy, 'Binary')).toBe('none');
+
+    const patientHidden = getHiddenFields(policy, 'Patient', AccessPolicyInteraction.READ);
+    expect(patientHidden).toContain('name');
+    expect(patientHidden).toContain('birthDate');
+    expect(patientHidden).toContain('generalPractitioner.identifier');
+
+    // Conformance resources have no `text` element to hide
+    const structureDefHidden = getHiddenFields(policy, 'StructureDefinition', AccessPolicyInteraction.READ);
+    expect(structureDefHidden).not.toContain('text');
+    expect(structureDefHidden).toContain('meta.author.display');
+  });
 });
