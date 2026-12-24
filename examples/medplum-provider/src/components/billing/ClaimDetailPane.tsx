@@ -238,11 +238,13 @@ export function ClaimDetailPane(props: ClaimDetailPaneProps): JSX.Element {
             setTimeout(resolve, PAYMENT_LINK_DELAY_MS);
           }),
         ]);
+        if (!invoice) {
+          setInvoice(target);
+          onChanged();
+        }
         await navigator.clipboard.writeText(getPaymentLink(target));
-        setInvoice(target);
         setPaymentLink('copied');
         copiedTimeout.start();
-        onChanged();
       };
       copy().catch((err) => {
         setPaymentLink('idle');

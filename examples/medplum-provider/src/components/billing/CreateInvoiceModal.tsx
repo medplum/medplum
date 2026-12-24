@@ -57,8 +57,8 @@ function InvoiceForm(props: CreateInvoiceModalProps): JSX.Element {
 
   const create = async (): Promise<void> => {
     setSaving(true);
+    const created: WithId<Invoice>[] = [];
     try {
-      const created: WithId<Invoice>[] = [];
       for (const target of targets) {
         const value = single ? singleAmount : target.amount;
         created.push(await medplum.createResource(buildPatientInvoice(target.claim, value, { dueDate, note })));
@@ -70,6 +70,10 @@ function InvoiceForm(props: CreateInvoiceModalProps): JSX.Element {
       onCreated(created);
     } catch (err) {
       showErrorNotification(err);
+      // Report the invoices already made, so a retry doesn't bill those claims twice.
+      if (created.length > 0) {
+        onCreated(created);
+      }
     } finally {
       setSaving(false);
     }

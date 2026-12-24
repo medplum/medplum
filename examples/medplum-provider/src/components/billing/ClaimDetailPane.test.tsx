@@ -281,10 +281,15 @@ describe('ClaimDetailPane', () => {
     const user = userEvent.setup();
     const writeOff = (): HTMLElement => within(actions()).getByRole('button', { name: 'Write Off' });
     expect(writeOff()).toBeEnabled();
-    const writeText = vi.fn().mockResolvedValue(undefined);
+    // A failed copy keeps the invoice it made, so trying again doesn't make a second one.
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('Clipboard denied')).mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const createSpy = vi.spyOn(medplum, 'createResource');
     await user.click(within(actions()).getByRole('button', { name: 'Copy Payment Link' }));
+    expect(await screen.findByText('Clipboard denied', undefined, { timeout: 3000 })).toBeInTheDocument();
+    await user.click(await within(actions()).findByRole('button', { name: 'Copy Payment Link' }));
     expect(await within(actions()).findByRole('button', { name: 'Copied!' }, { timeout: 3000 })).toBeInTheDocument();
+    expect(createSpy.mock.calls.filter(([r]) => r.resourceType === 'Invoice')).toHaveLength(1);
     expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/\/Invoice\/.+$/));
     expect(within(actions()).queryByRole('link', { name: 'View Invoice' })).not.toBeInTheDocument();
     expect(writeOff()).toBeEnabled();
@@ -294,7 +299,7 @@ describe('ClaimDetailPane', () => {
 
     await user.click(writeOff());
     expect(await screen.findByRole('region', { name: 'Paid' })).toHaveTextContent('balance was written off');
-  });
+  }, 15_000);
 
   test('lists what to fix on a draft claim before it can be submitted', async () => {
     const claim = await createClaim({
