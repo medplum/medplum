@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Filter } from '@medplum/core';
-import { ContentType, isString, Operator } from '@medplum/core';
+import { ContentType, isString, isValidDateParts, Operator } from '@medplum/core';
 import type { DicomSeries, DicomStudy } from '@medplum/fhirtypes';
 import dcmjs from 'dcmjs';
 import type { Request, Response } from 'express';
@@ -74,13 +74,7 @@ function dicomDateToFhirDate(value: string): string {
   if (!match) {
     throw new QidoQueryError(`Invalid date: ${value}`);
   }
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  // setUTCFullYear, unlike Date.UTC, does not map years 0-99 to 1900-1999
-  const date = new Date(0);
-  date.setUTCFullYear(year, month - 1, day);
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+  if (!isValidDateParts(Number(match[1]), Number(match[2]), Number(match[3]))) {
     throw new QidoQueryError(`Invalid date: ${value}`);
   }
   return `${match[1]}-${match[2]}-${match[3]}`;

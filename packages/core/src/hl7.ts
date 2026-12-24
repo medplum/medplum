@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isValidCalendarDate } from './typeschema/validation';
+import { isValidDateParts } from './calendar';
 
 export const AckCode = {
   /** AA - Application Accept */
@@ -880,9 +880,7 @@ export function parseHl7DateTime(hl7DateTime: string | undefined, options?: Hl7D
   const millisecond = fraction ? Math.round((Number(`0.${fraction}`) || 0) * 1000) : 0;
 
   // Date.UTC would roll an out of range part over into the next one, and reads years 0-99 as 1900-1999
-  const calendarDate = `${main.slice(0, 4)}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-  const inRange = year >= 100 && month >= 0 && month <= 11 && day >= 1 && hour <= 23 && minute <= 59 && second <= 59;
-  if (!inRange || !isValidCalendarDate(calendarDate)) {
+  if (year < 100 || !isValidDateParts(year, month + 1, day) || hour > 23 || minute > 59 || second > 59) {
     return undefined;
   }
 
