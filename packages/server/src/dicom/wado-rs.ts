@@ -70,31 +70,14 @@ export async function handleRetrieveSeriesMetadata(req: Request, res: Response):
  * @param res - The HTTP response object, used to send the instance metadata as a one-element DICOM JSON array.
  */
 export async function handleRetrieveInstanceMetadata(req: Request, res: Response): Promise<void> {
-  const { instanceUid } = req.params;
-  if (!isString(instanceUid)) {
-    res.status(400).json({ error: 'Invalid instance UID' });
-    return;
-  }
-  const result = await resolveStudySeries(req.params.studyUid, req.params.seriesUid, res);
+  const result = await resolveInstance(req.params.studyUid, req.params.seriesUid, req.params.instanceUid, res);
   if (!result) {
-    return;
-  }
-  const { repo, series } = result;
-  const instance = await repo.searchOne<DicomInstance>({
-    resourceType: 'DicomInstance',
-    filters: [
-      { code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` },
-      { code: 'sop-instance-uid', operator: Operator.EXACT, value: instanceUid },
-    ],
-  });
-  if (!instance) {
-    res.status(404).json({ error: 'Instance not found' });
     return;
   }
   res
     .status(200)
     .type(ContentType.DICOM_JSON)
-    .json([JSON.parse(instance.metadata)]);
+    .json([JSON.parse(result.instance.metadata)]);
 }
 
 const METADATA_PAGE_SIZE = 250;
@@ -211,11 +194,6 @@ async function streamResponse(
  */
 export async function handleRetrieveInstanceFrame(req: Request, res: Response): Promise<void> {
   const { studyUid, seriesUid, instanceUid, frame } = req.params;
-  if (!isString(instanceUid)) {
-    res.status(400).json({ error: 'Invalid instance UID' });
-    return;
-  }
-
   if (!isString(frame)) {
     res.status(400).json({ error: 'Invalid frame number' });
     return;
@@ -227,24 +205,11 @@ export async function handleRetrieveInstanceFrame(req: Request, res: Response): 
     return;
   }
 
-  const result = await resolveStudySeries(studyUid, seriesUid, res);
+  const result = await resolveInstance(studyUid, seriesUid, instanceUid, res);
   if (!result) {
     return;
   }
-  const { repo, series } = result;
-
-  const instance = await repo.searchOne<DicomInstance>({
-    resourceType: 'DicomInstance',
-    filters: [
-      { code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` },
-      { code: 'sop-instance-uid', operator: Operator.EXACT, value: instanceUid },
-    ],
-  });
-
-  if (!instance) {
-    res.status(404).json({ error: 'Instance not found' });
-    return;
-  }
+  const { repo, instance } = result;
 
   if (!instance.pixelData) {
     res.status(404).json({ error: 'Pixel data not found for instance' });
@@ -600,4 +565,42 @@ async function resolveStudySeries(
   }
 
   return { repo, series };
+}
+
+interface InstanceResult {
+  readonly repo: Repository;
+  readonly instance: WithId<DicomInstance>;
+}
+
+async function resolveInstance(
+  studyUid: unknown,
+  seriesUid: unknown,
+  instanceUid: unknown,
+  res: Response
+): Promise<InstanceResult | undefined> {
+  if (!isString(instanceUid)) {
+    res.status(400).json({ error: 'Invalid instance UID' });
+    return undefined;
+  }
+
+  const result = await resolveStudySeries(studyUid, seriesUid, res);
+  if (!result) {
+    return undefined;
+  }
+  const { repo, series } = result;
+
+  const instance = await repo.searchOne<DicomInstance>({
+    resourceType: 'DicomInstance',
+    filters: [
+      { code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` },
+      { code: 'sop-instance-uid', operator: Operator.EXACT, value: instanceUid },
+    ],
+  });
+
+  if (!instance) {
+    res.status(404).json({ error: 'Instance not found' });
+    return undefined;
+  }
+
+  return { repo, instance };
 }
