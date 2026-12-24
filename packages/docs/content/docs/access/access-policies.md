@@ -733,6 +733,8 @@ The `admin` flag does **not** bypass a user's access policy — it only grants a
 
 When you promote a user to admin, also set their `accessPolicy` to the access they need, such as the project's `Admin` default. Otherwise they remain restricted by their current policy, for example the read-only rules of the `Practitioner` default. Likewise, when you demote an admin, replace the `Admin` default with a non-admin policy such as the `Practitioner` default.
 
+Entries for project administration resource types in an admin's access policy limit admin access to those types; see [Applying Access Policies to Admins](/docs/access/admin#project-admin). The `Bot` and `ClientApplication` defaults include a read-only `AccessPolicy` entry, so an admin Bot or ClientApplication with its default policy can read but not write `AccessPolicy` resources. To give such a membership full admin access, assign the project's `Admin` default or a policy without the `AccessPolicy` entry.
+
 ## Related Resources
 
 - [Registration React Component](https://storybook.medplum.com/?path=/docs/medplum-registerform--basic)

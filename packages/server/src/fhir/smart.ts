@@ -347,8 +347,7 @@ function narrowEntry(
   const granted = Object.entries(scopePermissionInteractions)
     .filter(([letter]) => scope.scope.includes(letter))
     .flatMap(([, interactions]) => interactions);
-  const permitted = entry.interaction ?? (entry.readonly ? readInteractions : allInteractions);
-  result.interaction = permitted.filter((interaction) => granted.includes(interaction));
+  result.interaction = effectiveInteractions(entry).filter((interaction) => granted.includes(interaction));
   if (result.interaction.length === 0) {
     return undefined;
   }
@@ -356,11 +355,20 @@ function narrowEntry(
 }
 
 /**
+ * Returns the interactions an AccessPolicy resource entry grants.
+ * @param entry - The AccessPolicy resource entry.
+ * @returns `interaction` if set; otherwise the read interactions for `readonly` entries, or all interactions.
+ */
+export function effectiveInteractions(entry: AccessPolicyResource): AccessPolicyInteraction[] {
+  return entry.interaction ?? (entry.readonly ? readInteractions : allInteractions);
+}
+
+/**
  * Returns the search filters already enforced by an AccessPolicy resource entry.
  * @param entry - The AccessPolicy resource entry.
  * @returns The entry's filters, or undefined if the entry cannot be safely narrowed.
  */
-function getEntryParams(entry: AccessPolicyResource): URLSearchParams | undefined {
+export function getEntryParams(entry: AccessPolicyResource): URLSearchParams | undefined {
   if (entry.criteria && !entry.criteria.startsWith(entry.resourceType + '?')) {
     // Rejected by the repository; must not be repaired into usable criteria
     return undefined;
