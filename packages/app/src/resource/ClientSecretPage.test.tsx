@@ -27,7 +27,7 @@ describe('ClientSecretPage', () => {
     });
 
     expect(String(postSpy.mock.calls[0][0])).toContain(`ClientApplication/${client.id}/$rotate-secret`);
-    expect(postSpy.mock.calls[0][1]).toMatchObject({ parameter: [] });
+    expect(postSpy.mock.calls[0][1]).toMatchObject({ parameter: [{ name: 'reset', valueBoolean: true }] });
     expect(screen.getByLabelText('New client secret')).toHaveValue('new-secret');
     expect(screen.queryByRole('button', { name: 'Reset secret' })).not.toBeInTheDocument();
     postSpy.mockRestore();

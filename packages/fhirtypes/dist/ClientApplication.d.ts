@@ -125,9 +125,9 @@ export interface ClientApplication {
   secret?: string;
 
   /**
-   * @deprecated Use retiringSecretHash instead. Old version of the client
-   * secret that is being rotated out.  Instances of the client using this
-   * value should update to use the value in ClientApplication.secret
+   * @deprecated Use retiringSecretHash instead. Legacy plaintext of the
+   * previous client secret during rotation. Rotations store only
+   * retiringSecretHash.
    */
   retiringSecret?: string;
 

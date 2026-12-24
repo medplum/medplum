@@ -16,6 +16,7 @@ const operation = makeOperationDefinition(
     parameter: [
       { use: 'in', name: 'secret', type: 'string', min: 0, max: '1' },
       { use: 'in', name: 'retiringSecret', type: 'string', min: 0, max: '1' },
+      { use: 'in', name: 'reset', type: 'boolean', min: 0, max: '1' },
       { use: 'out', name: 'return', type: 'ClientApplication', min: 1, max: '1' },
     ],
   }
@@ -24,6 +25,7 @@ const operation = makeOperationDefinition(
 type RotateSecretParameters = {
   secret?: string;
   retiringSecret?: string;
+  reset?: boolean;
 };
 
 /**
@@ -31,7 +33,7 @@ type RotateSecretParameters = {
  *
  * With the current secret, generates a new secret and moves the current one to the retiring slot, where it keeps
  * working until it is removed with the retiring secret.
- * With no input, resets the secret: generates a new one and revokes the current and retiring secrets immediately.
+ * With `reset`, resets the secret: generates a new one and revokes the current and retiring secrets immediately.
  * This returns a working credential for the client without proof of the current one, so the caller's access policy
  * must not hide the client's secret fields.
  * The new secret is stored only as a hash, so the returned client carries it this once.
@@ -49,7 +51,10 @@ export async function rotateSecretHandler(req: FhirRequest): Promise<FhirRespons
   }
 
   const params = parseInputParameters<RotateSecretParameters>(operation, req);
-  if (params.secret && params.retiringSecret) {
+  if (!params.secret && !params.retiringSecret && !params.reset) {
+    return [badRequest('Secret to rotate must be provided')];
+  }
+  if ((params.secret && params.retiringSecret) || (params.reset && (params.secret || params.retiringSecret))) {
     return [badRequest('Only one secret can be rotated at a time')];
   }
 
@@ -59,7 +64,7 @@ export async function rotateSecretHandler(req: FhirRequest): Promise<FhirRespons
     req.params.id,
     AccessPolicyInteraction.UPDATE
   );
-  if (!params.secret && !params.retiringSecret) {
+  if (params.reset) {
     const visible = ctx.repo.removeHiddenFields(deepClone({ ...authorized, secret: '-', secretHash: '-' }));
     if (!visible.secret || !visible.secretHash) {
       return [forbidden];

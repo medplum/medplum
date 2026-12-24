@@ -31,7 +31,7 @@ export function ClientSecretPage(): JSX.Element {
     medplum
       .post<ClientApplication>(medplum.fhirUrl('ClientApplication', id, '$rotate-secret'), {
         resourceType: 'Parameters',
-        parameter: [],
+        parameter: [{ name: 'reset', valueBoolean: true }],
       })
       .then(async (result) => {
         setNewSecret(result.secret);

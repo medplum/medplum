@@ -245,11 +245,11 @@ describe('New project', () => {
     const client = user2_res5.body.entry[0].resource;
     expect(client.secret).toBeUndefined();
 
-    // The secret is stored as a hash, so rotate to get one
+    // The secret is stored as a hash, so reset it to get one
     const rotateRes = await request(app)
       .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
       .set('Authorization', 'Bearer ' + user2_res3.body.access_token)
-      .send({ resourceType: 'Parameters', parameter: [] });
+      .send({ resourceType: 'Parameters', parameter: [{ name: 'reset', valueBoolean: true }] });
     expect(rotateRes).toHaveStatus(200);
 
     // Get a token using the client

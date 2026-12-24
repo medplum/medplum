@@ -56,12 +56,21 @@ describe('ClientApplication $rotate-secret', () => {
       membership: { admin: true },
     });
 
+    // No parameters is refused rather than treated as a reset
+    const empty = await request(app)
+      .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({ resourceType: 'Parameters', parameter: [] } satisfies Parameters);
+    expect(empty).toHaveStatus(400);
+    expect(await clientCredentials(client, client.secret)).toBe(200);
+
     const res = await request(app)
       .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
       .set('Authorization', 'Bearer ' + accessToken)
       .set('Content-Type', ContentType.FHIR_JSON)
       .set('X-Medplum', 'extended')
-      .send({ resourceType: 'Parameters', parameter: [] } satisfies Parameters);
+      .send({ resourceType: 'Parameters', parameter: [{ name: 'reset', valueBoolean: true }] } satisfies Parameters);
     expect(res).toHaveStatus(200);
     const updated = res.body as ClientApplication;
     expect(updated.secret).toBeDefined();
@@ -300,7 +309,7 @@ describe('ClientApplication $rotate-secret', () => {
       .post(`/fhir/R4/ClientApplication/${client.id}/$rotate-secret`)
       .set('Authorization', 'Bearer ' + accessToken)
       .set('Content-Type', ContentType.FHIR_JSON)
-      .send({ resourceType: 'Parameters', parameter: [] } satisfies Parameters);
+      .send({ resourceType: 'Parameters', parameter: [{ name: 'reset', valueBoolean: true }] } satisfies Parameters);
     expect(res).toHaveStatus(403);
     expect(await clientCredentials(client, client.secret)).toBe(200);
   });

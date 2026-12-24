@@ -28,19 +28,20 @@ This operation is only available to Project Admins and Super Admins. Project Adm
 The default `ClientApplication` access policy makes `ClientApplication` read-only, so an admin client using it cannot
 rotate secrets.
 
-Without parameters, the operation returns a working credential for the client, so it also requires that the admin's
+With `reset`, the operation returns a working credential for the client, so it also requires that the admin's
 access policy does not hide `secret` or `secretHash` on the `ClientApplication`.
 
 {{< /warning >}}
 
 ## Parameters
 
-| Name             | Type     | Description                                              | Required |
-| ---------------- | -------- | -------------------------------------------------------- | -------- |
-| `secret`         | `string` | The current secret. Optional; if provided, it must match | No       |
-| `retiringSecret` | `string` | The retiring secret, to remove it from use               | No       |
+| Name             | Type      | Description                                                 | Required |
+| ---------------- | --------- | ----------------------------------------------------------- | -------- |
+| `secret`         | `string`  | The current secret, to rotate it                            | No       |
+| `retiringSecret` | `string`  | The retiring secret, to remove it from use                  | No       |
+| `reset`          | `boolean` | Replace the secret without knowing it, revoking the old one | No       |
 
-At most one of `secret` and `retiringSecret` may be provided.
+Exactly one of `secret`, `retiringSecret`, and `reset` must be provided.
 
 ## Output
 
@@ -50,8 +51,9 @@ The operation returns the `ClientApplication` resource.
   moves to the retiring slot and keeps working until it is removed with `retiringSecret`, so that running instances can
   be updated.
 - With `retiringSecret`, the retiring secret is removed and can no longer be used to grant application access.
-- With no parameters, the secret is reset: a new secret is generated and returned, and the current and retiring secrets
-  stop working immediately. Use this when the current secret is lost or leaked.
+- With `reset` set to `true`, a new secret is generated and returned, and the current and retiring secrets stop working
+  immediately. Use this when the current secret is lost or leaked. Access tokens already issued to the client stay valid
+  until they expire.
 
 {{< note title="The new secret is shown once" >}}
 

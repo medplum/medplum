@@ -86,7 +86,7 @@ export function CreateClientPage(): JSX.Element {
           <Stack data-testid="success">
             <Text>Client created</Text>
             <Alert color="yellow" title="Copy the client secret now">
-              The secret is shown only once. If you lose it, rotate the secret to get a new one.
+              The secret is shown only once. If you lose it, reset it on the client's Secret tab.
             </Alert>
             <CopyableValue label="Client ID" value={client.id as string} />
             <CopyableValue label="Client secret" value={client.secret as string} />
