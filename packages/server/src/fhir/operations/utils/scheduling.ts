@@ -151,10 +151,21 @@ export function resolveAvailability(
       .map((availability) => {
         const [sH, sM, sS] = availability.availableStartTime.split(':').map(Number);
         const [eH, eM, eS] = availability.availableEndTime.split(':').map(Number);
+        // An end at or before its start runs past midnight: overnight hours, and the all-day
+        // convention of `00:00:00` to `00:00:00`.
+        const runsPastMidnight = eH * 3600 + eM * 60 + eS <= sH * 3600 + sM * 60 + sS;
+        // Both times are read the way RFC 5545 section 3.3.5 reads a local DATE-TIME, which is also
+        // how it reads recurrence instances (section 3.3.10, as corrected by erratum 4271): a time a
+        // spring forward skips uses the UTC offset from before the gap, so 02:30 on the day
+        // America/New_York skips it is 03:30 EDT, and a time the clocks fall back through is its
+        // first occurrence. This is Temporal's default.
         const start = dayStart.withPlainTime({ hour: sH, minute: sM, second: sS });
-        let end = dayStart.withPlainTime({ hour: eH, minute: eM, second: eS });
+        const endDay = runsPastMidnight ? dayStart.add({ days: 1 }) : dayStart;
+        const end = endDay.withPlainTime({ hour: eH, minute: eM, second: eS });
         if (end.epochMilliseconds <= start.epochMilliseconds) {
-          end = end.add({ days: 1 });
+          // Reading a skipped time an hour later can leave nothing between the two, as with 02:00 to
+          // 03:00 on the day America/New_York skips 02:00. Those hours have nothing to offer that day.
+          return undefined;
         }
         const availableInterval = { start: new Date(start.epochMilliseconds), end: new Date(end.epochMilliseconds) };
         return intersectIntervals(availableInterval, interval);

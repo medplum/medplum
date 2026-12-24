@@ -411,6 +411,139 @@ describe('resolveAvailability', () => {
       { start: new Date('2026-03-08T07:30:00.000Z'), end: new Date('2026-03-08T13:30:00.000Z') },
     ]);
   });
+
+  // https://github.com/medplum/medplum/issues/11657
+  test('availability a spring forward pushes to open at or after its close has none that day', () => {
+    const schedulingParameters = layered({
+      availability: [
+        {
+          dayOfWeek: ['sun'],
+          availableStartTime: '02:00:00',
+          availableEndTime: '03:00:00',
+        },
+      ],
+      duration: 20,
+      bufferBefore: 0,
+      bufferAfter: 0,
+      alignmentInterval: 60,
+      alignmentOffset: 0,
+      alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
+      service: createReference(service),
+      slotCapacity: 1,
+    });
+
+    // NY skips 02:00-03:00 on Sunday March 8 2026. As RFC 5545 reads a time the clocks skip, 2am is
+    // 3am EDT, but 3am does happen and stays put, so these hours open and close at the same instant.
+    // They used to run a whole day instead, from 03:00 on Sunday to 03:00 on Monday.
+    const range = {
+      start: new Date('2026-03-08T00:00:00.000-05:00'), // Sun Mar 8, 12am EST
+      end: new Date('2026-03-10T00:00:00.000-04:00'), // Tue Mar 10, 12am EDT
+    };
+
+    expect(resolveAvailability(schedulingParameters, range, 'America/New_York')).toEqual([]);
+  });
+
+  // This test pins down a reading of RFC 5545. On the day the clocks spring forward, times from
+  // 02:00 up to 03:00 don't exist in US Eastern Time, so each one is moved forward by the skipped
+  // hour.
+  //
+  // This is counter-intuitive compared with the test above: there the closing time, 03:00, does
+  // exist, so it isn't moved, and that window ends up empty.
+  test('availability wholly inside an hour a spring forward skips moves an hour later', () => {
+    const schedulingParameters = layered({
+      availability: [
+        {
+          dayOfWeek: ['sun'],
+          availableStartTime: '02:00:00',
+          availableEndTime: '02:30:00',
+        },
+      ],
+      duration: 20,
+      bufferBefore: 0,
+      bufferAfter: 0,
+      alignmentInterval: 60,
+      alignmentOffset: 0,
+      alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
+      service: createReference(service),
+      slotCapacity: 1,
+    });
+
+    // NY skips 02:00-03:00 on Sunday March 8 2026. Both of these hours' times are skipped, so under
+    // RFC 5545 both move an hour later, to 03:00-03:30 EDT.
+    const range = {
+      start: new Date('2026-03-08T00:00:00.000-05:00'), // Sun Mar 8, 12am EST
+      end: new Date('2026-03-08T12:00:00.000-04:00'), // Sun Mar 8, 12pm EDT
+    };
+
+    expect(resolveAvailability(schedulingParameters, range, 'America/New_York')).toEqual([
+      { start: new Date('2026-03-08T07:00:00.000Z'), end: new Date('2026-03-08T07:30:00.000Z') },
+    ]);
+  });
+
+  test('availability closing in an hour a spring forward skips closes an hour later', () => {
+    const schedulingParameters = layered({
+      availability: [
+        { dayOfWeek: ['sat'], availableStartTime: '22:00:00', availableEndTime: '02:30:00' },
+        { dayOfWeek: ['sun'], availableStartTime: '01:30:00', availableEndTime: '02:30:00' },
+      ],
+      duration: 20,
+      bufferBefore: 0,
+      bufferAfter: 0,
+      alignmentInterval: 60,
+      alignmentOffset: 0,
+      alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
+      service: createReference(service),
+      slotCapacity: 1,
+    });
+
+    // NY skips 02:00-03:00 on Sunday March 8 2026. As RFC 5545 reads a skipped time, 2:30am is
+    // 3:30am EDT, so both close then: as long after they open as on any other day.
+    const range = {
+      start: new Date('2026-03-07T12:00:00.000-05:00'), // Sat Mar 7, 12pm EST
+      end: new Date('2026-03-08T12:00:00.000-04:00'), // Sun Mar 8, 12pm EDT
+    };
+
+    expect(resolveAvailability(schedulingParameters, range, 'America/New_York')).toEqual([
+      { start: new Date('2026-03-08T03:00:00.000Z'), end: new Date('2026-03-08T07:30:00.000Z') },
+      { start: new Date('2026-03-08T06:30:00.000Z'), end: new Date('2026-03-08T07:30:00.000Z') },
+    ]);
+  });
+
+  test('all day availability on a day a spring forward skips midnight', () => {
+    const schedulingParameters = layered({
+      availability: [
+        {
+          dayOfWeek: ['sun'],
+          availableStartTime: '00:00:00',
+          availableEndTime: '00:00:00',
+        },
+      ],
+      duration: 20,
+      bufferBefore: 0,
+      bufferAfter: 0,
+      alignmentInterval: 60,
+      alignmentOffset: 0,
+      alignmentTimezone: 'America/Santiago',
+      alignmentAnchor: 'midnight',
+      service: createReference(service),
+      slotCapacity: 1,
+    });
+
+    // Santiago skips midnight on Sunday September 6 2026, so the day starts at 01:00. All day
+    // hours still cover the day, from its first instant to midnight on Monday: 23 hours. The range
+    // starts on Saturday, so the 01:00 start comes from the hours, not from the range.
+    const range = {
+      start: new Date('2026-09-05T00:00:00.000-04:00'), // Sat Sep 5, 12am
+      end: new Date('2026-09-08T00:00:00.000-03:00'), // Tue Sep 8, 12am
+    };
+
+    expect(resolveAvailability(schedulingParameters, range, 'America/Santiago')).toEqual([
+      { start: new Date('2026-09-06T04:00:00.000Z'), end: new Date('2026-09-07T03:00:00.000Z') },
+    ]);
+  });
 });
 
 describe('intersectIntervals', () => {
