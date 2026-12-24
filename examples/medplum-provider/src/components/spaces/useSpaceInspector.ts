@@ -36,7 +36,8 @@ const STREAMING: InspectorState = { kind: 'component', preview: { status: 'strea
 
 /**
  * Holds which right-hand panel a conversation shows. It follows component generation: opens on
- * the streaming code, switches to the finished component, and closes if none arrives.
+ * the streaming code, switches to the finished component, and closes if none arrives. A panel the
+ * user opens during generation stays; one they closed reopens for the finished component.
  * @param options - The conversation's generation state.
  * @returns The panel state and the actions that change it.
  */
@@ -44,12 +45,14 @@ export function useSpaceInspector(options: UseSpaceInspectorOptions): UseSpaceIn
   const { generating, generatedComponent } = options;
   const [state, setState] = useState<InspectorState>(CLOSED);
 
+  const isStreaming = state.kind === 'component' && state.preview.status === 'streaming';
+
   const [prevGenerating, setPrevGenerating] = useState(generating);
   if (generating !== prevGenerating) {
     setPrevGenerating(generating);
     if (generating) {
       setState(STREAMING);
-    } else if (state.kind === 'component' && state.preview.status === 'streaming') {
+    } else if (isStreaming) {
       setState(CLOSED);
     }
   }
@@ -57,7 +60,7 @@ export function useSpaceInspector(options: UseSpaceInspectorOptions): UseSpaceIn
   const [prevGenerated, setPrevGenerated] = useState(generatedComponent);
   if (generatedComponent !== prevGenerated) {
     setPrevGenerated(generatedComponent);
-    if (generatedComponent) {
+    if (generatedComponent && (isStreaming || state.kind === 'closed')) {
       setState({ kind: 'component', preview: { status: 'ready', component: generatedComponent } });
     }
   }

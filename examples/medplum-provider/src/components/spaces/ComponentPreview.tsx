@@ -53,8 +53,8 @@ function withDefaultTooltip<P extends { children?: ReactNode }>(Chart: Component
               backgroundColor: 'var(--mantine-color-body)',
               borderColor: 'var(--mantine-color-default-border)',
             }}
-            itemStyle={{ color: 'var(--mantine-color-text)' }}
-            cursor={{ fill: 'var(--mantine-color-default-hover)' }}
+            labelStyle={{ color: 'var(--mantine-color-text)' }}
+            cursor={{ fill: 'var(--mantine-color-default-hover)', stroke: 'var(--mantine-color-default-border)' }}
           />
         )}
       </Chart>

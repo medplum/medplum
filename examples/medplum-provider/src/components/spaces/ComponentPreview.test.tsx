@@ -110,6 +110,33 @@ const LABEL = 'Constant preview';
     await waitFor(() => expect(panel.querySelectorAll('.recharts-tooltip-wrapper')).toHaveLength(1));
   });
 
+  test('Default chart tooltip shows each series in its own color', async () => {
+    const chartCode = `function Chart() {
+  return (
+    <LineChart width={400} height={200} data={[{ x: 'Jan', a: 2, b: 3 }, { x: 'Feb', a: 4, b: 5 }]}>
+      <XAxis dataKey="x" />
+      <Line dataKey="a" stroke="#ff0000" isAnimationActive={false} />
+      <Line dataKey="b" stroke="#0000ff" isAnimationActive={false} />
+    </LineChart>
+  );
+}
+`;
+    setup(<ComponentPreview code={chartCode} />);
+
+    const panel = await screen.findByRole('tabpanel');
+    const chart = await waitFor(() => {
+      const wrapper = panel.querySelector('.recharts-wrapper');
+      expect(wrapper).not.toBeNull();
+      return wrapper as Element;
+    });
+    fireEvent.mouseMove(chart, { clientX: 200, clientY: 100 });
+
+    await waitFor(() => expect(panel.querySelectorAll('.recharts-tooltip-item')).toHaveLength(2));
+    const [first, second] = panel.querySelectorAll('.recharts-tooltip-item');
+    expect(first).toHaveStyle({ color: '#ff0000' });
+    expect(second).toHaveStyle({ color: '#0000ff' });
+  });
+
   test('Shows the untransformed source on the Code tab', async () => {
     setup(<ComponentPreview code={simpleCode} />);
 

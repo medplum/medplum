@@ -34,6 +34,28 @@ describe('useSpaceInspector', () => {
     expect(result.current.state).toEqual({ kind: 'results', refs: [{ reference: 'Patient/p-1' }] });
   });
 
+  test('the finished component leaves a panel opened during generation in place', () => {
+    const { result, rerender } = renderHook(useSpaceInspector, { initialProps: idle });
+
+    rerender({ generating: true, generatedComponent: undefined });
+    act(() => result.current.openResults([{ reference: 'Patient/p-1' }]));
+    act(() => result.current.drillIn({ reference: 'Patient/p-1' }));
+    rerender({ generating: false, generatedComponent: chart });
+    expect(result.current.state).toEqual({
+      kind: 'resource',
+      ref: { reference: 'Patient/p-1' },
+      back: { kind: 'results', refs: [{ reference: 'Patient/p-1' }] },
+    });
+  });
+
+  test('switches from the streaming code to the finished component', () => {
+    const { result, rerender } = renderHook(useSpaceInspector, { initialProps: idle });
+
+    rerender({ generating: true, generatedComponent: undefined });
+    rerender({ generating: false, generatedComponent: chart });
+    expect(result.current.state).toEqual({ kind: 'component', preview: { status: 'ready', component: chart } });
+  });
+
   test('closes the streaming panel when generation ends without a component, and leaves others open', () => {
     const { result, rerender } = renderHook(useSpaceInspector, { initialProps: idle });
 
