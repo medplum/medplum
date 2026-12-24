@@ -612,6 +612,10 @@ describe('Date time parsing', () => {
     '2024-01-15',
     '20240115093045+05',
     '20240115093045-abcd',
+    '20240115093045.',
+    '20240115093045.abc',
+    '20240115093045.5e3',
+    '20240115093045.1.2',
   ])('Undefined for invalid DTM %s', (hl7Date) => {
     expect(parseHl7DateTime(hl7Date)).toBeUndefined();
   });

@@ -867,7 +867,7 @@ export function parseHl7DateTime(hl7DateTime: string | undefined, options?: Hl7D
   const [main, fraction] = dateTime.split('.');
 
   // Anything else, such as the HL7 null value `""`, must not turn into a date
-  if (!/^\d{4,14}$/.test(main) || (offsetStr && !/^[+-]\d{2}:?\d{2}$/.test(offsetStr))) {
+  if (!/^\d{4,14}(\.\d+)?$/.test(dateTime) || (offsetStr && !/^[+-]\d{2}:?\d{2}$/.test(offsetStr))) {
     return undefined;
   }
 
