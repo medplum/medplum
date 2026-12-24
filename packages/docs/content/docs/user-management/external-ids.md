@@ -36,6 +36,8 @@ Add these fields to the rest of your identity provider configuration, and set ea
 - Use your tenant-specific Entra URLs, and set `issuer` and `jwksUrl`, so that Medplum only accepts tokens from your tenant.
 - Use the [authorization-code flow](/docs/auth/external-identity-providers#authorization-code-flow). [Token exchange](/docs/auth/token-exchange) reads claims from the UserInfo endpoint, and the Entra UserInfo endpoint does not return `oid`.
 
+Matching by external ID does not block password sign-in. To make your IDP the only way to sign in, see [Requiring External Identity Provider Login](/docs/auth/require-external-login).
+
 ## Invite user
 
 Prepare JSON payload:

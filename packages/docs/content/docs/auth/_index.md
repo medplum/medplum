@@ -22,6 +22,7 @@ These pages cover the decision guide's identity provider choices: Medplum-manage
 | Authenticate through an external IDP and have Medplum handle its callback | [External IDP authorization-code flow](/docs/auth/external-identity-providers#authorization-code-flow) |
 | Configure an external IDP for a particular application                    | [Application-based routing](/docs/auth/external-identity-providers#application-based-routing)          |
 | Route users to corporate SSO by email domain                              | [Domain-level Identity Providers](/docs/auth/domain-level-identity-providers)                          |
+| Make an external IDP the only way to sign in to an application            | [Requiring External Identity Provider Login](/docs/auth/require-external-login)                        |
 | Configure Medplum's Google sign-in integration                            | [Google Authentication](/docs/auth/google-auth)                                                        |
 
 {{< warning title="Patient Login" >}}
@@ -32,14 +33,14 @@ The Medplum App (https://app.medplum.com) is an administrative tool for clinical
 
 These pages implement the decision guide's token exchange and On-Behalf-Of options, along with specialized token flows. With token exchange, choose whether to keep the Medplum token in the client or on the server. On-Behalf-Of uses one application's credentials with a user context supplied on each request.
 
-| Implementation task                                                           | Documentation                                                                                      |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Exchange an external user token, then call Medplum from the client           | [Token Exchange: in the client](/docs/auth/token-exchange#client-held-medplum-tokens) |
-| Exchange an external user token and keep Medplum calls in your backend       | [Token Exchange: on the server](/docs/auth/token-exchange#server-held-medplum-tokens) |
-| Have a privileged application delegate individual requests to a user          | [On-Behalf-Of Delegation](/docs/auth/on-behalf-of)                                                 |
-| Secure your own server between users and Medplum                             | [Server-to-Server Communication](/docs/auth/server-to-server-communication)                        |
-| Create a one-time code after user authentication and consent have occurred    | [Pre-Authorized Code](/docs/auth/pre-authorized-code)                                              |
-| Accept external JWTs directly on a self-hosted Medplum server                 | [Direct External Authentication](/docs/auth/direct-external-auth)                                  |
+| Implementation task                                                        | Documentation                                                                         |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Exchange an external user token, then call Medplum from the client         | [Token Exchange: in the client](/docs/auth/token-exchange#client-held-medplum-tokens) |
+| Exchange an external user token and keep Medplum calls in your backend     | [Token Exchange: on the server](/docs/auth/token-exchange#server-held-medplum-tokens) |
+| Have a privileged application delegate individual requests to a user       | [On-Behalf-Of Delegation](/docs/auth/on-behalf-of)                                    |
+| Secure your own server between users and Medplum                           | [Server-to-Server Communication](/docs/auth/server-to-server-communication)           |
+| Create a one-time code after user authentication and consent have occurred | [Pre-Authorized Code](/docs/auth/pre-authorized-code)                                 |
+| Accept external JWTs directly on a self-hosted Medplum server              | [Direct External Authentication](/docs/auth/direct-external-auth)                     |
 
 ## Application Authentication {#server-side-authentication}
 
