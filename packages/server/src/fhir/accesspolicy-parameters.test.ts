@@ -101,11 +101,12 @@ describe('Access policy parameters', () => {
   async function substitute(
     templates: string[],
     parameter?: ProjectMembershipAccessParameter[],
-    profile?: Reference
+    profile?: Reference,
+    policies = 1
   ): Promise<(string | undefined)[]> {
     const policy = await criteriaPolicy(templates);
     const built = await buildAccessPolicy(membership([{ policy: createReference(policy), parameter }], profile));
-    return criteriaOf(built.resource.slice(0, templates.length));
+    return criteriaOf(built.resource.slice(0, templates.length * policies));
   }
 
   async function readPolicies(spy: { mock: { results: { value: unknown }[] } }): Promise<AccessPolicy[]> {
@@ -295,28 +296,28 @@ describe('Access policy parameters', () => {
 
   const repeatedNameCases: SubstitutionCase[] = [
     {
-      name: 'an unusable reference is skipped for a later reference',
+      name: 'an unusable reference replaces nothing, and a later reference still applies',
       parameter: [{ name: 'r', valueReference: { display: 'Someone' } }, ref('r', 'Patient/2')],
       templates: ['%r', '%r.id'],
-      expected: ['Patient/2', '2'],
+      expected: ['%r', '%r.id', 'Patient/2', '2'],
     },
     {
-      name: 'an empty reference is skipped for a later valueString',
+      name: 'an empty reference replaces nothing, and a later valueString still applies',
       parameter: [{ name: 'r', valueReference: { reference: '' } }, str('r', 'S')],
       templates: ['%r', '%r.id'],
-      expected: ['S', 'S.id'],
+      expected: ['%r', '%r.id', 'S', 'S.id'],
     },
     {
-      name: 'the first usable value wins',
+      name: 'each value applies, in order',
       parameter: [ref('r', 'Patient/1'), ref('r', 'Patient/2'), str('r', 'S')],
       templates: ['%r', '%r.id'],
-      expected: ['Patient/1', '1'],
+      expected: ['Patient/1', '1', 'Patient/2', '2', 'S', 'S.id'],
     },
     {
-      name: 'a reference without an id still wins, leaving .id unreplaced',
+      name: 'a reference without an id leaves .id unreplaced for that value only',
       parameter: [ref('r', URN), ref('r', 'Patient/2')],
       templates: ['%r', '%r.id'],
-      expected: [URN, '%r.id'],
+      expected: [URN, '%r.id', 'Patient/2', '2'],
     },
     {
       name: 'valueString wins over valueReference on one parameter',
@@ -332,9 +333,10 @@ describe('Access policy parameters', () => {
     },
   ];
 
+  // Each value of a repeated name builds the rules a separate entry with that value would
   test.each(repeatedNameCases)('Repeated names: $name', ({ parameter, templates, expected }) =>
     withTestContext(async () => {
-      expect(await substitute(templates, parameter)).toStrictEqual(expected);
+      expect(await substitute(templates, parameter, undefined, parameter?.length)).toStrictEqual(expected);
     })
   );
 
