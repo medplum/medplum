@@ -24,6 +24,13 @@ done
 if [ "$1" == "--update" ]; then
   rm -rf package-lock.json
   npm i --strict-peer-deps --prefer-dedupe
+
+  # Run again so the lockfile matches what later installs would write. A fresh
+  # install leaves `dev` off packages that a dependency also bundles, and keeps
+  # extraneous optional peer deps that the next install prunes.
+  # See https://github.com/npm/cli/pull/10490#issuecomment-8005934219
+  # and https://github.com/npm/cli/issues/9249 for details
+  npm i --strict-peer-deps --prefer-dedupe
 else
   npm ci --strict-peer-deps
 fi
