@@ -8,11 +8,13 @@ import type {
   WithId,
 } from '@medplum/core';
 import {
+  AccessPolicyInteraction,
   allOk,
   badRequest,
   concatUrls,
   ContentType,
   encodeSmartHealthLink,
+  forbidden,
   getSmartHealthLinkId,
   isGone,
   isNotFound,
@@ -115,6 +117,9 @@ export const resolveSmartHealthLinkOperation = makeOperationDefinition(
 
 export async function generateSmartHealthLinkHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
+  if (!ctx.repo.supportsInteraction(AccessPolicyInteraction.CREATE, 'SmartHealthLink')) {
+    throw new OperationOutcomeError(forbidden);
+  }
   const patient = await ctx.repo.readResource<Patient>('Patient', req.params.id);
   const params = parseInputParameters<GenerateSmartHealthLinkParams>(generateSmartHealthLinkOperation, req);
   const mode = params.mode ?? 'manifest';
@@ -175,11 +180,10 @@ export async function generateSmartHealthLinkHandler(req: FhirRequest): Promise<
     contentType: ContentType.JOSE,
   });
   await getBinaryStorage().writeBinary(binary, undefined, ContentType.JOSE, Readable.from(encryptedBundle));
-  await ctx.systemRepo.createResource<SmartHealthLink>(
+  await ctx.repo.createResource<SmartHealthLink>(
     {
       resourceType: 'SmartHealthLink',
       id,
-      meta: { project: ctx.project.id },
       status: 'active',
       mode,
       subject: { reference: `Patient/${patient.id}` },

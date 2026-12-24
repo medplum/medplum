@@ -76,6 +76,7 @@ describe('Default access policies', () => {
         'QuestionnaireResponse',
         'RelatedPerson',
         'ServiceRequest',
+        'SmartHealthLink',
         'Task',
       ] satisfies ResourceType[]
     ).map((resourceType) => [resourceType, 'write'])

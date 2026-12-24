@@ -345,6 +345,7 @@ function patientCompartmentResources(communication: AccessPolicyResource[]): Acc
       criteria: 'ServiceRequest?_compartment=%patient',
       writeConstraint: [onlyPatientReferenced('subject | performer')],
     },
+    { resourceType: 'SmartHealthLink', criteria: 'SmartHealthLink?subject=%patient' },
     {
       resourceType: 'Task',
       criteria: 'Task?_compartment=%patient',

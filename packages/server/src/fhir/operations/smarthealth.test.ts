@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { badRequest, ContentType, generateId } from '@medplum/core';
+import type { WithId } from '@medplum/core';
+import { badRequest, ContentType, generateId, parseSearchRequest } from '@medplum/core';
 import type { Binary, Bundle, Parameters, Patient, Project, SmartHealthLink } from '@medplum/fhirtypes';
 import bcrypt from 'bcrypt';
 import express from 'express';
@@ -11,7 +12,7 @@ import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
 import { getConfig, loadTestConfig } from '../../config/loader';
 import type { KeyLike } from '../../oauth/keys';
-import { createTestProject } from '../../test.setup';
+import { addTestClient, createTestProject } from '../../test.setup';
 import type { Repository } from '../repo';
 import { SMART_HEALTH_LINK_PASSCODE_ATTEMPT_LIMIT } from './smarthealthlinks';
 
@@ -423,6 +424,23 @@ describe('SMART Health operations', () => {
       .set('Content-Type', ContentType.JSON)
       .send({});
     expect(missingPatientResponse).toHaveStatus(404);
+  });
+
+  test('Generate SMART Health Link requires SmartHealthLink create access', async () => {
+    const patient = await createPatient();
+    const { accessToken: readOnlyToken } = await addTestClient(project as WithId<Project>, {
+      accessPolicy: { resource: [{ resourceType: 'Patient', readonly: true }] },
+    });
+
+    const response = await request(app)
+      .post(`/fhir/R4/Patient/${patient.id}/$generate-smart-health-link`)
+      .set('Authorization', 'Bearer ' + readOnlyToken)
+      .set('Content-Type', ContentType.JSON)
+      .send({});
+    expect(response).toHaveStatus(403);
+    expect(
+      await repo.searchResources(parseSearchRequest(`SmartHealthLink?subject=Patient/${patient.id}`))
+    ).toHaveLength(0);
   });
 
   test('Generate direct SMART Health Link and resolve payload', async () => {
