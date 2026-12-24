@@ -2275,6 +2275,62 @@ describe('AccessPolicy', () => {
       await expect(repo2.updateResource<ServiceRequest>({ ...sr, priority: 'routine' })).rejects.toThrow('Forbidden');
     }));
 
+  test('Access policy parameters replace whole variable names, once, inside strings', () =>
+    withTestContext(async () => {
+      const adminRepo = getRepository({ projects: [testProject], strictMode: true, extendedMode: true });
+      const accessPolicy = await adminRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        resource: [
+          { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id' },
+          { resourceType: 'Observation', criteria: 'Observation?subject=%patient&performer=%pat' },
+          { resourceType: 'Organization', criteria: 'Organization?name=%org' },
+          { resourceType: 'Location', criteria: 'Location?name=%quoted' },
+        ],
+      });
+      const patientId = randomUUID();
+      const urn = 'urn:uuid:' + randomUUID();
+      const parameter = [
+        { name: 'pat', valueReference: { reference: 'Practitioner/p1' } },
+        { name: 'patient', valueReference: { reference: 'Patient/' + patientId } },
+        { name: 'org', valueString: '%profile' },
+        { name: 'quoted', valueString: 'Clinic "North" \\ Annex' },
+      ];
+      const membership: ProjectMembership = {
+        resourceType: 'ProjectMembership',
+        project: createReference(testProject),
+        user: { reference: 'User/' + randomUUID() },
+        profile: { reference: 'Practitioner/' + randomUUID() },
+        access: [
+          { policy: createReference(accessPolicy), parameter },
+          // Same policy with other parameter names
+          {
+            policy: createReference(accessPolicy),
+            parameter: [
+              { name: 'org', valueString: 'Acme' },
+              // A reference without an id, and values that are not references, replace nothing
+              { name: 'patient', valueReference: { reference: urn } },
+              { name: 'quoted', valueReference: { display: 'Clinic' } },
+              { name: 'pat', valueReference: { reference: '' } },
+            ],
+          },
+        ],
+      };
+
+      const built = await buildAccessPolicy(membership);
+      expect(built.resource.slice(0, 8)).toStrictEqual([
+        { resourceType: 'Patient', criteria: `Patient?_id=${patientId}` },
+        { resourceType: 'Observation', criteria: `Observation?subject=Patient/${patientId}&performer=Practitioner/p1` },
+        { resourceType: 'Organization', criteria: 'Organization?name=%profile' },
+        { resourceType: 'Location', criteria: 'Location?name=Clinic "North" \\ Annex' },
+        { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id' },
+        { resourceType: 'Observation', criteria: `Observation?subject=${urn}&performer=%pat` },
+        { resourceType: 'Organization', criteria: 'Organization?name=Acme' },
+        { resourceType: 'Location', criteria: 'Location?name=%quoted' },
+      ]);
+      // The server-added `profile` and `patient` parameters are not written back to the membership
+      expect(membership.access?.[0].parameter).toHaveLength(4);
+    }));
+
   test('Compound parameterized access policy', () =>
     withTestContext(async () => {
       const adminRepo = getRepository({
