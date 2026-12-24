@@ -411,6 +411,69 @@ describe('resolveAvailability', () => {
       { start: new Date('2026-03-08T07:30:00.000Z'), end: new Date('2026-03-08T13:30:00.000Z') },
     ]);
   });
+
+  // https://github.com/medplum/medplum/issues/11657
+  test('availability starting in an hour a spring forward skips has none that day', () => {
+    const schedulingParameters = layered({
+      availability: [
+        {
+          dayOfWeek: ['sun'],
+          availableStartTime: '02:00:00',
+          availableEndTime: '03:00:00',
+        },
+      ],
+      duration: 20,
+      bufferBefore: 0,
+      bufferAfter: 0,
+      alignmentInterval: 60,
+      alignmentOffset: 0,
+      alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
+      service: createReference(service),
+      slotCapacity: 1,
+    });
+
+    // NY skips 02:00-03:00 on Sunday March 8 2026, so 2am never arrives to open at. These hours
+    // used to run a whole day instead, from 03:00 on Sunday to 03:00 on Monday.
+    const range = {
+      start: new Date('2026-03-08T00:00:00.000-05:00'), // Sun Mar 8, 12am EST
+      end: new Date('2026-03-10T00:00:00.000-04:00'), // Tue Mar 10, 12am EDT
+    };
+
+    expect(resolveAvailability(schedulingParameters, range, 'America/New_York')).toEqual([]);
+  });
+
+  test('all day availability on a day a spring forward skips midnight', () => {
+    const schedulingParameters = layered({
+      availability: [
+        {
+          dayOfWeek: ['sun'],
+          availableStartTime: '00:00:00',
+          availableEndTime: '00:00:00',
+        },
+      ],
+      duration: 20,
+      bufferBefore: 0,
+      bufferAfter: 0,
+      alignmentInterval: 60,
+      alignmentOffset: 0,
+      alignmentTimezone: 'America/Santiago',
+      alignmentAnchor: 'midnight',
+      service: createReference(service),
+      slotCapacity: 1,
+    });
+
+    // Santiago skips midnight on Sunday September 6 2026, so the day starts at 01:00. All day
+    // hours still cover the day, from its first instant to the same wall time the next day.
+    const range = {
+      start: new Date('2026-09-06T01:00:00.000-03:00'), // Sun Sep 6, 1am
+      end: new Date('2026-09-08T00:00:00.000-03:00'), // Tue Sep 8, 12am
+    };
+
+    expect(resolveAvailability(schedulingParameters, range, 'America/Santiago')).toEqual([
+      { start: new Date('2026-09-06T04:00:00.000Z'), end: new Date('2026-09-07T04:00:00.000Z') },
+    ]);
+  });
 });
 
 describe('intersectIntervals', () => {

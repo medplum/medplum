@@ -151,9 +151,18 @@ export function resolveAvailability(
       .map((availability) => {
         const [sH, sM, sS] = availability.availableStartTime.split(':').map(Number);
         const [eH, eM, eS] = availability.availableEndTime.split(':').map(Number);
+        // An end at or before its start runs past midnight: overnight hours, and the all-day
+        // convention of `00:00:00` to `00:00:00`.
+        const runsPastMidnight = eH * 3600 + eM * 60 + eS <= sH * 3600 + sM * 60 + sS;
         const start = dayStart.withPlainTime({ hour: sH, minute: sM, second: sS });
         let end = dayStart.withPlainTime({ hour: eH, minute: eM, second: eS });
         if (end.epochMilliseconds <= start.epochMilliseconds) {
+          if (!runsPastMidnight) {
+            // A spring-forward transition skips a wall-clock hour, and a time inside it resolves
+            // to the far side of the gap. Hours that start there never open on this day; running
+            // them on to the same time tomorrow would offer a whole day of availability instead.
+            return undefined;
+          }
           end = end.add({ days: 1 });
         }
         const availableInterval = { start: new Date(start.epochMilliseconds), end: new Date(end.epochMilliseconds) };
