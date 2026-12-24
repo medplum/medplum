@@ -391,24 +391,32 @@ function substituteParameters<T>(value: T, params: ProjectMembershipAccessParame
       continue;
     }
     values.set(param.name, value);
-    names.push(escapeRegexString(param.name));
+    names.push(param.name);
   }
   if (names.length === 0 || !value || typeof value !== 'object') {
     return structuredClone(value);
   }
 
-  // Longest first, so that a name is preferred over a name it starts with
-  names.sort((a, b) => b.length - a.length || a.localeCompare(b));
-  const source = names.join('|');
   let templates = policyTemplates.get(value);
   if (!templates) {
     templates = new Map();
     policyTemplates.set(value, templates);
   }
-  let template = templates.get(source);
+  const key = JSON.stringify(names);
+  let template = templates.get(key);
   if (!template) {
-    template = compileTemplate(value, new RegExp(`%(${source})(\\.id)?(?![A-Za-z0-9_])`));
-    templates.set(source, template);
+    const escaped: string[] = [];
+    for (const name of names) {
+      escaped.push(escapeRegexString(name));
+    }
+    // Longest first, so that a name is preferred over a name it starts with
+    escaped.sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+    const variable = new RegExp(`%(${escaped.join('|')})(\\.id)?(?![A-Za-z0-9_])`);
+    // The policy, its rule list and each rule are always fresh. Deeper values without variables are shared with the
+    // fetched policy, so they must never be mutated.
+    const compiled = compileTemplate(value, variable, 3) as Template;
+    templates.set(key, compiled);
+    template = compiled;
   }
   return template(values) as T;
 }
@@ -421,7 +429,7 @@ interface ParameterValue {
 
 type Template = (values: Map<string, ParameterValue>) => unknown;
 
-/** Templates of each policy for each set of parameter names; every access entry with the policy reuses them. */
+/** Templates of each policy for each list of parameter names; every access entry with the policy reuses them. */
 const policyTemplates = new WeakMap<object, Map<string, Template>>();
 
 /**
@@ -429,14 +437,15 @@ const policyTemplates = new WeakMap<object, Map<string, Template>>();
  * variables once, so filling it in only joins the pieces with the values.
  * @param value - The JSON value.
  * @param variable - Matches a variable, capturing its name and an optional `.id` suffix.
- * @returns The template.
+ * @param copyDepth - How many levels to copy even without a variable.
+ * @returns The template, or undefined if the value is shared as is.
  */
-function compileTemplate(value: unknown, variable: RegExp): Template {
+function compileTemplate(value: unknown, variable: RegExp, copyDepth: number): Template | undefined {
   if (typeof value === 'string') {
     // [text, name, suffix, text, name, suffix, ..., text]
     const pieces = value.includes('%') ? value.split(variable) : [value];
     if (pieces.length === 1) {
-      return () => value;
+      return undefined;
     }
     return (values) => {
       let result = pieces[0];
@@ -448,33 +457,48 @@ function compileTemplate(value: unknown, variable: RegExp): Template {
       return result;
     };
   }
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
   if (Array.isArray(value)) {
-    const items: Template[] = [];
-    for (const item of value) {
-      items.push(compileTemplate(item, variable));
+    const items: Template[] = new Array(value.length);
+    let hasVariable = false;
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i];
+      const template = compileTemplate(item, variable, copyDepth - 1);
+      hasVariable ||= template !== undefined;
+      items[i] = template ?? (() => item);
+    }
+    if (!hasVariable && copyDepth <= 0) {
+      return undefined;
     }
     return (values) => {
-      const result: unknown[] = [];
-      for (const item of items) {
-        result.push(item(values));
+      const result = new Array(items.length);
+      for (let i = 0; i < items.length; i++) {
+        result[i] = items[i](values);
       }
       return result;
     };
   }
-  if (value && typeof value === 'object') {
-    const entries: [string, Template][] = [];
-    for (const [key, item] of Object.entries(value)) {
-      entries.push([key, compileTemplate(item, variable)]);
-    }
-    return (values) => {
-      const result: Record<string, unknown> = {};
-      for (const [key, item] of entries) {
-        result[key] = item(values);
-      }
-      return result;
-    };
+  const keys = Object.keys(value);
+  const items: Template[] = new Array(keys.length);
+  let hasVariable = false;
+  for (let i = 0; i < keys.length; i++) {
+    const item = (value as Record<string, unknown>)[keys[i]];
+    const template = compileTemplate(item, variable, copyDepth - 1);
+    hasVariable ||= template !== undefined;
+    items[i] = template ?? (() => item);
   }
-  return () => value;
+  if (!hasVariable && copyDepth <= 0) {
+    return undefined;
+  }
+  return (values) => {
+    const result: Record<string, unknown> = {};
+    for (let i = 0; i < keys.length; i++) {
+      result[keys[i]] = items[i](values);
+    }
+    return result;
+  };
 }
 
 /**
