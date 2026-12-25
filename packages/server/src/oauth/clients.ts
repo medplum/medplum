@@ -4,6 +4,7 @@ import type { WithId } from '@medplum/core';
 import { MEDPLUM_CLI_CLIENT_ID } from '@medplum/core';
 import type { ClientApplication } from '@medplum/fhirtypes';
 import { getConfig } from '../config/loader';
+import { verifySecret } from './secrets';
 
 /**
  * Standard clients embeded in the Medplum server.
@@ -102,4 +103,26 @@ export function getClientRedirectUris(client: ClientApplication): string[] {
     uris.push(...client.redirectUris);
   }
   return uris;
+}
+
+/**
+ * Returns true if the client has a secret, hashed or legacy plaintext.
+ * @param client - The client application.
+ * @returns True if the client has a secret.
+ */
+export function hasClientSecret(client: ClientApplication | undefined): boolean {
+  return !!(client?.secretHash || client?.secret);
+}
+
+/**
+ * Checks a presented client secret against the client's current secret and its retiring secret.
+ * Both are always compared, so that timing does not reveal whether a retiring secret exists.
+ * @param client - The client application.
+ * @param presented - The secret presented by the caller.
+ * @returns True if the secret matches.
+ */
+export function verifyClientSecret(client: ClientApplication, presented: string | undefined): boolean {
+  const current = verifySecret(presented, { hash: client.secretHash, plaintext: client.secret });
+  const retiring = verifySecret(presented, { hash: client.retiringSecretHash, plaintext: client.retiringSecret });
+  return current || retiring;
 }

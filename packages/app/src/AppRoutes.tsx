@@ -41,6 +41,7 @@ import { BlamePage } from './resource/BlamePage';
 import { BotEditor } from './resource/BotEditor';
 import { BuilderPage } from './resource/BuilderPage';
 import { ChecklistPage } from './resource/ChecklistPage';
+import { ClientSecretPage } from './resource/ClientSecretPage';
 import { CommunicationPayloadPage } from './resource/CommunicationPayloadPage';
 import { DeletePage } from './resource/DeletePage';
 import { DetailsPage } from './resource/DetailsPage';
@@ -148,6 +149,7 @@ export function AppRoutes(): JSX.Element {
           <Route path="responses" element={<QuestionnaireResponsePage />} />
           <Route path="report" element={<ReportPage />} />
           <Route path="ranges" element={<ReferenceRangesPage />} />
+          <Route path="secret" element={<ClientSecretPage />} />
           <Route path="subscriptions" element={<SubscriptionsPage />} />
           <Route path="timeline" element={<TimelinePage />} />
           <Route path="tools" element={<ToolsPage />} />

@@ -133,7 +133,7 @@ Step 1 creates (or reuses) a `ClientApplication` named **"Stedi Webhook Handler 
 | Password | The `ClientApplication` **secret** |
 
 {{< note title="Retrieving the client secret" >}}
-For security, `$stedi-install` does **not** print the client secret (the operation outcome is captured in an `AuditEvent`). Copy the secret directly from the `ClientApplication` in the Medplum app.
+For security, `$stedi-install` does **not** print the client secret (the operation outcome is captured in an `AuditEvent`). To get a secret, open the `ClientApplication` in the Medplum app and use its **Secret** tab to generate a new secret. The new secret is shown once.
 {{< /note >}}
 
 ### Step 3 — Create the webhook in Stedi

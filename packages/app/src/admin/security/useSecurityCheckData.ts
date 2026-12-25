@@ -283,7 +283,7 @@ async function getSecretRotationTimes(
 ): Promise<Map<string, SecretRotation>> {
   const result = new Map<string, SecretRotation>();
   await mapWithConcurrency(
-    clients.filter((client) => client.secret),
+    clients.filter((client) => client.secretHash || client.secret),
     async (client) => {
       const rotation = await findSecretRotation(medplum, client);
       if (rotation) {
@@ -320,7 +320,7 @@ async function findSecretRotation(
       if (!version) {
         continue;
       }
-      if (version.secret !== client.secret) {
+      if ((version.secretHash ?? version.secret) !== (client.secretHash ?? client.secret)) {
         return setAt ? { setAt: new Date(setAt), atLeast: false } : undefined;
       }
       setAt = version.meta?.lastUpdated ?? setAt;
