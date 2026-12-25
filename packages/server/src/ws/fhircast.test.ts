@@ -23,7 +23,7 @@ import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
 import { globalLogger } from '../logger';
 import * as redis from '../redis';
-import { initTestAuth, withTestContext } from '../test.setup';
+import { createTestProject, initTestAuth, scopeAccessToken, withTestContext } from '../test.setup';
 import { handleFhircastConnection } from './fhircast';
 
 describe('FHIRcast WebSocket', () => {
@@ -1104,6 +1104,41 @@ describe('FHIRcast WebSocket', () => {
             expect(obj['hub.topic']).toBe(topic);
           })
           .close()
+          .expectClosed();
+      }));
+
+    test('Project-scoped URL must match the project of the endpoint', () =>
+      withTestContext(async () => {
+        const topic = randomUUID();
+        const { project, accessToken } = await createTestProject({ withAccessToken: true });
+        const res = await request(server)
+          .post(`/projects/${project.id}/fhircast/STU3`)
+          .set('Content-Type', ContentType.FORM_URL_ENCODED)
+          .set('Authorization', 'Bearer ' + (await scopeAccessToken(accessToken, project.id)))
+          .send(
+            serializeFhircastSubscriptionRequest({
+              mode: 'subscribe',
+              channelType: 'websocket',
+              topic,
+              events: ['Patient-open'],
+            })
+          );
+        const path = new URL(res.body['hub.channel.endpoint']).pathname;
+        expect(path).toMatch(`/projects/${project.id}/ws/fhircast/`);
+
+        await request(server)
+          .ws(path)
+          .expectJson((obj) => {
+            expect(obj).toMatchObject({ 'hub.mode': 'subscribe', 'hub.topic': topic });
+          })
+          .close()
+          .expectClosed();
+
+        await request(server)
+          .ws(path.replace(project.id, randomUUID()))
+          .expectJson((obj) => {
+            expect(obj['hub.mode']).toBe('denied');
+          })
           .expectClosed();
       }));
 
