@@ -34,6 +34,7 @@ import type { BookingConflict } from './findConflicts';
 import { findBookingConflicts } from './findConflicts';
 import type { UseDaySearchResult } from './useDaySearch';
 import { floorToNow, useDaySearch } from './useDaySearch';
+import { useManualTimeNotOffered } from './useManualTimeNotOffered';
 import { getRescheduleDurationMinutes } from './writeElevatedReschedule';
 
 // The site decides which visit types and actors can be asked for, and the visit type which
@@ -212,6 +213,14 @@ export interface BookingDraft {
   readonly durationResetTo: number | undefined;
   /** What a typed time runs into. */
   readonly conflicts: readonly BookingConflict[];
+  /**
+   * True when the manually entered time isn't one `$find` offers, so booking it overrides the
+   * scheduling rules. Only `canBypassSchedulingRules` lets a time be entered, so it is always false
+   * without it. A length other than the visit type's is flagged without asking; otherwise it stays
+   * false until `$find` answers, and when the request fails for any reason other than a schedule's
+   * rules refusing the time.
+   */
+  readonly manualTimeNotOffered: boolean;
   /** Whether the draft holds answers beyond the ones it opened with. */
   readonly dirty: boolean;
   /** Changes the site, dropping the actors, the chosen time, and a visit type it does not offer. */
@@ -684,6 +693,15 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     };
   }, [medplum, chosen, debouncedChoice, service, manualCandidates, ignoreAppointment]);
 
+  // Asked once typing pauses, like the conflicts, so it doesn't flicker as each keystroke lands.
+  const manualTimeNotOffered = useManualTimeNotOffered({
+    proposal: chosen === debouncedChoice ? debouncedChoice : undefined,
+    service,
+    combination: combinations[0],
+    visitTypeDurationMinutes: configuredDurationMinutes,
+    ignoreAppointment,
+  });
+
   // Re-takes everything read once at mount, or a reset draft would stay dirty, propose against
   // the old opening, or search the old days. Stabilized because, besides what never changes, it
   // reads only the host's options, which a host may build anew each render.
@@ -741,6 +759,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       effectiveDurationMinutes,
       durationResetTo,
       conflicts,
+      manualTimeNotOffered,
       dirty,
       setServiceFacility: chooseServiceFacility,
       setService: chooseService,
@@ -783,6 +802,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
       effectiveDurationMinutes,
       durationResetTo,
       conflicts,
+      manualTimeNotOffered,
       dirty,
       chooseServiceFacility,
       chooseService,

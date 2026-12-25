@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { getReferenceString, ReadablePromise } from '@medplum/core';
+import { badRequest, getReferenceString, OperationOutcomeError, ReadablePromise } from '@medplum/core';
 import type { Appointment } from '@medplum/fhirtypes';
 import type { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react-hooks';
@@ -13,16 +13,18 @@ import {
   DrOkaforSchedule,
   DrRiveraSchedule,
   ExamRoomASchedule,
+  InitialConsultationService,
   MainClinic,
   SatelliteClinic,
   TelehealthService,
   UltrasoundImagingService,
 } from '../stories/scheduling';
 import { installAutocompleteTimers, settleAutocomplete } from '../test-utils/asyncAutocomplete';
-import { findRequests, MONDAY_MORNING, setupBookingClient } from '../test-utils/bookingForm';
+import { findRequests, lastFindParams, MONDAY_MORNING, setupBookingClient } from '../test-utils/bookingForm';
 import { act } from '../test-utils/render';
 import type { ActorSelections } from './AppointmentFinder.schedules';
 import { createActorRequirement } from './AppointmentFinder.schedules';
+import { formatZonedDateTimeInput } from './AppointmentFinder.times';
 import type { BookingDraft, BookingDraftOptions } from './useBookingDraft';
 import { useBookingDraft } from './useBookingDraft';
 
@@ -134,6 +136,129 @@ describe('useBookingDraft', () => {
       });
       expect(picked).toBe(false);
       expect(result.current.picked?.start).toBe('2026-08-17T14:30:00.000Z');
+    });
+  });
+
+  describe('manualTimeNotOffered', () => {
+    const BYPASSING: BookingDraftOptions = { ...OPENS_ON_RIVERA, canBypassSchedulingRules: true };
+
+    async function enterManualTime(result: { current: BookingDraft }, iso: string, minutes: number): Promise<void> {
+      act(() => {
+        result.current.enterManualTime(formatZonedDateTimeInput(new Date(iso), 'America/New_York'), minutes);
+      });
+      await settleAutocomplete();
+    }
+
+    function failFind(error: Error): void {
+      const get = medplum.get.bind(medplum);
+      vi.spyOn(medplum, 'get').mockImplementation((url, options) =>
+        /Appointment\/(\$|%24)find/.test(url.toString())
+          ? new ReadablePromise(Promise.reject(error))
+          : get(url, options)
+      );
+    }
+
+    test('Flags an offered start at another length without asking `$find`', async () => {
+      offer(offered('2026-08-17T14:00:00.000Z', 30));
+      const get = vi.spyOn(medplum, 'get');
+      const { result } = await renderDraft(BYPASSING);
+
+      await enterManualTime(result, '2026-08-17T14:00:00.000Z', 45);
+      expect(result.current.manualTimeNotOffered).toBe(true);
+      const askedAboutIt = get.mock.calls.some(([url]) =>
+        /Appointment\/(\$|%24)find.*2026-08-17T14%3A45/.test(url.toString())
+      );
+      expect(askedAboutIt).toBe(false);
+    });
+
+    test('Flags a typed time `$find` does not offer, asking about it alone on any day', async () => {
+      offer(offered('2026-08-19T14:00:00.000Z', 60));
+      const get = vi.spyOn(medplum, 'get');
+      const { result } = await renderDraft({ ...BYPASSING, defaultService: InitialConsultationService });
+      expect(result.current.search.isDayOnShow(new Date('2026-08-19T14:00:00.000Z'))).toBe(false);
+
+      await enterManualTime(result, '2026-08-19T14:00:00.000Z', 60);
+      expect(result.current.manualTimeNotOffered).toBe(false);
+      // The visit's own window, though this visit type keeps buffers on both sides.
+      expect(lastFindParams(get)?.get('start')).toBe('2026-08-19T14:00:00.000Z');
+      expect(lastFindParams(get)?.get('end')).toBe('2026-08-19T15:00:00.000Z');
+      expect(lastFindParams(get)?.get('_count')).toBe('1');
+
+      await enterManualTime(result, '2026-08-19T14:07:00.000Z', 60);
+      expect(result.current.manualTimeNotOffered).toBe(true);
+    });
+
+    test('Asks about a move without counting the visit being moved as taken', async () => {
+      const moving: Appointment & { id: string } = {
+        resourceType: 'Appointment',
+        id: 'moving',
+        status: 'booked',
+        start: '2026-08-18T14:00:00.000Z',
+        end: '2026-08-18T14:30:00.000Z',
+        participant: [],
+      };
+      offer(offered('2026-08-18T14:15:00.000Z', 30));
+      const get = vi.spyOn(medplum, 'get');
+      const { result } = await renderDraft({ ...BYPASSING, mode: 'reschedule', ignoreAppointment: moving });
+
+      await enterManualTime(result, '2026-08-18T14:15:00.000Z', 30);
+      // The day search asks with it too, so pick out the request about the typed time.
+      const askedAboutIt = get.mock.calls
+        .map(([url]) => new URL(url.toString()))
+        .find((url) => url.pathname.endsWith('find') && url.searchParams.get('start') === '2026-08-18T14:15:00.000Z');
+      expect(askedAboutIt?.searchParams.get('ignore-appointment')).toBe('Appointment/moving');
+      expect(result.current.manualTimeNotOffered).toBe(false);
+    });
+
+    test('Flags a time a schedule refuses outright', async () => {
+      failFind(
+        new OperationOutcomeError(
+          badRequest('Search range starts after schedule planning horizon ends', 'Parameters.schedule[0]')
+        )
+      );
+      const { result } = await renderDraft(BYPASSING);
+
+      await enterManualTime(result, '2026-08-17T14:00:00.000Z', 30);
+      expect(result.current.manualTimeNotOffered).toBe(true);
+    });
+
+    test.each([
+      ['fails to reach the server', new Error('Failed to fetch')],
+      ['refuses without naming a schedule', new OperationOutcomeError(badRequest('Too many slots found in range'))],
+    ])('Says nothing when `$find` %s', async (_, error) => {
+      failFind(error);
+      const { result } = await renderDraft(BYPASSING);
+
+      await enterManualTime(result, '2026-08-17T14:07:00.000Z', 30);
+      expect(result.current.manualTimeNotOffered).toBe(false);
+    });
+
+    test('Never shows the answer about a time no longer typed', async () => {
+      offer(offered('2026-08-17T14:00:00.000Z', 30));
+      const { result } = await renderDraft(BYPASSING);
+      await enterManualTime(result, '2026-08-17T14:07:00.000Z', 30);
+      expect(result.current.manualTimeNotOffered).toBe(true);
+
+      const get = medplum.get.bind(medplum);
+      const held = Promise.withResolvers<undefined>();
+      vi.spyOn(medplum, 'get').mockImplementation(
+        (url, options) => new ReadablePromise(held.promise.then(() => get(url, options)))
+      );
+
+      await enterManualTime(result, '2026-08-17T14:37:00.000Z', 30);
+      expect(result.current.manualTimeNotOffered).toBe(false);
+
+      await act(async () => held.resolve(undefined));
+      await settleAutocomplete();
+      expect(result.current.manualTimeNotOffered).toBe(true);
+    });
+
+    test('Counts only times offered on the schedules it is held on', async () => {
+      offer(offered('2026-08-17T14:00:00.000Z', 30, 'Practitioner/dr-okafor'));
+      const { result } = await renderDraft(BYPASSING);
+
+      await enterManualTime(result, '2026-08-17T14:00:00.000Z', 30);
+      expect(result.current.manualTimeNotOffered).toBe(true);
     });
   });
 
