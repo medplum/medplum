@@ -31,10 +31,10 @@ export function getProjectIdFromUrl(url: string): string | undefined {
 }
 
 /**
- * Checks a caller's project against the project in a WebSocket URL, as `authenticateRequest` does for HTTP requests.
- * @param url - The WebSocket upgrade request URL.
- * @param projectId - The project of the authenticated caller.
- * @returns True if the URL is not project scoped, or is scoped to the caller's project.
+ * Checks a project against the project in a request URL, as `authenticateRequest` does for the caller of HTTP requests.
+ * @param url - The HTTP or WebSocket upgrade request URL.
+ * @param projectId - The project of the caller, or of the resource being accessed.
+ * @returns True if the URL is not project scoped, or is scoped to the given project.
  */
 export function isProjectAllowedByUrl(url: string | undefined, projectId: string | undefined): boolean {
   const urlProjectId = getProjectIdFromUrl(url ?? '');

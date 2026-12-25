@@ -41,6 +41,7 @@ import {
   setActiveSubscription,
 } from '../pubsub';
 import { getCacheRedis, getPubSubRedisSubscriber } from '../redis';
+import { readIfPresent } from '../util/not-found';
 import { getProjectIdFromUrl } from '../util/url';
 
 interface BaseSubscriptionClientMsg {
@@ -486,7 +487,8 @@ export async function handleR4SubscriptionConnection(socket: WebSocket, request:
     // caller's project and the subscription's project, which differ for a subscription in a linked project.
     const urlProjectId = getProjectIdFromUrl(request.url ?? '');
     if (urlProjectId) {
-      const caller = await getLoginForAccessToken(undefined, rawToken, { audience });
+      // A deleted membership or project throws, unlike a revoked login
+      const caller = await readIfPresent(() => getLoginForAccessToken(undefined, rawToken, { audience }));
       if (urlProjectId !== cacheEntry.projectId || urlProjectId !== caller?.authState.project.id) {
         globalLogger.warn('[WS] Caller or subscription project does not match the project-scoped URL', {
           socketId,

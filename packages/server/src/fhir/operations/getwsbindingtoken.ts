@@ -14,7 +14,7 @@ import type { OperationDefinition, Subscription } from '@medplum/fhirtypes';
 import { getConfig } from '../../config/loader';
 import { getAuthenticatedContext } from '../../context';
 import { generateAccessToken } from '../../oauth/keys';
-import { getProjectScopedUrl } from '../../util/url';
+import { getProjectScopedUrl, isProjectAllowedByUrl } from '../../util/url';
 import { buildOutputParameters } from './utils/parameters';
 
 const ONE_HOUR = 60 * 60 * 1000;
@@ -180,9 +180,16 @@ export async function getWsBindingTokenHandler(req: FhirRequest): Promise<FhirRe
 
   let subscription: Subscription;
   try {
-    subscription = await repo.readResource<Subscription>('Subscription', subscriptionId);
+    // Extended mode for meta.project
+    const extendedRepo = repo.withOverrideConfig({ extendedMode: true });
+    subscription = await extendedRepo.readResource<Subscription>('Subscription', subscriptionId);
   } catch (err: unknown) {
     return [badRequest(`Error reading subscription: ${normalizeErrorString(err)}`)];
+  }
+
+  // A project-scoped WebSocket URL refuses to bind a subscription of another project, such as a linked one
+  if (!isProjectAllowedByUrl(requestUrl, subscription.meta?.project)) {
+    return [forbidden];
   }
 
   if (subscription.channel?.type !== 'websocket') {

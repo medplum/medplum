@@ -89,10 +89,10 @@ The OpenID configuration advertises project-scoped `issuer`, `authorization_endp
 Medplum applies the same check to these WebSockets when they are opened on a project-scoped URL:
 
 - **Subscriptions**: the caller and the subscription must both belong to the project. Otherwise, Medplum sends a `403 Forbidden` outcome and does not bind the subscription.
-- **AI realtime**: the access token must be issued through the same project-scoped URL, and its login must belong to the project.
+- **AI realtime**: the access token's login must belong to the project. A token issued by Medplum must also come from the same project-scoped URL. [External JWTs](#external-jwts-can-be-scoped-to-a-project) are accepted as they are for HTTP requests.
 - **FHIRcast**: the endpoint must belong to a FHIRcast subscription in the project. Otherwise, Medplum denies the connection.
 
-When `$get-ws-binding-token` is requested through a project-scoped URL, the `websocket-url` it returns is also project-scoped, and the token can only be used on a WebSocket opened there. A FHIRcast subscription requested through a project-scoped URL likewise returns a project-scoped `hub.channel.endpoint`.
+When `$get-ws-binding-token` is requested through a project-scoped URL, the `websocket-url` it returns is also project-scoped, and the token can only be used on a WebSocket opened there. If the subscription belongs to a different project, such as a linked one, the request returns `403 Forbidden`; use the root URL instead. A FHIRcast subscription requested through a project-scoped URL likewise returns a project-scoped `hub.channel.endpoint`.
 
 ### External JWTs can be scoped to a project
 
