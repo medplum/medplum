@@ -205,6 +205,20 @@ test('imports the canonical CVX system and accepts both CVX URLs on export', () 
   expect(mapFhirSystemToCcda('http://nucc.org/cvx')).toBe(OID_CVX_CODE_SYSTEM);
 });
 
+test('maps ICD-10-CM between its C-CDA OID and FHIR system URL', () => {
+  const oid = '2.16.840.1.113883.6.90';
+  const url = 'http://hl7.org/fhir/sid/icd-10-cm';
+  expect(mapCcdaSystemToFhir(oid)).toBe(url);
+  expect(mapFhirSystemToCcda(url)).toBe(oid);
+  expect(mapFhirSystemToCcda(`urn:oid:${oid}`)).toBe(oid);
+});
+
+test('keeps the generic urn:oid fallback for unmapped systems', () => {
+  const oid = '1.2.3.4.5.6.7';
+  expect(mapCcdaSystemToFhir(oid)).toBe(`urn:oid:${oid}`);
+  expect(mapFhirSystemToCcda(`urn:oid:${oid}`)).toBe(oid);
+});
+
 describe('PROCEDURE_STATUS_MAPPER', () => {
   test('maps C-CDA active to FHIR in-progress and back', () => {
     expect(PROCEDURE_STATUS_MAPPER.mapCcdaToFhir('active')).toBe('in-progress');

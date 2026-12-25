@@ -20,6 +20,7 @@ import {
   OID_DIET_STATEMENT_NUTRITION,
   OID_FUNCTIONAL_STATUS_RESULT_OBSERVATION,
   OID_FUNCTIONAL_STATUS_RESULT_ORGANIZER,
+  OID_ICD10_CM_CODE_SYSTEM,
   OID_ICF_CODE_SYSTEM,
   OID_LABORATORY_BATTERY_ID,
   OID_LABORATORY_OBSERVATION_ID,
@@ -239,6 +240,7 @@ export const VA_MEDRT_URL = `${HTTP}//va.gov/terminology/medrt`;
 export const NDFRT_URL = `${HTTP}//hl7.org/fhir/ndfrt`;
 export const CVX_URL = `${HTTP}//nucc.org/cvx`;
 export const FHIR_CVX_URL = `${HTTP_HL7_ORG}/fhir/sid/cvx`;
+export const FHIR_ICD10_CM_URL = `${HTTP_HL7_ORG}/fhir/sid/icd-10-cm`;
 export const FHIR_ICF_URL = `${HTTP_HL7_ORG}/fhir/sid/icf`;
 export const XSI_URL = `${HTTP}//www.w3.org/2001/XMLSchema-instance`;
 export const CCDA_NARRATIVE_REFERENCE_URL = 'https://medplum.com/fhir/StructureDefinition/ccda-narrative-reference';
@@ -328,6 +330,11 @@ export const SYSTEM_MAPPER = new EnumMapper<string, string>({}, [
     displayName: 'RxNorm',
   },
   { ccdaValue: OID_SNOMED_CT_CODE_SYSTEM, fhirValue: SNOMED, displayName: 'SNOMED CT' },
+  {
+    ccdaValue: OID_ICD10_CM_CODE_SYSTEM,
+    fhirValue: FHIR_ICD10_CM_URL,
+    displayName: 'ICD-10-CM',
+  },
   {
     ccdaValue: OID_NUCC_TAXONOMY_CODE_SYSTEM,
     fhirValue: NUCC_TAXONOMY_URL,
