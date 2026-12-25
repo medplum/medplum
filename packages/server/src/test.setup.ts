@@ -44,8 +44,11 @@ import type { PgQueryable } from './fhir/sql';
 // Dynamically imported below. A static import would load `fhir/repo` → `database` → `pg`
 // while setupFiles run, before per-test-file `vi.mock('pg')` is registered.
 import { requestContextStore } from './request-context-store';
+import { installGlobalDispatcher } from './util/dispatcher';
 // supertest v7 can cause websocket tests to hang without this
 setDefaultResultOrder('ipv4first');
+
+installGlobalDispatcher();
 
 Error.stackTraceLimit = 20;
 
