@@ -124,8 +124,8 @@ export async function tryCustomOperation(
   }
 
   if (!result.success) {
-    // The return value is usually the OperationOutcome, but can be missing or a non-FHIR error object
-    if (!isResource(result.returnValue)) {
+    // The return value is usually the OperationOutcome, but can be missing or some other value
+    if (!isOperationOutcome(result.returnValue)) {
       return [badRequest(result.logResult)];
     }
     return [badRequest(result.logResult), result.returnValue];
