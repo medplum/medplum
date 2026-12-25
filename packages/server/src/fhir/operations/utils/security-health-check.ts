@@ -44,19 +44,43 @@ export interface SecurityFinding {
 /**
  * When a client's current secret was set.
  * - `atLeast` is true when history could not be read back far enough, so `setAt` is the latest possible time.
+ * - `historyDenied` is true when that is because the caller cannot read the client's history.
  */
 export interface SecretRotation {
   readonly setAt: Date;
   readonly atLeast: boolean;
+  readonly historyDenied?: boolean;
 }
 
 /**
  * Patient memberships found by one targeted search.
  * - `memberships` holds at most `MAX_FINDINGS_PER_CHECK` results; `hasMore` is true when the search found more.
+ * - `incomplete` is true when the search stopped before reading every patient membership.
  */
 export interface PatientSearchResult {
   readonly memberships: ProjectMembership[];
   readonly hasMore: boolean;
+  readonly incomplete?: boolean;
+}
+
+/** The fields that lead to false findings when they are missing, such as reporting that a member has no access policy. */
+const REQUIRED_FIELDS: Partial<Record<ResourceType, string[]>> = {
+  ProjectMembership: ['accessPolicy', 'access', 'active', 'admin', 'profile', 'user'],
+  AccessPolicy: ['resource', 'ipAccessRule'],
+};
+
+/**
+ * Finds the resource types on which an access policy hides a field that the checks cannot do without.
+ * @param accessPolicy - The caller's effective access policy, if any.
+ * @returns The resource types with a hidden required field.
+ */
+export function getTypesHidingRequiredFields(accessPolicy: AccessPolicy | undefined): string[] {
+  const types = accessPolicy?.resource
+    ?.filter((r) =>
+      r.hiddenFields?.some((field) => REQUIRED_FIELDS[r.resourceType as ResourceType]?.includes(field.split('.')[0]))
+    )
+    .map((r) => r.resourceType);
+  return [...new Set(types)];
 }
 
 /**
@@ -67,6 +91,7 @@ export interface PatientSearchResult {
  * - `patientAdmins` are the project's Patient memberships with admin privileges, active or not.
  * - `patientsWithoutPolicy`, `patientsWithWildcardPolicy` and `patientsWithUnresolvedPolicy` are active Patient
  *   memberships found by targeted searches.
+ * - `uncheckedAreas` names the areas that the caller's access did not fully cover, as shown in the report.
  */
 export interface SecurityCheckInput {
   readonly project: Project;
@@ -79,7 +104,15 @@ export interface SecurityCheckInput {
   readonly patientsWithoutPolicy: PatientSearchResult;
   readonly patientsWithWildcardPolicy: PatientSearchResult;
   readonly patientsWithUnresolvedPolicy: PatientSearchResult;
+  readonly uncheckedAreas: string[];
   readonly now: Date;
+}
+
+/**
+ * A membership with project admin privileges.
+ */
+export interface AdminEntry extends Pick<ClientEntry, 'membership' | 'profile' | 'name' | 'active' | 'accessPolicy'> {
+  readonly owner: boolean;
 }
 
 /**
@@ -103,6 +136,43 @@ export interface ClientEntry {
   readonly canWriteBots: boolean;
   readonly secretAgeDays?: number;
   readonly secretAgeIsLowerBound: boolean;
+}
+
+/**
+ * The saved security health check report.
+ * - `secretMaxAgeDays` is the age above which a client secret is reported as due for rotation.
+ */
+export interface SecurityReport {
+  readonly checkedAt: string;
+  readonly secretMaxAgeDays: number;
+  readonly findings: SecurityFinding[];
+  readonly admins: AdminEntry[];
+  readonly clients: ClientEntry[];
+}
+
+/**
+ * Lists every membership with project admin privileges, including users, bots and clients.
+ * @param input - The project resources to analyze.
+ * @returns Admin memberships, owner first, then by profile type and name.
+ */
+export function listAdmins(input: SecurityCheckInput): AdminEntry[] {
+  const owner = input.project.owner?.reference;
+  return [...input.memberships, ...input.patientAdmins]
+    .filter((m) => m.admin)
+    .map((membership) => ({
+      membership: createReference(membership),
+      profile: membership.profile,
+      name: getMembershipName(membership, input.names),
+      owner: !!owner && owner === membership.user.reference,
+      active: membership.active !== false,
+      accessPolicy: getPolicyReferences(membership),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.owner) - Number(a.owner) ||
+        (getProfileType(a.profile) ?? '').localeCompare(getProfileType(b.profile) ?? '') ||
+        a.name.localeCompare(b.name)
+    );
 }
 
 /**
@@ -144,6 +214,7 @@ export function listClients(input: SecurityCheckInput): ClientEntry[] {
  * Runs all deterministic security checks against a project's configuration.
  * Each check keeps at most `MAX_FINDINGS_PER_CHECK` findings and the total is capped at `MAX_FINDINGS`; findings
  * beyond a cap are replaced by a summary finding.
+ * A `partial-coverage` finding is added last, past the cap, when the caller's access hid part of the project.
  * @param input - The project resources to analyze.
  * @returns Findings sorted by severity, most severe first.
  */
@@ -169,7 +240,26 @@ export function analyzeProjectSecurity(input: SecurityCheckInput): SecurityFindi
   if (input.patientsWithUnresolvedPolicy.hasMore) {
     truncated.add('patient-policy-unresolved');
   }
-  return capTotal(sortFindings(capPerCheck(sortFindings(findings), truncated)));
+  const capped = capPerCheck(sortFindings(findings), truncated);
+  if (input.patientsWithUnresolvedPolicy.incomplete) {
+    capped.push({
+      code: 'patient-policy-unresolved',
+      severity: 'medium',
+      title: 'Not every patient access policy was evaluated',
+      description:
+        'This check stopped before reading every patient membership with an access policy, so it may have missed patients whose access policy could not be read. Fix any listed issues and run the check again.',
+    });
+  }
+  const result = capTotal(sortFindings(capped));
+  if (input.uncheckedAreas.length > 0) {
+    result.push({
+      code: 'partial-coverage',
+      severity: 'low',
+      title: 'This check did not cover the whole project',
+      description: `It only read what the person who ran it can access, so there may be issues it did not find. Not fully checked: ${input.uncheckedAreas.join(', ')}.`,
+    });
+  }
+  return result;
 }
 
 /**
@@ -574,7 +664,7 @@ function getUnresolvedPolicyFinding(
     severity: 'medium',
     title: `Access policy for "${name}" could not be fully evaluated`,
     description:
-      'At least one access policy assigned to this member could not be read, for example because it was deleted or belongs to a project that is not linked. Its IP restrictions and permissions were not checked.',
+      'At least one access policy assigned to this member could not be read, for example because it was deleted, belongs to another project, or is outside the access of the person who ran this check. Its IP restrictions and permissions were not checked.',
     membership: createReference(membership),
     target: membership.profile,
   };

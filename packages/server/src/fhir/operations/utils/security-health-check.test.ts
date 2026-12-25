@@ -4,7 +4,9 @@ import type { AccessPolicy, AccessPolicyIpAccessRule, Project, ProjectMembership
 import type { SecretRotation, SecurityCheckInput } from './security-health-check';
 import {
   analyzeProjectSecurity,
+  getTypesHidingRequiredFields,
   getWildcardPolicyIds,
+  listAdmins,
   listClients,
   MAX_FINDINGS_PER_CHECK,
 } from './security-health-check';
@@ -61,6 +63,7 @@ function projectInput(
     patientsWithoutPolicy: NO_PATIENTS,
     patientsWithWildcardPolicy: NO_PATIENTS,
     patientsWithUnresolvedPolicy: NO_PATIENTS,
+    uncheckedAreas: [],
     now: NOW,
   };
 }
@@ -362,6 +365,25 @@ describe('security health check', () => {
     expect(findingCodes(projectInput(staffMembers(count, adminCount)))).toEqual(flagged ? ['staff-admins'] : []);
   });
 
+  test('admin list', () => {
+    const memberships = [
+      member('b1', 'Bot/b1', { admin: true }),
+      member('s1', 'Practitioner/pr1', { admin: true }),
+      member('s2', 'Practitioner/pr2', { admin: true }),
+      member('s3', 'Practitioner/pr3'),
+    ];
+    const input = {
+      ...projectInput(memberships, [], { resourceType: 'Project', id: 'p1', owner: { reference: 'User/s2' } }),
+      patientAdmins: [member('pt1', 'Patient/pt1', { admin: true })],
+    };
+    expect(listAdmins(input).map((a) => [a.membership.reference, a.owner])).toEqual([
+      ['ProjectMembership/s2', true],
+      ['ProjectMembership/b1', false],
+      ['ProjectMembership/pt1', false],
+      ['ProjectMembership/s1', false],
+    ]);
+  });
+
   const lock: Project['setting'] = [{ name: 'allowedPractitionerEmailDomain', valueString: 'example.org' }];
 
   test.each<[string, string[], Project['setting'], string[]]>([
@@ -403,5 +425,18 @@ describe('security health check', () => {
         description: expect.stringContaining('a@yahoo.com, b@gmail.com'),
       },
     ]);
+  });
+
+  test.each<[string, AccessPolicy['resource'], string[]]>([
+    ['required field', [{ resourceType: 'AccessPolicy', hiddenFields: ['ipAccessRule'] }], ['AccessPolicy']],
+    [
+      'part of a required field',
+      [{ resourceType: 'ProjectMembership', hiddenFields: ['access.policy'] }],
+      ['ProjectMembership'],
+    ],
+    ['optional field', [{ resourceType: 'ProjectMembership', hiddenFields: ['userName'] }], []],
+    ['another resource type', [{ resourceType: 'Patient', hiddenFields: ['active'] }], []],
+  ])('types hiding required fields: %s', (_name, resource, expected) => {
+    expect(getTypesHidingRequiredFields(policy('a1', { resource }))).toEqual(expected);
   });
 });
