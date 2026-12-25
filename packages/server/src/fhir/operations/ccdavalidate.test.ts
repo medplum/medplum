@@ -1,16 +1,16 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { ContentType } from '@medplum/core';
-import type { OperationOutcome } from '@medplum/fhirtypes';
+import type { AsyncJob, OperationOutcome } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
+import { Worker } from 'bullmq';
 import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { getConfig, loadTestConfig } from '../../config/loader';
 import { initTestAuth, waitForAsyncJob } from '../../test.setup';
 import type { CcdaValidateJobData } from '../../workers/ccda-validate';
-import { execCcdaValidateJob, getCcdaValidateQueue } from '../../workers/ccda-validate';
-import { runJobInAuthenticatedContext } from '../../workers/utils';
+import { getCcdaValidateQueue, initCcdaValidateWorker } from '../../workers/ccda-validate';
 
 const VALID = `<?xml version="1.0" encoding="UTF-8"?>
 <ClinicalDocument xmlns="urn:hl7-org:v3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -80,16 +80,22 @@ describe('$ccda-validate', () => {
       });
   }
 
-  // Starts a validation, runs the queued job as the worker would, and returns the OperationOutcome
-  async function validateOnWorker(document: string): Promise<OperationOutcome> {
+  // Starts a validation and returns the queued job and the AsyncJob location
+  async function startValidation(document: string): Promise<{ job: Job<CcdaValidateJobData>; location: string }> {
     const queue = getCcdaValidateQueue() as any;
     queue.add.mockClear();
     const res = await validate(document);
     expect(res).toHaveStatus(202);
     const job = { id: 1, data: queue.add.mock.calls[0][1] } as unknown as Job<CcdaValidateJobData>;
-    const { authState, requestId, traceId } = job.data;
-    await runJobInAuthenticatedContext(authState, requestId, traceId, { async: true }, () => execCcdaValidateJob(job));
-    const asyncJob = await waitForAsyncJob(res.headers['content-location'], app, accessToken);
+    return { job, location: res.headers['content-location'] };
+  }
+
+  // Runs the queued job on the worker's processor and returns the OperationOutcome
+  async function validateOnWorker(document: string): Promise<OperationOutcome> {
+    const { job, location } = await startValidation(document);
+    const processor = vi.mocked(Worker).mock.calls.at(-1)?.[1] as (job: Job) => Promise<void>;
+    await processor(job);
+    const asyncJob = await waitForAsyncJob(location, app, accessToken);
     return asyncJob.output?.parameter?.find((p) => p.name === 'return')?.resource as OperationOutcome;
   }
 
@@ -107,6 +113,21 @@ describe('$ccda-validate', () => {
         expression: ['ClinicalDocument.effectiveTime'],
       }),
     ]);
+  });
+
+  test('Failed jobs mark the AsyncJob as error', async () => {
+    const { worker } = initCcdaValidateWorker(getConfig());
+    const onCalls = vi.mocked(worker?.on as (...args: any[]) => unknown).mock.calls;
+    const failedHandler = onCalls.findLast((c) => c[0] === 'failed')?.[1] as (job?: Job, err?: Error) => Promise<void>;
+    const { job } = await startValidation(VALID);
+
+    await failedHandler(undefined, new Error('No job'));
+    await failedHandler(job, new Error('Validation failed'));
+    const asyncJobId = job.data.tracking.asyncJobId;
+    const res = await request(app)
+      .get('/fhir/R4/AsyncJob/' + asyncJobId)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect((res.body as AsyncJob).status).toBe('error');
   });
 
   test('Requires respond-async', async () => {
