@@ -73,10 +73,11 @@ export function filterBookedSlots(slots: Slot[], appointments: Appointment[]): S
 }
 
 /**
- * Whether a range shares any time with one of the others. Ranges that only touch share none.
- * @param range - The range.
+ * Checks whether a time range overlaps at least one of the others. Back-to-back ranges don't overlap: 9:00–10:00
+ * and 10:00–11:00, for example.
+ * @param range - The range to check.
  * @param others - The ranges to check it against.
- * @returns True if any overlaps.
+ * @returns True if it overlaps any of them; false if it overlaps none, or there are none.
  */
 export function overlapsAny(range: DateTimeRange, others: readonly DateTimeRange[]): boolean {
   return others.some((other) => range.start < other.end && other.start < range.end);
