@@ -385,11 +385,11 @@ describe('Custom operation', () => {
 
   test('Lambda unhandled error returns errorMessage, not the bot log', async () => {
     const mockLambdaClient = mockClient(LambdaClient);
-    mockLambdaClient.on(InvokeCommand).resolves({
+    mockLambdaClient.on(InvokeCommand).callsFake(() => ({
       FunctionError: 'Unhandled',
       LogResult: Buffer.from('secret bot log').toString('base64'),
       Payload: new TextEncoder().encode(JSON.stringify({ errorType: 'Error', errorMessage: 'boom', trace: [] })),
-    });
+    }));
 
     const res1 = await request(app)
       .post('/fhir/R4/Bot')
