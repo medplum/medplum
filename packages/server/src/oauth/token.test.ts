@@ -2830,8 +2830,11 @@ describe('OAuth2 Token', () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 
-  test('FHIRcast scopes added to client credentials flow', async () => {
-    const res = await request(app).post('/oauth2/token').type('form').send({
+  test.each([
+    ['root', () => ''],
+    ['project-scoped', () => `projects/${project.id}/`],
+  ])('FHIRcast scopes added to client credentials flow on %s URL', async (_name, getScope) => {
+    const res = await request(app).post(`/${getScope()}oauth2/token`).type('form').send({
       grant_type: 'client_credentials',
       client_id: client.id,
       client_secret: client.secret,
@@ -2841,7 +2844,7 @@ describe('OAuth2 Token', () => {
     expect(res.body.error).toBeUndefined();
     expect(res.body.access_token).toBeDefined();
     expect(res.body['hub.topic']).toBeDefined();
-    expect(res.body['hub.url']).toBeDefined();
+    expect(res.body['hub.url']).toBe(`${config.baseUrl}${getScope()}fhircast/STU3`);
   });
 
   test('FHIRcast scopes NOT added - should not have Hub topic or URL', async () => {

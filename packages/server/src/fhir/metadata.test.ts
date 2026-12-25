@@ -4,7 +4,7 @@ import type { CapabilityStatementRestResource } from '@medplum/fhirtypes';
 import { afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
-import { buildCapabilityStatement } from './metadata';
+import { buildCapabilityStatement, getCapabilityStatement } from './metadata';
 import { loadStructureDefinitions } from './structure';
 
 describe('CapabilityStatement', () => {
@@ -151,6 +151,18 @@ describe('CapabilityStatement', () => {
     // Generated fields are preserved
     expect(stmt.fhirVersion).toStrictEqual('4.0.1');
     expect(stmt.rest?.[0].mode).toStrictEqual('server');
+  });
+
+  test('Statements are cached per project', () => {
+    const root = getCapabilityStatement('/fhir/R4/metadata');
+    const project1 = getCapabilityStatement('/projects/1/fhir/R4/metadata');
+    const project2 = getCapabilityStatement('/projects/2/fhir/R4/metadata');
+    expect(project1.url).toBe(`${config.baseUrl}projects/1/fhir/R4/metadata`);
+    expect(project2.url).toBe(`${config.baseUrl}projects/2/fhir/R4/metadata`);
+
+    expect(getCapabilityStatement('/fhir/R4/metadata')).toBe(root);
+    expect(getCapabilityStatement('/api/projects/1/fhir/R4/metadata?_format=json')).toBe(project1);
+    expect(getCapabilityStatement('/projects/2/fhir/R4/metadata')).toBe(project2);
   });
 
   test('Overlay does not leak into subsequent builds', () => {

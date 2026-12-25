@@ -8,6 +8,7 @@ import {
   getSearchParameters,
   HTTP_TERMINOLOGY_HL7_ORG,
   isResourceType,
+  LRUCache,
   MEDPLUM_VERSION,
 } from '@medplum/core';
 import type {
@@ -28,6 +29,7 @@ import {
 } from '../config/capabilitystatement';
 import { getConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
+import { getProjectIdFromUrl, getProjectScopedUrl } from '../util/url';
 
 /**
  * The base CapabilityStatement that seeds the server generated statement.
@@ -197,7 +199,25 @@ const supportedSearchParams: CapabilityStatementRestResourceSearchParam[] = [
 ];
 
 let capabilityStatement: CapabilityStatement | undefined = undefined;
-export function getCapabilityStatement(): CapabilityStatement {
+
+// Bounded because a statement takes about 250 KB
+const projectCapabilityStatements = new LRUCache<CapabilityStatement>(100);
+
+/**
+ * Returns the CapabilityStatement for `GET /metadata`.
+ * @param requestUrl - A URL whose project scope the advertised URLs share. The caller must be authenticated in that project.
+ * @returns The CapabilityStatement.
+ */
+export function getCapabilityStatement(requestUrl = ''): CapabilityStatement {
+  const projectId = getProjectIdFromUrl(requestUrl);
+  if (projectId) {
+    let projectStatement = projectCapabilityStatements.get(projectId);
+    if (!projectStatement) {
+      projectStatement = buildCapabilityStatement(requestUrl);
+      projectCapabilityStatements.set(projectId, projectStatement);
+    }
+    return projectStatement;
+  }
   capabilityStatement ??= buildCapabilityStatement();
   return capabilityStatement;
 }
@@ -205,13 +225,14 @@ export function getCapabilityStatement(): CapabilityStatement {
 /**
  * Builds the CapabilityStatement from the server configuration.
  * Exported for testing; use {@link getCapabilityStatement} to read the cached statement.
+ * @param requestUrl - The URL of the incoming request, whose project scope the advertised URLs share.
  * @returns The generated CapabilityStatement.
  */
-export function buildCapabilityStatement(): CapabilityStatement {
+export function buildCapabilityStatement(requestUrl = ''): CapabilityStatement {
   const name = 'medplum';
   const version = MEDPLUM_VERSION;
   const config = getConfig();
-  const baseUrl = config.baseUrl;
+  const baseUrl = getProjectScopedUrl(requestUrl, config.baseUrl);
   const fhirBaseUrl = concatUrls(baseUrl, 'fhir/R4/');
   const metadataUrl = concatUrls(fhirBaseUrl, 'metadata');
 
@@ -226,16 +247,16 @@ export function buildCapabilityStatement(): CapabilityStatement {
       description: name,
       url: fhirBaseUrl,
     },
-    rest: buildRest(config),
+    rest: buildRest(config, requestUrl),
     ...config.capabilityStatement?.overlay,
   };
 }
 
-function buildRest(config: ServerConfig): CapabilityStatementRest[] {
+function buildRest(config: ServerConfig, requestUrl: string): CapabilityStatementRest[] {
   return [
     {
       mode: 'server',
-      security: buildSecurity(config),
+      security: buildSecurity(config, requestUrl),
       resource: buildResourceTypes(config),
       interaction: getSystemInteractions(config.capabilityStatement),
       searchParam: supportedSearchParams,
@@ -245,7 +266,7 @@ function buildRest(config: ServerConfig): CapabilityStatementRest[] {
           extension: [
             {
               url: 'hub.url',
-              valueUrl: `${config.baseUrl}fhircast/STU3`,
+              valueUrl: concatUrls(getProjectScopedUrl(requestUrl, config.baseUrl), 'fhircast/STU3'),
             },
           ],
           url: 'http://hl7.org/fhir/uv/fhircast/StructureDefinition/fhircast-configuration-extension',
@@ -255,7 +276,7 @@ function buildRest(config: ServerConfig): CapabilityStatementRest[] {
   ];
 }
 
-function buildSecurity(config: ServerConfig): CapabilityStatementRestSecurity {
+function buildSecurity(config: ServerConfig, requestUrl: string): CapabilityStatementRestSecurity {
   return {
     cors: true,
     service: ['OAuth', 'Basic', 'SMART-on-FHIR'].map((service) => ({
@@ -272,15 +293,15 @@ function buildSecurity(config: ServerConfig): CapabilityStatementRestSecurity {
         extension: [
           {
             url: 'authorize',
-            valueUri: config.authorizeUrl,
+            valueUri: getProjectScopedUrl(requestUrl, config.baseUrl, config.authorizeUrl),
           },
           {
             url: 'token',
-            valueUri: config.tokenUrl,
+            valueUri: getProjectScopedUrl(requestUrl, config.baseUrl, config.tokenUrl),
           },
           {
             url: 'introspect',
-            valueUri: config.introspectUrl,
+            valueUri: getProjectScopedUrl(requestUrl, config.baseUrl, config.introspectUrl),
           },
         ],
       },
