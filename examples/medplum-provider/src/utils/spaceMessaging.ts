@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient } from '@medplum/core';
 import { getDisplayString, getReferenceString, isNotFound, OperationOutcomeError } from '@medplum/core';
-import type { Bundle, Communication, Identifier, Resource, ResourceType } from '@medplum/fhirtypes';
+import type { Bundle, Communication, Identifier, Reference, Resource } from '@medplum/fhirtypes';
 import type { Message } from '../types/spaces';
 import type { ReasoningEffort } from './spaceModels';
 import { createConversationTopic, saveMessage } from './spacePersistence';
@@ -38,7 +38,7 @@ interface FhirRequestArgs {
 
 export interface ExecuteToolCallsResult {
   messages: Message[];
-  resourceRefs: string[];
+  resourceRefs: Reference[];
 }
 
 async function executeFhirRequest(medplum: MedplumClient, args: FhirRequestArgs): Promise<Resource> {
@@ -57,21 +57,21 @@ async function executeFhirRequest(medplum: MedplumClient, args: FhirRequestArgs)
   }
 }
 
-function extractResourceRefs(result: Resource | Bundle): string[] {
-  const refs: string[] = [];
+function extractResourceRefs(result: Resource | Bundle): Reference[] {
+  const refs: Reference[] = [];
   if (result.resourceType === 'Bundle' && result.entry) {
     for (const entry of result.entry) {
       if (entry.resource) {
         const ref = getReferenceString(entry.resource);
         if (ref) {
-          refs.push(ref);
+          refs.push({ reference: ref });
         }
       }
     }
   } else {
     const ref = getReferenceString(result);
     if (ref) {
-      refs.push(ref);
+      refs.push({ reference: ref });
     }
   }
   return refs;
@@ -119,15 +119,14 @@ export class StreamingCodeExtractor {
   }
 }
 
-export async function collectFhirData(medplum: MedplumClient, refs: string[]): Promise<Resource[]> {
+export async function collectFhirData(medplum: MedplumClient, refs: Reference[]): Promise<Resource[]> {
   const results = await Promise.all(
     refs.map(async (ref) => {
       try {
-        const [resourceType, id] = ref.split('/');
-        return await medplum.readResource(resourceType as ResourceType, id);
+        return await medplum.readReference(ref);
       } catch (error) {
         if (!(error instanceof OperationOutcomeError && isNotFound(error.outcome))) {
-          console.error(`Failed to fetch ${ref}:`, error);
+          console.error(`Failed to fetch ${ref.reference}:`, error);
         }
         return undefined;
       }
@@ -159,7 +158,7 @@ export async function executeToolCalls(
   onFhirRequest?: (request: string) => void
 ): Promise<ExecuteToolCallsResult> {
   const messages: Message[] = [];
-  const resourceRefs: string[] = [];
+  const resourceRefs: Reference[] = [];
 
   for (const toolCall of toolCalls) {
     if (toolCall.function.name === 'fhir_request') {
@@ -454,7 +453,7 @@ export async function processMessage(options: ProcessMessageOptions): Promise<Pr
     });
   }
 
-  const allResourceRefs: string[] = [];
+  const allResourceRefs: Reference[] = [];
   let visualize = false;
   let content: string | undefined;
   let loopCompleted = false;
@@ -540,11 +539,11 @@ export async function processMessage(options: ProcessMessageOptions): Promise<Pr
     componentCode = result.code;
   }
 
-  const uniqueRefs = allResourceRefs.length > 0 ? [...new Set(allResourceRefs)] : undefined;
+  const uniqueRefs = [...new Map(allResourceRefs.map((ref) => [ref.reference, ref])).values()];
   const assistantMessage: Message = {
     role: 'assistant',
     content: content || 'I received your message but was unable to generate a response. Please try again.',
-    resources: uniqueRefs,
+    resources: uniqueRefs.length > 0 ? uniqueRefs : undefined,
     componentCode,
   };
 

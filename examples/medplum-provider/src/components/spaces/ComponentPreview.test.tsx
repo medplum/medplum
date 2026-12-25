@@ -90,6 +90,53 @@ const LABEL = 'Constant preview';
     expect(screen.queryByText('Component failed to render')).not.toBeInTheDocument();
   });
 
+  test.each([
+    ['adds one when the chart has none', ''],
+    ['keeps the one the chart declares', '<Tooltip />'],
+  ])('Chart tooltip: %s', async (_name, tooltip) => {
+    const chartCode = `function Chart() {
+  return (
+    <BarChart width={400} height={200} data={[{ x: 'Jan', y: 2 }]}>
+      <XAxis dataKey="x" />
+      ${tooltip}
+      <Bar dataKey="y" isAnimationActive={false} />
+    </BarChart>
+  );
+}
+`;
+    setup(<ComponentPreview code={chartCode} />);
+
+    const panel = await screen.findByRole('tabpanel');
+    await waitFor(() => expect(panel.querySelectorAll('.recharts-tooltip-wrapper')).toHaveLength(1));
+  });
+
+  test('Default chart tooltip shows each series in its own color', async () => {
+    const chartCode = `function Chart() {
+  return (
+    <LineChart width={400} height={200} data={[{ x: 'Jan', a: 2, b: 3 }, { x: 'Feb', a: 4, b: 5 }]}>
+      <XAxis dataKey="x" />
+      <Line dataKey="a" stroke="#ff0000" isAnimationActive={false} />
+      <Line dataKey="b" stroke="#0000ff" isAnimationActive={false} />
+    </LineChart>
+  );
+}
+`;
+    setup(<ComponentPreview code={chartCode} />);
+
+    const panel = await screen.findByRole('tabpanel');
+    const chart = await waitFor(() => {
+      const wrapper = panel.querySelector('.recharts-wrapper');
+      expect(wrapper).not.toBeNull();
+      return wrapper as Element;
+    });
+    fireEvent.mouseMove(chart, { clientX: 200, clientY: 100 });
+
+    await waitFor(() => expect(panel.querySelectorAll('.recharts-tooltip-item')).toHaveLength(2));
+    const [first, second] = panel.querySelectorAll('.recharts-tooltip-item');
+    expect(first).toHaveStyle({ color: '#ff0000' });
+    expect(second).toHaveStyle({ color: '#0000ff' });
+  });
+
   test('Shows the untransformed source on the Code tab', async () => {
     setup(<ComponentPreview code={simpleCode} />);
 
@@ -112,7 +159,7 @@ const LABEL = 'Constant preview';
   test('Renders resources and reports clicks', async () => {
     const reference = `Patient/${HomerSimpson.id}`;
     const onResourceClick = vi.fn();
-    setup(<ComponentPreview code={simpleCode} resources={[reference]} onResourceClick={onResourceClick} />);
+    setup(<ComponentPreview code={simpleCode} resources={[{ reference }]} onResourceClick={onResourceClick} />);
 
     fireEvent.click(screen.getByRole('tab', { name: 'Resources' }));
 
@@ -120,12 +167,12 @@ const LABEL = 'Constant preview';
     expect(box).toHaveTextContent('Patient');
 
     fireEvent.click(box);
-    expect(onResourceClick).toHaveBeenCalledWith(reference);
+    expect(onResourceClick).toHaveBeenCalledWith({ reference });
   });
 
   test('Renders resources without an onResourceClick handler', async () => {
     const reference = `Patient/${HomerSimpson.id}`;
-    setup(<ComponentPreview code={simpleCode} resources={[reference]} />);
+    setup(<ComponentPreview code={simpleCode} resources={[{ reference }]} />);
 
     fireEvent.click(screen.getByRole('tab', { name: 'Resources' }));
 

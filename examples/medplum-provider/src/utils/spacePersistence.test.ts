@@ -85,7 +85,7 @@ describe('spacePersistence', () => {
         content: 'Hello, world!',
         tool_calls: [{ id: 'call-1', type: 'function' }],
         tool_call_id: 'call-1',
-        resources: ['Patient/123'],
+        resources: [{ reference: 'Patient/123' }],
       };
 
       const result = await saveMessage(medplum, 'topic-1', message);
@@ -299,7 +299,7 @@ describe('spacePersistence', () => {
         content: 'I can help',
         tool_calls: [{ id: 'call-1', type: 'function' }],
         tool_call_id: undefined,
-        resources: ['Patient/123'],
+        resources: [{ reference: 'Patient/123' }],
       });
       expect(messages[2]).toEqual({
         role: 'tool',

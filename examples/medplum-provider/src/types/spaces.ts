@@ -8,12 +8,12 @@ export interface Message {
   content: string | null;
   tool_calls?: any[];
   tool_call_id?: string;
-  resources?: string[];
+  resources?: Reference[];
   componentCode?: string;
   selectedPatients?: (Patient | Reference<Patient>)[];
 }
 
 export interface GeneratedComponent {
   code: string;
-  resources?: string[];
+  resources?: Reference[];
 }

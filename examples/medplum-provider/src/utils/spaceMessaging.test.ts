@@ -371,6 +371,6 @@ describe('processMessage', () => {
 
     expect(result.assistantMessage.content).toBe('Summary.');
     expect(result.assistantMessage.content).not.toContain('processing limit');
-    expect(result.assistantMessage.resources).toEqual(['Patient/p-1']);
+    expect(result.assistantMessage.resources).toEqual([{ reference: 'Patient/p-1' }]);
   });
 });

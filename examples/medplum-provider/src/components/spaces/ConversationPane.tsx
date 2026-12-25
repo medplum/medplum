@@ -1,24 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import {
-  ActionIcon,
-  Badge,
-  CloseButton,
-  Code,
-  Collapse,
-  Group,
-  Paper,
-  ScrollArea,
-  Stack,
-  Text,
-  ThemeIcon,
-} from '@mantine/core';
+import { ActionIcon, Badge, Code, Collapse, Group, Paper, ScrollArea, Stack, Text, ThemeIcon } from '@mantine/core';
 import { getDisplayString } from '@medplum/core';
 import type { Patient, Reference } from '@medplum/fhirtypes';
 import { useResource } from '@medplum/react';
 import {
   IconArrowDown,
-  IconArrowLeft,
   IconCode,
   IconLayoutSidebarLeftExpand,
   IconList,
@@ -31,12 +18,12 @@ import type { JSX } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { UseSpacesConversationResult } from '../../hooks/useSpacesConversation';
 import { PromptComposer } from '../../pages/spaces/PromptComposer';
-import type { GeneratedComponent, Message } from '../../types/spaces';
-import { ComponentPreview } from './ComponentPreview';
+import type { Message } from '../../types/spaces';
 import { Markdown } from './Markdown';
 import { ResourceBox } from './ResourceBox';
-import { ResourcePanel } from './ResourcePanel';
+import { SpaceInspector } from './SpaceInspector';
 import classes from './SpacesInbox.module.css';
+import { useSpaceInspector } from './useSpaceInspector';
 
 export interface ConversationPaneProps extends Omit<
   UseSpacesConversationResult,
@@ -71,11 +58,6 @@ export function ConversationPane(props: ConversationPaneProps): JSX.Element {
 
   const [input, setInput] = useState('');
   const [selectedPatients, setSelectedPatients] = useState<(Patient | Reference<Patient>)[]>([]);
-  const [selectedResource, setSelectedResource] = useState<string | undefined>();
-  const [selectedResources, setSelectedResources] = useState<string[] | undefined>();
-  const [resourceFromComponent, setResourceFromComponent] = useState(false);
-  const [componentPanelOpen, setComponentPanelOpen] = useState(false);
-  const [componentPreview, setComponentPreview] = useState<GeneratedComponent | undefined>();
   const [expandedResponses, setExpandedResponses] = useState(new Set<string>());
   const [showScrollButton, setShowScrollButton] = useState(false);
   const scrollViewportRef = useRef<HTMLDivElement>(null);
@@ -83,28 +65,7 @@ export function ConversationPane(props: ConversationPaneProps): JSX.Element {
 
   const sending = status === 'sending';
   const generating = streamingComponentCode !== undefined;
-
-  // The panel opens on generation start ('' code), not on the first chunk, which can take a while
-  const [prevGenerating, setPrevGenerating] = useState(generating);
-  if (generating !== prevGenerating) {
-    setPrevGenerating(generating);
-    if (generating) {
-      setSelectedResource(undefined);
-      setSelectedResources(undefined);
-      setComponentPreview(undefined);
-      setComponentPanelOpen(true);
-    }
-  }
-
-  const [prevGenerated, setPrevGenerated] = useState(generatedComponent);
-  if (generatedComponent !== prevGenerated) {
-    setPrevGenerated(generatedComponent);
-    if (generatedComponent) {
-      setSelectedResource(undefined);
-      setComponentPreview(generatedComponent);
-      setComponentPanelOpen(true);
-    }
-  }
+  const inspector = useSpaceInspector({ generating, generatedComponent });
 
   useEffect(() => {
     const viewport = scrollViewportRef.current;
@@ -177,20 +138,6 @@ export function ConversationPane(props: ConversationPaneProps): JSX.Element {
       }
       return next;
     });
-  };
-
-  const openResource = (ref: string, fromComponent: boolean): void => {
-    setComponentPanelOpen(false);
-    setResourceFromComponent(fromComponent);
-    setSelectedResources(undefined);
-    setSelectedResource(ref);
-  };
-
-  const openComponent = (component: GeneratedComponent): void => {
-    setSelectedResource(undefined);
-    setSelectedResources(undefined);
-    setComponentPreview(component);
-    setComponentPanelOpen(true);
   };
 
   const visibleMessages = messages.filter((m) => m.role !== 'system');
@@ -358,7 +305,10 @@ export function ConversationPane(props: ConversationPaneProps): JSX.Element {
                             p="sm"
                             style={{ cursor: 'pointer' }}
                             onClick={() =>
-                              openComponent({ code: message.componentCode as string, resources: message.resources })
+                              inspector.openComponent({
+                                code: message.componentCode as string,
+                                resources: message.resources,
+                              })
                             }
                           >
                             <Group gap="sm" wrap="nowrap">
@@ -376,23 +326,14 @@ export function ConversationPane(props: ConversationPaneProps): JSX.Element {
                         <Stack gap="xs" mt="sm" w={300} ml={message.role === 'assistant' ? 0 : 'auto'}>
                           {message.resources.length <= 2 ? (
                             message.resources.map((resourceRef, idx) => (
-                              <ResourceBox
-                                key={idx}
-                                resourceReference={resourceRef}
-                                onClick={(ref) => openResource(ref, false)}
-                              />
+                              <ResourceBox key={idx} reference={resourceRef} onClick={inspector.openResource} />
                             ))
                           ) : (
                             <Paper
                               withBorder
                               p="sm"
                               style={{ cursor: 'pointer' }}
-                              onClick={() => {
-                                setComponentPanelOpen(false);
-                                setSelectedResource(undefined);
-                                setResourceFromComponent(false);
-                                setSelectedResources(message.resources);
-                              }}
+                              onClick={() => message.resources && inspector.openResults(message.resources)}
                             >
                               <Group gap="sm" wrap="nowrap">
                                 <ThemeIcon size="lg" variant="light" color="violet">
@@ -426,15 +367,7 @@ export function ConversationPane(props: ConversationPaneProps): JSX.Element {
                     </div>
                     {generating && (
                       <Stack gap="xs" mt="sm" w={300}>
-                        <Paper
-                          withBorder
-                          p="sm"
-                          style={{ cursor: 'pointer' }}
-                          onClick={() => {
-                            setSelectedResource(undefined);
-                            setComponentPanelOpen(true);
-                          }}
-                        >
+                        <Paper withBorder p="sm" style={{ cursor: 'pointer' }} onClick={inspector.openStreaming}>
                           <Group gap="sm" wrap="nowrap">
                             <ThemeIcon size="lg" variant="light" color="violet">
                               <IconCode size={20} />
@@ -490,87 +423,13 @@ export function ConversationPane(props: ConversationPaneProps): JSX.Element {
         </div>
       </div>
 
-      {/* Resource List Panel */}
-      {selectedResources && !selectedResource && (
-        <div className={classes.resourcePanel}>
-          <div className={classes.resourceHeader}>
-            <Text fw={600} size="sm">
-              Results ({selectedResources.length})
-            </Text>
-            <CloseButton onClick={() => setSelectedResources(undefined)} />
-          </div>
-          <ScrollArea style={{ flex: 1 }} p="md">
-            <Stack gap="xs">
-              {selectedResources.map((ref, idx) => (
-                <ResourceBox key={idx} resourceReference={ref} onClick={(r) => setSelectedResource(r)} />
-              ))}
-            </Stack>
-          </ScrollArea>
-        </div>
-      )}
-
-      {/* Resource Panel */}
-      {selectedResource && (
-        <div className={classes.resourcePanel}>
-          <div className={classes.resourceHeader}>
-            <Group gap="xs">
-              {(resourceFromComponent || selectedResources) && (
-                <ActionIcon
-                  variant="subtle"
-                  color="gray"
-                  size="sm"
-                  onClick={() => {
-                    setSelectedResource(undefined);
-                    if (resourceFromComponent) {
-                      setComponentPanelOpen(true);
-                    }
-                  }}
-                >
-                  <IconArrowLeft size={16} />
-                </ActionIcon>
-              )}
-              <Text fw={600} size="sm">
-                Resource Details
-              </Text>
-            </Group>
-            <CloseButton
-              onClick={() => {
-                setSelectedResource(undefined);
-                setSelectedResources(undefined);
-              }}
-            />
-          </div>
-          <ScrollArea style={{ flex: 1 }} p="md">
-            <ResourcePanel key={selectedResource} resource={{ reference: selectedResource }} />
-          </ScrollArea>
-        </div>
-      )}
-
-      {/* Component Preview Panel */}
-      {componentPanelOpen && (componentPreview || generating) && (
-        <div className={classes.resourcePanel}>
-          <div className={classes.resourceHeader}>
-            <Text fw={600} size="sm">
-              Component Preview
-            </Text>
-            <CloseButton onClick={() => setComponentPanelOpen(false)} />
-          </div>
-          <ScrollArea style={{ flex: 1 }} p="md">
-            {generating && (
-              <Code block style={{ whiteSpace: 'pre-wrap' }}>
-                {streamingComponentCode || ' '}
-              </Code>
-            )}
-            {!generating && componentPreview && (
-              <ComponentPreview
-                code={componentPreview.code}
-                resources={componentPreview.resources}
-                onResourceClick={(ref) => openResource(ref, true)}
-              />
-            )}
-          </ScrollArea>
-        </div>
-      )}
+      <SpaceInspector
+        state={inspector.state}
+        streamingCode={streamingComponentCode}
+        onDrillIn={inspector.drillIn}
+        onBack={inspector.back}
+        onClose={inspector.close}
+      />
     </>
   );
 }
