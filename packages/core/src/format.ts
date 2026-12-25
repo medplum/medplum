@@ -360,6 +360,16 @@ export function formatTiming(timing: Timing | undefined): string {
 }
 
 /**
+ * Formats a count that may be a range, e.g. "4" or "4-6".
+ * @param min - The lower bound.
+ * @param max - The upper bound.
+ * @returns The formatted count.
+ */
+function formatCountRange(min: number, max: number): string {
+  return min === max ? min.toString() : `${min}-${max}`;
+}
+
+/**
  * Formats a FHIR Timing repeat element as a human readable string.
  * @param builder - The output string builder.
  * @param repeat - The timing repeat element.
@@ -374,19 +384,23 @@ function formatTimingRepeat(builder: string[], repeat: TimingRepeat | undefined)
   const period = repeat.period ?? 1;
   const periodUnit = repeat.periodUnit;
 
-  if (frequency === 1 && period === 1) {
+  // The optional max fields turn frequency and period into ranges, e.g. every 4 to 6 hours
+  const frequencyMax = repeat.frequencyMax ?? frequency;
+  const periodMax = repeat.periodMax ?? period;
+
+  if (frequency === 1 && frequencyMax === 1 && period === 1 && periodMax === 1) {
     builder.push(unitAdverbForm[periodUnit]);
   } else {
-    if (frequency === 1) {
+    if (frequency === 1 && frequencyMax === 1) {
       builder.push('once');
     } else {
-      builder.push(frequency + ' times');
+      builder.push(formatCountRange(frequency, frequencyMax) + ' times');
     }
 
-    if (period === 1) {
+    if (period === 1 && periodMax === 1) {
       builder.push('per ' + singularUnits[periodUnit]);
     } else {
-      builder.push('per ' + period + ' ' + pluralUnits[periodUnit]);
+      builder.push('per ' + formatCountRange(period, periodMax) + ' ' + pluralUnits[periodUnit]);
     }
   }
 

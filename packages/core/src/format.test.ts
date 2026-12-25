@@ -355,6 +355,17 @@ test('Format timing', () => {
   ).toStrictEqual('2 times per 3 hours');
 });
 
+test('Format Timing ranges', () => {
+  expect(formatTiming({ repeat: { frequency: 1, period: 4, periodMax: 6, periodUnit: 'h' } })).toStrictEqual(
+    'Once per 4-6 hours'
+  );
+  expect(formatTiming({ repeat: { frequency: 1, frequencyMax: 2, period: 1, periodUnit: 'd' } })).toStrictEqual(
+    '1-2 times per day'
+  );
+  expect(formatTiming({ repeat: { period: 1, periodMax: 2, periodUnit: 'd' } })).toStrictEqual('Once per 1-2 days');
+  expect(formatTiming({ repeat: { period: 6, periodMax: 6, periodUnit: 'h' } })).toStrictEqual('Once per 6 hours');
+});
+
 test('Format Range', () => {
   expect(formatRange(undefined)).toBe('');
   expect(formatRange({})).toBe('');
