@@ -28,6 +28,7 @@ import {
 } from '../config/capabilitystatement';
 import { getConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
+import { LFRUCache } from '../util/lfru-cache';
 import { getProjectIdFromUrl, getProjectScopedUrl } from '../util/url';
 
 /**
@@ -199,15 +200,24 @@ const supportedSearchParams: CapabilityStatementRestResourceSearchParam[] = [
 
 let capabilityStatement: CapabilityStatement | undefined = undefined;
 
+// Bounded and resistant to floods of new keys because `/metadata` is public and the project ID in its URL is unverified.
+// A statement takes about 230 KB.
+const projectCapabilityStatements = new LFRUCache<CapabilityStatement>(40, 10);
+
 /**
  * Returns the CapabilityStatement for `GET /metadata`.
  * @param requestUrl - The URL of the incoming request, whose project scope the advertised URLs share.
  * @returns The CapabilityStatement.
  */
 export function getCapabilityStatement(requestUrl: string): CapabilityStatement {
-  if (getProjectIdFromUrl(requestUrl)) {
-    // Not cached: the project ID is unverified, so callers could grow a cache without limit
-    return buildCapabilityStatement(requestUrl);
+  const projectId = getProjectIdFromUrl(requestUrl);
+  if (projectId) {
+    let projectStatement = projectCapabilityStatements.get(projectId);
+    if (!projectStatement) {
+      projectStatement = buildCapabilityStatement(requestUrl);
+      projectCapabilityStatements.set(projectId, projectStatement);
+    }
+    return projectStatement;
   }
   capabilityStatement ??= buildCapabilityStatement();
   return capabilityStatement;
