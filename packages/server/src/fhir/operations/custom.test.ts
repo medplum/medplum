@@ -359,6 +359,28 @@ describe('Custom operation', () => {
     expect(res.body).toMatchObject(badRequest('test'));
   });
 
+  test('Bot failure without a return value', async () => {
+    const res1 = await request(app)
+      .post('/fhir/R4/Bot')
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ resourceType: 'Bot', name: 'undeployed', runtimeVersion: 'vmcontext' });
+    expect(res1).toHaveStatus(201);
+    const bot = res1.body as WithId<Bot>;
+    await createBotMembership(project, bot);
+    await createOperation('undeployed-operation', {
+      extension: [{ url: IMPLEMENTATION_URL, valueReference: createReference(bot) }],
+    });
+
+    const res = await request(app)
+      .post('/fhir/R4/$undeployed-operation')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({});
+    expect(res).toHaveStatus(400);
+    expect(res.body).toMatchObject(badRequest('No executable code'));
+  });
+
   test('Helpful error if return type does not match', async () => {
     await createBotOperation('my-return-type-operation', `exports.handler = async () => 'test string';`, {
       parameter: [{ use: 'out', name: 'return', type: 'Patient', min: 1, max: '1' }],
