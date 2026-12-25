@@ -157,10 +157,25 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
   }),
   Practitioner: () => ({
     name: 'Default Practitioner Access Policy',
+    // Agent, Endpoint and Subscription configure delivery out of the project rather than hold clinical data:
+    // the subscription worker sends rest-hook notifications without applying the author's access policy, and
+    // Agent `$upgrade` and `$reload-config` act on the on-site agent. Front-line users read them, admins set them.
     resource: writableExcept({
-      readonly: [...PRACTITIONER_READONLY_RESOURCE_TYPES, 'Bot', 'ClientApplication'],
+      readonly: [
+        ...PRACTITIONER_READONLY_RESOURCE_TYPES,
+        'Agent',
+        'Bot',
+        'ClientApplication',
+        'Endpoint',
+        'Subscription',
+      ],
       createOnly: CREATE_ONLY_RESOURCE_TYPES,
-      hiddenFields: { ClientApplication: CLIENT_SECRET_FIELDS },
+      hiddenFields: {
+        ClientApplication: CLIENT_SECRET_FIELDS,
+        // Outbound credentials on a delivery channel, e.g. an `Authorization: Bearer` header
+        Endpoint: ['header'],
+        Subscription: ['channel.header'],
+      },
     }),
   }),
   Bot: () => ({
