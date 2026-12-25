@@ -31,7 +31,7 @@ import {
 } from '../../../util/extension';
 import { LayeredDict } from '../../../util/layereddict';
 import type { WithPath } from '../../../util/withpath';
-import { getPath, withPath } from '../../../util/withpath';
+import { getPath, withPath, withPaths } from '../../../util/withpath';
 
 // The duration units we allow in the SchedulingParameters extension
 // - "ms", "s" are not allowed due to being too fine grained (scheduling works at minute intervals only)
@@ -60,6 +60,9 @@ type AvailabilityR4AvailableTime = {
     | { url: 'allDay'; valueBoolean: boolean }
     | { url: 'availableStartTime'; valueTime: WallClockTime }
     | { url: 'availableEndTime'; valueTime: WallClockTime }
+    | { url: 'weekInterval'; valuePositiveInt: number }
+    | { url: 'weekOffset'; valueUnsignedInt: number }
+    | { url: 'nthWeekOfMonth'; valueCode: WeekOfMonth }
   )[];
 };
 
@@ -94,10 +97,24 @@ export type SchedulingParametersExtension = {
 const ALIGNMENT_ANCHORS = ['midnight', 'availability-start'] as const;
 type AlignmentAnchor = (typeof ALIGNMENT_ANCHORS)[number];
 
+// Repeats every `interval` weeks, on the weeks whose count since `WEEK_EPOCH` leaves `offset`.
+export type WeekRepeat = { interval: number; offset: number };
+
+// On a HealthcareService's native `availableTime` entry: holds the same `weekInterval`, `weekOffset` and
+// `nthWeekOfMonth` children a Schedule's `availability.availableTime` sets directly.
+export const SchedulingAvailableTimeWeeksURI =
+  'https://medplum.com/fhir/StructureDefinition/SchedulingAvailableTimeWeeks';
+
+// R5's `week-of-month` codes. Each names the Nth occurrence of a weekday in its month.
+const WEEKS_OF_MONTH = ['first', 'second', 'third', 'fourth', 'last'] as const;
+export type WeekOfMonth = (typeof WEEKS_OF_MONTH)[number];
+
 type SchedulingParametersAvailability = {
   dayOfWeek: DayOfWeek[];
   availableStartTime: WallClockTime;
   availableEndTime: WallClockTime;
+  weeks?: WeekRepeat;
+  weeksOfMonth?: WeekOfMonth[];
 };
 
 type BaseSchedulingParameters = {
@@ -248,12 +265,77 @@ export function extractCommonParameters(
   };
 }
 
+function extractWeekRepeat(availTime: WithPath<Extension>): WeekRepeat | undefined {
+  const interval = atMostOne(getExtensions(availTime, 'weekInterval'), 'availability.availableTime.weekInterval');
+  const offset = atMostOne(getExtensions(availTime, 'weekOffset'), 'availability.availableTime.weekOffset');
+  if (!interval) {
+    if (offset) {
+      throw new OperationOutcomeError(badRequest('weekOffset requires weekInterval', getPath(offset)));
+    }
+    return undefined;
+  }
+  assertExtensionPositiveInt(interval);
+  if (interval.valuePositiveInt !== 2) {
+    throw new OperationOutcomeError(badRequest('weekInterval must be 2', getPath(interval)));
+  }
+  const offsetValue = offset ? offset.valueUnsignedInt : 0;
+  if (
+    offsetValue === undefined ||
+    !Number.isInteger(offsetValue) ||
+    offsetValue < 0 ||
+    offsetValue >= interval.valuePositiveInt
+  ) {
+    throw new OperationOutcomeError(
+      badRequest('weekOffset must be an unsignedInt less than weekInterval', getPath(offset ?? interval))
+    );
+  }
+  return { interval: interval.valuePositiveInt, offset: offsetValue };
+}
+
+function extractWeeksOfMonth(availTime: WithPath<Extension>): WeekOfMonth[] | undefined {
+  const extensions = getExtensions(availTime, 'nthWeekOfMonth');
+  if (extensions.length === 0) {
+    return undefined;
+  }
+  const weeksOfMonth: WeekOfMonth[] = [];
+  for (const ext of extensions) {
+    assertExtensionCode(ext);
+    if (!WEEKS_OF_MONTH.includes(ext.valueCode as WeekOfMonth)) {
+      throw new OperationOutcomeError(
+        badRequest(`nthWeekOfMonth must be one of ${WEEKS_OF_MONTH.join(', ')}`, getPath(ext))
+      );
+    }
+    weeksOfMonth.push(ext.valueCode as WeekOfMonth);
+  }
+  return weeksOfMonth;
+}
+
+function extractWeekSelection(
+  availTime: WithPath<Extension>
+): Pick<SchedulingParametersAvailability, 'weeks' | 'weeksOfMonth'> {
+  const weeks = extractWeekRepeat(availTime);
+  const weeksOfMonth = extractWeeksOfMonth(availTime);
+  if (weeks && weeksOfMonth) {
+    throw new OperationOutcomeError(
+      badRequest('availableTime may set weekInterval or nthWeekOfMonth, not both', getPath(availTime))
+    );
+  }
+  if (weeks) {
+    return { weeks };
+  }
+  if (weeksOfMonth) {
+    return { weeksOfMonth };
+  }
+  return {};
+}
+
 // Convert a single availability extension into SchedulingParametersAvailability entries.
 // notAvailableTime sub-extensions are ignored for now.
 function extractAvailabilityR4(ext: WithPath<Extension>): SchedulingParametersAvailability[] {
   // Intentionally ignored for now: any subextensions with URL `notAvailableTime`
   return getExtensions(ext, 'availableTime')
     .map((availTime) => {
+      const weeks = extractWeekSelection(availTime);
       const dayOfWeek = getExtensions(availTime, 'daysOfWeek').map((e) => {
         assertExtensionCode(e);
         if (!isDayOfWeek(e.valueCode)) {
@@ -278,7 +360,12 @@ function extractAvailabilityR4(ext: WithPath<Extension>): SchedulingParametersAv
           // Note that we don't use a sentinel value like `23:59:59`, as we
           // don't want to introduce a 1sec gap in availability; some events
           // are scheduled to cross that boundary.
-          return { dayOfWeek, availableStartTime: '00:00:00' as const, availableEndTime: '00:00:00' as const };
+          return {
+            dayOfWeek,
+            availableStartTime: '00:00:00' as const,
+            availableEndTime: '00:00:00' as const,
+            ...weeks,
+          };
         }
       }
 
@@ -302,6 +389,7 @@ function extractAvailabilityR4(ext: WithPath<Extension>): SchedulingParametersAv
           dayOfWeek,
           availableStartTime: start.valueTime as WallClockTime,
           availableEndTime: end.valueTime as WallClockTime,
+          ...weeks,
         };
       }
 
@@ -325,13 +413,21 @@ function extractAvailabilityR4(ext: WithPath<Extension>): SchedulingParametersAv
 // Convert HealthcareService.availability entries into a format matching
 // our extension.availability values
 function extractAvailability(
-  availableTime: HealthcareServiceAvailableTime
+  availableTime: WithPath<HealthcareServiceAvailableTime>
 ): SchedulingParametersAvailability | undefined {
+  // A native element can't hold the short-named children, so they ride in one absolute-url extension
+  const weeksExtension = atMostOne(
+    getExtensions(availableTime, SchedulingAvailableTimeWeeksURI),
+    'availableTime.extension:SchedulingAvailableTimeWeeks'
+  );
+  const weeks = weeksExtension ? extractWeekSelection(weeksExtension) : {};
+
   if (availableTime.allDay) {
     return {
       dayOfWeek: availableTime.daysOfWeek ?? [],
       availableStartTime: '00:00:00',
       availableEndTime: '00:00:00',
+      ...weeks,
     };
   }
 
@@ -340,6 +436,7 @@ function extractAvailability(
       dayOfWeek: availableTime.daysOfWeek ?? [],
       availableStartTime: availableTime.availableStartTime as WallClockTime,
       availableEndTime: availableTime.availableEndTime as WallClockTime,
+      ...weeks,
     };
   }
 
@@ -394,7 +491,9 @@ export function getHealthcareServiceSchedulingParameters(
     result = result.addLayer(
       withPath(
         {
-          availability: healthcareService.availableTime.map(extractAvailability).filter(isDefined),
+          availability: withPaths(healthcareService.availableTime, `${getPath(healthcareService)}.availableTime`)
+            .map(extractAvailability)
+            .filter(isDefined),
         },
         getPath(healthcareService)
       )

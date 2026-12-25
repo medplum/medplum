@@ -30,7 +30,8 @@ import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import type { SystemRepository } from '../../fhir/repo';
 import { addTestClient, createTestProject } from '../../test.setup';
-import type { SchedulingParametersExtensionExtension } from './utils/scheduling-parameters';
+import type { SchedulingParametersExtensionExtension, WeekOfMonth } from './utils/scheduling-parameters';
+import { SchedulingAvailableTimeWeeksURI } from './utils/scheduling-parameters';
 
 const app = express();
 const request = supertest(app);
@@ -419,6 +420,141 @@ describe('Appointment/$find', () => {
       '2026-03-17T18:00:00.000Z', // 6pm UTC, 2pm EDT
       '2026-03-17T19:00:00.000Z', // 7pm UTC, 3pm EDT
       '2026-03-17T20:00:00.000Z', // 8pm UTC, 4pm EDT
+    ]);
+  });
+
+  test('alternating weeks keep alternating across a 53-week ISO year', async () => {
+    // Mondays 9-10am, on the even or odd weeks counted from the epoch
+    const mondayMorning = (weekOffset: number): SchedulingParametersExtensionExtension => ({
+      url: 'availability',
+      extension: [
+        {
+          url: 'availableTime',
+          extension: [
+            { url: 'daysOfWeek', valueCode: 'mon' },
+            { url: 'availableStartTime', valueTime: '09:00:00' },
+            { url: 'availableEndTime', valueTime: '10:00:00' },
+            { url: 'weekInterval', valuePositiveInt: 2 },
+            { url: 'weekOffset', valueUnsignedInt: weekOffset },
+          ],
+        },
+      ],
+    });
+    const schedule = await makeSchedule([
+      { service: genericVisit, availability: mondayMorning(0) },
+      { service: officeVisit, availability: mondayMorning(1) },
+    ]);
+
+    const findStarts = async (service: WithId<HealthcareService>): Promise<(string | undefined)[] | undefined> => {
+      const response = await makeRequest({
+        start: '2026-12-21T00:00:00-05:00',
+        end: '2027-01-12T00:00:00-05:00',
+        'service-type-reference': `HealthcareService/${service.id}`,
+        schedule: `Schedule/${schedule.id}`,
+      });
+      expect(response).toHaveStatus(200);
+      return (response.body as Bundle<Appointment>).entry?.map((entry) => entry.resource?.start);
+    };
+
+    // ISO weeks 2026-W53 (Dec 28) and 2027-W01 (Jan 4) are both odd; the epoch count still alternates
+    expect(await findStarts(genericVisit)).toEqual(['2026-12-21T14:00:00.000Z', '2027-01-04T14:00:00.000Z']);
+    expect(await findStarts(officeVisit)).toEqual(['2026-12-28T14:00:00.000Z', '2027-01-11T14:00:00.000Z']);
+  });
+
+  test('nthWeekOfMonth offers only that occurrence of the weekday each month', async () => {
+    const thursdayMorning = (nthWeekOfMonth: WeekOfMonth): SchedulingParametersExtensionExtension => ({
+      url: 'availability',
+      extension: [
+        {
+          url: 'availableTime',
+          extension: [
+            { url: 'daysOfWeek', valueCode: 'thu' },
+            { url: 'availableStartTime', valueTime: '09:00:00' },
+            { url: 'availableEndTime', valueTime: '10:00:00' },
+            { url: 'nthWeekOfMonth', valueCode: nthWeekOfMonth },
+          ],
+        },
+      ],
+    });
+    const schedule = await makeSchedule([
+      { service: genericVisit, availability: thursdayMorning('third') },
+      { service: officeVisit, availability: thursdayMorning('last') },
+    ]);
+
+    const findStarts = async (
+      service: WithId<HealthcareService>,
+      start: string,
+      end: string
+    ): Promise<(string | undefined)[] | undefined> => {
+      const response = await makeRequest({
+        start,
+        end,
+        'service-type-reference': `HealthcareService/${service.id}`,
+        schedule: `Schedule/${schedule.id}`,
+      });
+      expect(response).toHaveStatus(200);
+      return (response.body as Bundle<Appointment>).entry?.map((entry) => entry.resource?.start);
+    };
+    const january = ['2027-01-01T00:00:00-05:00', '2027-02-01T00:00:00-05:00'] as const;
+    const april = ['2027-04-01T00:00:00-04:00', '2027-05-01T00:00:00-04:00'] as const;
+
+    // 9am Eastern
+    expect(await findStarts(genericVisit, ...january)).toEqual(['2027-01-21T14:00:00.000Z']);
+    expect(await findStarts(genericVisit, ...april)).toEqual(['2027-04-15T13:00:00.000Z']);
+    expect(await findStarts(officeVisit, ...january)).toEqual(['2027-01-28T14:00:00.000Z']);
+    // April has five Thursdays: `last` is the 29th, not the fourth (22nd)
+    expect(await findStarts(officeVisit, ...april)).toEqual(['2027-04-29T13:00:00.000Z']);
+  });
+
+  test('a HealthcareService selects weeks on its native availableTime', async () => {
+    const weeks = (extension: Extension[]): Extension[] => [{ url: SchedulingAvailableTimeWeeksURI, extension }];
+    const service = await systemRepo.createResource<HealthcareService>({
+      resourceType: 'HealthcareService',
+      meta: { project: project.id },
+      type: [{ coding: [{ code: 'week-selecting-visit' }] }],
+      extension: [
+        {
+          url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+          extension: [{ url: 'duration', valueDuration: { value: 30, unit: 'min' } }],
+        },
+      ],
+      availableTime: [
+        {
+          daysOfWeek: ['mon'],
+          availableStartTime: '09:00:00',
+          availableEndTime: '10:00:00',
+          extension: weeks([
+            { url: 'weekInterval', valuePositiveInt: 2 },
+            { url: 'weekOffset', valueUnsignedInt: 0 },
+          ]),
+        },
+        {
+          daysOfWeek: ['thu'],
+          availableStartTime: '09:00:00',
+          availableEndTime: '10:00:00',
+          extension: weeks([{ url: 'nthWeekOfMonth', valueCode: 'third' }]),
+        },
+      ],
+    });
+    // No availability of its own, so the service's hours apply
+    const schedule = await systemRepo.createResource<Schedule>({
+      resourceType: 'Schedule',
+      meta: { project: project.id },
+      actor: [createReference(practitioner)],
+      serviceType: toServiceTypeCodeableConcepts(service),
+    });
+
+    const response = await makeRequest({
+      start: '2027-01-01T00:00:00-05:00',
+      end: '2027-02-01T00:00:00-05:00',
+      'service-type-reference': `HealthcareService/${service.id}`,
+      schedule: `Schedule/${schedule.id}`,
+    });
+    expect(response).toHaveStatus(200);
+    expect((response.body as Bundle<Appointment>).entry?.map((entry) => entry.resource?.start)).toEqual([
+      '2027-01-04T14:00:00.000Z', // Monday, even week
+      '2027-01-18T14:00:00.000Z', // Monday, even week
+      '2027-01-21T14:00:00.000Z', // third Thursday
     ]);
   });
 

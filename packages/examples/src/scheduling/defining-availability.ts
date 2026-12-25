@@ -269,6 +269,151 @@ const scheduleAvailability: Schedule =
   };
 // end-block scheduleAvailability
 
+// A Schedule for a practitioner who works Monday to Thursday every week, and every other Friday.
+const alternatingWeeksSchedule: Schedule =
+  // start-block alternatingWeeksSchedule
+  {
+    resourceType: 'Schedule',
+    id: 'dr-patel-schedule',
+    comment: 'Dr. Patel - Office Visit, Mon-Thu and alternate Fridays',
+    actor: [{ reference: 'Practitioner/dr-patel' }],
+    serviceType: [
+      {
+        coding: [{ code: 'office-visit' }],
+        extension: [
+          {
+            url: 'https://medplum.com/fhir/service-type-reference',
+            valueReference: { reference: 'HealthcareService/23c3f1cc-4f55-4990-9775-511b02487e7e' },
+          },
+        ],
+      },
+    ],
+    extension: [
+      {
+        url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+        extension: [
+          { url: 'service', valueReference: { reference: 'HealthcareService/23c3f1cc-4f55-4990-9775-511b02487e7e' } },
+          {
+            url: 'availability',
+            extension: [
+              {
+                url: 'availableTime',
+                extension: [
+                  { url: 'daysOfWeek', valueCode: 'mon' },
+                  { url: 'daysOfWeek', valueCode: 'tue' },
+                  { url: 'daysOfWeek', valueCode: 'wed' },
+                  { url: 'daysOfWeek', valueCode: 'thu' },
+                  { url: 'availableStartTime', valueTime: '09:00:00' },
+                  { url: 'availableEndTime', valueTime: '17:00:00' },
+                ],
+              },
+              {
+                url: 'availableTime',
+                extension: [
+                  { url: 'daysOfWeek', valueCode: 'fri' },
+                  { url: 'availableStartTime', valueTime: '09:00:00' },
+                  { url: 'availableEndTime', valueTime: '17:00:00' },
+                  // every other Friday, starting with Friday 2027-01-08
+                  { url: 'weekInterval', valuePositiveInt: 2 },
+                  { url: 'weekOffset', valueUnsignedInt: 0 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+// end-block alternatingWeeksSchedule
+
+// A HealthcareService offered only on the third Thursday of each month.
+const nthWeekdayService: HealthcareService =
+  // start-block nthWeekdayService
+  {
+    resourceType: 'HealthcareService',
+    id: 'diabetes-education',
+    type: [{ text: 'Diabetes Education', coding: [{ code: 'diabetes-education' }] }],
+    availableTime: [
+      {
+        daysOfWeek: ['thu'],
+        availableStartTime: '09:00:00',
+        availableEndTime: '12:00:00',
+        extension: [
+          {
+            // the native element holds the same children a Schedule's availableTime sets directly
+            url: 'https://medplum.com/fhir/StructureDefinition/SchedulingAvailableTimeWeeks',
+            extension: [{ url: 'nthWeekOfMonth', valueCode: 'third' }],
+          },
+        ],
+      },
+    ],
+    extension: [
+      {
+        url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+        extension: [{ url: 'duration', valueDuration: { value: 30, unit: 'min' } }],
+      },
+    ],
+  };
+// end-block nthWeekdayService
+
+// A Schedule with different hours on the first Tuesday of each month than on its other Tuesdays.
+const firstTuesdaySchedule: Schedule =
+  // start-block firstTuesdaySchedule
+  {
+    resourceType: 'Schedule',
+    id: 'dr-garcia-schedule',
+    comment: 'Dr. Garcia - Office Visit, afternoons on the first Tuesday, mornings on other Tuesdays',
+    actor: [{ reference: 'Practitioner/dr-garcia' }],
+    serviceType: [
+      {
+        coding: [{ code: 'office-visit' }],
+        extension: [
+          {
+            url: 'https://medplum.com/fhir/service-type-reference',
+            valueReference: { reference: 'HealthcareService/23c3f1cc-4f55-4990-9775-511b02487e7e' },
+          },
+        ],
+      },
+    ],
+    extension: [
+      {
+        url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+        extension: [
+          { url: 'service', valueReference: { reference: 'HealthcareService/23c3f1cc-4f55-4990-9775-511b02487e7e' } },
+          {
+            url: 'availability',
+            extension: [
+              {
+                // the first Tuesday: afternoon only
+                url: 'availableTime',
+                extension: [
+                  { url: 'daysOfWeek', valueCode: 'tue' },
+                  { url: 'availableStartTime', valueTime: '13:00:00' },
+                  { url: 'availableEndTime', valueTime: '17:00:00' },
+                  { url: 'nthWeekOfMonth', valueCode: 'first' },
+                ],
+              },
+              {
+                // every other Tuesday: `last` covers a fifth Tuesday, which `fourth` doesn't
+                url: 'availableTime',
+                extension: [
+                  { url: 'daysOfWeek', valueCode: 'tue' },
+                  { url: 'availableStartTime', valueTime: '09:00:00' },
+                  { url: 'availableEndTime', valueTime: '12:00:00' },
+                  { url: 'nthWeekOfMonth', valueCode: 'second' },
+                  { url: 'nthWeekOfMonth', valueCode: 'third' },
+                  { url: 'nthWeekOfMonth', valueCode: 'fourth' },
+                  { url: 'nthWeekOfMonth', valueCode: 'last' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+// end-block firstTuesdaySchedule
+
 // A HealthcareService that defines shared scheduling parameters for an appointment type.
 const healthcareServiceServiceLevel: HealthcareService =
   // start-block healthcareServiceServiceLevel
@@ -1178,6 +1323,9 @@ console.log(
   schedulingParamsSchedule,
   scheduleResource,
   scheduleAvailability,
+  alternatingWeeksSchedule,
+  nthWeekdayService,
+  firstTuesdaySchedule,
   healthcareServiceServiceLevel,
   scheduleServiceTypeLink,
   scheduleAllServiceTypes,
