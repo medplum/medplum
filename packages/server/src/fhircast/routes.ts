@@ -33,6 +33,7 @@ import { getLogger } from '../logger';
 import { authenticateRequest } from '../oauth/middleware';
 import { publish } from '../pubsub';
 import { getCacheRedis } from '../redis';
+import { getProjectScopedUrl } from '../util/url';
 import { sendValidationErrors, stringField } from '../util/validator';
 import {
   cleanupContextForResource,
@@ -212,6 +213,10 @@ function getFhircastVersion(req: Request): FhircastVersion {
   return req.baseUrl.includes(FhircastVersion.STU2) ? FhircastVersion.STU2 : FhircastVersion.STU3;
 }
 
+function getEndpointUrl(req: Request, endpoint: string): string {
+  return getWebSocketUrl(getProjectScopedUrl(req.originalUrl, getConfig().baseUrl), `ws/fhircast/${endpoint}`);
+}
+
 async function handleSubscriptionRequest(req: Request, res: Response): Promise<void> {
   const ctx = getAuthenticatedContext();
 
@@ -267,7 +272,7 @@ async function handleSubscriptionRequest(req: Request, res: Response): Promise<v
   }
 
   res.status(202).json({
-    'hub.channel.endpoint': getWebSocketUrl(getConfig().baseUrl, `/ws/fhircast/${endpoint}`),
+    'hub.channel.endpoint': getEndpointUrl(req, endpoint),
   });
 }
 
@@ -306,7 +311,7 @@ async function handleUnsubscribeRequest(req: Request, res: Response, topic: stri
   await deleteEndpointSubscription(endpoint);
 
   // The spec defines no body for an unsubscribe response, so echo back the endpoint that was cancelled
-  res.status(202).json({ 'hub.channel.endpoint': getWebSocketUrl(getConfig().baseUrl, `/ws/fhircast/${endpoint}`) });
+  res.status(202).json({ 'hub.channel.endpoint': getEndpointUrl(req, endpoint) });
 
   publish(
     `${ctx.project.id}:${topic}`,

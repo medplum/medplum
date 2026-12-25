@@ -62,6 +62,7 @@ export type SubscriptionClientMsg = BindWithTokenMsg | UnbindFromTokenMsg | { ty
 
 export interface WebSocketSubMetadata {
   rawToken: string;
+  audience: string;
   criteriaResourceType: ResourceType;
 }
 
@@ -181,9 +182,8 @@ async function notifySubscriber(
 
   let notification: Bundle | undefined;
   try {
-    const repo = (
-      await getLoginForAccessToken(undefined, subMetadata.rawToken, { audience: getWsBindingTokenAudience() })
-    )?.repo;
+    const repo = (await getLoginForAccessToken(undefined, subMetadata.rawToken, { audience: subMetadata.audience }))
+      ?.repo;
     if (!repo) {
       globalLogger.info('[WS] Unable to get login for the given access token', { subscriptionId });
       return false;
@@ -336,12 +336,7 @@ function ensureHeartbeatHandler(): void {
   }
 }
 
-function subscribeWsToSubscription(
-  ws: WebSocket,
-  subscriptionId: string,
-  rawToken: string,
-  criteriaResourceType: ResourceType
-): void {
+function subscribeWsToSubscription(ws: WebSocket, subscriptionId: string, metadata: WebSocketSubMetadata): void {
   let wsSet = subToWsLookup.get(subscriptionId);
   let subEntryMap = wsToSubLookup.get(ws);
   if (!wsSet) {
@@ -353,7 +348,7 @@ function subscribeWsToSubscription(
     wsToSubLookup.set(ws, subEntryMap);
   }
   wsSet.add(ws);
-  subEntryMap.set(subscriptionId, { rawToken, criteriaResourceType });
+  subEntryMap.set(subscriptionId, metadata);
 }
 
 function unsubscribeWsFromSubscription(ws: WebSocket, subscriptionId: string): void {
@@ -456,7 +451,11 @@ export async function handleR4SubscriptionConnection(socket: WebSocket, request:
         return undefined;
       }
     }
-    if (tokenPayload.aud !== getWsBindingTokenAudience()) {
+    // A token requested without a project scope is also accepted on a project-scoped URL, where onBind checks its project
+    if (
+      tokenPayload.aud !== getWsBindingTokenAudience(request.url) &&
+      tokenPayload.aud !== getWsBindingTokenAudience()
+    ) {
       socket.send(
         JSON.stringify(badRequest('Token is not a WebSocket binding token. Get a new one from $get-ws-binding-token.'))
       );
@@ -481,20 +480,22 @@ export async function handleR4SubscriptionConnection(socket: WebSocket, request:
       return;
     }
     const cacheEntry = JSON.parse(cacheEntryStr) as CacheEntry<Subscription>;
+    const audience = verifiedToken.aud as string;
 
-    // When the socket was opened on a project-scoped URL, the project in the URL must match the
-    // subscription's project. This mirrors the check that authenticateRequest applies to HTTP
-    // requests, so that a project-scoped WebSocket URL means the same thing as a project-scoped
-    // HTTP URL rather than being decorative.
+    // When the socket was opened on a project-scoped URL, the project in the URL must match both the
+    // caller's project and the subscription's project, which differ for a subscription in a linked project.
     const urlProjectId = getProjectIdFromUrl(request.url ?? '');
-    if (urlProjectId && urlProjectId !== cacheEntry.projectId) {
-      globalLogger.warn('[WS] Subscription project does not match the project-scoped URL', {
-        socketId,
-        subscriptionId: verifiedToken.subscription_id,
-        urlProjectId,
-      });
-      socket.send(JSON.stringify(forbidden));
-      return;
+    if (urlProjectId) {
+      const caller = await getLoginForAccessToken(undefined, rawToken, { audience });
+      if (urlProjectId !== cacheEntry.projectId || urlProjectId !== caller?.authState.project.id) {
+        globalLogger.warn('[WS] Caller or subscription project does not match the project-scoped URL', {
+          socketId,
+          subscriptionId: verifiedToken.subscription_id,
+          urlProjectId,
+        });
+        socket.send(JSON.stringify(forbidden));
+        return;
+      }
     }
 
     // We can cast here because these criteria are proven to be valid when calling $get-ws-binding-token
@@ -511,7 +512,7 @@ export async function handleR4SubscriptionConnection(socket: WebSocket, request:
       loginId: verifiedToken.login_id,
       membershipId: verifiedToken.membership_id,
     });
-    subscribeWsToSubscription(socket, verifiedToken.subscription_id, rawToken, criteriaResourceType);
+    subscribeWsToSubscription(socket, verifiedToken.subscription_id, { rawToken, audience, criteriaResourceType });
     // Send a handshake to notify client that this subscription is active for this connection
     // IMPORTANT: Send handshake BEFORE ensureHeartbeatHandler() to prevent a race condition
     // where the heartbeat fires and delivers a heartbeat message before the handshake.

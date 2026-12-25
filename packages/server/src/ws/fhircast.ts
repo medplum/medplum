@@ -18,6 +18,7 @@ import { globalLogger } from '../logger';
 import { setGauge } from '../otel/otel';
 import { publish } from '../pubsub';
 import { getPubSubRedisSubscriber } from '../redis';
+import { isProjectAllowedByUrl } from '../util/url';
 
 const hostname = os.hostname();
 const METRIC_OPTIONS = { attributes: { hostname } };
@@ -138,7 +139,7 @@ export async function handleFhircastConnection(socket: WebSocket, request: Incom
   const endpoint = extractEndpoint(request.url);
 
   const subscription = endpoint ? await getEndpointSubscription(endpoint) : undefined;
-  if (!endpoint || !subscription) {
+  if (!endpoint || !subscription || !isProjectAllowedByUrl(request.url, subscription.projectId)) {
     globalLogger.error(`[FHIRcast]: No subscription associated with the endpoint '${endpoint}'`);
     // Close the socket since this endpoint is not valid
     socket.send(

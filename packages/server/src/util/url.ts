@@ -31,6 +31,17 @@ export function getProjectIdFromUrl(url: string): string | undefined {
 }
 
 /**
+ * Checks a caller's project against the project in a WebSocket URL, as `authenticateRequest` does for HTTP requests.
+ * @param url - The WebSocket upgrade request URL.
+ * @param projectId - The project of the authenticated caller.
+ * @returns True if the URL is not project scoped, or is scoped to the caller's project.
+ */
+export function isProjectAllowedByUrl(url: string | undefined, projectId: string | undefined): boolean {
+  const urlProjectId = getProjectIdFromUrl(url ?? '');
+  return !urlProjectId || urlProjectId === projectId;
+}
+
+/**
  * Removes the optional `/api` and `/projects/{projectId}` mount prefixes from a request URL.
  * @param url - Request URL, optionally including a query string.
  * @returns The normalized request path.

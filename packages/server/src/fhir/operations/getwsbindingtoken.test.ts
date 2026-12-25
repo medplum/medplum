@@ -8,17 +8,23 @@ import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { verifyJwt } from '../../oauth/keys';
 import { getLoginForAccessToken } from '../../oauth/utils';
-import { addTestClient, createTestProject, initTestAuth, withTestContext } from '../../test.setup';
+import { addTestClient, createTestProject, initTestAuth, scopeAccessToken, withTestContext } from '../../test.setup';
 import { getWsBindingTokenAudience } from './getwsbindingtoken';
 
 const app = express();
 let accessToken: string;
+let projectId: string;
 
 describe('Get WebSocket binding token', () => {
   beforeAll(async () => {
     const config = await loadTestConfig();
     await initApp(app, config);
-    accessToken = await initTestAuth({ project: { features: ['websocket-subscriptions'] } });
+    const testProject = await createTestProject({
+      project: { features: ['websocket-subscriptions'] },
+      withAccessToken: true,
+    });
+    accessToken = testProject.accessToken;
+    projectId = testProject.project.id;
   });
 
   afterAll(async () => {
@@ -92,8 +98,35 @@ describe('Get WebSocket binding token', () => {
 
       expect(params.parameter?.[3]).toBeDefined();
       expect(params.parameter?.[3]?.name).toStrictEqual('websocket-url');
-      expect(params.parameter?.[3]?.valueUrl).toBeDefined();
+      expect(params.parameter?.[3]?.valueUrl).toBe(getWsBindingTokenAudience());
     }));
+
+  test('Token and URL share the project scope of the request', async () => {
+    const authorization = 'Bearer ' + (await scopeAccessToken(accessToken, projectId));
+    const res1 = await request(app)
+      .post(`/projects/${projectId}/fhir/R4/Subscription`)
+      .set('Authorization', authorization)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'websocket' },
+      } satisfies Subscription);
+    expect(res1).toHaveStatus(201);
+
+    const res2 = await request(app)
+      .get(`/projects/${projectId}/fhir/R4/Subscription/${res1.body.id}/$get-ws-binding-token`)
+      .set('Authorization', authorization);
+    expect(res2).toHaveStatus(200);
+
+    const { parameter } = res2.body as Parameters;
+    const url = parameter?.find((p) => p.name === 'websocket-url')?.valueUrl as string;
+    expect(new URL(url).pathname).toBe(`/projects/${projectId}/ws/subscriptions-r4`);
+    const token = parameter?.find((p) => p.name === 'token')?.valueString as string;
+    expect((await verifyJwt(token)).payload.aud).toBe(url);
+  });
 
   test('should return OperationOutcome error if Subscription no longer exists', () =>
     withTestContext(async () => {

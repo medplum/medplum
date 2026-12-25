@@ -1300,18 +1300,18 @@ export async function verifyMultipleMatchingException(
  * @param accessToken - The access token as provided by the client.
  * @param options - Optional verification options.
  * @param options.audience - The expected audience, for tokens issued to a specific endpoint. Defaults to the (project-scoped) issuer.
+ * @param options.requestUrl - The URL that scopes the expected issuer when there is no `req`, as for WebSockets.
  * @returns On success, returns the login, membership, and project. On failure, throws an error.
  */
 export async function getLoginForAccessToken(
   req: Request | undefined,
   accessToken: string,
-  options?: { audience?: string }
+  options?: { audience?: string; requestUrl?: string }
 ): Promise<AuthenticationResult | undefined> {
   const globalSystemRepo = getGlobalSystemRepo();
+  const expectedIssuer = getProjectScopedUrl(req?.originalUrl ?? options?.requestUrl ?? '', getConfig().issuer);
   let verifyResult: Awaited<ReturnType<typeof verifyJwt>>;
   try {
-    const config = getConfig();
-    const expectedIssuer = req ? getProjectScopedUrl(req.originalUrl, config.issuer) : config.issuer;
     verifyResult = await verifyJwt(accessToken, expectedIssuer);
   } catch {
     const externalAuthState = await tryExternalAuth(globalSystemRepo, req, accessToken);
@@ -1328,10 +1328,7 @@ export async function getLoginForAccessToken(
   // A valid signature only proves that this server minted the token, not that it minted an access token.
   // ID tokens are audienced to the client rather than to the issuer, and refresh tokens carry a refresh secret.
   // Without these checks, either one is accepted as an access token. See RFC 8725 sections 3.9 and 3.12.
-  const config = getConfig();
-  const expectedAudience =
-    options?.audience ?? (req ? getProjectScopedUrl(req.originalUrl, config.issuer) : config.issuer);
-  if (claims.aud !== expectedAudience || claims.refresh_secret !== undefined) {
+  if (claims.aud !== (options?.audience ?? expectedIssuer) || claims.refresh_secret !== undefined) {
     return undefined;
   }
 

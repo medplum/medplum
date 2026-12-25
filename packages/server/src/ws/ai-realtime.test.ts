@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import express from 'express';
+import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import request from 'superwstest';
 import type { AddressInfo } from 'ws';
@@ -8,7 +9,7 @@ import { WebSocketServer } from 'ws';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
-import { addTestClient, createTestProject, initTestAuth, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, initTestAuth, scopeAccessToken, withTestContext } from '../test.setup';
 
 describe('AI realtime websocket', () => {
   let app: express.Express;
@@ -79,6 +80,30 @@ describe('AI realtime websocket', () => {
         expect(actual.body).toBe('Forbidden');
       })
       .expectClosed(1008);
+  });
+
+  test('Project-scoped URL must match the project of the caller', async () => {
+    const own = await createTestProject({ withAccessToken: true });
+    const otherId = randomUUID();
+
+    for (const [token, projectId, expected] of [
+      // Accepted by the URL check, then stopped by the missing project feature
+      [
+        await scopeAccessToken(own.accessToken, own.project.id),
+        own.project.id,
+        'OpenAI realtime transcription is not enabled for this project',
+      ],
+      [await scopeAccessToken(own.accessToken, otherId), otherId, 'Forbidden'],
+      [own.accessToken, own.project.id, 'Invalid access token'],
+    ]) {
+      await request(server)
+        .ws(`/projects/${projectId}/ws/ai-realtime`)
+        .sendJson({ type: 'ai-realtime:connect', accessToken: token })
+        .expectJson((actual) => {
+          expect(actual).toMatchObject({ type: 'ai-realtime:error', body: expected });
+        })
+        .expectClosed(1008);
+    }
   });
 
   test('Proxies messages after connect', async () => {
