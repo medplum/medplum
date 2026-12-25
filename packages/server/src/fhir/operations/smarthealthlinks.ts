@@ -8,11 +8,13 @@ import type {
   WithId,
 } from '@medplum/core';
 import {
+  AccessPolicyInteraction,
   allOk,
   badRequest,
   concatUrls,
   ContentType,
   encodeSmartHealthLink,
+  forbidden,
   getSmartHealthLinkId,
   isGone,
   isNotFound,
@@ -132,14 +134,6 @@ export async function generateSmartHealthLinkHandler(req: FhirRequest): Promise<
       throw new OperationOutcomeError(badRequest('Passcode is not supported for direct SMART Health Links'));
     }
   }
-  const bundle = await getPatientEverything(ctx.repo, patient, {
-    _count: 1000,
-    _type: params._type
-      ?.split(',')
-      .map((s) => s.trim() as Resource['resourceType'])
-      .filter(Boolean),
-  });
-  const key = base64url.encode(randomBytes(32));
   const id = randomUUID();
   const url = concatUrls(getConfig().baseUrl, `/shl/${id}/${mode === 'direct' ? 'payload' : 'manifest'}`);
   let flag: string | undefined;
@@ -148,6 +142,32 @@ export async function generateSmartHealthLinkHandler(req: FhirRequest): Promise<
   } else if (params.passcode) {
     flag = 'P';
   }
+  const smartHealthLink: SmartHealthLink = {
+    resourceType: 'SmartHealthLink',
+    id,
+    meta: { project: ctx.project.id },
+    status: 'active',
+    mode,
+    subject: { reference: `Patient/${patient.id}` },
+    url,
+    label: params.label,
+    flag,
+    expiresAt: params.exp !== undefined ? new Date(params.exp * 1000).toISOString() : undefined,
+    file: [],
+  };
+  // The server sets fields such as file and passcodeHash, so the caller's policy decides only whether the link can be
+  // created, and the system repository writes it
+  if (!ctx.repo.canPerformInteraction(AccessPolicyInteraction.CREATE, smartHealthLink)) {
+    throw new OperationOutcomeError(forbidden);
+  }
+  const bundle = await getPatientEverything(ctx.repo, patient, {
+    _count: 1000,
+    _type: params._type
+      ?.split(',')
+      .map((s) => s.trim() as Resource['resourceType'])
+      .filter(Boolean),
+  });
+  const key = base64url.encode(randomBytes(32));
   const payload: SmartHealthLinkPayload = {
     url,
     key,
@@ -177,16 +197,7 @@ export async function generateSmartHealthLinkHandler(req: FhirRequest): Promise<
   await getBinaryStorage().writeBinary(binary, undefined, ContentType.JOSE, Readable.from(encryptedBundle));
   await ctx.systemRepo.createResource<SmartHealthLink>(
     {
-      resourceType: 'SmartHealthLink',
-      id,
-      meta: { project: ctx.project.id },
-      status: 'active',
-      mode,
-      subject: { reference: `Patient/${patient.id}` },
-      url,
-      label: params.label,
-      flag,
-      expiresAt: params.exp !== undefined ? new Date(params.exp * 1000).toISOString() : undefined,
+      ...smartHealthLink,
       passcodeHash: params.passcode ? await bcryptHashPassword(params.passcode) : undefined,
       file: [
         {

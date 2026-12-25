@@ -250,14 +250,18 @@ async function loginTestClient(
  * @param project - The project to add the client to.
  * @param options - Optional access policy for the membership and SMART scope for the login.
  * @param options.accessPolicy - Access policy to create and assign to the membership.
+ * @param options.membership - Fields to set on the membership, such as `access`.
  * @param options.scope - Login scope. Defaults to `openid`.
  * @returns The client, its membership, and an access token for it.
  */
 export async function addTestClient(
   project: WithId<Project>,
-  options?: { accessPolicy?: Partial<AccessPolicy>; scope?: string }
+  options?: { accessPolicy?: Partial<AccessPolicy>; membership?: Partial<ProjectMembership>; scope?: string }
 ): Promise<{ client: WithId<ClientApplication>; membership: WithId<ProjectMembership>; accessToken: string }> {
-  const { client, membership } = await createTestClientMembership(project, { accessPolicy: options?.accessPolicy });
+  const { client, membership } = await createTestClientMembership(project, {
+    accessPolicy: options?.accessPolicy,
+    membership: options?.membership,
+  });
   const { accessToken } = await loginTestClient(client, membership, options?.scope ?? 'openid');
   return { client, membership, accessToken };
 }
