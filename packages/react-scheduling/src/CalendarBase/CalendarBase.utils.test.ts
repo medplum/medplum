@@ -3,7 +3,12 @@
 import { createReference } from '@medplum/core';
 import type { Appointment, Slot } from '@medplum/fhirtypes';
 import { DrAliceSmith, DrAliceSmithSchedule } from '@medplum/mock';
-import { availableTimeToBusinessHoursEntry, filterBookedSlots, splitAtMidnight } from './CalendarBase.utils';
+import {
+  availableTimeToBusinessHoursEntry,
+  filterBookedSlots,
+  overlapsAny,
+  splitAtMidnight,
+} from './CalendarBase.utils';
 
 describe('availableTimeToBusinessHoursEntry', () => {
   test('converts a simple weekday range', () => {
@@ -141,6 +146,25 @@ describe('filterBookedSlots', () => {
     ];
 
     expect(filterBookedSlots(slots, appointments)).toEqual([slots[0], slots[2]]);
+  });
+});
+
+describe('overlapsAny', () => {
+  const at = (hour: number): Date => new Date(2030, 0, 2, hour);
+  const others = [
+    { start: at(9), end: at(11) },
+    { start: at(14), end: at(16) },
+  ];
+
+  test.each([
+    ['inside one', 9, 10, true],
+    ['around one', 13, 17, true],
+    ['over the start of one', 13, 15, true],
+    ['over the end of one', 10, 12, true],
+    ['touching both, between them', 11, 14, false],
+    ['clear of both', 17, 18, false],
+  ])('%s', (_name, start, end, expected) => {
+    expect(overlapsAny({ start: at(start), end: at(end) }, others)).toBe(expected);
   });
 });
 

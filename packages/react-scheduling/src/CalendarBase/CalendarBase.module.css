@@ -38,6 +38,34 @@
   cursor: default;
 }
 
+/* A day's events with shading behind them stop short of the column's edge, so a strip of the shading
+ * shows beside them. The layer FullCalendar lays the day's events out in is what narrows, so events at
+ * the same time share what is left evenly. */
+.dayLane {
+  --shading-strip: clamp(12px, 15cqi, 32px); /* cqi: a share of the column */
+
+  container-type: inline-size;
+}
+
+.dayLaneInner:has(.overShading:not(:global(.draft))) {
+  /* A border, as FullCalendar fixes the layer's inset with `!important`, and the theme sets its margin. */
+  border-inline-end: var(--shading-strip) solid transparent;
+
+  /* Back over the strip: an event with no shading behind it, and a draft, which is drawn where the
+   * shading is by design. */
+  .event:not(.overShading),
+  .event:global(.draft) {
+    margin-inline-end: calc(-1 * var(--shading-strip));
+  }
+
+  /* FullCalendar insets an event with others stacked in front of it by 20px, set inline on the event's
+   * wrapper. Undone, or a long event beside a short one would get a wider strip than the rest. A draft
+   * behind another event ends here too, or its edge would show past the event covering it. */
+  [style*='margin-inline-end'] > .overShading {
+    margin-inline-end: -20px;
+  }
+}
+
 .selectedRange {
   background-color: light-dark(#228be62e, #4dabf73d);
 }

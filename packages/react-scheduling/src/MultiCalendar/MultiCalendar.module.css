@@ -198,14 +198,16 @@
     }
   }
 
+  /* Faded toward the background rather than see-through, as it can be drawn over an appointment. */
   :global(.appointment.preview) {
-    opacity: 0.6;
+    --emphasis: 60%;
   }
 
   :global(.appointment.draft.preview) {
     &,
     &:not(:focus-visible) {
       outline-style: dashed;
+      outline-color: color-mix(in oklab, var(--appointment-bar) var(--emphasis), var(--fc-classic-background));
     }
   }
 
