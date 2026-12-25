@@ -8,6 +8,7 @@ import {
   getSearchParameters,
   HTTP_TERMINOLOGY_HL7_ORG,
   isResourceType,
+  LRUCache,
   MEDPLUM_VERSION,
 } from '@medplum/core';
 import type {
@@ -28,7 +29,6 @@ import {
 } from '../config/capabilitystatement';
 import { getConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
-import { LFRUCache } from '../util/lfru-cache';
 import { getProjectIdFromUrl, getProjectScopedUrl } from '../util/url';
 
 /**
@@ -200,8 +200,8 @@ const supportedSearchParams: CapabilityStatementRestResourceSearchParam[] = [
 
 let capabilityStatement: CapabilityStatement | undefined = undefined;
 
-// Bounded because a statement takes about 230 KB
-const projectCapabilityStatements = new LFRUCache<CapabilityStatement>(40, 10);
+// Bounded because a statement takes about 250 KB
+const projectCapabilityStatements = new LRUCache<CapabilityStatement>(100);
 
 /**
  * Returns the CapabilityStatement for `GET /metadata`.

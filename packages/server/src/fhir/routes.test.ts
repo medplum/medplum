@@ -20,6 +20,7 @@ import { initApp, shutdownApp } from '../app';
 import { registerNew } from '../auth/register';
 import { getConfig, loadTestConfig } from '../config/loader';
 import { DatabaseMode, getDatabasePool } from '../database';
+import { generateAccessToken } from '../oauth/keys';
 import { addTestClient, bundleContains, createTestProject, initTestAuth, withTestContext } from '../test.setup';
 import { getSubscriptionQueue } from '../workers/subscription';
 
@@ -104,11 +105,28 @@ describe('FHIR Routes', () => {
     'CapabilityStatement at %s/projects/{id} is project-scoped for its members',
     async (prefix) => {
       const { baseUrl } = getConfig();
-      const { project, client } = await createTestProject({ withClient: true });
+      const { project, client, login } = await createTestProject({ withClient: true, withAccessToken: true });
+      const other = await createTestProject({ withClient: true, withAccessToken: true });
+      const issuer = `${getConfig().issuer}projects/${project.id}/`;
+      const bearerTokens: string[] = [];
+      for (const caller of [{ client, login }, other]) {
+        const claims = {
+          login_id: caller.login.id,
+          sub: caller.client.id,
+          username: caller.client.id,
+          scope: 'openid',
+          profile: getReferenceString(caller.client),
+        };
+        bearerTokens.push('Bearer ' + (await generateAccessToken(claims, { issuer })));
+      }
+      const [memberToken, otherProjectToken] = bearerTokens;
       const basicAuth = 'Basic ' + encodeBase64(`${client.id}:${client.secret}`);
       const projectPath = `${prefix}/projects/${project.id}`;
       for (const [path, authorization, expectedBaseUrl] of [
         [projectPath, basicAuth, `${baseUrl}projects/${project.id}/`],
+        [projectPath, memberToken, `${baseUrl}projects/${project.id}/`],
+        // Authenticates on this URL, but as a member of another project
+        [projectPath, otherProjectToken, baseUrl],
         [projectPath, undefined, baseUrl],
         [projectPath, 'Bearer invalid', baseUrl],
         [`${prefix}/projects/${randomUUID()}`, basicAuth, baseUrl],
