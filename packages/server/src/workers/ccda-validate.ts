@@ -6,6 +6,7 @@ import { readJson } from '@medplum/definitions';
 import type { OperationOutcome, Parameters } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import { Queue, Worker } from 'bullmq';
+import { globalLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
 import type { AsyncJobTracking } from './base';
 import { getTrackingAsyncJobExecutor } from './base';
@@ -64,8 +65,12 @@ export const initCcdaValidateWorker: WorkerInitializer = (config, options?: Work
       if (!job) {
         return;
       }
-      const exec = await getTrackingAsyncJobExecutor(job.data.tracking);
-      await exec.failJob(err);
+      try {
+        const exec = await getTrackingAsyncJobExecutor(job.data.tracking);
+        await exec.failJob(err);
+      } catch (failErr) {
+        globalLogger.error('Failed to mark C-CDA validation as failed', { jobId: job.id, error: failErr });
+      }
     });
   }
 
