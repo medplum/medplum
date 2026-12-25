@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { ContentType, getReferenceString } from '@medplum/core';
+import { ContentType, encodeBase64, getReferenceString } from '@medplum/core';
 import type {
   Bundle,
   CapabilityStatement,
@@ -100,29 +100,37 @@ describe('FHIR Routes', () => {
     expect(res.body.resourceType).toStrictEqual('CapabilityStatement');
   });
 
-  test.each(['', '/api'])('CapabilityStatement at %s/projects/{id} advertises project-scoped URLs', async (prefix) => {
-    const { baseUrl } = getConfig();
-    const projectId = randomUUID();
-    for (const [path, expectedBaseUrl] of [
-      [`${prefix}/projects/${projectId}`, `${baseUrl}projects/${projectId}/`],
-      // The project must not leak into statements for other requests
-      [prefix, baseUrl],
-    ]) {
-      const res = await request(app).get(`${path}/fhir/R4/metadata`);
-      expect(res).toHaveStatus(200);
-      const { url, implementation, rest } = res.body as CapabilityStatement;
-      expect(url).toBe(`${expectedBaseUrl}fhir/R4/metadata`);
-      expect(implementation?.url).toBe(`${expectedBaseUrl}fhir/R4/`);
-      expect(rest?.[0].extension?.[0].extension).toStrictEqual([
-        { url: 'hub.url', valueUrl: `${expectedBaseUrl}fhircast/STU3` },
-      ]);
-      expect(rest?.[0].security?.extension?.[0].extension).toStrictEqual([
-        { url: 'authorize', valueUri: `${expectedBaseUrl}oauth2/authorize` },
-        { url: 'token', valueUri: `${expectedBaseUrl}oauth2/token` },
-        { url: 'introspect', valueUri: `${expectedBaseUrl}oauth2/introspect` },
-      ]);
+  test.each(['', '/api'])(
+    'CapabilityStatement at %s/projects/{id} is project-scoped for its members',
+    async (prefix) => {
+      const { baseUrl } = getConfig();
+      const { project, client } = await createTestProject({ withClient: true });
+      const basicAuth = 'Basic ' + encodeBase64(`${client.id}:${client.secret}`);
+      const projectPath = `${prefix}/projects/${project.id}`;
+      for (const [path, authorization, expectedBaseUrl] of [
+        [projectPath, basicAuth, `${baseUrl}projects/${project.id}/`],
+        [projectPath, undefined, baseUrl],
+        [projectPath, 'Bearer invalid', baseUrl],
+        [`${prefix}/projects/${randomUUID()}`, basicAuth, baseUrl],
+        [prefix, basicAuth, baseUrl],
+      ] as const) {
+        const req = request(app).get(`${path}/fhir/R4/metadata`);
+        const res = await (authorization ? req.set('Authorization', authorization) : req);
+        expect(res).toHaveStatus(200);
+        const { url, implementation, rest } = res.body as CapabilityStatement;
+        expect(url).toBe(`${expectedBaseUrl}fhir/R4/metadata`);
+        expect(implementation?.url).toBe(`${expectedBaseUrl}fhir/R4/`);
+        expect(rest?.[0].extension?.[0].extension).toStrictEqual([
+          { url: 'hub.url', valueUrl: `${expectedBaseUrl}fhircast/STU3` },
+        ]);
+        expect(rest?.[0].security?.extension?.[0].extension).toStrictEqual([
+          { url: 'authorize', valueUri: `${expectedBaseUrl}oauth2/authorize` },
+          { url: 'token', valueUri: `${expectedBaseUrl}oauth2/token` },
+          { url: 'introspect', valueUri: `${expectedBaseUrl}oauth2/introspect` },
+        ]);
+      }
     }
-  });
+  );
 
   test('Get CapabilityStatement authenticated', async () => {
     const res = await request(app)

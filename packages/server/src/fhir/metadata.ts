@@ -200,16 +200,15 @@ const supportedSearchParams: CapabilityStatementRestResourceSearchParam[] = [
 
 let capabilityStatement: CapabilityStatement | undefined = undefined;
 
-// Bounded and resistant to floods of new keys because `/metadata` is public and the project ID in its URL is unverified.
-// A statement takes about 230 KB.
+// Bounded because a statement takes about 230 KB
 const projectCapabilityStatements = new LFRUCache<CapabilityStatement>(40, 10);
 
 /**
  * Returns the CapabilityStatement for `GET /metadata`.
- * @param requestUrl - The URL of the incoming request, whose project scope the advertised URLs share.
+ * @param requestUrl - A URL whose project scope the advertised URLs share. The caller must be authenticated in that project.
  * @returns The CapabilityStatement.
  */
-export function getCapabilityStatement(requestUrl: string): CapabilityStatement {
+export function getCapabilityStatement(requestUrl = ''): CapabilityStatement {
   const projectId = getProjectIdFromUrl(requestUrl);
   if (projectId) {
     let projectStatement = projectCapabilityStatements.get(projectId);

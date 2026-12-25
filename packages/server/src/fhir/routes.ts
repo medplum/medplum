@@ -8,9 +8,10 @@ import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import { awsTextractHandler } from '../cloud/aws/textract';
 import { getConfig } from '../config/loader';
-import { getAuthenticatedContext, tryGetRequestContext } from '../context';
+import { AuthenticatedRequestContext, getAuthenticatedContext, tryGetRequestContext } from '../context';
 import { authenticateRequest } from '../oauth/middleware';
 import { getRawBody } from '../response-locals';
+import { getProjectIdFromUrl } from '../util/url';
 import { addBatchTelemetryListeners } from './batch-telemetry';
 import { bulkDataRouter } from './bulkdata';
 import { getBatchFhirQuotaCost } from './fhirquota';
@@ -172,9 +173,15 @@ fhirRouter.use(publicRoutes);
 
 // Metadata / CapabilityStatement
 publicRoutes.get('/metadata', async (req: Request, res: Response) => {
-  const metadata =
-    req.query.mode === 'terminology' ? await getTerminologyCapabilities() : getCapabilityStatement(req.originalUrl);
-  res.status(200).json(metadata);
+  if (req.query.mode === 'terminology') {
+    res.status(200).json(await getTerminologyCapabilities());
+    return;
+  }
+  // Only callers authenticated in the project get its statement; all others get the public one
+  const ctx = tryGetRequestContext();
+  const isProjectCaller =
+    ctx instanceof AuthenticatedRequestContext && getProjectIdFromUrl(req.originalUrl) === ctx.project.id;
+  res.status(200).json(getCapabilityStatement(isProjectCaller ? req.originalUrl : undefined));
 });
 
 // FHIR Versions
