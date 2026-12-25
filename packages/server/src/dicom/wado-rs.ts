@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { Filter, WithId } from '@medplum/core';
+import type { Filter, SearchRequest, WithId } from '@medplum/core';
 import {
   AccessPolicyInteraction,
   accessPolicySupportsInteraction,
@@ -8,8 +8,9 @@ import {
   getReferenceString,
   isString,
   Operator,
+  parseSearchRequest,
 } from '@medplum/core';
-import type { Binary, DicomInstance, DicomSeries, DicomStudy, Reference } from '@medplum/fhirtypes';
+import type { Binary, Bundle, DicomInstance, DicomSeries, DicomStudy, Reference } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
@@ -18,6 +19,25 @@ import { buildAccessPolicy } from '../fhir/accesspolicy';
 import type { Repository } from '../fhir/repo';
 import { getLogger } from '../logger';
 import { getBinaryStorage } from '../storage/loader';
+
+/**
+ * Handles a DICOMweb WADO-RS "Retrieve study metadata" request.
+ *
+ * Request: GET {s}/studies/{study}/metadata
+ *
+ * See: https://dicom.nema.org/medical/dicom/current/output/html/part18.html#sect_10.4
+ *
+ * @param req - The HTTP request object, expected to contain the study UID as a path parameter.
+ * @param res - The HTTP response object, used to send the metadata of every instance in the study as DICOM JSON.
+ */
+export async function handleRetrieveStudyMetadata(req: Request, res: Response): Promise<void> {
+  const result = await resolveStudy(req.params.studyUid, res);
+  if (!result) {
+    return;
+  }
+  const { repo, study } = result;
+  await sendMetadata(res, repo, [{ code: 'study', operator: Operator.EQUALS, value: `DicomStudy/${study.id}` }]);
+}
 
 /**
  * Handles a DICOMweb WADO-RS "Retrieve series metadata" request.
@@ -36,17 +56,130 @@ export async function handleRetrieveSeriesMetadata(req: Request, res: Response):
     return;
   }
   const { repo, series } = result;
-  const instances = await repo.searchResources<DicomInstance>({
-    resourceType: 'DicomInstance',
-    filters: [{ code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` }],
-    // Use the server max page size. A CT/MR series commonly has hundreds of instances;
-    // the default page size of 20 would silently truncate the series in the viewer.
-    count: 1000,
-  });
+  await sendMetadata(res, repo, [{ code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` }]);
+}
+
+/**
+ * Handles a DICOMweb WADO-RS "Retrieve instance metadata" request.
+ *
+ * Request: GET {s}/studies/{study}/series/{series}/instances/{instance}/metadata
+ *
+ * See: https://dicom.nema.org/medical/dicom/current/output/html/part18.html#sect_10.4
+ *
+ * @param req - The HTTP request object, expected to contain the study, series and instance UIDs as path parameters.
+ * @param res - The HTTP response object, used to send the instance metadata as a one-element DICOM JSON array.
+ */
+export async function handleRetrieveInstanceMetadata(req: Request, res: Response): Promise<void> {
+  const result = await resolveInstance(req.params.studyUid, req.params.seriesUid, req.params.instanceUid, res);
+  if (!result) {
+    return;
+  }
   res
     .status(200)
     .type(ContentType.DICOM_JSON)
-    .json(instances.map((instance) => JSON.parse(instance.metadata)));
+    .json([JSON.parse(result.instance.metadata)]);
+}
+
+const METADATA_PAGE_SIZE = 250;
+
+/**
+ * Streams the stored DICOM JSON metadata of the matching instances as a DICOM JSON array.
+ *
+ * Instances whose stored metadata is not valid JSON are skipped, so that one bad value cannot make the whole
+ * response invalid.
+ *
+ * @param res - The HTTP response.
+ * @param repo - The caller's repository.
+ * @param filters - The DicomInstance search filters.
+ */
+async function sendMetadata(res: Response, repo: Repository, filters: Filter[]): Promise<void> {
+  const pages = readMetadataPages(repo, filters);
+  // Read the first page before the response starts, so a failed search is still an error response
+  const firstPage = await pages.next();
+
+  async function* body(): AsyncGenerator<string> {
+    let separator = '[';
+    for (let page = firstPage; !page.done; page = await pages.next()) {
+      if (page.value.length > 0) {
+        yield separator + page.value.join(',');
+        separator = ',';
+      }
+    }
+    yield separator === '[' ? '[]' : ']';
+  }
+
+  res.status(200).type(ContentType.DICOM_JSON);
+  await streamResponse(body(), res, 'Error streaming DICOM metadata');
+}
+
+/**
+ * Reads the stored metadata strings of the matching instances, one page at a time.
+ *
+ * Pages are read in `_lastUpdated` order with cursor links. The DICOM worker updates instances, which moves
+ * them to a later page, so an instance already read is skipped.
+ *
+ * @param repo - The caller's repository.
+ * @param filters - The DicomInstance search filters.
+ * @yields The valid metadata strings of each page.
+ */
+async function* readMetadataPages(repo: Repository, filters: Filter[]): AsyncGenerator<string[]> {
+  const seen = new Set<string>();
+  let searchRequest: SearchRequest<DicomInstance> | undefined = {
+    resourceType: 'DicomInstance',
+    filters,
+    sortRules: [{ code: '_lastUpdated' }],
+    count: METADATA_PAGE_SIZE,
+  };
+  while (searchRequest) {
+    const bundle: Bundle<DicomInstance> = await repo.search<DicomInstance>(searchRequest);
+    const page: string[] = [];
+    for (const entry of bundle.entry ?? []) {
+      const instance = entry.resource;
+      if (!instance?.id || seen.has(instance.id)) {
+        continue;
+      }
+      seen.add(instance.id);
+      if (isJson(instance.metadata)) {
+        page.push(instance.metadata);
+      } else {
+        getLogger().warn('Skipping DICOM instance with invalid metadata', { instanceId: instance.id });
+      }
+    }
+    yield page;
+    const nextUrl: string | undefined = bundle.link?.find((link) => link.relation === 'next')?.url;
+    searchRequest = nextUrl ? parseSearchRequest<DicomInstance>(nextUrl) : undefined;
+  }
+}
+
+function isJson(value: string): boolean {
+  try {
+    JSON.parse(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pipes a response body that is generated after the response has started.
+ *
+ * @param body - The response body.
+ * @param res - The HTTP response.
+ * @param errorMessage - The message logged if the body fails.
+ */
+async function streamResponse(
+  body: AsyncIterable<string | Buffer>,
+  res: Response,
+  errorMessage: string
+): Promise<void> {
+  try {
+    await pipeline(body, res);
+  } catch (err) {
+    // A client that cancels the download is not a server error
+    if ((err as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+      getLogger().error(errorMessage, { err });
+    }
+  }
 }
 
 /**
@@ -61,11 +194,6 @@ export async function handleRetrieveSeriesMetadata(req: Request, res: Response):
  */
 export async function handleRetrieveInstanceFrame(req: Request, res: Response): Promise<void> {
   const { studyUid, seriesUid, instanceUid, frame } = req.params;
-  if (!isString(instanceUid)) {
-    res.status(400).json({ error: 'Invalid instance UID' });
-    return;
-  }
-
   if (!isString(frame)) {
     res.status(400).json({ error: 'Invalid frame number' });
     return;
@@ -77,24 +205,11 @@ export async function handleRetrieveInstanceFrame(req: Request, res: Response): 
     return;
   }
 
-  const result = await resolveStudySeries(studyUid, seriesUid, res);
+  const result = await resolveInstance(studyUid, seriesUid, instanceUid, res);
   if (!result) {
     return;
   }
-  const { repo, series } = result;
-
-  const instance = await repo.searchOne<DicomInstance>({
-    resourceType: 'DicomInstance',
-    filters: [
-      { code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` },
-      { code: 'sop-instance-uid', operator: Operator.EXACT, value: instanceUid },
-    ],
-  });
-
-  if (!instance) {
-    res.status(404).json({ error: 'Instance not found' });
-    return;
-  }
+  const { repo, instance } = result;
 
   if (!instance.pixelData) {
     res.status(404).json({ error: 'Pixel data not found for instance' });
@@ -265,14 +380,7 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
     yield Buffer.from(`--${boundary}--\r\n`);
   }
 
-  try {
-    await pipeline(multipartBody(), res);
-  } catch (err) {
-    // A client that cancels the download is not a server error
-    if ((err as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') {
-      getLogger().error('Error streaming DICOM instances', { err });
-    }
-  }
+  await streamResponse(multipartBody(), res, 'Error streaming DICOM instances');
 }
 
 /**
@@ -457,4 +565,42 @@ async function resolveStudySeries(
   }
 
   return { repo, series };
+}
+
+interface InstanceResult {
+  readonly repo: Repository;
+  readonly instance: WithId<DicomInstance>;
+}
+
+async function resolveInstance(
+  studyUid: unknown,
+  seriesUid: unknown,
+  instanceUid: unknown,
+  res: Response
+): Promise<InstanceResult | undefined> {
+  if (!isString(instanceUid)) {
+    res.status(400).json({ error: 'Invalid instance UID' });
+    return undefined;
+  }
+
+  const result = await resolveStudySeries(studyUid, seriesUid, res);
+  if (!result) {
+    return undefined;
+  }
+  const { repo, series } = result;
+
+  const instance = await repo.searchOne<DicomInstance>({
+    resourceType: 'DicomInstance',
+    filters: [
+      { code: 'series', operator: Operator.EQUALS, value: `DicomSeries/${series.id}` },
+      { code: 'sop-instance-uid', operator: Operator.EXACT, value: instanceUid },
+    ],
+  });
+
+  if (!instance) {
+    res.status(404).json({ error: 'Instance not found' });
+    return undefined;
+  }
+
+  return { repo, instance };
 }
