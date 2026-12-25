@@ -12,12 +12,10 @@ import { requestContextStore } from '../request-context-store';
 import { getNormalizedPath } from '../util/url';
 import { handleAgentConnection, stopAgentHeartbeat } from './agent';
 import { handleAiRealtimeConnection, stopAiRealtimeHeartbeat } from './ai-realtime';
-import { handleEchoConnection, initEchoHeartbeat, stopEchoHeartbeat } from './echo';
 import { handleFhircastConnection, initFhircastHeartbeat, stopFhircastHeartbeat } from './fhircast';
 import { cleanupR4SubscriptionResources, handleR4SubscriptionConnection } from './subscriptions';
 
 const handlerMap = new Map<string, (socket: WebSocket, request: IncomingMessage) => Promise<void>>();
-handlerMap.set('echo', handleEchoConnection);
 handlerMap.set('agent', handleAgentConnection);
 handlerMap.set('ai-realtime', handleAiRealtimeConnection);
 handlerMap.set('fhircast', handleFhircastConnection);
@@ -114,7 +112,6 @@ export function initWebSockets(server: http.Server): void {
   });
 
   initFhircastHeartbeat();
-  initEchoHeartbeat();
 }
 
 /**
@@ -140,7 +137,6 @@ function getWebSocketPath(path: string): string {
  */
 export async function closeWebSockets(timeoutMs = WS_CLOSE_TIMEOUT_MS): Promise<void> {
   stopFhircastHeartbeat();
-  stopEchoHeartbeat();
   stopAgentHeartbeat();
   stopAiRealtimeHeartbeat();
 
