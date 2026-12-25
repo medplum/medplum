@@ -81,8 +81,9 @@ Discovery documents fetched from a project-scoped URL advertise only project-sco
 | OpenID Connect configuration | `/projects/{projectId}/.well-known/openid-configuration`     |
 | SMART configuration          | `/projects/{projectId}/.well-known/smart-configuration`      |
 | OAuth protected resource     | `/projects/{projectId}/.well-known/oauth-protected-resource` |
+| FHIR CapabilityStatement     | `/projects/{projectId}/fhir/R4/metadata`                     |
 
-The OpenID configuration advertises project-scoped `issuer`, `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint`, `introspection_endpoint`, `registration_endpoint`, and `jwks_uri` values.
+The OpenID configuration advertises project-scoped `issuer`, `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint`, `introspection_endpoint`, `registration_endpoint`, and `jwks_uri` values. The CapabilityStatement advertises the project-scoped FHIR base URL, OAuth endpoints, and FHIRcast `hub.url`. When FHIRcast scopes are granted, the project's token endpoint returns the same `hub.url`.
 
 ### Subscription WebSockets enforce the project
 

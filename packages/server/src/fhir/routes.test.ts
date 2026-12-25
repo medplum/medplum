@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import { ContentType, getReferenceString } from '@medplum/core';
-import type { Bundle, Meta, Organization, Parameters, Patient, Reference } from '@medplum/fhirtypes';
+import type {
+  Bundle,
+  CapabilityStatement,
+  Meta,
+  Organization,
+  Parameters,
+  Patient,
+  Reference,
+} from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import request from 'supertest';
@@ -10,7 +18,7 @@ import type { Mock, MockInstance } from 'vitest';
 import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../app';
 import { registerNew } from '../auth/register';
-import { loadTestConfig } from '../config/loader';
+import { getConfig, loadTestConfig } from '../config/loader';
 import { DatabaseMode, getDatabasePool } from '../database';
 import { addTestClient, bundleContains, createTestProject, initTestAuth, withTestContext } from '../test.setup';
 import { getSubscriptionQueue } from '../workers/subscription';
@@ -90,6 +98,30 @@ describe('FHIR Routes', () => {
     const res = await request(app).get(`/fhir/R4/metadata`);
     expect(res).toHaveStatus(200);
     expect(res.body.resourceType).toStrictEqual('CapabilityStatement');
+  });
+
+  test.each(['', '/api'])('CapabilityStatement at %s/projects/{id} advertises project-scoped URLs', async (prefix) => {
+    const { baseUrl } = getConfig();
+    const projectId = randomUUID();
+    for (const [path, expectedBaseUrl] of [
+      [`${prefix}/projects/${projectId}`, `${baseUrl}projects/${projectId}/`],
+      // The project must not leak into statements for other requests
+      [prefix, baseUrl],
+    ]) {
+      const res = await request(app).get(`${path}/fhir/R4/metadata`);
+      expect(res).toHaveStatus(200);
+      const { url, implementation, rest } = res.body as CapabilityStatement;
+      expect(url).toBe(`${expectedBaseUrl}fhir/R4/metadata`);
+      expect(implementation?.url).toBe(`${expectedBaseUrl}fhir/R4/`);
+      expect(rest?.[0].extension?.[0].extension).toStrictEqual([
+        { url: 'hub.url', valueUrl: `${expectedBaseUrl}fhircast/STU3` },
+      ]);
+      expect(rest?.[0].security?.extension?.[0].extension).toStrictEqual([
+        { url: 'authorize', valueUri: `${expectedBaseUrl}oauth2/authorize` },
+        { url: 'token', valueUri: `${expectedBaseUrl}oauth2/token` },
+        { url: 'introspect', valueUri: `${expectedBaseUrl}oauth2/introspect` },
+      ]);
+    }
   });
 
   test('Get CapabilityStatement authenticated', async () => {

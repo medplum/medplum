@@ -172,7 +172,8 @@ fhirRouter.use(publicRoutes);
 
 // Metadata / CapabilityStatement
 publicRoutes.get('/metadata', async (req: Request, res: Response) => {
-  const metadata = req.query.mode === 'terminology' ? await getTerminologyCapabilities() : getCapabilityStatement();
+  const metadata =
+    req.query.mode === 'terminology' ? await getTerminologyCapabilities() : getCapabilityStatement(req.originalUrl);
   res.status(200).json(metadata);
 });
 
