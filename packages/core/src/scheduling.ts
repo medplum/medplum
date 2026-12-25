@@ -33,6 +33,23 @@ export const SchedulingColorURI = 'https://medplum.com/fhir/StructureDefinition/
 /** @deprecated Use SchedulingColorURI instead. */
 export const SchedulingScheduleColorURI = SchedulingColorURI;
 
+/**
+ * Where open time comes from, set by the `availabilitySource` code inside a `SchedulingParameters` `availability`. `recurring`, the default, is the weekly hours in effect, or around the clock where
+ * none are set. `slots-only` is free Slots alone. Either way, free Slots add to it.
+ */
+export const AVAILABILITY_SOURCE_CODES = ['recurring', 'slots-only'] as const;
+
+export type AvailabilitySource = (typeof AVAILABILITY_SOURCE_CODES)[number];
+
+/**
+ * Returns whether a code names an availability source.
+ * @param value - The `valueCode` to test, which an extension need not carry.
+ * @returns True when it is one of `AVAILABILITY_SOURCE_CODES`.
+ */
+export function isAvailabilitySource(value: string | undefined): value is AvailabilitySource {
+  return AVAILABILITY_SOURCE_CODES.includes(value as AvailabilitySource);
+}
+
 /** Code system for scheduling requirements, recorded on `HealthcareService.eligibility.code`. */
 export const SCHEDULING_ELIGIBILITY_SYSTEM = 'https://medplum.com/fhir/CodeSystem/scheduling-eligibility';
 
@@ -279,12 +296,8 @@ export type SchedulingParameterUrl =
   | 'timezone'
   | 'slotCapacity';
 
-/**
- * The sub-extension urls a HealthcareService's own `SchedulingParameters` may carry. `availability` is
- * excluded because scheduling reads a service's hours from `HealthcareService.availableTime` and rejects
- * the sub-extension outright.
- */
-export type HealthcareServiceSchedulingParameterUrl = Exclude<SchedulingParameterUrl, 'availability'>;
+/** The sub-extension urls a HealthcareService's own `SchedulingParameters` may carry. */
+export type HealthcareServiceSchedulingParameterUrl = SchedulingParameterUrl;
 
 /** A `SchedulingParameters` sub-extension a Schedule may carry. */
 export type SchedulingParameterExtension = Extension & { url: SchedulingParameterUrl };
