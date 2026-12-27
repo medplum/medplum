@@ -9,6 +9,7 @@ import {
   forbidden,
   isGone,
   isNotFound,
+  isString,
   normalizeErrorString,
   notFound,
   OperationOutcomeError,
@@ -77,7 +78,7 @@ export async function encryptedSecretSetValueHandler(
   const repo = fhirRepo as Repository;
   const { value } = parseInputParameters<{ value: string }>(setValueOperation, req);
   // parseInputParameters does not type-check a plain JSON body
-  if (typeof value !== 'string') {
+  if (!isString(value)) {
     return [badRequest('Value must be a string')];
   }
   if (Buffer.byteLength(value, 'utf8') > MAX_VALUE_BYTES) {
