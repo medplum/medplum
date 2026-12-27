@@ -90,7 +90,7 @@ export class EnumMapper<TFhirValue extends string, TCcdaValue extends string> {
   constructor(details: EnumMapperDetails, entries: EnumEntry<TFhirValue, TCcdaValue>[]) {
     this.details = details;
     this.entries = entries;
-    this.ccdaToFhirMap = {};
+    this.ccdaToFhirMap = Object.create(null);
     this.fhirToCcdaMap = {} as Record<TFhirValue, EnumEntry<TFhirValue, TCcdaValue>>;
 
     for (const entry of entries) {
