@@ -20,7 +20,7 @@ const options = {
   define: {
     'import.meta.env.NODE_ENV': '"production"',
   },
-  external: ['@mantine/core', 'fast-xml-parser'],
+  external: ['@medplum/core', 'fast-xml-parser'],
 };
 
 esbuild
