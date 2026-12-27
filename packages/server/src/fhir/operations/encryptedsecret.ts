@@ -76,6 +76,10 @@ export async function encryptedSecretSetValueHandler(
   }
   const repo = fhirRepo as Repository;
   const { value } = parseInputParameters<{ value: string }>(setValueOperation, req);
+  // parseInputParameters does not type-check a plain JSON body
+  if (typeof value !== 'string') {
+    return [badRequest('Value must be a string')];
+  }
   if (Buffer.byteLength(value, 'utf8') > MAX_VALUE_BYTES) {
     return [badRequest(`Value must be at most ${MAX_VALUE_BYTES} bytes`)];
   }
@@ -186,12 +190,8 @@ async function readAuthorizedSecret(
   if (secret && repo.canPerformOperation(operation, secret)) {
     return secret;
   }
-  logSecretEvent(
-    repo,
-    AuditEventOutcome.MinorFailure,
-    secret ?? { reference: `EncryptedSecret/${id}` },
-    `${operation} denied`
-  );
+  // Only the requested id, so a denial does not record the secret's code
+  logSecretEvent(repo, AuditEventOutcome.MinorFailure, { reference: `EncryptedSecret/${id}` }, `${operation} denied`);
   // Callers who cannot read the secret cannot learn that it exists
   const canRead = secret && repo.canPerformInteraction(AccessPolicyInteraction.READ, secret);
   throw new OperationOutcomeError(canRead ? forbidden : notFound);

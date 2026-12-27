@@ -174,7 +174,7 @@ export function satisfiedAccessPolicies(
  * Only entries that list the operation in `operation` are considered; interactions never imply an operation.
  * @param resource - The resource the operation is invoked on.
  * @param operation - The operation name, without the leading `$`, such as `get-value`.
- * @param accessPolicy - The relevant access policy for the current user.
+ * @param accessPolicy - The relevant access policy for the current user; undefined means a system or unrestricted context, which is granted every operation.
  * @returns The satisfied access policy entry, or undefined if the access policy does not grant the operation.
  */
 export function satisfiedAccessPolicyOperation(

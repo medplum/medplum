@@ -120,6 +120,16 @@ describe('EncryptedSecret $set-value and $get-value', () => {
     expect(existing.status).toBe(missing.status);
   });
 
+  test.each([123, { a: 1 }])('set-value with a non-string value %j is 400', async (value) => {
+    const { accessToken, secret } = await setup(fullAccess);
+    const res = await request(app)
+      .post(`/fhir/R4/EncryptedSecret/${secret.id}/$set-value`)
+      .auth(accessToken, { type: 'bearer' })
+      .send({ value });
+    // The error must not echo the submitted value
+    expect(res.body.issue[0].details.text).toBe('Value must be a string');
+  });
+
   test('Not found does not fall through to a custom set-value operation', async () => {
     const { accessToken, project } = await setup([
       { resourceType: 'OperationDefinition', interaction: ['read', 'search'] },
