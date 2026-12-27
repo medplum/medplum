@@ -93,7 +93,9 @@ describe('$ccda-validate', () => {
   // Runs the queued job on the worker's processor and returns the OperationOutcome
   async function validateOnWorker(document: string): Promise<OperationOutcome> {
     const { job, location } = await startValidation(document);
-    const processor = vi.mocked(Worker).mock.calls.at(-1)?.[1] as (job: Job) => Promise<void>;
+    const processor = vi.mocked(Worker).mock.calls.findLast((c) => c[0] === 'CcdaValidateQueue')?.[1] as (
+      job: Job
+    ) => Promise<void>;
     await processor(job);
     const asyncJob = await waitForAsyncJob(location, app, accessToken);
     return asyncJob.output?.parameter?.find((p) => p.name === 'return')?.resource as OperationOutcome;
