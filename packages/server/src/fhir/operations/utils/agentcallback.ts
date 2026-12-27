@@ -65,7 +65,7 @@ export function getCallbackChannelFromId(callback: string): string | undefined {
 /**
  * Publishes an agent response on the shared channel of the server process awaiting it.
  *
- * A callback id that yields no channel is malformed: the response is logged and dropped
+ * A callback id that does not name an agent callback channel is logged and dropped
  * rather than published somewhere arbitrary.
  *
  * @param callback - The callback id echoed back by the agent.
@@ -73,8 +73,8 @@ export function getCallbackChannelFromId(callback: string): string | undefined {
  */
 export async function publishAgentCallback(callback: string, message: string): Promise<void> {
   const channel = getCallbackChannelFromId(callback);
-  if (!channel) {
-    globalLogger.warn('[AgentCallback]: Dropping response with a malformed callback id', { callback });
+  if (!channel?.startsWith(CALLBACK_CHANNEL_PREFIX + ':')) {
+    globalLogger.warn('[AgentCallback]: Dropping response with an invalid callback id', { callback });
     return;
   }
   await publish(channel, message);

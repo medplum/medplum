@@ -293,16 +293,19 @@ describe('agentcallback', () => {
       expect(publishSpy).toHaveBeenCalledExactlyOnceWith(getAgentCallbackChannel(), message);
     });
 
-    test('logs and drops a response whose callback id yields no channel', async () => {
-      const warnSpy = vi.spyOn(globalLogger, 'warn').mockImplementation(() => undefined);
+    test.each([':leading-colon', `${randomUUID()}:my-topic:x`, `Agent/${randomUUID()}:x`])(
+      'logs and drops a response whose callback id is not an agent callback: %s',
+      async (callback) => {
+        const warnSpy = vi.spyOn(globalLogger, 'warn').mockImplementation(() => undefined);
 
-      await publishAgentCallback(':leading-colon', 'message');
+        await publishAgentCallback(callback, 'message');
 
-      expect(publishSpy).not.toHaveBeenCalled();
-      expect(warnSpy).toHaveBeenCalledWith('[AgentCallback]: Dropping response with a malformed callback id', {
-        callback: ':leading-colon',
-      });
-    });
+        expect(publishSpy).not.toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledWith('[AgentCallback]: Dropping response with an invalid callback id', {
+          callback,
+        });
+      }
+    );
   });
 
   describe('Failure and reconnect handling', () => {
