@@ -7,6 +7,8 @@ import {
   badRequest,
   businessRule,
   forbidden,
+  isGone,
+  isNotFound,
   normalizeErrorString,
   notFound,
   OperationOutcomeError,
@@ -174,9 +176,12 @@ async function readAuthorizedSecret(
 ): Promise<WithId<EncryptedSecret>> {
   let secret: WithId<EncryptedSecret> | undefined;
   try {
-    secret = await unrestrictedRepo.readResource<EncryptedSecret>('EncryptedSecret', id);
-  } catch {
-    secret = undefined;
+    // An authorization lookup: no read AuditEvent for a caller who may be denied
+    secret = await unrestrictedRepo.readCompleteResource<EncryptedSecret>('EncryptedSecret', id);
+  } catch (err) {
+    if (!(err instanceof OperationOutcomeError && (isNotFound(err.outcome) || isGone(err.outcome)))) {
+      throw err;
+    }
   }
   if (secret && repo.canPerformOperation(operation, secret)) {
     return secret;
