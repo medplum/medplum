@@ -9,6 +9,7 @@ import {
   forbidden,
   normalizeErrorString,
   notFound,
+  preconditionFailed,
   serverError,
 } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
@@ -67,13 +68,20 @@ export async function encryptedSecretSetValueHandler(req: FhirRequest): Promise<
     return [businessRule('revoked', 'Cannot set the value of a revoked secret')];
   }
 
+  const versionId = secret.meta?.versionId;
+  const ifMatch = parseIfMatchHeader(req.headers?.['if-match']);
+  if (ifMatch && ifMatch !== versionId) {
+    return [preconditionFailed];
+  }
+
   let updated: WithId<EncryptedSecret>;
   try {
     updated = await repo.patchResource<EncryptedSecret>(
       'EncryptedSecret',
       secret.id,
       [{ op: 'add', path: '/encryptedValue', value: seal(getEncryptionContext(secret), value) }],
-      { ifMatch: parseIfMatchHeader(req.headers?.['if-match']) }
+      // Pin the version the ciphertext was sealed against, so a concurrent owner or code change fails the write
+      { ifMatch: versionId }
     );
   } catch (err) {
     logSecretEvent(AuditEventOutcome.MinorFailure, secret, 'set-value failed');
