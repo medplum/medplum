@@ -53,6 +53,17 @@ describe('OpenAPI', () => {
     expect(resourceTypeParam.schema.enum).not.toContain('HumanName');
   });
 
+  test('Pagination', async () => {
+    const res = await request(app).get('/openapi.json');
+    expect(res).toHaveStatus(200);
+
+    const search = res.body.paths['/fhir/R4/{resourceType}'].get;
+    for (const name of ['count', 'offset', 'cursor']) {
+      expect(search.parameters).toContainEqual({ $ref: '#/components/parameters/' + name });
+      expect(res.body.components.parameters[name].name).toBe('_' + name);
+    }
+  });
+
   test('Security schemes', async () => {
     const res = await request(app).get('/openapi.json');
     expect(res).toHaveStatus(200);
