@@ -494,7 +494,7 @@ describe('SMART Health operations', () => {
       .set('Authorization', 'Bearer ' + patientToken)
       .set('Content-Type', ContentType.JSON)
       .send({});
-    expect(otherResponse).toHaveStatus(403);
+    expect(otherResponse).toHaveStatus(404);
 
     const deleteResponse = await request(app)
       .delete(`/fhir/R4/SmartHealthLink/${id}`)

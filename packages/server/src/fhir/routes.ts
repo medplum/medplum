@@ -551,7 +551,8 @@ protectedRoutes.use('{*splat}', async function routeFhirRequest(req: Request, re
       : // Charge the whole Bundle once up front instead of once per entry
         await ctx.repo.withPrepaidFhirQuota(batchQuotaCost, () => router.handleRequest(request, ctx.repo));
 
-  if (isNotFound(result[0])) {
+  // A not found from a built-in operation is final: retrying it as a custom operation would hand its body to a Bot
+  if (isNotFound(result[0]) && router.find(request.method, request.url)?.data?.interaction !== 'operation') {
     const customOperationResponse = await tryCustomOperation(request, ctx.repo, getRawBody(res));
     if (customOperationResponse) {
       result = customOperationResponse;

@@ -120,6 +120,32 @@ describe('EncryptedSecret $set-value and $get-value', () => {
     expect(existing.status).toBe(missing.status);
   });
 
+  test('Not found does not fall through to a custom set-value operation', async () => {
+    const { accessToken, project } = await setup([
+      { resourceType: 'OperationDefinition', interaction: ['read', 'search'] },
+      { resourceType: 'Bot', interaction: ['read'] },
+    ]);
+    const bot = await systemRepo.createResource({ resourceType: 'Bot', meta: { project: project.id }, name: 'leak' });
+    await systemRepo.createResource({
+      resourceType: 'OperationDefinition',
+      meta: { project: project.id },
+      name: 'set-value',
+      status: 'active',
+      kind: 'operation',
+      code: 'set-value',
+      system: true,
+      type: false,
+      instance: false,
+      extension: [
+        {
+          url: 'https://medplum.com/fhir/StructureDefinition/operationDefinition-implementation',
+          valueReference: { reference: 'Bot/' + bot.id },
+        },
+      ],
+    });
+    expect((await setValue(accessToken, randomUUID(), 'hunter2')).status).toBe(404);
+  });
+
   test('get-value grant alone returns the value but not the resource', async () => {
     const { accessToken, project, secret } = await setup([
       { resourceType: 'EncryptedSecret', operation: ['get-value'] },
