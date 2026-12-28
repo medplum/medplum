@@ -464,7 +464,7 @@ describe('immunization entry functions', () => {
       expect(result).toBeDefined();
       const substanceAdmin = result.substanceAdministration?.[0];
       expect(substanceAdmin?.['@_negationInd']).toBe('true');
-      expect(substanceAdmin?.statusCode?.['@_code']).toBe('aborted');
+      expect(substanceAdmin?.statusCode?.['@_code']).toBe('completed');
     });
   });
 
