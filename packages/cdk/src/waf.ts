@@ -6,6 +6,9 @@ import type { MedplumInfraConfig } from '@medplum/core';
 import { aws_logs as logs, Stack, aws_wafv2 as wafv2 } from 'aws-cdk-lib';
 import type { Construct } from 'constructs';
 
+// One WAF log group per stack, created under the first construct that needs it to keep its logical ID stable
+const wafLogGroups = new WeakMap<Stack, logs.ILogGroup>();
+
 const awsManagedRules: wafv2.CfnWebACL.RuleProperty[] = [
   // Common Rule Set aligns with major portions of OWASP Core Rule Set
   // https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-baseline.html
@@ -294,13 +297,13 @@ export function buildWaf(
   }
 
   if (logGroupName) {
-    // One log group per stack, shared by every WAF in it
     const stack = Stack.of(construct);
-    let wafLogGroup = stack.node.tryFindChild('WAFLogs') as logs.ILogGroup | undefined;
+    let wafLogGroup = wafLogGroups.get(stack);
     if (!wafLogGroup) {
       wafLogGroup = config.wafLogGroupCreate
-        ? new logs.LogGroup(stack, 'WAFLogs', { logGroupName })
-        : logs.LogGroup.fromLogGroupName(stack, 'WAFLogs', logGroupName);
+        ? new logs.LogGroup(construct, 'WAFLogs', { logGroupName })
+        : logs.LogGroup.fromLogGroupName(construct, 'WAFLogs', logGroupName);
+      wafLogGroups.set(stack, wafLogGroup);
     }
 
     // Keep the original ID for the first WAF in a construct so existing logging configurations are not replaced

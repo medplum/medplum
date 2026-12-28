@@ -884,7 +884,7 @@ describe('Infra', () => {
       Object.keys(
         template.findResources('AWS::Logs::LogGroup', { Properties: { LogGroupName: 'aws-waf-logs-medplum' } })
       )
-    ).toHaveLength(1);
+    ).toStrictEqual([expect.stringMatching(/^BackEndWAFLogs/)]);
     template.resourceCountIs('AWS::WAFv2::LoggingConfiguration', 4);
     template.allResourcesProperties('AWS::WAFv2::LoggingConfiguration', {
       LoggingFilter: {
