@@ -77,6 +77,11 @@ export interface MedplumServerConfig {
   registerEnabled?: boolean;
   /** When `false`, new users can still register but cannot create new projects. Default is `true`. */
   newProjectRegistrationEnabled?: boolean;
+  /**
+   * When `false`, projects created through self-service registration start with `Project.active` set to `false`,
+   * and cannot be used until a super admin activates them. Default is `true`.
+   */
+  newProjectsActiveByDefault?: boolean;
   bcryptHashSalt: number;
   introspectionEnabled?: boolean;
   keepAliveTimeout?: number;

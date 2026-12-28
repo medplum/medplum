@@ -98,15 +98,22 @@ export async function projectInitHandler(req: FhirRequest): Promise<FhirResponse
   return [created, buildOutputParameters(projectInitOperation, project)];
 }
 
+export interface CreateProjectOptions {
+  /** Set to `false` to create the project as inactive. By default, `Project.active` is not set, which means active. */
+  readonly active?: boolean;
+}
+
 /**
  * Creates a new project.
  * @param projectName - The new project name.
  * @param admin - The Project admin user.
+ * @param options - Optional project creation options.
  * @returns The new project, and associated data.  Profile and membership are returned if and only if an admin user is specified.
  */
 export async function createProject(
   projectName: string,
-  admin: User
+  admin: User,
+  options?: CreateProjectOptions
 ): Promise<{
   project: WithId<Project>;
   client: WithId<ClientApplication>;
@@ -115,7 +122,8 @@ export async function createProject(
 }>;
 export async function createProject(
   projectName: string,
-  admin?: User
+  admin?: User,
+  options?: CreateProjectOptions
 ): Promise<{
   project: WithId<Project>;
   client: WithId<ClientApplication>;
@@ -124,7 +132,8 @@ export async function createProject(
 }>;
 export async function createProject(
   projectName: string,
-  admin?: User
+  admin?: User,
+  options?: CreateProjectOptions
 ): Promise<{
   project: WithId<Project>;
   client: WithId<ClientApplication>;
@@ -151,6 +160,7 @@ export async function createProject(
           resourceType: 'Project',
           id: projectId,
           name: projectName,
+          active: options?.active,
           owner: admin ? createReference(admin) : undefined,
           strictMode: true,
           features: config.defaultProjectFeatures,
