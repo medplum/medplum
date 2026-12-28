@@ -25,7 +25,7 @@
     "@medplum/ccda": "5.3.1",
     "@medplum/core": "5.3.1",
     "@medplum/definitions": "5.3.1",
-    "fast-xml-parser": "5.12.1",
+    "fast-xml-parser": "5.12.2",
     "form-data": "4.0.7",
     "jose": "6.3.1",
     "jszip": "3.10.2",
