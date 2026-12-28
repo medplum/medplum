@@ -21,7 +21,7 @@ export function createImmunizationEntry(converter: FhirToCcdaConverter, immuniza
       {
         '@_classCode': 'SBADM',
         '@_moodCode': 'EVN',
-        '@_negationInd': 'false',
+        '@_negationInd': immunization.status === 'not-done' ? 'true' : 'false',
         templateId: [
           { '@_root': OID_IMMUNIZATION_ACTIVITY },
           { '@_root': OID_IMMUNIZATION_ACTIVITY, '@_extension': '2015-08-01' },
