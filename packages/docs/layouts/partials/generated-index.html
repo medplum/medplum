@@ -1,4 +1,4 @@
-{{- /* A section's pages as a card grid, like a Docusaurus generated-index category page */ -}}
+{{- /* A section's pages as a card grid, for category pages with no content of their own */ -}}
 {{- $idx := partialCached "fhir/index.html" . -}}
 {{ with .Description }}<p>{{ . }}</p>{{ end }}
 <div class="generated-index">

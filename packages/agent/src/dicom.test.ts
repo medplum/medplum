@@ -9,6 +9,7 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { App } from './app';
 import type { AgentDicomChannel } from './dicom';
+import { selectTransferSyntax } from './dicom';
 
 const medplum = new MockClient();
 const sampleFile = path.resolve(__dirname, '../testdata/sample-sr.dcm');
@@ -104,6 +105,14 @@ describe('DICOM', () => {
 
     await harness.stop();
   }, 10000);
+
+  test('selectTransferSyntax prefers Explicit VR Little Endian', () => {
+    const { ImplicitVRLittleEndian, ExplicitVRLittleEndian, JpegBaseline } = dimse.constants.TransferSyntax;
+    expect(selectTransferSyntax([ExplicitVRLittleEndian, ImplicitVRLittleEndian])).toBe(ExplicitVRLittleEndian);
+    expect(selectTransferSyntax([ImplicitVRLittleEndian, ExplicitVRLittleEndian])).toBe(ExplicitVRLittleEndian);
+    expect(selectTransferSyntax([JpegBaseline, ImplicitVRLittleEndian])).toBe(JpegBaseline);
+    expect(selectTransferSyntax([])).toBeUndefined();
+  });
 
   test('rejects invalid DICOM storage mode', async () => {
     const postSpy = vi.spyOn(medplum, 'post');

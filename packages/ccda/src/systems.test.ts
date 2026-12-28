@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { LOINC, SNOMED } from '@medplum/core';
-import { OID_SNOMED_CT_CODE_SYSTEM } from './oids';
+import { OID_CVX_CODE_SYSTEM, OID_SNOMED_CT_CODE_SYSTEM } from './oids';
 import {
   EnumMapper,
   mapCcdaCodeToCodeableConcept,
+  mapCcdaSystemToFhir,
   mapCodeableConceptToCcdaCode,
+  mapFhirSystemToCcda,
   PROCEDURE_STATUS_MAPPER,
 } from './systems';
 
@@ -195,6 +197,12 @@ describe('EnumMapper', () => {
       expect(result?.coding?.[2]?.code).toBe('trans2');
     });
   });
+});
+
+test('imports the canonical CVX system and accepts both CVX URLs on export', () => {
+  expect(mapCcdaSystemToFhir(OID_CVX_CODE_SYSTEM)).toBe('http://hl7.org/fhir/sid/cvx');
+  expect(mapFhirSystemToCcda('http://hl7.org/fhir/sid/cvx')).toBe(OID_CVX_CODE_SYSTEM);
+  expect(mapFhirSystemToCcda('http://nucc.org/cvx')).toBe(OID_CVX_CODE_SYSTEM);
 });
 
 describe('PROCEDURE_STATUS_MAPPER', () => {

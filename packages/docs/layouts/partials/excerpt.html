@@ -1,6 +1,5 @@
 {{- /*
-  The first meaningful line of a markdown string, as plain text: the default page description, ported from
-  Docusaurus's createExcerpt (@docusaurus/utils markdownUtils.ts) so descriptions match the Docusaurus site. Blank
+  The first meaningful line of a markdown string, as plain text: the default page description. Blank
   lines, imports, fenced code, and lines with only markup (such as shortcodes) are skipped.
 */ -}}
 {{- $result := "" -}}
@@ -48,7 +47,7 @@
     | replaceRE "`(.+?)`" "$1"
     | replaceRE `^\s{0,3}>\s?` ""
   -}}
-  {{- /* These two replace only the first match, as in Docusaurus; the limit argument can't be piped */ -}}
+  {{- /* These two replace only the first match; the limit argument can't be piped */ -}}
   {{- $clean = replaceRE `:::.*` "" $clean 1 | replaceRE `\s?:(?:::|[^:\n])+:` "" -}}
   {{- $clean = replaceRE `\{#*[\w-]+\}` "" $clean 1 | strings.TrimSpace -}}
   {{- if $clean -}}

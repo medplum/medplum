@@ -10,7 +10,7 @@ import { pipeline } from 'node:stream';
 import { promisify } from 'node:util';
 import { getConfig } from '../config/loader';
 import { getProjectSystemRepo, getShardSystemRepo } from '../fhir/repo';
-import { TODO_SHARD_ID } from '../fhir/sharding';
+import { GLOBAL_SHARD_ID } from '../fhir/sharding';
 import { getBinaryStorage } from './loader';
 
 export const storageRouter = Router();
@@ -75,32 +75,41 @@ async function verifyAndLoadBinary(req: Request, res: Response, method: 'GET' | 
   }
 
   originalUrl.searchParams.delete('Signature');
-  const urlToVerify = originalUrl.toString();
-  const publicKey = getPublicKey();
-
-  let isVerified = createVerify('sha256')
+  const isVerified = createVerify('sha256')
     .update(method + ' ')
-    .update(urlToVerify)
-    .verify(publicKey, signature, 'base64');
-  if (!isVerified && method === 'GET') {
-    // Try legacy format without HTTP method
-    isVerified = createVerify('sha256').update(urlToVerify).verify(publicKey, signature, 'base64');
-  }
+    .update(originalUrl.toString())
+    .verify(getPublicKey(), signature, 'base64');
   if (!isVerified) {
     res.status(401).send('Invalid signature');
     return undefined;
   }
 
-  const id = singularize(req.params.id) ?? '';
+  // The project selects the shard to read the Binary from.
+  // An empty value marks a Binary without a project, which is on the global shard.
   const projectId = originalUrl.searchParams.get('Project');
-  // SHARDING: Drop support for URLs without Project: https://github.com/medplum/medplum/issues/10451
-  const systemRepo = projectId ? await getProjectSystemRepo(projectId) : getShardSystemRepo(TODO_SHARD_ID);
-  const binary = await systemRepo.readResource<Binary>('Binary', id);
-  if (projectId && binary.meta?.project !== projectId) {
+  if (projectId === null) {
+    res.status(400).send('Missing Project');
+    return undefined;
+  }
+
+  const id = singularize(req.params.id) ?? '';
+  const versionId = singularize(req.params.versionId);
+  const systemRepo = projectId ? await getProjectSystemRepo(projectId) : getShardSystemRepo(GLOBAL_SHARD_ID);
+  // Reading the current version first makes deleting the Binary revoke its URLs
+  const current = await systemRepo.readResource<Binary>('Binary', id);
+  if ((current.meta?.project ?? '') !== projectId) {
     res.status(401).send('Invalid signature');
     return undefined;
   }
-  return binary;
+  if (!versionId || versionId === current.meta?.versionId) {
+    return current;
+  }
+  // A URL is signed for one version; earlier versions stay readable, but their content must not change
+  if (method === 'PUT') {
+    res.status(412).send('Binary has a newer version');
+    return undefined;
+  }
+  return systemRepo.readVersion<Binary>('Binary', id, versionId);
 }
 
 function getPublicKey(): KeyObject {

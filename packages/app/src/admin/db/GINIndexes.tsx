@@ -31,8 +31,8 @@ export function GINIndexes(): JSX.Element {
   useEffect(() => {
     setLoadingStats(true);
     medplum
-      .get('fhir/R4/$db-indexes?tableName=' + encodeURIComponent(table ?? ''), { cache: 'no-cache' })
-      .then((res: Parameters) => {
+      .get<Parameters>('fhir/R4/$db-indexes?tableName=' + encodeURIComponent(table ?? ''), { cache: 'no-cache' })
+      .then((res) => {
         const defaultGinPendingListLimit =
           res.parameter?.find((p) => p.name === 'defaultGinPendingListLimit')?.valueInteger ?? 0;
         setDefaultGinPendingListLimit(defaultGinPendingListLimit);

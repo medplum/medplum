@@ -37,6 +37,7 @@ Configure the Bot's `cdsService` object:
 | `description` | Yes | Summary shown to the calling system. |
 | `usageRequirements` | No | Optional usage constraints for operators. |
 | `prefetch` | No | List of prefetch templates that the client can resolve before invocation. |
+| `extensionJson` | No | The service's CDS Hooks [`extension`](https://cds-hooks.hl7.org/#extensions) object, as a JSON string. Returned as `extension` in discovery. |
 
 ### Prefetch Format
 
@@ -61,6 +62,54 @@ Use key/query entries:
   }
 }
 ```
+
+### Extensions
+
+CDS Hooks lets a service advertise additional, namespaced information in an `extension` object. For example, [Da Vinci CRD](https://hl7.org/fhir/us/davinci-crd/) services declare the CRD version they support and the configuration options they accept.
+
+Set `extensionJson` to the object as a JSON string:
+
+```json
+{
+  "cdsService": {
+    "hook": "order-sign",
+    "title": "Coverage Requirements Discovery",
+    "description": "Returns coverage requirements for draft orders",
+    "extensionJson": "{\"davinci-crd.version\":\"2.2\",\"davinci-crd.configuration-options\":[{\"code\":\"coverage-info\",\"type\":\"boolean\",\"name\":\"Coverage Information\",\"description\":\"Return coverage information\",\"default\":true}]}"
+  }
+}
+```
+
+Discovery returns it as an object:
+
+```json
+{
+  "services": [
+    {
+      "id": "<botId>",
+      "hook": "order-sign",
+      "title": "Coverage Requirements Discovery",
+      "description": "Returns coverage requirements for draft orders",
+      "extension": {
+        "davinci-crd.version": "2.2",
+        "davinci-crd.configuration-options": [
+          {
+            "code": "coverage-info",
+            "type": "boolean",
+            "name": "Coverage Information",
+            "description": "Return coverage information",
+            "default": true
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+`extensionJson` must hold a JSON object; other values are rejected on write.
+
+**Why a JSON string?** The CDS Hooks `extension` is an open object: its keys are names chosen by each implementation guide, and its values can be any JSON. A structured FHIR element can't represent arbitrary JSON, and FHIR extensions don't fit either, because their keys must be URLs and their values must be FHIR data types. HAPI FHIR, the reference CDS Hooks implementation, also stores a service's `extension` as a JSON string.
 
 ## Invocation Payloads and Responses
 

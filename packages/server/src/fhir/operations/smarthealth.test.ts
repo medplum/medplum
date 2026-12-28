@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { badRequest, ContentType, generateId } from '@medplum/core';
-import type { Binary, Bundle, Parameters, Patient, SmartHealthLink } from '@medplum/fhirtypes';
+import type { WithId } from '@medplum/core';
+import { badRequest, ContentType, createReference, generateId, parseSearchRequest } from '@medplum/core';
+import type { AccessPolicy, Binary, Bundle, Parameters, Patient, Project, SmartHealthLink } from '@medplum/fhirtypes';
 import bcrypt from 'bcrypt';
 import express from 'express';
 import { base64url, CompactEncrypt, CompactSign, exportJWK, generateKeyPair } from 'jose';
@@ -9,13 +10,16 @@ import { deflateRawSync } from 'node:zlib';
 import request from 'supertest';
 import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
-import { loadTestConfig } from '../../config/loader';
+import { getConfig, loadTestConfig } from '../../config/loader';
 import type { KeyLike } from '../../oauth/keys';
-import { createTestProject } from '../../test.setup';
+import { addTestClient, createTestProject } from '../../test.setup';
+import { DEFAULT_ACCESS_POLICIES } from '../default-access-policies';
 import type { Repository } from '../repo';
+import { getProjectSystemRepo } from '../repo';
 import { SMART_HEALTH_LINK_PASSCODE_ATTEMPT_LIMIT } from './smarthealthlinks';
 
 const app = express();
+let project: Project;
 let accessToken: string;
 let repo: Repository;
 
@@ -23,7 +27,7 @@ describe('SMART Health operations', () => {
   beforeAll(async () => {
     const config = await loadTestConfig();
     await initApp(app, config);
-    ({ repo, accessToken } = await createTestProject({ withAccessToken: true, withRepo: true }));
+    ({ project, repo, accessToken } = await createTestProject({ withAccessToken: true, withRepo: true }));
   });
 
   afterAll(async () => {
@@ -127,7 +131,7 @@ describe('SMART Health operations', () => {
   });
 
   test('Verifies external SMART Health Card signatures without trusting issuer', async () => {
-    const issuer = 'https://issuer.example.com';
+    const issuer = 'https://issuer.example.com/projects/abc';
     const { privateKey, publicKey } = await generateKeyPair('ES384', { extractable: true });
     const publicJwk = await exportJWK(publicKey);
     publicJwk.alg = 'ES384';
@@ -156,7 +160,7 @@ describe('SMART Health operations', () => {
     expect(getBooleanParameter(verifyResponse.body, 'issuerTrusted')).toBe(false);
     expect(getBooleanParameter(verifyResponse.body, 'verified')).toBe(false);
     expect(fetchSpy).toHaveBeenCalledWith(
-      new URL('https://issuer.example.com/.well-known/jwks.json'),
+      new URL('https://issuer.example.com/projects/abc/.well-known/jwks.json'),
       expect.objectContaining({
         redirect: 'error',
         signal: expect.any(AbortSignal),
@@ -164,6 +168,48 @@ describe('SMART Health operations', () => {
     );
 
     fetchSpy.mockRestore();
+  });
+
+  test('Only trusts SMART Health Cards issued by the same project', async () => {
+    const patient = await createPatient();
+    const generateResponse = await request(app)
+      .post(`/fhir/R4/Patient/${patient.id}/$generate-smart-health-card`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.JSON)
+      .send({});
+    expect(generateResponse).toHaveStatus(200);
+    const credential = getStringParameter(generateResponse.body, 'credential');
+    const issuer = getUriParameter(generateResponse.body, 'issuer');
+    expect(issuer).toBe(`${getConfig().issuer}projects/${project.id}`);
+
+    const jwksResponse = await request(app).get(new URL(issuer).pathname + '/.well-known/jwks.json');
+    expect(jwksResponse).toHaveStatus(200);
+    expect(jwksResponse.body.keys.map((key: { kid: string }) => key.kid)).toContain(
+      getStringParameter(generateResponse.body, 'keyId')
+    );
+
+    const sameProjectResponse = await request(app)
+      .post('/fhir/R4/$verify-smart-health-card')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.JSON)
+      .send({ credential });
+    expect(sameProjectResponse).toHaveStatus(200);
+    expect(getBooleanParameter(sameProjectResponse.body, 'valid')).toBe(true);
+    expect(getBooleanParameter(sameProjectResponse.body, 'issuerTrusted')).toBe(true);
+    expect(getBooleanParameter(sameProjectResponse.body, 'verified')).toBe(true);
+    expect(getUriParameter(sameProjectResponse.body, 'issuer')).toBe(issuer);
+
+    const { accessToken: otherAccessToken } = await createTestProject({ withAccessToken: true });
+    const otherProjectResponse = await request(app)
+      .post('/fhir/R4/$verify-smart-health-card')
+      .set('Authorization', 'Bearer ' + otherAccessToken)
+      .set('Content-Type', ContentType.JSON)
+      .send({ credential });
+    expect(otherProjectResponse).toHaveStatus(200);
+    expect(getBooleanParameter(otherProjectResponse.body, 'valid')).toBe(true);
+    expect(getBooleanParameter(otherProjectResponse.body, 'issuerTrusted')).toBe(false);
+    expect(getBooleanParameter(otherProjectResponse.body, 'verified')).toBe(false);
+    expect(getUriParameter(otherProjectResponse.body, 'issuer')).toBe(issuer);
   });
 
   test('Generate manifest and resolve SMART Health Link', async () => {
@@ -380,6 +426,82 @@ describe('SMART Health operations', () => {
       .set('Content-Type', ContentType.JSON)
       .send({});
     expect(missingPatientResponse).toHaveStatus(404);
+  });
+
+  test('Generate SMART Health Link requires SmartHealthLink create access', async () => {
+    const patient = await createPatient();
+    const { accessToken: readOnlyToken } = await addTestClient(project as WithId<Project>, {
+      accessPolicy: { resource: [{ resourceType: 'Patient', readonly: true }] },
+    });
+
+    const response = await request(app)
+      .post(`/fhir/R4/Patient/${patient.id}/$generate-smart-health-link`)
+      .set('Authorization', 'Bearer ' + readOnlyToken)
+      .set('Content-Type', ContentType.JSON)
+      .send({});
+    expect(response).toHaveStatus(403);
+    expect(
+      await repo.searchResources(parseSearchRequest(`SmartHealthLink?subject=Patient/${patient.id}`))
+    ).toHaveLength(0);
+  });
+
+  test('Default Patient policy can generate and delete its own links only', async () => {
+    const patient = await createPatient();
+    const otherPatient = await createPatient();
+    const accessPolicy = await (
+      await getProjectSystemRepo(project as WithId<Project>)
+    ).createResource<AccessPolicy>({
+      resourceType: 'AccessPolicy',
+      meta: { project: project.id },
+      ...DEFAULT_ACCESS_POLICIES.Patient(),
+    });
+    const { accessToken: patientToken } = await addTestClient(project as WithId<Project>, {
+      membership: {
+        access: [
+          {
+            policy: createReference(accessPolicy),
+            parameter: [{ name: 'patient', valueReference: createReference(patient as WithId<Patient>) }],
+          },
+        ],
+      },
+    });
+
+    const generateResponse = await request(app)
+      .post(`/fhir/R4/Patient/${patient.id}/$generate-smart-health-link`)
+      .set('Authorization', 'Bearer ' + patientToken)
+      .set('Content-Type', ContentType.JSON)
+      .send({ passcode: '123456' });
+    expect(generateResponse).toHaveStatus(200);
+    const id = (generateResponse.body as Parameters).parameter?.find((p) => p.name === 'id')?.valueId;
+
+    const readResponse = await request(app)
+      .get(`/fhir/R4/SmartHealthLink/${id}`)
+      .set('Authorization', 'Bearer ' + patientToken);
+    expect(readResponse).toHaveStatus(200);
+    expect(readResponse.body.file).toHaveLength(1);
+    expect(readResponse.body.passcodeHash).toBeUndefined();
+
+    // Fields the operation sets are removed from a direct create
+    const createResponse = await request(app)
+      .post('/fhir/R4/SmartHealthLink')
+      .set('Authorization', 'Bearer ' + patientToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({ ...readResponse.body, id: undefined, meta: undefined });
+    expect(createResponse).toHaveStatus(400);
+
+    const otherResponse = await request(app)
+      .post(`/fhir/R4/Patient/${otherPatient.id}/$generate-smart-health-link`)
+      .set('Authorization', 'Bearer ' + patientToken)
+      .set('Content-Type', ContentType.JSON)
+      .send({});
+    expect(otherResponse).toHaveStatus(403);
+
+    const deleteResponse = await request(app)
+      .delete(`/fhir/R4/SmartHealthLink/${id}`)
+      .set('Authorization', 'Bearer ' + patientToken);
+    expect(deleteResponse).toHaveStatus(200);
+    const manifestResponse = await request(app).post(`/shl/${id}/manifest`).send({ passcode: '123456' });
+    expect(manifestResponse).toHaveStatus(404);
   });
 
   test('Generate direct SMART Health Link and resolve payload', async () => {
@@ -953,6 +1075,12 @@ function getBinaryId(smartHealthLink: SmartHealthLink): string {
 
 function getStringParameter(parameters: Parameters, name: string): string {
   const value = parameters.parameter?.find((p) => p.name === name)?.valueString;
+  expect(value).toBeDefined();
+  return value as string;
+}
+
+function getUriParameter(parameters: Parameters, name: string): string {
+  const value = parameters.parameter?.find((p) => p.name === name)?.valueUri;
   expect(value).toBeDefined();
   return value as string;
 }

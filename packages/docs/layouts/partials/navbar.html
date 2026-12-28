@@ -6,16 +6,16 @@
   <button type="button" class="navbar-toggle" aria-label="Toggle navigation bar" aria-expanded="false">{{ partial "icon" "outline/menu-2" }}</button>
   <div class="navbar-left">
     <a class="navbar-link navbar-logo-link" href="/"> {{ partial "logo" (dict "width" "120" "height" "26" "class" "navbar-logo-image") }} </a>
-    {{- /* As in Docusaurus, a link is active on its own path and everything under it. main.mjs re-applies this after Swup navigations. */ -}}
+    {{- /* A link is active on its own path and everything under it. main.mjs re-applies this after Swup navigations. */ -}}
     {{- range $links }}
     {{- $active := hasPrefix $path .href }}
     <a class="navbar-link{{ if $active }} active{{ end }}" href="{{ .href }}" data-active-base="{{ .href }}"{{ if $active }} aria-current="page"{{ end }}>{{ .label }}</a>
-    {{- /* Fallback lvl0 for Algolia's default Docusaurus crawler template (see sidebar.html) */}}
+    {{- /* Fallback lvl0 for the Algolia crawler (see sidebar.html) */}}
     {{- if $active }}<span class="navbar__item navbar__link--active" style="display: none">{{ .label }}</span>{{ end }}
     {{- end }}
   </div>
   <div class="navbar-right">
-    <a class="navbar-icon-btn navbar-desktop-only" href="https://github.com/medplum/medplum" target="_blank">{{ partial "icon" "outline/brand-github" }}</a>
+    <a class="navbar-icon-btn navbar-desktop-only" href="https://github.com/medplum/medplum" target="_blank" aria-label="GitHub">{{ partial "icon" "outline/brand-github" }}</a>
     <a class="navbar-icon-btn" href="/search" data-search-trigger data-no-swup aria-label="Search">{{ partial "icon" "outline/search" }}</a>
     <button type="button" class="navbar-icon-btn theme-toggle navbar-desktop-only" aria-label="Switch between dark and light mode">{{ partial "icon" "outline/sun" }}</button>
     <a class="navbar-text-btn navbar-desktop-only" href="{{ $signIn }}" target="_blank">Sign In</a>

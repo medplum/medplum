@@ -29,12 +29,13 @@ import { getInactiveReason } from './fhir/projectmembership';
 import type { Repository, SuperAdminRepository, SystemRepository } from './fhir/repo';
 import { getGlobalSystemRepo } from './fhir/repo';
 import { ResourceCap } from './fhir/resource-cap';
-import { getLogger, globalLogger, writeLineToStdout } from './logger';
+import { globalLogger, writeLineToStdout } from './logger';
 import type { AuthState } from './oauth/middleware';
 import { authenticateTokenImpl } from './oauth/middleware';
 import { getRateLimitRedis } from './redis';
 import type { IRequestContext } from './request-context-store';
 import { requestContextStore } from './request-context-store';
+import { setResponseRequestContext } from './response-locals';
 import { getLogTag } from './util/log-tag';
 import { generateTraceId, getTraceId } from './util/tracing';
 
@@ -167,42 +168,65 @@ export async function attachRequestContext(req: Request, res: Response, next: Ne
   res.set('X-Request-Id', requestId);
   res.set('X-Trace-Id', traceId);
 
+  const initial = createUnauthenticatedContext(req, requestId, traceId);
+
+  // After a client disconnect, `close` listeners run outside the request's async context, so they find
+  // it on the response. Set it before authenticating too, which can wait on the database.
+  setResponseRequestContext(res, initial.ctx);
+  const { ctx, err } = initial.err ? initial : await authenticateContext(req, initial.ctx, initial.logTag);
+  setResponseRequestContext(res, ctx);
+  requestContextStore.run(ctx, () => next(err));
+}
+
+/**
+ * @param req - The request.
+ * @param requestId - The request ID.
+ * @param traceId - The trace ID.
+ * @returns The request's context before authentication, and an error to pass to `next()` if the
+ * request must be rejected.
+ */
+function createUnauthenticatedContext(
+  req: Request,
+  requestId: string,
+  traceId: string
+): { ctx: RequestContext; logTag?: string; err?: unknown } {
   let logTag: string | undefined;
   try {
     logTag = getLogTag(req);
-  } catch (err: any) {
-    // Ensure next() is called in a request context, so later middleware (e.g. logging) can run correctly
-    const ctx = new RequestContext(requestId, traceId);
-    requestContextStore.run(ctx, () => next(err));
-    return;
+  } catch (err) {
+    return { ctx: new RequestContext(requestId, traceId), err };
   }
-  const loggerMetadata = logTag ? { logTag } : undefined;
+  return { ctx: new RequestContext(requestId, traceId, undefined, logTag ? { logTag } : undefined), logTag };
+}
 
-  // Authenticate within an unauthenticated context, so that anything logged during authentication
-  // carries the request and trace IDs
-  const unauthenticatedCtx = new RequestContext(requestId, traceId, undefined, loggerMetadata);
-  let ctx: RequestContext | undefined;
+/**
+ * @param req - The request.
+ * @param unauthenticatedCtx - The context authentication runs in, so anything it logs carries the request and trace IDs.
+ * @param logTag - The request's log tag.
+ * @returns The authenticated context, or `unauthenticatedCtx` if the request has no credentials, and
+ * an error to pass to `next()` if authentication failed.
+ */
+async function authenticateContext(
+  req: Request,
+  unauthenticatedCtx: RequestContext,
+  logTag: string | undefined
+): Promise<{ ctx: RequestContext; err?: unknown }> {
   try {
     const result = await requestContextStore.run(unauthenticatedCtx, () => authenticateTokenImpl(req));
-    if (result) {
-      const { authState, repo } = result;
-      ctx = new AuthenticatedRequestContext(requestId, traceId, authState, repo, { logTag });
+    if (!result) {
+      return { ctx: unauthenticatedCtx };
     }
-  } catch (err: any) {
-    // Ensure next() is called in a request context, so later middleware (e.g. logging) can run correctly
-    ctx ??= unauthenticatedCtx;
-    requestContextStore.run(ctx, () => {
-      getLogger().error('Authentication error', { err: err.toString(), stack: err.stack });
-      const outcome = badRequest('Authentication error');
-      outcome.issue[0].diagnostics = err.toString();
-      const wrappedErr = new OperationOutcomeError(outcome, { cause: err });
-      next(wrappedErr);
+    const { requestId, traceId } = unauthenticatedCtx;
+    return { ctx: new AuthenticatedRequestContext(requestId, traceId, result.authState, result.repo, { logTag }) };
+  } catch (err) {
+    unauthenticatedCtx.logger.error('Authentication error', {
+      err: String(err),
+      stack: err instanceof Error ? err.stack : undefined,
     });
-    return;
+    const outcome = badRequest('Authentication error');
+    outcome.issue[0].diagnostics = String(err);
+    return { ctx: unauthenticatedCtx, err: new OperationOutcomeError(outcome, { cause: err }) };
   }
-
-  ctx ??= unauthenticatedCtx;
-  requestContextStore.run(ctx, () => next());
 }
 
 export function closeRequestContext(): void {

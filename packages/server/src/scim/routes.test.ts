@@ -5,6 +5,7 @@ import { ContentType, createReference, Operator } from '@medplum/core';
 import type {
   AccessPolicy,
   Login,
+  Practitioner,
   Project,
   ProjectMembership,
   Reference,
@@ -20,7 +21,7 @@ import { registerNew } from '../auth/register';
 import { loadTestConfig } from '../config/loader';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
-import { addTestUser, withTestContext } from '../test.setup';
+import { addTestClient, addTestUser, withTestContext } from '../test.setup';
 
 describe('SCIM Routes', () => {
   const app = express();
@@ -53,7 +54,10 @@ describe('SCIM Routes', () => {
     // Update project with default access policy
     await systemRepo.updateResource({
       ...registration.project,
-      defaultPatientAccessPolicy: createReference(accessPolicy),
+      defaultAccessPolicies: [
+        ...(registration.project.defaultAccessPolicies?.filter((p) => p.profileType !== 'Patient') ?? []),
+        { profileType: 'Patient', accessPolicy: createReference(accessPolicy) },
+      ],
     });
   });
 
@@ -330,11 +334,44 @@ describe('SCIM Routes', () => {
         name: { givenName: 'Bob', familyName: 'Jones' },
         emails: [{ value: `attacker${randomUUID()}@example.com` }],
       });
-    expect(updateResponse).toHaveStatus(403);
+    expect(updateResponse).toHaveStatus(404);
 
     const bobUser = await getGlobalSystemRepo().readResource<User>('User', bobPatient.user.id);
     expect(bobUser.email).toBe(bobPatient.user.email);
   });
+
+  test('Updates a project-scoped User without meta.project', () =>
+    withTestContext(async () => {
+      const user = await systemRepo.createResource<User>({
+        resourceType: 'User',
+        firstName: 'Legacy',
+        lastName: 'User',
+        email: `legacy${randomUUID()}@example.com`,
+        project: createReference(project),
+      });
+      expect(user.meta?.project).toBeUndefined();
+      const profile = await systemRepo.createResource<Practitioner>({
+        resourceType: 'Practitioner',
+        meta: { project: project.id },
+      });
+      const membership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: createReference(user),
+        profile: createReference(profile),
+      });
+
+      const res = await request(app)
+        .patch(`/scim/v2/Users/${membership.id}`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.SCIM_JSON)
+        .send({
+          schemas: ['urn:ietf:params:scim:api:messages:2.0:PatchOp'],
+          Operations: [{ op: 'replace', value: { name: { givenName: 'Changed', familyName: 'User' } } }],
+        });
+      expect(res).toHaveStatus(200);
+      expect((await systemRepo.readResource<User>('User', user.id)).firstName).toBe('Changed');
+    }));
 
   test('Deactivate server-scoped user', async () => {
     // Bob registers his own project, which creates a server-scoped (global) User
@@ -403,11 +440,11 @@ describe('SCIM Routes', () => {
       return reg;
     });
 
-    // Add another user
-    // This user is a super admin
-    // This user is not a project admin
+    // Add another client
+    // This client is a super admin
+    // This client is not a project admin
     // They should still be allowed to use SCIM
-    const { accessToken } = await addTestUser(registration.project);
+    const { accessToken } = await addTestClient(registration.project);
 
     const res = await request(app)
       .get(`/scim/v2/Users`)

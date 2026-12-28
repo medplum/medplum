@@ -1,13 +1,14 @@
-// Algolia DocSearch, configured as Docusaurus's theme-search-algolia was, with the same index.
+// Algolia DocSearch.
 // The DocSearch bundle (assets/js/docsearch.mjs) loads on first use: the navbar search button, Ctrl/Cmd+K, or /.
 // The /search page opens the modal with its ?q= query.
 
-// Public search-only key (safe to commit), as in the Docusaurus config
+// Public search-only key (safe to commit)
 const ALGOLIA_APP_ID = '6A1DXS603N';
 const ALGOLIA_API_KEY = '06bafd15f5a637275ed20297927355f9';
 const ALGOLIA_INDEX = 'medplum';
 
-// Docusaurus's contextualSearch: English, and either docs pages or the rest of the site (see docsearch-meta.html)
+// Contextual search: English, and either docs pages or the rest of the site. The facet names come from the
+// Algolia crawler config (see docsearch-meta.html).
 const FACET_FILTERS = ['language:en', ['docusaurus_tag:default', 'docusaurus_tag:docs-default-current']];
 
 // Hits link to the production site; keep them on the current origin (previews, swup navigation)
@@ -95,7 +96,7 @@ export function initSearch(swupInstance) {
     }
   });
 
-  // Start loading DocSearch when the pointer or focus reaches the search button, as Docusaurus does
+  // Start loading DocSearch when the pointer or focus reaches the search button
   for (const type of ['pointerover', 'focusin']) {
     document.addEventListener(type, (event) => {
       if (event.target instanceof Element && event.target.closest('[data-search-trigger]')) {

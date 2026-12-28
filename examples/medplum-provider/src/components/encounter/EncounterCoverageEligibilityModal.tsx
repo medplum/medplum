@@ -23,7 +23,6 @@ import type {
   Coverage,
   CoverageEligibilityRequest,
   CoverageEligibilityResponse,
-  OperationOutcome,
   Organization,
   Patient,
   Practitioner,
@@ -62,7 +61,7 @@ export function EncounterCoverageEligibilityModal(props: EncounterCoverageEligib
   const medplum = useMedplum();
   const profile = useMedplumProfile();
   const practitioner = profile?.resourceType === 'Practitioner' ? profile : undefined;
-  const patient: Patient | undefined = useResource(patientRef);
+  const [patient] = useResource<Patient>(patientRef);
   const [coverages, setCoverages] = useState<Coverage[]>([]);
   const [coverageLoading, setCoverageLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -169,7 +168,7 @@ function CoverageCard(props: CoverageCardProps): JSX.Element {
     optionsLoading,
     serviceTypes,
   } = props;
-  const patient = useResource(patientRef);
+  const [patient] = useResource(patientRef);
   const medplum = useMedplum();
   const [benefitsOpened, { toggle: toggleBenefits }] = useDisclosure(false);
   const [eligibilityResponse, setEligibilityResponse] = useState<CoverageEligibilityResponse | undefined>();
@@ -363,9 +362,7 @@ interface CheckEligibilityButtonProps {
  */
 function CheckEligibilityButton(props: CheckEligibilityButtonProps): JSX.Element {
   const { loading, disabled, practitionerName, defaultBillingOrganization, serviceTypes, onCheck } = props;
-  const [defaultOutcome, setDefaultOutcome] = useState<OperationOutcome>();
-  const defaultOrganization = useResource(defaultBillingOrganization, setDefaultOutcome);
-  const resolvingDefault = !!defaultBillingOrganization && !defaultOrganization && !defaultOutcome;
+  const [defaultOrganization, { loading: resolvingDefault }] = useResource(defaultBillingOrganization);
   const [pickerOpened, setPickerOpened] = useState(false);
   const [chosenOrganization, setChosenOrganization] = useState<Organization>();
   const [chosenCodes, setChosenCodes] = useState<string[]>([]);

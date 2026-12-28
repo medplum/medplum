@@ -14,8 +14,9 @@ import { getConfig, loadTestConfig } from '../config/loader';
 import type { MedplumExternalAuthConfig } from '../config/types';
 import type { SystemRepository } from '../fhir/repo';
 import { getProjectSystemRepo } from '../fhir/repo';
-import { addTestUser, createTestProject } from '../test.setup';
+import { addTestClient, createTestProject } from '../test.setup';
 import { mockFetchJson } from '../test.setup.fetch';
+import { getIdentityProviderAudiences } from './utils';
 
 // RFC 7662 - External auth
 
@@ -183,7 +184,7 @@ describe('External auth', () => {
         },
       },
     });
-    const { profile } = await addTestUser(project);
+    const { client: onBehalfOf } = await addTestClient(project);
     await withExternalAuthProviders(undefined, async () => {
       fetchMock.mockImplementationOnce(() => mockFetchJson({ keys: [publicJwk] }));
 
@@ -198,13 +199,13 @@ describe('External auth', () => {
         .post(`/projects/${project.id}/fhir/R4/Patient`)
         .set('Authorization', 'Bearer ' + jwt)
         .set('X-Medplum', 'extended')
-        .set('X-Medplum-On-Behalf-Of', getReferenceString(profile))
+        .set('X-Medplum-On-Behalf-Of', getReferenceString(onBehalfOf))
         .send({ resourceType: 'Patient' });
 
       expect(res).toHaveStatus(201);
       expect(res.body.meta.project).toBe(project.id);
       expect(res.body.meta.author.reference).toBe(getReferenceString(client));
-      expect(res.body.meta.onBehalfOf.reference).toBe(getReferenceString(profile));
+      expect(res.body.meta.onBehalfOf.reference).toBe(getReferenceString(onBehalfOf));
     });
   });
 
@@ -343,6 +344,91 @@ describe('External auth', () => {
       expect(resolved).toHaveStatus(200);
       expect(resolved.body.sub).toBe(client.id);
     });
+  });
+
+  test('Identity-less token is accepted for any of the client audiences', async () => {
+    // A CDS Hooks client addresses each token to the endpoint it calls, so discovery and each service differ
+    const keyPair = await generateKeyPair('ES384');
+    const publicJwk = await exportJWK(keyPair.publicKey);
+    const issuer = 'https://cds-client.example.com';
+    const { client, project } = await createTestProject({ withClient: true });
+    const cdsServicesUrl = `https://api.example.com/projects/${project.id}/cds-services`;
+    const audiences = [cdsServicesUrl, `${cdsServicesUrl}/first`, `${cdsServicesUrl}/second`];
+    const projectRepo = await getProjectSystemRepo(project);
+    await projectRepo.updateResource<ClientApplication>({
+      ...client,
+      identityProvider: { issuer, jwksUrl: 'https://cds-client.example.com/jwks.json', audiences },
+    });
+    const signForAudience = (aud: string | string[]): Promise<string> =>
+      new SignJWT({})
+        .setProtectedHeader({ alg: 'ES384' })
+        .setIssuer(issuer)
+        .setAudience(aud)
+        .setJti(randomUUID())
+        .setIssuedAt()
+        .setExpirationTime('5m')
+        .sign(keyPair.privateKey);
+
+    await withExternalAuthProviders(undefined, async () => {
+      fetchMock.mockImplementation(() => mockFetchJson({ keys: [publicJwk] }));
+      try {
+        for (const aud of [...audiences, ['https://other.example.com', `${cdsServicesUrl}/second`]]) {
+          const res = await request(app)
+            .get(`/projects/${project.id}/oauth2/userinfo`)
+            .set('Authorization', 'Bearer ' + (await signForAudience(aud)));
+          expect(res).toHaveStatus(200);
+          expect(res.body.sub).toBe(client.id);
+        }
+        for (const aud of [`${cdsServicesUrl}/third`, cdsServicesUrl + '/', 'https://other.example.com']) {
+          const res = await request(app)
+            .get(`/projects/${project.id}/oauth2/userinfo`)
+            .set('Authorization', 'Bearer ' + (await signForAudience(aud)));
+          expect(res).toHaveStatus(401);
+        }
+      } finally {
+        fetchMock.mockReset();
+      }
+    });
+  });
+
+  test('Global provider binds an identity-less token by any of the client audiences', async () => {
+    const { client, project } = await createTestProject({
+      withClient: true,
+      client: {
+        identityProvider: {
+          issuer: 'https://external-auth.example.com',
+          jwksUrl: 'https://external-auth.example.com/.well-known/jwks.json',
+          audience: 'https://legacy.example.com',
+          audiences: ['https://first.example.com', 'https://second.example.com'],
+        },
+      },
+    });
+
+    for (const aud of ['https://legacy.example.com', 'https://second.example.com']) {
+      fetchMock.mockImplementationOnce(() => mockFetchJson({ ok: true }));
+      const jwt = createFakeJwt({ iss: 'https://external-auth.example.com', aud, nonce: randomUUID() });
+      const res = await request(app)
+        .get(`/projects/${project.id}/oauth2/userinfo`)
+        .set('Authorization', 'Bearer ' + jwt);
+      expect(res).toHaveStatus(200);
+      expect(res.body.sub).toBe(client.id);
+    }
+
+    fetchMock.mockImplementationOnce(() => mockFetchJson({ ok: true }));
+    const jwt = createFakeJwt({ iss: 'https://external-auth.example.com', aud: 'https://third.example.com' });
+    const res = await request(app)
+      .get(`/projects/${project.id}/oauth2/userinfo`)
+      .set('Authorization', 'Bearer ' + jwt);
+    expect(res).toHaveStatus(401);
+  });
+
+  test('Identity provider audiences', () => {
+    expect(getIdentityProviderAudiences({})).toBeUndefined();
+    expect(getIdentityProviderAudiences({ audiences: [] })).toStrictEqual([]);
+    expect(getIdentityProviderAudiences({ audiences: [''] })).toStrictEqual(['']);
+    expect(getIdentityProviderAudiences({ audience: 'a' })).toStrictEqual(['a']);
+    expect(getIdentityProviderAudiences({ audiences: ['b', 'c'] })).toStrictEqual(['b', 'c']);
+    expect(getIdentityProviderAudiences({ audience: 'a', audiences: ['b'] })).toStrictEqual(['a', 'b']);
   });
 
   test('Remote call to userinfo fails', async () => {

@@ -39,7 +39,7 @@ export function TaskInputNote(props: TaskInputNoteProps): React.JSX.Element {
   const medplum = useMedplum();
   const debouncedUpdateResource = useDebouncedUpdateResource(medplum);
   const author = useMedplumProfile();
-  const task = useResource(initialTask);
+  const [task] = useResource(initialTask);
   const [note, setNote] = useState('');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
 

@@ -12,8 +12,10 @@ hero:
   image:
     src: /img/provider/medplum-provider-app-cover-image.webp
     alt: Medplum Provider App screenshot
-    width: 4320
-    height: 2700
+    width: 3200
+    height: 2000
+    srcset: /img/provider/medplum-provider-app-cover-image-1600.webp 1600w, /img/provider/medplum-provider-app-cover-image.webp 3200w
+    sizes: '(min-width: 80rem) 1034px, 85vw'
 
 logosTitle: Trusted by Healthcare Leaders & Innovators
 

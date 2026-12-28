@@ -257,6 +257,10 @@ export function getCodeContentType(filename: string): string {
   return ContentType.TEXT;
 }
 
+export function getProfileName(options: { profile?: string }): string {
+  return options.profile ?? process.env['MEDPLUM_PROFILE'] ?? 'default';
+}
+
 export function saveProfile(profileName: string, options: Profile): Profile {
   const storage = new FileSystemStorage(profileName);
   const optionsObject = { name: profileName, ...options };

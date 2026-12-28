@@ -93,7 +93,7 @@ export class Storage extends Construct {
             {
               header: 'Permissions-Policy',
               value:
-                'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()',
+                'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()',
               override: true,
             },
           ],

@@ -16,6 +16,8 @@ export interface MedplumServerConfig {
   appBaseUrl: string;
   logLevel?: string;
   binaryStorage?: string;
+  /** Directory containing the GeoIP `asn.mmdb` and `country.mmdb` databases. Defaults to `packages/server/geoip`. */
+  geoipDir?: string;
   storageBaseUrl: string;
   signingKey?: string;
   signingKeyId?: string;
@@ -23,11 +25,7 @@ export interface MedplumServerConfig {
   supportEmail: string;
   approvedSenderEmails?: string;
   database: MedplumDatabaseConfig;
-  /** @deprecated specify `database.host` and `database.ssl.require` as needed */
-  databaseProxyEndpoint?: string;
   readonlyDatabase?: MedplumDatabaseConfig;
-  /** @deprecated specify `readonlyDatabase.host` and `readonlyDatabase.ssl.require` as needed */
-  readonlyDatabaseProxyEndpoint?: string;
   redis: MedplumRedisConfig;
   /**
    * Optional separate Redis config for caching (resource cache, keyvalue store, server registry, etc.).
@@ -71,7 +69,7 @@ export interface MedplumServerConfig {
   sseCustomerKey?: string;
   botLambdaRoleArn: string;
   botLambdaLayerName: string;
-  /** Write each bot invocation's input to binary storage (e.g. S3) for debugging and analytics. Default is `true`. */
+  /** Write each bot invocation's input to binary storage (e.g. S3) for debugging and analytics. Default is `false`. */
   storeBotInput?: boolean;
   logRequests?: boolean;
   logAuditEvents?: boolean;
@@ -120,7 +118,7 @@ export interface MedplumServerConfig {
   defaultFhirQuota?: number;
   /**
    * @deprecated Ignored. Async work no longer consumes FHIR quota or self-throttles; limit async load with
-   * `workers.bullmq.<workerName>.limiter` instead.
+   * `workers.bullmq.<workerName>.limiter` or `workers.bullmq.<workerName>.globalConcurrency` instead.
    */
   asyncDelayScaling?: number;
   /** Optional config for global default for `maxUserWebSocketSubscriptions`; overridable by Project setting: `maxUserWebSocketSubscriptions` */
@@ -183,6 +181,9 @@ export interface MedplumServerConfig {
 
   /** Optional flag to enable the MCP server beta */
   mcpEnabled?: boolean;
+
+  /** Optional flag to enable the AI gateway */
+  aiGatewayEnabled?: boolean;
 
   /** Optional config for Fission.io bots */
   fission?: MedplumFissionConfig;
@@ -416,14 +417,14 @@ export interface MedplumBullmqConfig {
    * Maximum number of jobs processed simultaneously across all workers for a queue (cluster-wide).
    * Unlike `concurrency` (which is per-worker), this limit is enforced globally via Redis.
    * When omitted, any previously-set global concurrency limit is removed.
-   * @deprecated Use `limiter` instead. Will be removed in Medplum v6.
    * @see {@link https://docs.bullmq.io/guide/queues/global-concurrency}
    */
   globalConcurrency?: number;
   /**
-   * Rate limit for a queue: at most `max` jobs are started per `duration` milliseconds.
-   * Unlike `concurrency` (which is per-worker), the limit is enforced across all workers for the queue via Redis.
-   * @see {@link https://docs.bullmq.io/guide/rate-limiting}
+   * Rate limit for a queue: at most `max` jobs are started per `duration` milliseconds (cluster-wide).
+   * Unlike `concurrency` (which is per-worker), this limit is enforced globally via Redis.
+   * When omitted, any previously-set global rate limit is removed.
+   * @see {@link https://docs.bullmq.io/guide/queues/global-rate-limit}
    */
   limiter?: RateLimiterOptions;
   /**

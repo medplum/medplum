@@ -15,7 +15,7 @@ The insight that shapes the product: a **genetic report** sent straight to a pat
 Profile chose to build on Medplum rather than adopt a legacy EHR because their model doesn't fit the episodic, form-driven mold. They needed a data layer they own — one that could hold a 50GB+ whole genome alongside hundreds of pages of longitudinal history, genetics, environmental exposure, and functional-medicine reasoning — and feed all of it to their intelligence engine.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/nC96NbgYFS8" title="Actionable Genomics for Clinicians from Profile Health" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/nC96NbgYFS8" title="Actionable Genomics for Clinicians from Profile Health" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ## Problem

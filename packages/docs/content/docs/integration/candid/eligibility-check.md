@@ -17,12 +17,12 @@ Running eligibility checks before the visit lets you catch lapsed coverage or in
 
 ```mermaid
 flowchart TD
-    CER["<div style='text-align: center;'><strong>CoverageEligibilityRequest</strong></div>"]
-    Patient["<div style='text-align: center;'><strong>Patient (Subscriber)</strong></div>"]
-    Beneficiary["<div style='text-align: center;'><strong>Patient (Beneficiary)</strong></div>"]
-    Coverage["<div style='text-align: center;'><strong>Coverage</strong></div><div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>subscriberId</u>: MEM123<br><u>subscriber</u>: Patient ref<br><u>beneficiary</u>: Patient ref</div>"]
-    ProviderOrg["<div style='text-align: center;'><strong>Organization (Provider)</strong></div><div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi</div>"]
-    PayerOrg["<div style='text-align: center;'><strong>Organization (Payer)</strong></div><div style='border: 1px solid #333; padding: 4px; margin: 4px;'><u>identifier</u>:<br>  system: https://www.stedi.com/healthcare/network<br>  <i>or</i> https://www.joincandidhealth.com/chc-payerid</div>"]
+    CER["<strong>CoverageEligibilityRequest</strong>"]
+    Patient["<strong>Patient (Subscriber)</strong>"]
+    Beneficiary["<strong>Patient (Beneficiary)</strong>"]
+    Coverage["<strong>Coverage</strong><br/><u>subscriberId</u>: MEM123<br><u>subscriber</u>: Patient ref<br><u>beneficiary</u>: Patient ref"]
+    ProviderOrg["<strong>Organization (Provider)</strong><br/><u>identifier</u>:<br>  system: http://hl7.org/fhir/sid/us-npi"]
+    PayerOrg["<strong>Organization (Payer)</strong><br/><u>identifier</u>:<br>  system: https://www.stedi.com/healthcare/network<br>  <i>or</i> https://www.joincandidhealth.com/chc-payerid"]
 
     CER -->|patient| Patient
     CER -->|provider| ProviderOrg

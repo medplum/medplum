@@ -21,14 +21,14 @@ React components that help assemble timelines and summaries include [PatientTime
 
 ```mermaid
 flowchart BT
-    homer[<table><thead><tr><th>Patient</th></tr></thead><tbody><tr><td>Homer Simpson</td></tr></tbody></table>]
-    obsA[<table><thead><tr><th>Observation</th></tr></thead><tbody><tr><td>Heart Rate: 150 bpm</td></tr></tbody></table>]
-    obsB[<table><thead><tr><th>Observation</th></tr></thead><tbody><tr><td>Pregnancy Status: 26 weeks</td></tr></tbody></table>]
-    condition[<table><thead><tr><th>Condition</th></tr></thead><tbody><tr><td>Type II Diabetes</td></tr></tbody></table>]
-    allergy[<table><thead><tr><th>AllergyIntolerance</th></tr></thead><tbody><tr><td>Penicillin G</td></tr><tr><td><em>critical</em></td></tr></tbody></table>]
-    medication[<table><thead><tr><th>MedicationRequest</th></tr></thead><tbody><tr><td>Tylenol</td></tr></tbody></table>]
-    immunization[<table><thead><tr><th>Immunization</th></tr></thead><tbody><tr><td>Fluvax</td></tr></tbody></table>]
-    risk[<table><thead><tr><th>RiskAssessment</th></tr></thead><tbody><tr><td>Heart Attack: 10%</td></tr></tbody></table>]
+    homer[<b>Patient</b><br/>Homer Simpson]
+    obsA[<b>Observation</b><br/>Heart Rate: 150 bpm]
+    obsB[<b>Observation</b><br/>Pregnancy Status: 26 weeks]
+    condition[<b>Condition</b><br/>Type II Diabetes]
+    allergy[<b>AllergyIntolerance</b><br/>Penicillin G<br/><em>critical</em>]
+    medication[<b>MedicationRequest</b><br/>Tylenol]
+    immunization[<b>Immunization</b><br/>Fluvax]
+    risk[<b>RiskAssessment</b><br/>Heart Attack: 10%]
 
 obsA -->|subject| homer
 obsB -->|subject| homer
@@ -70,15 +70,15 @@ Note capture varies by product: some apps use a simple free-text area and persis
 ```mermaid
 flowchart BT
 
- app1[<table><thead><tr><th>Appointment</th></tr></thead><tbody><tr><td>Homer Simpson</td></tr><tr><td>Fall Assessment</td><tr></tbody></table>]
- encounter[<table><thead><tr><th>Encounter</th></tr></thead><tbody><tr><td>Homer Simpson</td></tr><tr><td>Fall Assessment Encounter</td><tr></tbody></table>]
- patient[<table><thead><tr><th>Patient</th></tr></thead><tbody><tr><td>Homer Simpson</td></tr></tbody></table>]
- condition[<table><thead><tr><th>Condition</th></tr></thead><tbody><tr><td>Arthritis</td></tr></tbody></table>]
+ app1[<b>Appointment</b><br/>Homer Simpson<br/>Fall Assessment]
+ encounter[<b>Encounter</b><br/>Homer Simpson<br/>Fall Assessment Encounter]
+ patient[<b>Patient</b><br/>Homer Simpson]
+ condition[<b>Condition</b><br/>Arthritis]
 
  subgraph Results
-   note[<table><thead><tr><th>Clinical Impression</th></tr></thead><tbody><tr><td>Homer Simpson</td></tr><tr><td>Fall Assessment Note</td><tr></tbody></table>]
-   obs1[<table><thead><tr><th>Observation</th></tr></thead><tbody><tr><td>Heart Rate: 150 bpm</td></tr></tbody></table>]
-   ra1[<table><thead><tr><th>RiskAssessment</th></tr></thead><tbody><tr><td>Fall Risk: 80%</td></tr></tbody></table>]
+   note[<b>Clinical Impression</b><br/>Homer Simpson<br/>Fall Assessment Note]
+   obs1[<b>Observation</b><br/>Heart Rate: 150 bpm]
+   ra1[<b>RiskAssessment</b><br/>Fall Risk: 80%]
  end
 
  encounter -->|appointment| app1

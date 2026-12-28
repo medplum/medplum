@@ -1,9 +1,8 @@
 /*
- * Collapsible sections (<details> in page content), styled as Docusaurus's Details component: an info alert with a
- * rotating arrow, and a divider between the summary and the content once open. As on the live site, it looks the same
- * in dark mode. Not applied to:
- * - <details> in tables, such as the "Details" of each element in the FHIR reference, which Docusaurus rendered as
- *   plain <details> (they keep only the italic summary, below)
+ * Collapsible sections (<details> in page content), styled as an info alert with a rotating arrow, and a divider
+ * between the summary and the content once open. It looks the same in dark mode. Not applied to:
+ * - <details> in tables, such as the "Details" of each element in the FHIR reference, which stay plain <details>
+ *   (they keep only the italic summary, below)
  * - the mobile "On this page" <details>, which is outside <article> (toc.css)
  */
 article summary {
@@ -88,7 +87,7 @@ article details:not(table details) {
   }
 }
 
-/* The prompt in Decision Guides' "Plan with this guide" (layouts/partials/guide-planning.html) wraps, as on Docusaurus */
+/* The prompt in Decision Guides' "Plan with this guide" (layouts/partials/guide-planning.html) wraps */
 .guide-planning .highlight pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

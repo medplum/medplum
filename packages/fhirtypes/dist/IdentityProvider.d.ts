@@ -16,9 +16,17 @@ export interface IdentityProvider {
   issuer?: string;
 
   /**
-   * Expected audience for tokens issued by the external Identity Provider.
+   * @deprecated Use audiences instead. Expected audience for tokens issued
+   * by the external Identity Provider.
    */
   audience?: string;
+
+  /**
+   * Accepted audiences for tokens issued by the external Identity
+   * Provider. A token is accepted if its aud claim contains any of these
+   * values.
+   */
+  audiences?: string[];
 
   /**
    * Remote URL for the external Identity Provider JWKS endpoint.
@@ -81,7 +89,7 @@ export interface IdentityProvider {
   /**
    * External credential field used to identify the user.
    */
-  identitySource?: 'email' | 'subject' | 'fhir-user';
+  identitySource?: 'email' | 'subject' | 'object-id' | 'fhir-user';
 
   /**
    * Medplum identity mapping target.

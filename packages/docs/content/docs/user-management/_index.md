@@ -14,7 +14,7 @@ Medplum has several resources that represent user identities. The following reso
 ```mermaid
 
 graph TD
-	User1["<strong>User</strong><br/>email: foo＠example.com<br/><span style='color:grey'><em>Server Scoped</em></span>"]
+	User1["<strong>User</strong><br/>email: foo＠example.com<br/><em>Server Scoped</em>"]
 	PM1_1("<strong>ProjectMembership</strong><br/>admin: true")
 	PM1_2("<strong>ProjectMembership</strong><br/>admin: false")
 	PM2_2("<strong>ProjectMembership</strong><br/>AccessPolicy grant")
@@ -31,7 +31,7 @@ graph TD
     Bot["<strong>Bot</strong>"] --> PM2_3("<strong>ProjectMembership</strong><br/>AccessPolicy grant")
 	end
 	subgraph Project1
-    User2["<strong>User</strong><br/>email: bar＠example.com<br/><span style='color:grey'><em>Project Scoped</em></span>"]
+    User2["<strong>User</strong><br/>email: bar＠example.com<br/><em>Project Scoped</em>"]
     PM1_2 --> p4
 		p4[[Practitioner]]
 	  p5[[DiagnosticReport]]

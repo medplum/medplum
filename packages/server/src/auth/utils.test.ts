@@ -53,7 +53,6 @@ describe('isMfaRequired', () => {
 
 describe('getOpenRegistrationAccessPolicy', () => {
   const patientPolicy: Reference<AccessPolicy> = { reference: 'AccessPolicy/patient' };
-  const legacyPolicy: Reference<AccessPolicy> = { reference: 'AccessPolicy/legacy' };
   const enabled: Project['setting'] = [{ name: 'openPatientRegistration', valueBoolean: true }];
 
   function project(overrides: Partial<Project> = {}): Project {
@@ -63,7 +62,6 @@ describe('getOpenRegistrationAccessPolicy', () => {
   test('Requires openPatientRegistration to be true', () => {
     const policies = {
       defaultAccessPolicies: [{ profileType: 'Patient' as const, accessPolicy: patientPolicy }],
-      defaultPatientAccessPolicy: legacyPolicy,
     };
     expect(getOpenRegistrationAccessPolicy(project(policies))).toBeUndefined();
     expect(
@@ -73,13 +71,12 @@ describe('getOpenRegistrationAccessPolicy', () => {
     ).toBeUndefined();
   });
 
-  test('Prefers the Patient defaultAccessPolicies entry, then defaultPatientAccessPolicy', () => {
+  test('Returns the Patient defaultAccessPolicies entry', () => {
     expect(
       getOpenRegistrationAccessPolicy(
         project({
           setting: enabled,
           defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: patientPolicy }],
-          defaultPatientAccessPolicy: legacyPolicy,
         })
       )
     ).toEqual(patientPolicy);
@@ -88,10 +85,9 @@ describe('getOpenRegistrationAccessPolicy', () => {
         project({
           setting: enabled,
           defaultAccessPolicies: [{ profileType: 'Practitioner', accessPolicy: { reference: 'AccessPolicy/pract' } }],
-          defaultPatientAccessPolicy: legacyPolicy,
         })
       )
-    ).toEqual(legacyPolicy);
+    ).toBeUndefined();
     expect(getOpenRegistrationAccessPolicy(project({ setting: enabled }))).toBeUndefined();
   });
 });

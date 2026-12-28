@@ -1,4 +1,4 @@
-// A "copy to clipboard" button on each code block, as on Docusaurus: shown when the block is hovered, and briefly a
+// A "copy to clipboard" button on each code block: shown when the block is hovered, and briefly a
 // checkmark after copying. Copies the code only (not line numbers), without the trailing newline.
 
 const COPY_ICON =

@@ -227,6 +227,24 @@ describe('SMART on FHIR', () => {
       }
     });
 
+    test('ImagingStudy scopes also cover the DICOMweb resource types', () => {
+      const policy: PopulatedAccessPolicy = {
+        resourceType: 'AccessPolicy',
+        resource: [{ resourceType: 'ImagingStudy' }, { resourceType: 'DicomStudy' }, { resourceType: 'Observation' }],
+      };
+      const types = (scope: string, accessPolicy = policy): string[] =>
+        applySmartScopes(accessPolicy, authStateFor(scope)).resource.map((r) => r.resourceType);
+
+      // Limited to the access policy
+      expect(types('system/ImagingStudy.rs')).toStrictEqual(['ImagingStudy', 'DicomStudy']);
+      expect(
+        types('user/ImagingStudy.r', { resourceType: 'AccessPolicy', resource: [{ resourceType: '*' }] })
+      ).toStrictEqual(['ImagingStudy', 'DicomStudy', 'DicomSeries', 'DicomInstance']);
+
+      // Search parameters are defined for ImagingStudy only
+      expect(types('system/ImagingStudy.rs?status=available')).toStrictEqual(['ImagingStudy']);
+    });
+
     test('Scope letters cannot widen a readonly entry', () => {
       const result = applySmartScopes(
         {

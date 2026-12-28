@@ -4,6 +4,7 @@ import { isUUID } from '@medplum/core';
 import type { ResourceType } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
+import { lookupIpAddress } from '../geoip';
 import { getLogger } from '../logger';
 import { tryLogin } from '../oauth/utils';
 import {
@@ -45,6 +46,7 @@ export async function loginHandler(req: Request, res: Response): Promise<void> {
   // The only rule is that they have to match
   const clientId = req.body.clientId;
   const projectId = await getProjectIdByClientId(req.body.clientId, req.body.projectId as string | undefined);
+  const ipInfo = req.ip ? lookupIpAddress(req.ip) : undefined;
 
   try {
     const login = await tryLogin({
@@ -66,10 +68,10 @@ export async function loginHandler(req: Request, res: Response): Promise<void> {
       allowNoMembership: req.body.projectId === 'new',
       origin: req.get('Origin'),
     });
-    getLogger().info('Login success', { email: req.body.email, projectId });
+    getLogger().info('Login success', { email: req.body.email, projectId, ...ipInfo });
     await sendLoginResult(res, login);
   } catch (err) {
-    getLogger().warn('Login failed', { email: req.body.email, projectId });
+    getLogger().warn('Login failed', { email: req.body.email, projectId, ...ipInfo });
     throw err;
   }
 }

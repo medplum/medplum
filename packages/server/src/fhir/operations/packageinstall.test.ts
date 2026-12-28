@@ -12,7 +12,7 @@ import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import * as storage from '../../storage/loader';
 import type { BinaryStorage } from '../../storage/types';
-import { addTestUser, createTestProject, withTestContext } from '../../test.setup';
+import { addTestClient, createTestProject, withTestContext } from '../../test.setup';
 import type { Repository, SystemRepository } from '../repo';
 
 class MockBinaryStorage {
@@ -53,7 +53,7 @@ describe('PackageRelease $install', () => {
     } = await createTestProject({ withAccessToken: true, withRepo: true, membership: { admin: true } }));
     systemRepo = adminRepo.getSystemRepo();
 
-    ({ accessToken: nonAdminAccessToken } = await addTestUser(project));
+    ({ accessToken: nonAdminAccessToken } = await addTestClient(project));
   });
 
   afterAll(async () => {

@@ -27,7 +27,7 @@ export interface EditThreadDialogProps {
 export const EditThreadDialog = (props: EditThreadDialogProps): JSX.Element => {
   const { opened, onClose, onSaved } = props;
   const medplum = useMedplum();
-  const thread = useResource(props.thread);
+  const [thread] = useResource(props.thread);
 
   const patientRef = thread?.subject as Reference<Patient> | undefined;
   const initialPractitioners = useMemo(() => {

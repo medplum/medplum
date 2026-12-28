@@ -23,7 +23,7 @@ import { DatabaseMode, getDatabasePool } from '../../database';
 import type { FileSystemStorage } from '../../storage/filesystem';
 import { getBinaryStorage } from '../../storage/loader';
 import {
-  addTestUser,
+  addTestClient,
   createTestProject,
   initTestAuth,
   streamToString,
@@ -207,7 +207,7 @@ describe('Export', () => {
       `AsyncJob/${new URL(initRes.headers['content-location']).pathname.split('/').filter(Boolean).at(-1)}`
     );
 
-    const restrictedUser = await addTestUser(testProject.project, {
+    const restrictedUser = await addTestClient(testProject.project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
         resource: [{ resourceType: 'Binary', interaction: ['read'] }],
@@ -420,6 +420,20 @@ describe('Export', () => {
       const bulkDataExport = await exporter.close(project);
       expect(bulkDataExport.status).toBe('completed');
       expect(exportWriteResourceSpy).toHaveBeenCalled();
+    }));
+
+  test('Expunges the files of an export cancelled while running', async () =>
+    withTestContext(async () => {
+      const exporter = new BulkExporter(systemRepo);
+      const job = await exporter.start('http://example.com');
+      await exporter.writeResource(await systemRepo.createResource<Patient>({ resourceType: 'Patient' }));
+      await systemRepo.updateResource<AsyncJob>({ ...job, status: 'cancelled' });
+
+      const { project } = await createTestProject();
+      expect(await exporter.close(project)).toMatchObject({ status: 'active' });
+      const binary = (await exporter.getWriter('Patient')).binary;
+      await expect(systemRepo.readResource('Binary', binary.id)).rejects.toThrow('Not found');
+      await expect(getBinaryStorage().readBinary(binary)).rejects.toThrow();
     }));
 
   test('closeWriter removes only specified resource type from tracking', async () =>

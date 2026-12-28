@@ -35,8 +35,10 @@ export function ColumnStatistics(): JSX.Element {
   useEffect(() => {
     setLoadingStats(true);
     medplum
-      .get('fhir/R4/$db-column-statistics?tableName=' + encodeURIComponent(table ?? ''), { cache: 'no-cache' })
-      .then((res: Parameters) => {
+      .get<Parameters>('fhir/R4/$db-column-statistics?tableName=' + encodeURIComponent(table ?? ''), {
+        cache: 'no-cache',
+      })
+      .then((res) => {
         const defaultStatsTarget = res.parameter?.find((p) => p.name === 'defaultStatisticsTarget')?.valueInteger ?? 0;
         setDefaultStatsTarget(defaultStatsTarget);
 

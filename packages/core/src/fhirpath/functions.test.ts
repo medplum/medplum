@@ -759,6 +759,15 @@ describe('FHIRPath functions', () => {
     expect(functions.getReferenceKey(context, [], undefined as unknown as Atom)).toStrictEqual([]);
   });
 
+  test('isJsonObject', () => {
+    expect(functions.isJsonObject(context, [toTypedValue('{"a":[1,{"b":null}]}')])).toStrictEqual([TYPED_TRUE]);
+    expect(functions.isJsonObject(context, [toTypedValue('{}')])).toStrictEqual([TYPED_TRUE]);
+    for (const str of ['[]', '"a"', '42', 'null', 'not json', '']) {
+      expect(functions.isJsonObject(context, [toTypedValue(str)])).toStrictEqual([TYPED_FALSE]);
+    }
+    expect(functions.isJsonObject(context, [])).toStrictEqual([]);
+  });
+
   test('isValidCron', () => {
     expect(functions.isValidCron(context, [toTypedValue('*/5 * * * *')])).toStrictEqual([TYPED_TRUE]);
     expect(functions.isValidCron(context, [toTypedValue('0 0 31 2 *')])).toStrictEqual([TYPED_FALSE]);

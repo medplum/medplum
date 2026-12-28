@@ -55,7 +55,7 @@ export function ResourceTimeline<T extends Resource>(props: ResourceTimelineProp
   const medplum = useMedplum();
   const sender = medplum.getProfile() as ProfileResource;
   const inputRef = useRef<HTMLInputElement>(null);
-  const resource = useResource(props.value);
+  const [resource] = useResource(props.value);
   const [history, setHistory] = useState<Bundle>();
   const [items, setItems] = useState<Resource[]>([]);
   const [countToShow, setCountToShow] = useState(10);

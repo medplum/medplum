@@ -13,7 +13,7 @@ At a national post-acute provider running 180+ inpatient facilities, post-discha
 <!--more-->
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/pH7ME9FRPLY" title="Awell Panels - Patient worklists that update themselves" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/pH7ME9FRPLY" title="Awell Panels - Patient worklists that update themselves" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 ## The load profile
@@ -80,7 +80,7 @@ The copy was a second materialisation of data Medplum already held. Medplum is t
 One materialised representation instead of two, and it is the one that has to exist. Removing the duplicate removed three sync paths, the table that tracked how far behind each of them was, and the window in which the two could disagree.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/e_jwOw4lo8E" title="Awell Panels - build a Panel from scratch" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/e_jwOw4lo8E" title="Awell Panels - build a Panel from scratch" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 ## What the care team gets

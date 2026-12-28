@@ -9,7 +9,7 @@ import {
   HTTP_HL7_ORG,
   HTTP_TERMINOLOGY_HL7_ORG,
 } from '@medplum/core';
-import type { Address, Claim, ClaimItem, HumanName, Practitioner, RelatedPerson } from '@medplum/fhirtypes';
+import type { Claim, ClaimItem, HumanName, Practitioner, RelatedPerson } from '@medplum/fhirtypes';
 import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces';
 import { getAuthenticatedContext } from '../../../context';
 import { imageData } from './cms1500.png';
@@ -293,9 +293,7 @@ export async function getClaimPDFDocDefinition(claim: Claim): Promise<TDocumentD
       createText(getRemainingPhone(provider?.telecom?.find((cp) => cp.system === 'phone')?.value), 518, 699),
       createText(getDisplayString(provider), 375, 709),
       createText(
-        (provider as Practitioner).address?.[0]
-          ? formatAddress((provider as Practitioner).address?.[0] as Address)
-          : '',
+        (provider as Practitioner).address?.[0] ? formatAddress((provider as Practitioner).address?.[0]) : '',
         375,
         721
       ),

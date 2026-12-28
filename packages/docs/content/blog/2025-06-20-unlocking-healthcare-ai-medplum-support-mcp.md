@@ -13,7 +13,7 @@ We know that technical leaders feel the pressure to define and execute on an AI 
 That's why we're thrilled to announce our beta support for Anthropic's **Model Context Protocol (MCP)**, marking a significant leap forward in how large language models (LLMs) can securely and intelligently interact with healthcare infrastructure and systems of record.
 
 <div class="responsive-iframe-wrapper">
-<iframe width="560" height="315" src="https://www.youtube.com/embed/y3gD7TQ-SM8" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+<iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/y3gD7TQ-SM8" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 <!--more-->

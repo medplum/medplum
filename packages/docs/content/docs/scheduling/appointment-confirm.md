@@ -64,8 +64,26 @@ The appointment to confirm is identified by the `id` in the URL.
 | ------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | `occurrences` | `code` | For an occurrence of a recurring series, which occurrences to confirm: `this` (the default), `this-and-following`, or `all`. See [Confirming a recurring series](#confirming-a-recurring-series). | No       |
 
+### Preventing Conflicting Confirmations
+
+If another user may have changed the Appointment since you read it, send its version in the `If-Match` header. The Appointment is confirmed only if it is still at that version; otherwise the request fails with `412 Precondition Failed` and nothing is changed. This also turns a repeated submission of the same confirmation into a `412`, since the first one moved the Appointment to a new version.
+
+```bash
+curl -X POST 'https://api.medplum.com/fhir/R4/Appointment/my-appointment-id/$confirm' \
+  -H "Authorization: Bearer MY_ACCESS_TOKEN" \
+  -H 'If-Match: W/"<versionId>"'
+```
+
+```typescript
+const appointment = await medplum.readResource('Appointment', 'my-appointment-id');
+await medplum.post(medplum.fhirUrl('Appointment', appointment.id, '$confirm'), undefined, undefined, {
+  headers: { 'If-Match': `W/"${appointment.meta?.versionId}"` },
+});
+```
+
 ### Constraints
 
+- If an `If-Match` header is sent, the Appointment must still be at that version.
 - The Appointment must have `status: pending` or `status: proposed`. All other statuses are rejected with HTTP 400 Bad Request.
 - All `Slot` resources referenced by `Appointment.slot` must exist and be readable by the caller.
 - `occurrences`, when sent, must be `this`, `this-and-following`, or `all`.
@@ -148,18 +166,21 @@ curl -X POST 'https://api.medplum.com/fhir/R4/Appointment/my-appointment-id/$con
   would be confirmed, the request is refused with HTTP 400 Bad Request and none is.
 - `occurrences` other than `this` is refused for an Appointment outside a series. Check for the
   series identifier before offering to confirm more than one occurrence.
+- An `If-Match` header is checked against the Appointment in the URL only. The other occurrences
+  are not version-checked.
 
 ## Confirmation Logic
 
 `$confirm` performs the following steps atomically inside a database transaction, ensuring safety when concurrent scheduling requests are received.
 
 1. Reads the Appointment identified by the URL `id`
-2. Validates that the Appointment's `status` is `pending` or `proposed`
-3. Loads any `HealthcareService` referenced by `Appointment.serviceType` and validates that it is not inactive
-4. Loads all `Slot` resources listed in `Appointment.slot`
-5. Updates any `busy-tentative` Slots to `busy`
-6. Sets the Appointment's `status` to `booked` and saves it
-7. Returns the updated Appointment and Slots in a Bundle
+2. If an `If-Match` header was sent, validates that the Appointment is still at that version
+3. Validates that the Appointment's `status` is `pending` or `proposed`
+4. Loads any `HealthcareService` referenced by `Appointment.serviceType` and validates that it is not inactive
+5. Loads all `Slot` resources listed in `Appointment.slot`
+6. Updates any `busy-tentative` Slots to `busy`
+7. Sets the Appointment's `status` to `booked` and saves it
+8. Returns the updated Appointment and Slots in a Bundle
 
 ## Error Responses
 
@@ -173,6 +194,19 @@ curl -X POST 'https://api.medplum.com/fhir/R4/Appointment/my-appointment-id/$con
 ```
 
 HTTP status: `404`
+
+### Appointment Changed Since It Was Read
+
+Returned with `412 Precondition Failed` when the `If-Match` version is not the Appointment's current version.
+
+```json
+{
+  "resourceType": "OperationOutcome",
+  "issue": [{ "severity": "error", "code": "processing", "details": { "text": "Precondition Failed" } }]
+}
+```
+
+HTTP status: `412`
 
 ### Appointment Not in Confirmable State
 

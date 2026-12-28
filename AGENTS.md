@@ -32,3 +32,8 @@ Follow `packages/docs/content/docs/contributing/_index.md` and the relevant pack
 
 Read the relevant technical and workflow documentation before proposing an approach. Plan, set up, or implement as
 requested; routine fixes do not require a new application plan.
+
+- Sign off every commit with `git commit -s` to satisfy the DCO requirement (see
+  `packages/docs/content/docs/contributing/dco.md`).
+- Prefer plain `for`/`for...of` loops over chained array methods such as `.map()`, `.filter()`, and `.reduce()`.
+- Write code, scripts, and tooling in TypeScript on Node.js; avoid Python unless the task requires it.

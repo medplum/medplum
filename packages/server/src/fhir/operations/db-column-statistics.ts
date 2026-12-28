@@ -137,7 +137,7 @@ async function getTableColumns(db: PgQueryable, tableName: string): Promise<Colu
       a.attname as "name",
       a.attnotnull as "notNull",
       format_type(a.atttypid, a.atttypmod) as "type",
-      COALESCE((SELECT indisprimary from pg_index where indrelid = a.attrelid AND attnum = any(indkey) and indisprimary = true), FALSE) as "primaryKey",
+      COALESCE((SELECT indisprimary from pg_index where indrelid = a.attrelid AND a.attnum = any(indkey) and indisprimary = true), FALSE) as "primaryKey",
       pg_get_expr(d.adbin, d.adrelid) AS "defaultValue",
       COALESCE(a.attstattarget, -1) AS "statisticsTarget",
       s.null_frac AS "nullFraction",
@@ -159,9 +159,9 @@ async function getTableColumns(db: PgQueryable, tableName: string): Promise<Colu
     WHERE
       n.nspname = 'public'
       AND c.relname = $1
-      AND attnum > 0
-      AND NOT attisdropped
-    ORDER BY attnum;
+      AND a.attnum > 0
+      AND NOT a.attisdropped
+    ORDER BY a.attnum;
   `,
     [tableName]
   );

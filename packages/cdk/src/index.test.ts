@@ -237,14 +237,22 @@ describe('Infra', () => {
   });
 
   test('RDS proxy', async () => {
-    const filename = await writeConfig('./medplum.rdsproxy.config.json', {
+    const config = await normalizeInfraConfig({
       ...baseConfig,
       stackName: 'MedplumRdsProxyStack',
       rdsProxyEnabled: true,
-    });
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
 
-    await expect(main({ config: filename })).resolves.not.toThrow();
-    await unlink(filename);
+    // The server reads these parameters and connects through the proxy
+    template.hasResourceProperties('AWS::SSM::Parameter', {
+      Name: Match.stringLikeRegexp('/database\\.host$'),
+      Value: { 'Fn::GetAtt': [Match.stringLikeRegexp('DatabaseProxy'), 'Endpoint'] },
+    });
+    template.hasResourceProperties('AWS::SSM::Parameter', {
+      Name: Match.stringLikeRegexp('/database\\.ssl\\.require$'),
+      Value: 'true',
+    });
   });
 
   test('Existing signing key', async () => {
@@ -631,6 +639,36 @@ describe('Infra', () => {
     await unlink(filename);
   });
 
+  test('Bedrock grants the server invoke permissions', async () => {
+    const sourceConfig = {
+      ...baseConfig,
+      stackName: 'MedplumBedrockStack',
+      bedrockEnabled: true,
+    } as unknown as MedplumSourceInfraConfig;
+    const config = await normalizeInfraConfig(sourceConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    template.hasResourceProperties('AWS::IAM::Role', {
+      Description: 'Medplum Server Task Execution Role',
+      Policies: Match.arrayWith([
+        Match.objectLike({
+          PolicyDocument: Match.objectLike({
+            Statement: Match.arrayWith([
+              Match.objectLike({
+                Action: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+                Resource: [
+                  Match.stringLikeRegexp('foundation-model/\\*$'),
+                  Match.stringLikeRegexp('inference-profile/\\*$'),
+                  Match.stringLikeRegexp('project/\\*$'),
+                ],
+              }),
+            ]),
+          }),
+        }),
+      ]),
+    });
+  });
+
   test.each([false, true])('GuardDuty (on-demand only %s) grants the server scan permissions', async (onDemandOnly) => {
     const sourceConfig = {
       ...baseConfig,
@@ -768,6 +806,29 @@ describe('Infra', () => {
     const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
 
     expect(backEndS3GatewayEndpoints(template)).toHaveLength(0);
+  });
+
+  test('vpcInterfaceEndpoints adds private-DNS endpoints in the private subnets', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumInterfaceEndpointsStack',
+      vpcInterfaceEndpoints: ['logs', 's3tables'],
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    const endpoints = Object.values(
+      template.findResources('AWS::EC2::VPCEndpoint', { Properties: { VpcEndpointType: 'Interface' } })
+    ).map((resource) => resource.Properties);
+    expect(endpoints).toStrictEqual([
+      expect.objectContaining({ ServiceName: 'com.amazonaws.us-east-1.logs', PrivateDnsEnabled: true }),
+      expect.objectContaining({ ServiceName: 'com.amazonaws.us-east-1.s3tables', PrivateDnsEnabled: true }),
+    ]);
+    for (const endpoint of endpoints) {
+      expect((endpoint.SubnetIds as { Ref: string }[]).map((s) => s.Ref)).toStrictEqual([
+        expect.stringMatching(/^BackEndVPCPrivateSubnet1Subnet/),
+        expect.stringMatching(/^BackEndVPCPrivateSubnet2Subnet/),
+      ]);
+    }
   });
 
   test('No storage lifecycle rules without storageBotInputExpirationDays', async () => {

@@ -7,7 +7,8 @@ import { IconX } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { useCallback } from 'react';
 import type { BookableActorType } from '../actors';
-import { BOOKABLE_ACTOR_TYPES, getActorTypeLabel } from '../actors';
+import { getActorTypeLabel } from '../actors';
+import { TourTarget } from '../TourTarget';
 import { AddRowButton } from './AddRowButton';
 import { AppointmentActorSelect } from './AppointmentActorSelect';
 import type { ActorRequirement, ActorSelections, ScheduleCandidate } from './AppointmentFinder.schedules';
@@ -53,20 +54,27 @@ export function AppointmentActorSelections(props: AppointmentActorSelectionsProp
     [onChange, value]
   );
 
+  function rowsFor(actorType: BookableActorType): JSX.Element {
+    return (
+      <ActorTypeRows
+        actorType={actorType}
+        requirements={value[actorType]}
+        service={service}
+        serviceFacility={serviceFacility}
+        disabled={disabled}
+        error={errors?.[actorType]}
+        onChange={changeRequirements}
+      />
+    );
+  }
+
   return (
     <>
-      {BOOKABLE_ACTOR_TYPES.map((actorType) => (
-        <ActorTypeRows
-          key={actorType}
-          actorType={actorType}
-          requirements={value[actorType]}
-          service={service}
-          serviceFacility={serviceFacility}
-          disabled={disabled}
-          error={errors?.[actorType]}
-          onChange={changeRequirements}
-        />
-      ))}
+      <TourTarget id="booking-provider">{rowsFor('Practitioner')}</TourTarget>
+      <TourTarget id="booking-room-and-device">
+        {rowsFor('Location')}
+        {rowsFor('Device')}
+      </TourTarget>
     </>
   );
 }

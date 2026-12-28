@@ -323,8 +323,7 @@ async function ensureImplProject(medplum: MedplumClient, artifacts: BuildArtifac
   }
 
   // `exportedResourceType` is restricted to Bot: a linked customer needs to resolve
-  // impl bots across the link and nothing else, and an unset value exports the whole
-  // project to every customer that installs the package.
+  // impl bots across the link and nothing else, and an unset value exports nothing.
   const scope =
     artifacts.implVersioning === 'project'
       ? `release ${artifacts.version}`
@@ -362,7 +361,7 @@ async function assertImplProjectIsolated(medplum: MedplumClient, project: WithId
   const exported = project.exportedResourceType ?? [];
   if (exported.length !== 1 || exported[0] !== 'Bot') {
     throw new Error(
-      `${getReferenceString(project)} exports [${exported.join(', ') || 'everything'}] rather than only Bot. ` +
+      `${getReferenceString(project)} exports [${exported.join(', ') || 'nothing'}] rather than only Bot. ` +
         'Restore exportedResourceType to ["Bot"] before publishing into it.'
     );
   }

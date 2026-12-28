@@ -1,7 +1,7 @@
 # FHIRPath Test Data
 
-Based on https://github.com/HL7/FHIRPath/tree/master/tests/r4
+Based on https://github.com/FHIR/fhir-test-cases/tree/master/r4/fhirpath (input files from https://github.com/FHIR/fhir-test-cases/tree/master/r4)
 
 Docs: https://hl7.org/fhirpath/
 
-Public Domain (Creative Commons 0)
+Apache License 2.0

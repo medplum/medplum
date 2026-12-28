@@ -40,6 +40,8 @@ jobs:
             ${{ runner.os }}-build-
             ${{ runner.os }}-
 
+      - name: Install npm from packageManager
+        uses: ./.github/actions/install-npm
       - run: npm ci
       - run: npm run prettier
       - run: npm run lint:fix

@@ -25,11 +25,12 @@ import * as executeBotModule from '../bots/execute';
 import type { BotExecutionResult } from '../bots/types';
 import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
+import * as agentCallbackModule from '../fhir/operations/utils/agentcallback';
 import { heartbeat } from '../heartbeat';
 import { globalLogger } from '../logger';
 import * as redisModule from '../redis';
 import { getCacheRedis } from '../redis';
-import { addTestUser, createTestProject, initTestAuth, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, initTestAuth, withTestContext } from '../test.setup';
 
 const app = express();
 let config: ServerConfig;
@@ -193,20 +194,20 @@ describe('Agent WebSockets', () => {
     expect(res3.status).toBe(201);
 
     const scope = 'openid user/Agent.rs user/Bot.rs';
-    const user = await withTestContext(() => addTestUser(project, { scope }));
+    const caller = await withTestContext(() => addTestClient(project, { scope }));
 
     const warnSpy = vi.spyOn(Logger.prototype, 'warn');
     try {
       await request(server)
         .ws('/ws/agent')
         .sendText(
-          JSON.stringify({ type: 'agent:connect:request', accessToken: user.accessToken, agentId: res3.body.id })
+          JSON.stringify({ type: 'agent:connect:request', accessToken: caller.accessToken, agentId: res3.body.id })
         )
         .expectText('{"type":"agent:connect:response"}')
         .sendText(
           JSON.stringify({
             type: 'agent:transmit:request',
-            accessToken: user.accessToken,
+            accessToken: caller.accessToken,
             channel: 'test',
             remote: '0.0.0.0:57000',
             contentType: ContentType.TEXT,
@@ -225,8 +226,8 @@ describe('Agent WebSockets', () => {
         {
           botId: bot.id,
           runAsProject: project.id,
-          callerMembership: getReferenceString(user.membership),
-          callerProfile: getReferenceString(user.profile),
+          callerMembership: getReferenceString(caller.membership),
+          callerProfile: getReferenceString(caller.client),
           scope,
           launch: undefined,
           entryPoint: 'agent',
@@ -698,7 +699,7 @@ describe('Agent WebSockets', () => {
     let linkingAccessToken: string;
 
     beforeAll(async () => {
-      const shared = await createTestProject({ withAccessToken: true });
+      const shared = await createTestProject({ withAccessToken: true, project: { exportedResourceType: ['Agent'] } });
       sharedAccessToken = shared.accessToken;
       linkingAccessToken = await initTestAuth({
         project: { link: [{ project: createReference(shared.project) }] },
@@ -791,16 +792,37 @@ describe('Agent WebSockets', () => {
       .expectClosed();
   });
 
+  test.each(['agent:transmit:response', 'agent:error'])('Received %s before connect', async (type) => {
+    const publishSpy = vi.spyOn(agentCallbackModule, 'publishAgentCallback');
+    await request(server)
+      .ws('/ws/agent')
+      .sendText(JSON.stringify({ type, callback: `${projectId}:my-topic:x`, body: 'MSH|...' }))
+      .expectText('{"type":"agent:error","body":"Not connected"}')
+      .close()
+      .expectClosed();
+    expect(publishSpy).not.toHaveBeenCalled();
+    publishSpy.mockRestore();
+  });
+
   test('Received agent:error without callback', async () => {
     const writeSpy = vi.spyOn(globalLogger, 'write' as any).mockImplementation(() => undefined);
     await request(server)
       .ws('/ws/agent')
       .sendText(
         JSON.stringify({
+          type: 'agent:connect:request',
+          accessToken,
+          agentId: agent.id,
+        })
+      )
+      .expectText('{"type":"agent:connect:response"}')
+      .sendText(
+        JSON.stringify({
           type: 'agent:error',
           body: 'Something bad happened',
         })
       )
+      .wait(100)
       .close()
       .expectClosed();
     expect(writeSpy).toHaveBeenLastCalledWith(

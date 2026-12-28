@@ -1,0 +1,25 @@
+{{- /* Returns the intrinsic size of a local image as (dict "width" W "height" H), or an empty dict when the image isn't
+  found or its size can't be read. Takes a path relative to the project root, such as static/img/logo.svg. Used to set
+  img width and height so the browser can reserve space before the image loads. */ -}}
+{{- $size := dict -}}
+{{- if fileExists . -}}
+  {{- $ext := lower (path.Ext .) -}}
+  {{- if eq $ext ".svg" -}}
+    {{- with index (findRE `<svg\b[^>]*>` (os.ReadFile .) 1) 0 -}}
+      {{- $w := index (findRESubmatch `\swidth="([\d.]+)(?:px)?"` . 1) 0 1 | default "" -}}
+      {{- $h := index (findRESubmatch `\sheight="([\d.]+)(?:px)?"` . 1) 0 1 | default "" -}}
+      {{- if and $w $h -}}
+        {{- $size = dict "width" (math.Round (float $w)) "height" (math.Round (float $h)) -}}
+      {{- else -}}
+        {{- with index (findRESubmatch `\sviewBox="[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)"` . 1) 0 -}}
+          {{- $size = dict "width" (math.Round (float (index . 1))) "height" (math.Round (float (index . 2))) -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- else if in (slice ".png" ".jpg" ".jpeg" ".gif" ".webp") $ext -}}
+    {{- with images.Config . -}}
+      {{- $size = dict "width" .Width "height" .Height -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- return $size -}}

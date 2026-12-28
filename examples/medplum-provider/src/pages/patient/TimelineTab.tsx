@@ -6,7 +6,7 @@ import type { JSX } from 'react';
 import { usePatient } from '../../hooks/usePatient';
 
 export function TimelineTab(): JSX.Element {
-  const patient = usePatient();
+  const [patient] = usePatient();
   if (!patient) {
     return <Loader />;
   }

@@ -51,6 +51,8 @@ export interface MedplumSourceInfraConfig {
   maxAzs: ValueOrExternalSecret<number>;
   /** Route S3 traffic from private subnets through a VPC gateway endpoint instead of NAT gateways. */
   s3GatewayEndpointEnabled?: ValueOrExternalSecret<boolean>;
+  /** AWS service names (e.g. `logs`, `s3tables`) to reach from private subnets through VPC interface endpoints with private DNS. */
+  vpcInterfaceEndpoints?: ValueOrExternalSecret<string>[];
   rdsInstances: ValueOrExternalSecret<number>;
   rdsInstanceType: ValueOrExternalSecret<string>;
   rdsInstanceVersion?: ValueOrExternalSecret<string>;
@@ -101,6 +103,8 @@ export interface MedplumSourceInfraConfig {
   guardDutyMalwareProtectionEnabled?: ValueOrExternalSecret<boolean>;
   /** With guardDutyMalwareProtectionEnabled, scan only via Binary $scan, and only block Binaries with threats found. */
   guardDutyMalwareProtectionOnDemandOnly?: ValueOrExternalSecret<boolean>;
+  /** Allow the server to invoke any model on AWS Bedrock, for projects whose AI provider is Bedrock. */
+  bedrockEnabled?: ValueOrExternalSecret<boolean>;
   /** Delete bot inputs written by the server's `storeBotInput` setting (`bot/` prefix) after this many days. */
   storageBotInputExpirationDays?: ValueOrExternalSecret<number>;
   /** @deprecated Use guardDutyMalwareProtectionEnabled instead */
@@ -234,6 +238,8 @@ export interface MedplumInfraConfig {
   maxAzs: number;
   /** Route S3 traffic from private subnets through a VPC gateway endpoint instead of NAT gateways. */
   s3GatewayEndpointEnabled?: boolean;
+  /** AWS service names (e.g. `logs`, `s3tables`) to reach from private subnets through VPC interface endpoints with private DNS. */
+  vpcInterfaceEndpoints?: string[];
   rdsInstances: number;
   rdsInstanceType: string;
   rdsInstanceVersion?: string;
@@ -284,6 +290,8 @@ export interface MedplumInfraConfig {
   guardDutyMalwareProtectionEnabled?: boolean;
   /** With guardDutyMalwareProtectionEnabled, scan only via Binary $scan, and only block Binaries with threats found. */
   guardDutyMalwareProtectionOnDemandOnly?: boolean;
+  /** Allow the server to invoke any model on AWS Bedrock, for projects whose AI provider is Bedrock. */
+  bedrockEnabled?: boolean;
   /** Delete bot inputs written by the server's `storeBotInput` setting (`bot/` prefix) after this many days. */
   storageBotInputExpirationDays?: number;
   /** @deprecated Use guardDutyMalwareProtectionEnabled instead */

@@ -30,7 +30,7 @@ export function MemberDetailsPage(): JSX.Element {
   const projectId = getProjectId(medplum);
   const isAdmin = medplum.getProjectMembership()?.admin;
   const membership = medplum.readResource('ProjectMembership', membershipId).read();
-  const profile = useResource(membership.profile);
+  const [profile] = useResource(membership.profile);
   const { userRef, user, outcome: userOutcome } = useMembershipUser(membership);
   const isOwner = medplum.getProject()?.owner?.reference === membership.user?.reference;
 

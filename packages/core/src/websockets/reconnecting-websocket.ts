@@ -19,9 +19,11 @@ export interface IReconnectingWebSocket extends TypedEventTarget<WebSocketEventM
   reconnect(code?: number, reason?: string): void;
 }
 
-export interface IReconnectingWebSocketCtor {
-  new (url: string, protocols?: ProtocolsProvider, options?: Options): IReconnectingWebSocket;
-}
+export type IReconnectingWebSocketCtor = new (
+  url: string,
+  protocols?: ProtocolsProvider,
+  options?: Options
+) => IReconnectingWebSocket;
 
 export interface ErrorEvent extends globalThis.Event {
   message: string;

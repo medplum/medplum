@@ -90,7 +90,7 @@ describe('ChargeItemList', () => {
   test('renders charge items list', () => {
     setup({ chargeItems: [mockChargeItem] });
 
-    expect(screen.getByText('Charge Items')).toBeInTheDocument();
+    expect(screen.getByText(/^Charge Items \(/)).toBeInTheDocument();
     expect(screen.getByText('CPT Code')).toBeInTheDocument();
     expect(screen.getByDisplayValue('$100.00')).toBeInTheDocument();
   });
@@ -119,7 +119,7 @@ describe('ChargeItemList', () => {
     const updateChargeItems = vi.fn();
     const user = userEvent.setup();
 
-    vi.spyOn(medplum, 'deleteResource').mockResolvedValue({} as any);
+    vi.spyOn(medplum, 'deleteResource').mockResolvedValue({});
 
     setup({ chargeItems: [mockChargeItem], updateChargeItems });
 

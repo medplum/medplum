@@ -43,6 +43,8 @@ jobs:
             ${{ runner.os }}-build-${{ env.cache-name }}-
             ${{ runner.os }}-build-
             ${{ runner.os }}-
+      - name: Install npm from packageManager
+        uses: ./.github/actions/install-npm
       - name: Install dependencies
         run: npm ci
 
@@ -108,6 +110,7 @@ jobs:
         run: ./scripts/build-docker-server.sh --latest
         env:
           SERVER_DOCKERHUB_REPOSITORY: ${{ secrets.STAGING_DOCKERHUB_REPOSITORY }}
+          SKIP_GEOIP: ${{ vars.SKIP_GEOIP }}
 
       - name: Deploy Server
         run: ./scripts/deploy-server.sh

@@ -583,7 +583,8 @@ describe('Client', () => {
     const assign = vi.fn();
     mockEnvironment.locationUtils.assign.mockImplementation(assign);
 
-    const fetch = mockFetch(200, {});
+    const idpUrl = 'https://auth.example.com/authorize?state=server-issued';
+    const fetch = mockFetch(200, { url: idpUrl });
     const client = new MedplumClient({ fetch });
     const result = await client.signInWithExternalAuth(
       'https://auth.example.com/authorize',
@@ -594,18 +595,20 @@ describe('Client', () => {
       }
     );
     expect(result).toBeUndefined();
-    expect(assign).toHaveBeenCalledWith(expect.stringMatching(/authorize\?.+scope=/));
-    expect(assign).toHaveBeenCalledWith(expect.stringContaining('code_challenge'));
-    expect(assign).toHaveBeenCalledWith(expect.stringContaining('code_challenge_method'));
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/auth\/external\/start$/), expect.anything());
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body).toMatchObject({ clientId: 'medplum-client-123', codeChallengeMethod: 'S256' });
+    expect(body.codeChallenge).toBeDefined();
+    expect(assign).toHaveBeenCalledWith(idpUrl);
   });
 
-  test('Sign in with external auth -- disabled PKCE', async () => {
+  test('Sign in with external auth -- server without start endpoint', async () => {
     const assign = vi.fn();
     mockEnvironment.locationUtils.assign.mockImplementation(assign);
 
-    const fetch = mockFetch(200, {});
+    const fetch = mockFetch(404, notFound);
     const client = new MedplumClient({ fetch });
-    const result = await client.signInWithExternalAuth(
+    await client.signInWithExternalAuth(
       'https://auth.example.com/authorize',
       'external-client-123',
       'https://me.example.com',
@@ -614,40 +617,46 @@ describe('Client', () => {
       },
       false
     );
-    expect(result).toBeUndefined();
-    expect(assign).not.toHaveBeenCalledWith(expect.stringContaining('code_challenge'));
-    expect(assign).not.toHaveBeenCalledWith(expect.stringContaining('code_challenge_method'));
+    const url = new URL(assign.mock.calls[0][0]);
+    expect(url.origin + url.pathname).toBe('https://auth.example.com/authorize');
+    expect(JSON.parse(url.searchParams.get('state') as string)).toStrictEqual({ clientId: 'medplum-client-123' });
+    expect(url.searchParams.has('code_challenge')).toBe(false);
+  });
+
+  test('Sign in with external auth -- start error', async () => {
+    const fetch = mockFetch(400, badRequest('Identity provider not found'));
+    const client = new MedplumClient({ fetch });
+    await expect(
+      client.signInWithExternalAuth(
+        'https://auth.example.com/authorize',
+        'external-client-123',
+        'https://me.example.com',
+        {
+          clientId: 'medplum-client-123',
+        }
+      )
+    ).rejects.toThrow('Identity provider not found');
+    expect(mockEnvironment.locationUtils.assign).not.toHaveBeenCalled();
   });
 
   test('Sign in with external auth -- no crypto.subtle', async () => {
-    const assign = vi.fn();
-    mockEnvironment.locationUtils.assign.mockImplementation(assign);
-
+    mockEnvironment.locationUtils.assign.mockImplementation(vi.fn());
     const originalSubtle = crypto.subtle;
-    Object.defineProperty(crypto, 'subtle', {
-      value: undefined,
-      writable: true,
-    });
+    Object.defineProperty(crypto, 'subtle', { value: undefined, writable: true });
 
-    const fetch = mockFetch(200, {});
+    const fetch = mockFetch(200, { url: 'https://auth.example.com/authorize?state=server-issued' });
     const client = new MedplumClient({ fetch });
-    const result = await client.signInWithExternalAuth(
+    await client.signInWithExternalAuth(
       'https://auth.example.com/authorize',
       'external-client-123',
       'https://me.example.com',
       {
         clientId: 'medplum-client-123',
-      },
-      false
+      }
     );
-    expect(result).toBeUndefined();
-    expect(assign).not.toHaveBeenCalledWith(expect.stringContaining('code_challenge'));
-    expect(assign).not.toHaveBeenCalledWith(expect.stringContaining('code_challenge_method'));
+    expect(JSON.parse(fetch.mock.calls[0][1].body).codeChallengeMethod).toBe('plain');
 
-    Object.defineProperty(crypto, 'subtle', {
-      value: originalSubtle,
-      writable: true,
-    });
+    Object.defineProperty(crypto, 'subtle', { value: originalSubtle, writable: true });
   });
 
   test('External auth token exchange', async () => {
@@ -1446,6 +1455,19 @@ describe('Client', () => {
     const result = client.get('expired');
     await expect(result).rejects.toThrow(new OperationOutcomeError(unauthorized));
     expect(onUnauthenticated).toHaveBeenCalled();
+  });
+
+  test('Not loading after resuming a revoked login', async () => {
+    const accessToken = createFakeJwt({ login_id: '123', exp: Math.floor(Date.now() / 1000) + 3600 });
+    const storage = new ClientStorage(new MemoryStorage());
+    storage.setObject('activeLogin', { accessToken, profile: { reference: 'Practitioner/123' } });
+    const fetch = mockFetch(401, unauthorized);
+    const onChange = vi.fn();
+    const client = new MedplumClient({ fetch, storage });
+    client.addEventListener('change', onChange);
+    await expect(client.getProfileAsync()).rejects.toThrow(new OperationOutcomeError(unauthorized));
+    expect(client.isLoading()).toBe(false);
+    expect(onChange).toHaveBeenCalled();
   });
 
   describe('Bounded 401 retry (terminal)', () => {

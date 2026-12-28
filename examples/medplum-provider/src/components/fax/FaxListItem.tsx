@@ -33,8 +33,8 @@ function getRecipientDisplay(fax: Communication, recipient: Organization | undef
 
 export function FaxListItem({ fax, selectedFax, activeTab, getFaxUri }: FaxListItemProps): JSX.Element {
   const isSelected = selectedFax?.id === fax.id;
-  const patient = useResource(fax.subject);
-  const recipient = useResource(activeTab === 'sent' ? fax.recipient?.[0] : undefined);
+  const [patient] = useResource(fax.subject);
+  const [recipient] = useResource(activeTab === 'sent' ? fax.recipient?.[0] : undefined);
   const faxUrl = getFaxUri(fax);
 
   const firstLine =
