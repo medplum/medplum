@@ -886,6 +886,11 @@ describe('Infra', () => {
       )
     ).toStrictEqual([expect.stringMatching(/^BackEndWAFLogs/)]);
     template.resourceCountIs('AWS::WAFv2::LoggingConfiguration', 4);
+    for (const logging of Object.values(template.findResources('AWS::WAFv2::LoggingConfiguration'))) {
+      const destination = JSON.stringify(logging.Properties.LogDestinationConfigs);
+      expect(destination).toContain(':log-group:aws-waf-logs-medplum"');
+      expect(logging.DependsOn).toContainEqual(expect.stringMatching(/^BackEndWAFLogs/));
+    }
     template.allResourcesProperties('AWS::WAFv2::LoggingConfiguration', {
       LoggingFilter: {
         DefaultBehavior: 'DROP',

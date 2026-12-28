@@ -3,11 +3,11 @@
 // Based on https://gist.github.com/statik/f1ac9d6227d98d30c7a7cec0c83f4e64
 
 import type { MedplumInfraConfig } from '@medplum/core';
-import { aws_logs as logs, Stack, aws_wafv2 as wafv2 } from 'aws-cdk-lib';
+import { ArnFormat, aws_logs as logs, Stack, aws_wafv2 as wafv2 } from 'aws-cdk-lib';
 import type { Construct } from 'constructs';
 
 // One WAF log group per stack, created under the first construct that needs it to keep its logical ID stable
-const wafLogGroups = new WeakMap<Stack, logs.ILogGroup>();
+const wafLogGroups = new WeakMap<Stack, logs.LogGroup>();
 
 const awsManagedRules: wafv2.CfnWebACL.RuleProperty[] = [
   // Common Rule Set aligns with major portions of OWASP Core Rule Set
@@ -298,12 +298,8 @@ export function buildWaf(
 
   if (logGroupName) {
     const stack = Stack.of(construct);
-    let wafLogGroup = wafLogGroups.get(stack);
-    if (!wafLogGroup) {
-      wafLogGroup = config.wafLogGroupCreate
-        ? new logs.LogGroup(construct, 'WAFLogs', { logGroupName })
-        : logs.LogGroup.fromLogGroupName(construct, 'WAFLogs', logGroupName);
-      wafLogGroups.set(stack, wafLogGroup);
+    if (config.wafLogGroupCreate && !wafLogGroups.has(stack)) {
+      wafLogGroups.set(stack, new logs.LogGroup(construct, 'WAFLogs', { logGroupName }));
     }
 
     // Keep the original ID for the first WAF in a construct so existing logging configurations are not replaced
@@ -312,10 +308,22 @@ export function buildWaf(
       : 'WAFLoggingConfiguration';
     const wafLogging = new wafv2.CfnLoggingConfiguration(construct, loggingId, {
       resourceArn: waf.attrArn,
-      logDestinationConfigs: [wafLogGroup.logGroupArn],
+      // WAF rejects the ":*" suffix of LogGroup.logGroupArn
+      logDestinationConfigs: [
+        stack.formatArn({
+          service: 'logs',
+          resource: 'log-group',
+          resourceName: logGroupName,
+          arnFormat: ArnFormat.COLON_RESOURCE_NAME,
+        }),
+      ],
       loggingFilter: buildLoggingFilter(config.wafLogFilterLabels),
     });
     wafLogging.addDependency(waf);
+    const wafLogGroup = wafLogGroups.get(stack);
+    if (wafLogGroup) {
+      wafLogging.node.addDependency(wafLogGroup);
+    }
   }
 
   return waf;
