@@ -38,11 +38,6 @@ gh auth status
 # CI `npm ci` stays strict, so the PR stays red until someone reviews them.
 export npm_config_strict_allow_scripts=false
 
-# Safe for the bot: prune only removes allowScripts entries, never adds trust.
-prune_install_scripts() {
-    npm install-scripts prune
-}
-
 report_pending_install_scripts() {
     local pending
     pending=$(npm install-scripts ls --json | node -e "
@@ -182,7 +177,6 @@ fi
 if [ "$LAST_STEP" -lt 2 ]; then
     # Reinstall all dependencies
     ./scripts/reinstall.sh --update
-    prune_install_scripts
 
     # Commit and push after running NPM install
     git add -u .
@@ -215,7 +209,6 @@ fi
 if [ "$LAST_STEP" -lt 4 ]; then
     # Reinstall all dependencies
     ./scripts/reinstall.sh --update
-    prune_install_scripts
 
     # Commit and push after running NPM install
     git add -u .
