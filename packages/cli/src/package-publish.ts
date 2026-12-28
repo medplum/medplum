@@ -46,12 +46,12 @@ import { existsSync, readFileSync } from 'node:fs';
  *
  *   1. Validate + build the manifest for the target env (pure; no network).
  *   2. Refuse a version whose release or impl bots already exist, before any write.
- *   3. Ensure the impl project `<package>-impl-v<major>` exists.
- *   4. Deploy each version-tagged impl Bot (`<identifier>@<version>`) into the
+ *   3. Upload the customer-side install Bundle as a `Binary`.
+ *   4. Ensure the impl project `<package>-impl-v<major>` exists.
+ *   5. Deploy each version-tagged impl Bot (`<identifier>@<version>`) into the
  *      impl project, uploading its compiled code via `$deploy`. This step is
  *      strictly **additive**: if a Bot with the same versioned identifier
  *      already exists, publishing aborts (a released version is immutable).
- *   5. Upload the customer-side install Bundle as a `Binary`.
  *   6. Register the release: upsert a `Package` and create a `PackageRelease`
  *      pointing at the Binary. This step is guarded — if the server does not
  *      yet know the `Package`/`PackageRelease` resource types, it is skipped
@@ -232,22 +232,10 @@ async function runPublish(
     if (implProject && !options.force) {
       await assertImplBotsUnpublished(medplum, artifacts, implProject.id);
     }
-    implProject ??= await createImplProject(medplum, artifacts, artifacts.implProjectIdentifier);
-  }
-  if (implProject) {
-    console.log(`impl project: ${getReferenceString(implProject)} (${artifacts.implProject})`);
-    summary.implBotsDeployed = await deployImplBots(
-      medplum,
-      manifest,
-      artifacts,
-      implProject.id,
-      packageDir,
-      options.force
-    );
-  } else {
-    console.log('impl project: none (data-only package)');
   }
 
+  // Before the impl bots: a deployed bot makes this version published, so an upload that failed after one could only
+  // be retried with --force. An unused Binary gets in the way of nothing.
   const catalogProject = options.catalogProject;
   if (catalogProject) {
     console.log(`catalog project: Project/${catalogProject}`);
@@ -270,6 +258,23 @@ async function runPublish(
   if (questionnaireBinaryRef) {
     summary.configQuestionnaireBinaryId = questionnaireBinaryRef.split('/')[1];
     console.log(`config Questionnaire uploaded as ${questionnaireBinaryRef}`);
+  }
+
+  if (artifacts.implProjectIdentifier) {
+    implProject ??= await createImplProject(medplum, artifacts, artifacts.implProjectIdentifier);
+  }
+  if (implProject) {
+    console.log(`impl project: ${getReferenceString(implProject)} (${artifacts.implProject})`);
+    summary.implBotsDeployed = await deployImplBots(
+      medplum,
+      manifest,
+      artifacts,
+      implProject.id,
+      packageDir,
+      options.force
+    );
+  } else {
+    console.log('impl project: none (data-only package)');
   }
 
   const release = await registerRelease(medplum, {
@@ -623,21 +628,22 @@ async function uploadInstallBundle(
 }
 
 // createBinary() streams to the caller's own project, so it cannot place content
-// in a separate catalog project. Creating the Binary as an ordinary resource with
-// inline base64 works instead: the server writes `data` to binary storage and
-// clears the field (see Repository.createResource).
+// in a separate catalog project. An update keeps the project a Binary already has,
+// so this creates an empty one there and streams the content into it. Sending the
+// content inline would cap it at the server's `base64BinaryMaxBytes`, 1 MB by default.
 async function createBinaryInProject(
   medplum: MedplumClient,
   projectId: string,
   content: string,
   contentType: string
 ): Promise<WithId<Binary>> {
-  return medplum.createResource<Binary>({
+  const binary = await medplum.createResource<Binary>({
     resourceType: 'Binary',
     meta: { project: projectId },
     contentType,
-    data: Buffer.from(content, 'utf8').toString('base64'),
   });
+  await medplum.put(medplum.fhirUrl('Binary', binary.id), content, contentType);
+  return binary;
 }
 
 interface RegisterResult {

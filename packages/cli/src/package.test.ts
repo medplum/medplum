@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import { allOk, badRequest, projectAdminResourceTypes, protectedResourceTypes } from '@medplum/core';
-import type { Bot, Bundle, Package, Project, ProjectMembership } from '@medplum/fhirtypes';
+import type { Binary, Bot, Bundle, Package, Project, ProjectMembership } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import type { PackageManifest } from '@medplum/package-types';
 import { evaluateManifestSource } from '@medplum/package-types';
@@ -309,12 +309,28 @@ describe('CLI Marketplace packages', () => {
 
   describe('package publish', () => {
     let deployFails: boolean;
+    let uploadFails: boolean;
 
     beforeEach(() => {
       deployFails = false;
+      uploadFails = false;
       medplum.router.router.add('POST', 'Bot/:id/$deploy', async () =>
         deployFails ? [badRequest('Bots not enabled for project')] : [allOk]
       );
+
+      // Stores content put to a Binary as the server does: the Binary keeps its project. `MockClient` has no such route.
+      const put = medplum.put.bind(medplum);
+      vi.spyOn(medplum, 'put').mockImplementation((async (url: string | URL, body: any, ...rest: any[]) => {
+        const id = /\/Binary\/([\w-]+)$/.exec(String(url))?.[1];
+        if (!id) {
+          return put(url, body, ...rest);
+        }
+        if (uploadFails) {
+          throw new Error('binary storage unavailable');
+        }
+        const binary = await medplum.repo.readResource<Binary>('Binary', id);
+        return medplum.repo.updateResource<Binary>({ ...binary, data: Buffer.from(body, 'utf8').toString('base64') });
+      }) as typeof medplum.put);
     });
 
     /**
@@ -344,7 +360,7 @@ describe('CLI Marketplace packages', () => {
      */
     async function expectRefusedBeforeAnyWrite(message: string): Promise<void> {
       const post = vi.spyOn(medplum, 'post');
-      const put = vi.spyOn(medplum, 'put');
+      const put = vi.mocked(medplum.put).mockClear();
       const createBinary = vi.spyOn(medplum, 'createBinary');
       await expect(main(['node', 'index.js', 'package', 'publish', packageDir, '--apply'])).rejects.toThrow(
         'Process exited with exit code 1'
@@ -848,13 +864,19 @@ describe('CLI Marketplace packages', () => {
 
     test('writes the catalog resources into --catalog-project', async () => {
       const catalog = await medplum.createResource<Project>({ resourceType: 'Project', name: 'marketplace-catalog' });
+      const createResource = vi.spyOn(medplum, 'createResource');
 
       await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply', '--catalog-project', catalog.id]);
 
       const summary = publishSummary();
       expect(logged()).toContain(`catalog project: Project/${catalog.id}`);
-      // createBinary() streams into the caller's own project, so the catalog path
-      // has to create the Binary as an ordinary resource with inline base64 instead.
+      // createBinary() streams into the caller's own project, so the catalog path creates
+      // the Binary there first. Content sent inline would be capped at 1 MB by the server.
+      const binaries = createResource.mock.calls.filter(([resource]) => resource.resourceType === 'Binary');
+      expect(binaries).toHaveLength(2);
+      for (const [binary] of binaries) {
+        expect(binary).not.toHaveProperty('data');
+      }
       const installBinary = await medplum.readResource('Binary', summary.binaryId as string);
       expect(installBinary.meta?.project).toBe(catalog.id);
       const questionnaireBinary = await medplum.readResource('Binary', summary.configQuestionnaireBinaryId as string);
@@ -862,6 +884,18 @@ describe('CLI Marketplace packages', () => {
 
       const audit = await medplum.searchOne('AuditEvent', {});
       expect(audit?.meta?.project).toBe(catalog.id);
+    });
+
+    test('deploys nothing when the install Bundle cannot be uploaded', async () => {
+      uploadFails = true;
+      const post = vi.spyOn(medplum, 'post');
+      await expect(
+        main(['node', 'index.js', 'package', 'publish', packageDir, '--apply', '--catalog-project', 'catalog'])
+      ).rejects.toThrow('Process exited with exit code 1');
+
+      expect(processError).toHaveBeenCalledWith(expect.stringContaining('binary storage unavailable'));
+      // A deployed impl bot would make this version published, so that only --force could retry it.
+      expect(post.mock.calls.map(([, body]) => body.resourceType)).toEqual(['Binary', 'AuditEvent']);
     });
 
     describe('already-published impl bots', () => {
