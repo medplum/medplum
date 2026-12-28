@@ -11,7 +11,13 @@ import zlib from 'zlib';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import { getBinaryStorage } from '../storage/loader';
-import { addTestClient, createTestProject, initTestAuth, streamToString } from '../test.setup';
+import {
+  addTestClient,
+  createTestProject,
+  getSuperAdminAccessToken,
+  initTestAuth,
+  streamToString,
+} from '../test.setup';
 import { DEFAULT_ACCESS_POLICIES } from './default-access-policies';
 
 const app = express();
@@ -161,6 +167,36 @@ describe('Binary', () => {
 
     const readRes = await request(app).get(url).set('Authorization', auth);
     expect(readRes.text).toBe('original');
+  });
+
+  test('Raw update by a super admin keeps the project of the Binary', async () => {
+    // `medplum package publish` streams releases into a separate catalog project this way
+    const { project } = await createTestProject();
+    const auth = 'Bearer ' + (await getSuperAdminAccessToken());
+    const createRes = await request(app)
+      .post('/fhir/R4/Binary')
+      .set('Authorization', auth)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({ resourceType: 'Binary', meta: { project: project.id }, contentType: ContentType.FHIR_JSON });
+    expect(createRes).toHaveStatus(201);
+    const url = '/fhir/R4/Binary/' + createRes.body.id;
+
+    const content = '{"resourceType":"Bundle","type":"transaction"}';
+    const putRes = await request(app)
+      .put(url)
+      .set('Authorization', auth)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send(content);
+    expect(putRes).toHaveStatus(200);
+
+    const readRes = await request(app)
+      .get(url)
+      .set('Authorization', auth)
+      .set('Accept', ContentType.FHIR_JSON)
+      .set('X-Medplum', 'extended');
+    expect(readRes.body.meta.project).toBe(project.id);
+    const contentRes = await request(app).get(url).set('Authorization', auth);
+    expect(contentRes.text).toBe(content);
   });
 
   test('Binary CORS', async () => {

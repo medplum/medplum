@@ -2098,7 +2098,7 @@ describe('PackageRelease $install', () => {
       .send({});
   }
 
-  test.each<[string, BundleEntry]>([
+  test.each<[string, BundleEntry | BundleEntry[]]>([
     ['a delete', { request: { method: 'DELETE', url: 'Patient?identifier=https://example.com|1' } }],
     ['an update by id', { resource: { resourceType: 'Patient' }, request: { method: 'PUT', url: 'Patient/1' } }],
     [
@@ -2168,8 +2168,26 @@ describe('PackageRelease $install', () => {
         request: { method: 'POST', url: 'ClientApplication', ifNoneExist: 'name:exact=client' },
       },
     ],
+    [
+      'a client without a name',
+      { resource: { resourceType: 'ClientApplication' }, request: { method: 'POST', url: 'ClientApplication' } },
+    ],
+    [
+      // They would share an access policy, and so each other's webhook bots
+      'two clients with one name',
+      [
+        {
+          resource: { resourceType: 'ClientApplication', name: 'client' },
+          request: { method: 'POST', url: 'ClientApplication' },
+        },
+        {
+          resource: { resourceType: 'ClientApplication', name: 'client' },
+          request: { method: 'POST', url: 'ClientApplication' },
+        },
+      ],
+    ],
   ])('Refuses an install Bundle with %s before changing anything', async (_, entry) => {
-    const release = await publishRelease({ resourceType: 'Bundle', type: 'transaction', entry: [entry] });
+    const release = await publishRelease({ resourceType: 'Bundle', type: 'transaction', entry: [entry].flat() });
     const res = await installAsAdmin(release);
     expect(res.status).toBe(400);
     expect(await installationsFor(release)).toHaveLength(0);
@@ -2246,6 +2264,39 @@ describe('PackageRelease $install', () => {
       })
     );
     expect(clients).toHaveLength(0);
+  });
+
+  test('Gives access only to bots that carry the install tag, whatever the Bundle wrote', async () => {
+    const own = await withTestContext(() =>
+      systemRepo.createResource<Bot>({
+        resourceType: 'Bot',
+        meta: { project: project.id },
+        name: 'own',
+        runAsUser: false,
+      })
+    );
+    const release = await publishRelease(installBundle('test-proxy-untagged'));
+    // Stands in for an entry that came back as one of the project's own bots.
+    const readResource = Repository.prototype.readResource;
+    vi.spyOn(Repository.prototype, 'readResource').mockImplementation(async function (
+      this: Repository,
+      type,
+      id,
+      opts
+    ) {
+      return readResource.call(this, type, type === 'Bot' ? own.id : id, opts);
+    });
+
+    const res = await installAsAdmin(release);
+    expect(res.status).toBe(409);
+    expect(res.body.issue[0].details.text).toContain(`${getReferenceString(own)} was not installed by package`);
+    const memberships = await withTestContext(() =>
+      systemRepo.searchResources<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        filters: [{ code: 'profile', operator: Operator.EQUALS, value: getReferenceString(own) }],
+      })
+    );
+    expect(memberships).toHaveLength(0);
   });
 
   test('Of two racing first installs, only one records an installation', async () => {

@@ -817,13 +817,14 @@ function keepProjectSettings(resource: Resource, existing: Resource | undefined)
  * install writes. Allowed: `POST <Type>` (optionally with `ifNoneExist`) and
  * `PUT <Type>?<query>`. Refused: any other method or URL form, the project's own
  * configuration and identity types, a resource tagged as another package's, a
- * `ClientApplication` with sign-in settings or for a bot the Bundle does not ship, and
- * `ifNoneExist` on a `Bot` or `ClientApplication`. A conditional create that matches
+ * `ClientApplication` with sign-in settings, without a name of its own or for a bot the
+ * Bundle does not ship, and `ifNoneExist` on a `Bot` or `ClientApplication`. A conditional create that matches
  * returns the project's own resource, which `$install` would then commission.
  * @param bundle - The install Bundle as published.
  * @param packageId - The package being installed.
  */
 function validateInstallBundle(bundle: Bundle, packageId: string): void {
+  const clientNames = new Set<string>();
   for (const [index, entry] of (bundle.entry ?? []).entries()) {
     const { request, resource } = entry;
     const where = `Install Bundle entry ${index}`;
@@ -861,6 +862,11 @@ function validateInstallBundle(bundle: Bundle, packageId: string): void {
       );
     }
     if (resource.resourceType === 'ClientApplication') {
+      // A client's access policy is named for it, so two clients with one name would share theirs.
+      if (!resource.name || clientNames.has(resource.name)) {
+        throw new OperationOutcomeError(badRequest(`${where}: a ClientApplication must have a name of its own`));
+      }
+      clientNames.add(resource.name);
       validateInstallClient(resource, bundle, where);
     }
   }
@@ -1118,7 +1124,7 @@ async function ensureBotMembership(
     bot.identifier?.some((i) => i.system === d.bot.system && i.value === d.bot.value)
   );
   const accessPolicy = declared
-    ? createReference(await upsertInstalledPolicy(ctx, packageId, declared.bot.value as string, declared.policy))
+    ? createReference(await upsertInstalledPolicy(ctx, packageId, `bot ${declared.bot.value}`, declared.policy))
     : getDefaultAccessPolicy(ctx.project, 'Bot');
   await upsertInstalledMembership(ctx, packageId, profile, membership, accessPolicy);
 }
@@ -1182,9 +1188,13 @@ async function commissionInstalledClients(
     const policy: AccessPolicy = { resourceType: 'AccessPolicy', resource: [] };
     for (const identifier of getClientBotIdentifiers(client)) {
       const bot = written.find((r) => isBotWithIdentifier(r, identifier));
+      if (!bot) {
+        continue;
+      }
+      assertInstalled(bot, packageId);
       policy.resource?.push({
         resourceType: 'Bot',
-        criteria: `Bot?_id=${bot?.id}`,
+        criteria: `Bot?_id=${bot.id}`,
         interaction: ['read', 'search'],
         hiddenFields: ['code', 'sourceCode', 'executableCode'],
       });
