@@ -152,6 +152,26 @@ describe('PatientSummary - Allergies', () => {
     });
   });
 
+  test('Replaces a coded manifestation when its text is edited', async () => {
+    const allergy: AllergyIntolerance = {
+      resourceType: 'AllergyIntolerance',
+      id: 'peanut',
+      patient: createReference(HomerSimpson),
+      code: { text: 'Peanut' },
+      reaction: [{ severity: 'severe', manifestation: [{ coding: [{ code: 'hives' }], text: 'Hives' }] }],
+    };
+    const update = vi.spyOn(medplum, 'updateResource');
+    await setup(<Allergies patient={HomerSimpson} allergies={[allergy]} />);
+    fireEvent.click(screen.getByText('Peanut'));
+    fireEvent.change(screen.getByDisplayValue('Hives'), { target: { value: 'Itching' } });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save'));
+    });
+    expect((update.mock.calls[0][0] as AllergyIntolerance).reaction).toEqual([
+      { severity: 'severe', manifestation: [{ text: 'Itching' }] },
+    ]);
+  });
+
   test('Cannot silently remove a severe reaction by clearing its only manifestation', async () => {
     const allergy: AllergyIntolerance = {
       resourceType: 'AllergyIntolerance',

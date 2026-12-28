@@ -51,7 +51,7 @@ export function GoalDialog(props: GoalDialogProps): JSX.Element {
         ...goal,
         resourceType: 'Goal',
         lifecycleStatus: lifecycleStatus ?? 'active',
-        description: { ...goal?.description, text: description },
+        description: goal && description === goal.description?.text ? goal.description : { text: description },
         subject: goal?.subject ?? createReference(patient),
         startDate: formData.startDate || undefined,
         target: updateTargetDate(goal?.target, formData.dueDate || undefined),
@@ -83,7 +83,7 @@ export function GoalDialog(props: GoalDialogProps): JSX.Element {
           name="description"
           label="Goal"
           data-autofocus={true}
-          required={!goal?.description?.coding?.length}
+          required={!goal?.description?.coding?.length || !!goal.description.text}
           defaultValue={goal?.description?.text}
           onChange={(event) => setDescription(event.currentTarget.value || undefined)}
         />

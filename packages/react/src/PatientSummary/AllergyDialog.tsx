@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { Group, Stack, TextInput } from '@mantine/core';
-import { HTTP_HL7_ORG, addProfileToResource, createReference, isEmpty } from '@medplum/core';
+import { HTTP_HL7_ORG, addProfileToResource, createReference } from '@medplum/core';
 import type { AllergyIntolerance, Encounter, Patient } from '@medplum/fhirtypes';
 import type { JSX } from 'react';
 import { useCallback, useState } from 'react';
@@ -31,9 +31,9 @@ function updateReaction(
     return reactions;
   }
 
-  const { text: _text, ...details } = original ?? {};
-  if (text || !isEmpty(details)) {
-    manifestation.unshift({ ...details, text });
+  // New text replaces the manifestation, so a stale coding cannot contradict it.
+  if (text) {
+    manifestation.unshift({ text });
   }
   // A reaction needs at least one manifestation, even when the visible text was cleared.
   if (manifestation.length) {
@@ -50,12 +50,11 @@ export function AllergyDialog(props: AllergyDialogProps): JSX.Element {
   const firstReaction = allergy?.reaction?.[0];
   const firstManifestation = firstReaction?.manifestation?.[0];
   const [reactionText, setReactionText] = useState(firstManifestation?.text);
-  // Clearing the only manifestation would discard hidden reaction details such as severity or notes.
+  // Clearing the only manifestation would discard its coding or hidden reaction details such as severity or notes.
   const requireReactionText =
     !!firstManifestation?.text &&
-    !firstManifestation.coding?.length &&
     firstReaction?.manifestation?.length === 1 &&
-    Object.keys(firstReaction).some((key) => key !== 'manifestation');
+    (!!firstManifestation.coding?.length || Object.keys(firstReaction).some((key) => key !== 'manifestation'));
 
   const handleSubmit = useCallback(() => {
     const base =
