@@ -3,9 +3,8 @@
 // Based on https://gist.github.com/statik/f1ac9d6227d98d30c7a7cec0c83f4e64
 
 import type { MedplumInfraConfig } from '@medplum/core';
-import { aws_logs as logs, aws_wafv2 as wafv2 } from 'aws-cdk-lib';
+import { aws_logs as logs, Stack, aws_wafv2 as wafv2 } from 'aws-cdk-lib';
 import type { Construct } from 'constructs';
-import { isIP } from 'node:net';
 
 const awsManagedRules: wafv2.CfnWebACL.RuleProperty[] = [
   // Common Rule Set aligns with major portions of OWASP Core Rule Set
@@ -206,13 +205,10 @@ function buildIpBlockRules(
 ): wafv2.CfnWebACL.RuleProperty[] {
   const addresses = { IPV4: [] as string[], IPV6: [] as string[] };
   for (const address of ipAddresses ?? []) {
-    const version = isIP(address.split('/')[0]);
-    if (version === 4) {
-      addresses.IPV4.push(address.includes('/') ? address : address + '/32');
-    } else if (version === 6) {
+    if (address.includes(':')) {
       addresses.IPV6.push(address.includes('/') ? address : address + '/128');
     } else {
-      throw new Error(`Invalid wafBlockedIpAddresses entry: ${address}`);
+      addresses.IPV4.push(address.includes('/') ? address : address + '/32');
     }
   }
 
@@ -293,15 +289,25 @@ export function buildWaf(
     },
   });
 
+  if (config.wafLogFilterLabels?.length && !logGroupName) {
+    throw new Error('wafLogFilterLabels requires wafLogGroupName');
+  }
+
   if (logGroupName) {
-    let wafLogGroup: logs.ILogGroup;
-    if (config.wafLogGroupCreate) {
-      wafLogGroup = new logs.LogGroup(construct, 'WAFLogs', { logGroupName });
-    } else {
-      wafLogGroup = logs.LogGroup.fromLogGroupName(construct, 'WAFLogs', logGroupName);
+    // One log group per stack, shared by every WAF in it
+    const stack = Stack.of(construct);
+    let wafLogGroup = stack.node.tryFindChild('WAFLogs') as logs.ILogGroup | undefined;
+    if (!wafLogGroup) {
+      wafLogGroup = config.wafLogGroupCreate
+        ? new logs.LogGroup(stack, 'WAFLogs', { logGroupName })
+        : logs.LogGroup.fromLogGroupName(stack, 'WAFLogs', logGroupName);
     }
 
-    const wafLogging = new wafv2.CfnLoggingConfiguration(construct, 'WAFLoggingConfiguration', {
+    // Keep the original ID for the first WAF in a construct so existing logging configurations are not replaced
+    const loggingId = construct.node.tryFindChild('WAFLoggingConfiguration')
+      ? `${id}LoggingConfiguration`
+      : 'WAFLoggingConfiguration';
+    const wafLogging = new wafv2.CfnLoggingConfiguration(construct, loggingId, {
       resourceArn: waf.attrArn,
       logDestinationConfigs: [wafLogGroup.logGroupArn],
       loggingFilter: buildLoggingFilter(config.wafLogFilterLabels),

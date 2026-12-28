@@ -872,12 +872,20 @@ describe('Infra', () => {
     const config = await normalizeInfraConfig({
       ...baseConfig,
       stackName: 'MedplumWafLogFilterStack',
+      mtlsDomainName: 'mtls.medplum.com',
+      mtlsSslCertArn: 'arn:aws:acm:us-east-1:647991932601:certificate/19d85245-0a1d-4bf5-9789-23082b1a15fc',
       wafLogGroupName: 'aws-waf-logs-medplum',
+      wafLogGroupCreate: true,
       wafLogFilterLabels: ['awswaf:managed:aws:anonymous-ip-list:AnonymousIPList'],
     } as unknown as MedplumSourceInfraConfig);
     const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
 
-    template.resourceCountIs('AWS::WAFv2::LoggingConfiguration', 3);
+    expect(
+      Object.keys(
+        template.findResources('AWS::Logs::LogGroup', { Properties: { LogGroupName: 'aws-waf-logs-medplum' } })
+      )
+    ).toHaveLength(1);
+    template.resourceCountIs('AWS::WAFv2::LoggingConfiguration', 4);
     template.allResourcesProperties('AWS::WAFv2::LoggingConfiguration', {
       LoggingFilter: {
         DefaultBehavior: 'DROP',
@@ -903,12 +911,14 @@ describe('Infra', () => {
     } as unknown as MedplumSourceInfraConfig);
     expect(() => new MedplumStack(new App(), unknownRule)).toThrow('Unknown wafBlockRules: NotARuleGroup');
 
-    const invalidIp = await normalizeInfraConfig({
+    const labelsWithoutLogGroup = await normalizeInfraConfig({
       ...baseConfig,
-      stackName: 'MedplumWafInvalidIpStack',
-      wafBlockedIpAddresses: ['not-an-ip'],
+      stackName: 'MedplumWafLabelsWithoutLogGroupStack',
+      wafLogFilterLabels: ['awswaf:managed:aws:anonymous-ip-list:AnonymousIPList'],
     } as unknown as MedplumSourceInfraConfig);
-    expect(() => new MedplumStack(new App(), invalidIp)).toThrow('Invalid wafBlockedIpAddresses entry: not-an-ip');
+    expect(() => new MedplumStack(new App(), labelsWithoutLogGroup)).toThrow(
+      'wafLogFilterLabels requires wafLogGroupName'
+    );
   });
 
   test('No storage lifecycle rules without storageBotInputExpirationDays', async () => {
