@@ -23,6 +23,7 @@
     "core-js-pure": false,
     "cpu-features": false,
     "esbuild": false,
+    "fsevents": false,
     "hugo-bin": true,
     "msgpackr-extract": false,
     "protobufjs": false,
