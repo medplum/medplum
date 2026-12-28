@@ -434,7 +434,7 @@ const adminNoCreateInteractions: AccessPolicyResource['interaction'] = [
  * @param accessPolicy - The existing access policy.
  * @returns Updated access policy with all project admin rules applied.
  */
-function applyProjectAdminAccessPolicy(
+export function applyProjectAdminAccessPolicy(
   project: Project,
   membership: ProjectMembership,
   accessPolicy: PopulatedAccessPolicy
