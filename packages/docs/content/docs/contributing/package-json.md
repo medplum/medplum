@@ -82,6 +82,7 @@ The `allowScripts` field in the root `package.json` records the decision for eac
 
 - `"name": false` denies the scripts of every version of the package. Use it when the runtime does not use what the script makes. For example, the package already ships prebuilt binaries for the platforms that Medplum supports, or the script only prints a message.
 - `"name@1.2.3": true` allows the scripts of one exact version. A version upgrade removes the approval, so each new version needs a new review.
+- `"hugo-bin": true` is the one unpinned approval. It releases with nearly every Hugo release, and its script only downloads the Hugo binary from GitHub releases, which a review of the script cannot vet.
 
 The root `.npmrc` sets `strict-allow-scripts=true`. If a dependency has an install script that `allowScripts` does not cover, `npm ci` and `npm i` fail with `ESTRICTALLOWSCRIPTS`. This applies on developer machines and in CI.
 
