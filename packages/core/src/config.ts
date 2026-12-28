@@ -121,6 +121,8 @@ export interface MedplumSourceInfraConfig {
   wafBlockRules?: ValueOrExternalSecret<string>[];
   /** IP addresses or CIDR ranges to block on every WAF. */
   wafBlockedIpAddresses?: ValueOrExternalSecret<string>[];
+  /** Log only blocked requests and requests with one of these WAF labels, e.g. `awswaf:managed:aws:anonymous-ip-list:AnonymousIPList`. */
+  wafLogFilterLabels?: ValueOrExternalSecret<string>[];
   additionalContainers?: {
     name: ValueOrExternalSecret<string>;
     image: ValueOrExternalSecret<string>;
@@ -310,6 +312,7 @@ export interface MedplumInfraConfig {
   wafLogGroupCreate?: boolean;
   wafBlockRules?: string[];
   wafBlockedIpAddresses?: string[];
+  wafLogFilterLabels?: string[];
   blockedEmailDomains?: string;
   additionalContainers?: {
     name: string;

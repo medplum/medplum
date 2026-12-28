@@ -868,6 +868,33 @@ describe('Infra', () => {
     }
   });
 
+  test('wafLogFilterLabels', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumWafLogFilterStack',
+      wafLogGroupName: 'aws-waf-logs-medplum',
+      wafLogFilterLabels: ['awswaf:managed:aws:anonymous-ip-list:AnonymousIPList'],
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    template.resourceCountIs('AWS::WAFv2::LoggingConfiguration', 3);
+    template.allResourcesProperties('AWS::WAFv2::LoggingConfiguration', {
+      LoggingFilter: {
+        DefaultBehavior: 'DROP',
+        Filters: [
+          {
+            Behavior: 'KEEP',
+            Requirement: 'MEETS_ANY',
+            Conditions: [
+              { ActionCondition: { Action: 'BLOCK' } },
+              { LabelNameCondition: { LabelName: 'awswaf:managed:aws:anonymous-ip-list:AnonymousIPList' } },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
   test('Invalid WAF block config', async () => {
     const unknownRule = await normalizeInfraConfig({
       ...baseConfig,

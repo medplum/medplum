@@ -244,6 +244,25 @@ function buildIpBlockRules(
 }
 
 /**
+ * Builds a logging filter that keeps blocked requests and requests with any of the given labels.
+ * @param labels - Fully qualified WAF label names.
+ * @returns The CloudFormation logging filter, or undefined to log all requests.
+ */
+function buildLoggingFilter(labels: string[] | undefined): Record<string, unknown> | undefined {
+  if (!labels?.length) {
+    return undefined;
+  }
+  const conditions: Record<string, unknown>[] = [{ ActionCondition: { Action: 'BLOCK' } }];
+  for (const label of labels) {
+    conditions.push({ LabelNameCondition: { LabelName: label } });
+  }
+  return {
+    DefaultBehavior: 'DROP',
+    Filters: [{ Behavior: 'KEEP', Requirement: 'MEETS_ANY', Conditions: conditions }],
+  };
+}
+
+/**
  * Builds a WAF.
  * @param construct - The CDK construct scope.
  * @param id - The ID of the WAF configuration.
@@ -285,6 +304,7 @@ export function buildWaf(
     const wafLogging = new wafv2.CfnLoggingConfiguration(construct, 'WAFLoggingConfiguration', {
       resourceArn: waf.attrArn,
       logDestinationConfigs: [wafLogGroup.logGroupArn],
+      loggingFilter: buildLoggingFilter(config.wafLogFilterLabels),
     });
     wafLogging.addDependency(waf);
   }

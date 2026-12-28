@@ -133,6 +133,10 @@ Optional list of AWS managed rule groups to switch from "count" to "block" on ev
 
 Optional list of IP addresses or CIDR ranges to block on every WAF, such as `["203.0.113.4", "2001:db8::/32"]`. Addresses without a prefix length block a single address. The list is managed as WAF IP Sets, one per IP version, and is evaluated before all other WAF rules, including the IP allow lists.
 
+### wafLogFilterLabels
+
+Optional list of WAF labels, such as `["awswaf:managed:aws:amazon-ip-list:AWSManagedIPReputationList"]`, that limits WAF logging to requests that were blocked or that have one of these labels. Requires `wafLogGroupName`. Labels must be fully qualified; see the [AWS managed rule groups list](https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-list.html) for the labels each rule adds. Use this to measure what a counting rule group would block without logging every request. By default, all requests are logged.
+
 ### storageBotInputExpirationDays
 
 Optional number of days after which bot inputs written by the server [`storeBotInput`](/docs/self-hosting/server-config#storebotinput) setting are deleted. When set, the storage bucket gets lifecycle rules scoped to the `bot/` prefix; other objects, such as Binary content, are unaffected. Because the bucket is versioned, the expired version is permanently removed one day after expiration. By default, bot inputs are kept indefinitely.
