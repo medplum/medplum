@@ -121,9 +121,10 @@ export async function deployBot(
   if (code) {
     const contentType = ContentType.JAVASCRIPT;
 
-    // Create a Binary for the executable code
+    // Create a Binary for the executable code, in the bot's project: a super admin may be deploying from another one
     const binary = await repo.createResource<Binary>({
       resourceType: 'Binary',
+      meta: { project: bot.meta?.project },
       contentType,
     });
     await getBinaryStorage().writeBinary(binary, filename, contentType, Readable.from(code));
