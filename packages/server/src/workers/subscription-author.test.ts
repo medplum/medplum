@@ -211,6 +211,28 @@ describe('Subscription author read access', () => {
       expect(await deliver(user, subscription)).toMatchObject({ id: user.id });
     }));
 
+  test.each<[string, (project: WithId<Project>, membership: WithId<ProjectMembership>) => Promise<unknown>]>([
+    ['deactivated', (_, membership) => systemRepo.updateResource({ ...membership, active: false })],
+    ['in a deleted project', (project) => systemRepo.deleteResource('Project', project.id)],
+  ])('Delivers to a super admin who also has a membership that is %s', (_, change) =>
+    withTestContext(async () => {
+      const { project } = await setup([{ resourceType: '*' }]);
+      const stale = await createTestProject({ superAdmin: true, withClient: true, withRepo: true });
+      const subscription = await subscribe(stale.repo, 'User', { meta: { project: project.id } });
+      await change(stale.project, stale.membership);
+      // Created last, so that the lookup reaches the stale membership first
+      const { project: activeProject } = await createTestProject({ superAdmin: true });
+      await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(activeProject),
+        user: stale.membership.user,
+        profile: stale.membership.profile,
+      });
+      const user = await createUser(project);
+      expect(await deliver(user, subscription)).toMatchObject({ id: user.id });
+    })
+  );
+
   test('Applies to Bot endpoints', () =>
     withTestContext(async () => {
       const lambda = mockClient(LambdaClient);
