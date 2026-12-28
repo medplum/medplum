@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { allOk, badRequest, projectAdminResourceTypes, protectedResourceTypes } from '@medplum/core';
+import {
+  allOk,
+  badRequest,
+  getReferenceString,
+  projectAdminResourceTypes,
+  protectedResourceTypes,
+} from '@medplum/core';
 import type { Binary, Bot, Bundle, Package, Project, ProjectMembership } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import type { PackageManifest } from '@medplum/package-types';
@@ -517,6 +523,22 @@ describe('CLI Marketplace packages', () => {
       expect(after.artifactDigest).not.toBe(before.artifactDigest);
     });
 
+    test('changes the artifact digest with the target', async () => {
+      // A data-only package has no bot runtime to tell its targets apart.
+      const { manifest } = evaluateManifestSource(DATA_ONLY_MANIFEST);
+      mkdirSync(join(packageDir, 'data'));
+      writeFileSync(
+        join(packageDir, 'data', 'seed.json'),
+        JSON.stringify({ resourceType: 'Bundle', type: 'transaction' })
+      );
+      const digests = new Set<string | undefined>();
+      for (const target of ['staging', 'production'] as const) {
+        const summary = await publishPackage(medplum, manifest as PackageManifest, packageDir, target, { force: true });
+        digests.add(summary.artifactDigest);
+      }
+      expect(digests.size).toBe(2);
+    });
+
     test('fails when the compiled bot code is missing', async () => {
       rmSync(join(packageDir, 'dist', 'bots', 'demo-impl.js'));
       await expect(main(['node', 'index.js', 'package', 'publish', packageDir, '--apply'])).rejects.toThrow(
@@ -881,6 +903,11 @@ describe('CLI Marketplace packages', () => {
       expect(installBinary.meta?.project).toBe(catalog.id);
       const questionnaireBinary = await medplum.readResource('Binary', summary.configQuestionnaireBinaryId as string);
       expect(questionnaireBinary.meta?.project).toBe(catalog.id);
+      // The copy the install applies, tags included.
+      const questionnaire = JSON.parse(Buffer.from(questionnaireBinary.data as string, 'base64').toString('utf8'));
+      const bundle: Bundle = JSON.parse(Buffer.from(installBinary.data as string, 'base64').toString('utf8'));
+      expect(questionnaire.meta.tag).toContainEqual({ system: 'https://medplum.com/package-config', code: 'demo' });
+      expect(bundle.entry?.map((e) => e.resource)).toContainEqual(questionnaire);
 
       const audit = await medplum.searchOne('AuditEvent', {});
       expect(audit?.meta?.project).toBe(catalog.id);
@@ -896,6 +923,10 @@ describe('CLI Marketplace packages', () => {
       expect(processError).toHaveBeenCalledWith(expect.stringContaining('binary storage unavailable'));
       // A deployed impl bot would make this version published, so that only --force could retry it.
       expect(post.mock.calls.map(([, body]) => body.resourceType)).toEqual(['Binary', 'AuditEvent']);
+      // The Binary is left behind empty, and nothing else points at it.
+      const [leftBehind] = await medplum.searchResources('Binary');
+      const audit = await medplum.searchOne('AuditEvent', {});
+      expect(audit?.entity?.map((e) => e.what?.reference)).toContain(getReferenceString(leftBehind));
     });
 
     describe('already-published impl bots', () => {

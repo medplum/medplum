@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
   Bot,
+  BundleEntryRequest,
   ClientApplication,
   OperationDefinition,
   Questionnaire,
@@ -564,7 +565,7 @@ describe('buildPackage', () => {
       return { resourceType: 'Questionnaire', status: 'active', ...overrides };
     }
 
-    function buildWith(config: Questionnaire, data: Resource): BuildArtifacts {
+    function buildWith(config: Questionnaire, data: Resource, request?: BundleEntryRequest): BuildArtifacts {
       const packageDir = mkdtempSync(join(tmpdir(), 'pkg-config-and-data-'));
       mkdirSync(join(packageDir, 'data'));
       writeFileSync(join(packageDir, 'config-questionnaire.json'), JSON.stringify(config));
@@ -573,7 +574,7 @@ describe('buildPackage', () => {
         JSON.stringify({
           resourceType: 'Bundle',
           type: 'transaction',
-          entry: [{ resource: data, request: { method: 'POST', url: data.resourceType } }],
+          entry: [{ resource: data, request: request ?? { method: 'POST', url: data.resourceType } }],
         })
       );
       const withConfig = { ...dataManifest, configQuestionnaire: './config-questionnaire.json' };
@@ -596,10 +597,24 @@ describe('buildPackage', () => {
       );
     });
 
-    it('refuses a data Questionnaire that asks for a secret, even in a group', () => {
-      const asking = questionnaire({ item: [{ linkId: 'group', type: 'group', item: [secretItem('ACME_KEY')] }] });
-      expect(() => buildWith(questionnaire({ url: CONFIG_URL }), asking)).toThrow(
-        'data bundle data/seed.json entry[0] is a Questionnaire that flags item ACME_KEY as a package secret'
+    const asking = questionnaire({
+      id: 'asking',
+      item: [{ linkId: 'group', type: 'group', item: [secretItem('ACME_KEY')] }],
+    });
+
+    it.each<[string, Resource]>([
+      ['a data Questionnaire', asking],
+      ['a contained Questionnaire', { resourceType: 'PlanDefinition', status: 'active', contained: [asking] }],
+    ])('refuses %s that asks for a secret', (_, data) => {
+      expect(() => buildWith(questionnaire({ url: CONFIG_URL }), data)).toThrow(
+        'data bundle data/seed.json entry[0] flags a package secret'
+      );
+    });
+
+    it('refuses a config Questionnaire that asks for a secret in a contained one', () => {
+      const intake = questionnaire({ url: 'https://example.com/Questionnaire/intake' });
+      expect(() => buildWith(questionnaire({ url: CONFIG_URL, contained: [asking] }), intake)).toThrow(
+        'configQuestionnaire flags a package secret in a contained resource'
       );
     });
 
@@ -608,6 +623,17 @@ describe('buildPackage', () => {
       ['name', questionnaire({ title: 'Setup' }), questionnaire({ name: 'Setup' })],
     ])('refuses a data Questionnaire its upsert would match by %s', (key, config, data) => {
       expect(() => buildWith(config, data)).toThrow(`configQuestionnaire has the same ${key} as a Questionnaire`);
+    });
+
+    it.each<[string, BundleEntryRequest]>([
+      ['url', { method: 'PUT', url: `Questionnaire?url=${encodeURIComponent(CONFIG_URL)}` }],
+      ['url', { method: 'POST', url: 'Questionnaire', ifNoneExist: `url=${CONFIG_URL}` }],
+      ['name', { method: 'PUT', url: 'Questionnaire?name:exact=Setup' }],
+    ])('refuses a data Questionnaire whose request looks up the config by %s', (key, request) => {
+      const intake = questionnaire({ url: 'https://example.com/Questionnaire/intake', name: 'Intake' });
+      expect(() => buildWith(questionnaire({ url: CONFIG_URL, name: 'Setup' }), intake, request)).toThrow(
+        `looks up the configQuestionnaire by ${key}`
+      );
     });
 
     it.each(RESERVED_SECRET_NAMES)('may not declare %s as a secret', (name) => {

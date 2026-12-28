@@ -424,6 +424,11 @@ function buildConfigQuestionnaireEntry(
       );
     }
   }
+  if (flagsSecret(questionnaire.contained)) {
+    throw new Error(
+      'configQuestionnaire flags a package secret in a contained resource, which an install never reads.'
+    );
+  }
   checkConfigQuestionnaireKey(questionnaire, dataEntries);
   const conditional = questionnaire.url
     ? `url=${encodeURIComponent(questionnaire.url)}`
@@ -443,12 +448,29 @@ function configQuestionnaireName(questionnaire: Questionnaire): string {
 function checkConfigQuestionnaireKey(config: Questionnaire, dataEntries: BundleEntry[]): void {
   const key = config.url ? 'url' : 'name';
   const value = config.url || configQuestionnaireName(config);
-  for (const { resource } of dataEntries) {
-    if (resource?.resourceType === 'Questionnaire' && resource[key] === value) {
+  for (const { resource, request } of dataEntries) {
+    if (resource?.resourceType !== 'Questionnaire') {
+      continue;
+    }
+    if (resource[key] === value) {
       throw new Error(
         `configQuestionnaire has the same ${key} as a Questionnaire in artifacts.data.bundles (${value}); ` +
           'give each its own, or installing one would overwrite the other.'
       );
+    }
+    // Whatever its own url and name, an entry that looks up the config's would match it once it is installed.
+    const query = new URLSearchParams(request?.ifNoneExist ?? request?.url.slice(request.url.indexOf('?') + 1));
+    for (const [param, wanted] of query) {
+      const target = param.split(':')[0];
+      if (
+        (target === 'url' && wanted === config.url) ||
+        (target === 'name' && wanted === configQuestionnaireName(config))
+      ) {
+        throw new Error(
+          `A Questionnaire in artifacts.data.bundles looks up the configQuestionnaire by ${target} (${wanted}); ` +
+            'make its request match only itself, or an install could overwrite one with the other.'
+        );
+      }
     }
   }
 }
@@ -543,15 +565,17 @@ function checkNotConfig(resource: Resource, where: string): void {
         "manifest's configQuestionnaire."
     );
   }
-  if (resource.resourceType === 'Questionnaire') {
-    const [secret] = secretItems(resource.item);
-    if (secret) {
-      throw new Error(
-        `${where} is a Questionnaire that flags item ${secret.linkId} as a package secret, but only answers to the ` +
-          "manifest's configQuestionnaire are stored as secrets. Declare it there instead."
-      );
-    }
+  if (flagsSecret(resource)) {
+    throw new Error(
+      `${where} flags a package secret, but only answers to the manifest's configQuestionnaire are stored as secrets. ` +
+        'Declare it there instead.'
+    );
   }
+}
+
+// Looks at any depth, so that a contained Questionnaire counts too.
+function flagsSecret(value: unknown): boolean {
+  return !!JSON.stringify(value)?.includes(PACKAGE_SECRET_EXT);
 }
 
 function readConfigQuestionnaire(packageDir: string, configPath: string | undefined): Questionnaire | undefined {

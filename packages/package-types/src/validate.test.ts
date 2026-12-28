@@ -241,6 +241,15 @@ describe('validateManifestObject', () => {
     expect(errorCodes(m)).toEqual(['client-without-binding']);
   });
 
+  it('flags two clientApplications with one name', () => {
+    const m = baseManifest();
+    m.artifacts.consumer.clientApplications = [
+      { identifier: 'demo-client', name: 'Demo Client', bindings: ['demo-webhook'] },
+      { identifier: 'other-client', name: 'Demo Client', bindings: ['demo-webhook'] },
+    ];
+    expect(errorCodes(m)).toEqual(['client-name-duplicate']);
+  });
+
   it('flags a clientApplication binding to a provider-facing proxy rather than a webhook', () => {
     const m = baseManifest();
     // The identifier exists, so it is not a typo — but a webhook client has no

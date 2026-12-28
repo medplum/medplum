@@ -17,6 +17,7 @@ import {
   botIdentifierSystem,
   buildPackage,
   getImplBots,
+  PACKAGE_CONFIG_TAG_SYSTEM,
   PACKAGE_IDENTIFIER_SYSTEM,
   PACKAGE_IMPL_PROJECT_IDENTIFIER_SYSTEM,
   PACKAGE_IMPL_PROJECT_SETTING,
@@ -241,22 +242,28 @@ async function runPublish(
     console.log(`catalog project: Project/${catalogProject}`);
   }
 
-  const binary = await uploadInstallBundle(medplum, artifacts, installBundleJson, catalogProject);
-  summary.binaryId = binary.id;
+  const filePrefix = `${artifacts.packageId}-${artifacts.version}`;
+  const binary = await uploadJson(medplum, installBundleJson, `${filePrefix}-install.json`, catalogProject, (id) => {
+    summary.binaryId = id;
+  });
   console.log(`install Bundle uploaded as Binary/${binary.id}`);
 
-  // Uploaded here rather than inside registerRelease so it reaches the summary —
-  // and therefore the AuditEvent — before anything that can throw. A Binary
-  // created inside the failing call would be an orphan with nothing recording it.
-  const questionnaireBinaryRef = await uploadConfigQuestionnaire(
-    medplum,
-    manifest,
-    artifacts,
-    packageDir,
-    catalogProject
-  );
-  if (questionnaireBinaryRef) {
-    summary.configQuestionnaireBinaryId = questionnaireBinaryRef.split('/')[1];
+  // The entry the install applies, rather than the package's file, so that the two cannot differ.
+  const config = artifacts.installBundle.entry?.find((e) =>
+    e.resource?.meta?.tag?.some((tag) => tag.system === PACKAGE_CONFIG_TAG_SYSTEM)
+  )?.resource;
+  let questionnaireBinaryRef: string | undefined;
+  if (config) {
+    const uploaded = await uploadJson(
+      medplum,
+      JSON.stringify(config),
+      `${filePrefix}-config-questionnaire.json`,
+      catalogProject,
+      (id) => {
+        summary.configQuestionnaireBinaryId = id;
+      }
+    );
+    questionnaireBinaryRef = getReferenceString(uploaded);
     console.log(`config Questionnaire uploaded as ${questionnaireBinaryRef}`);
   }
 
@@ -610,38 +617,39 @@ function readImplBotCode(packageDir: string, def: ImplBot): string {
   return readFileSync(file, 'utf8');
 }
 
-// Uploads the customer-side install Bundle as a Binary for the release to reference.
-async function uploadInstallBundle(
+/**
+ * Uploads FHIR JSON as a Binary for the release to reference.
+ *
+ * `createBinary()` streams to the caller's own project, so it cannot place content in a separate catalog project. An
+ * update keeps the project a Binary already has, so this creates an empty one there and streams the content into it.
+ * Sending the content inline would cap it at the server's `base64BinaryMaxBytes`, 1 MB by default.
+ * @param medplum - Super-admin client.
+ * @param content - The JSON to upload.
+ * @param filename - Name for the file, where the server keeps one.
+ * @param catalogProject - The catalog project, if it is not the caller's own.
+ * @param onCreated - Called with the id as soon as the Binary exists, so that the AuditEvent of a publish whose upload
+ * then fails names the Binary it left behind.
+ * @returns The Binary.
+ */
+async function uploadJson(
   medplum: MedplumClient,
-  artifacts: BuildArtifacts,
-  installBundleJson: string,
-  catalogProject?: string
-): Promise<WithId<Binary>> {
-  if (catalogProject) {
-    return createBinaryInProject(medplum, catalogProject, installBundleJson, 'application/fhir+json');
-  }
-  return medplum.createBinary({
-    data: installBundleJson,
-    contentType: 'application/fhir+json',
-    filename: `${artifacts.packageId}-${artifacts.version}-install.json`,
-  });
-}
-
-// createBinary() streams to the caller's own project, so it cannot place content
-// in a separate catalog project. An update keeps the project a Binary already has,
-// so this creates an empty one there and streams the content into it. Sending the
-// content inline would cap it at the server's `base64BinaryMaxBytes`, 1 MB by default.
-async function createBinaryInProject(
-  medplum: MedplumClient,
-  projectId: string,
   content: string,
-  contentType: string
+  filename: string,
+  catalogProject: string | undefined,
+  onCreated: (binaryId: string) => void
 ): Promise<WithId<Binary>> {
+  const contentType = 'application/fhir+json';
+  if (!catalogProject) {
+    const uploaded = await medplum.createBinary({ data: content, contentType, filename });
+    onCreated(uploaded.id);
+    return uploaded;
+  }
   const binary = await medplum.createResource<Binary>({
     resourceType: 'Binary',
-    meta: { project: projectId },
+    meta: { project: catalogProject },
     contentType,
   });
+  onCreated(binary.id);
   await medplum.put(medplum.fhirUrl('Binary', binary.id), content, contentType);
   return binary;
 }
@@ -673,7 +681,7 @@ function sha256Digest(content: string): string {
 }
 
 /**
- * Digests the release's artifacts: the install Bundle, the consumer bots' access
+ * Digests the release's artifacts: its target, the install Bundle, the consumer bots' access
  * policies, the setup bot, and every impl bot's compiled code and run settings,
  * keyed by versioned identifier so the digest is order-independent.
  *
@@ -705,6 +713,7 @@ function computeArtifactDigest(
     };
   }
   const canonical = JSON.stringify({
+    target: artifacts.target,
     installBundle: installBundleDigest,
     implBots: Object.fromEntries(Object.entries(bots).sort(([a], [b]) => a.localeCompare(b))),
     botAccessPolicies: artifacts.botAccessPolicies,
@@ -1050,36 +1059,4 @@ async function upsertByIdentifier(
   }
   const created: IdentifiedResource = await medplum.post(medplum.fhirUrl(resourceType), body);
   return created;
-}
-
-// Uploads the package's config Questionnaire as a Binary; returns its reference.
-async function uploadConfigQuestionnaire(
-  medplum: MedplumClient,
-  manifest: PackageManifest,
-  artifacts: BuildArtifacts,
-  packageDir: string,
-  catalogProject?: string
-): Promise<string | undefined> {
-  if (!manifest.configQuestionnaire) {
-    return undefined;
-  }
-  const file = resolveWithinPackage(packageDir, manifest.configQuestionnaire, 'configQuestionnaire');
-  if (!existsSync(file)) {
-    throw new Error(`configQuestionnaire not found at ${file}`);
-  }
-  if (catalogProject) {
-    const created = await createBinaryInProject(
-      medplum,
-      catalogProject,
-      readFileSync(file, 'utf8'),
-      'application/fhir+json'
-    );
-    return getReferenceString(created);
-  }
-  const binary = await medplum.createBinary({
-    data: readFileSync(file, 'utf8'),
-    contentType: 'application/fhir+json',
-    filename: `${artifacts.packageId}-${artifacts.version}-config-questionnaire.json`,
-  });
-  return binary.id ? getReferenceString(binary) : undefined;
 }

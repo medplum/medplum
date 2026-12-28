@@ -653,8 +653,19 @@ function checkClientApplications(
   proxyIdentifiers: Set<string>,
   webhookIdentifiers: Set<string>
 ): void {
+  const names = new Set<string>();
   for (const [i, ca] of (consumer.clientApplications ?? []).entries()) {
     const path = `artifacts.consumer.clientApplications[${i}]`;
+    if (names.has(ca.name)) {
+      ctx.issues.push(
+        err(
+          'client-name-duplicate',
+          `duplicate clientApplication name "${ca.name}". An install finds a client by its name, so each needs its own.`,
+          `${path}.name`
+        )
+      );
+    }
+    names.add(ca.name);
     if (!ca.bindings?.length) {
       ctx.issues.push(
         err(
