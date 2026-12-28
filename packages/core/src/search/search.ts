@@ -583,6 +583,10 @@ export function formatSearchQuery(definition: SearchRequest): string {
     params.push('_total=' + definition.total);
   }
 
+  if (definition.summary !== undefined) {
+    params.push('_summary=' + definition.summary);
+  }
+
   if (definition.types && definition.types.length > 0) {
     params.push('_type=' + definition.types.join(','));
   }
