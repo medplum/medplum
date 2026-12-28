@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { ContentType } from '@medplum/core';
+import { ContentType, DEFAULT_MAX_SEARCH_COUNT } from '@medplum/core';
 import type { Request, Response } from 'express';
 import type { JSONSchema4 } from 'json-schema';
 import type {
@@ -292,6 +292,10 @@ const OPERATION_OUTCOME_EXAMPLE = {
 const SEARCH_BUNDLE_EXAMPLE = {
   resourceType: 'Bundle',
   type: 'searchset',
+  link: [
+    { relation: 'self', url: 'https://api.medplum.com/fhir/R4/Patient?_count=1' },
+    { relation: 'next', url: 'https://api.medplum.com/fhir/R4/Patient?_count=1&_offset=1' },
+  ],
   entry: [{ fullUrl: 'Patient/' + SAVED_PATIENT_EXAMPLE.id, resource: SAVED_PATIENT_EXAMPLE }],
 };
 
@@ -326,6 +330,27 @@ function buildParameters(resourceTypes: string[]): Record<string, ParameterObjec
       style: 'form',
       explode: true,
       schema: { type: 'object', additionalProperties: { type: 'string' } },
+    },
+    count: {
+      name: '_count',
+      in: 'query',
+      description: 'Page size, up to ' + DEFAULT_MAX_SEARCH_COUNT,
+      required: false,
+      schema: { type: 'integer', minimum: 0 },
+    },
+    offset: {
+      name: '_offset',
+      in: 'query',
+      description: 'Number of results to skip',
+      required: false,
+      schema: { type: 'integer', minimum: 0 },
+    },
+    cursor: {
+      name: '_cursor',
+      in: 'query',
+      description: 'Opaque pagination cursor, taken from the next link of the previous page',
+      required: false,
+      schema: { type: 'string' },
     },
     ifMatch: {
       name: 'If-Match',
@@ -391,9 +416,16 @@ function buildBatchPath(): OperationObject {
 function buildSearchPath(): OperationObject {
   return {
     summary: 'Search',
-    description: 'Search',
+    description:
+      'Search. Results are paginated: request the URL of the Bundle link with relation "next" to get the next page, until there is no next link.',
     operationId: 'search',
-    parameters: [parameterRef('resourceType'), parameterRef('criteria')],
+    parameters: [
+      parameterRef('resourceType'),
+      parameterRef('criteria'),
+      parameterRef('count'),
+      parameterRef('offset'),
+      parameterRef('cursor'),
+    ],
     responses: {
       '200': fhirResponse('Success', 'Bundle', SEARCH_BUNDLE_EXAMPLE),
     },
@@ -488,7 +520,7 @@ function buildReadHistoryPath(): OperationObject {
     summary: 'Read Resource History',
     description: 'Read Resource History, newest first, including deletes. Retained until the resource is expunged.',
     operationId: 'readResourceHistory',
-    parameters: [parameterRef('resourceType'), parameterRef('id')],
+    parameters: [parameterRef('resourceType'), parameterRef('id'), parameterRef('count'), parameterRef('offset')],
     responses: {
       '200': fhirResponse('Success', 'Bundle', {
         resourceType: 'Bundle',

@@ -33,7 +33,7 @@ The **biopharmaceutical product lifecycle is full of repetitive workflows**, man
 Gathering US Core compliant FHIR data, as well as data tagged with [common ontologies](/docs/terminology) such as LOINC, SNOMED, RxNorm and MedDRA is useful study data capture.  In this [this intake demo](https://github.com/medplum/medplum/tree/main/examples/medplum-patient-intake-demo) a Google Forms for FHIR-like workflow is used to generate those high fidelity datasets.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/W1zvBiLZIOM?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/W1zvBiLZIOM?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### Read Patient Consented Data from EPIC
@@ -41,7 +41,7 @@ Gathering US Core compliant FHIR data, as well as data tagged with [common ontol
 EPIC supports gathering patient data with the patient's consent.  Here is a video demonstration of reading from the datastore.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/r35OyzcpIaY?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/r35OyzcpIaY?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### NIH Forms Library
@@ -49,13 +49,13 @@ EPIC supports gathering patient data with the patient's consent.  Here is a vide
 The NIH provides a free forms library, these are tagged with standard ontologies.  This video shows how to use it, and refers to the [questionnaire tutorial](/docs/questionnaires/basic-tutorial).
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/E5gttZwr2mk?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/E5gttZwr2mk?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 This demo shows embedded FHIR questionnaires in a patient-facing application, enabling standard data capture.  The sample application shown here is [Foomedical](https://foomedical.com/), the source code for which can be found [on Github](https://github.com/medplum/medplum/tree/main/examples/foomedical).
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/umrn4X8QJsY?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/umrn4X8QJsY?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 ### Flexpa: Consents and Claims Data Access
@@ -63,11 +63,11 @@ This demo shows embedded FHIR questionnaires in a patient-facing application, en
 This Flexpa demo shows the process of adding Flexpa data to your application.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/3Kb1UP510KQ?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/3Kb1UP510KQ?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>
 
 This demo shows the Medplum/Flexpa integration to load consented patient data into the datastore for use in research or other workflows.
 
 <div class="responsive-iframe-wrapper">
-  <iframe src="https://www.youtube.com/embed/7yZzEneJsAA?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/7yZzEneJsAA?start=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
 </div>

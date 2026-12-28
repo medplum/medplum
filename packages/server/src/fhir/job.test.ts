@@ -8,7 +8,7 @@ import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import { runInAuthenticatedContext } from '../context';
-import { addTestUser, createTestProject, waitForAsyncJob, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, waitForAsyncJob, withTestContext } from '../test.setup';
 import { AsyncJobExecutor } from './operations/utils/asyncjobexecutor';
 import { getProjectSystemRepo } from './repo';
 
@@ -183,8 +183,8 @@ describe('Job status', () => {
     );
     expect(job.requester?.reference).toStrictEqual(getReferenceString(client));
     await exec.completeJob();
-    const otherMember = await addTestUser(project);
-    const binaryReader = await addTestUser(project);
+    const otherMember = await addTestClient(project);
+    const binaryReader = await addTestClient(project);
     const binary = await (
       await getProjectSystemRepo(project)
     ).createResource<Binary>({
@@ -216,7 +216,7 @@ describe('Job status', () => {
           asyncJobId: job.id,
           projectId: project.id,
           requester: getReferenceString(client),
-          reader: getReferenceString(member.profile),
+          reader: getReferenceString(member.client),
           suppressed: 0,
         }))
       );

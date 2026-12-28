@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { WithId } from '@medplum/core';
-import { ContentType, createReference, getReferenceString } from '@medplum/core';
+import { ContentType, createReference, getReferenceString, resolveId } from '@medplum/core';
 import type { Binary, DicomInstance, DicomSeries, DicomStudy, Patient, Reference } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
+import { Worker } from 'bullmq';
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { initAppServices, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
@@ -14,8 +16,8 @@ import { getTestProjectSystemRepo } from '../fhir/repository/test-utils';
 import { getLogger } from '../logger';
 import { getBinaryStorage } from '../storage/loader';
 import { createTestProject, streamToString, withTestContext } from '../test.setup';
-import type { DicomJobData } from './dicom';
-import { addDicomJobs, execDicomJob, getDicomQueue, initDicomWorker } from './dicom';
+import type { DicomJobData, DicomStudyJobData } from './dicom';
+import { addDicomJobs, execDicomJob, execDicomStudyJob, getDicomQueue, initDicomWorker } from './dicom';
 import { queueRegistry } from './utils';
 
 let mockReadResult: { meta?: Record<string, unknown>; dict?: Record<string, unknown> };
@@ -150,14 +152,15 @@ describe('DICOM Worker', () => {
     await expect(execDicomJob(createJob(instance.id))).resolves.toBeUndefined();
   });
 
-  test('execDicomJob skips instance without metadata', async () => {
-    const info = vi.spyOn(getLogger(), 'info').mockImplementation(noop);
-    const instance = await createDicomInstance();
+  test('execDicomJob removes a stale transfer syntax when the file has none', async () => {
+    const instance = await createDicomInstance({ transferSyntaxUid: '1.2.840.10008.1.2.1' });
     mockReadResult = { dict: { PixelData: true } };
+    mockNaturalized = {};
 
     await execDicomJob(createJob(instance.id));
 
-    expect(info).toHaveBeenCalledWith('No DICOM metadata found in instance', { id: instance.id });
+    const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
+    expect(updated.transferSyntaxUid).toBeUndefined();
   });
 
   test('execDicomJob skips instance without DICOM dict', async () => {
@@ -178,6 +181,9 @@ describe('DICOM Worker', () => {
     await execDicomJob(createJob(instance.id));
 
     expect(info).toHaveBeenCalledWith('No PixelData found in DICOM instance', { id: instance.id });
+    // Recorded even for instances without frames
+    const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
+    expect(updated.transferSyntaxUid).toBe('1.2.840.10008.1.2.4.50');
   });
 
   test('execDicomJob skips empty pixel data array', async () => {
@@ -332,6 +338,86 @@ describe('DICOM Worker', () => {
     expect(info).toHaveBeenCalledWith('DICOM processing error', { id: instance.id, err: expect.any(Error) });
   });
 
+  test('execDicomJob links instances to one study and series in their own project', async () => {
+    const add = vi.fn();
+    vi.spyOn(queueRegistry, 'get').mockReturnValue({ add } as any);
+    const studyInstanceUid = `study-${randomUUID()}`;
+    mockNaturalized = {
+      TransferSyntaxUID: '1.2.840.10008.1.2.1',
+      StudyInstanceUID: studyInstanceUid,
+      SeriesInstanceUID: `series-${randomUUID()}`,
+      Modality: 'CT',
+    };
+
+    // A study with the same UID in another project is never linked
+    const otherProject = await createTestProject({ withRepo: true });
+    const otherStudy = await otherProject.repo.createResource<DicomStudy>({
+      resourceType: 'DicomStudy',
+      studyInstanceUid,
+    });
+
+    const first = await createDicomInstance({ study: undefined, series: undefined });
+    const second = await createDicomInstance({ study: undefined, series: undefined });
+    await execDicomJob(createJob(first.id));
+    await execDicomJob(createJob(second.id));
+
+    const linkedFirst = await repo.readResource<DicomInstance>('DicomInstance', first.id);
+    const linkedSecond = await repo.readResource<DicomInstance>('DicomInstance', second.id);
+    expect(linkedSecond.study).toStrictEqual(linkedFirst.study);
+    expect(linkedSecond.series).toStrictEqual(linkedFirst.series);
+    const study = await repo.readReference(linkedFirst.study as Reference<DicomStudy>);
+    expect(study.id).not.toBe(otherStudy.id);
+    expect(study.meta?.project).toBe(dicomProjectId);
+
+    expect(add).toHaveBeenCalledWith('DicomStudyJobData', expect.objectContaining({ studyId: study.id }), {
+      delay: 5000,
+      deduplication: { id: `dicom-study:${study.id}`, ttl: 4000 },
+    });
+  });
+
+  test('execDicomStudyJob recomputes study and series aggregates', async () => {
+    const instance = await createDicomInstance();
+    await createDicomInstance({ study: instance.study, series: instance.series });
+    const studyId = resolveId(instance.study) as string;
+
+    await execDicomStudyJob({
+      data: { target: { kind: 'project', projectId: dicomProjectId }, studyId },
+    } as Job<DicomStudyJobData>);
+
+    const study = await repo.readResource<DicomStudy>('DicomStudy', studyId);
+    expect(study.numberOfStudyRelatedSeries).toBe(1);
+    expect(study.numberOfStudyRelatedInstances).toBe(2);
+    const series = await repo.readReference(instance.series as Reference<DicomSeries>);
+    expect(series.numberOfSeriesRelatedInstances).toBe(2);
+  });
+
+  test('Worker runs study jobs, and skips a deleted study', async () => {
+    initDicomWorker(await loadTestConfig());
+    const processor = vi.mocked(Worker).mock.calls.at(-1)?.[1] as (job: Job) => Promise<void>;
+    const instance = await createDicomInstance();
+    const studyId = resolveId(instance.study) as string;
+    await repo.deleteResource('DicomStudy', studyId);
+
+    await expect(
+      processor({
+        name: 'DicomStudyJobData',
+        data: { target: { kind: 'project', projectId: dicomProjectId }, studyId },
+      } as Job<DicomStudyJobData>)
+    ).resolves.toBeUndefined();
+  });
+
+  test('execDicomJob does not link an instance without study or series UIDs', async () => {
+    const warn = vi.spyOn(getLogger(), 'warn').mockImplementation(() => undefined);
+    const instance = await createDicomInstance({ study: undefined, series: undefined });
+    mockNaturalized = { TransferSyntaxUID: '1.2.840.10008.1.2.4.50' };
+
+    await execDicomJob(createJob(instance.id));
+
+    expect(warn).toHaveBeenCalledWith('DICOM instance has no study or series UID', { projectId: dicomProjectId });
+    const updated = await repo.readResource<DicomInstance>('DicomInstance', instance.id);
+    expect(updated.study).toBeUndefined();
+  });
+
   async function createDicomInstance(options?: Partial<DicomInstance>): Promise<WithId<DicomInstance>> {
     const raw = await repo.createResource<Binary>({
       resourceType: 'Binary',
@@ -361,10 +447,6 @@ describe('DICOM Worker', () => {
     });
   }
 });
-
-function noop(): void {
-  // Do nothing
-}
 
 function createJob(id: string): Job<DicomJobData> {
   return { data: { target: { kind: 'project', projectId: dicomProjectId }, id } } as Job<DicomJobData>;

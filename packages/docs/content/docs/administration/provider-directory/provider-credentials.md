@@ -94,7 +94,7 @@ Both the `Practitioner.qualification` and `PractitionerRole.specialty` elements 
 
 ```mermaid
 graph LR
-    A[<b>Practitioner</b>\nJohn Smith\n\nQualifications:\n<ul><li> Medical Doctor</li><li>Internal Medicine</li><li>Cardiology</li></ul>]
+    A[<b>Practitioner</b>\nJohn Smith\n\nQualifications:\n• Medical Doctor<br/>• Internal Medicine<br/>• Cardiology]
 
     E[<b>PractitionerRole</b><br/>Specialty: Internal Medicine]
     F[<b>PractitionerRole</b><br/>Specialty: Cardiology]

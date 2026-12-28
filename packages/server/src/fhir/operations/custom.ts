@@ -7,6 +7,7 @@ import {
   getExtension,
   isOperationOutcome,
   isResource,
+  isString,
   normalizeOperationOutcome,
   Operator,
 } from '@medplum/core';
@@ -138,8 +139,15 @@ export async function tryCustomOperation(
   }
 
   if (!result.success) {
-    // On error, the return value is the OperationOutcome
-    return [badRequest(result.logResult), result.returnValue];
+    const returnValue = result.returnValue;
+    if (isOperationOutcome(returnValue)) {
+      return [badRequest(result.logResult), returnValue];
+    }
+    // Lambda reports an unhandled error as { errorType, errorMessage }; prefer that over the full bot log
+    if (isString(returnValue?.errorMessage)) {
+      return [badRequest(returnValue.errorMessage)];
+    }
+    return [badRequest(result.logResult)];
   }
 
   if (isResource(result.returnValue, 'Parameters')) {

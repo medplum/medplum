@@ -23,7 +23,13 @@ import { getGlobalSystemRepo } from '../fhir/repo';
 import { getLogger, globalLogger } from '../logger';
 import { getClientRedirectUri } from '../oauth/clients';
 import type { CodeChallengeMethod } from '../oauth/utils';
-import { getClientApplication, hashCode, isExternalEmailUnverified, tryLogin } from '../oauth/utils';
+import {
+  getClientApplication,
+  getIdentityProviderAudiences,
+  hashCode,
+  isExternalEmailUnverified,
+  tryLogin,
+} from '../oauth/utils';
 import { getCacheRedis } from '../redis';
 import { getProjectScopedUrl, safeFetch } from '../util/url';
 import { makeValidationMiddleware } from '../util/validator';
@@ -105,10 +111,13 @@ export async function externalStartHandler(req: Request, res: Response): Promise
     }
   }
 
-  // Client identity providers always use the per-client callback
+  // Client identity providers use the per-client callback, unless allowed on the shared callback
   let callbackClientId: string | undefined;
-  if (loginRequest.clientId && (await getClientApplication(loginRequest.clientId)).identityProvider) {
-    callbackClientId = loginRequest.clientId;
+  if (loginRequest.clientId) {
+    const client = await getClientApplication(loginRequest.clientId);
+    if (client.identityProvider && !(await isLegacyExternalAuthAllowed(client))) {
+      callbackClientId = loginRequest.clientId;
+    }
   }
 
   let domainConfig: DomainConfiguration | undefined;
@@ -116,7 +125,7 @@ export async function externalStartHandler(req: Request, res: Response): Promise
     domainConfig = await getDomainConfiguration(loginRequest.domain);
   }
 
-  const { idp } = await getIdentityProvider(loginRequest, domainConfig, callbackClientId);
+  const { idp, client } = await getIdentityProvider(loginRequest, domainConfig, callbackClientId);
   if (!idp?.authorizeUrl || !idp.clientId) {
     sendOutcome(res, badRequest('Identity provider not found'));
     return;
@@ -144,10 +153,7 @@ export async function externalStartHandler(req: Request, res: Response): Promise
   url.searchParams.set('client_id', idp.clientId);
   url.searchParams.set('redirect_uri', getExternalCallbackUrl(req, callbackClientId));
   // Matches the scope sent by `getExternalAuthRedirectUri` (client) and `isExternalAuth` (domain)
-  url.searchParams.set(
-    'scope',
-    (callbackClientId === undefined ? undefined : loginRequest.scope) ?? 'openid profile email'
-  );
+  url.searchParams.set('scope', (client?.identityProvider ? loginRequest.scope : undefined) ?? 'openid profile email');
   url.searchParams.set('state', state);
   if (idpVerifier) {
     url.searchParams.set('code_challenge', hashCode(idpVerifier));
@@ -241,15 +247,6 @@ export async function externalCallbackHandler(req: Request, res: Response): Prom
       return;
     }
     throw err;
-  }
-
-  if (identity.email && isExternalEmailUnverified(userInfo)) {
-    getLogger().warn('External identity provider reported unverified email', {
-      clientId: client?.id,
-      projectId: client?.meta?.project,
-      domain: domainConfig?.domain,
-      issuer: idp.issuer,
-    });
   }
 
   if (body.domain && !identity.email?.endsWith('@' + body.domain.toLowerCase())) {
@@ -424,6 +421,9 @@ export async function resolveExternalLoginIdentity(
     if (!email) {
       throw new OperationOutcomeError(badRequest('External token does not contain email address'));
     }
+    if (isExternalEmailUnverified(userInfo)) {
+      throw new OperationOutcomeError(badRequest('External identity provider reported unverified email address'));
+    }
     return { email };
   }
 
@@ -436,6 +436,14 @@ export async function resolveExternalLoginIdentity(
       throw new OperationOutcomeError(badRequest('External token does not contain subject'));
     }
     return { externalId };
+  }
+
+  if (identitySource === 'object-id' && identityMappingMode === 'project-membership-external-id') {
+    // Microsoft Entra ID user object ID. Unlike `sub`, it is the same for every app registration in the tenant.
+    if (!isString(userInfo.oid) || !userInfo.oid) {
+      throw new OperationOutcomeError(badRequest('External token does not contain object ID'));
+    }
+    return { externalId: userInfo.oid };
   }
 
   throw new OperationOutcomeError(badRequest('Unsupported identity provider configuration'));
@@ -527,7 +535,7 @@ async function verifyExternalCode(
  * JWKS is available.
  *
  * When the identity provider publishes a JWKS (`jwksUrl`), the id_token signature and issuer are
- * checked before the claims are read. The audience is checked against `idp.audience` when set,
+ * checked before the claims are read. The audience is checked against the configured audiences when set,
  * otherwise against `idp.clientId`, since an OIDC id_token is audienced to the client it was issued
  * for. Providers without a configured `jwksUrl` retain the existing behavior of relying on the
  * server-to-server token endpoint response; configuring `jwksUrl` (and `issuer`) is recommended so
@@ -548,7 +556,7 @@ async function verifyExternalIdToken(idp: IdentityProvider, idToken: unknown): P
     const jwks = createRemoteJWKSet(new URL(idp.jwksUrl), { [customFetch]: safeFetch });
     const { payload } = await jwtVerify(idToken, jwks, {
       issuer: idp.issuer,
-      audience: idp.audience ?? idp.clientId,
+      audience: getIdentityProviderAudiences(idp) ?? idp.clientId,
     });
     return payload;
   }

@@ -97,8 +97,27 @@ Three things deserve specific mention:
 
 Unlike [`$book`](/docs/scheduling/appointment-book) and [`$hold`](/docs/scheduling/appointment-hold), `$reschedule` takes no `contained` Slot resources. The Slot set is fully determined by the Schedule, the start time, and the scheduling parameters — one `busy` Slot spanning `duration` minutes, plus a `busy-unavailable` Slot for each of `bufferBefore` and `bufferAfter` — so the server builds it rather than asking you to submit a copy for it to check.
 
+### Preventing Conflicting Moves
+
+If another user may have changed the Appointment since you read it, send its version in the `If-Match` header. The Appointment is moved only if it is still at that version; otherwise the request fails with `412 Precondition Failed` and nothing is changed.
+
+```bash
+curl -X POST 'https://api.medplum.com/fhir/R4/Appointment/my-appointment-id/$reschedule' \
+  -H "Content-Type: application/fhir+json" \
+  -H "Authorization: Bearer MY_ACCESS_TOKEN" \
+  -H 'If-Match: W/"<versionId>"' \
+  -d '{
+    "resourceType": "Parameters",
+    "parameter": [
+      { "name": "start", "valueDateTime": "2026-03-10T09:00:00.000Z" },
+      { "name": "schedule", "valueReference": { "reference": "Schedule/dr-smith-schedule" } }
+    ]
+  }'
+```
+
 ### Constraints
 
+- If an `If-Match` header is sent, the stored Appointment must still be at that version.
 - The stored Appointment must have `status: booked` or `status: pending`. All other statuses are rejected.
 - All `Slot` resources referenced by `Appointment.slot` must exist and be readable by the caller.
 - `start` must fall on the schedule's alignment grid.
@@ -132,6 +151,17 @@ The Slots held before the reschedule are deleted and do not appear in the respon
 If validation of the new time fails, the whole transaction rolls back: the appointment keeps its original Slots and nothing is written.
 
 ## Error Responses
+
+### Appointment Changed Since It Was Read
+
+Returned with `412 Precondition Failed` when the `If-Match` version is not the Appointment's current version.
+
+```json
+{
+  "resourceType": "OperationOutcome",
+  "issue": [{ "severity": "error", "code": "processing", "details": { "text": "Precondition Failed" } }]
+}
+```
 
 ### Appointment in a Non-Reschedulable Status
 
@@ -239,7 +269,7 @@ One naming more than one is rejected for the mirror-image reason — there is no
 
 The [`@medplum/react-scheduling`](https://www.npmjs.com/package/@medplum/react-scheduling) library provides an `AppointmentRescheduleForm` component that drives this whole flow. Given an Appointment, it reads back the visit type it is on file for and the Schedules its Slots are held on, shows the visit type fixed and the actors as editable selections, searches with `$find` — passing `ignore-appointment` so the visit does not block its own move — and posts `$reschedule` for the time chosen. It announces the Appointment, the released Slots and the new ones, so a calendar rendered beside it refreshes without the host fetching anything.
 
-The `AppointmentDetails` view mounts it behind a **Reschedule** button, which is how the `SchedulingWorkspace` offers rescheduling from the calendar.
+The `SchedulingWorkspace` offers rescheduling from the calendar: the **Reschedule** button in `AppointmentDetails` opens it in the booking pane's place. `AppointmentDetails` shows that button only when it is given `onReschedule`, for the host to open the form.
 
 ## Related
 

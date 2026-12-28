@@ -14,6 +14,7 @@ import {
   isJwt,
   isString,
   isUUID,
+  notFound,
   OperationOutcomeError,
   Operator,
   parseJWTPayload,
@@ -64,6 +65,7 @@ import {
   LoginEvent,
   UserAuthenticationEvent,
 } from '../util/auditevent';
+import { isNotFoundOrGone, readIfPresent } from '../util/not-found';
 import {
   getNormalizedPath,
   getProjectIdFromUrl,
@@ -157,7 +159,15 @@ export async function getClientApplication(clientId: string): Promise<ClientAppl
     return standardClient;
   }
   const systemRepo = getGlobalSystemRepo();
-  return systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
+  try {
+    return await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
+  } catch (err) {
+    // A deleted client answers like a missing one
+    if (isNotFoundOrGone(err)) {
+      throw new OperationOutcomeError(notFound);
+    }
+    throw err;
+  }
 }
 
 export async function tryLogin(request: LoginRequest): Promise<WithId<Login>> {
@@ -179,10 +189,6 @@ export async function tryLogin(request: LoginRequest): Promise<WithId<Login>> {
   validatePkce(request, client);
 
   const systemRepo = getGlobalSystemRepo();
-  let launch: SmartAppLaunch | undefined;
-  if (request.launchId) {
-    launch = await systemRepo.readResource<SmartAppLaunch>('SmartAppLaunch', request.launchId);
-  }
 
   // Domain-level identity providers apply to every sign-in from the domain, not only clients that call /auth/method.
   // Checked before the user lookup and password check, so the response reveals neither.
@@ -192,12 +198,7 @@ export async function tryLogin(request: LoginRequest): Promise<WithId<Login>> {
     );
   }
 
-  let user: WithId<User> | undefined = undefined;
-  if (request.externalId) {
-    user = await getUserByExternalId(systemRepo, request.externalId, request.projectId as string);
-  } else if (request.email) {
-    user = await getUserByEmail(request.email, request.projectId);
-  }
+  const user = await findLoginUser(systemRepo, request);
 
   if (!user) {
     getLogger().warn('tryLogin User not found', { ...request, password: undefined, codeChallenge: undefined });
@@ -216,7 +217,9 @@ export async function tryLogin(request: LoginRequest): Promise<WithId<Login>> {
   const login = await systemRepo.createResource<Login>({
     resourceType: 'Login',
     client: client && createReference(client),
-    launch: launch && createReference(launch),
+    // Only stored here, so nothing before the credentials check reveals whether the launch exists;
+    // `setLoginMembership` validates it.
+    launch: request.launchId ? { reference: 'SmartAppLaunch/' + request.launchId } : undefined,
     project: request.projectId ? { reference: 'Project/' + request.projectId } : undefined,
     profileType: request.resourceType,
     user: createReference(user),
@@ -274,6 +277,9 @@ export async function tryLogin(request: LoginRequest): Promise<WithId<Login>> {
 export function validateLoginRequest(request: LoginRequest): void {
   if (request.projectId && request.projectId !== 'new' && !isUUID(request.projectId)) {
     throw new OperationOutcomeError(badRequest('Invalid projectId', 'projectId'));
+  }
+  if (request.launchId && !isUUID(request.launchId)) {
+    throw new OperationOutcomeError(badRequest('Invalid launch', 'launch'));
   }
   if (request.authMethod === 'external' || request.authMethod === 'exchange') {
     if (!request.externalId && !request.email) {
@@ -529,6 +535,11 @@ export async function setLoginMembership(
   login: WithId<Login>,
   membership: WithId<ProjectMembership>
 ): Promise<WithId<Login>> {
+  // Checked first, so a membership of another user answers the same in every login state
+  if (membership.user?.reference !== login.user?.reference) {
+    throw new OperationOutcomeError(badRequest('Profile not found'));
+  }
+
   if (login.revoked) {
     throw new OperationOutcomeError(badRequest('Login revoked'));
   }
@@ -539,10 +550,6 @@ export async function setLoginMembership(
 
   if (login.membership) {
     throw new OperationOutcomeError(badRequest('Login profile already set'));
-  }
-
-  if (membership.user?.reference !== login.user?.reference) {
-    throw new OperationOutcomeError(badRequest('Invalid profile'));
   }
 
   // A login that was started for a specific project (i.e., via that project's client or identity provider)
@@ -597,8 +604,11 @@ export async function setLoginMembership(
   // This method is used internally in a bunch of places that do not need to check IP access rules
   const userConfig = await getUserConfiguration(projectSystemRepo, project, membership);
   // Include the SMART App Launch context, which patient scopes in the login require to build a policy
-  const smartAppLaunch = login.launch ? await projectSystemRepo.readReference<SmartAppLaunch>(login.launch) : undefined;
-  if (smartAppLaunch && !isValidLaunchForMembership(smartAppLaunch, membership)) {
+  const launchReference = login.launch;
+  const smartAppLaunch = launchReference
+    ? await readIfPresent(() => projectSystemRepo.readReference<SmartAppLaunch>(launchReference))
+    : undefined;
+  if (launchReference && (!smartAppLaunch || !isValidLaunchForMembership(smartAppLaunch, membership))) {
     throw new OperationOutcomeError(badRequest('Invalid launch'));
   }
   const accessPolicy = await getAccessPolicyForLogin({ project, login, membership, userConfig, smartAppLaunch });
@@ -886,6 +896,28 @@ export async function revokeLogin(systemRepo: SystemRepository, login: Login): P
     ...login,
     revoked: true,
   });
+}
+
+/**
+ * Finds the User a sign-in names: by external ID within the project, or else by email.
+ * @param systemRepo - The system repository.
+ * @param request - The identity and project of the sign-in.
+ * @param request.email - The email address.
+ * @param request.externalId - The external ID.
+ * @param request.projectId - The project ID.
+ * @returns The user if found; otherwise, undefined.
+ */
+export async function findLoginUser(
+  systemRepo: SystemRepository,
+  request: { email?: string; externalId?: string; projectId?: string }
+): Promise<WithId<User> | undefined> {
+  if (request.externalId) {
+    return getUserByExternalId(systemRepo, request.externalId, request.projectId as string);
+  }
+  if (request.email) {
+    return getUserByEmail(request.email, request.projectId);
+  }
+  return undefined;
 }
 
 /**
@@ -1204,7 +1236,34 @@ export async function verifyExternalToken(idp: IdentityProvider, token: string):
     throw new OperationOutcomeError(badRequest('Missing issuer - check your identity provider configuration'));
   }
   const jwks = createRemoteJWKSet(new URL(idp.jwksUrl), { [customFetch]: safeFetch });
-  await jwtVerify(token, jwks, { issuer: idp.issuer, audience: idp.audience });
+  await jwtVerify(token, jwks, { issuer: idp.issuer, audience: getIdentityProviderAudiences(idp) });
+}
+
+/**
+ * Returns the audiences accepted for tokens issued by an external identity provider.
+ * This function handles the deprecated `audience` field.
+ * After IdentityProvider.audience is removed, this function can be replaced by simple property access.
+ * @param idp - The external identity provider.
+ * @returns The accepted audiences, or undefined if neither field is set.
+ */
+export function getIdentityProviderAudiences(idp: IdentityProvider): string[] | undefined {
+  if (idp.audience === undefined && idp.audiences === undefined) {
+    return undefined;
+  }
+  return idp.audience === undefined ? (idp.audiences ?? []) : [idp.audience, ...(idp.audiences ?? [])];
+}
+
+/**
+ * Returns true if a token `aud` claim contains any of the accepted audiences (RFC 7519 section 4.1.3).
+ * @param aud - The token `aud` claim.
+ * @param accepted - The accepted audiences.
+ * @returns True if the claim contains an accepted audience.
+ */
+function hasAcceptedAudience(aud: JWTPayload['aud'], accepted: string[] | undefined): boolean {
+  if (!accepted || aud === undefined) {
+    return false;
+  }
+  return Array.isArray(aud) ? aud.some((value) => accepted.includes(value)) : accepted.includes(aud);
 }
 
 interface ValidationAssertion {
@@ -1647,12 +1706,9 @@ async function tryExternalAuthLogin(
       return undefined;
     }
     client = await getExternalBearerClient(projectId, claims.iss);
-    // The server-wide provider verified the token; the client's audience binds it to this project.
-    const audience = client?.identityProvider?.audience;
-    if (
-      client &&
-      !(audience && (Array.isArray(claims.aud) ? claims.aud.includes(audience) : claims.aud === audience))
-    ) {
+    // The server-wide provider verified the token; the client's audiences bind it to this project.
+    const audiences = client?.identityProvider ? getIdentityProviderAudiences(client.identityProvider) : undefined;
+    if (client && !hasAcceptedAudience(claims.aud, audiences)) {
       getLogger().warn('External token audience does not match ClientApplication', {
         issuer: claims.iss,
         projectId,
@@ -1729,14 +1785,14 @@ async function tryExternalAuthLogin(
 }
 
 // An allow-list, not a deny-list: a new IdentityProvider setting must never make a client eligible for bearer tokens.
-const externalBearerIdpFields = ['issuer', 'jwksUrl', 'audience'];
+const externalBearerIdpFields = new Set(['issuer', 'jwksUrl', 'audience', 'audiences']);
 
 function isExternalBearerIdentityProvider(idp: IdentityProvider | undefined): boolean {
   return (
     !!idp?.issuer &&
     !!idp.jwksUrl &&
-    !!idp.audience &&
-    Object.keys(idp).every((key) => externalBearerIdpFields.includes(key))
+    !!getIdentityProviderAudiences(idp)?.some(Boolean) &&
+    Object.keys(idp).every((key) => externalBearerIdpFields.has(key))
   );
 }
 

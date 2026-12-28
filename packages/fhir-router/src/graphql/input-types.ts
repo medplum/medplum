@@ -50,7 +50,8 @@ function buildGraphQLInputFields(resourceType: ResourceType, nameSuffix: string)
 
 function buildInputPropertyFields(resourceType: string, fields: GraphQLInputFieldConfigMap, nameSuffix: string): void {
   const schema = getDataType(resourceType);
-  for (const [key, elementDefinition] of Object.entries(schema.elements)) {
+  for (const key of schema.elementKeys ?? Object.keys(schema.elements)) {
+    const elementDefinition = schema.elements[key];
     for (const type of elementDefinition.type as ElementDefinitionType[]) {
       buildInputPropertyField(fields, key, elementDefinition, type, nameSuffix);
     }

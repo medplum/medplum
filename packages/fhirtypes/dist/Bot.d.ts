@@ -12,7 +12,6 @@ import type { Identifier } from './Identifier.d.ts';
 import type { Meta } from './Meta.d.ts';
 import type { Narrative } from './Narrative.d.ts';
 import type { Resource } from './Resource.d.ts';
-import type { Timing } from './Timing.d.ts';
 
 /**
  * Bot account for automated actions.
@@ -127,12 +126,9 @@ export interface Bot {
   photo?: Attachment;
 
   /**
-   * A schedule for the bot to be executed.
-   */
-  cronTiming?: Timing;
-
-  /**
-   * A schedule for the bot to be executed.
+   * A schedule for the bot to be executed, as a five-field cron
+   * expression; bots run at most once a minute, so a seconds field is not
+   * supported.
    */
   cronString?: string;
 
@@ -213,11 +209,6 @@ export interface Bot {
 }
 
 /**
- * A schedule for the bot to be executed.
- */
-export type BotCron = string | Timing;
-
-/**
  * CDS service definition if the bot is used as a CDS Hooks service. See
  * https://cds-hooks.hl7.org/ for more details.
  */
@@ -251,6 +242,13 @@ export interface BotCdsService {
    * call.
    */
   prefetch?: BotCdsServicePrefetch[];
+
+  /**
+   * The service's CDS Hooks extension object, stored as a JSON string and
+   * returned as 'extension' in discovery. See
+   * https://cds-hooks.hl7.org/#extensions
+   */
+  extensionJson?: string;
 }
 
 /**

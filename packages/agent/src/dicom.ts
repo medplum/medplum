@@ -19,7 +19,7 @@ const { data } = dcmjs;
 const { DicomMetaDictionary, DicomDict } = data;
 
 const { constants, Dataset, Implementation } = dimse;
-const { StorageClass } = constants;
+const { StorageClass, TransferSyntax } = constants;
 
 /**
  * Where a DICOM channel puts the instances it receives via C-STORE.
@@ -65,11 +65,11 @@ export class AgentDicomChannel extends BaseChannel {
         // Set the preferred max PDU length
         association.setMaxPduLength(65536);
 
-        // Accept all presentation contexts, as needed
         association.getPresentationContexts().forEach(({ context }) => {
-          context.getTransferSyntaxUids().forEach((ts) => {
-            context.setResult(dimse.constants.PresentationContextResult.Accept, ts);
-          });
+          const transferSyntaxUid = selectTransferSyntax(context.getTransferSyntaxUids());
+          if (transferSyntaxUid) {
+            context.setResult(dimse.constants.PresentationContextResult.Accept, transferSyntaxUid);
+          }
         });
 
         this.sendAssociationAccept();
@@ -327,6 +327,20 @@ async function storeViaDicomWeb(medplum: MedplumClient, buffer: Buffer): Promise
   const requestPromise = medplum.post<string>('/dicomweb/studies', stream, contentType);
   await writePromise;
   return requestPromise;
+}
+
+/**
+ * Picks which of a sender's proposed transfer syntaxes to accept for a presentation context.
+ *
+ * Explicit VR Little Endian is preferred: it is the DICOMweb default, and DICOMweb does not allow
+ * Implicit VR (PS3.18 8.7.3.4), so instances stored in it can be retrieved without transcoding.
+ * Otherwise the sender's first proposal is accepted.
+ *
+ * @param proposed - The proposed transfer syntax UIDs, in the sender's order.
+ * @returns The transfer syntax UID to accept, or undefined if none were proposed.
+ */
+export function selectTransferSyntax(proposed: string[]): string | undefined {
+  return proposed.includes(TransferSyntax.ExplicitVRLittleEndian) ? TransferSyntax.ExplicitVRLittleEndian : proposed[0];
 }
 
 /**

@@ -61,9 +61,11 @@ async function appointmentEvent(): Promise<HTMLElement> {
   return waitFor(() => screen.getByText('Miles Cooper'));
 }
 
-/** Clicks the visit on the calendar, the way a user opens its details. */
+/** Clicks the visit on the calendar, the way a user opens its details, then moves off it, closing its hover card. */
 async function clickAppointment(): Promise<void> {
-  await userEvent.click(await appointmentEvent());
+  const event = await appointmentEvent();
+  await userEvent.click(event);
+  await userEvent.unhover(event);
 }
 
 /**

@@ -52,7 +52,7 @@ Get building:
 - [Deepgram Startup Program](https://deepgram.com/startup-program?utm_campaign=49600264-0726%20Medplum%20Hackathon%20San%20Francisco&utm_source=Event&utm_medium=QR%20Code) - keep building after the hackathon with credits that scale up to $100K as you grow
 
 <div class="responsive-iframe-wrapper">
-  <iframe width="560" height="315" src="https://www.youtube.com/embed/n60OMw5J1cI" title="Getting Started with Medplum" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+  <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/n60OMw5J1cI" title="Getting Started with Medplum" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 </div>
 
 ## Judging Criteria

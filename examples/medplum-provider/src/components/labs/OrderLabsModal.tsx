@@ -37,7 +37,9 @@ import {
 import type { JSX } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
+import { relinkChargeItemToLabOrder } from '../../utils/chargeitems';
 import { addDiagnosesToEncounter } from '../../utils/encounter';
+import { getBotErrorMessage } from '../../utils/errors';
 import type { LabOrderDraftDefaults } from '../../utils/labOrderDraft';
 import { getLabOrderDraftDefaults, saveLabOrderDraft } from '../../utils/labOrderDraft';
 import { showErrorNotification } from '../../utils/notifications';
@@ -98,14 +100,14 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
   const medplum = useMedplum();
   const { patientId } = useParams();
   const [requester, setRequester] = useState<Practitioner | undefined>(medplum.getProfile() as Practitioner);
-  const defaultPatientResource = useResource(defaultPatient);
+  const [defaultPatientResource] = useResource(defaultPatient);
   const [patient, setPatient] = useState<Patient | undefined>(defaultPatientResource);
   const [requestingLocation, setRequestingLocation] = useState<Organization | undefined>();
   const [draftDefaults, setDraftDefaults] = useState<LabOrderDraftDefaults | undefined>();
   const tests = defaultTests ?? draftDefaults?.tests;
   const performingLab = defaultPerformingLab ?? draftDefaults?.performingLab;
-  const encounterResource = useResource(encounter ?? draftDefaults?.encounter);
-  const taskResource = useResource(task ?? draftDefaults?.task);
+  const [encounterResource] = useResource(encounter ?? draftDefaults?.encounter);
+  const [taskResource] = useResource(task ?? draftDefaults?.task);
   const labOrderReturn = useHealthGorillaLabOrder({
     patient,
     requester,
@@ -226,6 +228,17 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
     }
   }, [patientId, medplum]);
 
+  useEffect(() => {
+    if (!isSubmitting) {
+      return undefined;
+    }
+    const warnBeforeUnload = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
+  }, [isSubmitting]);
+
   const submitOrder = async (): Promise<void> => {
     try {
       setIsSubmitting(true);
@@ -261,6 +274,15 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
       }
       await sendLabOrderToHealthGorilla(medplum, serviceRequest);
 
+      if (taskResource && encounterResource) {
+        await relinkChargeItemToLabOrder(
+          medplum,
+          createReference(encounterResource),
+          taskResource.focus?.reference,
+          serviceRequest
+        ).catch(showErrorNotification);
+      }
+
       if (draftOrder?.id) {
         // The resumed draft has been superseded by the order that was just sent.
         try {
@@ -280,7 +302,7 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
       onSubmitLabOrder({ ...serviceRequest, status: 'active' });
     } catch (error) {
       setCreateError({ generic: error });
-      showErrorNotification(error);
+      showErrorNotification(getBotErrorMessage(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -349,7 +371,10 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
                 name="requestingLocation"
                 defaultValue={draftDefaults?.requestingLocation}
                 onChange={setRequestingLocation}
-                searchCriteria={{ identifier: `${HEALTH_GORILLA_SYSTEM}|` }}
+                searchCriteria={{
+                  identifier: `${HEALTH_GORILLA_SYSTEM}|`,
+                  type: `${HEALTH_GORILLA_SYSTEM}/fhir/organization-type|PRL`,
+                }}
               />
             </Input.Wrapper>
             <PerformingLabInput

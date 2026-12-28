@@ -35,7 +35,7 @@ import { getBotSecrets } from '../../bots/utils';
 import { getConfig, loadTestConfig } from '../../config/loader';
 import * as storage from '../../storage/loader';
 import type { BinaryStorage } from '../../storage/types';
-import { addTestUser, createTestProject, getSuperAdminAccessToken, withTestContext } from '../../test.setup';
+import { addTestClient, createTestProject, getSuperAdminAccessToken, withTestContext } from '../../test.setup';
 import type { SystemRepository } from '../repo';
 import { Repository } from '../repo';
 import {
@@ -90,7 +90,7 @@ describe('PackageRelease $install', () => {
     } = await createTestProject({ withAccessToken: true, withRepo: true, membership: { admin: true } }));
     systemRepo = adminRepo.getSystemRepo();
 
-    ({ accessToken: nonAdminAccessToken } = await addTestUser(project));
+    ({ accessToken: nonAdminAccessToken } = await addTestClient(project));
   });
 
   afterAll(async () => {
@@ -1725,9 +1725,8 @@ describe('PackageRelease $install', () => {
       expect(updatedProject.link?.some((l) => l.project?.reference === 'Project/' + implProject.id)).toBeFalsy();
     });
 
-    test('Refuses to link an impl project that exports every resource type', async () => {
-      // An unset `exportedResourceType` is the dangerous default: it exports the
-      // whole project, so a catalog row naming a PHI project would leak it.
+    test('Refuses to link an impl project that exports nothing', async () => {
+      // No installer could reach its bots across the link.
       const { implProject } = await publishImplProjectWithSetupBot('test-setup-unset', {
         exportedResourceType: [],
       });
@@ -1743,7 +1742,7 @@ describe('PackageRelease $install', () => {
         .set('Content-Type', ContentType.FHIR_JSON)
         .send({});
       expect(res.status).toBe(400);
-      expect(res.body.issue[0].details.text).toContain('all resource types');
+      expect(res.body.issue[0].details.text).toContain('no resource types');
     });
 
     async function install(release: WithId<PackageRelease>, token = adminAccessToken): Promise<request.Response> {

@@ -44,7 +44,7 @@ describe('usePatient', () => {
 
     const { result } = renderHook(() => usePatient({ ignoreMissingPatientId: true }), { wrapper });
 
-    expect(result.current).toBeUndefined();
+    expect(result.current[0]).toBeUndefined();
   });
 
   test('loads patient resource by ID from URL params', async () => {
@@ -60,24 +60,24 @@ describe('usePatient', () => {
     const { result } = renderHook(() => usePatient(), { wrapper });
 
     await waitFor(() => {
-      expect(result.current).toBeDefined();
-      expect(result.current?.id).toBe('patient-123');
-      expect(result.current?.name?.[0]?.given?.[0]).toBe('John');
-      expect(result.current?.name?.[0]?.family).toBe('Doe');
+      expect(result.current[0]).toBeDefined();
+      expect(result.current[0]?.id).toBe('patient-123');
+      expect(result.current[0]?.name?.[0]?.given?.[0]).toBe('John');
+      expect(result.current[0]?.name?.[0]?.family).toBe('Doe');
     });
   });
 
-  test('calls setOutcome callback when patient is not found', async () => {
-    const setOutcome = vi.fn();
+  test('returns an error outcome when patient is not found', async () => {
     vi.mocked(useParams).mockReturnValue({ patientId: 'patient-nonexistent' });
 
-    const { result } = renderHook(() => usePatient({ setOutcome }), { wrapper });
+    const { result } = renderHook(() => usePatient(), { wrapper });
 
     await waitFor(() => {
-      expect(setOutcome).toHaveBeenCalled();
+      expect(result.current[1].loading).toBe(false);
     });
 
-    expect(result.current).toBeUndefined();
+    expect(result.current[0]).toBeUndefined();
+    expect(result.current[1].outcome?.issue?.[0]?.code).toBe('not-found');
   });
 
   test('handles patient reference correctly', async () => {
@@ -93,8 +93,8 @@ describe('usePatient', () => {
     const { result } = renderHook(() => usePatient(), { wrapper });
 
     await waitFor(() => {
-      expect(result.current?.id).toBe('patient-456');
-      expect(result.current?.name?.[0]?.given?.[0]).toBe('Jane');
+      expect(result.current[0]?.id).toBe('patient-456');
+      expect(result.current[0]?.name?.[0]?.given?.[0]).toBe('Jane');
     });
   });
 });

@@ -275,6 +275,7 @@ export type SchedulingParameterUrl =
   | 'alignmentInterval'
   | 'alignmentOffset'
   | 'alignmentTimezone'
+  | 'alignmentAnchor'
   | 'timezone'
   | 'slotCapacity';
 

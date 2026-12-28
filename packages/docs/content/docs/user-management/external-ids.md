@@ -17,6 +17,25 @@ Set `ClientApplication.identityProvider.useSubject` to `true`.
 
 The external IDP callback and token exchange also support explicit `identitySource` and `identityMappingMode` settings, which take precedence over `useSubject`. If supplied, keep them set to `subject` and `project-membership-external-id` for subject matching.
 
+### Microsoft Entra ID
+
+Microsoft Entra ID issues a different `sub` for each app registration, so you cannot look it up in the directory before a user signs in. To provision users ahead of time, match on the `oid` (object ID) claim instead, which is the user's `objectId` in Entra:
+
+```json
+{
+  "identityProvider": {
+    "identitySource": "object-id",
+    "identityMappingMode": "project-membership-external-id"
+  }
+}
+```
+
+Add these fields to the rest of your identity provider configuration, and set each user's `externalId` to their Entra `objectId`, using the invite endpoint below. For many users, export their object IDs from Entra and send one invite request per user.
+
+- Request the `profile` scope. Entra only includes `oid` in the ID token when it is requested.
+- Use your tenant-specific Entra URLs, and set `issuer` and `jwksUrl`, so that Medplum only accepts tokens from your tenant.
+- Use the [authorization-code flow](/docs/auth/external-identity-providers#authorization-code-flow). [Token exchange](/docs/auth/token-exchange) reads claims from the UserInfo endpoint, and the Entra UserInfo endpoint does not return `oid`.
+
 ## Invite user
 
 Prepare JSON payload:

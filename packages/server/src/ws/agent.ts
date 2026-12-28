@@ -102,12 +102,18 @@ export async function handleAgentConnection(socket: WebSocket, request: Incoming
           case 'agent:upgrade:response':
           case 'agent:logs:response':
           case 'agent:stats:response':
-            if (command.callback) {
+            if (!agentId) {
+              sendError('Not connected');
+            } else if (command.callback) {
               await publishAgentCallback(command.callback, JSON.stringify(command));
             }
             break;
 
           case 'agent:error':
+            if (!agentId) {
+              sendError('Not connected');
+              break;
+            }
             if (command.callback) {
               await publishAgentCallback(command.callback, JSON.stringify(command));
             }

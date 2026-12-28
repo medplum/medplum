@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { LoginState, NewPatientRequest, NewProjectRequest, NewUserRequest } from '@medplum/core';
+import type { LoginState, NewPatientRequest, NewProjectRequest, NewUserRequest, WithId } from '@medplum/core';
 import {
   allOk,
   badRequest,
@@ -24,6 +24,7 @@ import type {
   Bundle,
   CodeableConcept,
   Patient,
+  Project,
   ProjectMembership,
   SearchParameter,
   ServiceRequest,
@@ -806,7 +807,7 @@ describe('MockClient', () => {
   test('Project admin', async () => {
     const medplum = new MockClient();
 
-    const { project } = await medplum.get('admin/projects/123');
+    const { project } = await medplum.get<{ project: Project }>('admin/projects/123');
     expect(project).toMatchObject({
       id: '123',
       name: 'Project 123',
@@ -846,7 +847,7 @@ describe('MockClient', () => {
   test('GraphQL', async () => {
     const medplum = new MockClient();
 
-    const result = await medplum.graphql(`
+    const result = await medplum.graphql<{ data: { PatientList: WithId<Patient>[] } }>(`
       query {
         PatientList {
           resourceType
@@ -860,10 +861,10 @@ describe('MockClient', () => {
     `);
     expect(result).toBeDefined();
 
-    const homer = result.data.PatientList.find((p: any) => p.id === HomerSimpson.id);
+    const homer = result.data.PatientList.find((p) => p.id === HomerSimpson.id);
     expect(homer).toBeDefined();
-    expect(homer.name[0].given[0]).toStrictEqual('Homer');
-    expect(homer.name[0].family).toStrictEqual('Simpson');
+    expect(homer?.name?.[0]?.given?.[0]).toStrictEqual('Homer');
+    expect(homer?.name?.[0]?.family).toStrictEqual('Simpson');
   });
 
   test('.mock.setProfile()', async () => {
@@ -993,44 +994,6 @@ describe('MockClient', () => {
     const medplum = new MockClient();
     expect(() => medplum.mock.setAgentAvailable(true)).not.toThrow();
     expect(() => medplum.mock.setAgentAvailable(false)).not.toThrow();
-  });
-
-  // To be removed in Medlpum v6; https://github.com/medplum/medplum/issues/9945
-  describe('deprecated methods', () => {
-    test('withSeeding()', async () => {
-      const medplum = new MockClient();
-      const lastUpdated = '2020-01-01T14:00:00Z';
-      const result = await medplum.withSeeding(() =>
-        medplum.createResource({
-          resourceType: 'Patient',
-          meta: { lastUpdated },
-        })
-      );
-      expect(result.meta).toHaveProperty('lastUpdated', lastUpdated);
-    });
-
-    test('setSubscriptionManager()', () => {
-      const medplum = new MockClient();
-      const manager = new MockSubscriptionManager(
-        medplum,
-        getWebSocketUrl(medplum.getBaseUrl(), '/ws/subscriptions-r4')
-      );
-      medplum.setSubscriptionManager(manager);
-      expect(medplum.getSubscriptionManager()).toBe(manager);
-    });
-
-    test('setProfile()', () => {
-      const medplum = new MockClient();
-      const profile = { resourceType: 'Practitioner' } as const;
-      medplum.setProfile(profile);
-      expect(medplum.getProfile()).toBe(profile);
-    });
-
-    test('setAgentAvailable()', () => {
-      const medplum = new MockClient();
-      expect(() => medplum.setAgentAvailable(true)).not.toThrow();
-      expect(() => medplum.setAgentAvailable(false)).not.toThrow();
-    });
   });
 });
 

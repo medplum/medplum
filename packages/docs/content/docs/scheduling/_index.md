@@ -44,14 +44,13 @@ The resources used to model availability for a provider, location, or device and
 The simplest version is a single schedule with a single practitioner and a single service type:
 
 ```mermaid
-%%{init: {'theme':'base', 'themeVariables': {'fontSize':'14px'}, 'flowchart': { 'htmlLabels': true}}}%%
 graph TD
-    C1[Practitioner<br/>*Dr. Smith*] --> B1[Schedule<br/>*Dr. Smith's Schedule*<br/><br/>Mon–Thu, 9am–5pm<br/>1hr slots]
+    C1[Practitioner<br/><i>Dr. Smith</i>] --> B1[Schedule<br/><i>Dr. Smith's Schedule</i><br/><br/>Mon–Thu, 9am–5pm<br/>1hr slots]
 
-    B1 --> D1[Slot<br/>*status: busy*]
-    B1 --> D2[Slot<br/>*status: busy-unavailable*]
+    B1 --> D1[Slot<br/><i>status: busy</i>]
+    B1 --> D2[Slot<br/><i>status: busy-unavailable</i>]
 
-    D1 --> E1[Appointment 1<br/>*status: booked*]
+    D1 --> E1[Appointment 1<br/><i>status: booked</i>]
 
     style B1 fill:#f3e5f5,stroke:#4a148c,stroke-width:2px
     style C1 fill:#fce4ec

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import { createReference, parseSearchRequest } from '@medplum/core';
-import type { ClientApplication, Project, ProjectMembership, User } from '@medplum/fhirtypes';
+import type { AccessPolicy, ClientApplication, Project, ProjectMembership, User } from '@medplum/fhirtypes';
 import { bcryptHashPassword, createProfile, createProjectMembership } from './auth/utils';
 import type { ServerConfig } from './config/utils';
 import { r4ProjectId } from './constants';
@@ -70,7 +70,7 @@ async function createSuperAdmin(systemRepo: SystemRepository, config: ServerConf
   const [firstName, lastName] = ['Medplum', 'Admin'];
   const passwordHash = await bcryptHashPassword(password);
 
-  const { superAdminUser, superAdminProject } = await systemRepo.ensureInTransaction(
+  const { superAdminUser, superAdminProject, accessPolicy } = await systemRepo.ensureInTransaction(
     async (txRepo) => {
       const superAdminUser = await txRepo.createResource<User>({
         resourceType: 'User',
@@ -88,6 +88,15 @@ async function createSuperAdmin(systemRepo: SystemRepository, config: ServerConf
         strictMode: true,
       });
 
+      const accessPolicy = createReference(
+        await txRepo.createResource<AccessPolicy>({
+          meta: { project: superAdminProject.id },
+          resourceType: 'AccessPolicy',
+          name: 'Unrestricted Access',
+          resource: [{ resourceType: '*' }],
+        })
+      );
+
       if (config.defaultSuperAdminClientId && config.defaultSuperAdminClientSecret) {
         // Use specified client ID and secret
         const client = await txRepo.updateResource<ClientApplication>({
@@ -104,17 +113,21 @@ async function createSuperAdmin(systemRepo: SystemRepository, config: ServerConf
           project: createReference(superAdminProject),
           user: createReference(client),
           profile: createReference(client),
+          accessPolicy,
         });
       }
 
-      return { superAdminUser, superAdminProject };
+      return { superAdminUser, superAdminProject, accessPolicy };
     },
-    { resourceTypes: ['User', 'Project', 'ClientApplication', 'ProjectMembership'] }
+    { resourceTypes: ['User', 'Project', 'AccessPolicy', 'ClientApplication', 'ProjectMembership'] }
   );
 
   const practitioner = await createProfile(systemRepo, superAdminProject, 'Practitioner', firstName, lastName, email);
 
-  await createProjectMembership(systemRepo, superAdminUser, superAdminProject, practitioner, { admin: true });
+  await createProjectMembership(systemRepo, superAdminUser, superAdminProject, practitioner, {
+    admin: true,
+    accessPolicy,
+  });
 }
 
 async function seedBaseDefinitions(systemRepo: SystemRepository): Promise<void> {

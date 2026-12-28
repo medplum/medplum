@@ -3,6 +3,7 @@
 import type { OperationOutcomeIssue, Resource, StructureDefinition } from '@medplum/fhirtypes';
 import { arrayify } from '../array';
 import { LRUCache } from '../cache';
+import { isValidDateParts } from '../calendar';
 import { HTTP_HL7_ORG, UCUM } from '../constants';
 import { getElementName, getPairedElementKey, getPrimitiveExtensionKey } from '../element-keys';
 import type { FhirPathAtom } from '../fhirpath/atoms';
@@ -113,6 +114,7 @@ const skippedConstraintKeys: Record<string, boolean> = {
   'dom-3': true, // If the resource is contained in another resource, it SHALL be referred to from elsewhere in the resource (requires "descendants()")
   'org-1': true, // The organization SHALL at least have a name or an identifier, and possibly more than one (back compat)
   'sdf-19': true, // FHIR Specification models only use FHIR defined types
+  'csd-1': true, // CodeSystem codes are unique (descendants() over every concept costs ~100ms per 100k concepts)
 };
 
 export interface ValidatorOptions {
@@ -137,7 +139,10 @@ export function validateTypedValue(typedValue: TypedValue, options?: ValidatorOp
 class ResourceValidator implements CrawlerVisitor {
   private readonly issues: OperationOutcomeIssue[];
   private readonly root: TypedValue;
-  private resourceStack: Resource[];
+  private readonly resourceStack: TypedValue[];
+  // Shared by every constraint evaluation of this validation; FHIRPath only reads these, and only the entries
+  // that change ("%context", "%resource") are updated in place.
+  private readonly variables: Record<string, TypedValue>;
   private readonly schema: InternalTypeSchema;
   private readonly base64BinaryMaxBytes: number;
   private readonly collect: ValidatorOptions['collect'];
@@ -146,8 +151,10 @@ class ResourceValidator implements CrawlerVisitor {
     this.issues = [];
     this.root = typedValue;
     this.resourceStack = [];
+    this.variables = { '%context': typedValue, '%ucum': toTypedValue(UCUM) };
     if (isResource(typedValue.value)) {
-      this.resourceStack.push(typedValue.value);
+      this.variables['%rootResource'] = typedValue;
+      this.pushResource(typedValue.value);
     }
     if (!options?.profile) {
       this.schema = getDataType(typedValue.type);
@@ -158,8 +165,10 @@ class ResourceValidator implements CrawlerVisitor {
     this.collect = options?.collect;
   }
 
-  currentResource(): Resource | undefined {
-    return this.resourceStack.at(-1);
+  private pushResource(resource: Resource): void {
+    const typedResource = toTypedValue(resource);
+    this.resourceStack.push(typedResource);
+    this.variables['%resource'] = typedResource;
   }
 
   validate(): OperationOutcomeIssue[] {
@@ -167,7 +176,11 @@ class ResourceValidator implements CrawlerVisitor {
 
     // Check root constraints
     this.constraintsCheck({ ...this.root, path: this.schema.path }, this.schema);
-    crawlTypedValue(this.root, this, { schema: this.schema, initialPath: this.schema.path });
+    crawlTypedValue(this.root, this, {
+      schema: this.schema,
+      initialPath: this.schema.path,
+      skipAbsentOptionalProperties: true,
+    });
 
     for (const issue of this.issues) {
       if (issue.severity === 'error') {
@@ -187,11 +200,17 @@ class ResourceValidator implements CrawlerVisitor {
   }
 
   onEnterResource(_path: string, obj: TypedValueWithPath): void {
-    this.resourceStack.push(obj.value);
+    this.pushResource(obj.value);
   }
 
   onExitResource(): void {
     this.resourceStack.pop();
+    const enclosing = this.resourceStack.at(-1);
+    if (enclosing) {
+      this.variables['%resource'] = enclosing;
+    } else {
+      delete this.variables['%resource'];
+    }
   }
 
   visitProperty(
@@ -485,22 +504,9 @@ class ResourceValidator implements CrawlerVisitor {
   }
 
   private isExpressionTrue(constraint: Constraint, value: TypedValueWithPath): boolean {
-    const variables: Record<string, TypedValue> = {
-      '%context': value,
-      '%ucum': toTypedValue(UCUM),
-    };
-
-    const resource = this.currentResource();
-    if (resource) {
-      variables['%resource'] = toTypedValue(resource);
-    }
-
-    if (isResource(this.root.value)) {
-      variables['%rootResource'] = this.root;
-    }
-
+    this.variables['%context'] = value;
     try {
-      const evalValues = evalFhirPathTyped(constraint.expression, [value], variables, fhirPathCache);
+      const evalValues = evalFhirPathTyped(constraint.expression, [value], this.variables, fhirPathCache);
       return evalValues.length === 1 && evalValues[0].value === true;
     } catch (e: any) {
       this.issues.push(
@@ -544,19 +550,24 @@ class ResourceValidator implements CrawlerVisitor {
       }
     }
     if (extensionElement) {
-      crawlTypedValue(extensionElement, this, { schema: getDataType('Element'), initialPath: path });
+      crawlTypedValue(extensionElement, this, {
+        schema: getDataType('Element'),
+        initialPath: path,
+        skipAbsentOptionalProperties: true,
+      });
     }
   }
 
   /**
    * Validate FHIR base64Binary primitive.
-   * - No generic string checks (whitespace trimming or 1MB limit) apply.
+   * - ASCII whitespace is ignored; no generic string checks (trimming or 1MB limit) apply.
    * - Validate base64 alphabet and padding.
    * - Apply an approximate decoded-size limit to guard against pathological payloads.
    * @param str - The base64-encoded string.
    * @param path - The FHIR element path for issue reporting.
    */
   private validateBase64Binary(str: string, path: string): void {
+    str = str.replace(/[ \t\n\r\f]/g, '');
     if (!isValidBase64Binary(str)) {
       this.issues.push(createStructureIssue(path, 'Invalid base64Binary format'));
       return;
@@ -627,10 +638,7 @@ export function isValidCalendarDate(str: string): boolean {
   if (str.length < 10) {
     return true;
   }
-  const year = Number.parseInt(str.substring(0, 4), 10);
-  const month = Number.parseInt(str.substring(5, 7), 10);
-  const day = Number.parseInt(str.substring(8, 10), 10);
-  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return isValidDateParts(Number(str.substring(0, 4)), Number(str.substring(5, 7)), Number(str.substring(8, 10)));
 }
 
 function isIntegerType(propertyType: string): boolean {
@@ -646,7 +654,7 @@ function isIntegerType(propertyType: string): boolean {
  * Returns undefined if the key is not a choice of type property.
  * @param typedValue - The value to check.
  * @param key - The object key to check. This is different than the element name, which could contain "[x]".
- * @param propertyDefinitions - The property definitions for the object..
+ * @param propertyDefinitions - The property definitions for the object.
  * @returns The element name if a choice of type property is present, otherwise undefined.
  */
 function isChoiceOfType(
@@ -654,42 +662,61 @@ function isChoiceOfType(
   key: string,
   propertyDefinitions: Record<string, InternalSchemaElement>
 ): string | undefined {
-  const name = getElementName(key);
-  const parts = name.split(/(?=[A-Z])/g); // Split before capital letters
-  let testProperty = '';
-  for (const part of parts) {
-    testProperty += part;
-    const elementName = testProperty + '[x]';
+  const start = key.startsWith('_') ? 1 : 0;
+  // A choice element "value[x]" matches keys "value", "valueString", "valueCodeableConcept", etc.:
+  // try each prefix of the key that ends before a capital letter or at the end, shortest first.
+  for (let end = start + 1; end <= key.length; end++) {
+    if (end < key.length && !isUpperCaseLetter(key.charCodeAt(end))) {
+      continue;
+    }
+    const baseName = key.slice(start, end);
+    const elementName = baseName + '[x]';
     if (propertyDefinitions[elementName]) {
-      if (!getTypedPropertyValue(typedValue, testProperty)) {
+      if (!getTypedPropertyValue(typedValue, baseName)) {
         return undefined;
       }
-      return name === key ? elementName : getPrimitiveExtensionKey(elementName);
+      return start ? getPrimitiveExtensionKey(elementName) : elementName;
     }
   }
   return undefined;
 }
 
+function isUpperCaseLetter(charCode: number): boolean {
+  return charCode >= 65 && charCode <= 90; // 'A'..'Z'
+}
+
 function checkObjectForNull(obj: Record<string, unknown>, path: string, issues: OperationOutcomeIssue[]): void {
-  for (const [key, value] of Object.entries(obj)) {
-    const propertyPath = `${path}.${key}`;
-    const partnerKey = getPairedElementKey(key);
+  for (const key of Object.keys(obj)) {
+    const value = obj[key];
     if (value === null) {
-      issues.push(createStructureIssue(propertyPath, 'Invalid null value'));
+      issues.push(createStructureIssue(`${path}.${key}`, 'Invalid null value'));
     } else if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        if (value[i] === undefined) {
-          issues.push(createStructureIssue(`${propertyPath}[${i}]`, 'Invalid undefined value'));
-        } else if (value[i] === null && !(obj[partnerKey] as any)?.[i]) {
-          // This tests for the one case where `null` is allowed in FHIR JSON, where an array of primitive values
-          // has extensions for some but not all values
-          issues.push(createStructureIssue(`${propertyPath}[${i}]`, 'Invalid null value'));
-        } else if (value[i]) {
-          checkObjectForNull(value[i], `${propertyPath}[${i}]`, issues);
-        }
-      }
+      checkArrayForNull(obj, key, value, `${path}.${key}`, issues);
     } else if (typeof value === 'object') {
-      checkObjectForNull(value as Record<string, unknown>, propertyPath, issues);
+      checkObjectForNull(value as Record<string, unknown>, `${path}.${key}`, issues);
+    }
+  }
+}
+
+function checkArrayForNull(
+  obj: Record<string, unknown>,
+  key: string,
+  array: unknown[],
+  path: string,
+  issues: OperationOutcomeIssue[]
+): void {
+  for (let i = 0; i < array.length; i++) {
+    const item = array[i];
+    if (item === undefined) {
+      issues.push(createStructureIssue(`${path}[${i}]`, 'Invalid undefined value'));
+    } else if (item === null) {
+      // Handle the one case where `null` is allowed in FHIR JSON: when an array of scalar values
+      // has a primitive extension for some but not all values
+      if (!(obj[getPairedElementKey(key)] as Record<number, unknown> | null | undefined)?.[i]) {
+        issues.push(createStructureIssue(`${path}[${i}]`, 'Invalid null value'));
+      }
+    } else if (typeof item === 'object') {
+      checkObjectForNull(item as Record<string, unknown>, `${path}[${i}]`, issues);
     }
   }
 }
@@ -721,34 +748,23 @@ export function matchDiscriminant(
     return false;
   }
 
-  let sliceElement: InternalSchemaElement | undefined;
-  if (discriminator.path === '$this') {
-    sliceElement = slice;
-  } else {
-    sliceElement = (elements ?? slice.elements)[discriminator.path];
-  }
-
   const sliceType = slice.type;
   switch (discriminator.type) {
     case 'value':
     case 'pattern':
-      if (!value || !sliceElement) {
+      if (!value) {
         return false;
       }
-      if (sliceElement.pattern) {
-        return deepIncludes(value, sliceElement.pattern);
-      }
-      if (sliceElement.fixed) {
-        return deepEquals(value, sliceElement.fixed);
-      }
-
-      if (sliceElement.binding?.strength === 'required' && sliceElement.binding.valueSet) {
-        // This cannot be implemented correctly without asynchronous validation, so make it permissive for now.
-        // Ideally this should check something like value.value.coding.some((code) => isValidCode(sliceElement.binding.valueSet, code))
-        // where isValidCode is a function that checks if the code is included in the expansion of the ValueSet
-        return true;
-      }
-      break;
+      return findDiscriminatorElements(discriminator.path, slice, elements ?? slice.elements).some((sliceElement) => {
+        if (sliceElement.pattern) {
+          return deepIncludes(value, sliceElement.pattern);
+        }
+        if (sliceElement.fixed) {
+          return deepEquals(value, sliceElement.fixed);
+        }
+        // Required value sets cannot be checked without asynchronous validation.
+        return sliceElement.binding?.strength === 'required' && !!sliceElement.binding.valueSet;
+      });
     case 'type':
       if (!value || !sliceType?.length) {
         return false;
@@ -758,6 +774,26 @@ export function matchDiscriminant(
   }
   // Default to no match
   return false;
+}
+
+function findDiscriminatorElements(
+  path: string,
+  slice: SliceDefinition,
+  elements: Record<string, InternalSchemaElement>
+): InternalSchemaElement[] {
+  if (path === '$this') {
+    return [slice];
+  }
+  const result = elements[path] ? [elements[path]] : [];
+  for (const [prefix, element] of Object.entries(elements)) {
+    if (path.startsWith(prefix + '.') && element.slicing) {
+      const nestedPath = path.substring(prefix.length + 1);
+      for (const nestedSlice of element.slicing.slices) {
+        result.push(...findDiscriminatorElements(nestedPath, nestedSlice, nestedSlice.elements));
+      }
+    }
+  }
+  return result;
 }
 
 function checkSliceElement(value: TypedValue, slicingRules: SlicingRules | undefined): string | undefined {

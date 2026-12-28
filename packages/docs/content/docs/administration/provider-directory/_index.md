@@ -19,12 +19,12 @@ These guides are based on, and compatible with, the [Da Vinci PDEX Payer Network
 flowchart TD
    A[<b>CareTeam</b>]
    subgraph clinicians [<i>Clinicians</i>]
-   B[  <table><thead><tr><th>Practitioner</th></tr></thead><tbody><tr><td>Dr. Alice Smith</td></tr></tbody></table>]
-   C[  <table><thead><tr><th>Practitioner</th></tr></thead><tbody><tr><td>Bob Ross, NP</td></tr></tbody></table>]
+   B[<b>Practitioner</b><br/>Dr. Alice Smith]
+   C[<b>Practitioner</b><br/>Bob Ross, NP]
    end
    A-->|member| B
    A-->|member| C
-   A-->|subject| D[<table><thead><tr><th>Patient</th></tr></thead><tbody><tr><td>Homer Simpson</td></tr></tbody></table>]
+   A-->|subject| D[<b>Patient</b><br/>Homer Simpson]
 
 ```
 

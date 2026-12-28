@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { getReferenceString } from '@medplum/core';
 import type { Parameters, ProjectMembership } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
@@ -10,13 +9,15 @@ import { initApp, shutdownApp } from '../../app';
 import type { RegisterResponse } from '../../auth/register';
 import { registerNew } from '../../auth/register';
 import { loadTestConfig } from '../../config/loader';
-import { addTestUser, setupRecaptchaMock, withTestContext } from '../../test.setup';
+import { addTestClient, setupRecaptchaMock, withTestContext } from '../../test.setup';
 import { getUserFhirQuota } from '../fhirquota';
+import { getProjectSystemRepo } from '../repo';
 
 const fetchMock = vi.spyOn(globalThis, 'fetch');
 const app = express();
 
 let admin: RegisterResponse;
+let nonAdminAccessToken: string;
 
 function getParametersByName(params: Parameters, name: string): NonNullable<Parameters['parameter']> {
   return params.parameter?.filter((p) => p.name === name) ?? [];
@@ -44,6 +45,7 @@ describe('Project $rate-limits operation', () => {
         password: 'password!@#',
       })
     );
+    nonAdminAccessToken = (await withTestContext(() => addTestClient(admin.project))).accessToken;
   });
 
   afterAll(async () => {
@@ -125,8 +127,6 @@ describe('Project $rate-limits operation', () => {
   });
 
   test('Accepts multiple membership IDs', async () => {
-    const member = await withTestContext(() => addTestUser(admin.project));
-
     const membershipsRes = await request(app)
       .get('/fhir/R4/ProjectMembership')
       .set('Authorization', `Bearer ${admin.accessToken}`)
@@ -148,8 +148,6 @@ describe('Project $rate-limits operation', () => {
     const returnedIds = membershipParams.map((p) => getPartValue(p, 'membershipId'));
     expect(returnedIds).toContain(ids[0]);
     expect(returnedIds).toContain(ids[1]);
-
-    expect(member).toBeDefined();
   });
 
   test('Shows consumed points after FHIR activity', async () => {
@@ -165,11 +163,9 @@ describe('Project $rate-limits operation', () => {
   });
 
   test('Rejects non-admin access', async () => {
-    const nonAdmin = await withTestContext(() => addTestUser(admin.project));
-
     const res = await request(app)
       .get(`/fhir/R4/Project/${admin.project.id}/$rate-limits`)
-      .set('Authorization', `Bearer ${nonAdmin.accessToken}`);
+      .set('Authorization', `Bearer ${nonAdminAccessToken}`);
 
     expect(res).toHaveStatus(403);
   });
@@ -217,21 +213,7 @@ describe('Project $rate-limits operation', () => {
   });
 
   test('Returns no quota parts for members with no recent activity', async () => {
-    const member = await withTestContext(() => addTestUser(admin.project));
-
-    const membershipsRes = await request(app)
-      .get('/fhir/R4/ProjectMembership')
-      .set('Authorization', `Bearer ${admin.accessToken}`)
-      .set('X-Medplum', 'extended');
-    const memberships = membershipsRes.body.entry.map((e: any) => e.resource) as ProjectMembership[];
-
-    const memberMembership = memberships.find(
-      (m: ProjectMembership) => m.profile?.reference === getReferenceString(member.profile)
-    );
-    expect(memberMembership).toBeDefined();
-    if (!memberMembership) {
-      throw new Error('Expected membership for added project member');
-    }
+    const { membership: memberMembership } = await withTestContext(() => addTestClient(admin.project));
 
     const res = await request(app)
       .get(`/fhir/R4/Project/${admin.project.id}/$rate-limits?membershipId=${memberMembership.id}`)
@@ -247,7 +229,8 @@ describe('Project $rate-limits operation', () => {
   });
 
   test('Uses UserConfiguration fhirQuota for membership limit', async () => {
-    const member = await withTestContext(() => addTestUser(admin.project));
+    const member = await withTestContext(() => addTestClient(admin.project));
+    const memberMembership = member.membership;
 
     const userConfigRes = await request(app)
       .post('/fhir/R4/UserConfiguration')
@@ -257,19 +240,6 @@ describe('Project $rate-limits operation', () => {
         option: [{ id: 'fhirQuota', valueInteger: 12345 }],
       });
     expect(userConfigRes.status).toBe(201);
-
-    const membershipsRes = await request(app)
-      .get('/fhir/R4/ProjectMembership')
-      .set('Authorization', `Bearer ${admin.accessToken}`)
-      .set('X-Medplum', 'extended');
-    const memberships = membershipsRes.body.entry.map((e: any) => e.resource) as ProjectMembership[];
-    const memberMembership = memberships.find(
-      (m: ProjectMembership) => m.profile?.reference === getReferenceString(member.profile)
-    );
-    expect(memberMembership).toBeDefined();
-    if (!memberMembership) {
-      throw new Error('Expected membership for added project member');
-    }
 
     const updateRes = await request(app)
       .put(`/fhir/R4/ProjectMembership/${memberMembership.id}`)
@@ -297,7 +267,8 @@ describe('Project $rate-limits operation', () => {
   });
 
   test('Only uses UserConfiguration from the project', async () => {
-    const member = await withTestContext(() => addTestUser(admin.project));
+    const member = await withTestContext(() => addTestClient(admin.project));
+    const memberMembership = member.membership;
     const other = await withTestContext(() =>
       registerNew({
         firstName: 'Other',
@@ -317,26 +288,15 @@ describe('Project $rate-limits operation', () => {
       });
     expect(otherConfigRes.status).toBe(201);
 
-    const membershipsRes = await request(app)
-      .get('/fhir/R4/ProjectMembership')
-      .set('Authorization', `Bearer ${admin.accessToken}`)
-      .set('X-Medplum', 'extended');
-    const memberships = membershipsRes.body.entry.map((e: any) => e.resource) as ProjectMembership[];
-    const memberMembership = memberships.find(
-      (m: ProjectMembership) => m.profile?.reference === getReferenceString(member.profile)
-    ) as ProjectMembership;
-
     // Generate activity so quota fields are included in the response
     await request(app).get('/fhir/R4/Patient').set('Authorization', `Bearer ${member.accessToken}`);
 
-    const updateRes = await request(app)
-      .put(`/fhir/R4/ProjectMembership/${memberMembership.id}`)
-      .set('Authorization', `Bearer ${admin.accessToken}`)
-      .send({
-        ...memberMembership,
-        userConfiguration: { reference: `UserConfiguration/${otherConfigRes.body.id}` },
-      });
-    expect(updateRes.status).toBe(200);
+    // The API rejects cross-project references on write, so seed the invalid state directly
+    const systemRepo = await getProjectSystemRepo(admin.project);
+    await systemRepo.updateResource<ProjectMembership>({
+      ...memberMembership,
+      userConfiguration: { reference: `UserConfiguration/${otherConfigRes.body.id}` },
+    });
 
     const res = await request(app)
       .get(`/fhir/R4/Project/${admin.project.id}/$rate-limits?membershipId=${memberMembership.id}`)

@@ -1523,9 +1523,9 @@ function describeSetupBotFailure(result: BotExecutionResult): string {
  * publisher made:
  * - marked with {@link PackageImplProjectSetting}, which only a super admin can
  *   write, matching one of its impl identifiers;
- * - exporting only `Bot`; an unset or empty `exportedResourceType` exports every
- *   type, which would turn a catalog row pointing at a PHI-bearing project into a
- *   leak for every installer;
+ * - exporting only `Bot`: without it no installer can reach the bots, and any other
+ *   type would turn a catalog row pointing at a PHI-bearing project into a leak for
+ *   every installer;
  * - with no `ProjectMembership`, since a member could change the bots that every
  *   installing project runs.
  * @param systemRepo - System repository.
@@ -1558,7 +1558,7 @@ async function resolveImplProject(
     throw new OperationOutcomeError(
       badRequest(
         `Implementation project ${reference} must export only Bot resources; ` +
-          `found ${exported.length === 0 ? 'all resource types' : exported.join(', ')}`
+          `found ${exported.length === 0 ? 'no resource types' : exported.join(', ')}`
       )
     );
   }

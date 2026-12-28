@@ -30,7 +30,7 @@ function renderTextWithLinks(text: string): React.ReactNode {
 
 export function TaskNoteItem(props: TaskNoteItemProps): React.JSX.Element {
   const { note } = props;
-  const author = useResource(note.authorReference);
+  const [author] = useResource(note.authorReference);
 
   return (
     <Stack gap="md" pt="sm" pb="sm">

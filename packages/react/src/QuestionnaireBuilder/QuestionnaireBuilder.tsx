@@ -39,7 +39,7 @@ export interface QuestionnaireBuilderProps {
 
 export function QuestionnaireBuilder(props: QuestionnaireBuilderProps): JSX.Element | null {
   const medplum = useMedplum();
-  const defaultValue = useResource(props.questionnaire);
+  const [defaultValue] = useResource(props.questionnaire);
   const [schemaLoaded, setSchemaLoaded] = useState(false);
   const [value, setValue] = useState<Questionnaire>();
   const [selectedKey, setSelectedKey] = useState<string>();

@@ -229,6 +229,24 @@ describe('External', () => {
     expect(res.body.issue[0].details.text).toBe('External token does not contain email address');
   });
 
+  test('Unverified email', async () => {
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({ domain }),
+    });
+
+    fetchMock.mockImplementation(() =>
+      mockFetchJson({
+        id_token:
+          'header.' + Buffer.from(JSON.stringify({ email, email_verified: false })).toString('base64') + '.signature',
+      })
+    );
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('External identity provider reported unverified email address');
+  });
+
   test('Email does not match domain', async () => {
     // Build the external callback URL with the known domain
     const url = appendQueryParams('/auth/external', {
@@ -609,6 +627,28 @@ describe('External', () => {
     res = await request(app).get(url);
     expect(res).toHaveStatus(400);
     expect(res.body.issue[0].details.text).toBe('Failed to verify code - check your identity provider configuration');
+
+    // Configured audiences replace the client ID default.
+    await withTestContext(() =>
+      systemRepo.updateResource<ClientApplication>({
+        ...jwksClient,
+        identityProvider: {
+          ...identityProvider,
+          issuer,
+          jwksUrl,
+          audiences: ['some-other-client', 'third-client'],
+          identitySource: 'email',
+          identityMappingMode: 'user-email',
+        },
+      })
+    );
+    mockIdToken(await signIdToken('some-other-client'));
+    res = await request(app).get(url);
+    expect(res).toHaveStatus(302);
+
+    mockIdToken(await signIdToken(identityProvider.clientId));
+    res = await request(app).get(url);
+    expect(res).toHaveStatus(400);
   });
 
   test('Invalid client', async () => {
@@ -697,6 +737,15 @@ describe('External', () => {
     const res2 = await request(app).get(url);
     expect(res2).toHaveStatus(400);
     expect(fetchMock).not.toHaveBeenCalled();
+
+    const res3 = await request(app)
+      .post('/auth/external/start')
+      .type('json')
+      .send({ clientId: otherClient.id, codeChallenge: 'x', codeChallengeMethod: 'S256' });
+    expect(res3).toHaveStatus(200);
+    expect(new URL(res3.body.url).searchParams.get('redirect_uri')).toBe(
+      getConfig().baseUrl + 'auth/external/' + otherClient.id
+    );
 
     await withTestContext(async () => {
       const otherRepo = await getProjectSystemRepo(otherProject);
@@ -1022,6 +1071,52 @@ describe('External', () => {
     const res = await request(app).get(url);
     expect(res).toHaveStatus(400);
     expect(res.body.issue[0].details.text).toBe('Invalid redirect URI');
+  });
+
+  test('Object ID auth', async () => {
+    const objectIdClient = await withTestContext(() =>
+      createClient(systemRepo, {
+        project,
+        name: 'Object ID Auth Client',
+        redirectUri,
+        identityProvider: {
+          ...identityProvider,
+          identitySource: 'object-id',
+          identityMappingMode: 'project-membership-external-id',
+        },
+      })
+    );
+
+    const url = appendQueryParams('/auth/external', {
+      code: randomUUID(),
+      state: JSON.stringify({
+        redirectUri,
+        clientId: objectIdClient.id,
+        codeChallenge: 'xyz',
+        codeChallengeMethod: 'plain',
+      }),
+    });
+
+    // The email and subject do not identify the user; the object ID does
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email, randomUUID(), externalId)));
+
+    const res = await request(app).get(url);
+    expect(res).toHaveStatus(302);
+
+    const code = new URL(res.header.location).searchParams.get('code');
+    const tokenResponse = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: 'xyz',
+    });
+    expect(tokenResponse.body.profile.display).toBe('External User');
+
+    // No fallback to the subject, even if it matches a membership
+    fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email, externalId)));
+
+    const res2 = await request(app).get(url);
+    expect(res2).toHaveStatus(400);
+    expect(res2.body.issue[0].details.text).toBe('External token does not contain object ID');
   });
 
   test('Missing subject', async () => {
@@ -1368,6 +1463,29 @@ describe('External', () => {
       expect(res3.body.issue[0].details.text).toBe('Invalid state');
     });
 
+    test('Client identity provider with legacyExternalAuth uses the shared callback', async () => {
+      const res = await start({
+        clientId: externalAuthClient.id,
+        redirectUri,
+        codeChallenge,
+        codeChallengeMethod,
+        scope: 'openid email',
+      });
+      expect(res).toHaveStatus(200);
+      const url = new URL(res.body.url);
+      expect(url.searchParams.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external');
+      expect(url.searchParams.get('scope')).toBe('openid email');
+
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(() => mockFetchJson(buildTokens(email)));
+      const res2 = await request(app).get(
+        appendQueryParams('/auth/external', { code: randomUUID(), state: url.searchParams.get('state') as string })
+      );
+      expect(res2).toHaveStatus(302);
+      const tokenBody = new URLSearchParams(fetchMock.mock.calls[0][1]?.body as string);
+      expect(tokenBody.get('redirect_uri')).toBe(getConfig().baseUrl + 'auth/external');
+    });
+
     test('Identity provider PKCE uses a server-side verifier', async () => {
       const pkceClient = await createClient(await getProjectSystemRepo(otherProject), {
         project: otherProject,
@@ -1493,11 +1611,12 @@ describe('External', () => {
  * Returns fake tokens to mock the external identity provider.
  * @param email - The user email address to include in the ID token.
  * @param sub - The user subject to include as the sub claim.
+ * @param oid - Optional Microsoft Entra ID object ID claim.
  * @returns Fake tokens to mock the external identity provider.
  */
-function buildTokens(email: string | undefined, sub?: string): Record<string, string> {
+function buildTokens(email: string | undefined, sub?: string, oid?: string): Record<string, string> {
   return {
-    id_token: 'header.' + Buffer.from(JSON.stringify({ email, sub }), 'ascii').toString('base64') + '.signature',
+    id_token: 'header.' + Buffer.from(JSON.stringify({ email, sub, oid }), 'ascii').toString('base64') + '.signature',
   };
 }
 

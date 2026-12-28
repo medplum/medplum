@@ -48,6 +48,11 @@ export interface CalendarControls {
   readonly shading?: CalendarShadingControl;
   /** Drawn in order, so later drafts sit over earlier ones. */
   readonly drafts?: readonly CalendarDraft[];
+  /**
+   * An appointment on file drawn where it is, as it looks, but not clickable, whatever calendars are on show,
+   * such as a visit being moved.
+   */
+  readonly pinned?: Appointment;
   readonly formFilters?: FormFiltersControl;
 }
 
@@ -160,6 +165,18 @@ export function CalendarShading(props: CalendarShadingControl): null {
  */
 export function CalendarDrafts(props: { readonly drafts: readonly CalendarDraft[] }): null {
   useCalendarControl('drafts', props.drafts);
+  return null;
+}
+
+/**
+ * Keeps an appointment on file drawn where it is on the workspace's calendar while mounted, not clickable.
+ * Renders nothing.
+ * @param props - The React props.
+ * @param props.appointment - The appointment, drawn as given in place of any copy the calendar loads.
+ * @returns Nothing.
+ */
+export function CalendarPinned(props: { readonly appointment: Appointment }): null {
+  useCalendarControl('pinned', props.appointment);
   return null;
 }
 

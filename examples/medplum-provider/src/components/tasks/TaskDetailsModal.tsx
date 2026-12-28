@@ -3,7 +3,7 @@
 import { Button, Card, Grid, Group, Stack, Text, Textarea } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import type { WithId } from '@medplum/core';
-import { createReference, formatHumanName } from '@medplum/core';
+import { createReference, formatHumanName, isOk } from '@medplum/core';
 import type { Practitioner, Reference, Task } from '@medplum/fhirtypes';
 import {
   CodeInput,
@@ -33,12 +33,12 @@ export interface TaskDetailsModalProps {
 export const TaskDetailsModal = (props: TaskDetailsModalProps): JSX.Element => {
   const { task: taskProp, onUpdateTask } = props;
   const { patientId, encounterId } = useParams();
-  const patient = usePatient();
+  const [patient] = usePatient();
   const medplum = useMedplum();
   const navigate = useNavigate();
   const location = useLocation();
   const author = useMedplumProfile();
-  const taskResource = useResource(taskProp, showErrorNotification);
+  const [taskResource, { outcome: taskOutcome }] = useResource(taskProp);
   const [task, setTask] = useState<WithId<Task> | undefined>(undefined);
   const [practitioner, setPractitioner] = useState<Practitioner | undefined>();
   const [dueDate, setDueDate] = useState<string | undefined>();
@@ -49,6 +49,12 @@ export const TaskDetailsModal = (props: TaskDetailsModalProps): JSX.Element => {
   const handleClose = (): void => {
     navigate(`/Patient/${patientId}/Encounter/${encounterId}${location.search}`)?.catch(console.error);
   };
+
+  useEffect(() => {
+    if (taskOutcome && !isOk(taskOutcome)) {
+      showErrorNotification(taskOutcome);
+    }
+  }, [taskOutcome]);
 
   useEffect(() => {
     if (taskResource) {

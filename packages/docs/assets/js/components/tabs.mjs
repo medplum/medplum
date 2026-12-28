@@ -1,11 +1,10 @@
-// Tabs (layouts/shortcodes/tabs.html and the FHIR reference), with the behavior of Docusaurus's Tabs:
+// Tabs (layouts/shortcodes/tabs.html and the FHIR reference):
 // - data-group-id: choosing a tab selects the same value in every group with that id, and the choice is remembered
 //   for later pages
 // - data-query-string: the selected value is kept in that URL query parameter (?section=usage), so a link can open a
 //   tab; it takes priority over a remembered choice
 
-// The localStorage key the Docusaurus site used (its tab keys end in a site-specific suffix), so readers keep their choice
-const storageKey = (groupId) => `docusaurus.tab.${groupId}-59d`;
+const storageKey = (groupId) => `medplum.tab.${groupId}`;
 
 function readStoredValue(groupId) {
   try {
@@ -58,7 +57,7 @@ function onTabClick(container, value) {
     });
   }
   if (queryString) {
-    // Replace rather than push, as Docusaurus did, so switching tabs doesn't add history entries
+    // Replace rather than push, so switching tabs doesn't add history entries
     const url = new URL(window.location.href);
     url.searchParams.set(queryString, value);
     window.history.replaceState(window.history.state, '', url);

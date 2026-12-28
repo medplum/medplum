@@ -40,6 +40,12 @@ export interface BinaryStorage {
 
   copyBinary(sourceBinary: Binary, destinationBinary: Binary): Promise<void>;
 
+  /**
+   * Copies a file between storage keys. Implementations must resolve without copying when the source
+   * does not exist, because a Binary version can have no stored content.
+   * @param sourceKey - The storage key to copy from.
+   * @param destinationKey - The storage key to copy to.
+   */
   copyFile(sourceKey: string, destinationKey: string): Promise<void>;
 
   /**

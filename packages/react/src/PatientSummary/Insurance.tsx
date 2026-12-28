@@ -18,8 +18,8 @@ export interface CoverageItemProps {
 
 export function CoverageItem(props: CoverageItemProps): JSX.Element {
   const { coverage, organization, onClickResource } = props;
-  const coverageResource = useResource(coverage);
-  const organizationResource = useResource(organization);
+  const [coverageResource] = useResource(coverage);
+  const [organizationResource] = useResource(organization);
   let payorName = 'Unknown Payor';
   if (organizationResource) {
     if ('name' in organizationResource && typeof organizationResource.name === 'string') {

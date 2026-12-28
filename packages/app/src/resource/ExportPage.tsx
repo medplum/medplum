@@ -9,7 +9,7 @@ import { useParams } from 'react-router';
 
 export function ExportPage(): JSX.Element | null {
   const { resourceType, id } = useParams() as { resourceType: ResourceType; id: string };
-  const resource = useResource({ reference: resourceType + '/' + id });
+  const [resource] = useResource({ reference: resourceType + '/' + id });
 
   if (!resource) {
     return null;

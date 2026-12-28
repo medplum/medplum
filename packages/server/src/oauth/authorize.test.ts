@@ -202,6 +202,48 @@ describe('OAuth Authorize', () => {
     expect(location.searchParams.get('error')).toStrictEqual('invalid_request');
   });
 
+  test('Launch from another project', async () => {
+    const { project: otherProject, repo: otherRepo } = await createTestProject({ withRepo: true });
+    const launch = await otherRepo.getSystemRepo().createResource<SmartAppLaunch>({
+      resourceType: 'SmartAppLaunch',
+      meta: { project: otherProject.id },
+    });
+    const params = new URLSearchParams({
+      response_type: 'code',
+      client_id: client.id,
+      redirect_uri: client.redirectUris?.[0] as string,
+      scope: 'openid',
+      code_challenge: 'xyz',
+      code_challenge_method: 'plain',
+      launch: launch.id,
+    });
+    const res = await request(app).get('/oauth2/authorize?' + params.toString());
+    expect(res).toHaveStatus(302);
+    const location = new URL(res.headers.location);
+    expect(location.searchParams.get('error')).toStrictEqual('invalid_request');
+    expect(location.searchParams.get('error_description')).toStrictEqual('Invalid launch');
+  });
+
+  test('Launch from client project', async () => {
+    const launch = await systemRepo.createResource<SmartAppLaunch>({
+      resourceType: 'SmartAppLaunch',
+      meta: { project: project.id },
+    });
+    const params = new URLSearchParams({
+      response_type: 'code',
+      client_id: client.id,
+      redirect_uri: client.redirectUris?.[0] as string,
+      scope: 'openid',
+      code_challenge: 'xyz',
+      code_challenge_method: 'plain',
+      launch: launch.id,
+    });
+    const res = await request(app).get('/oauth2/authorize?' + params.toString());
+    expect(res).toHaveStatus(302);
+    const location = new URL(res.headers.location);
+    expect(location.searchParams.get('error')).toBeNull();
+  });
+
   test('Malformed audience', async () => {
     const params = new URLSearchParams({
       response_type: 'code',

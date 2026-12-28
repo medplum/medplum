@@ -12,6 +12,7 @@ import {
   assert,
   badRequest,
   createReference,
+  getReferenceString,
   getStatus,
   isJwt,
   isString,
@@ -33,20 +34,24 @@ import { getConfig } from '../config/loader';
 import { AUTH_CODE_EXPIRATION_MS } from '../constants';
 import { getAccessPolicyForLogin } from '../fhir/accesspolicy';
 import { getInactiveReason } from '../fhir/projectmembership';
+import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo } from '../fhir/repo';
 import { getTopicForUser } from '../fhircast/utils';
 import { getLogger } from '../logger';
 import { LogThrottle } from '../util/logthrottle';
+import { isNotFoundOrGone, readIfPresent } from '../util/not-found';
 import { getProjectIdFromUrl, getProjectScopedUrl, safeFetch } from '../util/url';
 import { validateClientCert } from './cert';
 import type { MedplumRefreshTokenClaims } from './keys';
 import { generateSecret, verifyJwt } from './keys';
 import {
   checkIpAccessRules,
+  findLoginUser,
   getAuthTokens,
   getClientApplication,
   getClientApplicationMembership,
   getExternalUserInfo,
+  getIdentityProviderAudiences,
   hashCode,
   isExternalEmailUnverified,
   revokeLogin,
@@ -365,7 +370,7 @@ async function handleRefreshToken(req: Request, res: Response): Promise<void> {
   if (login.client) {
     const clientId = resolveId(login.client) ?? '';
     try {
-      client = await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
+      client = await getClientApplication(clientId);
     } catch {
       sendTokenError(res, 'invalid_request', 'Invalid client');
       return;
@@ -545,7 +550,7 @@ async function handleTokenExchange(req: Request, res: Response): Promise<void> {
  * @param subjectTokenType - The subject token type as defined in Section 3.  Only "urn:ietf:params:oauth:token-type:access_token" is currently supported.
  * @param membershipId - Optional membership ID to restrict the exchange to.
  */
-export async function exchangeExternalAuthToken(
+async function exchangeExternalAuthToken(
   req: Request,
   res: Response,
   clientId: string,
@@ -578,27 +583,6 @@ export async function exchangeExternalAuthToken(
     return;
   }
 
-  let projectId: string | undefined;
-  if (useServerExternalAuth) {
-    if (membershipId) {
-      let membership: ProjectMembership;
-      try {
-        membership = await systemRepo.readResource<ProjectMembership>('ProjectMembership', membershipId);
-      } catch {
-        sendTokenError(res, 'invalid_request', 'Invalid membership');
-        return;
-      }
-
-      projectId = resolveId(membership.project);
-      if (!projectId) {
-        sendTokenError(res, 'invalid_request', 'Invalid membership');
-        return;
-      }
-    }
-  } else {
-    projectId = await getProjectIdByClientId(clientId, undefined);
-  }
-
   const userInfo = await tryGetExternalUserInfo(res, idp, subjectToken);
   if (!userInfo) {
     return;
@@ -607,6 +591,20 @@ export async function exchangeExternalAuthToken(
   const identity = await tryResolveExternalLoginIdentity(res, idp, userInfo);
   if (!identity) {
     return;
+  }
+
+  let projectId: string | undefined;
+  if (useServerExternalAuth) {
+    if (membershipId) {
+      // Checked after the subject token, with one error for every rejection
+      projectId = await getTokenExchangeMembershipProjectId(systemRepo, membershipId, identity);
+      if (!projectId) {
+        sendTokenError(res, 'invalid_request', 'Invalid membership');
+        return;
+      }
+    }
+  } else {
+    projectId = await getProjectIdByClientId(clientId, undefined);
   }
 
   if (identity.email && isExternalEmailUnverified(userInfo)) {
@@ -675,6 +673,29 @@ async function tryReadTokenExchangeClient(
   }
 }
 
+/**
+ * Resolves the project of a membership named in a token exchange.
+ * @param systemRepo - The system repository.
+ * @param membershipId - The requested membership ID.
+ * @param identity - The identity resolved from the subject token.
+ * @returns The membership's project ID, or undefined unless the membership is active and belongs to the identity's user.
+ */
+async function getTokenExchangeMembershipProjectId(
+  systemRepo: SystemRepository,
+  membershipId: string,
+  identity: ExternalLoginIdentity
+): Promise<string | undefined> {
+  const membership = await readIfPresent(() =>
+    systemRepo.readResource<ProjectMembership>('ProjectMembership', membershipId)
+  );
+  const projectId = resolveId(membership?.project);
+  if (!membership || !projectId || membership.active === false) {
+    return undefined;
+  }
+  const user = await findLoginUser(systemRepo, { ...identity, projectId });
+  return user && membership.user?.reference === getReferenceString(user) ? projectId : undefined;
+}
+
 async function tryGetExternalUserInfo(
   res: Response,
   idp: IdentityProvider,
@@ -684,7 +705,7 @@ async function tryGetExternalUserInfo(
     sendTokenError(res, 'invalid_request', 'Missing user info URL', 400);
     return undefined;
   }
-  if (idp.audience && idp.jwksUrl) {
+  if (getIdentityProviderAudiences(idp) && idp.jwksUrl) {
     try {
       await verifyExternalToken(idp, subjectToken);
     } catch (err) {
@@ -1054,6 +1075,9 @@ async function parseMtlsClientCertificate(req: Request, encodedHeader: string | 
   try {
     client = await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
   } catch (err) {
+    if (isNotFoundOrGone(err)) {
+      return { error: 'Invalid client' };
+    }
     return { error: `Error reading client: ${normalizeErrorString(err)}` };
   }
 

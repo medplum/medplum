@@ -57,7 +57,7 @@ DiagnosticReportDisplay.defaultProps = {
 
 export function DiagnosticReportDisplay(props: DiagnosticReportDisplayProps): JSX.Element | null {
   const medplum = useMedplum();
-  const diagnosticReport = useResource(props.value);
+  const [diagnosticReport] = useResource(props.value);
   const [specimens, setSpecimens] = useState<Specimen[]>();
 
   useEffect(() => {
@@ -114,7 +114,7 @@ interface DiagnosticReportHeaderProps {
 }
 
 function DiagnosticReportHeader({ value, hideSubject = false }: DiagnosticReportHeaderProps): JSX.Element {
-  const basedOn = useResource(value.basedOn?.[0]);
+  const [basedOn] = useResource(value.basedOn?.[0]);
   const requester = basedOn?.resourceType === 'ServiceRequest' ? basedOn.requester : undefined;
   const showSubject = Boolean(value.subject && !hideSubject);
   const hasLeftColumn = showSubject || Boolean(requester) || Boolean(value.resultsInterpreter?.length);
@@ -185,7 +185,7 @@ interface PerformerDisplayProps {
 }
 
 function PerformerDisplay({ value }: PerformerDisplayProps): JSX.Element {
-  const performer = useResource(value);
+  const [performer] = useResource(value);
   const address = performer?.resourceType === 'Organization' ? performer.address?.[0] : undefined;
   return (
     <>
@@ -283,7 +283,7 @@ interface ObservationRowProps {
 }
 
 function ObservationRow(props: ObservationRowProps): JSX.Element | null {
-  const observation = useResource(props.value);
+  const [observation] = useResource(props.value);
 
   if (!observation || props.ancestorIds?.includes(observation.id)) {
     return null;
@@ -390,7 +390,7 @@ interface ObservationPerformerDisplayProps {
 }
 
 function ObservationPerformerDisplay(props: ObservationPerformerDisplayProps): JSX.Element {
-  const performer = useResource(props.value);
+  const [performer] = useResource(props.value);
   if (!performer) {
     return <ReferenceDisplay value={props.value} />;
   }

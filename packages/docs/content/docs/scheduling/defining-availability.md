@@ -24,20 +24,20 @@ The diagram below shows how availability can be defined at both
 - The [service level](/docs/scheduling/defining-availability#service-level-availability) (via HealthcareService)
 
 ```mermaid
-%%{init: {'theme':'base', 'themeVariables': {'fontSize':'14px'}, 'flowchart': {'useMaxWidth': false, 'htmlLabels': true}}}%%
+%%{init: {'flowchart': {'useMaxWidth': false}}}%%
 graph TD
-    C1[Practitioner<br/>*Dr. Smith*] --> B1
-    A[HealthcareService<br/>*Initial Visit Defaults*<br/><br/><b>Service-level defaults</b><br/>ex. <i>1hr slot duration, 10min buffer</i><br/><i>Mon–Fri 9am–5pm availability</i>] -.->|inherited by| B1[Schedule<br/>*Dr. Smith's Schedule*<br/><br/><b>Actor-level overrides</b><br/>ex. <i>availability: Mon–Wed only</i>]
-    A -.->|inherited by| B2[Schedule<br/>*Dr. Johnson's Schedule*<br/><br/><b>no overrides</b><br/><i>uses all service defaults</i>]
-    C2[Practitioner<br/>*Dr. Johnson*] --> B2
+    C1[Practitioner<br/><i>Dr. Smith</i>] --> B1
+    A[HealthcareService<br/><i>Initial Visit Defaults</i><br/><br/><b>Service-level defaults</b><br/>ex. <i>1hr slot duration, 10min buffer</i><br/><i>Mon–Fri 9am–5pm availability</i>] -.->|inherited by| B1[Schedule<br/><i>Dr. Smith's Schedule</i><br/><br/><b>Actor-level overrides</b><br/>ex. <i>availability: Mon–Wed only</i>]
+    A -.->|inherited by| B2[Schedule<br/><i>Dr. Johnson's Schedule</i><br/><br/><b>no overrides</b><br/><i>uses all service defaults</i>]
+    C2[Practitioner<br/><i>Dr. Johnson</i>] --> B2
 
-    B1 --> D1[Slot<br/>*status: busy*]
-    B1 --> D2[Slot<br/>*status: busy-unavailable*]
-    B2 --> D3[Slot<br/>*status: busy*]
-    B2 --> D4[Slot<br/>*status: busy-unavailable*]
+    B1 --> D1[Slot<br/><i>status: busy</i>]
+    B1 --> D2[Slot<br/><i>status: busy-unavailable</i>]
+    B2 --> D3[Slot<br/><i>status: busy</i>]
+    B2 --> D4[Slot<br/><i>status: busy-unavailable</i>]
 
-    D1 --> E1[Appointment 1<br/>*status: booked*]
-    D3 --> E2[Appointment 2<br/>*status: booked*]
+    D1 --> E1[Appointment 1<br/><i>status: booked</i>]
+    D3 --> E2[Appointment 2<br/><i>status: booked</i>]
 
     style A fill:#e1f5fe,stroke:#01579b,stroke-width:2px
     style B1 fill:#f3e5f5,stroke:#4a148c,stroke-width:2px
@@ -71,6 +71,7 @@ When using scheduling APIs to interact with multiple `Schedule` resources at onc
 | `alignmentInterval` | [Duration](/docs/api/fhir/datatypes/duration)               | 60 minutes (appointments start on-the-hour) | Start times must align to this interval (e.g., every 15 minutes)                                                                                                        |                                                               | Recommended to prefer setting this on `HealthcareService` |
 | `alignmentOffset`   | [Duration](/docs/api/fhir/datatypes/duration)               | 0 minutes                                   | Shifts allowed start times by this offset (e.g., with a 15-minute alignmentInterval and a 5-minute alignmentOffset, valid starts are :05, :20, :35, :50)                |                                                               | Recommended to prefer setting this on `HealthcareService` |
 | `alignmentTimezone` | Code                                                        | 'Etc/UTC'                                   | Anchors the alignment grid to local midnight of the given timezone, keeping start times stable across DST transitions.                                                  |                                                               | Recommended to prefer setting this on `HealthcareService` |
+| `alignmentAnchor`   | Code                                                        | 'midnight'                                  | Where the alignment grid starts: `midnight`, or `availability-start` to count from the start of availability. See [`alignmentAnchor`](#alignmentanchor).                |                                                               | Recommended to prefer setting this on `HealthcareService` |
 | `service`           | `Reference(HealthcareService)`                              | *none*                                      | Pointer to the `HealthcareService` that these parameters  should override.                                                                                              | Not permitted                                                 | Required; parameters without it are ignored               |
 | `slotCapacity`      | positiveInt                                                 | 1 (no overbooking)                          | Maximum number of appointments that may occupy a time concurrently. A value above 1 enables [overbooking](#overbooking).                                                |                                                               |                                                           |
 | `availability`      | [Nested Extension](#availability-extension)                 | Always available                            | Weekly recurring availability windows. When set, appointments must fit inside these windows.                                                                            | Not permitted (use `HealthcareService.availableTime` instead) |                                                           |
@@ -98,6 +99,7 @@ Medplum Scheduling APIs generate possible appointments by projecting a repeating
 | `alignmentInterval` | How frequently slot start times occur  | 60 minutes |
 | `alignmentOffset`   | Shifts slot start times by this amount | 0 minutes  |
 | `alignmentTimezone` | What timezone the grid is anchored to  | `Etc/UTC`  |
+| `alignmentAnchor`   | Where the grid starts                  | `midnight` |
 
 #### `alignmentInterval`
 
@@ -116,6 +118,45 @@ When clocks change for DST, slots appear to shift by an hour in local time — f
 - `alignmentTimezone` — which timezone's midnight to use as the alignment grid anchor
 
 The rare case in which they differ: a provider whose availability hours and appointment grid are managed in different timezones.
+
+#### `alignmentAnchor`
+
+Sets where the grid starts counting:
+
+- `midnight` (the default) counts from midnight every day.
+- `availability-start` counts from the start of each `availability` entry.
+
+Use `availability-start` when hours don't start on the grid. With 60-minute visits on an hourly grid and hours of 8:30am–12pm and 1pm–3pm:
+
+| `alignmentAnchor`    | Start times offered            |
+| -------------------- | ------------------------------ |
+| `midnight`           | 9:00, 10:00, 11:00, 1:00, 2:00 |
+| `availability-start` | 8:30, 9:30, 10:30, 1:00, 2:00  |
+
+An `alignmentOffset` of 30 minutes would fix the morning, but the afternoon would then offer only 1:30. No single offset fits both, or a Monday starting at 8:30 and a Tuesday starting at 9:00.
+
+```json
+{ "url": "alignmentAnchor", "valueCode": "availability-start" }
+```
+
+With `availability-start`, the grid is placed as follows:
+
+- **Recurring hours.** Each `availability` entry's grid starts at the entry's start. Where entries overlap, including an entry that runs past midnight into the next day's hours, the earlier one keeps its grid until it ends. With 60-minute visits and entries for 9am–1pm and 12:30pm–4pm, visits start at 9:00, 10:00, 11:00, and 12:00, then 1:30 and 2:30. A single 9am–4pm entry would keep one grid all day.
+- **Free Slots.** A `free` Slot that overlaps or touches an entry continues that entry's grid, backward or forward as needed. If it touches two entries, it continues the earlier one. A Slot that touches no entry gets its own grid, starting at the Slot's start. Free Slots never change an entry's grid, and free Slots next to each other don't share one.
+- **Buffers.** Each grid starts `bufferBefore` later, so the buffer fits inside the availability.
+- **Daylight saving time.** Grids count elapsed time, so visits stay evenly spaced on the nights the clocks change. With 45-minute visits from 10:30pm, the night the clocks spring forward offers 1:30 and then 3:15.
+
+Different grids can offer overlapping start times. For example, a free Slot covering the lunch break above continues the morning's grid and offers 12:30, while the afternoon still offers 1:00.
+
+How a lunch break is written matters. A gap between two `availability` entries restarts the grid after lunch. A busy Slot inside one entry keeps the morning's grid running into the afternoon.
+
+Changing availability or free Slots moves the grid. Appointments booked under the old grid stay where they are, and may leave gaps that no new start time fills. Booking itself never moves the grid.
+
+Current limitations of `availability-start`:
+
+- Requests must name a single `Schedule`; requests naming several are rejected.
+- `alignmentOffset` must be 0, and `alignmentTimezone` is ignored.
+- Round-the-clock availability restarts the grid at each midnight, since each day's hours start their own grid.
 
 ## Actor Level Availability
 
@@ -390,15 +431,15 @@ This Schedule shows Dr. Johnson's availability (Mon-Fri 9am-5pm) that inherits a
 - $find called with `service-type=office-visit`: For office visits, available to start every 15 minutes (:00, :15, :30, :45) with 5-minute buffers **[from HealthcareService]**
 
 ```mermaid
-%%{init: {'theme':'base', 'themeVariables': {'fontSize':'14px'}, 'flowchart': {'useMaxWidth': false, 'htmlLabels': true}}}%%
+%%{init: {'flowchart': {'useMaxWidth': false}}}%%
 graph TD
-    A[HealthcareService<br/>*Office Visit Defaults*] -.-> B[Schedule<br/>*Dr. Johnson's Schedule*]
-    C[Practitioner<br/>*Dr. Sarah Johnson*] --> B
+    A[HealthcareService<br/><i>Office Visit Defaults</i>] -.-> B[Schedule<br/><i>Dr. Johnson's Schedule</i>]
+    C[Practitioner<br/><i>Dr. Sarah Johnson</i>] --> B
 
-    B --> D[Slot<br/>*status: busy*]
+    B --> D[Slot<br/><i>status: busy</i>]
 
     subgraph "Booking"
-        D --> E[Appointment<br/>*status: booked*]
+        D --> E[Appointment<br/><i>status: booked</i>]
     end
 
     style A fill:#e1f5fe
@@ -449,16 +490,16 @@ This Schedule uses the shared availability from the "Follow-Up" service (Mon-Fri
 - **Follow-ups (ie. `$find` called with the "Follow-up visit" HealthcareService)**: Mon-Fri 9am-5pm, 20 minutes, can start every 10 minutes, 5-min buffers
 
 ```mermaid
-%%{init: {'theme':'base', 'themeVariables': {'fontSize':'14px'}, 'flowchart': {'useMaxWidth': false, 'htmlLabels': true}}}%%
+%%{init: {'flowchart': {'useMaxWidth': false}}}%%
 graph TD
-    A1[HealthcareService<br/>*New Patient Visit*] -. overridden on<br/>Schedule .-> B[Schedule<br/>*Dr. Chen's Schedule*]
-    A2[HealthcareService<br/>*Follow-up Visit*] -.-> B
-    C[Practitioner<br/>*Dr. Chen*] --> B
+    A1[HealthcareService<br/><i>New Patient Visit</i>] -. overridden on<br/>Schedule .-> B[Schedule<br/><i>Dr. Chen's Schedule</i>]
+    A2[HealthcareService<br/><i>Follow-up Visit</i>] -.-> B
+    C[Practitioner<br/><i>Dr. Chen</i>] --> B
 
-    B --> D1[Slot<br/>*status: busy*<br/>new patient]
+    B --> D1[Slot<br/><i>status: busy</i><br/>new patient]
 
     subgraph "Booking"
-        D1 --> E1[Appointment<br/>*status: booked*]
+        D1 --> E1[Appointment<br/><i>status: booked</i>]
     end
 
     style A1 fill:#e1f5fe
@@ -512,22 +553,22 @@ This Schedule shows Dr. Kim's availability for surgical procedures, covering wee
 **Result**: Query all three schedules for a common time, then call [`$book`](/docs/scheduling/appointment-book) with the proposed Appointment returned by [`$find`](/docs/scheduling/appointment-find), including its contained Slots. The operation rechecks availability and commits the Appointment and its Slots together using its own database transaction. This does not require the `transaction-bundles` feature. A batch of direct Appointment/Slot writes would not provide the same conflict checks or atomicity.
 
 ```mermaid
-%%{init: {'theme':'base', 'themeVariables': {'fontSize':'14px'}, 'flowchart': {'useMaxWidth': false, 'htmlLabels': true}}}%%
+%%{init: {'flowchart': {'useMaxWidth': false}}}%%
 graph TD
-    A[HealthcareService<br/>*Defaults for<br/>Bariatric Surgery*] -.-> B1[Schedule<br/>*Operating Room 3's<br/>Schedule*]
-    A -.-> B2[Schedule<br/>*Surgeon Martinez's<br/>Schedule*]
-    A -.-> B3[Schedule<br/>*Anesthesiologist Kim's<br/>Schedule*]
+    A[HealthcareService<br/><i>Defaults for<br/>Bariatric Surgery</i>] -.-> B1[Schedule<br/><i>Operating Room 3's<br/>Schedule</i>]
+    A -.-> B2[Schedule<br/><i>Surgeon Martinez's<br/>Schedule</i>]
+    A -.-> B3[Schedule<br/><i>Anesthesiologist Kim's<br/>Schedule</i>]
 
-    C1[Location<br/>*Operating Room 3*] --> B1
-    C2[Practitioner<br/>*Surgeon Martinez*] --> B2
-    C3[Practitioner<br/>*Anesthesiologist Kim*] --> B3
+    C1[Location<br/><i>Operating Room 3</i>] --> B1
+    C2[Practitioner<br/><i>Surgeon Martinez</i>] --> B2
+    C3[Practitioner<br/><i>Anesthesiologist Kim</i>] --> B3
 
-    B1 --> D1[Slot<br/>*status: busy*]
-    B2 --> D2[Slot<br/>*status: busy*]
-    B3 --> D3[Slot<br/>*status: busy*]
+    B1 --> D1[Slot<br/><i>status: busy</i>]
+    B2 --> D2[Slot<br/><i>status: busy</i>]
+    B3 --> D3[Slot<br/><i>status: busy</i>]
 
     subgraph "Appointment $book operation"
-        D1 --> E1[Appointment 1<br/>*status: booked*]
+        D1 --> E1[Appointment 1<br/><i>status: booked</i>]
         D2 --> E1
         D3 --> E1
     end
@@ -596,15 +637,15 @@ Organization (Surgery Center)
 - Query: `Schedule?actor:Location.partof:Location.type=OR`
 
 ```mermaid
-%%{init: {'theme':'base', 'themeVariables': {'fontSize':'14px'}, 'flowchart': {'useMaxWidth': false, 'htmlLabels': true}}}%%
+%%{init: {'flowchart': {'useMaxWidth': false}}}%%
 graph TD
-    A[Location<br/>*Operating Rooms*<br/>mode=kind, type=OR] --> B1[Location<br/>*OR-1*<br/>mode=instance]
-    A --> B2[Location<br/>*OR-2*<br/>mode=instance]
-    A --> B3[Location<br/>*OR-3*<br/>mode=instance]
+    A[Location<br/><i>Operating Rooms</i><br/>mode=kind, type=OR] --> B1[Location<br/><i>OR-1</i><br/>mode=instance]
+    A --> B2[Location<br/><i>OR-2</i><br/>mode=instance]
+    A --> B3[Location<br/><i>OR-3</i><br/>mode=instance]
 
-    B1 --> C1[Schedule<br/>*OR-1 Schedule*]
-    B2 --> C2[Schedule<br/>*OR-2 Schedule*]
-    B3 --> C3[Schedule<br/>*OR-3 Schedule*]
+    B1 --> C1[Schedule<br/><i>OR-1 Schedule</i>]
+    B2 --> C2[Schedule<br/><i>OR-2 Schedule</i>]
+    B3 --> C3[Schedule<br/><i>OR-3 Schedule</i>]
 ```
 
 ## Best Practices

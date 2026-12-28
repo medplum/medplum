@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { badRequest, createReference, Operator, resolveId } from '@medplum/core';
-import type { Login, Patient, ProjectMembership } from '@medplum/fhirtypes';
+import type { Patient, ProjectMembership } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import request from 'supertest';
@@ -177,57 +177,6 @@ describe('New patient', () => {
     expect(res12.body.entry[0].resource.id).toStrictEqual(res9.body.id);
   });
 
-  test('Uses legacy defaultPatientAccessPolicy when defaultAccessPolicies has no Patient entry', async () => {
-    const { project } = await withTestContext(() =>
-      registerNew({
-        firstName: 'Owner',
-        lastName: 'Owner',
-        projectName: 'Legacy Policy',
-        email: `owner${randomUUID()}@example.com`,
-        password: 'password!@#',
-      })
-    );
-    const legacyPolicy = project.defaultAccessPolicies?.find((p) => p.profileType === 'Patient')?.accessPolicy;
-    expect(legacyPolicy).toBeDefined();
-
-    await withTestContext(async () => {
-      const systemRepo = getGlobalSystemRepo();
-      await systemRepo.updateResource({
-        ...project,
-        defaultAccessPolicies: project.defaultAccessPolicies?.filter((p) => p.profileType !== 'Patient'),
-        defaultPatientAccessPolicy: legacyPolicy,
-        setting: [{ name: 'openPatientRegistration', valueBoolean: true }],
-      });
-    });
-
-    const res1 = await request(app)
-      .post('/auth/newuser')
-      .type('json')
-      .send({
-        projectId: project.id,
-        firstName: 'Peggy',
-        lastName: 'Patient',
-        email: `peggy${randomUUID()}@example.com`,
-        password: 'password!@#',
-        recaptchaToken: 'xyz',
-      });
-    expect(res1).toHaveStatus(200);
-
-    const res2 = await request(app).post('/auth/newpatient').type('json').send({
-      login: res1.body.login,
-      projectId: project.id,
-    });
-    expect(res2).toHaveStatus(200);
-
-    const login = await getGlobalSystemRepo().readResource<Login>('Login', res1.body.login);
-    const membershipRef = login.membership;
-    if (!membershipRef) {
-      throw new Error('Expected login membership');
-    }
-    const membership = await getGlobalSystemRepo().readReference(membershipRef);
-    expect(membership.accessPolicy?.reference).toBe(legacyPolicy?.reference);
-  });
-
   test('Requires default patient access policy in the project', async () => {
     const register = (projectName: string): ReturnType<typeof registerNew> =>
       withTestContext(() =>
@@ -252,8 +201,10 @@ describe('New patient', () => {
       });
       await systemRepo.updateResource({
         ...project,
-        defaultAccessPolicies: project.defaultAccessPolicies?.filter((p) => p.profileType !== 'Patient'),
-        defaultPatientAccessPolicy: { reference: `Patient/${otherPatient.id}` },
+        defaultAccessPolicies: [
+          ...(project.defaultAccessPolicies?.filter((p) => p.profileType !== 'Patient') ?? []),
+          { profileType: 'Patient', accessPolicy: { reference: `Patient/${otherPatient.id}` } },
+        ],
         setting: [{ name: 'openPatientRegistration', valueBoolean: true }],
       });
     });

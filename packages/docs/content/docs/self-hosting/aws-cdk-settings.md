@@ -4,6 +4,12 @@ title: AWS CDK Settings Reference
 weight: 30
 ---
 
+{{< warning >}}
+
+`@medplum/cdk` is deprecated and will not receive new features. Medplum is moving its infrastructure as code to Terraform.
+
+{{< /warning >}}
+
 When deploying Medplum on AWS using the provided CDK, you will need to create a configuration file to define your infrastructure settings. This is a JSON file that contains all of the custom infrastructure configuration settings for your environment.
 
 Here is a full example for the Medplum staging environment. See the detailed information for each setting below.
@@ -163,7 +169,7 @@ Optional AWS RDS Aurora instance type for reader instances. Default value is `rd
 
 ### rdsProxyEnabled
 
-Optional flag to enable [AWS RDS Proxy](https://aws.amazon.com/rds/proxy/).
+Optional flag to enable [AWS RDS Proxy](https://aws.amazon.com/rds/proxy/). The CDK sets the `database.host` parameter to the proxy endpoint and `database.ssl.require` to `true`, so the server connects through the proxy. If you created either parameter by hand, delete it before you deploy, because the deploy fails when the parameter already exists.
 
 ### maxConnections
 

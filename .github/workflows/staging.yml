@@ -43,6 +43,8 @@ jobs:
             ${{ runner.os }}-build-${{ env.cache-name }}-
             ${{ runner.os }}-build-
             ${{ runner.os }}-
+      - name: Install npm from packageManager
+        uses: ./.github/actions/install-npm
       - name: Install dependencies
         run: npm ci
 

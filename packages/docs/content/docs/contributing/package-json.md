@@ -70,6 +70,35 @@ npm install --legacy-peer-deps
 
 These flags bypass important dependency checks and can lead to unpredictable behavior, failed builds, and time-consuming debugging sessions.
 
+The same applies to `--dangerously-allow-all-scripts`. It runs every dependency install script and bypasses the review described in [Dependency install scripts](#dependency-install-scripts).
+
+## Dependency install scripts
+
+npm 12 does not run dependency install scripts (`preinstall`, `install`, `postinstall`, and implicit `node-gyp` builds) unless the project allows them. An install script runs arbitrary code on every developer machine and CI runner that installs the package, so it is a common way to attack the supply chain.
+
+npm 11.18.0 and later obey the same policy because `.npmrc` sets `strict-allow-scripts=true`. The server Docker image uses the npm that ships with its Node base image. Older npm versions ignore `allowScripts` and run every install script, so `engines.npm` in the root `package.json` sets 11.18.0 as the minimum. The Docker build runs `npm ci --engine-strict`, which fails when its npm is older.
+
+The `allowScripts` field in the root `package.json` records the decision for each dependency that has an install script:
+
+- `"name": false` denies the scripts of every version of the package. Use it when the runtime does not use what the script makes. For example, the package already ships prebuilt binaries for the platforms that Medplum supports, or the script only prints a message.
+- `"name@1.2.3": true` allows the scripts of one exact version. A version upgrade removes the approval, so each new version needs a new review.
+
+The root `.npmrc` sets `strict-allow-scripts=true`. If a dependency has an install script that `allowScripts` does not cover, `npm ci` and `npm i` fail with `ESTRICTALLOWSCRIPTS`. This applies on developer machines and in CI.
+
+When an install fails with `ESTRICTALLOWSCRIPTS`, do these steps:
+
+1. Run `npm ci --no-strict-allow-scripts`. This installs the packages but does not run the unreviewed scripts.
+2. Run `npm install-scripts ls` to show the packages and scripts that need a decision.
+3. Run `npm explain <pkg>` to find the dependency that brings in the package.
+4. Read the script and find what it makes. Most scripts download a binary, compile native code, or check for a prebuilt binary.
+5. If the runtime does not use what the script makes, run `npm install-scripts deny <pkg>`. Passing tests are not enough. A package can fall back to slower JavaScript code when its native build is missing.
+6. If the runtime uses what the script makes, review the script for that exact version in `node_modules/<pkg>`. For an upgrade, run `npm diff --diff=<pkg>@<old> --diff=<pkg>@<new>` and read the changes to the script and to the files it runs.
+7. Run `npm install-scripts approve <pkg>`. This writes an entry pinned to the installed version. In the pull request description, list each approval and what the script does.
+
+Reject the approval if the script reads environment variables or credentials that it does not need, downloads code from a host that the package does not document, or contains minified or obfuscated code.
+
+The weekly dependency upgrade does not approve install scripts. It removes entries that no longer match an installed package, and comments on its pull request with the packages that need a review. CI fails on that pull request until a person completes the steps above.
+
 ## Adding New Dependencies
 
 Adding dependencies in a monorepo is different from a regular npm project:

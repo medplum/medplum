@@ -69,7 +69,7 @@ export function ScheduleSettings(props: { schedule: Schedule }): JSX.Element | n
   // Schedule nor the service parameters specify one, which is the most common
   // setup, so the actor is loaded to resolve the timezone the way the server
   // does. Scheduling requires exactly one actor per Schedule.
-  const actor = useResource(schedule.actor[0]);
+  const [actor] = useResource(schedule.actor[0]);
 
   function toggleServiceType(service: WithId<HealthcareService>, enabled: boolean): void {
     setDirty(true);
@@ -232,7 +232,7 @@ export function ScheduleSettings(props: { schedule: Schedule }): JSX.Element | n
 
 export function ScheduleSettingsPage(): JSX.Element {
   const { id } = useParams<{ id: string }>();
-  const schedule = useResource<Schedule>({ reference: `Schedule/${id}` });
+  const [schedule] = useResource<Schedule>({ reference: `Schedule/${id}` });
 
   return (
     <Document>
