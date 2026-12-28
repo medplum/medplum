@@ -23,7 +23,7 @@ import type {
 import type { NextFunction, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { getConfig } from './config/loader';
-import { getRepoForLogin } from './fhir/accesspolicy';
+import { getMembershipForLogin, getRepoForLogin, isPackageCodeLogin } from './fhir/accesspolicy';
 import { FhirRateLimiter, getFhirQuotaConfig } from './fhir/fhirquota';
 import { getInactiveReason } from './fhir/projectmembership';
 import type { Repository, SuperAdminRepository, SystemRepository } from './fhir/repo';
@@ -326,7 +326,21 @@ async function refreshAuthState(authState: Readonly<AuthState>): Promise<AuthSta
   if (inactiveReason) {
     throw new RevokedAuthStateError(badRequest(inactiveReason));
   }
-  return { ...authState, project, membership, onBehalfOfMembership };
+  return {
+    ...authState,
+    project,
+    membership: getMembershipForLogin(authState.login, membership),
+    onBehalfOfMembership,
+  };
+}
+
+/**
+ * Returns whether the current request or job runs marketplace package code, or code that package code executed.
+ * @returns True if its login carries the package code marker.
+ */
+export function isPackageCodeContext(): boolean {
+  const ctx = tryGetRequestContext();
+  return ctx instanceof AuthenticatedRequestContext && isPackageCodeLogin(ctx.login);
 }
 
 export function buildTracingExtension(): Extension | undefined {

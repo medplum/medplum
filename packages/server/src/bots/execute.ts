@@ -4,7 +4,7 @@ import { runInLambda } from '../cloud/aws/execute';
 import { runInLambdaStreaming } from '../cloud/aws/executestreaming';
 import { executeFissionBot } from '../cloud/fission/execute';
 import { getConfig } from '../config/loader';
-import { AuthenticatedRequestContext, tryGetRequestContext } from '../context';
+import { isPackageCodeContext } from '../context';
 import { isPackageCodeLogin } from '../fhir/accesspolicy';
 import { recordHistogramValue } from '../otel/otel';
 import { AuditEventOutcome, createBotAuditEvent } from '../util/auditevent';
@@ -38,7 +38,13 @@ export async function executeBot(request: BotExecutionRequest): Promise<BotExecu
   // The bot runs with runAs's identity in runAs's project, so that is the project entitled to
   // run bots -- not the one that happens to own the bot.
   const project = await getRunAsProject(runAs, request.runAsProject);
-  if (isBotEnabledForProject(project)) {
+  // Package code runs as its caller, but never with the caller's admin rights. Any bot package code executes
+  // runs as package code too, so it cannot regain those rights through a bot that has them.
+  const asPackageCode = isRunByPackageCode(request) || (await isPackageBot(bot, project));
+  if (asPackageCode && project.superAdmin) {
+    // Super admin rights come from the project, not the membership, so there is no lesser token to run it with
+    result = { success: false, logResult: 'Package code cannot run in a super admin project' };
+  } else if (isBotEnabledForProject(project)) {
     if (getConfig().storeBotInput) {
       await writeBotInputToStorage(request);
     }
@@ -46,9 +52,7 @@ export async function executeBot(request: BotExecutionRequest): Promise<BotExecu
     logBotCallerSmartScopes(request);
     const context: BotExecutionContext = {
       ...request,
-      // Package code runs as its caller, but never with the caller's admin rights. Any bot package code executes
-      // runs as package code too, so it cannot regain those rights through a bot that has them.
-      accessToken: await getBotAccessToken(bot, runAs, isCallerPackageCode() || (await isPackageBot(bot, project))),
+      accessToken: await getBotAccessToken(bot, runAs, asPackageCode),
       secrets: await getBotSecrets(bot, runAs),
     };
 
@@ -86,9 +90,12 @@ export async function executeBot(request: BotExecutionRequest): Promise<BotExecu
   return result;
 }
 
-// Whether the request executing the bot comes from package code. Bots run by a subscription or cron job have no
-// such caller: they run their own code as themselves.
-function isCallerPackageCode(): boolean {
-  const ctx = tryGetRequestContext();
-  return ctx instanceof AuthenticatedRequestContext && isPackageCodeLogin(ctx.login);
+// Whether package code is running the bot: in the current request, over a connection that has a login but no request
+// context (the agent websocket), or through a job it caused. A bot run by cron has no such caller.
+function isRunByPackageCode(request: BotExecutionRequest): boolean {
+  return (
+    !!request.fromPackageCode ||
+    isPackageCodeContext() ||
+    (!!request.callerLogin && isPackageCodeLogin(request.callerLogin))
+  );
 }

@@ -143,6 +143,8 @@ export interface SubscriptionJobData {
   readonly requestTime: string;
   readonly requestId?: string;
   readonly traceId?: string;
+  /** Whether package code made the change, so that a bot this runs is limited as package code */
+  readonly fromPackageCode?: boolean;
   // PENDING{v5.3} Remove, along with where addSubscriptionJobs sets it. Unread by this release; still
   // written for workers on earlier releases during a rolling deploy.
   readonly authState?: AuthState;
@@ -353,7 +355,7 @@ export async function addSubscriptionJobs(
   resource: WithId<Resource>,
   previousVersion: Resource | undefined,
   context: BackgroundJobContext,
-  options?: ResendSubscriptionsOptions
+  options?: ResendSubscriptionsOptions & Pick<SubscriptionJobData, 'fromPackageCode'>
 ): Promise<void> {
   if (!getConfig().subscriptionsEnabled) {
     return;
@@ -461,6 +463,7 @@ export async function addSubscriptionJobs(
         requestTime,
         requestId: ctx?.requestId,
         traceId: ctx?.traceId,
+        fromPackageCode: options?.fromPackageCode,
         // PENDING{v5.3} Remove with SubscriptionJobData.authState
         authState: ctx?.authState,
       });
@@ -1079,6 +1082,7 @@ async function execBot(
     requestTime,
     traceId: ctx.traceId,
     headers,
+    fromPackageCode: job.data.fromPackageCode,
   });
 
   // When bots are not enabled on the runAs project, executeBot records an AuditEvent and

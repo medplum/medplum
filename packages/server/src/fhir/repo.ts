@@ -72,6 +72,7 @@ import type {
   Binary,
   Bundle,
   BundleEntry,
+  Coding,
   Meta,
   OperationDefinition,
   OperationDefinitionParameter,
@@ -3057,22 +3058,23 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   /**
-   * Keeps the package install tags of the stored version on an update by anyone other than an admin.
-   * A bot carrying one runs as package code, without its caller's admin rights, so that code must not be able to
-   * lift the restriction by removing the tag from its own bot.
+   * Lets only an admin add or remove package install tags; any other write keeps those of the stored version.
+   * Removing one from a bot would lift the package code restriction from it. Adding one to a customer's resource
+   * would let the package's next install overwrite that resource.
    * @param input - The resource being written, updated in place.
    * @param original - The stored version, if any.
    */
   private keepPackageInstallTags<T extends Resource>(input: T, original: T | undefined): void {
-    if (!original || this.isSuperAdmin() || this.isProjectAdmin()) {
+    if (this.isSuperAdmin() || this.isProjectAdmin()) {
       return;
     }
-    const installTags = original.meta?.tag?.filter((tag) => tag.system === PackageInstallTagSystem);
-    if (!installTags?.length) {
+    const isInstallTag = (tag: Coding): boolean => tag.system === PackageInstallTagSystem;
+    const installTags = original?.meta?.tag?.filter(isInstallTag) ?? [];
+    if (!installTags.length && !input.meta?.tag?.some(isInstallTag)) {
       return;
     }
-    const otherTags = (input.meta?.tag ?? []).filter((tag) => tag.system !== PackageInstallTagSystem);
-    input.meta = { ...input.meta, tag: [...otherTags, ...installTags] };
+    const tag = [...(input.meta?.tag ?? []).filter((t) => !isInstallTag(t)), ...installTags];
+    input.meta = { ...input.meta, tag: tag.length ? tag : undefined };
   }
 
   /**

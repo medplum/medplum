@@ -49,7 +49,7 @@ import { assertMfaLoginActive, reserveMfaAttempt, tryReleaseMfaAttempt, verifyTo
 import { enrollTotp, getEnrolledMfaMethods } from '../auth/utils';
 import { getConfig } from '../config/loader';
 import { MFA_LOGIN_ATTEMPT_LIMIT } from '../constants';
-import { getAccessPolicyForLogin, getRepoForLogin, isPackageCodeLogin } from '../fhir/accesspolicy';
+import { getAccessPolicyForLogin, getMembershipForLogin, getRepoForLogin } from '../fhir/accesspolicy';
 import { getInactiveReason, membershipProfileTypes, readMembershipReference } from '../fhir/projectmembership';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, getShardSystemRepo } from '../fhir/repo';
@@ -1439,7 +1439,7 @@ async function makeAuthResult(
     smartAppLaunch,
     project,
     // Before on-behalf-of and the repository, which both decide on `admin`.
-    membership: membership.admin && isPackageCodeLogin(login) ? { ...membership, admin: false } : membership,
+    membership: getMembershipForLogin(login, membership),
     userConfig,
     accessToken: opts?.accessToken,
     profile: opts?.profile,

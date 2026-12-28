@@ -24,6 +24,8 @@ export interface BotExecutionRequest {
   readonly runAsProject?: WithId<Project>;
   /** The caller's login when `runAs` is the caller's own membership */
   readonly callerLogin?: Login;
+  /** Whether package code caused this run from outside the current request, such as by a write that fired a subscription */
+  readonly fromPackageCode?: boolean;
   /** The route a caller invoked the bot through */
   readonly entryPoint?: 'execute' | 'custom-operation' | 'cds' | 'agent';
   readonly requester?: Reference<Bot | ClientApplication | Patient | Practitioner | RelatedPerson>;
