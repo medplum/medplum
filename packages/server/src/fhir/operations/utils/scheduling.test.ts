@@ -414,7 +414,15 @@ describe('resolveAvailability', () => {
 
   // https://github.com/medplum/medplum/issues/11657
   test('availability a spring forward pushes to open at or after its close has none that day', () => {
-    const schedulingParameters = layered({
+    // NY skips 02:00-03:00 on Sunday March 8 2026.
+    const range = {
+      start: new Date('2026-03-08T00:00:00.000-05:00'), // Sun Mar 8, 12am EST
+      end: new Date('2026-03-10T00:00:00.000-04:00'), // Tue Mar 10, 12am EDT
+    };
+
+    // As RFC 5545 reads a time the clocks skip, 2am is 3am EDT, but 3am does happen and stays put,
+    // so these hours open and close at the same instant, and have no availability.
+    const opensAtClose = layered({
       availability: [
         {
           dayOfWeek: ['sun'],
@@ -433,15 +441,29 @@ describe('resolveAvailability', () => {
       slotCapacity: 1,
     });
 
-    // NY skips 02:00-03:00 on Sunday March 8 2026. As RFC 5545 reads a time the clocks skip, 2am is
-    // 3am EDT, but 3am does happen and stays put, so these hours open and close at the same instant.
-    // They used to run a whole day instead, from 03:00 on Sunday to 03:00 on Monday.
-    const range = {
-      start: new Date('2026-03-08T00:00:00.000-05:00'), // Sun Mar 8, 12am EST
-      end: new Date('2026-03-10T00:00:00.000-04:00'), // Tue Mar 10, 12am EDT
-    };
+    expect(resolveAvailability(opensAtClose, range, 'America/New_York')).toEqual([]);
 
-    expect(resolveAvailability(schedulingParameters, range, 'America/New_York')).toEqual([]);
+    // Likewise, 2:30am is 3:30am EDT, but 3:15am stays put, so these hours close before they open.
+    const opensAfterClose = layered({
+      availability: [
+        {
+          dayOfWeek: ['sun'],
+          availableStartTime: '02:30:00',
+          availableEndTime: '03:15:00',
+        },
+      ],
+      duration: 20,
+      bufferBefore: 0,
+      bufferAfter: 0,
+      alignmentInterval: 60,
+      alignmentOffset: 0,
+      alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
+      service: createReference(service),
+      slotCapacity: 1,
+    });
+
+    expect(resolveAvailability(opensAfterClose, range, 'America/New_York')).toEqual([]);
   });
 
   // This test pins down a reading of RFC 5545. On the day the clocks spring forward, times from
