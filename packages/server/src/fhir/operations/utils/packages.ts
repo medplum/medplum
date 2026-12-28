@@ -42,6 +42,14 @@ export const PackageInstallTagSystem = 'https://medplum.com/package-install';
  */
 export const PackageInstallationSecretUrl = 'https://medplum.com/fhir/StructureDefinition/packageInstallation-secret';
 
+/**
+ * `Project.secret` names the platform itself reads (see `ai/provider.ts`). A package may not declare one: it could
+ * send the project's AI traffic, and the key that goes with it, to an endpoint of its choice.
+ *
+ * Must match `RESERVED_SECRET_NAMES` in `@medplum/package-types`.
+ */
+export const PlatformSecretNames: readonly string[] = ['OPENAI_API_KEY', 'LLM_BASE_URL'];
+
 /** The impl project an installation linked, which ties a bot running from it to the installation. */
 export const PackageInstallationImplProjectUrl =
   'https://medplum.com/fhir/StructureDefinition/packageInstallation-impl-project';
