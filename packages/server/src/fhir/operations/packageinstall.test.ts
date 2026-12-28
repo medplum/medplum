@@ -2161,6 +2161,13 @@ describe('PackageRelease $install', () => {
         request: { method: 'POST', url: 'ClientApplication' },
       },
     ],
+    [
+      'a conditional create of a client',
+      {
+        resource: { resourceType: 'ClientApplication', name: 'client' },
+        request: { method: 'POST', url: 'ClientApplication', ifNoneExist: 'name:exact=client' },
+      },
+    ],
   ])('Refuses an install Bundle with %s before changing anything', async (_, entry) => {
     const release = await publishRelease({ resourceType: 'Bundle', type: 'transaction', entry: [entry] });
     const res = await installAsAdmin(release);
@@ -2196,6 +2203,49 @@ describe('PackageRelease $install', () => {
       systemRepo.readResource<ClientApplication>('ClientApplication', own.id)
     );
     expect(current.meta?.versionId).toBe(own.meta?.versionId);
+  });
+
+  test("Refuses a conditional create that could match the customer's own bot", async () => {
+    // A match would return this bot as if the install wrote it, and the package's client would then be let run it.
+    const identifier = { system: 'https://example.com/' + randomUUID(), value: 'own' };
+    const own = await withTestContext(() =>
+      systemRepo.createResource<Bot>({
+        resourceType: 'Bot',
+        meta: { project: project.id },
+        name: 'own',
+        identifier: [identifier],
+        runAsUser: false,
+      })
+    );
+    const release = await publishRelease({
+      resourceType: 'Bundle',
+      type: 'transaction',
+      entry: [
+        {
+          resource: { resourceType: 'Bot', name: 'package', identifier: [identifier], runAsUser: false },
+          request: { method: 'POST', url: 'Bot', ifNoneExist: `identifier=${identifier.system}|own` },
+        },
+        {
+          resource: {
+            resourceType: 'ClientApplication',
+            name: 'Feed ' + own.id,
+            extension: [{ url: ClientApplicationWebhookBotUrl, valueIdentifier: identifier }],
+          },
+          request: { method: 'POST', url: 'ClientApplication' },
+        },
+      ],
+    });
+
+    const res = await installAsAdmin(release);
+    expect(res.status).toBe(400);
+    expect(res.body.issue[0].details.text).toContain('ifNoneExist');
+    const clients = await withTestContext(() =>
+      systemRepo.searchResources<ClientApplication>({
+        resourceType: 'ClientApplication',
+        filters: [{ code: 'name', operator: Operator.EXACT, value: 'Feed ' + own.id }],
+      })
+    );
+    expect(clients).toHaveLength(0);
   });
 
   test('Of two racing first installs, only one records an installation', async () => {

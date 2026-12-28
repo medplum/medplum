@@ -816,8 +816,10 @@ function keepProjectSettings(resource: Resource, existing: Resource | undefined)
  * whoever publishes the package, so this is the server's only say over what an
  * install writes. Allowed: `POST <Type>` (optionally with `ifNoneExist`) and
  * `PUT <Type>?<query>`. Refused: any other method or URL form, the project's own
- * configuration and identity types, a resource tagged as another package's, and a
- * `ClientApplication` with sign-in settings or for a bot the Bundle does not ship.
+ * configuration and identity types, a resource tagged as another package's, a
+ * `ClientApplication` with sign-in settings or for a bot the Bundle does not ship, and
+ * `ifNoneExist` on a `Bot` or `ClientApplication`. A conditional create that matches
+ * returns the project's own resource, which `$install` would then commission.
  * @param bundle - The install Bundle as published.
  * @param packageId - The package being installed.
  */
@@ -848,6 +850,14 @@ function validateInstallBundle(bundle: Bundle, packageId: string): void {
     if (foreign) {
       throw new OperationOutcomeError(
         badRequest(`${where} is tagged as installed by package ${foreign.code}, not ${packageId}`)
+      );
+    }
+    if (request.ifNoneExist && (resource.resourceType === 'Bot' || resource.resourceType === 'ClientApplication')) {
+      throw new OperationOutcomeError(
+        badRequest(
+          `${where}: an install may not use ifNoneExist for a ${resource.resourceType}; ` +
+            `use PUT ${resource.resourceType}?<query>`
+        )
       );
     }
     if (resource.resourceType === 'ClientApplication') {
@@ -901,6 +911,15 @@ function isBotWithIdentifier(resource: Resource | undefined, { system, value }: 
 
 function hasInstallTag(resource: Resource, packageId: string): boolean {
   return !!resource.meta?.tag?.some((tag) => tag.system === PackageInstallTagSystem && tag.code === packageId);
+}
+
+// Every bot and client is checked before it is given access, however its entry was matched.
+function assertInstalled(resource: Resource, packageId: string): void {
+  if (!hasInstallTag(resource, packageId)) {
+    throw new OperationOutcomeError(
+      conflict(`${getReferenceString(resource)} was not installed by package ${packageId}`)
+    );
+  }
 }
 
 // Rebuilds `meta` from the profiles and tags, plus this package's install tag. The rest of `meta` (accounts,
@@ -1032,6 +1051,7 @@ async function commissionInstalledBots(
     // to check the `bots` feature, and a project admin's own read does not
     // necessarily carry it (same rationale as `Bot/$init`).
     const bot = await ctx.systemRepo.readResource<Bot>('Bot', written.id);
+    assertInstalled(bot, packageId);
     await ensureBotMembership(ctx, bot, packageId, botPolicies);
     commissioned.push(getReferenceString(bot));
 
@@ -1149,6 +1169,7 @@ async function commissionInstalledClients(
       continue;
     }
     const client = await ctx.systemRepo.readResource<ClientApplication>('ClientApplication', resource.id);
+    assertInstalled(client, packageId);
     if (!client.secret) {
       await ctx.systemRepo.updateResource<ClientApplication>({ ...client, secret: generateSecret(32) });
     }
