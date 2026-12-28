@@ -1287,6 +1287,7 @@
         "hierarchyMeaning": "is-a",
         "content": "example",
         "description": "Stub version of CPT code system",
+        "copyright": "CPT® copyright 2026 American Medical Association. All rights reserved.",
         "concept": [
           {
             "code": "99213",
