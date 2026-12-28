@@ -31,6 +31,7 @@ describe('PatientSummary - Goals', () => {
       vi.runOnlyPendingTimers();
     });
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   test('Renders empty', async () => {
@@ -119,6 +120,41 @@ describe('PatientSummary - Goals', () => {
       fireEvent.click(screen.getByText('Save'));
     });
   });
+
+  test.each([undefined, '2026-10-01', ''])(
+    'Preserves target details when saving with date edit %s',
+    async (dueDate) => {
+      const goal: Goal = {
+        resourceType: 'Goal',
+        id: 'walk',
+        lifecycleStatus: 'active',
+        description: { text: 'Walk daily', coding: [{ code: 'walk' }] },
+        subject: createReference(HomerSimpson),
+        startDate: '2026-01',
+        target: [
+          { measure: { text: 'Steps' }, dueDate: '2026-07-01' },
+          { measure: { text: 'Distance' }, dueDate: '2026-09-01' },
+        ],
+      };
+      const update = vi.spyOn(medplum, 'updateResource');
+      await setup(<Goals patient={HomerSimpson} goals={[goal]} />);
+      fireEvent.click(screen.getByText('Walk daily'));
+      if (dueDate !== undefined) {
+        fireEvent.change(screen.getByLabelText('Target Date'), { target: { value: dueDate } });
+      }
+      await act(async () => {
+        fireEvent.click(screen.getByText('Save'));
+      });
+
+      expect(update).toHaveBeenCalledWith({
+        ...goal,
+        target: [
+          { measure: { text: 'Steps' }, dueDate: (dueDate ?? '2026-07-01') || undefined },
+          { measure: { text: 'Distance' }, dueDate: '2026-09-01' },
+        ],
+      });
+    }
+  );
 
   test('Add modal omits Delete button and shows a Status field', async () => {
     await setup(<Goals patient={HomerSimpson} goals={[]} />);
