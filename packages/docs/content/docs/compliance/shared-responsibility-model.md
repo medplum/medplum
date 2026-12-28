@@ -113,7 +113,7 @@ The team that maintains a connector may differ from the team that manages the ve
 | Medplum connector with your vendor account | Medplum                      | You                                                  |
 | Integration you build                      | You                          | You                                                  |
 
-If you self-host, you also operate the parts of the integration that run in your environment. See the integration addendum for details about the services Medplum manages and the applicable BAA.
+If you self-host, you also operate the parts of the integration that run in your environment. See the integration addendum in your contract for details about the services Medplum manages and the applicable BAA.
 
 ### Medplum Agent
 
@@ -121,7 +121,7 @@ Medplum Agent connects to the Medplum server as a client. Medplum maintains the 
 
 ### Self-hosted upgrades
 
-Medplum recommends upgrading weekly. Review security releases as they become available and prioritize critical fixes. Older versions may contain known vulnerabilities.
+Medplum recommends upgrading weekly. Review security releases as they become available and prioritize critical fixes. Older versions may contain known vulnerabilities. See the [Version Policy](/docs/compliance/versions) for release and support timelines.
 
 ## Scope
 
