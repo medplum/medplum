@@ -614,8 +614,7 @@ export class BackEnd extends Construct {
       sslPolicy,
       config.loadBalancerLoggingPrefix,
       config.apiWafIpSetArn,
-      config.wafLogGroupName,
-      config.wafLogGroupCreate,
+      config,
       undefined,
       loadBalancingAlgorithm
     );
@@ -631,8 +630,7 @@ export class BackEnd extends Construct {
         sslPolicy,
         config.loadBalancerLoggingPrefix,
         config.mtlsWafIpSetArn,
-        config.wafLogGroupName,
-        config.wafLogGroupCreate,
+        config,
         { mutualAuthenticationMode: elbv2.MutualAuthenticationMode.PASS_THROUGH },
         loadBalancingAlgorithm
       );
@@ -1041,8 +1039,7 @@ export class BackEnd extends Construct {
    * @param sslPolicy - The ELB security policy for the HTTPS listener.
    * @param loadBalancerLoggingPrefix - Optional prefix for load balancer access log object keys.
    * @param wafIpSetArn - Optional WAF IP set ARN.
-   * @param wafLogGroupName - Optional WAF log group name.
-   * @param wafLogGroupCreate - Optional WAF log group create flag.
+   * @param config - The infra config.
    * @param mutualAuthentication - Optional mutual authentication configuration for the HTTPS listener.
    * @param loadBalancingAlgorithmType - Optional target group load balancing algorithm.
    * @returns The created Application Load Balancer.
@@ -1056,8 +1053,7 @@ export class BackEnd extends Construct {
     sslPolicy: elbv2.SslPolicy,
     loadBalancerLoggingPrefix: string | undefined,
     wafIpSetArn: string | undefined,
-    wafLogGroupName: string | undefined,
-    wafLogGroupCreate: boolean | undefined,
+    config: MedplumInfraConfig,
     mutualAuthentication?: elbv2.MutualAuthentication,
     loadBalancingAlgorithmType?: elbv2.TargetGroupLoadBalancingAlgorithmType
   ): elbv2.ApplicationLoadBalancer {
@@ -1102,8 +1098,7 @@ export class BackEnd extends Construct {
       `${stackName}-${namePrefix}BackEndWAF`,
       'REGIONAL',
       wafIpSetArn,
-      wafLogGroupName,
-      wafLogGroupCreate
+      config
     );
 
     // Create an association between the load balancer and the WAF
