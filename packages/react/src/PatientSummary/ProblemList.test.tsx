@@ -26,6 +26,7 @@ describe('PatientSummary - ProblemList', () => {
       vi.runOnlyPendingTimers();
     });
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   test('Renders empty', async () => {
@@ -77,6 +78,7 @@ describe('PatientSummary - ProblemList', () => {
   });
 
   test('Edit problem', async () => {
+    const update = vi.spyOn(medplum, 'updateResource');
     const condition: Condition = {
       resourceType: 'Condition',
       id: 'dizziness',
@@ -99,13 +101,64 @@ describe('PatientSummary - ProblemList', () => {
 
     // Enter Dx Date
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Dx Date *'), { target: { value: '2021-01-01' } });
+      fireEvent.change(screen.getByLabelText('Dx Date'), { target: { value: '2021-01-01T10:00' } });
     });
 
     // Click "Save" button
     await act(async () => {
       fireEvent.click(screen.getByText('Save'));
     });
+    expect(update.mock.calls[0][0]).toMatchObject({ onsetDateTime: new Date('2021-01-01T10:00').toISOString() });
+  });
+
+  test.each([
+    { onsetDateTime: '2011' },
+    { onsetDateTime: '2011-06' },
+    { onsetDateTime: '2011-06-21' },
+    { onsetDateTime: '2011-06-21T12:34:56.789-07:00' },
+    { onsetString: 'During childhood' },
+    {},
+  ])('Preserves a problem with onset %j on save', async (onset) => {
+    const condition: Condition = {
+      resourceType: 'Condition',
+      id: 'dizziness',
+      subject: createReference(HomerSimpson),
+      encounter: { reference: 'Encounter/original' },
+      category: [{ text: 'Problem List Item' }, { text: 'Other' }],
+      code: { text: 'Dizziness' },
+      ...onset,
+    };
+    const update = vi.spyOn(medplum, 'updateResource');
+    await setup(<ProblemList patient={HomerSimpson} problems={[condition]} />);
+    fireEvent.click(screen.getByText('Dizziness'));
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save'));
+    });
+
+    expect(update).toHaveBeenCalledWith(condition);
+  });
+
+  test('Validates edits to partial dates without filling in missing precision', async () => {
+    const condition: Condition = {
+      resourceType: 'Condition',
+      id: 'dizziness',
+      subject: createReference(HomerSimpson),
+      code: { text: 'Dizziness' },
+      onsetDateTime: '2011',
+    };
+    const update = vi.spyOn(medplum, 'updateResource');
+    await setup(<ProblemList patient={HomerSimpson} problems={[condition]} />);
+    fireEvent.click(screen.getByText('Dizziness'));
+    const input = screen.getByLabelText('Dx Date *');
+    expect(input).toHaveValue('2011');
+    fireEvent.change(input, { target: { value: '2011-02-29' } });
+    expect(input).toBeInvalid();
+    fireEvent.change(input, { target: { value: '2011-02' } });
+    expect(input).toBeValid();
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save'));
+    });
+    expect(update.mock.calls[0][0]).toMatchObject({ onsetDateTime: '2011-02' });
   });
 
   test('Collapses duplicate conditions by code', async () => {

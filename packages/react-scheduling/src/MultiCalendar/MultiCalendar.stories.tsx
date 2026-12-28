@@ -513,6 +513,61 @@ export const ThemeColors = (): JSX.Element => {
 };
 ThemeColors.decorators = [withFixtures([bookedVisit, pendingVisit])];
 
+/**
+ * Events with shading behind them, narrowed so a strip of it shows beside them: on Tuesday one to four
+ * appointments at once, on Wednesday blocked time and an appointment only half over the shading, and on
+ * Thursday a draft. The draft keeps its full width, as do Wednesday's last appointment and Friday's, which
+ * have no shading behind them.
+ * @returns The story.
+ */
+export const WithShadingBehindEvents = (): JSX.Element => {
+  const sources: MultiCalendarSource[] = [
+    {
+      color: 'blue',
+      slots: [busySlot(6, 2)],
+      appointments: [
+        colorAppointment('blue', 6, 'booked', 1),
+        colorAppointment('cyan', 8, 'booked', 1),
+        colorAppointment('teal', 10, 'booked', 1),
+        colorAppointment('violet', 12, 'booked', 1),
+        colorAppointment('lime', 12, 'booked', 1),
+        colorAppointment('indigo', 11, 'booked', 2),
+        colorAppointment('cyan', 13, 'booked', 2),
+        colorAppointment('green', 6, 'booked', 4),
+      ],
+    },
+    {
+      color: 'grape',
+      slots: [],
+      appointments: [
+        colorAppointment('grape', 8, 'booked', 1),
+        colorAppointment('pink', 10, 'booked', 1),
+        colorAppointment('red', 12, 'booked', 1),
+      ],
+    },
+    {
+      color: 'orange',
+      slots: [],
+      appointments: [colorAppointment('orange', 10, 'booked', 1), colorAppointment('yellow', 12, 'booked', 1)],
+    },
+    { color: 'teal', slots: [], appointments: [colorAppointment('lime', 6, 'booked', 3)], draft: true },
+  ];
+
+  return (
+    <div style={{ height: 700, padding: '1em' }}>
+      <MultiCalendar sources={sources} shading={behindEvents} shadingColor="teal" />
+    </div>
+  );
+};
+WithShadingBehindEvents.decorators = [withFixtures([bookedVisit])];
+
+// Tuesday to Thursday. Wednesday's ends partway through its appointment.
+const behindEvents: DateTimeRange[] = [
+  { start: new Date(2020, 4, 5, 8), end: new Date(2020, 4, 5, 13) },
+  { start: new Date(2020, 4, 6, 8), end: new Date(2020, 4, 6, 11, 45) },
+  { start: new Date(2020, 4, 7, 8), end: new Date(2020, 4, 7, 13) },
+];
+
 const followUpVisit = {
   resourceType: 'HealthcareService',
   id: 'follow-up-visit',

@@ -3168,7 +3168,7 @@ describe('AccessPolicy', () => {
         { resourceType: 'Communication', criteria: 'Communication?status=in-progress' },
       ],
       'in-progress',
-      'Forbidden',
+      'Not found',
     ],
     [
       'hides a version the user could not read',
@@ -3198,6 +3198,40 @@ describe('AccessPolicy', () => {
       } else {
         await expect(write).resolves.toMatchObject({ id: deleted.id, status });
       }
+    })
+  );
+
+  test.each([
+    [
+      'Observation?_security:not=http://terminology.hl7.org/CodeSystem/v3-Confidentiality|R',
+      { security: [{ system: 'http://terminology.hl7.org/CodeSystem/v3-Confidentiality', code: 'R' }] },
+      {},
+    ],
+    ['Observation?performer:missing=true', {}, { performer: [{ reference: 'Practitioner/' + randomUUID() }] }],
+  ])('Deleting a resource hidden by %s keeps it hidden', (criteria, meta, fields) =>
+    withTestContext(async () => {
+      const obs = await systemRepo.createResource<Observation>({
+        resourceType: 'Observation',
+        status: 'final',
+        code: { text: 'test' },
+        meta: { project: testProject.id, ...meta },
+        ...fields,
+      });
+      const versionId = obs.meta?.versionId as string;
+      await systemRepo.deleteResource('Observation', obs.id);
+      const repo = getRepository({
+        projects: [testProject],
+        accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'Observation', criteria }] },
+      });
+
+      await expect(repo.readResource('Observation', obs.id)).rejects.toThrow('Not found');
+      await expect(repo.readHistory('Observation', obs.id)).rejects.toThrow('Not found');
+      await expect(repo.readVersion('Observation', obs.id, versionId)).rejects.toThrow('Not found');
+      const bundle = await repo.search({
+        resourceType: 'Observation',
+        filters: [{ code: '_deleted', operator: Operator.EQUALS, value: 'true' }],
+      });
+      expect(bundle.entry).toHaveLength(0);
     })
   );
 
