@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import { allOk, badRequest, projectAdminResourceTypes, protectedResourceTypes } from '@medplum/core';
-import type { Bundle, Package, Project, ProjectMembership } from '@medplum/fhirtypes';
+import type { Bot, Bundle, Package, Project, ProjectMembership } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import type { PackageManifest } from '@medplum/package-types';
 import { evaluateManifestSource } from '@medplum/package-types';
 import type * as ChildProcess from 'node:child_process';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,16 +30,21 @@ interface ManifestOverrides {
   sideEffect?: boolean;
   /** Source text of the webhook bot's `accessPolicy`. */
   accessPolicy?: string;
+  /** Adds a second impl bot, `demo-helper`, after `demo-impl`. */
+  helperBot?: boolean;
 }
 
 function manifestSource(overrides: ManifestOverrides = {}): string {
-  const { version = '1.2.3', delegatesTo = 'demo-impl', sideEffect = false, accessPolicy } = overrides;
+  const { version = '1.2.3', delegatesTo = 'demo-impl', sideEffect = false, accessPolicy, helperBot } = overrides;
   const policy = accessPolicy ? `, accessPolicy: ${accessPolicy}` : '';
   const runtime = `{
       local: { runtimeVersion: 'vmcontext' },
       staging: { runtimeVersion: 'awslambda', timeout: 30 },
       production: { runtimeVersion: 'awslambda', timeout: 60 },
     }`;
+  const helper = helperBot
+    ? `, { identifier: 'demo-helper', file: 'dist/bots/demo-helper.js', internal: true, runtime: ${runtime} }`
+    : '';
   return `import type { PackageManifest } from '@medplum/package-types';
 ${sideEffect ? "console.log('side effect');\n" : ''}export const manifest: PackageManifest = {
   schemaVersion: 1,
@@ -56,7 +62,7 @@ ${sideEffect ? "console.log('side effect');\n" : ''}export const manifest: Packa
       webhookBots: [{ identifier: 'demo-webhook', delegatesTo: '${delegatesTo}', runAsUser: false${policy} }],
     },
     impl: {
-      bots: [{ identifier: 'demo-impl', file: 'dist/bots/demo-impl.js', runtime: ${runtime} }],
+      bots: [{ identifier: 'demo-impl', file: 'dist/bots/demo-impl.js', runtime: ${runtime} }${helper}],
     },
   },
 };
@@ -332,6 +338,23 @@ describe('CLI Marketplace packages', () => {
       }) as typeof medplum.get);
     }
 
+    /**
+     * Publishes without `--force`, expecting a refusal that leaves nothing behind but its audit record.
+     * @param message - Part of the refusal's message.
+     */
+    async function expectRefusedBeforeAnyWrite(message: string): Promise<void> {
+      const post = vi.spyOn(medplum, 'post');
+      const put = vi.spyOn(medplum, 'put');
+      const createBinary = vi.spyOn(medplum, 'createBinary');
+      await expect(main(['node', 'index.js', 'package', 'publish', packageDir, '--apply'])).rejects.toThrow(
+        'Process exited with exit code 1'
+      );
+      expect(processError).toHaveBeenCalledWith(expect.stringContaining(message));
+      expect(post.mock.calls.map(([, body]) => body.resourceType)).toEqual(['AuditEvent']);
+      expect(put).not.toHaveBeenCalled();
+      expect(createBinary).not.toHaveBeenCalled();
+    }
+
     test('publishPackage refuses a manifest that fails validation, for harnesses that call it directly', async () => {
       const source = manifestSource({ accessPolicy: "{ resource: [{ resourceType: 'Subscription' }] }" });
       const { manifest } = evaluateManifestSource(source, join(packageDir, 'manifest.ts'));
@@ -402,19 +425,80 @@ describe('CLI Marketplace packages', () => {
       await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
       const releaseId = loggedId(/PackageRelease\/([\w-]+)/);
 
-      // A released version is immutable. The impl-bot guard normally trips first,
-      // but it scopes its search with `_project`, which `MemoryRepository` cannot
-      // evaluate, so here the PackageRelease guard is the one that fires.
-      await expect(main(['node', 'index.js', 'package', 'publish', packageDir, '--apply'])).rejects.toThrow(
-        'Process exited with exit code 1'
-      );
-      expect(processError).toHaveBeenCalledWith(expect.stringContaining('immutable once published'));
+      // A released version is immutable. `MemoryRepository` finds neither the impl project nor
+      // its bots by search, so only the release check can keep this from deploying again.
+      await expectRefusedBeforeAnyWrite('immutable once published');
       expect(processError).toHaveBeenCalledWith(expect.stringContaining('--force'));
 
       await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply', '--force']);
       expect(logged()).toContain('"forced": true');
       // Overwritten in place: installers keep resolving the same release id.
       expect(logged()).toContain(`PackageRelease/${releaseId}`);
+    });
+
+    test('keeps a withdrawn package withdrawn when it publishes a new release', async () => {
+      scopeCatalogListing();
+      await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
+      const pkg = await medplum.readResource('Package', loggedId(/registered Package\/([\w-]+)/));
+      expect(pkg.status).toBe('active');
+      await medplum.updateResource<Package>({ ...pkg, status: 'end-of-life' });
+
+      writeFileSync(join(packageDir, 'manifest.ts'), manifestSource({ version: '1.2.4' }));
+      await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
+
+      expect((await medplum.readResource('Package', pkg.id)).status).toBe('end-of-life');
+      expect(publishSummary().releaseId).toBeDefined();
+      expect(publishSummary().notes).toContainEqual(
+        'the release was registered, but the package is end-of-life, so it cannot be installed until a super admin ' +
+          'sets it to active'
+      );
+    });
+
+    test.each([
+      ['the caller’s project', []],
+      ['a catalog project', ['--catalog-project', 'catalog']],
+    ])('puts the digest of the install Bundle bytes uploaded to %s on the release', async (_, args) => {
+      // Not ASCII, so that a digest of anything but the UTF-8 bytes differs.
+      writeFileSync(
+        join(packageDir, 'config-questionnaire.json'),
+        JSON.stringify({ resourceType: 'Questionnaire', status: 'active', title: 'Configuración' })
+      );
+
+      await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply', ...args]);
+
+      const summary = publishSummary();
+      const binary = await medplum.readResource('Binary', summary.binaryId as string);
+      const uploaded = Buffer.from(binary.data as string, 'base64');
+      expect(uploaded.toString('utf8')).toContain('Configuración');
+      const release = await medplum.readResource('PackageRelease', summary.releaseId as string);
+      expect(release.extension).toContainEqual({
+        url: 'https://medplum.com/fhir/StructureDefinition/packageRelease-install-bundle-digest',
+        valueString: `sha256:${createHash('sha256').update(uploaded).digest('hex')}`,
+      });
+    });
+
+    type BotManifest = Extract<PackageManifest, { type: 'bot-integration' | 'mixed' }>;
+    // None of these is in the install Bundle or the compiled code.
+    test.each<[string, (m: BotManifest) => void]>([
+      [
+        'a bot access policy',
+        (m) => {
+          (m.artifacts.consumer.webhookBots ?? [])[0].accessPolicy = { resource: [{ resourceType: 'Patient' }] };
+        },
+      ],
+      ['the setup bot', (m) => (m.hooks = { postInstall: 'demo-impl' })],
+      ['an impl bot’s runAsUser', (m) => (m.artifacts.impl.bots[0].runAsUser = false)],
+      ['an impl bot’s timeout', (m) => (m.artifacts.impl.bots[0].runtime.staging.timeout = 31)],
+      ['an impl bot’s streamingEnabled', (m) => (m.artifacts.impl.bots[0].streamingEnabled = false)],
+      ['an impl bot’s runtimeVersion', (m) => (m.artifacts.impl.bots[0].runtime.staging.runtimeVersion = 'vmcontext')],
+    ])('changes the artifact digest with %s', async (_, change) => {
+      const { manifest } = evaluateManifestSource(manifestSource());
+      const changed = structuredClone<any>(manifest);
+      change(changed);
+      const options = { force: true };
+      const before = await publishPackage(medplum, manifest as PackageManifest, packageDir, 'staging', options);
+      const after = await publishPackage(medplum, changed, packageDir, 'staging', options);
+      expect(after.artifactDigest).not.toBe(before.artifactDigest);
     });
 
     test('fails when the compiled bot code is missing', async () => {
@@ -608,12 +692,14 @@ describe('CLI Marketplace packages', () => {
        * @param answers - What each lookup should resolve to.
        * @param answers.byIdentifier - Every project the impl-identifier search finds.
        * @param answers.byName - Resolves the exact `Project.name` search.
+       * @param answers.publishedBot - Resolves the impl-bot search for its own identifier.
        * @param answers.members - A membership per `Project/<id>`, for the membership search,
        *   since `MemoryRepository` does not index `ProjectMembership.project` either.
        */
       function resolveProject(answers: {
         byIdentifier?: Project[];
         byName?: Project;
+        publishedBot?: WithId<Bot>;
         members?: Record<string, ProjectMembership>;
       }): void {
         const searchOne = medplum.searchOne.bind(medplum);
@@ -630,6 +716,12 @@ describe('CLI Marketplace packages', () => {
           }
           if (resourceType === 'ProjectMembership' && query?.project) {
             return answers.members?.[query.project];
+          }
+          if (
+            resourceType === 'Bot' &&
+            query?.identifier?.endsWith(`|${answers.publishedBot?.identifier?.[0].value}`)
+          ) {
+            return answers.publishedBot;
           }
           return searchOne(resourceType as 'Bot', query);
         }) as typeof medplum.searchOne);
@@ -728,6 +820,20 @@ describe('CLI Marketplace packages', () => {
         resolveProject({ byIdentifier: [claimed], members: { [`Project/${claimed.id}`]: membership } });
 
         await expectPublishToFail(`has ProjectMembership/${membership.id}`);
+      });
+
+      test('refuses before deploying any impl bot when a later one is already published', async () => {
+        writeFileSync(join(packageDir, 'manifest.ts'), manifestSource({ helperBot: true }));
+        writeFileSync(join(packageDir, 'dist', 'bots', 'demo-helper.js'), 'exports.handler = async () => undefined;\n');
+        const project = await implProject();
+        const publishedBot = await medplum.createResource<Bot>({
+          resourceType: 'Bot',
+          meta: { project: project.id },
+          identifier: [{ system: 'https://www.medplum.com/bots/demo', value: 'demo-helper@1.2.3' }],
+        });
+        resolveProject({ byIdentifier: [project], publishedBot });
+
+        await expectRefusedBeforeAnyWrite(`impl bot demo-helper@1.2.3 is already published (Bot/${publishedBot.id})`);
       });
 
       test('refuses to adopt a project matched only by name', async () => {
@@ -829,13 +935,13 @@ describe('CLI Marketplace packages', () => {
 
     describe('registry write', () => {
       /**
-       * Fails the catalog listing that `upsertByIdentifier` starts with.
+       * Fails every listing of the catalog resource types.
        * @param message - The error the server returns.
        */
       function failCatalogRead(message: string): void {
         const get = medplum.get.bind(medplum);
         vi.spyOn(medplum, 'get').mockImplementation((async (url: string | URL, options?: any) => {
-          if (String(url).includes('/Package?')) {
+          if (/\/Package(Release)?\?/.test(String(url))) {
             throw new Error(message);
           }
           return get(url, options);

@@ -655,6 +655,16 @@ function checkClientApplications(
 ): void {
   for (const [i, ca] of (consumer.clientApplications ?? []).entries()) {
     const path = `artifacts.consumer.clientApplications[${i}]`;
+    if (!ca.bindings?.length) {
+      ctx.issues.push(
+        err(
+          'client-without-binding',
+          `clientApplication "${ca.identifier}" binds no webhook bot, so it could do nothing: a client may only execute the webhook bots in its bindings.`,
+          `${path}.bindings`
+        )
+      );
+      continue;
+    }
     for (const [j, binding] of ca.bindings.entries()) {
       if (webhookIdentifiers.has(binding)) {
         continue;

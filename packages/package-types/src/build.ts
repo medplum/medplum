@@ -6,23 +6,29 @@ import type {
   BundleEntry,
   ClientApplication,
   Coding,
+  Extension,
   Meta,
   OperationDefinition,
   Questionnaire,
+  QuestionnaireItem,
   Resource,
 } from '@medplum/fhirtypes';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import {
   botIdentifierSystem,
+  CLIENT_APPLICATION_WEBHOOK_BOT_EXT,
   implProjectIdentifier,
   implProjectName,
   OPERATION_DEFINITION_IMPLEMENTATION_EXTENSION,
+  PACKAGE_CONFIG_TAG_SYSTEM,
   PACKAGE_IMPL_TAG_SYSTEM,
   PACKAGE_IMPL_VERSION_TAG_SYSTEM,
   PACKAGE_INSTALL_TAG_SYSTEM,
   PACKAGE_INSTALL_VERSION_TAG_SYSTEM,
+  PACKAGE_SECRET_EXT,
   packageVersionRef,
+  RESERVED_SECRET_NAMES,
   versionedImplIdentifier,
 } from './constants';
 import { DENIED_INSTALL_RESOURCE_TYPES } from './reserved-types';
@@ -111,7 +117,7 @@ const PACKAGE_SYSTEM_PREFIX = 'https://medplum.com/package';
 // package's install tags. Everything else is dropped, since `account`,
 // `compartment`, `security` and `project` decide who can see the resource, and a
 // copied package tag would make it look like it belongs to some other package.
-function authoredInstallMeta(meta: Meta | undefined, packageId: string, version: string): Meta {
+function authoredInstallMeta(meta: Meta | undefined, packageId: string, version: string): Meta & { tag: Coding[] } {
   const tag = [
     ...(meta?.tag ?? []).filter((coding) => !coding.system?.startsWith(PACKAGE_SYSTEM_PREFIX)),
     ...installTag(packageId, version),
@@ -221,8 +227,9 @@ export function buildPackage(manifest: PackageManifest, options: BuildOptions): 
   }
 
   if (options.packageDir) {
-    installEntries.push(...readDataEntries(options.packageDir, manifest, packageId, version));
-    const questionnaireEntry = buildConfigQuestionnaireEntry(options.packageDir, manifest, ctx);
+    const dataEntries = readDataEntries(options.packageDir, manifest, packageId, version);
+    installEntries.push(...dataEntries);
+    const questionnaireEntry = buildConfigQuestionnaireEntry(options.packageDir, manifest, dataEntries, ctx);
     if (questionnaireEntry) {
       installEntries.push(questionnaireEntry);
     }
@@ -331,9 +338,19 @@ function buildConsumerEntries(consumer: ConsumerArtifacts, ctx: EntryContext): B
   }
 
   for (const ca of consumer.clientApplications ?? []) {
+    // `$install` accepts no other fields here: it generates the secret and builds the
+    // client's access from these bindings.
+    const extension: Extension[] = [];
+    for (const binding of ca.bindings) {
+      extension.push({
+        url: CLIENT_APPLICATION_WEBHOOK_BOT_EXT,
+        valueIdentifier: { system: identifierSystem, value: binding },
+      });
+    }
     const client: ClientApplication = {
       resourceType: 'ClientApplication',
       meta: { tag: installTag(packageId, version) },
+      extension,
       name: ca.name,
       description: ca.description,
     };
@@ -385,26 +402,74 @@ function buildConsumerEntries(consumer: ConsumerArtifacts, ctx: EntryContext): B
  * Reads the optional install-config Questionnaire and returns its tagged entry.
  * @param packageDir - The package directory the manifest was loaded from.
  * @param manifest - The loaded package manifest.
+ * @param dataEntries - The package's data entries, which may not hold a Questionnaire with the same key.
  * @param ctx - Release coordinates for tagging.
  * @returns The Bundle entry, or undefined when the package declares no questionnaire.
  */
 function buildConfigQuestionnaireEntry(
   packageDir: string,
   manifest: PackageManifest,
+  dataEntries: BundleEntry[],
   ctx: EntryContext
 ): BundleEntry | undefined {
   const questionnaire = readConfigQuestionnaire(packageDir, manifest.configQuestionnaire);
   if (!questionnaire) {
     return undefined;
   }
+  for (const { linkId } of secretItems(questionnaire.item)) {
+    if (RESERVED_SECRET_NAMES.some((name) => name === linkId)) {
+      throw new Error(
+        `configQuestionnaire declares the secret ${linkId}, which Medplum itself reads from Project.secret. ` +
+          `Use a package-specific name instead, such as ACME_${linkId}.`
+      );
+    }
+  }
+  checkConfigQuestionnaireKey(questionnaire, dataEntries);
   const conditional = questionnaire.url
     ? `url=${encodeURIComponent(questionnaire.url)}`
-    : `name:exact=${encodeURIComponent(questionnaire.name ?? questionnaire.title ?? 'install-config')}`;
+    : `name:exact=${encodeURIComponent(configQuestionnaireName(questionnaire))}`;
   // Tagged like every other entry: an untagged entry is one `$uninstall` cannot find.
-  return putEntry(
-    { ...questionnaire, meta: authoredInstallMeta(questionnaire.meta, ctx.packageId, ctx.version) },
-    conditional
-  );
+  const meta = authoredInstallMeta(questionnaire.meta, ctx.packageId, ctx.version);
+  meta.tag.push({ system: PACKAGE_CONFIG_TAG_SYSTEM, code: ctx.packageId });
+  return putEntry({ ...questionnaire, meta }, conditional);
+}
+
+// What the upsert keys on when the config Questionnaire has no `url`.
+function configQuestionnaireName(questionnaire: Questionnaire): string {
+  return questionnaire.name ?? questionnaire.title ?? 'install-config';
+}
+
+// The two would share one row in the customer's project, each install overwriting one with the other.
+function checkConfigQuestionnaireKey(config: Questionnaire, dataEntries: BundleEntry[]): void {
+  const key = config.url ? 'url' : 'name';
+  const value = config.url || configQuestionnaireName(config);
+  for (const { resource } of dataEntries) {
+    if (resource?.resourceType === 'Questionnaire' && resource[key] === value) {
+      throw new Error(
+        `configQuestionnaire has the same ${key} as a Questionnaire in artifacts.data.bundles (${value}); ` +
+          'give each its own, or installing one would overwrite the other.'
+      );
+    }
+  }
+}
+
+/**
+ * Returns the items flagged as secrets, at any depth.
+ *
+ * The flag counts whatever its value: only `valueBoolean: true` makes `$install`
+ * store the answer as a secret, but any other value is at best a mistake.
+ * @param items - The Questionnaire's items.
+ * @returns The flagged items.
+ */
+function secretItems(items: QuestionnaireItem[] | undefined): QuestionnaireItem[] {
+  const found: QuestionnaireItem[] = [];
+  for (const item of items ?? []) {
+    if (item.extension?.some((ext) => ext.url === PACKAGE_SECRET_EXT)) {
+      found.push(item);
+    }
+    found.push(...secretItems(item.item));
+  }
+  return found;
 }
 
 /**
@@ -459,6 +524,7 @@ function readDataEntries(
       if (path !== type || !((method === 'POST' && queryStart < 0) || (method === 'PUT' && queryStart > 0))) {
         throw new Error(`${where}: ${method} ${url} is not allowed; use POST ${type} or PUT ${type}?<query>.`);
       }
+      checkNotConfig(entry.resource, where);
       entries.push({
         ...entry,
         resource: { ...entry.resource, meta: authoredInstallMeta(entry.resource.meta, packageId, version) },
@@ -466,6 +532,26 @@ function readDataEntries(
     }
   }
   return entries;
+}
+
+// `$install` reads settings and secrets from the config Questionnaire only, so data may neither pose as it nor
+// ask for a secret, which would be stored and handled as an ordinary answer.
+function checkNotConfig(resource: Resource, where: string): void {
+  if (resource.meta?.tag?.some((tag) => tag.system === PACKAGE_CONFIG_TAG_SYSTEM)) {
+    throw new Error(
+      `${where} carries a ${PACKAGE_CONFIG_TAG_SYSTEM} tag, which only the build may add, and only to the ` +
+        "manifest's configQuestionnaire."
+    );
+  }
+  if (resource.resourceType === 'Questionnaire') {
+    const [secret] = secretItems(resource.item);
+    if (secret) {
+      throw new Error(
+        `${where} is a Questionnaire that flags item ${secret.linkId} as a package secret, but only answers to the ` +
+          "manifest's configQuestionnaire are stored as secrets. Declare it there instead."
+      );
+    }
+  }
 }
 
 function readConfigQuestionnaire(packageDir: string, configPath: string | undefined): Questionnaire | undefined {

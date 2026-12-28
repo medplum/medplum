@@ -154,7 +154,8 @@ export type OperationBot = Pick<OperationDefinition, 'code' | 'url' | 'title' | 
 
 /**
  * A ClientApplication written into the customer project (e.g. the Basic-Auth
- * webhook client). `bindings` lists the webhook bot identifiers it authorizes.
+ * webhook client). `$install` generates its secret and gives it a membership that
+ * may only read, and so execute, the webhook bots in `bindings`.
  */
 export interface ClientAppDef
   extends Required<Pick<ClientApplication, 'name'>>, Pick<ClientApplication, 'description'> {
@@ -169,9 +170,10 @@ export interface ClientAppDef
    */
   identifier: string;
   /**
-   * Webhook proxy bot identifiers this client is authorized to invoke. Entries
-   * must name a {@link WebhookBot}; a general {@link ProxyBot} is rejected,
-   * since an inbound webhook has no calling user to run one as.
+   * Webhook proxy bot identifiers this client is authorized to invoke, at least
+   * one: they are all the client can reach. Entries must name a
+   * {@link WebhookBot}; a general {@link ProxyBot} is rejected, since an inbound
+   * webhook has no calling user to run one as.
    */
   bindings: string[];
 }
@@ -315,8 +317,8 @@ export interface Documentation {
  */
 export interface Hooks {
   /**
-   * Impl bot identifier to invoke after the install Bundle is applied; returns
-   * one-shot credentials in an `OperationOutcome`.
+   * Impl bot identifier to invoke after the install Bundle is applied. The
+   * `OperationOutcome` it returns is the result of the install.
    */
   postInstall?: string;
   /**

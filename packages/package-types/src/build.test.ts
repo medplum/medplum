@@ -1,17 +1,28 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { Bot, ClientApplication, OperationDefinition } from '@medplum/fhirtypes';
+import type {
+  Bot,
+  ClientApplication,
+  OperationDefinition,
+  Questionnaire,
+  QuestionnaireItem,
+  Resource,
+} from '@medplum/fhirtypes';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { BuildArtifacts } from './build';
 import { buildPackage, generateWebhookProxyCode, resolveWithinPackage } from './build';
 import {
   botIdentifierSystem,
   OPERATION_DEFINITION_IMPLEMENTATION_EXTENSION,
+  PACKAGE_CONFIG_TAG_SYSTEM,
   PACKAGE_IMPL_TAG_SYSTEM,
   PACKAGE_IMPL_VERSION_TAG_SYSTEM,
   PACKAGE_INSTALL_TAG_SYSTEM,
   PACKAGE_INSTALL_VERSION_TAG_SYSTEM,
+  PACKAGE_SECRET_EXT,
+  RESERVED_SECRET_NAMES,
 } from './constants';
 import type { BotAccessPolicy, PackageManifest } from './types';
 
@@ -217,6 +228,28 @@ describe('buildPackage', () => {
     // `ClientAppDef.identifier` is a manifest-local handle: ClientApplication has
     // no identifier element, so writing one would be silently dropped.
     expect(client).not.toHaveProperty('identifier');
+  });
+
+  it('writes on a ClientApplication only its name, its tags, and the webhook bots it may execute', () => {
+    const { installBundle } = buildPackage(manifest, { target: 'staging' });
+    // Literals, since `$install` reads this shape and refuses any other field.
+    expect((installBundle.entry ?? [])[1].resource).toStrictEqual({
+      resourceType: 'ClientApplication',
+      meta: {
+        tag: [
+          { system: PACKAGE_INSTALL_TAG_SYSTEM, code: 'demo' },
+          { system: PACKAGE_INSTALL_VERSION_TAG_SYSTEM, code: 'demo@1.2.3' },
+        ],
+      },
+      name: 'Demo Client',
+      description: undefined,
+      extension: [
+        {
+          url: 'https://medplum.com/fhir/StructureDefinition/clientApplication-webhook-bot',
+          valueIdentifier: { system: 'https://www.medplum.com/bots/demo', value: 'demo-webhook' },
+        },
+      ],
+    });
   });
 
   it('keeps the version out of the package tag, so a version-shaped package id cannot collide', () => {
@@ -514,7 +547,74 @@ describe('buildPackage', () => {
       tag: [
         { system: PACKAGE_INSTALL_TAG_SYSTEM, code: 'demo' },
         { system: PACKAGE_INSTALL_VERSION_TAG_SYSTEM, code: 'demo@1.2.3' },
+        { system: PACKAGE_CONFIG_TAG_SYSTEM, code: 'demo' },
       ],
+    });
+  });
+
+  describe('config Questionnaire shipped alongside data', () => {
+    const CONFIG_URL = 'https://example.com/Questionnaire/config';
+    const secretItem = (linkId: string): QuestionnaireItem => ({
+      linkId,
+      type: 'string',
+      extension: [{ url: PACKAGE_SECRET_EXT, valueBoolean: true }],
+    });
+
+    function questionnaire(overrides: Partial<Questionnaire>): Questionnaire {
+      return { resourceType: 'Questionnaire', status: 'active', ...overrides };
+    }
+
+    function buildWith(config: Questionnaire, data: Resource): BuildArtifacts {
+      const packageDir = mkdtempSync(join(tmpdir(), 'pkg-config-and-data-'));
+      mkdirSync(join(packageDir, 'data'));
+      writeFileSync(join(packageDir, 'config-questionnaire.json'), JSON.stringify(config));
+      writeFileSync(
+        join(packageDir, 'data', 'seed.json'),
+        JSON.stringify({
+          resourceType: 'Bundle',
+          type: 'transaction',
+          entry: [{ resource: data, request: { method: 'POST', url: data.resourceType } }],
+        })
+      );
+      const withConfig = { ...dataManifest, configQuestionnaire: './config-questionnaire.json' };
+      return buildPackage(withConfig, { target: 'staging', packageDir });
+    }
+
+    it('is the only entry tagged as the config', () => {
+      const intake = questionnaire({ url: 'https://example.com/Questionnaire/intake' });
+      const { installBundle } = buildWith(questionnaire({ url: CONFIG_URL, item: [secretItem('ACME_KEY')] }), intake);
+      const tagged = (installBundle.entry ?? [])
+        .map((e) => e.resource as Questionnaire)
+        .filter((r) => r.meta?.tag?.some((t) => t.system === 'https://medplum.com/package-config'));
+      expect(tagged.map((r) => r.url)).toEqual([CONFIG_URL]);
+    });
+
+    it('refuses data that carries the config tag', () => {
+      const posing = questionnaire({ meta: { tag: [{ system: PACKAGE_CONFIG_TAG_SYSTEM, code: 'demo-data' }] } });
+      expect(() => buildWith(questionnaire({ url: CONFIG_URL }), posing)).toThrow(
+        'data bundle data/seed.json entry[0] carries a https://medplum.com/package-config tag'
+      );
+    });
+
+    it('refuses a data Questionnaire that asks for a secret, even in a group', () => {
+      const asking = questionnaire({ item: [{ linkId: 'group', type: 'group', item: [secretItem('ACME_KEY')] }] });
+      expect(() => buildWith(questionnaire({ url: CONFIG_URL }), asking)).toThrow(
+        'data bundle data/seed.json entry[0] is a Questionnaire that flags item ACME_KEY as a package secret'
+      );
+    });
+
+    it.each([
+      ['url', questionnaire({ url: CONFIG_URL }), questionnaire({ url: CONFIG_URL })],
+      ['name', questionnaire({ title: 'Setup' }), questionnaire({ name: 'Setup' })],
+    ])('refuses a data Questionnaire its upsert would match by %s', (key, config, data) => {
+      expect(() => buildWith(config, data)).toThrow(`configQuestionnaire has the same ${key} as a Questionnaire`);
+    });
+
+    it.each(RESERVED_SECRET_NAMES)('may not declare %s as a secret', (name) => {
+      const config = questionnaire({ item: [{ linkId: 'group', type: 'group', item: [secretItem(name)] }] });
+      expect(() => buildWith(config, { resourceType: 'ValueSet', status: 'active' })).toThrow(
+        `Use a package-specific name instead, such as ACME_${name}.`
+      );
     });
   });
 

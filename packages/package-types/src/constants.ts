@@ -31,6 +31,12 @@ export const OPERATION_DEFINITION_IMPLEMENTATION_EXTENSION =
 /** `meta.tag` system marking resources written by a package install Bundle. */
 export const PACKAGE_INSTALL_TAG_SYSTEM = 'https://medplum.com/package-install';
 
+/**
+ * `meta.tag` system naming the config Questionnaire in an install Bundle (code = the package id). `$install`
+ * recognizes the config Questionnaire by this tag alone, so the build puts it on no other entry.
+ */
+export const PACKAGE_CONFIG_TAG_SYSTEM = 'https://medplum.com/package-config';
+
 /** `meta.tag` system marking resources published to an impl project. */
 export const PACKAGE_IMPL_TAG_SYSTEM = 'https://medplum.com/package-impl';
 
@@ -145,10 +151,17 @@ export const PACKAGE_RELEASE_SOURCE_REVISION_EXT =
   'https://medplum.com/fhir/StructureDefinition/packageRelease-source-revision';
 
 /**
- * `sha256:<hex>` over the release's artifacts — the install Bundle plus each impl
- * bot's compiled code, keyed by versioned identifier. Two publishes of the same
- * source produce the same digest, so a changed digest on a version that is meant
- * to be immutable is evidence of a rewrite.
+ * `sha256:<hex>` of the exact UTF-8 bytes uploaded as the install Bundle Binary.
+ * `$install` refuses a release without it, or whose Binary does not match it.
+ */
+export const PACKAGE_RELEASE_INSTALL_BUNDLE_DIGEST_EXT =
+  'https://medplum.com/fhir/StructureDefinition/packageRelease-install-bundle-digest';
+
+/**
+ * `sha256:<hex>` over the release's artifacts — the install Bundle, each impl
+ * bot's compiled code and run settings, the consumer bots' access policies, and the
+ * setup bot. Two publishes of the same source produce the same digest, so a changed
+ * digest on a version that is meant to be immutable is evidence of a rewrite.
  */
 export const PACKAGE_RELEASE_ARTIFACT_DIGEST_EXT =
   'https://medplum.com/fhir/StructureDefinition/packageRelease-artifact-digest';
@@ -163,15 +176,26 @@ export const PACKAGE_RELEASE_BOT_ACCESS_POLICY_EXT =
   'https://medplum.com/fhir/StructureDefinition/packageRelease-bot-access-policy';
 
 /**
+ * On a bundled `ClientApplication`, one per webhook bot it may execute: a
+ * `valueIdentifier` holding the bot's identifier.
+ */
+export const CLIENT_APPLICATION_WEBHOOK_BOT_EXT =
+  'https://medplum.com/fhir/StructureDefinition/clientApplication-webhook-bot';
+
+/**
  * Questionnaire item extension: `$install` writes the answer to `Project.secret`.
  *
  * Matches `PackageSecretExtensionUrl` in `packageinstall.ts`, which is what acts
  * on it. Names are not namespaced per package, because `Project.secret` is one
- * flat namespace shared with the platform — the `$ai` endpoint reads `OPENAI_API_KEY`
- * from it — so two packages choosing the same name will collide, and that is caught
- * at review rather than mangled at install.
+ * flat namespace, so two packages choosing the same name will collide.
  */
 export const PACKAGE_SECRET_EXT = 'https://medplum.com/fhir/StructureDefinition/package-secret';
+
+/**
+ * `Project.secret` names the platform itself reads. A package that set one would
+ * change where the project's own AI requests go, so no package may declare them.
+ */
+export const RESERVED_SECRET_NAMES = ['OPENAI_API_KEY', 'LLM_BASE_URL'] as const;
 
 /** All deployment targets a manifest is compiled against. */
 export const TARGET_ENVS = ['local', 'staging', 'production'] as const;

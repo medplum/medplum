@@ -2,7 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient, WithId } from '@medplum/core';
 import { getReferenceString, normalizeErrorString } from '@medplum/core';
-import type { AccessPolicy, AuditEvent, AuditEventAgent, Binary, Bot, Extension, Project } from '@medplum/fhirtypes';
+import type {
+  AccessPolicy,
+  AuditEvent,
+  AuditEventAgent,
+  Binary,
+  Bot,
+  Extension,
+  Identifier,
+  Project,
+} from '@medplum/fhirtypes';
 import type { BuildArtifacts, ImplBot, PackageManifest, TargetEnv } from '@medplum/package-types';
 import {
   botIdentifierSystem,
@@ -17,6 +26,7 @@ import {
   PACKAGE_RELEASE_CONFIG_QUESTIONNAIRE_EXT,
   PACKAGE_RELEASE_IDENTIFIER_SYSTEM,
   PACKAGE_RELEASE_IMPL_PROJECT_EXT,
+  PACKAGE_RELEASE_INSTALL_BUNDLE_DIGEST_EXT,
   PACKAGE_RELEASE_SETUP_BOT_EXT,
   PACKAGE_RELEASE_SOURCE_REVISION_EXT,
   PACKAGE_RELEASE_TARGET_EXT,
@@ -35,13 +45,14 @@ import { existsSync, readFileSync } from 'node:fs';
  * result to a Medplum server, following the shared-impl topology:
  *
  *   1. Validate + build the manifest for the target env (pure; no network).
- *   2. Ensure the impl project `<package>-impl-v<major>` exists.
- *   3. Deploy each version-tagged impl Bot (`<identifier>@<version>`) into the
+ *   2. Refuse a version whose release or impl bots already exist, before any write.
+ *   3. Ensure the impl project `<package>-impl-v<major>` exists.
+ *   4. Deploy each version-tagged impl Bot (`<identifier>@<version>`) into the
  *      impl project, uploading its compiled code via `$deploy`. This step is
  *      strictly **additive**: if a Bot with the same versioned identifier
  *      already exists, publishing aborts (a released version is immutable).
- *   4. Upload the customer-side install Bundle as a `Binary`.
- *   5. Register the release: upsert a `Package` and create a `PackageRelease`
+ *   5. Upload the customer-side install Bundle as a `Binary`.
+ *   6. Register the release: upsert a `Package` and create a `PackageRelease`
  *      pointing at the Binary. This step is guarded — if the server does not
  *      yet know the `Package`/`PackageRelease` resource types, it is skipped
  *      with a warning so the impl-bot deploy still lands.
@@ -108,11 +119,12 @@ const PUBLISH_AUDIT_SYSTEM = 'https://medplum.com/package-publish';
  */
 type PublishAgentRef = NonNullable<AuditEventAgent['who']>;
 
-/** Who published, from what source, and a digest of what was produced. */
+/** Who published, from what source, and digests of what was produced. */
 interface PublishProvenance {
   authorRef: PublishAgentRef;
   sourceRevision?: string;
   artifactDigest: string;
+  installBundleDigest: string;
 }
 
 /**
@@ -156,10 +168,15 @@ export async function publishPackage(
   if (!author) {
     throw new Error('Cannot publish: no authenticated profile to attribute the release to');
   }
+  // Serialized once: `$install` checks the uploaded bytes against this digest.
+  const installBundleJson = JSON.stringify(artifacts.installBundle);
+  const installBundleDigest = sha256Digest(installBundleJson);
   const provenance = {
     authorRef: { reference: getReferenceString(author) } satisfies PublishAgentRef,
     sourceRevision: resolveSourceRevision(packageDir),
-    artifactDigest: computeArtifactDigest(manifest, artifacts, packageDir),
+    // Reads every compiled bot file, so a missing one stops the publish here, before any write.
+    artifactDigest: computeArtifactDigest(manifest, artifacts, installBundleDigest, packageDir),
+    installBundleDigest,
   };
   summary.sourceRevision = provenance.sourceRevision;
   summary.artifactDigest = provenance.artifactDigest;
@@ -168,7 +185,7 @@ export async function publishPackage(
   }
 
   try {
-    return await runPublish(medplum, manifest, artifacts, summary, packageDir, options, provenance);
+    return await runPublish(medplum, manifest, artifacts, installBundleJson, summary, packageDir, options, provenance);
   } catch (err) {
     // Audited before rethrowing, so a failed publish is as visible as a successful
     // one. A partially-applied publish is exactly the case someone later needs to
@@ -189,6 +206,7 @@ async function runPublish(
   medplum: MedplumClient,
   manifest: PackageManifest,
   artifacts: BuildArtifacts,
+  installBundleJson: string,
   summary: PublishSummary,
   packageDir: string,
   options: PublishOptions,
@@ -201,10 +219,21 @@ async function runPublish(
     throw new Error('Cannot publish: no --catalog-project and no active project to scope the catalog lookup to.');
   }
 
+  if (!options.force) {
+    await assertReleaseUnpublished(medplum, artifacts, catalogScope);
+  }
+
   // A data-only package has no impl project: nothing to deploy, nothing for a
   // customer to link to, and creating one anyway would leave an empty project per
   // release plus a `Project.link` pointing at nothing.
-  const implProject = artifacts.implProjectIdentifier ? await ensureImplProject(medplum, artifacts) : undefined;
+  let implProject: WithId<Project> | undefined;
+  if (artifacts.implProjectIdentifier) {
+    implProject = await findImplProject(medplum, artifacts, artifacts.implProjectIdentifier);
+    if (implProject && !options.force) {
+      await assertImplBotsUnpublished(medplum, artifacts, implProject.id);
+    }
+    implProject ??= await createImplProject(medplum, artifacts, artifacts.implProjectIdentifier);
+  }
   if (implProject) {
     console.log(`impl project: ${getReferenceString(implProject)} (${artifacts.implProject})`);
     summary.implBotsDeployed = await deployImplBots(
@@ -224,7 +253,7 @@ async function runPublish(
     console.log(`catalog project: Project/${catalogProject}`);
   }
 
-  const binary = await uploadInstallBundle(medplum, artifacts, catalogProject);
+  const binary = await uploadInstallBundle(medplum, artifacts, installBundleJson, catalogProject);
   summary.binaryId = binary.id;
   console.log(`install Bundle uploaded as Binary/${binary.id}`);
 
@@ -259,6 +288,12 @@ async function runPublish(
     summary.notes.push(`registry write skipped: ${release.skipped}`);
   } else {
     summary.releaseId = release.releaseId;
+    if (release.packageStatus !== 'active') {
+      summary.notes.push(
+        `the release was registered, but the package is ${release.packageStatus}, so it cannot be installed until a ` +
+          'super admin sets it to active'
+      );
+    }
   }
 
   await recordPublishAuditEvent(medplum, {
@@ -272,26 +307,59 @@ async function runPublish(
   return summary;
 }
 
-// Finds the impl project by its identifier plus the super-admin marker, creating it
-// if absent.
+/**
+ * Refuses a version whose release is already in the catalog, before anything is written.
+ * `upsertByIdentifier` checks again when it registers the release, which catches a concurrent publish.
+ * @param medplum - Super-admin client.
+ * @param artifacts - The compiled build artifacts.
+ * @param catalogScope - The project the catalog lookup is limited to.
+ */
+async function assertReleaseUnpublished(
+  medplum: MedplumClient,
+  artifacts: BuildArtifacts,
+  catalogScope: string
+): Promise<void> {
+  const releaseIdValue = versionedImplIdentifier(artifacts.packageId, artifacts.version);
+  let existing: IdentifiedResource | undefined;
+  try {
+    existing = await findByIdentifier(
+      medplum,
+      'PackageRelease',
+      PACKAGE_RELEASE_IDENTIFIER_SYSTEM,
+      releaseIdValue,
+      catalogScope
+    );
+  } catch (err) {
+    // Such a server holds no releases; `registerRelease` reports the skipped registry write.
+    if (!isUnknownCatalogTypeError(err)) {
+      throw err;
+    }
+  }
+  if (existing?.id) {
+    throw immutableError('PackageRelease', existing.id, `release ${releaseIdValue}`);
+  }
+}
+
+// Finds the impl project by its identifier plus the super-admin marker. Returns
+// undefined only when it is safe to create one.
 //
 // Neither `Project.name` nor `Project.identifier` is enough on its own: both are
 // fields a project's own admins can set, and adopting the wrong project would deploy
 // a package's impl bots into it and have every install `Project.link` customers to it.
 // A project that matches without the marker is reported rather than adopted.
-async function ensureImplProject(medplum: MedplumClient, artifacts: BuildArtifacts): Promise<WithId<Project>> {
-  if (!artifacts.implProjectIdentifier) {
-    throw new Error(`${artifacts.packageId} has no impl project.`);
-  }
-  const identifier = { system: PACKAGE_IMPL_PROJECT_IDENTIFIER_SYSTEM, value: artifacts.implProjectIdentifier };
-  const identifierQuery = `${identifier.system}|${identifier.value}`;
+async function findImplProject(
+  medplum: MedplumClient,
+  artifacts: BuildArtifacts,
+  identifierValue: string
+): Promise<WithId<Project> | undefined> {
+  const identifierQuery = `${PACKAGE_IMPL_PROJECT_IDENTIFIER_SYSTEM}|${identifierValue}`;
 
   // Publishing runs as super admin, so this search spans every project on the
   // deployment, and any project admin can put this identifier on their own project.
   // Only the `systemSetting` marker, which a project admin cannot write, says that a
   // super admin created the project as an impl project.
   const matches = await medplum.searchResources('Project', { identifier: identifierQuery, _count: '100' });
-  const marked = matches.filter((project) => hasImplProjectMarker(project, identifier.value));
+  const marked = matches.filter((project) => hasImplProjectMarker(project, identifierValue));
   if (marked.length > 1) {
     throw new Error(
       `${marked.map(getReferenceString).join(', ')} are all marked as the impl project for ${identifierQuery}. ` +
@@ -308,7 +376,7 @@ async function ensureImplProject(medplum: MedplumClient, artifacts: BuildArtifac
         `identifier ${identifierQuery} without the super-admin marker. Any project admin can set Project.identifier, ` +
         'so publishing will not adopt it. If one of these is the impl project an earlier publisher created, confirm ' +
         `it has no ProjectMembership, then as a super admin add systemSetting { name: "${PACKAGE_IMPL_PROJECT_SETTING}", ` +
-        `valueString: "${identifier.value}" } to it and re-run. Otherwise remove the identifier from it.`
+        `valueString: "${identifierValue}" } to it and re-run. Otherwise remove the identifier from it.`
     );
   }
 
@@ -321,7 +389,14 @@ async function ensureImplProject(medplum: MedplumClient, artifacts: BuildArtifac
         `${identifierQuery}. Publishing will not adopt a project by name. Rename it so it does not shadow the impl project.`
     );
   }
+  return undefined;
+}
 
+async function createImplProject(
+  medplum: MedplumClient,
+  artifacts: BuildArtifacts,
+  identifierValue: string
+): Promise<WithId<Project>> {
   // `exportedResourceType` is restricted to Bot: a linked customer needs to resolve
   // impl bots across the link and nothing else, and an unset value exports nothing.
   const scope =
@@ -330,14 +405,16 @@ async function ensureImplProject(medplum: MedplumClient, artifacts: BuildArtifac
       : `v${artifacts.majorVersion} (all releases)`;
   const created = await medplum.createResource<Project>({
     resourceType: 'Project',
-    identifier: [identifier],
+    identifier: [{ system: PACKAGE_IMPL_PROJECT_IDENTIFIER_SYSTEM, value: identifierValue }],
     name: artifacts.implProject,
     description: `Shared implementation project for ${artifacts.packageId} ${scope} (marketplace).`,
     features: ['bots'],
     exportedResourceType: ['Bot'],
-    systemSetting: [{ name: PACKAGE_IMPL_PROJECT_SETTING, valueString: identifier.value }],
+    systemSetting: [{ name: PACKAGE_IMPL_PROJECT_SETTING, valueString: identifierValue }],
   });
-  console.log(`+ created impl project ${artifacts.implProject} (${identifierQuery})`);
+  console.log(
+    `+ created impl project ${artifacts.implProject} (${PACKAGE_IMPL_PROJECT_IDENTIFIER_SYSTEM}|${identifierValue})`
+  );
   return created;
 }
 
@@ -372,6 +449,45 @@ async function assertImplProjectIsolated(medplum: MedplumClient, project: WithId
         'anyone in it could change the bots every installing customer runs. Remove the membership before publishing.'
     );
   }
+}
+
+/**
+ * Refuses a version any of whose impl bots is already published, before any of them is deployed.
+ * `deployImplBots` checks each again, which catches a concurrent publish.
+ * @param medplum - Super-admin client.
+ * @param artifacts - The compiled build artifacts.
+ * @param implProjectId - The impl project.
+ */
+async function assertImplBotsUnpublished(
+  medplum: MedplumClient,
+  artifacts: BuildArtifacts,
+  implProjectId: string
+): Promise<void> {
+  for (const spec of artifacts.implBots) {
+    const identifier = spec.identifier?.[0];
+    const existing = identifier && (await findImplBot(medplum, identifier, implProjectId));
+    if (existing) {
+      throw alreadyPublishedError(identifier, existing);
+    }
+  }
+}
+
+function findImplBot(
+  medplum: MedplumClient,
+  identifier: Identifier,
+  implProjectId: string
+): Promise<WithId<Bot> | undefined> {
+  return medplum.searchOne('Bot', {
+    identifier: `${identifier.system}|${identifier.value}`,
+    _project: implProjectId,
+  });
+}
+
+function alreadyPublishedError(identifier: Identifier, existing: WithId<Bot>): Error {
+  return new Error(
+    `impl bot ${identifier.value} is already published (Bot/${existing.id}). A released version is immutable: ` +
+      `bump manifest.version, or re-run with --force to overwrite it.`
+  );
 }
 
 // Deploys every impl bot into the impl project. Additive: an identifier that
@@ -410,16 +526,10 @@ async function deployImplBots(
     // re-publish of edited code would ship a new Bundle against old impl code
     // under the same version. Bump the manifest version, or pass --force to
     // knowingly rewrite (e.g. resuming a partially-failed publish).
-    const existing = await medplum.searchOne('Bot', {
-      identifier: `${publishedIdentifier.system}|${publishedId}`,
-      _project: implProjectId,
-    });
+    const existing = await findImplBot(medplum, publishedIdentifier, implProjectId);
     if (existing?.id) {
       if (!force) {
-        throw new Error(
-          `impl bot ${publishedId} is already published (Bot/${existing.id}). A released version is immutable: ` +
-            `bump manifest.version, or re-run with --force to overwrite it.`
-        );
+        throw alreadyPublishedError(publishedIdentifier, existing);
       }
       // Refresh the row, not just the code. A forced republish exists to correct a
       // bad publish, and several of these fields change behavior rather than
@@ -499,18 +609,14 @@ function readImplBotCode(packageDir: string, def: ImplBot): string {
 async function uploadInstallBundle(
   medplum: MedplumClient,
   artifacts: BuildArtifacts,
+  installBundleJson: string,
   catalogProject?: string
 ): Promise<WithId<Binary>> {
   if (catalogProject) {
-    return createBinaryInProject(
-      medplum,
-      catalogProject,
-      JSON.stringify(artifacts.installBundle),
-      'application/fhir+json'
-    );
+    return createBinaryInProject(medplum, catalogProject, installBundleJson, 'application/fhir+json');
   }
   return medplum.createBinary({
-    data: JSON.stringify(artifacts.installBundle),
+    data: installBundleJson,
     contentType: 'application/fhir+json',
     filename: `${artifacts.packageId}-${artifacts.version}-install.json`,
   });
@@ -536,6 +642,8 @@ async function createBinaryInProject(
 
 interface RegisterResult {
   releaseId?: string;
+  /** The status the `Package` was left with. */
+  packageStatus?: string;
   skipped?: string;
 }
 
@@ -554,30 +662,49 @@ interface RegisterReleaseOptions {
   provenance: PublishProvenance;
 }
 
+function sha256Digest(content: string): string {
+  return `sha256:${createHash('sha256').update(content, 'utf8').digest('hex')}`;
+}
+
 /**
- * Digests the release's artifacts: the install Bundle plus every impl bot's
- * compiled code, keyed by versioned identifier so the digest is order-independent.
+ * Digests the release's artifacts: the install Bundle, the consumer bots' access
+ * policies, the setup bot, and every impl bot's compiled code and run settings,
+ * keyed by versioned identifier so the digest is order-independent.
  *
  * This is what makes "is the published version still the version that was
  * reviewed" answerable. Without it a release records only *that* code was
  * deployed, not *which* code.
  * @param manifest - The loaded manifest.
  * @param artifacts - The compiled build artifacts.
+ * @param installBundleDigest - Digest of the serialized install Bundle.
  * @param packageDir - Absolute path to the package directory.
  * @returns A `sha256:<hex>` digest string.
  */
-function computeArtifactDigest(manifest: PackageManifest, artifacts: BuildArtifacts, packageDir: string): string {
-  const botDigests: Record<string, string> = {};
+function computeArtifactDigest(
+  manifest: PackageManifest,
+  artifacts: BuildArtifacts,
+  installBundleDigest: string,
+  packageDir: string
+): string {
+  const bots: Record<string, unknown> = {};
   for (const [i, def] of getImplBots(manifest).entries()) {
-    const code = readImplBotCode(packageDir, def);
-    const key = artifacts.implBots[i]?.identifier?.[0]?.value ?? def.identifier;
-    botDigests[key] = createHash('sha256').update(code, 'utf8').digest('hex');
+    const spec = artifacts.implBots[i];
+    const key = spec?.identifier?.[0]?.value ?? def.identifier;
+    bots[key] = {
+      code: sha256Digest(readImplBotCode(packageDir, def)),
+      runAsUser: spec?.runAsUser,
+      timeout: spec?.timeout,
+      streamingEnabled: spec?.streamingEnabled,
+      runtimeVersion: spec?.runtimeVersion,
+    };
   }
   const canonical = JSON.stringify({
-    installBundle: createHash('sha256').update(JSON.stringify(artifacts.installBundle), 'utf8').digest('hex'),
-    implBots: Object.fromEntries(Object.entries(botDigests).sort(([a], [b]) => a.localeCompare(b))),
+    installBundle: installBundleDigest,
+    implBots: Object.fromEntries(Object.entries(bots).sort(([a], [b]) => a.localeCompare(b))),
+    botAccessPolicies: artifacts.botAccessPolicies,
+    setupBotIdentifier: artifacts.setupBotIdentifier,
   });
-  return `sha256:${createHash('sha256').update(canonical, 'utf8').digest('hex')}`;
+  return sha256Digest(canonical);
 }
 
 // `safe.bareRepository=explicit` stops a bare repository planted in the package
@@ -720,7 +847,9 @@ async function registerRelease(medplum: MedplumClient, options: RegisterReleaseO
       PACKAGE_IDENTIFIER_SYSTEM,
       artifacts.packageId,
       pkgBody,
-      catalogScope
+      catalogScope,
+      // A new release must not reactivate a withdrawn package.
+      { keepStatus: true }
     );
 
     // No impl-project extension for a data-only release: `$install` skips linking
@@ -735,6 +864,7 @@ async function registerRelease(medplum: MedplumClient, options: RegisterReleaseO
       // history is per-row, so it does not survive the release being rewritten.
       { url: PACKAGE_RELEASE_AUTHOR_EXT, valueReference: provenance.authorRef },
       { url: PACKAGE_RELEASE_ARTIFACT_DIGEST_EXT, valueString: provenance.artifactDigest },
+      { url: PACKAGE_RELEASE_INSTALL_BUNDLE_DIGEST_EXT, valueString: provenance.installBundleDigest },
     ];
 
     if (provenance.sourceRevision) {
@@ -785,29 +915,34 @@ async function registerRelease(medplum: MedplumClient, options: RegisterReleaseO
       { immutable: !force, label: `release ${releaseIdValue}` }
     );
     console.log(`+ registered Package/${pkg.id} + PackageRelease/${release.id} (${releaseIdValue})`);
-    return { releaseId: release.id };
+    return { releaseId: release.id, packageStatus: pkg.status };
   } catch (err) {
-    const msg = normalizeErrorString(err);
-    // Only skip when the server does not know the catalog resource types yet.
-    // Matching any "resource type … not found" also swallowed real failures
-    // ("resource type 'Bot' not found in this project") into a skip — leaving
-    // impl bots deployed with no catalog entry and no error surfaced. Hence the
-    // `package` guard as well.
-    //
-    // Substring tests rather than one regex: the `resource type .*(not found)`
-    // form this replaces backtracks polynomially, since the literal prefix can
-    // match at many offsets and each drives a greedy scan to end-of-string.
-    const lower = msg.toLowerCase();
-    const mentionsUnknownType =
-      lower.includes('unknown resource type') ||
-      lower.includes('invalid resource type') ||
-      (lower.includes('resource type') && (lower.includes('not found') || lower.includes('not supported')));
-    if (/package(release)?/i.test(msg) && mentionsUnknownType) {
+    if (isUnknownCatalogTypeError(err)) {
+      const msg = normalizeErrorString(err);
       console.warn(`! registry write skipped — server does not know Package/PackageRelease yet (${msg})`);
       return { skipped: msg };
     }
     throw err;
   }
+}
+
+// Whether the server does not know the catalog resource types yet.
+//
+// Matching any "resource type … not found" also swallowed real failures
+// ("resource type 'Bot' not found in this project") into a skip — leaving
+// impl bots deployed with no catalog entry and no error surfaced. Hence the
+// `package` guard as well.
+//
+// Substring tests rather than one regex: the `resource type .*(not found)`
+// form this replaces backtracks polynomially, since the literal prefix can
+// match at many offsets and each drives a greedy scan to end-of-string.
+function isUnknownCatalogTypeError(err: unknown): boolean {
+  const lower = normalizeErrorString(err).toLowerCase();
+  const mentionsUnknownType =
+    lower.includes('unknown resource type') ||
+    lower.includes('invalid resource type') ||
+    (lower.includes('resource type') && (lower.includes('not found') || lower.includes('not supported')));
+  return lower.includes('package') && mentionsUnknownType;
 }
 
 /**
@@ -838,20 +973,19 @@ function botAccessPolicyEntries(artifacts: BuildArtifacts): { contained: AccessP
 interface IdentifiedResource {
   id?: string;
   identifier?: { system?: string; value?: string }[];
+  /** Present on a `Package`. */
+  status?: string;
 }
 
-// Idempotent upsert for resource types that lack an `identifier` search param
-// (Package/PackageRelease): list the type, match by identifier client-side, then
-// PUT-by-id if found else POST-create.
-async function upsertByIdentifier(
+// Finds a Package or PackageRelease, which lack an `identifier` search param: lists
+// the type and matches by identifier client-side.
+async function findByIdentifier(
   medplum: MedplumClient,
   resourceType: string,
   system: string,
   value: string,
-  body: Record<string, unknown>,
-  projectId: string,
-  options?: { immutable?: boolean; label?: string }
-): Promise<IdentifiedResource> {
+  projectId: string
+): Promise<IdentifiedResource | undefined> {
   // Always scoped: a super admin's search spans every project, so an unscoped list
   // would match, and overwrite, a row with this identifier in any of them.
   const pageSize = 1000; // Medplum's DEFAULT_MAX_SEARCH_COUNT; larger values are clamped.
@@ -873,19 +1007,37 @@ async function upsertByIdentifier(
         `an existing "${value}" beyond that page would be duplicated rather than updated.`
     );
   }
-  const match = entries
+  return entries
     .map((e) => e.resource)
     .find((r) => r?.identifier?.some((i) => i.system === system && i.value === value));
+}
 
+function immutableError(resourceType: string, id: string, label: string): Error {
+  return new Error(
+    `${resourceType}/${id} already exists for ${label} and is immutable once published. ` +
+      `Bump manifest.version, or re-run with --force to overwrite it.`
+  );
+}
+
+// Idempotent upsert for a Package or PackageRelease: PUT-by-id if one has the
+// identifier, else POST-create.
+async function upsertByIdentifier(
+  medplum: MedplumClient,
+  resourceType: string,
+  system: string,
+  value: string,
+  body: Record<string, unknown>,
+  projectId: string,
+  options?: { immutable?: boolean; label?: string; keepStatus?: boolean }
+): Promise<IdentifiedResource> {
+  const match = await findByIdentifier(medplum, resourceType, system, value, projectId);
   if (match?.id) {
     if (options?.immutable) {
-      throw new Error(
-        `${resourceType}/${match.id} already exists for ${options.label ?? value} and is immutable once published. ` +
-          `Bump manifest.version, or re-run with --force to overwrite it.`
-      );
+      throw immutableError(resourceType, match.id, options.label ?? value);
     }
     const updated: IdentifiedResource = await medplum.put(medplum.fhirUrl(resourceType, match.id), {
       ...body,
+      ...(options?.keepStatus ? { status: match.status } : {}),
       id: match.id,
     });
     return updated;
