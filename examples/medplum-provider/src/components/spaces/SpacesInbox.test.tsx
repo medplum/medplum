@@ -257,6 +257,7 @@ describe('SpacesInbox', () => {
       expect(screen.getByText('Resource Details')).toBeInTheDocument();
       await goBackFromDetails(user);
       expect(screen.getByText('Component Preview')).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Resources' })).toHaveAttribute('aria-selected', 'true');
       await closePanel(user, 'Component Preview');
       expect(screen.queryByText('Component Preview')).not.toBeInTheDocument();
     });

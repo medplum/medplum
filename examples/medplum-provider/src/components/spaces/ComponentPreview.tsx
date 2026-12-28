@@ -28,9 +28,12 @@ class ComponentErrorBoundary extends Component<{ children: ReactNode }, ErrorBou
   }
 }
 
+export type ComponentPreviewTab = 'preview' | 'code' | 'resources';
+
 interface ComponentPreviewProps {
   code: string;
   resources?: Reference[];
+  initialTab?: ComponentPreviewTab;
   onResourceClick?: (ref: Reference) => void;
 }
 
@@ -132,8 +135,9 @@ function transformCode(code: string): string {
   return transformed;
 }
 
-export function ComponentPreview({ code, resources, onResourceClick }: ComponentPreviewProps): JSX.Element {
-  const [activeTab, setActiveTab] = useState<string | null>('preview');
+export function ComponentPreview(props: ComponentPreviewProps): JSX.Element {
+  const { code, resources, initialTab = 'preview', onResourceClick } = props;
+  const [activeTab, setActiveTab] = useState<string | null>(initialTab);
 
   const transformedCode = transformCode(code);
 

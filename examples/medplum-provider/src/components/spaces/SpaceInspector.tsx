@@ -60,6 +60,7 @@ export function SpaceInspector(props: SpaceInspectorProps): JSX.Element | null {
             <ComponentPreview
               code={state.preview.component.code}
               resources={state.preview.component.resources}
+              initialTab={state.initialTab}
               onResourceClick={onDrillIn}
             />
           )}

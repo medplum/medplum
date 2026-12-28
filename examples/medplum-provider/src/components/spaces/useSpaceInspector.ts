@@ -3,11 +3,14 @@
 import type { Reference } from '@medplum/fhirtypes';
 import { useState } from 'react';
 import type { GeneratedComponent } from '../../types/spaces';
+import type { ComponentPreviewTab } from './ComponentPreview';
 
 type InspectorPreview = { status: 'streaming' } | { status: 'ready'; component: GeneratedComponent };
 
 /** A panel that a resource can be opened from, and that Back returns to. */
-type InspectorOrigin = { kind: 'results'; refs: Reference[] } | { kind: 'component'; preview: InspectorPreview };
+type InspectorOrigin =
+  | { kind: 'results'; refs: Reference[] }
+  | { kind: 'component'; preview: InspectorPreview; initialTab?: ComponentPreviewTab };
 
 export type InspectorState =
   { kind: 'closed' } | InspectorOrigin | { kind: 'resource'; ref: Reference; back?: InspectorOrigin };
@@ -22,7 +25,7 @@ export interface UseSpaceInspectorResult {
   readonly openResults: (refs: Reference[]) => void;
   /** Shows one resource with no Back, as when it is opened from the thread. */
   readonly openResource: (ref: Reference) => void;
-  /** Shows one resource picked in the open results list or component; Back returns there. */
+  /** Shows one resource picked in the open results list or component's Resources tab; Back returns there. */
   readonly drillIn: (ref: Reference) => void;
   readonly openComponent: (component: GeneratedComponent) => void;
   readonly openStreaming: () => void;
@@ -70,11 +73,15 @@ export function useSpaceInspector(options: UseSpaceInspectorOptions): UseSpaceIn
     openResults: (refs) => setState({ kind: 'results', refs }),
     openResource: (ref) => setState({ kind: 'resource', ref }),
     drillIn: (ref) =>
-      setState((current) => ({
-        kind: 'resource',
-        ref,
-        back: current.kind === 'results' || current.kind === 'component' ? current : undefined,
-      })),
+      setState((current) => {
+        let back: InspectorOrigin | undefined;
+        if (current.kind === 'results') {
+          back = current;
+        } else if (current.kind === 'component') {
+          back = { ...current, initialTab: 'resources' };
+        }
+        return { kind: 'resource', ref, back };
+      }),
     openComponent: (component) => setState({ kind: 'component', preview: { status: 'ready', component } }),
     openStreaming: () => setState(STREAMING),
     back: () => setState((current) => (current.kind === 'resource' && current.back) || CLOSED),
