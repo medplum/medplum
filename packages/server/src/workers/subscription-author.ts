@@ -9,7 +9,7 @@ import { findProjectMembership, getInactiveReason } from '../fhir/projectmembers
 import { getGlobalSystemRepo, Repository } from '../fhir/repo';
 import { PLACEHOLDER_SHARD_ID } from '../fhir/sharding';
 
-const authorCheckedResourceTypes: readonly string[] = [...projectAdminResourceTypes, 'ClientApplication'];
+const authorCheckedResourceTypes = new Set<string>([...projectAdminResourceTypes, 'ClientApplication']);
 
 /**
  * Returns the resource as the author of a Subscription can read it through the API.
@@ -26,7 +26,7 @@ export async function getSubscriptionAuthorView<T extends Resource>(
   resource: WithId<T>
 ): Promise<WithId<T> | undefined> {
   // Only a super admin can create a Subscription without a project
-  if (!subscription.meta?.project || !authorCheckedResourceTypes.includes(resource.resourceType)) {
+  if (!subscription.meta?.project || !authorCheckedResourceTypes.has(resource.resourceType)) {
     return resource;
   }
 
