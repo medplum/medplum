@@ -441,7 +441,7 @@ describe('immunization entry functions', () => {
       expect(substanceAdmin?.performer?.length).toBe(0);
     });
 
-    test('should handle various immunization statuses', () => {
+    test('should negate an immunization that was not done', () => {
       const immunization: Immunization = {
         id: 'immunization-1',
         resourceType: 'Immunization',
@@ -463,8 +463,8 @@ describe('immunization entry functions', () => {
 
       expect(result).toBeDefined();
       const substanceAdmin = result.substanceAdministration?.[0];
-      // Status mapper should handle non-standard statuses
-      expect(substanceAdmin?.statusCode?.['@_code']).toBeDefined();
+      expect(substanceAdmin?.['@_negationInd']).toBe('true');
+      expect(substanceAdmin?.statusCode?.['@_code']).toBe('aborted');
     });
   });
 

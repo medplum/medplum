@@ -81,6 +81,24 @@ describe('convertCcdaToFhir', () => {
   });
 
   test.each([
+    ['completed', 'true', 'not-done'],
+    ['completed', 'false', 'completed'],
+    ['completed', undefined, 'completed'],
+    ['nullified', 'true', 'entered-in-error'],
+  ])('maps a %s immunization with negationInd=%s to %s', (statusCode, negationInd, status) => {
+    const xml = readFileSync(join(testDataFolder, 'ImmunizationInfluenza.xml'), 'utf8')
+      .replace('negationInd="false"', negationInd ? `negationInd="${negationInd}"` : '')
+      .replace('<statusCode code="completed"', `<statusCode code="${statusCode}"`);
+    const bundle = convertCcdaToFhir(convertXmlToCcda(xml));
+    const immunization = bundle.entry?.find((e) => e.resource?.resourceType === 'Immunization')?.resource;
+    expect(immunization).toMatchObject({
+      status,
+      vaccineCode: { coding: [{ system: 'http://hl7.org/fhir/sid/cvx', code: '88' }] },
+      occurrenceDateTime: '2010-08-15',
+    });
+  });
+
+  test.each([
     ['ProcedureSectionActEntry', 'cancelled', 'not-done'],
     ['ProcedureSectionActEntry', 'active', 'in-progress'],
     ['ProcedureSectionProcedureEntry', 'cancelled', 'not-done'],
