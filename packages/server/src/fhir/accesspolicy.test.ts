@@ -2633,6 +2633,45 @@ describe('AccessPolicy', () => {
       ],
     ];
 
+    // Each builds a resource whose subject or patient element is the only one that places it in a Patient compartment
+    const onlySubject: [string, (subject: Reference<Patient>) => Resource][] = [
+      [
+        'DiagnosticReport',
+        (subject) => ({ resourceType: 'DiagnosticReport', status: 'final', code: { text: 'x' }, subject }),
+      ],
+      ['Encounter', (subject) => ({ resourceType: 'Encounter', status: 'planned', class: { code: 'AMB' }, subject })],
+      ['Goal', (subject) => ({ resourceType: 'Goal', lifecycleStatus: 'active', description: { text: 'x' }, subject })],
+      [
+        'Immunization',
+        (subject) => ({
+          resourceType: 'Immunization',
+          status: 'completed',
+          vaccineCode: { text: 'x' },
+          occurrenceString: 'x',
+          patient: subject,
+        }),
+      ],
+      [
+        'MedicationRequest',
+        (subject) => ({
+          resourceType: 'MedicationRequest',
+          status: 'active',
+          intent: 'order',
+          medicationCodeableConcept: { text: 'x' },
+          subject,
+        }),
+      ],
+      [
+        'MedicationStatement',
+        (subject) => ({
+          resourceType: 'MedicationStatement',
+          status: 'active',
+          medicationCodeableConcept: { text: 'x' },
+          subject,
+        }),
+      ],
+    ];
+
     // Each builds a resource that references every Patient in `patients`, the first as its subject or beneficiary
     const existingPatients: [string, (patients: Reference<Patient>[]) => Resource][] = [
       [
@@ -2675,6 +2714,23 @@ describe('AccessPolicy', () => {
           await expect(
             repo.createResource(build(patient, { type: 'Patient', identifier: { value: 'other' } }))
           ).rejects.toThrow('Forbidden');
+        })
+      );
+
+      test.each(onlySubject)('%s must be about the patient', (_resourceType, build) =>
+        withTestContext(async () => {
+          // Records about otherPatient inherit its account, which places them in the patient's compartment too
+          const stored = await systemRepo.readReference(otherPatient);
+          await systemRepo.updateResource({ ...stored, meta: { ...stored.meta, accounts: [patient] } });
+          const other = await adminRepo.createResource(build(otherPatient));
+          const repo = await login(profileType);
+
+          const own = await repo.createResource(build(patient));
+          await expect(repo.updateResource({ ...own, language: 'en' })).resolves.toMatchObject({ language: 'en' });
+
+          await expect(repo.readResource(other.resourceType, other.id)).resolves.toBeDefined();
+          await expect(repo.createResource(build(otherPatient))).rejects.toThrow('Forbidden');
+          await expect(repo.updateResource({ ...other, language: 'en' })).rejects.toThrow('Forbidden');
         })
       );
 

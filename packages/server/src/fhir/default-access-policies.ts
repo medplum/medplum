@@ -313,17 +313,41 @@ function patientCompartmentResources(communication: AccessPolicyResource[]): Acc
       writeConstraint: [onlyPatientReferenced('subject | asserter')],
     },
     { resourceType: 'Coverage', criteria: 'Coverage?_compartment=%patient', writeConstraint: [coveragePatients] },
-    { resourceType: 'DiagnosticReport', criteria: 'DiagnosticReport?_compartment=%patient' },
+    {
+      resourceType: 'DiagnosticReport',
+      criteria: 'DiagnosticReport?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject')],
+    },
     {
       resourceType: 'DocumentReference',
       criteria: 'DocumentReference?_compartment=%patient',
       writeConstraint: [onlyPatientReferenced('subject | author')],
     },
-    { resourceType: 'Encounter', criteria: 'Encounter?_compartment=%patient' },
-    { resourceType: 'Goal', criteria: 'Goal?_compartment=%patient' },
-    { resourceType: 'Immunization', criteria: 'Immunization?_compartment=%patient' },
-    { resourceType: 'MedicationRequest', criteria: 'MedicationRequest?_compartment=%patient' },
-    { resourceType: 'MedicationStatement', criteria: 'MedicationStatement?_compartment=%patient' },
+    {
+      resourceType: 'Encounter',
+      criteria: 'Encounter?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject')],
+    },
+    {
+      resourceType: 'Goal',
+      criteria: 'Goal?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject')],
+    },
+    {
+      resourceType: 'Immunization',
+      criteria: 'Immunization?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('patient')],
+    },
+    {
+      resourceType: 'MedicationRequest',
+      criteria: 'MedicationRequest?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject')],
+    },
+    {
+      resourceType: 'MedicationStatement',
+      criteria: 'MedicationStatement?_compartment=%patient',
+      writeConstraint: [onlyPatientReferenced('subject')],
+    },
     {
       resourceType: 'Observation',
       criteria: 'Observation?_compartment=%patient',
