@@ -117,6 +117,10 @@ export interface MedplumSourceInfraConfig {
   hostedZoneName?: ValueOrExternalSecret<string>;
   wafLogGroupName?: ValueOrExternalSecret<string>;
   wafLogGroupCreate?: ValueOrExternalSecret<boolean>;
+  /** AWS managed rule groups to switch from count to block on every WAF, e.g. `AWSManagedRulesAmazonIpReputationList`. */
+  wafBlockRules?: ValueOrExternalSecret<string>[];
+  /** IP addresses or CIDR ranges to block on every WAF. */
+  wafBlockedIpAddresses?: ValueOrExternalSecret<string>[];
   additionalContainers?: {
     name: ValueOrExternalSecret<string>;
     image: ValueOrExternalSecret<string>;
@@ -304,6 +308,8 @@ export interface MedplumInfraConfig {
   hostedZoneName?: string;
   wafLogGroupName?: string;
   wafLogGroupCreate?: boolean;
+  wafBlockRules?: string[];
+  wafBlockedIpAddresses?: string[];
   blockedEmailDomains?: string;
   additionalContainers?: {
     name: string;

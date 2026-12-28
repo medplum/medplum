@@ -142,8 +142,7 @@ export class Storage extends Construct {
         `${config.stackName}-StorageWAF`,
         'CLOUDFRONT',
         config.storageWafIpSetArn,
-        config.wafLogGroupName,
-        config.wafLogGroupCreate
+        config
       );
 
       // Origin access identity

@@ -831,6 +831,59 @@ describe('Infra', () => {
     }
   });
 
+  test('wafBlockRules and wafBlockedIpAddresses', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumWafBlockStack',
+      wafBlockRules: ['AWSManagedRulesAmazonIpReputationList'],
+      wafBlockedIpAddresses: ['203.0.113.4', '198.51.100.0/24', '2001:db8::1'],
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    template.hasResourceProperties('AWS::WAFv2::IPSet', {
+      Name: 'MedplumWafBlockStack-BackEndWAF-BlockedIPv4',
+      Scope: 'REGIONAL',
+      IPAddressVersion: 'IPV4',
+      Addresses: ['203.0.113.4/32', '198.51.100.0/24'],
+    });
+    template.hasResourceProperties('AWS::WAFv2::IPSet', {
+      Name: 'MedplumWafBlockStack-FrontEndWAF-BlockedIPv6',
+      Scope: 'CLOUDFRONT',
+      IPAddressVersion: 'IPV6',
+      Addresses: ['2001:db8::1/128'],
+    });
+
+    const webAcls = Object.values(template.findResources('AWS::WAFv2::WebACL'));
+    expect(webAcls).toHaveLength(3);
+    for (const webAcl of webAcls) {
+      const rules = webAcl.Properties.Rules as Record<string, any>[];
+      expect(rules[0]).toMatchObject({ Name: 'IPBlockListIPv4Rule', Priority: 1, Action: { Block: {} } });
+      expect(rules[1]).toMatchObject({ Name: 'IPBlockListIPv6Rule', Priority: 2, Action: { Block: {} } });
+      expect(rules.find((r) => r.Name === 'AWS-AWSManagedRulesAmazonIpReputationList')?.OverrideAction).toStrictEqual({
+        None: {},
+      });
+      expect(rules.find((r) => r.Name === 'AWSManagedRulesAnonymousIpList')?.OverrideAction).toStrictEqual({
+        Count: {},
+      });
+    }
+  });
+
+  test('Invalid WAF block config', async () => {
+    const unknownRule = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumWafUnknownRuleStack',
+      wafBlockRules: ['NotARuleGroup'],
+    } as unknown as MedplumSourceInfraConfig);
+    expect(() => new MedplumStack(new App(), unknownRule)).toThrow('Unknown wafBlockRules: NotARuleGroup');
+
+    const invalidIp = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumWafInvalidIpStack',
+      wafBlockedIpAddresses: ['not-an-ip'],
+    } as unknown as MedplumSourceInfraConfig);
+    expect(() => new MedplumStack(new App(), invalidIp)).toThrow('Invalid wafBlockedIpAddresses entry: not-an-ip');
+  });
+
   test('No storage lifecycle rules without storageBotInputExpirationDays', async () => {
     const config = await normalizeInfraConfig({
       ...baseConfig,
