@@ -29,6 +29,12 @@ This is a living document, and we continually update our resources. We welcome f
 - [High Availability, Backup, and Retention](/docs/compliance/backup-and-recovery)
 - [Uptime, Availability, and SLAs](/docs/uptime)
 
+## Anonymous Reporting
+
+Medplum maintains an anonymous channel for reporting fraud, misconduct, and ethics concerns. Anyone can use it: Medplum employees, contractors, customers, partners, and members of the open source community. [Submit a report](https://docs.google.com/forms/d/e/1FAIpQLSeNYT2zs_Jd_iRcacfCUU-Rsh0GzX0b06mTBceZSVq0Vvq09g/viewform).
+
+To report a security vulnerability in Medplum software or services, use [security@medplum.com](mailto:security@medplum.com) instead, as described on the [Security](/security) page.
+
 ## Materials and Usage
 
 The materials in this section can be used in multiple contexts, and depend on your objectives. Common use cases are as follows:
