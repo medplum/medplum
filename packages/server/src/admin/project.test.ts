@@ -1180,4 +1180,81 @@ describe('Project Admin routes', () => {
       .send();
     expect(resetRes).toHaveStatus(403);
   });
+
+  test('Delete project-scoped member ignores memberships in other projects', async () => {
+    const { project, accessToken } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Alice',
+        lastName: 'Smith',
+        projectName: 'Owner project',
+        email: `alice${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+    const { user, membership } = await withTestContext(() =>
+      inviteUser({
+        project,
+        resourceType: 'Patient',
+        firstName: 'John',
+        lastName: 'Patient',
+        email: `patient${randomUUID()}@example.com`,
+        sendEmail: false,
+      })
+    );
+
+    const other = await withTestContext(() =>
+      registerNew({
+        firstName: 'Mallory',
+        lastName: 'Smith',
+        projectName: 'Other project',
+        email: `mallory${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+    const systemRepo = getGlobalSystemRepo();
+    await withTestContext(() =>
+      systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(other.project),
+        user: createReference(user),
+        profile: createReference(other.profile),
+      })
+    );
+
+    const res = await request(app)
+      .delete(`/admin/projects/${project.id}/members/${membership.id}`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(200);
+    await expect(systemRepo.readResource<User>('User', user.id)).rejects.toThrow();
+  });
+
+  test.each([
+    ['delete', '', 200],
+    ['post', '/mfa/reset', 403],
+    ['post', '/resetpassword', 403],
+  ] as const)('%s member%s does not reveal whether membership user exists', async (method, route, status) => {
+    const { project, profile, accessToken } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Alice',
+        lastName: 'Smith',
+        projectName: 'Dangling user project',
+        email: `alice${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+    const membership = await withTestContext(() =>
+      getGlobalSystemRepo().createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: { reference: `User/${randomUUID()}` },
+        profile: createReference(profile),
+      })
+    );
+
+    const url = `/admin/projects/${project.id}/members/${membership.id}${route}`;
+    const res = await (method === 'delete' ? request(app).delete(url) : request(app).post(url))
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send();
+    expect(res).toHaveStatus(status);
+  });
 });
