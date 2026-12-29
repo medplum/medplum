@@ -56,18 +56,16 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
       - name: Classify and draft
         timeout-minutes: 40
-        uses: anthropics/claude-code-action@925afb53776cf1a2b738c6bdbed37b4d4000ef13 # v1.0.262
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014 # Claude Code 2.1.356
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
           prompt: /docs-follow-up draft
           claude_args: >-
-            --model claude-opus-5-5 --effort high --max-turns 80 --max-budget-usd 8
+            --model claude-opus-5-6 --effort high --max-turns 80 --max-budget-usd 8
             --tools Read,Glob,Grep,Skill,Edit,Write
-            --allowedTools Read Glob Grep 'Skill(docs-follow-up)'
-            'Edit(packages/docs/content/docs/**)' 'Write(packages/docs/content/docs/**)'
-            'Edit(packages/docs/assets/fhir/resources/**)' 'Write(packages/docs/assets/fhir/resources/**)'
-            'Edit(.docs-run/report.md)' 'Write(.docs-run/report.md)'
+            --allowedTools Read Glob Grep 'Skill(docs-follow-up)' 'Edit(.docs-run/report.md)'
+            'Edit(packages/docs/content/docs/**)' 'Edit(packages/docs/assets/fhir/resources/**)'
             --permission-mode dontAsk --setting-sources project
             --settings .agents/skills/docs-follow-up/settings.json --strict-mcp-config --no-session-persistence
       - name: Check scope and capture patch
@@ -89,15 +87,16 @@ jobs:
       - name: Verify draft independently
         if: steps.patch.outputs.tree != ''
         timeout-minutes: 20
-        uses: anthropics/claude-code-action@925afb53776cf1a2b738c6bdbed37b4d4000ef13 # v1.0.262
+        uses: anthropics/claude-code-action@578801c3ce6861e02f029cd4c73504d2f8e47014 # Claude Code 2.1.356
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
           prompt: /docs-follow-up verify
+          # Claude checks Write against Edit(path) rules even when the Edit tool is disabled.
           claude_args: >-
             --model claude-sonnet-5-5 --effort high --max-turns 40 --max-budget-usd 3
             --tools Read,Glob,Grep,Skill,Write
-            --allowedTools Read Glob Grep 'Skill(docs-follow-up)' 'Write(.docs-run/verification.md)'
+            --allowedTools Read Glob Grep 'Skill(docs-follow-up)' 'Edit(.docs-run/verification.md)'
             --permission-mode dontAsk --setting-sources project
             --settings .agents/skills/docs-follow-up/settings.json --strict-mcp-config --no-session-persistence
       - name: Save review report

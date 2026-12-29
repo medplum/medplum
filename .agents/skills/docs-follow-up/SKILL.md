@@ -16,6 +16,4 @@ Write concise Markdown reports. Start the draft report with the outcome and put 
 
 In **Actions → Documentation assistant (manual pilot)**, enter a merged PR number. Leave **Open a draft documentation PR** unchecked to save a patch and report, or check it to publish and assign the source author (the workflow caller for bot authors). Reruns skip publication if a documentation PR already exists, including a closed PR. For CLI runs: `gh workflow run docs-automation.yml -f pr_number=11443 -f open_pr=false`.
 
-Merge the manual-only workflow before its first live test. Run with `open_pr=false` first, then test publication.
-
-The workflow uses the existing `ANTHROPIC_API_KEY` secret: Opus 5.5 high drafts ($8 limit); Sonnet 5.5 high verifies ($3 limit). Enable GitHub Actions PR creation in repository settings. Reports and patches are public for 14 days. A maintainer must approve the generated PR's workflows for the docs build and preview; artifact-only runs do not build the docs.
+The workflow uses the existing `ANTHROPIC_API_KEY` secret. Opus 5.6 classifies and drafts ($8 limit). Sonnet 5.5 verifies ($3 limit). Both use high effort. Reports and patches are public for 14 days. Enable GitHub Actions PR creation in repository settings. A maintainer must approve the generated PR's workflows to build and preview the docs.
