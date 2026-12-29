@@ -247,7 +247,8 @@ function checkScopeParams(scopes: SmartScope[]): void {
     const searchParams = s.resourceType === '*' ? undefined : getSearchParameters(s.resourceType);
     for (const [key] of s.params) {
       const [code, modifier = ''] = splitN(key, ':', 2);
-      const searchParam = searchParams?.[code];
+      // The database evaluates `_deleted` itself and the in-memory check does not, even if it is ever registered
+      const searchParam = code === '_deleted' ? undefined : searchParams?.[code];
       if (!searchParam || !scopeParamModifiers[searchParam.type]?.includes(modifier)) {
         throw new OperationOutcomeError(badRequest(`Unsupported search parameter in SMART scope: ${key}`));
       }
