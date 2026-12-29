@@ -12,6 +12,7 @@ import {
   ContentType,
   deepClone,
   EMPTY,
+  getSearchParameters,
   OAuthGrantType,
   OAuthSigningAlgorithm,
   OAuthTokenAuthMethod,
@@ -226,7 +227,18 @@ export function applySmartScopes(accessPolicy: PopulatedAccessPolicy, authState:
 }
 
 /**
- * Rejects SMART scope search parameters that are not supported, and logs the rest.
+ * Search parameter types that the in-memory access policy check can evaluate.
+ * A scope parameter must give the same result in the database and in memory, or hidden fields are not removed.
+ */
+const scopeParamTypes = ['reference', 'string', 'token', 'date', 'uri'];
+
+/**
+ * Modifiers that the in-memory access policy check evaluates; it ignores all others.
+ */
+const scopeParamModifiers = ['', 'not', 'missing'];
+
+/**
+ * Rejects SMART scope search parameters that the access policy cannot evaluate in memory, and logs the rest.
  * @param scopes - The parsed SMART scopes.
  * @param authState - The user's authentication state.
  */
@@ -236,10 +248,13 @@ function checkScopeParams(scopes: SmartScope[], authState: AuthState): void {
     if (!s.params) {
       continue;
     }
+    const searchParams = s.resourceType === '*' ? undefined : getSearchParameters(s.resourceType);
     const keys: string[] = [];
     for (const [key] of s.params) {
-      if (key.split(':')[0] === '_deleted') {
-        throw new OperationOutcomeError(badRequest('SMART scopes do not support the _deleted search parameter'));
+      const [code, modifier = ''] = splitN(key, ':', 2);
+      const searchParam = searchParams?.[code];
+      if (!searchParam || !scopeParamTypes.includes(searchParam.type) || !scopeParamModifiers.includes(modifier)) {
+        throw new OperationOutcomeError(badRequest(`Unsupported search parameter in SMART scope: ${key}`));
       }
       keys.push(key);
     }
