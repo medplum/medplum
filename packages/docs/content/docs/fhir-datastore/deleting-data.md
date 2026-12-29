@@ -86,7 +86,7 @@ To restore a soft-deleted resource, send a `PUT` request with the last version b
 
 Omit `If-Match`. A deleted resource has no current version to match, so sending the header returns `412 Precondition Failed`. Medplum sets `meta.lastUpdated` to the time of restoration.
 
-This example also requires `history` access. It restores the resource only if the most recent history entry is a deletion.
+This example also requires `history` access. It checks the two most recent history entries. If the latest entry has status `410`, the example restores the preceding version.
 
 ```typescript
 import type { MedplumClient } from '@medplum/core';
@@ -99,7 +99,7 @@ async function restoreDeletedResource(
 ): Promise<Resource | undefined> {
   const history = await medplum.readHistory(resourceType, resourceId, { count: 2 });
   const [latest, previous] = history.entry ?? [];
-  if (latest?.request?.method !== 'DELETE' || !previous?.resource) {
+  if (latest?.response?.status !== '410' || !previous?.resource) {
     return undefined;
   }
 
