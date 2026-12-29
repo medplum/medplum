@@ -23,7 +23,9 @@ import {
 import type { AccessPolicy, AccessPolicyResource, Reference } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { getConfig } from '../config/loader';
+import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
+import { LogThrottle } from '../util/logthrottle';
 import { getProjectScopedUrl } from '../util/url';
 import type { PopulatedAccessPolicy } from './accesspolicy';
 
@@ -42,6 +44,8 @@ export const SMART_SCOPES_SUPPORTED = [
 const smartScopeFormat = /^(patient|user|system)\/(\w+|\*)\.(read|write|c?r?u?d?s?|\*)$/;
 
 const missingPatientContext = 'Missing patient context for patient/ scope';
+
+const scopeParamsLogThrottle = new LogThrottle(10 * 60 * 1000); // 10 minute window
 
 /**
  * Resource types whose access is granted by `ImagingStudy` scopes.
@@ -215,9 +219,45 @@ export function applySmartScopes(accessPolicy: PopulatedAccessPolicy, authState:
     // `patient/` scopes are scoped to a single patient compartment, which cannot be resolved without a context
     throw new OperationOutcomeError(badRequest(missingPatientContext));
   }
+  checkScopeParams(smartScopes, authState);
 
   // Build an access policy that is the intersection of the existing access policy and the SMART scopes
   return intersectSmartScopes(accessPolicy, addImagingStudyScopedTypes(smartScopes), context);
+}
+
+/**
+ * Rejects SMART scope search parameters that are not supported, and logs the rest.
+ * @param scopes - The parsed SMART scopes.
+ * @param authState - The user's authentication state.
+ */
+function checkScopeParams(scopes: SmartScope[], authState: AuthState): void {
+  const scopesWithParams: string[] = [];
+  for (const s of scopes) {
+    if (!s.params) {
+      continue;
+    }
+    const keys: string[] = [];
+    for (const [key] of s.params) {
+      if (key.split(':')[0] === '_deleted') {
+        throw new OperationOutcomeError(badRequest('SMART scopes do not support the _deleted search parameter'));
+      }
+      keys.push(key);
+    }
+    scopesWithParams.push(`${s.permissionType}/${s.resourceType}.${s.scope}?${keys.join('&')}`);
+  }
+  if (scopesWithParams.length === 0) {
+    return;
+  }
+  const { project, login } = authState;
+  scopeParamsLogThrottle.maybeLog(`${project.id}|${login.id}`, (suppressed) =>
+    getLogger().warn('SMART scope with search parameters', {
+      project: project.id,
+      login: login.id,
+      client: login.client?.reference,
+      scopes: scopesWithParams,
+      suppressed,
+    })
+  );
 }
 
 /**

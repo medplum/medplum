@@ -131,6 +131,14 @@ describe('SMART on FHIR', () => {
       expect(applySmartScopes(clinicalPolicy, authStateFor('openid'))).toMatchObject(clinicalPolicy);
     });
 
+    test('Reject _deleted search parameter', () => {
+      for (const scope of ['user/Patient.rs?_deleted=false', 'user/*.rs?name=x&_deleted:not=true']) {
+        expect(() => applySmartScopes(clinicalPolicy, authStateFor(scope))).toThrow(
+          'SMART scopes do not support the _deleted search parameter'
+        );
+      }
+    });
+
     test('Project admin resource types are only covered by scopes that name them', () => {
       const startAccessPolicy: PopulatedAccessPolicy = {
         resourceType: 'AccessPolicy',
