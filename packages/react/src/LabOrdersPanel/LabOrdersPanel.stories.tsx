@@ -91,7 +91,10 @@ const CbcResults: WithId<Observation>[] = [
   interpretation: [
     {
       coding: [
-        { system: 'http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation', code: interpretation as string },
+        {
+          system: 'http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation',
+          code: interpretation as string,
+        },
       ],
     },
   ],
