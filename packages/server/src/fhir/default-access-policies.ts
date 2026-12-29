@@ -26,6 +26,7 @@ export type DefaultAccessPolicyProfileType = ProjectDefaultAccessPolicies['profi
 export type DefaultAccessPolicy = Pick<AccessPolicy, 'name' | 'compartment' | 'resource'>;
 
 const CLIENT_SECRET_FIELDS = ['secret', 'retiringSecret'];
+const SUBSCRIPTION_SECRET_FIELDS = ['channel.header'];
 
 /** Knowledge, terminology, and conformance resources managed by admins rather than front-line users. */
 // Content such as Bot code lives in Binaries, so replacing one in place would bypass the access rules of the
@@ -160,23 +161,32 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
     // Agent, Endpoint and Subscription configure delivery out of the project rather than hold clinical data:
     // the subscription worker sends rest-hook notifications without applying the author's access policy, and
     // Agent `$upgrade` and `$reload-config` act on the on-site agent. Front-line users read them, admins set them.
-    resource: writableExcept({
-      readonly: [
-        ...PRACTITIONER_READONLY_RESOURCE_TYPES,
-        'Agent',
-        'Bot',
-        'ClientApplication',
-        'Endpoint',
-        'Subscription',
-      ],
-      createOnly: CREATE_ONLY_RESOURCE_TYPES,
-      hiddenFields: {
-        ClientApplication: CLIENT_SECRET_FIELDS,
-        // Outbound credentials on a delivery channel, e.g. an `Authorization: Bearer` header
-        Endpoint: ['header'],
-        Subscription: ['channel.header'],
+    resource: [
+      // `useSubscription` creates and deletes these as the user. Unlike rest-hooks, their notifications apply the
+      // author's access policy.
+      {
+        resourceType: 'Subscription',
+        criteria: 'Subscription?type=websocket&author=%profile',
+        hiddenFields: SUBSCRIPTION_SECRET_FIELDS,
       },
-    }),
+      ...writableExcept({
+        readonly: [
+          ...PRACTITIONER_READONLY_RESOURCE_TYPES,
+          'Agent',
+          'Bot',
+          'ClientApplication',
+          'Endpoint',
+          'Subscription',
+        ],
+        createOnly: CREATE_ONLY_RESOURCE_TYPES,
+        hiddenFields: {
+          ClientApplication: CLIENT_SECRET_FIELDS,
+          // Outbound credentials on a delivery channel, e.g. an `Authorization: Bearer` header
+          Endpoint: ['header'],
+          Subscription: SUBSCRIPTION_SECRET_FIELDS,
+        },
+      }),
+    ],
   }),
   Bot: () => ({
     name: 'Default Bot Access Policy',

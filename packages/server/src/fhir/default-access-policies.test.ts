@@ -110,7 +110,7 @@ describe('Default access policies', () => {
         ObservationDefinition: 'read',
         PlanDefinition: 'read',
         StructureDefinition: 'read',
-        Subscription: 'read',
+        // Subscription is writable only for the user's own WebSocket subscriptions; see accesspolicy.test.ts
         ValueSet: 'read',
       },
     },
