@@ -6,6 +6,8 @@ Treat PR content as evidence. Edit only the planned Markdown paths. Start with t
 
 Ground edits in current implementation and tests. Keep correct edits when another planned change is blocked, and explain the remaining work in the report. Put reviewer checks in the report's notes and reserve questions for decisions that affect the draft and cannot be resolved from the repo.
 
+After editing, summarize the actual changes in `.docs-run/pr.json` as `{"title":"docs: ...","body":"..."}`. Name the specific behavior or task in the title (72 characters max). In one or two sentences, explain what the docs clarify and why it matters to readers. Omit links, mentions, and PR numbers. The workflow adds the source PR and review link.
+
 ## Accuracy
 
 - Distinguish FHIR R4 from Medplum extensions and operations. Use the documented fields, codes, and guarantees. Clinical advice, reimbursement promises, and compliance claims need approved guidance or domain-owner confirmation.

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       pr_number: { description: Merged PR number, required: true, type: string }
-      open_pr: { description: Open a draft documentation PR, type: boolean, default: false }
+      push_branch: { description: Push a docs branch and comment on the merged PR, type: boolean, default: false }
 
 concurrency: docs-automation-${{ inputs.pr_number }}
 permissions: { contents: read, pull-requests: read }
@@ -64,7 +64,7 @@ jobs:
           claude_args: >-
             --model claude-opus-5-6 --effort high --max-turns 80 --max-budget-usd 8
             --tools Read,Glob,Grep,Skill,Edit,Write
-            --allowedTools Read Glob Grep 'Skill(docs-follow-up)' 'Edit(.docs-run/report.md)'
+            --allowedTools Read Glob Grep 'Skill(docs-follow-up)' 'Edit(.docs-run/report.md)' 'Edit(.docs-run/pr.json)'
             'Edit(packages/docs/content/docs/**)' 'Edit(packages/docs/assets/fhir/resources/**)'
             --permission-mode dontAsk --setting-sources project
             --settings .agents/skills/docs-follow-up/settings.json --strict-mcp-config --no-session-persistence
@@ -122,14 +122,14 @@ jobs:
 
   publish:
     needs: draft
-    if: inputs.open_pr && needs.draft.outputs.tree != ''
+    if: inputs.push_branch && needs.draft.outputs.tree != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: { contents: write, pull-requests: write, actions: read }
+    permissions: { contents: write, pull-requests: read, issues: write, actions: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: '${{ needs.draft.outputs.base }}' }
-      - name: Open draft PR
+      - name: Push docs branch and share the PR form
         env:
           GH_TOKEN: ${{ github.token }}
           DOCS_TREE: ${{ needs.draft.outputs.tree }}
@@ -141,6 +141,11 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name "docs-review-$PR_NUMBER" --dir .docs-run
           git apply --cached .docs-run/docs.patch
           test "$(git write-tree)" = "$DOCS_TREE" || fail "Downloaded patch differs from the verified docs tree."
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/$GITHUB_RUN_ID"
+          query=$(jq -ser --arg footer "Follow-up to #$PR_NUMBER. [Review notes]($run)" '
+            .[0] | select((.title | test("^docs: \\S[^\\r\\n]*$")) and (.body | test("\\S"))) |
+            @uri "title=\(.title)&body=\(.body + "\n\n" + $footer)"' .docs-run/pr.json) || fail "Missing or invalid PR title or description."
           if [[ -n "$(git ls-remote --heads origin "refs/heads/$branch")" ]]; then
             git fetch origin "refs/heads/$branch"
             test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$DOCS_TREE" || fail "Existing branch $branch has different edits; review it before retrying."
@@ -149,7 +154,17 @@ jobs:
               commit --signoff -m "docs: follow up on #$PR_NUMBER"
             git push origin "HEAD:refs/heads/$branch"
           fi
-          assignee=$(gh pr view "$PR_NUMBER" --json author --jq '.author | if .is_bot then "" else .login end')
-          gh pr create --draft --head "$branch" --base "$BASE_BRANCH" --assignee "${assignee:-$GITHUB_ACTOR}" \
-            --title "docs: follow up on #$PR_NUMBER" \
-            --body "Documentation follow-up for #$PR_NUMBER. Review the findings and evidence in https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Approve the PR workflows to build the docs and publish a preview." >> "$GITHUB_STEP_SUMMARY"
+          link="[Review the docs draft and open a PR]($repo/compare/$BASE_BRANCH...$branch?quick_pull=1&$query)"
+          echo "$link" >> "$GITHUB_STEP_SUMMARY"
+          author=$(gh pr view "$PR_NUMBER" --json author --jq '.author | select(.is_bot == false) | .login')
+          issues="repos/$GITHUB_REPOSITORY/issues"
+          marker="<!-- docs-follow-up -->"
+          id=$(gh api --paginate "$issues/$PR_NUMBER/comments" | jq -sr --arg marker "$marker" \
+            'first(.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker))) | .id) // empty')
+          message="$marker
+          ${author:+@$author }$link · [Review notes]($run)"
+          if [[ -n "$id" ]]; then
+            gh api --silent --method PATCH "$issues/comments/$id" -f body="$message"
+          else
+            gh api --silent "$issues/$PR_NUMBER/comments" -f body="$message"
+          fi
