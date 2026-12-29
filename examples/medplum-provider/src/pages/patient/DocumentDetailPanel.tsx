@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ActionIcon, Box, Divider, Flex, Group, Paper, Stack, Text, Tooltip } from '@mantine/core';
 import type { WithId } from '@medplum/core';
-import { formatDate, getDisplayString, getReferenceString } from '@medplum/core';
+import { formatDate, getDisplayString, getReferenceString, locationUtils } from '@medplum/core';
 import type { Attachment, DocumentReference, Patient, Reference } from '@medplum/fhirtypes';
 import { useCachedBinaryUrl } from '@medplum/react-hooks';
 import { IconBrowserShare, IconEditCircle, IconPrinter } from '@tabler/icons-react';
@@ -39,9 +39,7 @@ export function DocumentDetailPanel({
   const referenceString = getReferenceString(item);
 
   const handleOpenInBrowser = (): void => {
-    if (attachment?.url) {
-      window.open(attachment.url, '_blank');
-    }
+    locationUtils.openInNewTab(attachment?.url);
   };
 
   return (

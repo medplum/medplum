@@ -4,7 +4,7 @@ import { Button, Card, Flex, Group, Menu, Skeleton, Stack, Tooltip } from '@mant
 import { useDebouncedCallback } from '@mantine/hooks';
 import { notifications, showNotification } from '@mantine/notifications';
 import type { PatchOperation, WithId } from '@medplum/core';
-import { CPT, createReference, getReferenceString } from '@medplum/core';
+import { CPT, createReference, getReferenceString, locationUtils } from '@medplum/core';
 import type {
   ChargeItem,
   Claim,
@@ -294,7 +294,7 @@ export const BillingTab = (props: BillingTabProps): JSX.Element => {
       });
 
       if (response.resourceType === 'Media' && response.content?.url) {
-        window.open(response.content.url, '_blank');
+        locationUtils.openInNewTab(response.content.url);
       } else {
         showErrorNotification('Failed to download PDF');
       }
