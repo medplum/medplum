@@ -4,6 +4,7 @@ import type { MedplumClient } from '@medplum/core';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Message } from '../types/spaces';
 import { processMessage, sendToBotStreaming } from './spaceMessaging';
+import { saveMessage } from './spacePersistence';
 
 vi.mock('./spacePersistence', () => ({
   createConversationTopic: vi.fn().mockResolvedValue({ id: 'topic-1', resourceType: 'Communication' }),
@@ -311,13 +312,16 @@ describe('processMessage', () => {
     } as unknown as MedplumClient;
   }
 
-  function makeBotResponse(opts: { toolCalls?: unknown[]; content?: string } = {}): unknown {
+  function makeBotResponse(opts: { toolCalls?: unknown[]; content?: string; assistantContent?: string } = {}): unknown {
     const params = [];
     if (opts.content) {
       params.push({ name: 'content', valueString: opts.content });
     }
     if (opts.toolCalls) {
       params.push({ name: 'tool_calls', valueString: JSON.stringify(opts.toolCalls) });
+    }
+    if (opts.assistantContent) {
+      params.push({ name: 'assistant_content', valueString: opts.assistantContent });
     }
     return { resourceType: 'Parameters', parameter: params };
   }
@@ -364,6 +368,36 @@ describe('processMessage', () => {
     expect(result.assistantMessage.content).toBe(
       'I received your message but was unable to generate a response. Please try again.'
     );
+  });
+
+  test('returns assistant_content to the translator bot during the turn, and nowhere else', async () => {
+    const replies = [
+      makeBotResponse({ toolCalls: [stubToolCall], assistantContent: '[{"type":"thinking","signature":"one"}]' }),
+      makeBotResponse({
+        toolCalls: [{ ...stubToolCall, id: 'call-2' }],
+        assistantContent: '[{"type":"thinking","signature":"two"}]',
+      }),
+      makeBotResponse({ content: 'Final answer.' }),
+    ];
+    const medplum = makeMockMedplum(() => Promise.resolve(replies.shift()));
+
+    const result = await processMessage({ ...baseOptions, medplum });
+
+    const lastInput = vi.mocked(medplum.executeBot).mock.calls[2][1];
+    const sent = JSON.parse(lastInput.parameter[0].valueString);
+    expect(sent.map((m: { assistant_content?: string }) => m.assistant_content)).toEqual([
+      undefined,
+      '[{"type":"thinking","signature":"one"}]',
+      undefined,
+      '[{"type":"thinking","signature":"two"}]',
+      undefined,
+    ]);
+
+    const summaryRequest = vi.mocked(fetch).mock.calls[0][1]?.body as string;
+    expect(summaryRequest).toContain('call-2');
+    expect(summaryRequest).not.toContain('signature');
+    expect(JSON.stringify(vi.mocked(saveMessage).mock.calls.map((call) => call[2]))).not.toContain('signature');
+    expect(JSON.stringify(result.messages)).not.toContain('signature');
   });
 
   test('summarizes the tool results when the bot finishes before max iterations', async () => {
