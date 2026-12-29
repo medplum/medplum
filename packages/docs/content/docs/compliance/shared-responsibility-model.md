@@ -126,3 +126,11 @@ Medplum recommends upgrading weekly. Review security releases as they become ava
 ## Scope
 
 This guide describes how Medplum and your team manage security in practice. For the terms specific to your deployment, see your Master Services Agreement, Business Associate Agreement, and any integration addenda.
+
+## Medplum Cloud architecture {#network-architecture}
+
+The diagram shows the Medplum Cloud production environment: the entry points, the services behind them, and the Snowflake data sharing path to customer accounts.
+
+![Medplum Cloud network architecture. User traffic over TLS 1.3 reaches api.medplum.com, storage.medplum.com and app.medplum.com, each behind AWS WAF. In the Medplum AWS account, a VPC holds an ELB in front of ECS web servers and background workers, backed by RDS PostgreSQL and ElastiCache Redis. Alongside it sit Lambda for event driven automation, CloudWatch for logs and metrics, S3 Tables for data warehouse source tables, and S3 for user content and static assets, each encrypted in transit and at rest. A separate Snowflake AWS account holds the Medplum Snowflake account, whose external tables are shared to per customer databases via secure data sharing.](/img/compliance/medplum-network-architecture.png)
+
+*Medplum Cloud production architecture. Last reviewed December 29, 2026.*

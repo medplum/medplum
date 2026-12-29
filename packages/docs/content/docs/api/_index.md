@@ -10,6 +10,7 @@ Welcome to the Medplum API reference. This section is intended as reference mate
 
 The API requires [registration](/docs/tutorials/register) and acceptance of the [terms of service](/terms). The following standards are supported:
 
+- US Core 6.1.0 / USCDI v3
 - US Core 5.0.1 / USCDI v2
 - SMART App Launch 2.0.0
 - Bulk Data 2.0.0

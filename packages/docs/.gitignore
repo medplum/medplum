@@ -1,5 +1,6 @@
 .hugo_build.lock
 assets/jsconfig.json
+medplum-link
 node_modules/
 public/
 resources/_gen/
