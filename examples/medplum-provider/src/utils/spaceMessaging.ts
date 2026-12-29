@@ -13,9 +13,12 @@ import { createConversationTopic, saveMessage } from './spacePersistence';
  * Namespaced per package rather than the bare `.../bots`, because these are
  * resolved by identifier and that search spans every linked project exporting
  * `Bot` — so two packages using the same short name would both match. Kept in
- * step with `botIdentifierSystem('spaces')` in `@medplum-ee/package-types`.
+ * step with `botIdentifierSystem('spaces')` in `@medplum/package-types`.
  */
 const SPACES_BOT_SYSTEM = 'https://www.medplum.com/bots/spaces';
+
+/** Identifier system of Spaces bots deployed before the package. */
+const LEGACY_BOT_SYSTEM = 'https://www.medplum.com/bots';
 
 const fhirRequestToolsId: Identifier = {
   value: 'ai-fhir-request-tools',
@@ -236,7 +239,7 @@ function toApiMessages(messages: Message[]): Pick<Message, 'role' | 'content' | 
  */
 export async function resolveBotId(medplum: MedplumClient, identifier: Identifier): Promise<string> {
   const bot = await medplum.searchOne('Bot', {
-    identifier: `${identifier.system}|${identifier.value}`,
+    identifier: `${identifier.system}|${identifier.value},${LEGACY_BOT_SYSTEM}|${identifier.value}`,
     _sort: '-_lastUpdated',
   });
   if (!bot?.id) {

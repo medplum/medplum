@@ -94,7 +94,7 @@ If the key is missing, the `$ai` operation returns `No AI provider is configured
 
 Spaces depends on three bots that the Medplum team installs in your project. [Contact us](mailto:info+spaces@medplum.com?subject=Spaces%20for%20Medplum) to have them provisioned.
 
-The Provider UI resolves each bot by `Identifier` (system `https://www.medplum.com/bots`), so the identifier values below are load-bearing. They are worth knowing: the same values name the system-prompt Communications you author in the next section, and they are the first thing to check when a Spaces turn silently fails.
+The Provider UI resolves each bot by `Identifier` (system `https://www.medplum.com/bots/spaces`, or `https://www.medplum.com/bots` for bots installed earlier), so the identifier values below are load-bearing. They are worth knowing: the same values name the system-prompt Communications you author in the next section, and they are the first thing to check when a Spaces turn silently fails.
 
 | Identifier Value             | Role                                                                |
 | ---------------------------- | ------------------------------------------------------------------- |
@@ -102,7 +102,7 @@ The Provider UI resolves each bot by `Identifier` (system `https://www.medplum.c
 | `ai-resource-summary-sse`    | Streaming summary bot (Server-Sent Events).                          |
 | `ai-component-generator-sse` | Streaming Recharts / Mantine `Chart()` JSX generation.               |
 
-Once the bots are installed, you can confirm the wiring in the [Medplum App](https://app.medplum.com): each [`Bot`](/docs/api/fhir/medplum/bot) resource should carry an `identifier` entry whose `system` is `https://www.medplum.com/bots` and whose `value` matches the table above. A missing or mistyped value silently breaks the feature.
+Once the bots are installed, you can confirm the wiring in the [Medplum App](https://app.medplum.com): each [`Bot`](/docs/api/fhir/medplum/bot) resource should carry an `identifier` entry whose `system` is `https://www.medplum.com/bots/spaces` or `https://www.medplum.com/bots` and whose `value` matches the table above. If several bots match, the most recently updated one runs. A missing or mistyped value silently breaks the feature.
 
 ### Author System Prompt Communications
 
