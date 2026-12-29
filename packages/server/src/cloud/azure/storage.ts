@@ -69,8 +69,19 @@ export class AzureBlobStorage extends BaseBinaryStorage {
     const sourceBlobClient = this.containerClient.getBlobClient(sourceKey);
     const destinationBlobClient = this.containerClient.getBlobClient(destinationKey);
 
+    const now = new Date();
+    const expiry = new Date(now.getTime() + 15 * 60 * 1000);
+    const userDelegationKey = await this.client.getUserDelegationKey(now, expiry);
+    const permissions = new BlobSASPermissions();
+    permissions.read = true;
+    const sourceUrl = await sourceBlobClient.generateUserDelegationSasUrl(
+      { expiresOn: expiry, permissions },
+      userDelegationKey
+    );
+
     try {
-      await destinationBlobClient.beginCopyFromURL(sourceBlobClient.url);
+      const poller = await destinationBlobClient.beginCopyFromURL(sourceUrl);
+      await poller.pollUntilDone();
     } catch (err) {
       // Source and destination share a container, so 404 means the source blob is missing
       if (!(err instanceof Error && 'statusCode' in err && err.statusCode === 404)) {

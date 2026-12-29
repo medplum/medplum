@@ -135,6 +135,9 @@ describe('AzureBlobStorage', () => {
 
   describe('copyBinary', () => {
     test('should copy a binary file from source to destination', async () => {
+      const mockPollUntilDone = vi.fn().mockResolvedValue({});
+      mockBeginCopyFromURL.mockResolvedValueOnce({ pollUntilDone: mockPollUntilDone });
+
       const destinationBinary: Binary = {
         id: 'test456',
         meta: { versionId: 'v2' },
@@ -144,7 +147,25 @@ describe('AzureBlobStorage', () => {
 
       await storage.copyBinary(testBinary, destinationBinary);
 
-      expect(mockBeginCopyFromURL).toHaveBeenCalledWith('https://example.blob.core.windows.net/container/source-file');
+      expect(mockGetUserDelegationKey).toHaveBeenCalled();
+      expect(mockGenerateUserDelegationSasUrl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expiresOn: expect.any(Date),
+          permissions: expect.objectContaining({ read: true }),
+        }),
+        { value: 'mock-delegation-key' }
+      );
+      expect(mockBeginCopyFromURL).toHaveBeenCalledWith(
+        'https://example.blob.core.windows.net/container/file?sig=mockSasToken'
+      );
+      expect(mockPollUntilDone).toHaveBeenCalled();
+    });
+
+    test('should propagate async copy failure from pollUntilDone', async () => {
+      const mockPollUntilDone = vi.fn().mockRejectedValue(new Error('Copy failed asynchronously'));
+      mockBeginCopyFromURL.mockResolvedValueOnce({ pollUntilDone: mockPollUntilDone });
+
+      await expect(storage.copyFile('source', 'destination')).rejects.toThrow('Copy failed asynchronously');
     });
 
     test('should skip a missing source blob', async () => {
