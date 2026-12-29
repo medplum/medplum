@@ -227,15 +227,17 @@ export function applySmartScopes(accessPolicy: PopulatedAccessPolicy, authState:
 }
 
 /**
- * Search parameter types that the in-memory access policy check can evaluate.
- * A scope parameter must give the same result in the database and in memory, or hidden fields are not removed.
+ * Modifiers that the in-memory access policy check evaluates, by search parameter type.
+ * A resource the database returns for a scope parameter must also match in memory, or hidden fields are not removed.
+ * The in-memory check may match more than the database (e.g. `string` matches substrings, not prefixes).
  */
-const scopeParamTypes = ['reference', 'string', 'token', 'date', 'uri'];
-
-/**
- * Modifiers that the in-memory access policy check evaluates; it ignores all others.
- */
-const scopeParamModifiers = ['', 'not', 'missing'];
+const scopeParamModifiers: Record<string, string[]> = {
+  reference: ['', 'not', 'missing'],
+  string: ['', 'not', 'missing'],
+  token: ['', 'not', 'missing'],
+  uri: ['', 'not', 'missing'],
+  date: ['', 'missing'],
+};
 
 /**
  * Rejects SMART scope search parameters that the access policy cannot evaluate in memory, and logs the rest.
@@ -253,7 +255,7 @@ function checkScopeParams(scopes: SmartScope[], authState: AuthState): void {
     for (const [key] of s.params) {
       const [code, modifier = ''] = splitN(key, ':', 2);
       const searchParam = searchParams?.[code];
-      if (!searchParam || !scopeParamTypes.includes(searchParam.type) || !scopeParamModifiers.includes(modifier)) {
+      if (!searchParam || !scopeParamModifiers[searchParam.type]?.includes(modifier)) {
         throw new OperationOutcomeError(badRequest(`Unsupported search parameter in SMART scope: ${key}`));
       }
       keys.push(key);

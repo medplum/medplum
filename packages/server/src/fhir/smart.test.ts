@@ -139,6 +139,7 @@ describe('SMART on FHIR', () => {
         'user/Observation.rs?subject:Patient.name=x',
         'user/Observation.rs?value-quantity=gt5',
         'user/Observation.rs?code:text=x',
+        'user/Patient.rs?birthdate:not=2000-01-01',
         'user/Observation.rs?unknown=x',
         'user/*.rs?_id=x',
       ]) {
@@ -149,7 +150,7 @@ describe('SMART on FHIR', () => {
       expect(
         applySmartScopes(
           clinicalPolicy,
-          authStateFor('user/Observation.rs?category=laboratory&code:not=x&subject:missing=false')
+          authStateFor('user/Observation.rs?category=laboratory&code:not=x&subject:missing=false&date=ge2020-01-01')
         ).resource
       ).toHaveLength(1);
     });
