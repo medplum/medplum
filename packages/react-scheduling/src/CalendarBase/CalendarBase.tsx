@@ -151,6 +151,11 @@ function renderDayHeaderContent(info: DayHeaderInfo): JSX.Element {
   );
 }
 
+// What a click event's `detail` counts: the clicks in a row so far, or none for a key pressed on a focused event.
+const KEY_PRESS = 0;
+const SINGLE_CLICK = 1;
+const DOUBLE_CLICK = 2;
+
 // Held once, so FullCalendar isn't handed a new duration on every render.
 const SLOT_DURATION = { minutes: SLOT_DURATION_MINUTES };
 
@@ -432,11 +437,10 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
 
   const clicksPassThrough = Boolean(shadingOnShow && onSelectInterval);
   const eventClick = (info: EventClickInfo): void => {
-    // How many clicks in a row this is, or 0 for a key pressed on a focused event.
     const clickCount = info.jsEvent.detail;
-    if (!clicksPassThrough || clickCount === 0) {
+    if (!clicksPassThrough || clickCount === KEY_PRESS) {
       openEvent(info);
-    } else if (clickCount === 1) {
+    } else if (clickCount === SINGLE_CLICK) {
       const minute = minuteUnder(info.jsEvent, true);
       if (minute !== undefined) {
         const row = getGridRow(new Date(minute));
@@ -445,7 +449,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         }
         onSelectInterval?.({ ...row, allDay: false });
       }
-    } else if (clickCount === 2) {
+    } else if (clickCount === DOUBLE_CLICK) {
       const isAppointment = (info.event.extendedProps as ExtendedEvent).type === 'appointment';
       // A handler for double clicks is called from `handleDblClick`.
       if (!(isAppointment ? onDoubleClickAppointment : onDoubleClickSlot)) {
