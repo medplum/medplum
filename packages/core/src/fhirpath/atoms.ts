@@ -424,9 +424,17 @@ export class ContainsAtom extends InfixOperatorAtom {
   }
 
   eval(context: AtomContext, input: TypedValue[]): TypedValue[] {
-    const leftValue = this.left.eval(context, input);
-    const rightValue = this.right.eval(context, input);
-    return booleanToTypedValue(leftValue.some((e) => e.value === rightValue[0].value));
+    const left = this.left.eval(context, input);
+    const right = singleton(this.right.eval(context, input));
+    if (!right) {
+      return [];
+    }
+    for (const e of left) {
+      if (fhirPathEquals(e, right)[0]?.value) {
+        return booleanToTypedValue(true);
+      }
+    }
+    return booleanToTypedValue(false);
   }
 }
 

@@ -3028,6 +3028,15 @@ describe('FHIRPath Test Suite', () => {
     test('testContainsCollection4', () => {
       expect(evalFhirPath("('a' | 'c' | 'd') contains 'b'", patient)).toStrictEqual([false]);
     });
+
+    test('returns empty when right operand is empty', () => {
+      expect(evalFhirPath('(1 | 2 | 3) contains {}', patient)).toStrictEqual([]);
+    });
+
+    test('uses FHIRPath equality for unit-converted quantities', () => {
+      expect(evalFhirPath("(1000 'g' | 2 'kg') contains 1 'kg'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("(1000 'g' | 2 'kg') contains 3 'kg'", patient)).toStrictEqual([false]);
+    });
   });
 
   describe('testBooleanLogicAnd', () => {
