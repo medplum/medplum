@@ -355,6 +355,29 @@ describe('Search matching', () => {
   });
 
   describe('Token', () => {
+    test('Matches database search for whitespace, extra pipes and Type/id values', () => {
+      const matches = (resource: Observation, query: string): boolean =>
+        matchesSearchRequest(resource, parseSearchRequest(query));
+      const observation = {
+        resourceType: 'Observation',
+        id: '123',
+        meta: { project: '456' },
+        code: { coding: [{ system: ' http://example.com ', code: ' a|b ' }] },
+      } as Observation;
+
+      expect(matches(observation, 'Observation?code=http://example.com|a|b')).toBe(true);
+      expect(matches(observation, 'Observation?code=http://example.com|a')).toBe(false);
+      expect(matches(observation, 'Observation?code=%20http://example.com|a|b%20')).toBe(true);
+      expect(matches(observation, 'Observation?code:not=http://example.com|a|b%20')).toBe(false);
+      expect(matches(observation, 'Observation?_id=Observation/123')).toBe(true);
+      expect(matches(observation, 'Observation?_id:not=Observation/123')).toBe(false);
+      expect(matches(observation, 'Observation?_id=Observation/999')).toBe(false);
+      expect(matches(observation, 'Observation?_id=Patient/123')).toBe(true);
+      expect(matches(observation, 'Observation?_id=%20123')).toBe(false);
+      expect(matches(observation, 'Observation?_project=Project/456')).toBe(true);
+      expect(matches(observation, 'Observation?_project:not=Project/456')).toBe(false);
+    });
+
     test('equals', () => {
       expect(
         matchesSearchRequest({ resourceType: 'Observation', code: { text: 'foo' } } as Observation, {
