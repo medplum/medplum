@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SearchRequest, WithId } from '@medplum/core';
 import { createReference, parseSearchRequest } from '@medplum/core';
-import type { DiagnosticReport } from '@medplum/fhirtypes';
+import type { DiagnosticReport, Observation } from '@medplum/fhirtypes';
 import { HomerDiagnosticReport, HomerServiceRequest, HomerSimpson } from '@medplum/mock';
 import { useMedplum } from '@medplum/react-hooks';
 import type { Meta } from '@storybook/react';
@@ -64,3 +64,67 @@ export const Completed = (): JSX.Element => {
 };
 
 export const Open = (): JSX.Element => <LabOrdersPanelStory activeTab="open" selectedId={HomerServiceRequest.id} />;
+
+// A CBC as resulted by a lab feed: unreported sub-results arrive as "DNR", often followed by units.
+const CbcResults: WithId<Observation>[] = [
+  ['WHITE BLOOD CELL COUNT', 10.9, 'Thousand/uL', '3.8-10.8', 'H'],
+  ['RED BLOOD CELL COUNT', 4.75, 'Million/uL', '3.80-5.10', 'N'],
+  ['HEMOGLOBIN', 12, 'g/dL', '11.7-15.5', 'N'],
+  ['HEMATOCRIT', 45, '%', '35.0-45.0', 'N'],
+  ['MPV', 'DNR fL', undefined, '7.5-11.5', 'N'],
+  ['ABSOLUTE NEUTROPHILS', 'DNR cells/uL', undefined, undefined, 'N'],
+  ['ABSOLUTE LYMPHOCYTES', 'DNR cells/uL', undefined, undefined, 'N'],
+  ['NEUTROPHILS', 'DNR %', undefined, undefined, 'N'],
+  ['LYMPHOCYTES', 'DNR %', undefined, undefined, 'N'],
+  ['NUCLEATED RBC', 'DNR /100 WBC', undefined, '0', 'N'],
+  ['COMMENT(S)', 'DNR', undefined, undefined, 'N'],
+].map(([text, value, unit, range, interpretation], i) => ({
+  resourceType: 'Observation',
+  id: `lab-orders-panel-cbc-${i}`,
+  status: typeof value === 'string' ? 'cancelled' : 'final',
+  code: { text: text as string },
+  subject: createReference(HomerSimpson),
+  ...(typeof value === 'string'
+    ? { valueString: value }
+    : { valueQuantity: { value: value as number, unit: unit as string } }),
+  referenceRange: range ? [{ text: range as string }] : undefined,
+  interpretation: [
+    {
+      coding: [
+        { system: 'http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation', code: interpretation as string },
+      ],
+    },
+  ],
+}));
+
+const CbcPanel: WithId<Observation> = {
+  resourceType: 'Observation',
+  id: 'lab-orders-panel-cbc',
+  status: 'final',
+  code: { text: 'CBC (INCLUDES DIFF/PLT)' },
+  subject: createReference(HomerSimpson),
+  hasMember: CbcResults.map((o) => createReference(o)),
+};
+
+const CbcReport: WithId<DiagnosticReport> = {
+  resourceType: 'DiagnosticReport',
+  id: 'lab-orders-panel-cbc-report',
+  status: 'final',
+  code: { text: 'CBC w/Diff' },
+  subject: createReference(HomerSimpson),
+  issued: '2020-01-03T12:00:00Z',
+  result: [createReference(CbcPanel)],
+};
+
+export const CompletedWithDoNotReportResults = (): JSX.Element => {
+  const medplum = useMedplum();
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    Promise.all([...CbcResults, CbcPanel, CbcReport].map((r) => medplum.updateResource(r)))
+      .then(() => setLoaded(true))
+      .catch(console.error);
+  }, [medplum]);
+
+  return loaded ? <LabOrdersPanelStory activeTab="completed" selectedId={CbcReport.id} /> : <></>;
+};
