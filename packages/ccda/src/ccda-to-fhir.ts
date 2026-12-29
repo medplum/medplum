@@ -738,11 +738,16 @@ class CcdaToFhirConverter {
       return undefined;
     }
 
+    const status = IMMUNIZATION_STATUS_MAPPER.mapCcdaToFhirWithDefault(
+      substanceAdmin.statusCode?.['@_code'],
+      'completed'
+    );
+    const negated = substanceAdmin['@_negationInd'] === 'true';
     const result: Immunization = {
       resourceType: 'Immunization',
       id: this.mapId(substanceAdmin.id),
       identifier: this.mapIdentifiers(substanceAdmin.id),
-      status: IMMUNIZATION_STATUS_MAPPER.mapCcdaToFhirWithDefault(substanceAdmin.statusCode?.['@_code'], 'completed'),
+      status: negated && status === 'completed' ? 'not-done' : status,
       vaccineCode: this.mapCode(
         consumable.manufacturedProduct?.[0]?.manufacturedMaterial?.[0]?.code?.[0]
       ) as CodeableConcept,

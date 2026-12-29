@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { allOk, badRequest, forbidden, getReferenceString, Operator } from '@medplum/core';
+import type { WithId } from '@medplum/core';
+import { allOk, badRequest, forbidden, getReferenceString, isResource, Operator } from '@medplum/core';
 import type { ProjectMembership, Reference, User } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
@@ -9,6 +10,7 @@ import { resetPassword } from '../auth/resetpassword';
 import { setPassword } from '../auth/setpassword';
 import type { MfaMethod } from '../auth/utils';
 import { getEnrolledMfaMethods } from '../auth/utils';
+import type { AuthenticatedRequestContext } from '../context';
 import { getAuthenticatedContext } from '../context';
 import { sendEmail } from '../email/email';
 import { sendOutcome } from '../fhir/outcomes';
@@ -141,10 +143,8 @@ projectAdminRouter.delete('/:projectId/members/:membershipId', async (req: Reque
   }
 
   const systemRepo = ctx.systemRepo;
-  const user = await systemRepo.readReference<User>(membership.user as Reference<User>);
-
-  // Check if the user is project-scoped (has a project field matching the current project)
-  if (user.project?.reference === getReferenceString(ctx.project)) {
+  const user = await readProjectScopedUser(ctx, membership);
+  if (user) {
     // Wrap search and delete operations in a transaction
     await systemRepo.withTransaction(
       async (txRepo) => {
@@ -152,7 +152,10 @@ projectAdminRouter.delete('/:projectId/members/:membershipId', async (req: Reque
         // (search before deleting to get accurate count)
         const otherMemberships = await txRepo.searchResources<ProjectMembership>({
           resourceType: 'ProjectMembership',
-          filters: [{ code: 'user', operator: Operator.EQUALS, value: getReferenceString(user) }],
+          filters: [
+            { code: 'user', operator: Operator.EQUALS, value: getReferenceString(user) },
+            { code: 'project', operator: Operator.EQUALS, value: getReferenceString(ctx.project) },
+          ],
           count: 2,
         });
 
@@ -210,8 +213,8 @@ projectAdminRouter.post(
     const method: MfaMethod = (req.body.method as MfaMethod | undefined) ?? 'totp';
 
     const systemRepo = ctx.systemRepo;
-    const user = await systemRepo.readReference<User>(membership.user as Reference<User>);
-    if (user.project?.reference !== getReferenceString(ctx.project)) {
+    const user = await readProjectScopedUser(ctx, membership);
+    if (!user) {
       sendOutcome(res, forbidden);
       return;
     }
@@ -275,8 +278,8 @@ projectAdminRouter.post('/:projectId/members/:membershipId/resetpassword', async
   }
 
   const systemRepo = ctx.systemRepo;
-  const user = await systemRepo.readReference<User>(membership.user as Reference<User>);
-  if (user.project?.reference !== getReferenceString(ctx.project)) {
+  const user = await readProjectScopedUser(ctx, membership);
+  if (!user) {
     sendOutcome(res, forbidden);
     return;
   }
@@ -312,3 +315,20 @@ projectAdminRouter.post('/:projectId/members/:membershipId/resetpassword', async
 
   sendOutcome(res, allOk);
 });
+
+/**
+ * Reads the User of a membership in the current Project, if that User is owned by the current Project.
+ * Read errors are not returned, so the response does not reveal whether a resource exists in another Project.
+ * @param ctx - The authenticated request context.
+ * @param membership - The membership in the current Project.
+ * @returns The project-scoped User, or undefined.
+ */
+async function readProjectScopedUser(
+  ctx: AuthenticatedRequestContext,
+  membership: ProjectMembership
+): Promise<WithId<User> | undefined> {
+  const [user] = await ctx.systemRepo.readReferences([membership.user as Reference<User>]);
+  return isResource<WithId<User>>(user, 'User') && user.project?.reference === getReferenceString(ctx.project)
+    ? user
+    : undefined;
+}

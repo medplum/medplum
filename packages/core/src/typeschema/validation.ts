@@ -3,6 +3,7 @@
 import type { OperationOutcomeIssue, Resource, StructureDefinition } from '@medplum/fhirtypes';
 import { arrayify } from '../array';
 import { LRUCache } from '../cache';
+import { isValidDateParts } from '../calendar';
 import { HTTP_HL7_ORG, UCUM } from '../constants';
 import { getElementName, getPairedElementKey, getPrimitiveExtensionKey } from '../element-keys';
 import type { FhirPathAtom } from '../fhirpath/atoms';
@@ -637,10 +638,7 @@ export function isValidCalendarDate(str: string): boolean {
   if (str.length < 10) {
     return true;
   }
-  const year = Number.parseInt(str.substring(0, 4), 10);
-  const month = Number.parseInt(str.substring(5, 7), 10);
-  const day = Number.parseInt(str.substring(8, 10), 10);
-  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return isValidDateParts(Number(str.substring(0, 4)), Number(str.substring(5, 7)), Number(str.substring(8, 10)));
 }
 
 function isIntegerType(propertyType: string): boolean {

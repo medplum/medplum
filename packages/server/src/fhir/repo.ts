@@ -846,7 +846,7 @@ export class Repository extends FhirRepository implements Disposable {
     }
 
     if (rows[0].deleted) {
-      throw new OperationOutcomeError(gone);
+      throw new OperationOutcomeError(this.canReadDeleted() ? gone : notFound);
     }
 
     const resource = JSON.parse(rows[0].content) as WithId<T>;
@@ -2206,6 +2206,26 @@ export class Repository extends FhirRepository implements Disposable {
       this.logEvent(SearchInteraction, AuditEventOutcome.MinorFailure, err, { searchRequest, durationMs });
       throw err;
     }
+  }
+
+  /**
+   * Returns true if the repository can read deleted resources.
+   *
+   * A deleted row keeps only id, project, and lastUpdated, so access policy criteria and compartments cannot
+   * be evaluated against it. Project admin resource types are exempt because their admin criteria only match
+   * on `_project` or `_id`.
+   * @returns True unless the access policy restricts a non-admin resource type by criteria or compartment.
+   */
+  canReadDeleted(): boolean {
+    if (this.isSuperAdmin()) {
+      return true;
+    }
+    for (const policy of this.context.accessPolicy?.resource ?? []) {
+      if (!projectAdminResourceTypes.includes(policy.resourceType) && (policy.criteria || policy.compartment)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

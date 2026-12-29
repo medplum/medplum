@@ -463,7 +463,7 @@ describe('BillingTab', () => {
 
     await waitFor(() => {
       expect(medplum.post).toHaveBeenCalled();
-      expect(windowOpenSpy).toHaveBeenCalledWith('https://example.com/claim.pdf', '_blank');
+      expect(windowOpenSpy).toHaveBeenCalledWith('https://example.com/claim.pdf', '_blank', 'noopener,noreferrer');
     });
 
     windowOpenSpy.mockRestore();
@@ -847,7 +847,7 @@ describe('BillingTab', () => {
       expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ resourceType: 'Claim' }));
       const exportCall = postSpy.mock.calls.find((c) => c[0]?.toString().includes('$export'));
       expect(exportCall).toBeDefined();
-      expect(windowOpenSpy).toHaveBeenCalledWith('https://example.com/claim.pdf', '_blank');
+      expect(windowOpenSpy).toHaveBeenCalledWith('https://example.com/claim.pdf', '_blank', 'noopener,noreferrer');
     });
 
     windowOpenSpy.mockRestore();
@@ -1354,7 +1354,9 @@ describe('BillingTab', () => {
       await openClaimMenu(user, 1);
       await user.click(await screen.findByText('CMS 1500 Form'));
 
-      await waitFor(() => expect(windowOpenSpy).toHaveBeenCalledWith('https://example.com/related.pdf', '_blank'));
+      await waitFor(() =>
+        expect(windowOpenSpy).toHaveBeenCalledWith('https://example.com/related.pdf', '_blank', 'noopener,noreferrer')
+      );
       expect(postSpy.mock.calls[0][1]).toEqual(
         expect.objectContaining({
           parameter: [{ name: 'resource', resource: expect.objectContaining({ id: 'related-123' }) }],

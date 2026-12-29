@@ -23,6 +23,7 @@ import {
   formatDate,
   formatMoney,
   formatSearchQuery,
+  locationUtils,
   Operator,
   parseSearchRequest,
 } from '@medplum/core';
@@ -828,7 +829,7 @@ function RemitSourceLink(props: { readonly details: PaymentReconciliationDetail[
     if (source.name === 'Candid') {
       openCandidClaim(medplum, source.response).catch(showErrorNotification);
     } else {
-      window.open(STEDI_PAYMENTS_URL, '_blank');
+      locationUtils.openInNewTab(STEDI_PAYMENTS_URL);
     }
   };
   return (

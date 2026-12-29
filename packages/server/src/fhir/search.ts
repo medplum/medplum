@@ -469,7 +469,7 @@ function getBaseSelectQueryForResourceType(
   if (opts?.maxResourceVersion !== undefined) {
     builder.whereExpr(new Condition(new Column(resourceType, '__version'), '<=', opts.maxResourceVersion));
   }
-  if (!searchRequest.filters?.some((f) => f.code === '_deleted')) {
+  if (!searchRequest.filters?.some((f) => f.code === '_deleted') || !repo.canReadDeleted()) {
     repo.addDeletedFilter(builder);
   }
   repo.addSecurityFilters(builder, resourceType, searchInteractions);

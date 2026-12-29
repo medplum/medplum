@@ -521,25 +521,27 @@ describe('Google Auth', () => {
     expect(res2.body.code).toBeDefined();
   });
 
-  test('Multiple projects same Google client success', async () => {
+  test('Multiple projects same Google client requires project', async () => {
     const email = `google-client${randomUUID()}@example.com`;
     const password = 'password!@#';
     const googleClientId = 'google-client-id-' + randomUUID();
 
-    await withTestContext(async () => {
+    const { project, client } = await withTestContext(async () => {
+      const registrations = [];
       for (let i = 0; i < 2; i++) {
         // Register and create a project
-        const { project } = await registerNew({
+        const registration = await registerNew({
           firstName: 'Google',
           lastName: 'Google',
-          projectName: 'Require Google Auth',
+          projectName: 'Shared Google Client',
           email,
           password,
         });
+        registrations.push(registration);
 
         // As a super admin, set the google client ID
         await systemRepo.updateResource({
-          ...project,
+          ...registration.project,
           site: [
             {
               name: 'Test Site',
@@ -549,22 +551,24 @@ describe('Google Auth', () => {
           ],
         });
       }
+      return registrations[0];
     });
 
-    // Try to login with the custom Google client
-    // This should succeed
-    const res2 = await request(app)
-      .post('/auth/google')
-      .type('json')
-      .send({
-        googleClientId: googleClientId,
-        googleCredential: createCredential('Test', 'Test', email),
-      });
-    expect(res2).toHaveStatus(200);
-    expect(res2.body.code).toBeUndefined();
-    expect(res2.body.login).toBeDefined();
-    expect(res2.body.memberships).toBeDefined();
-    expect(res2.body.memberships).toHaveLength(2);
+    const body = { googleClientId, googleCredential: createCredential('Test', 'Test', email) };
+
+    const res1 = await request(app).post('/auth/google').type('json').send(body);
+    expect(res1).toHaveStatus(400);
+    expect(res1.body.issue[0].details.text).toBe('projectId or clientId is required');
+
+    // Either one selects the project, so the login has a single membership
+    for (const params of [{ projectId: project.id }, { clientId: client.id }]) {
+      const res2 = await request(app)
+        .post('/auth/google')
+        .type('json')
+        .send({ ...body, ...params });
+      expect(res2).toHaveStatus(200);
+      expect(res2.body.code).toBeDefined();
+    }
   });
 
   test('Custom Google client with project success', async () => {

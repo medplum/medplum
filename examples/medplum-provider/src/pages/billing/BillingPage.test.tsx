@@ -527,7 +527,7 @@ describe('BillingPage', () => {
       setup(`/Billing/Remits/all/${remit.id}`);
 
       await user.click(await screen.findByRole('button', { name: 'Open in Stedi' }));
-      expect(open).toHaveBeenCalledWith(STEDI_PAYMENTS_URL, '_blank');
+      expect(open).toHaveBeenCalledWith(STEDI_PAYMENTS_URL, '_blank', 'noopener,noreferrer');
       open.mockRestore();
     });
 

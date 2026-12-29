@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Badge, Center, Divider, Group, Stack, Text, ThemeIcon, Tooltip } from '@mantine/core';
 import type { SearchRequest, WithId } from '@medplum/core';
-import { DEFAULT_SEARCH_COUNT, formatDate, formatMoney, formatSearchQuery, parseSearchRequest } from '@medplum/core';
+import {
+  DEFAULT_SEARCH_COUNT,
+  formatDate,
+  formatMoney,
+  formatSearchQuery,
+  locationUtils,
+  parseSearchRequest,
+} from '@medplum/core';
 import type { Claim, ClaimResponse, Invoice, Resource } from '@medplum/fhirtypes';
 import type { SearchLoadEvent } from '@medplum/react';
 import { Loading, SearchControl, useMedplum } from '@medplum/react';
@@ -299,7 +306,7 @@ export function ClaimsWorklist(props: ClaimsWorklistProps): JSX.Element {
               onLoad={loadResponses}
               onChange={(e) => changeSearch(e.definition)}
               onClick={(e) => onNavigate(path(queue.id, e.resource.id))}
-              onAuxClick={(e) => window.open(`/Billing/Claims/${path(queue.id, e.resource.id)}`, '_blank')}
+              onAuxClick={(e) => locationUtils.openInNewTab(`/Billing/Claims/${path(queue.id, e.resource.id)}`)}
               bulkActions={[
                 ...(balanceQueue
                   ? [

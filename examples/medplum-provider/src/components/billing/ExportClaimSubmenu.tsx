@@ -3,6 +3,7 @@
 import { Flex, Menu, Text, Tooltip } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
 import type { MedplumClient } from '@medplum/core';
+import { locationUtils } from '@medplum/core';
 import type { Claim, Media } from '@medplum/fhirtypes';
 import { IconChevronRight, IconDownload, IconFileText } from '@tabler/icons-react';
 import type { JSX, ReactNode } from 'react';
@@ -42,7 +43,7 @@ export async function exportClaimAsCms1500(medplum: MedplumClient, claim: Claim)
   if (response.resourceType !== 'Media' || !response.content?.url) {
     throw new Error('Failed to download PDF');
   }
-  window.open(response.content.url, '_blank');
+  locationUtils.openInNewTab(response.content.url);
 }
 
 /**

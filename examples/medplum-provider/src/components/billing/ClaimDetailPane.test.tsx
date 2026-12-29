@@ -544,7 +544,9 @@ describe('ClaimDetailPane', () => {
     await user.click(screen.getByRole('button', { name: 'More actions' }));
     expect((await screen.findByText('Void Claim')).closest('button')).toBeDisabled();
     await user.click(screen.getByText('View on Candid'));
-    await waitFor(() => expect(open).toHaveBeenCalledWith('https://app.joincandidhealth.com/claims/1', '_blank'));
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledWith('https://app.joincandidhealth.com/claims/1', '_blank', 'noopener,noreferrer')
+    );
 
     await user.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();

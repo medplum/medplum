@@ -43,7 +43,7 @@ describe('SmartAppLaunchLink', () => {
     expect(url).toContain('https://example.com');
     expect(url).toContain('launch=');
     expect(url).toContain('iss=');
-    expect(mockOpen).toHaveBeenCalledWith(url, '_blank');
+    expect(mockOpen).toHaveBeenCalledWith(url, '_blank', 'noopener,noreferrer');
   });
 
   test.each(['javascript:alert(document.domain)//', 'data:text/html,<script>alert(1)</script>', 'not a url'])(

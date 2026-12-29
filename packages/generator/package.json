@@ -31,7 +31,7 @@
     "@medplum/fhirtypes": "5.3.1",
     "@types/json-schema": "7.0.15",
     "csv-parser": "3.2.1",
-    "fast-xml-parser": "5.12.1",
+    "fast-xml-parser": "5.12.2",
     "fhirpath": "6.0.0"
   },
   "engines": {

@@ -4033,6 +4033,22 @@ describe('Client', () => {
       expect(callArgs[1].credentials).toBe('include');
     });
 
+    test.each([
+      'HTTPS://external-site.example.com/document.pdf',
+      'http:/external-site.example.com/document.pdf',
+      'https:\\\\external-site.example.com\\document.pdf',
+      ' https://external-site.example.com/document.pdf',
+    ])('Downloading %j should NOT include credentials', async (url) => {
+      const fetch = mockFetch(200, () => 'external content');
+      const client = new MedplumClient({ fetch, baseUrl, fhirUrlPath });
+      client.setAccessToken(accessToken);
+      await client.download(url);
+
+      const callArgs = (fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+      expect(callArgs[1].headers.Authorization).toBeUndefined();
+      expect(callArgs[1].credentials).toBeUndefined();
+    });
+
     test('Downloading from subdomain should NOT include credentials', async () => {
       const externalUrl = 'https://evil.api.medplum.com/malicious';
       const fetch = mockFetch(200, () => 'external content');

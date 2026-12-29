@@ -25,6 +25,7 @@ import * as executeBotModule from '../bots/execute';
 import type { BotExecutionResult } from '../bots/types';
 import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
+import * as agentCallbackModule from '../fhir/operations/utils/agentcallback';
 import { heartbeat } from '../heartbeat';
 import { globalLogger } from '../logger';
 import * as redisModule from '../redis';
@@ -791,16 +792,37 @@ describe('Agent WebSockets', () => {
       .expectClosed();
   });
 
+  test.each(['agent:transmit:response', 'agent:error'])('Received %s before connect', async (type) => {
+    const publishSpy = vi.spyOn(agentCallbackModule, 'publishAgentCallback');
+    await request(server)
+      .ws('/ws/agent')
+      .sendText(JSON.stringify({ type, callback: `${projectId}:my-topic:x`, body: 'MSH|...' }))
+      .expectText('{"type":"agent:error","body":"Not connected"}')
+      .close()
+      .expectClosed();
+    expect(publishSpy).not.toHaveBeenCalled();
+    publishSpy.mockRestore();
+  });
+
   test('Received agent:error without callback', async () => {
     const writeSpy = vi.spyOn(globalLogger, 'write' as any).mockImplementation(() => undefined);
     await request(server)
       .ws('/ws/agent')
       .sendText(
         JSON.stringify({
+          type: 'agent:connect:request',
+          accessToken,
+          agentId: agent.id,
+        })
+      )
+      .expectText('{"type":"agent:connect:response"}')
+      .sendText(
+        JSON.stringify({
           type: 'agent:error',
           body: 'Something bad happened',
         })
       )
+      .wait(100)
       .close()
       .expectClosed();
     expect(writeSpy).toHaveBeenLastCalledWith(

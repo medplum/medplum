@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import type { WithId } from '@medplum/core';
 import { badRequest, ContentType, createReference, getReferenceString, Logger, parseJWTPayload } from '@medplum/core';
 import type { Bot, OperationDefinition, Patient, Project } from '@medplum/fhirtypes';
+import { mockClient } from 'aws-sdk-client-mock';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
@@ -357,6 +359,59 @@ describe('Custom operation', () => {
       .send({ resourceType: 'Patient' });
     expect(res).toHaveStatus(400);
     expect(res.body).toMatchObject(badRequest('test'));
+  });
+
+  test('Bot failure without a return value', async () => {
+    const res1 = await request(app)
+      .post('/fhir/R4/Bot')
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ resourceType: 'Bot', name: 'no-code', runtimeVersion: 'vmcontext' });
+    expect(res1).toHaveStatus(201);
+    const bot = res1.body as WithId<Bot>;
+    await createBotMembership(project, bot);
+    await createOperation('no-code-operation', {
+      extension: [{ url: IMPLEMENTATION_URL, valueReference: createReference(bot) }],
+    });
+
+    const res = await request(app)
+      .post('/fhir/R4/$no-code-operation')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({});
+    expect(res).toHaveStatus(400);
+    expect(res.body).toMatchObject(badRequest('No executable code'));
+  });
+
+  test('Lambda unhandled error returns errorMessage, not the bot log', async () => {
+    const mockLambdaClient = mockClient(LambdaClient);
+    mockLambdaClient.on(InvokeCommand).callsFake(() => ({
+      FunctionError: 'Unhandled',
+      LogResult: Buffer.from('secret bot log').toString('base64'),
+      Payload: new TextEncoder().encode(JSON.stringify({ errorType: 'Error', errorMessage: 'boom', trace: [] })),
+    }));
+
+    const res1 = await request(app)
+      .post('/fhir/R4/Bot')
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ resourceType: 'Bot', name: 'lambda-error', runtimeVersion: 'awslambda' });
+    expect(res1).toHaveStatus(201);
+    const bot = res1.body as WithId<Bot>;
+    await createBotMembership(project, bot);
+    await createOperation('lambda-error-operation', {
+      extension: [{ url: IMPLEMENTATION_URL, valueReference: createReference(bot) }],
+    });
+
+    const res = await request(app)
+      .post('/fhir/R4/$lambda-error-operation')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({});
+    mockLambdaClient.restore();
+    expect(res).toHaveStatus(400);
+    expect(res.body).toMatchObject(badRequest('boom'));
+    expect(JSON.stringify(res.body)).not.toContain('secret bot log');
   });
 
   test('Helpful error if return type does not match', async () => {

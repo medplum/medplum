@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient } from '@medplum/core';
+import { locationUtils } from '@medplum/core';
 import type { Claim, ClaimResponse, Contract } from '@medplum/fhirtypes';
 
 // Identifier system shared by the deployed Candid Health integration bots. The bots are looked up
@@ -236,6 +237,6 @@ export async function openCandidClaim(medplum: MedplumClient, response: ClaimRes
   }
   const result = (await medplum.executeBot(bot.id, response, 'application/fhir+json')) as { url?: string };
   if (result?.url) {
-    window.open(result.url, '_blank');
+    locationUtils.openInNewTab(result.url);
   }
 }

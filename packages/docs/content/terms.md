@@ -274,7 +274,7 @@ Your use of the Medplum Service is subject to the following copyright notices an
 
 ### CPT® Notices
 
-CPT copyright 2025 American Medical Association. All rights reserved.
+CPT® copyright {{< year >}} American Medical Association. All rights reserved.
 
 Fee schedules, relative value units, conversion factors and/or related components are not assigned by the AMA, are not part of CPT, and the AMA is not recommending their use. The AMA does not directly or indirectly practice medicine or dispense medical services. The AMA assumes no liability for data contained or not contained herein.
 

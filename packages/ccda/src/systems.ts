@@ -20,6 +20,7 @@ import {
   OID_DIET_STATEMENT_NUTRITION,
   OID_FUNCTIONAL_STATUS_RESULT_OBSERVATION,
   OID_FUNCTIONAL_STATUS_RESULT_ORGANIZER,
+  OID_ICD10CM_CODE_SYSTEM,
   OID_ICF_CODE_SYSTEM,
   OID_LABORATORY_BATTERY_ID,
   OID_LABORATORY_OBSERVATION_ID,
@@ -326,6 +327,11 @@ export const SYSTEM_MAPPER = new EnumMapper<string, string>({}, [
     ccdaValue: OID_RXNORM_CODE_SYSTEM,
     fhirValue: RXNORM,
     displayName: 'RxNorm',
+  },
+  {
+    ccdaValue: OID_ICD10CM_CODE_SYSTEM,
+    fhirValue: `${HTTP_HL7_ORG}/fhir/sid/icd-10-cm`,
+    displayName: 'ICD-10-CM',
   },
   { ccdaValue: OID_SNOMED_CT_CODE_SYSTEM, fhirValue: SNOMED, displayName: 'SNOMED CT' },
   {

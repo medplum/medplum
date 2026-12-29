@@ -241,5 +241,8 @@
   },
   "v61": {
     "serverVersion": "6.0.0"
+  },
+  "v62": {
+    "serverVersion": "6.0.0"
   }
 }

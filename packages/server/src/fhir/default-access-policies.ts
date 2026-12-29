@@ -346,6 +346,15 @@ function patientCompartmentResources(communication: AccessPolicyResource[]): Acc
       writeConstraint: [onlyPatientReferenced('subject | performer')],
     },
     {
+      // Links are created by $generate-smart-health-link, which sets the server-managed fields itself. These fields
+      // are removed from a direct create, and without update a revoked link can't be reactivated. Delete revokes.
+      resourceType: 'SmartHealthLink',
+      criteria: 'SmartHealthLink?subject=%patient',
+      interaction: ['create', 'read', 'vread', 'search', 'history', 'delete'],
+      hiddenFields: ['passcodeHash'],
+      readonlyFields: ['status', 'mode', 'url', 'flag', 'expiresAt', 'passcodeFailures', 'file'],
+    },
+    {
       resourceType: 'Task',
       criteria: 'Task?_compartment=%patient',
       writeConstraint: [onlyPatientReferenced('for | focus')],

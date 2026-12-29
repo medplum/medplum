@@ -491,6 +491,10 @@ const SearchParameterIndexVariants: Partial<Record<ResourceType, Record<string, 
     class: [ProjectScoped],
     _tag: [ProjectScoped],
   },
+  DicomInstance: {
+    study: [{ suffix: ['lastUpdated'] }],
+    series: [{ suffix: ['lastUpdated'] }],
+  },
 };
 
 function getSearchParameterIndexVariants(

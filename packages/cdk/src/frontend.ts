@@ -118,8 +118,7 @@ export class FrontEnd extends Construct {
         `${config.stackName}-FrontEndWAF`,
         'CLOUDFRONT',
         config.appWafIpSetArn,
-        config.wafLogGroupName,
-        config.wafLogGroupCreate
+        config
       );
 
       // API Origin Cache Policy
