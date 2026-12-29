@@ -212,6 +212,8 @@ FromADifferentTimezone.decorators = [withFixtures(ELSEWHERE_FIXTURES)];
  *
  * > Not one of the times offered. Booking it overrides the scheduling rules.
  *
+ * Change the length instead, and the line names the visit type's own length.
+ *
  * This story's search doesn't account for booked visits, so the clash below is still listed as
  * offered and shows only its own line.
  *

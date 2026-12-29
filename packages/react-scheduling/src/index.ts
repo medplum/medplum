@@ -27,6 +27,7 @@ export * from './SchedulingWorkspace/SchedulingWorkspace';
 export type { BookingConflict, ConflictKind } from './AppointmentFinder/findConflicts';
 export * from './AppointmentFinder/useBookingDraft';
 export type { SearchRangeCoverage, UseDaySearchResult } from './AppointmentFinder/useDaySearch';
+export type { ManualTimeOverride } from './AppointmentFinder/useManualTimeOverride';
 export * from './AppointmentFinder/useProposedAppointments';
 export * from './AppointmentFinder/useRescheduleDefaults';
 export * from './AppointmentFinder/useRescheduleDraft';

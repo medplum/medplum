@@ -67,6 +67,8 @@ import { BookingRequirementFields } from './BookingRequirementFields';
 import type { BookingConflict } from './findConflicts';
 import { describeConflict } from './findConflicts';
 import type { BookingDraft, TypedTime } from './useBookingDraft';
+import type { ManualTimeOverride } from './useManualTimeOverride';
+import { describeManualTimeOverride } from './useManualTimeOverride';
 
 // No month-wide scan exists, so every day is offered and the search answers.
 const NO_MARKED_DATES: Date[] = [];
@@ -78,8 +80,6 @@ const SEARCH_RANGE_PASSED_BLOCKER: SelectionBlocker = {
 
 /** Joins names the way a sentence listing all of them would. */
 const listAll = new Intl.ListFormat('en', { type: 'conjunction' });
-
-const MANUAL_TIME_NOT_OFFERED_WARNING = 'Not one of the times offered. Booking it overrides the scheduling rules.';
 
 // `Appointment/$find` searches a weekly series of two to six occurrences.
 const OCCURRENCE_OPTIONS = [
@@ -464,7 +464,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
                   onCustomizeDuration: draft.customizeDuration,
                   onResetDuration: draft.resetDuration,
                   conflicts: draft.conflicts,
-                  manualTimeNotOffered: draft.manualTimeNotOffered,
+                  manualTimeOverride: draft.manualTimeOverride,
                   onChange: draft.enterManualTime,
                 }
               : undefined
@@ -786,8 +786,8 @@ interface ManualTimeValue extends TypedTime {
   readonly onCustomizeDuration: () => void;
   readonly onResetDuration: () => void;
   readonly conflicts: readonly BookingConflict[];
-  /** True when the manually entered time isn't one of the offered times. */
-  readonly manualTimeNotOffered: boolean;
+  /** Why booking the manually entered time overrides the scheduling rules, if it does. */
+  readonly manualTimeOverride: ManualTimeOverride | undefined;
   readonly onChange: (dateTime: string, durationMinutes: number | undefined) => void;
 }
 
@@ -814,7 +814,7 @@ function ManualTime(props: ManualTimeProps): JSX.Element {
     onCustomizeDuration,
     onResetDuration,
     conflicts,
-    manualTimeNotOffered,
+    manualTimeOverride,
     onChange,
     timezone,
     disabled,
@@ -904,9 +904,9 @@ function ManualTime(props: ManualTimeProps): JSX.Element {
         />
       )}
 
-      {manualTimeNotOffered && (
+      {manualTimeOverride && (
         <Text size="xs" c="orange.8">
-          {MANUAL_TIME_NOT_OFFERED_WARNING}
+          {describeManualTimeOverride(manualTimeOverride)}
         </Text>
       )}
 

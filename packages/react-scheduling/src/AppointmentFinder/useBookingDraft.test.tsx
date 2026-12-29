@@ -139,7 +139,7 @@ describe('useBookingDraft', () => {
     });
   });
 
-  describe('manualTimeNotOffered', () => {
+  describe('manualTimeOverride', () => {
     const BYPASSING: BookingDraftOptions = { ...OPENS_ON_RIVERA, canBypassSchedulingRules: true };
 
     async function enterManualTime(result: { current: BookingDraft }, iso: string, minutes: number): Promise<void> {
@@ -164,7 +164,7 @@ describe('useBookingDraft', () => {
       const { result } = await renderDraft(BYPASSING);
 
       await enterManualTime(result, '2026-08-17T14:00:00.000Z', 45);
-      expect(result.current.manualTimeNotOffered).toBe(true);
+      expect(result.current.manualTimeOverride).toEqual({ kind: 'duration', visitTypeMinutes: 30 });
       const askedAboutIt = get.mock.calls.some(([url]) =>
         /Appointment\/(\$|%24)find.*2026-08-17T14%3A45/.test(url.toString())
       );
@@ -178,14 +178,14 @@ describe('useBookingDraft', () => {
       expect(result.current.search.isDayOnShow(new Date('2026-08-19T14:00:00.000Z'))).toBe(false);
 
       await enterManualTime(result, '2026-08-19T14:00:00.000Z', 60);
-      expect(result.current.manualTimeNotOffered).toBe(false);
+      expect(result.current.manualTimeOverride).toBeUndefined();
       // The visit's own window, though this visit type keeps buffers on both sides.
       expect(lastFindParams(get)?.get('start')).toBe('2026-08-19T14:00:00.000Z');
       expect(lastFindParams(get)?.get('end')).toBe('2026-08-19T15:00:00.000Z');
       expect(lastFindParams(get)?.get('_count')).toBe('1');
 
       await enterManualTime(result, '2026-08-19T14:07:00.000Z', 60);
-      expect(result.current.manualTimeNotOffered).toBe(true);
+      expect(result.current.manualTimeOverride).toEqual({ kind: 'not-offered' });
     });
 
     test('Asks about a move without counting the visit being moved as taken', async () => {
@@ -207,7 +207,7 @@ describe('useBookingDraft', () => {
         .map(([url]) => new URL(url.toString()))
         .find((url) => url.pathname.endsWith('find') && url.searchParams.get('start') === '2026-08-18T14:15:00.000Z');
       expect(askedAboutIt?.searchParams.get('ignore-appointment')).toBe('Appointment/moving');
-      expect(result.current.manualTimeNotOffered).toBe(false);
+      expect(result.current.manualTimeOverride).toBeUndefined();
     });
 
     test('Flags a time a schedule refuses outright', async () => {
@@ -219,7 +219,7 @@ describe('useBookingDraft', () => {
       const { result } = await renderDraft(BYPASSING);
 
       await enterManualTime(result, '2026-08-17T14:00:00.000Z', 30);
-      expect(result.current.manualTimeNotOffered).toBe(true);
+      expect(result.current.manualTimeOverride).toEqual({ kind: 'not-offered' });
     });
 
     test.each([
@@ -230,14 +230,14 @@ describe('useBookingDraft', () => {
       const { result } = await renderDraft(BYPASSING);
 
       await enterManualTime(result, '2026-08-17T14:07:00.000Z', 30);
-      expect(result.current.manualTimeNotOffered).toBe(false);
+      expect(result.current.manualTimeOverride).toBeUndefined();
     });
 
     test('Never shows the answer about a time no longer typed', async () => {
       offer(offered('2026-08-17T14:00:00.000Z', 30));
       const { result } = await renderDraft(BYPASSING);
       await enterManualTime(result, '2026-08-17T14:07:00.000Z', 30);
-      expect(result.current.manualTimeNotOffered).toBe(true);
+      expect(result.current.manualTimeOverride).toEqual({ kind: 'not-offered' });
 
       const get = medplum.get.bind(medplum);
       const held = Promise.withResolvers<undefined>();
@@ -246,11 +246,11 @@ describe('useBookingDraft', () => {
       );
 
       await enterManualTime(result, '2026-08-17T14:37:00.000Z', 30);
-      expect(result.current.manualTimeNotOffered).toBe(false);
+      expect(result.current.manualTimeOverride).toBeUndefined();
 
       await act(async () => held.resolve(undefined));
       await settleAutocomplete();
-      expect(result.current.manualTimeNotOffered).toBe(true);
+      expect(result.current.manualTimeOverride).toEqual({ kind: 'not-offered' });
     });
 
     test('Counts only times offered on the schedules it is held on', async () => {
@@ -258,7 +258,7 @@ describe('useBookingDraft', () => {
       const { result } = await renderDraft(BYPASSING);
 
       await enterManualTime(result, '2026-08-17T14:00:00.000Z', 30);
-      expect(result.current.manualTimeNotOffered).toBe(true);
+      expect(result.current.manualTimeOverride).toEqual({ kind: 'not-offered' });
     });
   });
 
