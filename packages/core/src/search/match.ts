@@ -143,12 +143,12 @@ function matchesTokenFilter(typedValues: TypedValue[], filter: Filter): boolean 
   const resourceValues = convertToSearchableTokens(typedValues);
   const filterValues = splitSearchOnComma(filter.value);
   for (let i = 0; i < filterValues.length; i++) {
-    // As in database search: values are trimmed, and `_id` and `_project` accept a `Type/id` reference
-    let filterValue = filterValues[i].trim();
-    if (filter.code === '_id' || filter.code === '_project') {
-      filterValue = filterValue.slice(filterValue.lastIndexOf('/') + 1);
-    }
-    filterValues[i] = filterValue;
+    // As in database search: `_id` and `_project` use the id after the last '/', and other values are trimmed
+    const filterValue = filterValues[i];
+    filterValues[i] =
+      filter.code === '_id' || filter.code === '_project'
+        ? filterValue.slice(filterValue.lastIndexOf('/') + 1)
+        : filterValue.trim();
   }
   const negated = isNegated(filter.operator);
   for (const resourceValue of resourceValues) {
