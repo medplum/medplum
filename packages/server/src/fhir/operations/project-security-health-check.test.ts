@@ -295,24 +295,6 @@ describe('Project $security-health-check', () => {
     expect(await getBinaryStatus(await readSavedBinary(project.id, job), accessToken)).toBe(200);
   });
 
-  test('Admins who cannot read their own membership can open their report', async () => {
-    const original = Repository.prototype.canPerformInteraction;
-    const canPerform = vi.spyOn(Repository.prototype, 'canPerformInteraction').mockImplementation(function (
-      this: Repository,
-      interaction,
-      resource
-    ) {
-      return resource.resourceType === 'ProjectMembership' ? undefined : original.call(this, interaction, resource);
-    });
-    try {
-      const binary = await readSavedBinary(project.id, await runCheck(project.id, adminToken));
-      expect(binary.securityContext?.reference).toBe(`Project/${project.id}`);
-      expect(await getBinaryStatus(binary, adminToken)).toBe(200);
-    } finally {
-      canPerform.mockRestore();
-    }
-  });
-
   test('Reports client secrets hidden from the caller as not checked', async () => {
     const accessToken = await addAdmin(project, {
       accessPolicy: {

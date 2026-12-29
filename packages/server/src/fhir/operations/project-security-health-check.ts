@@ -30,7 +30,6 @@ import type {
   Practitioner,
   Project,
   ProjectMembership,
-  Reference,
   RelatedPerson,
   Resource,
   ResourceType,
@@ -107,8 +106,7 @@ const operation = makeOperationDefinition(
  * security practices and saves the result as a report.
  * Everything in the report is read with the caller's own access. When that does not cover the whole project, the
  * report says which areas were not fully checked.
- * The saved report can be opened by those who can read the caller's membership. A caller who cannot read it gets a
- * report that the project's admins can open.
+ * The saved report can be opened by those who can read the caller's membership.
  * The job output holds only a reference to it, because AsyncJob readers are not limited to project admins.
  * @param req - The FHIR request.
  * @returns Accepted, with the AsyncJob status URL.
@@ -130,8 +128,7 @@ export async function projectSecurityHealthCheckHandler(req: FhirRequest): Promi
     const systemRepo = await getProjectSystemRepo(projectId);
     const project = await exec.repo.readResource<Project>('Project', projectId);
     const input = await loadSecurityCheckInput(exec.repo, systemRepo, project);
-    const canReadCaller = exec.repo.canPerformInteraction(AccessPolicyInteraction.READ, caller);
-    const doc = await saveReport(systemRepo, input, caller, createReference(canReadCaller ? caller : project));
+    const doc = await saveReport(systemRepo, input, caller);
     return buildOutputParameters(operation, { report: createReference(doc) });
   });
   return [accepted(exec.getContentLocation(baseUrl))];
@@ -161,18 +158,16 @@ function canCheckProject(projectId: string): boolean {
 /**
  * Analyzes the project and saves the report as a DocumentReference with a JSON attachment.
  * It is written with system access, because the app only trusts reports whose author is the server.
- * The findings are only in the attachment, which is limited by its `securityContext`.
+ * The findings are only in the attachment, which is limited to those who can read the caller's membership.
  * @param systemRepo - The system repository.
  * @param input - The project resources to analyze.
  * @param caller - The membership of the user who started the check.
- * @param securityContext - The resource whose readers can open the attachment.
  * @returns The saved DocumentReference.
  */
 async function saveReport(
   systemRepo: SystemRepository,
   input: SecurityCheckInput,
-  caller: WithId<ProjectMembership>,
-  securityContext: Reference
+  caller: WithId<ProjectMembership>
 ): Promise<WithId<DocumentReference>> {
   const meta = { project: input.project.id };
   const checkedAt = input.now.toISOString();
@@ -188,7 +183,7 @@ async function saveReport(
     resourceType: 'Binary',
     meta,
     contentType: ContentType.JSON,
-    securityContext,
+    securityContext: createReference(caller),
   });
   await getBinaryStorage().writeBinary(binary, filename, ContentType.JSON, Readable.from(content));
   return systemRepo.createResource<DocumentReference>({
