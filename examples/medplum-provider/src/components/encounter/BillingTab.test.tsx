@@ -279,7 +279,7 @@ describe('BillingTab', () => {
 
     await waitFor(() => {
       expect(medplum.post).toHaveBeenCalled();
-      expect(windowOpenSpy).toHaveBeenCalledWith('https://example.com/claim.pdf', '_blank');
+      expect(windowOpenSpy).toHaveBeenCalledWith('https://example.com/claim.pdf', '_blank', 'noopener,noreferrer');
     });
 
     windowOpenSpy.mockRestore();
@@ -780,7 +780,7 @@ describe('BillingTab', () => {
       expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ resourceType: 'Claim' }));
       const exportCall = postSpy.mock.calls.find((c) => c[0]?.toString().includes('$export'));
       expect(exportCall).toBeDefined();
-      expect(windowOpenSpy).toHaveBeenCalledWith('https://example.com/claim.pdf', '_blank');
+      expect(windowOpenSpy).toHaveBeenCalledWith('https://example.com/claim.pdf', '_blank', 'noopener,noreferrer');
     });
 
     windowOpenSpy.mockRestore();
@@ -1320,7 +1320,8 @@ describe('BillingTab', () => {
 
       expect(windowOpenSpy).toHaveBeenCalledWith(
         'https://app-staging.joincandidhealth.com/claims/candid-encounter-123',
-        '_blank'
+        '_blank',
+        'noopener,noreferrer'
       );
 
       windowOpenSpy.mockRestore();
