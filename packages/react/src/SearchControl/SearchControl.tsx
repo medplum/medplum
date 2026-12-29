@@ -35,7 +35,7 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import type { JSX, KeyboardEvent, MouseEvent, ReactNode } from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Container } from '../Container/Container';
 import { Modal } from '../Modal/Modal';
 import { OperationOutcomeAlert } from '../OperationOutcomeAlert/OperationOutcomeAlert';
@@ -144,22 +144,27 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
   const sortedSearch = search.sortRules?.length ? search : { ...search, sortRules: [...DEFAULT_SORT_RULES] };
 
   const [memoizedSearch, setMemoizedSearch] = useState(sortedSearch);
-
-  if (!deepEquals(sortedSearch, memoizedSearch)) {
-    setMemoizedSearch(sortedSearch);
-  }
-
   const [state, setState] = useState<SearchControlState>({
     selected: {},
     exportDialogVisible: false,
     filterDialogVisible: false,
   });
+
+  if (!deepEquals(sortedSearch, memoizedSearch)) {
+    const resourceTypeChanged = sortedSearch.resourceType !== memoizedSearch.resourceType;
+    setMemoizedSearch(sortedSearch);
+    if (resourceTypeChanged) {
+      setState((s) => ({ ...s, selected: {} }));
+    }
+  }
   const [activeRowId, setActiveRowId] = useState<string>();
+  const requestIdRef = useRef(0);
 
   const total = memoizedSearch.total ?? 'accurate';
 
   const loadResults = useCallback(
     (options?: RequestInit) => {
+      const requestId = ++requestIdRef.current;
       setOutcome(undefined);
       medplum
         .requestSchema(memoizedSearch.resourceType)
@@ -171,12 +176,18 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
           )
         )
         .then((response) => {
+          if (requestId !== requestIdRef.current) {
+            return;
+          }
           setState((s) => ({ ...s, searchResponse: response }));
           if (onLoad) {
             onLoad(new SearchLoadEvent(response));
           }
         })
         .catch((reason) => {
+          if (requestId !== requestIdRef.current) {
+            return;
+          }
           setState((s) => ({ ...s, searchResponse: undefined }));
           setOutcome(normalizeOperationOutcome(reason));
         });

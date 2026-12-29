@@ -5,7 +5,8 @@ import { Operator } from '@medplum/core';
 import type { Bundle } from '@medplum/fhirtypes';
 import { HomerSimpson, MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react-hooks';
-import { act, fireEvent, render, screen } from '../test-utils/render';
+import { MemoryRouter } from 'react-router';
+import { act, fireEvent, render, screen, waitFor } from '../test-utils/render';
 import type { SearchControlProps } from './SearchControl';
 import { SearchControl } from './SearchControl';
 
@@ -1195,5 +1196,115 @@ describe('SearchControl', () => {
       expect(await screen.findByText('Homer Simpson')).toBeInTheDocument();
       expect(screen.getByTestId('count-display').textContent).toBe('200,001-200,020 of 403,091');
     });
+  });
+
+  test('Clears selected rows when resourceType changes', async () => {
+    const client = new MockClient();
+    const onDelete = vi.fn().mockResolvedValue(undefined);
+    const patientSearch: SearchRequest = {
+      resourceType: 'Patient',
+      fields: ['id', 'name'],
+    };
+    const obsSearch: SearchRequest = {
+      resourceType: 'Observation',
+      fields: ['id', 'status'],
+    };
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <MedplumProvider medplum={client}>
+          <SearchControl checkboxesEnabled={true} search={patientSearch} onDelete={onDelete} />
+        </MedplumProvider>
+      </MemoryRouter>
+    );
+
+    const checkboxes = await screen.findAllByTestId<HTMLInputElement>('row-checkbox');
+    await act(async () => {
+      fireEvent.click(checkboxes[0]);
+    });
+    expect(checkboxes[0].checked).toBe(true);
+
+    await act(async () => {
+      rerender(
+        <MemoryRouter>
+          <MedplumProvider medplum={client}>
+            <SearchControl checkboxesEnabled={true} search={obsSearch} onDelete={onDelete} />
+          </MedplumProvider>
+        </MemoryRouter>
+      );
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('Actions'));
+    });
+
+    const deleteItem = await screen.findByRole('menuitem', { name: 'Delete' });
+    expect(deleteItem).toHaveAttribute('data-disabled', 'true');
+  });
+
+  test('Ignores stale loadResults responses when search changes quickly', async () => {
+    const client = new MockClient();
+    let resolveSlowPatient!: (bundle: Bundle) => void;
+    let resolveFastObs!: (bundle: Bundle) => void;
+    const searchSpy = vi.spyOn(client, 'search').mockImplementation((resourceType) => {
+      if (resourceType === 'Patient') {
+        return new Promise<Bundle>((resolve) => {
+          resolveSlowPatient = resolve;
+        });
+      }
+      return new Promise<Bundle>((resolve) => {
+        resolveFastObs = resolve;
+      });
+    });
+
+    const patientSearch: SearchRequest = { resourceType: 'Patient', fields: ['id'] };
+    const obsSearch: SearchRequest = { resourceType: 'Observation', fields: ['id'] };
+    const onLoadSpy = vi.fn();
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <MedplumProvider medplum={client}>
+          <SearchControl search={patientSearch} onLoad={onLoadSpy} />
+        </MedplumProvider>
+      </MemoryRouter>
+    );
+
+    await act(async () => {
+      rerender(
+        <MemoryRouter>
+          <MedplumProvider medplum={client}>
+            <SearchControl search={obsSearch} onLoad={onLoadSpy} />
+          </MedplumProvider>
+        </MemoryRouter>
+      );
+    });
+
+    // Wait until both search calls have been initiated (after requestSchema resolves)
+    await waitFor(() => expect(resolveSlowPatient).toBeDefined());
+    await waitFor(() => expect(resolveFastObs).toBeDefined());
+
+    // Newer response arrives first
+    await act(async () => {
+      resolveFastObs({
+        resourceType: 'Bundle',
+        type: 'searchset',
+        entry: [{ resource: { resourceType: 'Observation', id: 'obs-fresh', status: 'final', code: {} } }],
+      });
+    });
+    expect(await screen.findByText('obs-fresh')).toBeInTheDocument();
+
+    // Older response arrives later — must be ignored
+    await act(async () => {
+      resolveSlowPatient({
+        resourceType: 'Bundle',
+        type: 'searchset',
+        entry: [{ resource: { resourceType: 'Patient', id: 'pat-stale' } }],
+      });
+    });
+
+    expect(screen.getByText('obs-fresh')).toBeInTheDocument();
+    expect(screen.queryByText('pat-stale')).not.toBeInTheDocument();
+    expect(onLoadSpy).toHaveBeenCalledTimes(1);
+    searchSpy.mockRestore();
   });
 });

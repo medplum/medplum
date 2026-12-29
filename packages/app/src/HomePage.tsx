@@ -56,6 +56,7 @@ export function HomePage(): JSX.Element {
       </Title>
       <Divider mb="md" />
       <SearchControl
+        key={search.resourceType}
         checkboxesEnabled={true}
         search={search}
         defaultFields={getResourceTypeDefaultFields(search.resourceType)}
