@@ -41,21 +41,25 @@ export function MedicationDialog(props: MedicationDialogProps): JSX.Element {
         throw new Error('Not signed in');
       }
 
-      onSubmit(
-        addProfileToResource(
+      const base =
+        medication ??
+        addProfileToResource<MedicationRequest>(
           {
-            ...medication,
             resourceType: 'MedicationRequest',
-            status: formData.status as MedicationRequest['status'],
-            intent: medication?.intent ?? 'order',
-            encounter: medication?.encounter ?? (encounter && createReference(encounter)),
-            requester: medication?.requester ?? createReference(me),
-            medicationCodeableConcept: code,
+            status: 'active',
+            intent: 'order',
+            encounter: encounter && createReference(encounter),
+            requester: createReference(me),
             subject: createReference(patient),
           },
           HTTP_HL7_ORG + '/fhir/us/core/StructureDefinition/us-core-medicationrequest'
-        )
-      );
+        );
+
+      onSubmit({
+        ...base,
+        status: formData.status as MedicationRequest['status'],
+        medicationCodeableConcept: medication?.medicationReference ? undefined : code,
+      });
     },
     [me, onSubmit, medication, encounter, code, patient]
   );
@@ -65,7 +69,7 @@ export function MedicationDialog(props: MedicationDialogProps): JSX.Element {
   }
 
   return (
-    <Form onSubmit={handleSubmit}>
+    <Form key={medication?.id} onSubmit={handleSubmit}>
       <Stack>
         <CodeableConceptInput
           name="request"
@@ -74,6 +78,7 @@ export function MedicationDialog(props: MedicationDialogProps): JSX.Element {
           binding={HTTP + 'cts.nlm.nih.gov/fhir/ValueSet/2.16.840.1.113762.1.4.1010.4'}
           maxValues={1}
           defaultValue={medication?.medicationCodeableConcept}
+          disabled={!!medication?.medicationReference}
           onChange={(request) => setCode(request)}
           outcome={undefined}
         />

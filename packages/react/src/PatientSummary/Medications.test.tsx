@@ -147,6 +147,38 @@ describe('PatientSummary - Medications', () => {
     });
   });
 
+  test('Preserves subject display, meta.profile, and medicationReference on edit', async () => {
+    const updateSpy = vi.spyOn(medplum, 'updateResource').mockImplementation(async (resource) => resource);
+    const existingMed: MedicationRequest = {
+      resourceType: 'MedicationRequest',
+      id: 'med-ref',
+      status: 'active',
+      intent: 'order',
+      subject: { reference: `Patient/${HomerSimpson.id}`, display: 'Custom Subject' },
+      medicationReference: { reference: 'Medication/123', display: 'Custom Med' },
+    };
+
+    await setup(<Medications patient={HomerSimpson} medicationRequests={[existingMed]} />);
+    await act(async () => {
+      fireEvent.click(screen.getByText('Custom Med'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save'));
+    });
+
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'med-ref',
+        subject: { reference: `Patient/${HomerSimpson.id}`, display: 'Custom Subject' },
+        medicationReference: { reference: 'Medication/123', display: 'Custom Med' },
+      })
+    );
+    const saved = updateSpy.mock.calls[0][0] as MedicationRequest;
+    expect(saved.meta).toBeUndefined();
+    expect(saved.medicationCodeableConcept).toBeUndefined();
+    updateSpy.mockRestore();
+  });
+
   test('Medication status colors', async () => {
     await setup(
       <Medications

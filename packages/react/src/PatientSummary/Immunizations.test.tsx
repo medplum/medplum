@@ -99,6 +99,65 @@ describe('PatientSummary - Immunizations', () => {
     });
   });
 
+  test('Preserves partial occurrenceDateTime, patient reference, and occurrenceString on edit', async () => {
+    const updateSpy = vi.spyOn(medplum, 'updateResource').mockImplementation(async (resource) => resource);
+    const partialImmunization: Immunization = {
+      resourceType: 'Immunization',
+      id: 'imm-partial',
+      status: 'completed',
+      patient: { reference: `Patient/${HomerSimpson.id}`, display: 'Custom Display' },
+      vaccineCode: { text: 'COVID-19' },
+      occurrenceDateTime: '2024',
+    };
+
+    await setup(<Immunizations patient={HomerSimpson} immunizations={[partialImmunization]} />);
+    await act(async () => {
+      fireEvent.click(screen.getByText('COVID-19'));
+    });
+    expect(await screen.findByDisplayValue('2024')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save'));
+    });
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'imm-partial',
+        patient: { reference: `Patient/${HomerSimpson.id}`, display: 'Custom Display' },
+        occurrenceDateTime: '2024',
+      })
+    );
+    updateSpy.mockRestore();
+  });
+
+  test('Disables date input and preserves occurrenceString when set', async () => {
+    const updateSpy = vi.spyOn(medplum, 'updateResource').mockImplementation(async (resource) => resource);
+    const stringImmunization: Immunization = {
+      resourceType: 'Immunization',
+      id: 'imm-string',
+      status: 'completed',
+      patient: { reference: `Patient/${HomerSimpson.id}`, display: 'Custom Display' },
+      vaccineCode: { text: 'Measles' },
+      occurrenceString: 'Childhood',
+    };
+
+    await setup(<Immunizations patient={HomerSimpson} immunizations={[stringImmunization]} />);
+    await act(async () => {
+      fireEvent.click(screen.getByText('Measles'));
+    });
+    const dateInput = await screen.findByLabelText(/Date Given/);
+    expect(dateInput).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save'));
+    });
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'imm-string',
+        occurrenceString: 'Childhood',
+        occurrenceDateTime: undefined,
+      })
+    );
+    updateSpy.mockRestore();
+  });
+
   test('Add modal omits Delete button and entered-in-error status', async () => {
     await setup(<Immunizations patient={HomerSimpson} immunizations={[]} />);
 
