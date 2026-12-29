@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { ActionIcon, Box, Divider, Flex, Group, Paper, Stack, Text, Tooltip } from '@mantine/core';
-import { formatDateTime, getDisplayString } from '@medplum/core';
+import { formatDateTime, getDisplayString, locationUtils } from '@medplum/core';
 import type { Communication, DocumentReference, Organization, Patient, Reference } from '@medplum/fhirtypes';
 import { MedplumLink, useResource } from '@medplum/react';
 import { useCachedBinaryUrl } from '@medplum/react-hooks';
@@ -42,10 +42,7 @@ export function FaxDetailPanel({ fax, onFaxChange }: FaxDetailPanelProps): JSX.E
     : formatFaxNumber(fax.recipient?.[0]?.display || 'Unknown recipient');
 
   const handleDownload = (): void => {
-    if (!attachmentUrl) {
-      return;
-    }
-    window.open(attachmentUrl, '_blank', 'noopener,noreferrer');
+    locationUtils.openInNewTab(attachmentUrl);
   };
 
   return (

@@ -18,7 +18,7 @@ import {
 import { useResizeObserver } from '@mantine/hooks';
 import { showNotification } from '@mantine/notifications';
 import type { ProfileResource, WithId } from '@medplum/core';
-import { getDisplayString, getReferenceString, normalizeErrorString } from '@medplum/core';
+import { getDisplayString, getReferenceString, locationUtils, normalizeErrorString } from '@medplum/core';
 import type { Attachment, Bundle, Communication, DocumentReference, Reference } from '@medplum/fhirtypes';
 import { useCachedBinaryUrl, useMedplum, useResource, useSubscription } from '@medplum/react-hooks';
 import {
@@ -36,23 +36,6 @@ import { Form } from '../../Form/Form';
 import { ResourceAvatar } from '../../ResourceAvatar/ResourceAvatar';
 import classes from './BaseChat.module.css';
 import { DocumentPicker } from './DocumentPicker';
-
-/**
- * Returns the URL only when its scheme is http or https, blocking javascript: / data: XSS vectors.
- * @param url - The URL to validate.
- * @returns The URL if safe, otherwise undefined.
- */
-function toSafeUrl(url: string | undefined): string | undefined {
-  if (!url) {
-    return undefined;
-  }
-  try {
-    const { protocol } = new URL(url);
-    return protocol === 'https:' || protocol === 'http:' || protocol === 'blob:' ? url : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 function showError(message: string): void {
   showNotification({
@@ -602,11 +585,7 @@ function ChatBubbleMenu({ contentRef, contentAttachment, onViewInDocuments }: Ch
   const handleDownload = (): void => {
     // Navigation requests don't include an Origin header so CORS never applies.
     // fetch() / medplum.download() both send Origin which CloudFront rejects.
-    const href = toSafeUrl(cachedUrl ?? attachment?.url);
-    if (!href) {
-      return;
-    }
-    window.open(href, '_blank', 'noopener,noreferrer');
+    locationUtils.openInNewTab(cachedUrl ?? attachment?.url);
   };
 
   return (

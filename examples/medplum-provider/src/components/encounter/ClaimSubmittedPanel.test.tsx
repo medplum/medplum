@@ -192,7 +192,7 @@ describe('ClaimSubmittedPanel', () => {
     await deployCandidBot();
     setup();
     await userEvent.click(await screen.findByText('View Claim on Candid'));
-    expect(windowOpenSpy).toHaveBeenCalledWith(CANDID_CLAIM_URL, '_blank');
+    expect(windowOpenSpy).toHaveBeenCalledWith(CANDID_CLAIM_URL, '_blank', 'noopener,noreferrer');
     windowOpenSpy.mockRestore();
   });
 });

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { Paper } from '@mantine/core';
-import { formatSearchQuery, parseSearchRequest } from '@medplum/core';
+import { formatSearchQuery, locationUtils, parseSearchRequest } from '@medplum/core';
 import type { Filter, SearchRequest, SortRule } from '@medplum/core';
 import type { UserConfiguration } from '@medplum/fhirtypes';
 import { Loading, SearchControl, useMedplum } from '@medplum/react';
@@ -50,7 +50,7 @@ export function SearchPage(): JSX.Element {
         checkboxesEnabled={false}
         search={search}
         onClick={(e) => navigate(`/${e.resource.resourceType}/${e.resource.id}`)?.catch(console.error)}
-        onAuxClick={(e) => window.open(`/${e.resource.resourceType}/${e.resource.id}`, '_blank')}
+        onAuxClick={(e) => locationUtils.openInNewTab(`/${e.resource.resourceType}/${e.resource.id}`)}
         onChange={(e) => {
           navigate(`/${search.resourceType}${formatSearchQuery(e.definition)}`)?.catch(console.error);
         }}
