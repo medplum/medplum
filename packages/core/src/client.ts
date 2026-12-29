@@ -3879,9 +3879,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
   }
 
   private async fetchWithRetry(url: string, options: MedplumRequestOptions): Promise<Response> {
-    if (!url.startsWith('http')) {
-      url = concatUrls(this.baseUrl, url);
-    }
+    url = concatUrls(this.baseUrl, url);
 
     // Previously default for maxRetries was 3, but we will interpret maxRetries literally and not count first attempt
     // Default of 2 matches old behavior with the new semantics
@@ -4092,7 +4090,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
       // Resolve exactly as fetchWithRetry does, so this checks the URL that is actually requested.
       // Compare parsed origins, not raw strings: the URL parser normalizes scheme case, whitespace,
       // and slashes, so inputs such as "HTTPS://host" or "http:/host" resolve to another origin.
-      const target = new URL(url.startsWith('http') ? url : concatUrls(this.baseUrl, url));
+      const target = new URL(concatUrls(this.baseUrl, url));
       const base = new URL(this.baseUrl);
       return (
         target.href.startsWith(this.fhirBaseUrl) ||
