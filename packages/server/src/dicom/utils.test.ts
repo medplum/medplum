@@ -319,6 +319,41 @@ describe('DICOM study aggregates', () => {
       });
     }));
 
+  test('Counts every series once across pages', () =>
+    withTestContext(async () => {
+      const study = await createStudy();
+      const first = await addSeries(study, 'CT', 0);
+      for (let i = 0; i < 44; i++) {
+        await addSeries(study, i === 43 ? 'PT' : 'CT', 0);
+      }
+
+      // Use the smallest cursor page size, and update a series once its page is read
+      const search = repo.search.bind(repo);
+      let updated = false;
+      const searchSpy = vi.spyOn(repo, 'search').mockImplementation(async (searchRequest) => {
+        if (searchRequest.resourceType !== 'DicomSeries') {
+          return search(searchRequest);
+        }
+        const result = await search({ ...searchRequest, count: 20 });
+        if (!updated) {
+          updated = true;
+          await repo.updateResource<DicomSeries>({ ...first, seriesDescription: 'Updated' });
+        }
+        return result;
+      });
+
+      try {
+        await updateStudyAggregates(repo, projectId, study.id);
+      } finally {
+        searchSpy.mockRestore();
+      }
+
+      expect(await repo.readResource<DicomStudy>('DicomStudy', study.id)).toMatchObject({
+        modalitiesInStudy: ['CT', 'PT'],
+        numberOfStudyRelatedSeries: 45,
+      });
+    }));
+
   test('Leaves modalities absent when no series has one', () =>
     withTestContext(async () => {
       const study = await createStudy();
