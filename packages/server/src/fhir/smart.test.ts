@@ -131,7 +131,7 @@ describe('SMART on FHIR', () => {
       expect(applySmartScopes(clinicalPolicy, authStateFor('openid'))).toMatchObject(clinicalPolicy);
     });
 
-    test('Only allow search parameters the access policy can evaluate', () => {
+    test('Only allow token search parameters without a modifier', () => {
       for (const scope of [
         'user/Patient.rs?_deleted=false',
         'user/Patient.rs?_filter=name co "x"',
@@ -140,6 +140,11 @@ describe('SMART on FHIR', () => {
         'user/Observation.rs?value-quantity=gt5',
         'user/Observation.rs?code:text=x',
         'user/Patient.rs?birthdate:not=2000-01-01',
+        'user/Patient.rs?birthdate=2000-01-01',
+        'user/Patient.rs?name=smith',
+        'user/Patient.rs?gender:not=male',
+        'user/Observation.rs?subject=Patient/123',
+        'user/Observation.rs?code:missing=false',
         'user/Observation.rs?unknown=x',
         'user/*.rs?_id=x',
       ]) {
@@ -150,7 +155,7 @@ describe('SMART on FHIR', () => {
       expect(
         applySmartScopes(
           clinicalPolicy,
-          authStateFor('user/Observation.rs?category=laboratory&code:not=x&subject:missing=false&date=ge2020-01-01')
+          authStateFor('user/Observation.rs?category=laboratory&code=http://loinc.org|1234-5')
         ).resource
       ).toHaveLength(1);
     });

@@ -223,20 +223,9 @@ export function applySmartScopes(accessPolicy: PopulatedAccessPolicy, authState:
 }
 
 /**
- * Modifiers that the in-memory access policy check evaluates, by search parameter type.
- * A resource the database returns for a scope parameter must also match in memory, or hidden fields are not removed.
- * The in-memory check may match more than the database (e.g. `string` matches substrings, not prefixes).
- */
-const scopeParamModifiers: Record<string, string[]> = {
-  reference: ['', 'not', 'missing'],
-  string: ['', 'not', 'missing'],
-  token: ['', 'not', 'missing'],
-  uri: ['', 'not', 'missing'],
-  date: ['', 'missing'],
-};
-
-/**
- * Rejects SMART scope search parameters that the access policy cannot evaluate in memory.
+ * Rejects SMART scope search parameters other than `token` parameters without a modifier.
+ * Scope parameters are added to access policy criteria, which are evaluated both in the database and in memory;
+ * this is the subset known to give consistent results.
  * @param scopes - The parsed SMART scopes.
  */
 function checkScopeParams(scopes: SmartScope[]): void {
@@ -249,7 +238,7 @@ function checkScopeParams(scopes: SmartScope[]): void {
       const [code, modifier = ''] = splitN(key, ':', 2);
       // The database evaluates `_deleted` itself and the in-memory check does not, even if it is ever registered
       const searchParam = code === '_deleted' ? undefined : searchParams?.[code];
-      if (!searchParam || !scopeParamModifiers[searchParam.type]?.includes(modifier)) {
+      if (searchParam?.type !== 'token' || modifier) {
         throw new OperationOutcomeError(badRequest(`Unsupported search parameter in SMART scope: ${key}`));
       }
     }
