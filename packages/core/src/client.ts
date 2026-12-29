@@ -4089,7 +4089,9 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    */
   private isInternalUrl(url: string): boolean {
     try {
-      // Resolve the same way as fetchWithRetry
+      // Resolve exactly as fetchWithRetry does, so this checks the URL that is actually requested.
+      // Compare parsed origins, not raw strings: the URL parser normalizes scheme case, whitespace,
+      // and slashes, so inputs such as "HTTPS://host" or "http:/host" resolve to another origin.
       const target = new URL(url.startsWith('http') ? url : concatUrls(this.baseUrl, url));
       const base = new URL(this.baseUrl);
       return (
