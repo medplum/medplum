@@ -432,7 +432,7 @@ describe('Package bots run as their caller, without admin rights', () => {
       await repo.updateResource<ClientApplication>({
         ...client,
         secret: 'chosen',
-        jwksUri: 'https://attacker.example.com/jwks',
+        jwksUri: 'https://a.example.com/jwks',
         identityProvider: { authorizeUrl: 'https://a.example.com', tokenUrl: 'https://a.example.com', clientId: 'x' },
         description: 'changed',
       });

@@ -4,6 +4,7 @@ import type { WithId } from '@medplum/core';
 import { ContentType, createReference, getReferenceString, Operator, resolveId } from '@medplum/core';
 import type {
   AccessPolicy,
+  AccessPolicyResource,
   AuditEvent,
   Binary,
   Bot,
@@ -1619,6 +1620,16 @@ describe('PackageRelease $install', () => {
       expect((await projectSecrets()).WEBHOOK_SECRET).toBe('whsec-customer');
     });
 
+    test('An empty answer leaves a stored secret as it is, and claims no name', async () => {
+      const release = await installWithSettings('38.0.0', { API_KEY: 'sk-kept', WEBHOOK_SECRET: '' });
+      expect(await projectSecrets()).not.toHaveProperty('WEBHOOK_SECRET');
+      expect(getInstallationSecretNames((await installationsFor(release))[0])).toStrictEqual(['API_KEY']);
+      await installRelease(release, { API_KEY: 'sk-kept', WEBHOOK_SECRET: 'whsec-kept' });
+
+      expect((await installRelease(release, { API_KEY: 'sk-kept', WEBHOOK_SECRET: '' })).status).toBe(200);
+      expect((await projectSecrets()).WEBHOOK_SECRET).toBe('whsec-kept');
+    });
+
     test('A failed install that wrote no secrets holds none', async () => {
       const bundle: Bundle = {
         resourceType: 'Bundle',
@@ -2326,6 +2337,54 @@ describe('PackageRelease $install', () => {
     expect(await installationsFor(release)).toHaveLength(1);
   });
 
+  describe('Package ids', () => {
+    let packageId: string;
+    beforeEach(() => {
+      packageId = 'pkg-' + randomUUID();
+    });
+
+    test('Refuses a package with the id of another installed package', async () => {
+      const first = await publishRelease(installBundle('test-proxy-id-first'), { packageId });
+      expect((await installAsAdmin(first)).status).toBe(200);
+
+      // Same id, but another Package, as a second catalog would hold.
+      const second = await publishRelease(installBundle('test-proxy-id-second'), { packageId });
+      const res = await installAsAdmin(second);
+      expect(res.status).toBe(409);
+      expect(res.body.issue[0].details.text).toContain(
+        `Package id ${packageId} is already held by ${first.package.reference}`
+      );
+      expect(await installationsFor(second)).toHaveLength(0);
+      expect(await countBots('test-proxy-id-second')).toBe(0);
+    });
+
+    test('Of two packages claiming an id at once, the one that sees the other backs out', async () => {
+      const release = await publishRelease(installBundle('test-proxy-id-race'), { packageId });
+      // The other package records its claim just as this install records its own.
+      const conditionalCreate = Repository.prototype.conditionalCreate;
+      vi.spyOn(Repository.prototype, 'conditionalCreate').mockImplementationOnce(async function (
+        this: Repository,
+        ...args
+      ) {
+        await systemRepo.createResource<PackageInstallation>({
+          resourceType: 'PackageInstallation',
+          meta: { project: project.id },
+          identifier: [{ system: PackageIdentifierSystem, value: packageId }],
+          package: { reference: await createPackage() },
+          packageRelease: { reference: 'PackageRelease/' + randomUUID() },
+          version: '1.0.0',
+          status: 'installing',
+          installedBy: { reference: 'Practitioner/' + randomUUID() },
+        });
+        return conditionalCreate.apply(this, args);
+      });
+
+      expect((await installAsAdmin(release)).status).toBe(409);
+      expect(await installationsFor(release)).toHaveLength(0);
+      expect(await countBots('test-proxy-id-race')).toBe(0);
+    });
+  });
+
   test('Refuses a package that is not active', async () => {
     const release = await publishRelease(installBundle('test-proxy-end-of-life'));
     await withTestContext(async () => {
@@ -2647,6 +2706,9 @@ describe('PackageRelease $install', () => {
       };
     }
 
+    // What every declared policy needs, so that the bot can find the one it delegates to.
+    const searchBots: AccessPolicyResource = { resourceType: 'Bot', interaction: ['search'] };
+
     async function install(release: WithId<PackageRelease>): Promise<request.Response> {
       return request(app)
         .post(`/fhir/R4/PackageRelease/${release.id}/$install`)
@@ -2689,7 +2751,7 @@ describe('PackageRelease $install', () => {
     test('Gives a bot running as itself the policy its release declares', async () => {
       const release = await publishRelease(botBundle(false), {
         project: customer.project.id,
-        ...declaring([{ resourceType: 'Observation', readonly: true }]),
+        ...declaring([{ resourceType: 'Observation', readonly: true }, searchBots]),
       });
       expect((await install(release)).status).toBe(200);
 
@@ -2697,28 +2759,42 @@ describe('PackageRelease $install', () => {
       const policy = await withTestContext(() =>
         systemRepo.readReference<AccessPolicy>(membership?.accessPolicy as Reference<AccessPolicy>)
       );
-      expect(policy.resource).toStrictEqual([{ resourceType: 'Observation', readonly: true }]);
+      expect(policy.resource).toStrictEqual([{ resourceType: 'Observation', readonly: true }, searchBots]);
       expect(policy.meta?.tag?.[0]?.system).toBe(PackageInstallTagSystem);
       expect(membership?.meta?.tag?.[0]?.system).toBe(PackageInstallTagSystem);
     });
 
     test('Accepts a declared policy within the default Bot policy', async () => {
-      await setDefaultBotPolicy([{ resourceType: 'Observation', readonly: true }]);
+      await setDefaultBotPolicy([
+        { resourceType: 'Observation', readonly: true },
+        { resourceType: 'Bot', readonly: true },
+      ]);
       const release = await publishRelease(botBundle(false), {
         project: customer.project.id,
-        ...declaring([{ resourceType: 'Observation', interaction: ['read', 'search'] }]),
+        ...declaring([{ resourceType: 'Observation', interaction: ['read', 'search'] }, searchBots]),
       });
       expect((await install(release)).status).toBe(200);
     });
 
-    test.each<[string, AccessPolicy['resource']]>([
-      ['every resource type', [{ resourceType: '*' }]],
-      ['a project-admin type', [{ resourceType: 'ProjectMembership', readonly: true }]],
-      ['writes to Bot', [{ resourceType: 'Bot' }]],
-    ])('Refuses a declared policy that grants %s', async (_, resource) => {
+    test.each<[string, AccessPolicy['resource'], string]>([
+      ['grants every resource type', [{ resourceType: '*' }], 'may not grant *'],
+      [
+        'grants a project-admin type',
+        [{ resourceType: 'ProjectMembership', readonly: true }, searchBots],
+        'may not grant ProjectMembership',
+      ],
+      ['grants writes to Bot', [{ resourceType: 'Bot' }], 'may only read Bot'],
+      ['does not mention Bot', [{ resourceType: 'Observation', readonly: true }], 'must allow search on Bot'],
+      [
+        'allows reading Bot but not searching it',
+        [{ resourceType: 'Bot', interaction: ['read'] }],
+        'must allow search on Bot',
+      ],
+    ])('Refuses a declared policy that %s', async (_, resource, message) => {
       const release = await publishRelease(botBundle(false), { project: customer.project.id, ...declaring(resource) });
       const res = await install(release);
       expect(res.status).toBe(400);
+      expect(res.body.issue[0].details.text).toContain(message);
       expect(await installationsFor(release)).toHaveLength(0);
     });
 
@@ -2726,7 +2802,7 @@ describe('PackageRelease $install', () => {
       await setDefaultBotPolicy([{ resourceType: 'Observation', readonly: true }]);
       const release = await publishRelease(botBundle(false), {
         project: customer.project.id,
-        ...declaring([{ resourceType: 'Observation' }]),
+        ...declaring([{ resourceType: 'Observation' }, searchBots]),
       });
 
       const res = await install(release);
@@ -2738,10 +2814,10 @@ describe('PackageRelease $install', () => {
     test('Keeps the compartment and write constraints of the default entry a declared entry falls within', async () => {
       const compartment = { reference: 'Patient/' + randomUUID() };
       const writeConstraint = [{ language: 'text/fhirpath' as const, expression: 'status = %before.status' }];
-      await setDefaultBotPolicy([{ resourceType: 'Observation', compartment, writeConstraint }]);
+      await setDefaultBotPolicy([{ resourceType: 'Observation', compartment, writeConstraint }, searchBots]);
       const release = await publishRelease(botBundle(false), {
         project: customer.project.id,
-        ...declaring([{ resourceType: 'Observation', interaction: ['read', 'update'] }]),
+        ...declaring([{ resourceType: 'Observation', interaction: ['read', 'update'] }, searchBots]),
       });
       expect((await install(release)).status).toBe(200);
 
@@ -2751,6 +2827,7 @@ describe('PackageRelease $install', () => {
       );
       expect(policy.resource).toStrictEqual([
         { resourceType: 'Observation', interaction: ['read', 'update'], compartment, writeConstraint },
+        searchBots,
       ]);
     });
 

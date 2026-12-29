@@ -201,7 +201,7 @@ export const PackageInstallationInstalledVersionUrl =
  */
 export const STALE_INSTALL_MS = 5 * 60 * 1000;
 
-/** Kebab-case URLs emitted by an earlier `@medplum-ee/package-types` build (pre-2026-06). */
+/** Kebab-case URLs that earlier builds of the publisher wrote. */
 const LEGACY_PACKAGE_RELEASE_EXTENSION_URLS: Record<string, string> = {
   [PackageReleaseImplProjectUrl]: 'https://medplum.com/fhir/StructureDefinition/package-release-impl-project',
   [PackageReleaseSetupBotUrl]: 'https://medplum.com/fhir/StructureDefinition/package-release-setup-bot',
@@ -294,7 +294,7 @@ export async function packageInstallHandler(
   const implProject = await resolveImplProject(systemRepo, packageRelease);
   const botPolicies = await readBotAccessPolicies(systemRepo, project, packageRelease);
 
-  await assertSecretsUnclaimed(systemRepo, project, packageRef, answeredSecretNames);
+  await assertClaimsAvailable(systemRepo, project, { packageRef, packageId }, answeredSecretNames);
 
   // Idempotent reconciliation: resolve what (if anything) is already installed.
   // Scoped to this project: the caller's searches also cover linked projects, and
@@ -329,9 +329,10 @@ export async function packageInstallHandler(
   });
 
   // Checked again now that this install's claims are recorded. Two packages installing at once can both pass the
-  // check above, but each then sees the other's record, so neither goes on with the same name.
+  // check above, but each then sees the other's record, so neither goes on with the same id or secret name.
   try {
-    assertNoOtherClaims(await searchProjectInstallations(systemRepo, project.id), packageRef, answeredSecretNames);
+    const installations = await searchProjectInstallations(systemRepo, project.id);
+    assertNoOtherClaims(installations, { packageRef, packageId }, answeredSecretNames);
   } catch (err) {
     await restoreInstallation(systemRepo, installation, existing);
     throw err;
@@ -628,6 +629,11 @@ async function readPackageBundle(systemRepo: FhirRepository, packageRelease: Wit
   return JSON.parse(json) as Bundle;
 }
 
+interface InstallablePackage {
+  packageRef: string;
+  packageId: string;
+}
+
 /**
  * Resolves the release's `Package` and refuses one that may not be installed.
  *
@@ -642,7 +648,7 @@ async function readPackageBundle(systemRepo: FhirRepository, packageRelease: Wit
 async function resolveInstallablePackage(
   systemRepo: FhirRepository,
   packageRelease: WithId<PackageRelease>
-): Promise<{ packageRef: string; packageId: string }> {
+): Promise<InstallablePackage> {
   if (!packageRelease.package?.reference) {
     throw new OperationOutcomeError(badRequest(`${getReferenceString(packageRelease)} names no Package`));
   }
@@ -1222,9 +1228,10 @@ interface BotAccessPolicyDeclaration {
  * refuses any that would give a bot more than the project would otherwise give it.
  *
  * Each policy lists concrete resource types, none of the project's configuration or identity types, and no write
- * access to `Bot`, which would let a bot rewrite other bots. When the project has a default Bot policy, every
- * declared entry must also be within an entry of that policy, and keeps that entry's compartment and write
- * constraints; the policy keeps the default's compartment and IP rules.
+ * access to `Bot`, which would let a bot rewrite other bots. It must allow searching `Bot`: these bots delegate to a
+ * bot in the impl project, which they look up by identifier under this policy. When the project has a default Bot
+ * policy, every declared entry must also be within an entry of that policy, and keeps that entry's compartment and
+ * write constraints; the policy keeps the default's compartment and IP rules.
  * @param systemRepo - System repository.
  * @param project - The installing project.
  * @param packageRelease - The release being installed.
@@ -1258,6 +1265,11 @@ async function readBotAccessPolicies(
       if (entry.resourceType === 'Bot' && entryInteractions(entry).some((i) => !READ_INTERACTIONS.includes(i))) {
         throw new OperationOutcomeError(badRequest(`${where} may only read Bot`));
       }
+    }
+    if (!contained.resource.some((r) => r.resourceType === 'Bot' && entryInteractions(r).includes('search'))) {
+      throw new OperationOutcomeError(
+        badRequest(`${where} must allow search on Bot, or the bot cannot find the bot it delegates to`)
+      );
     }
     declarations.push({
       bot: { system: bot.system, value: bot.value },
@@ -1496,30 +1508,33 @@ function getSecretLinkIds(questionnaire: Questionnaire | undefined): string[] {
 }
 
 /**
- * Refuses a secret name this package may not write in the project.
+ * Refuses a package id or secret name this package may not use in the project.
+ *
+ * Install tags carry the package id, so a second package with the same id, from another catalog, would take over the
+ * first one's resources.
  *
  * A package's bots see the secrets `$install` wrote for it, and a later install writes over them, so a name is the
  * package's only if no other package's installation holds it and it was not already set before this package first
  * wrote it. Otherwise a package could read or replace another package's credential, or one the customer set.
  * @param systemRepo - System repository.
  * @param project - The installing project.
- * @param packageRef - The package being installed.
+ * @param pkg - The package being installed.
  * @param secretNames - The secret names this install will write.
  */
-async function assertSecretsUnclaimed(
+async function assertClaimsAvailable(
   systemRepo: FhirRepository,
   project: WithId<Project>,
-  packageRef: string,
+  pkg: InstallablePackage,
   secretNames: string[]
 ): Promise<void> {
+  const installations = await searchProjectInstallations(systemRepo, project.id);
+  assertNoOtherClaims(installations, pkg, secretNames);
   if (secretNames.length === 0) {
     return;
   }
-  const installations = await searchProjectInstallations(systemRepo, project.id);
-  assertNoOtherClaims(installations, packageRef, secretNames);
 
   const ownedBefore = new Set(
-    installations.filter((i) => i.package?.reference === packageRef).flatMap(getInstallationSecretNames)
+    installations.filter((i) => i.package?.reference === pkg.packageRef).flatMap(getInstallationSecretNames)
   );
   const current = await systemRepo.readResource<Project>('Project', project.id);
   const alreadySet = secretNames.filter(
@@ -1530,11 +1545,23 @@ async function assertSecretsUnclaimed(
   }
 }
 
-// Refuses a secret name that another package's installation holds.
-function assertNoOtherClaims(installations: PackageInstallation[], packageRef: string, secretNames: string[]): void {
+// Refuses a package id or secret name that another package's installation holds.
+function assertNoOtherClaims(
+  installations: PackageInstallation[],
+  { packageRef, packageId }: InstallablePackage,
+  secretNames: string[]
+): void {
   for (const installation of installations) {
     if (installation.package?.reference === packageRef) {
       continue;
+    }
+    if (installation.identifier?.some((i) => i.system === PackageIdentifierSystem && i.value === packageId)) {
+      throw new OperationOutcomeError(
+        conflict(
+          `Package id ${packageId} is already held by ${installation.package?.reference ?? 'another package'}` +
+            ' installed in this project; two packages cannot share a package id'
+        )
+      );
     }
     const claimed = getInstallationSecretNames(installation).filter((name) => secretNames.includes(name));
     if (claimed.length > 0) {
@@ -1669,15 +1696,11 @@ async function runSetupBot(
     );
   }
 
-  // Enforced here rather than assumed, because it is what makes the elevation above
-  // correct and it is published from another repo. Without it
-  // `getBotProjectMembership` falls through to the bot's own membership in the impl
-  // project, so the hook would run non-admin and write the customer's settings into
-  // the shared impl project — visible to every other install of this package.
+  // An impl bot has no membership in the installing project, so it can run there only as its caller.
   if (!bot.runAsUser) {
     throw new OperationOutcomeError(
       badRequest(
-        `Setup bot "${setupBotIdentifier}" must be published with runAsUser: true, otherwise it runs as the impl project rather than the installing project`
+        `Setup bot "${setupBotIdentifier}" must be published with runAsUser: true, because it has no membership in the installing project`
       )
     );
   }
@@ -2001,7 +2024,8 @@ function setExtension(
 // Parses the optional `Parameters` request body into a flat settings map. Each
 // `parameter.name` is matched against a `Questionnaire.item.linkId` by the
 // validation below, so a caller must send the linkId as the parameter name; a value
-// sent under any other name reads as absent.
+// sent under any other name reads as absent. So does an empty string, which is not a
+// valid FHIR value: a form field left blank must not claim or replace a secret.
 function parseSettings(body: unknown): InstallSettings {
   const settings: InstallSettings = {};
   if (!isResource<Parameters>(body, 'Parameters')) {
@@ -2012,7 +2036,7 @@ function parseSettings(body: unknown): InstallSettings {
       continue;
     }
     const value = param.valueString ?? param.valueBoolean ?? param.valueInteger ?? param.valueDecimal;
-    if (value !== undefined) {
+    if (value !== undefined && value !== '') {
       settings[param.name] = value;
     }
   }
@@ -2058,8 +2082,7 @@ function collectMissingRequired(
 ): void {
   for (const item of items ?? []) {
     if (item.type !== 'group' && item.required && item.linkId) {
-      const value = settings[item.linkId];
-      if (value === undefined || value === '') {
+      if (settings[item.linkId] === undefined) {
         missing.push(item.linkId);
       }
     }
