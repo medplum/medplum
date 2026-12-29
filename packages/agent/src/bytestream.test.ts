@@ -9,6 +9,7 @@ import { Server } from 'mock-socket';
 import net from 'node:net';
 import { App } from './app';
 import {
+  AgentByteStreamChannel,
   ByteSequenceMatcher,
   filterMessageBytes,
   parseAutoRespondRules,
@@ -1289,3 +1290,49 @@ async function connectCollecting(port: number): Promise<[net.Socket, Buffer[]]> 
 
   return [client, received];
 }
+
+describe('ByteStreamChannelConnection socket lifecycle', () => {
+  test('removes connection on close and handles socket error without crashing', async () => {
+    const channelPort = await getFreePort();
+    const ep = await medplum.createResource<Endpoint>({
+      resourceType: 'Endpoint',
+      status: 'active',
+      address: `tcp://0.0.0.0:${channelPort}?startChar=%02&endChar=%03`,
+      connectionType: { code: ContentType.OCTET_STREAM },
+      payloadType: [{ coding: [{ code: ContentType.OCTET_STREAM }] }],
+    });
+    const fakeApp = {
+      agentId: 'test-agent',
+      log: createMockLogger(),
+      channelLog: createMockLogger(),
+      addToWebSocketQueue: vi.fn(),
+    } as unknown as App;
+    const channel = new AgentByteStreamChannel(
+      fakeApp,
+      { name: 'test', endpoint: createReference(ep), targetReference: createReference(bot) },
+      ep
+    );
+    await channel.start();
+
+    try {
+      const [client] = await connectCollecting(channelPort);
+      await waitFor(() => (channel as any).connections.size === 1);
+
+      const connection = [...(channel as any).connections.values()][0];
+      const serverSocket = connection.socket as net.Socket;
+
+      // Emitting a socket error (e.g. ECONNRESET) must not throw an uncaught error event
+      expect(() => serverSocket.emit('error', new Error('read ECONNRESET'))).not.toThrow();
+      await waitFor(() => (channel as any).connections.size === 0);
+      client.destroy();
+
+      // Normal client close must also remove the connection from the map
+      const [client2] = await connectCollecting(channelPort);
+      await waitFor(() => (channel as any).connections.size === 1);
+      client2.end();
+      await waitFor(() => (channel as any).connections.size === 0);
+    } finally {
+      await channel.stop();
+    }
+  });
+});

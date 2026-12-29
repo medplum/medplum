@@ -517,6 +517,10 @@ export class AgentByteStreamChannel extends BaseChannel {
 
   private handleNewConnection(socket: net.Socket): void {
     const c = new ByteStreamChannelConnection(this, socket);
+    c.socket.on('close', () => {
+      this.log.info(`Closing byte stream connection: ${c.remote}`);
+      this.connections.delete(c.remote);
+    });
     this.log.info(`Byte stream connection established: ${c.remote}`);
     this.connections.set(c.remote, c);
   }
@@ -538,6 +542,10 @@ export class ByteStreamChannelConnection {
 
     // Add listener immediately to handle incoming messages
     this.socket.on('data', (data: Buffer) => this.handler(data));
+    this.socket.on('error', (err: Error) => {
+      this.channel.log.error(`Byte stream socket error (${this.remote}): ${normalizeErrorString(err)}`);
+      this.socket.destroy();
+    });
   }
 
   /**
