@@ -81,7 +81,7 @@ The subscription criteria are evaluated against that version, and that version i
 
 - **Create**: pass `"interaction": "create"` to replay the event for the version that was created.
 - **Update**: pass `"interaction": "update"` (the default).
-- **Delete**: pass `"interaction": "delete"`. The resource must currently be deleted. The server sends the last version before the delete, so the version can be omitted by using the instance URL (`/<resourceType>/<id>/$resend`). If a version is specified, it must be the last version before the delete.
+- **Delete**: pass `"interaction": "delete"`. The resource must currently be deleted, and your access policy must not [restrict any resource type by `criteria`](/docs/access/access-policies#criteria-based-access-control); otherwise the request returns `404 Not Found`. The server sends the last version before the delete, so the version can be omitted by using the instance URL (`/<resourceType>/<id>/$resend`). If a version is specified, it must be the last version before the delete.
 
 {{< tabs >}}
   {{< tab value="ts" label="TypeScript" >}}

@@ -28,6 +28,8 @@ However, the original content of the resource is not destroyed. It can still be 
 - Reading resource history: `GET Patient/123/_history`
 - Reading a resource version: `GET Patient/123/_history/1`
 
+If the user's access policy restricts any resource type by `criteria`, reading the deleted resource, its history, or a previous version returns `404 Not Found` instead. Deleting the resource again also returns `404 Not Found`. See [Criteria-based Access Control](/docs/access/access-policies#criteria-based-access-control) for the full rule.
+
 ### Preventing Conflicting Deletes
 
 If another user may have changed a resource since you read it, send its version in the `If-Match` header. The delete only succeeds if the resource is still at that version; otherwise it fails with `412 Precondition Failed` and nothing is deleted.
@@ -83,7 +85,7 @@ If you expunge a [`Project`](/docs/api/fhir/medplum/project), it will be _perman
 
 Sometimes you may want to restore data that has been accidentally deleted. The following script looks at the history of a resource and restores it if it is currently deleted.
 
-Restoring requires [access policy](/docs/access/access-policies#fhir-interactions) `update` access to the last version before the deletion, and `create` access to the restored resource. A restore with an `If-Match` header fails with `412 Precondition Failed`, since a deleted resource has no current version to match. The restored version always takes the current time as `meta.lastUpdated`, even when the request supplies one.
+Restoring requires [access policy](/docs/access/access-policies#fhir-interactions) `update` access to the last version before the deletion, and `create` access to the restored resource. Run the script as a user whose access policy does not [restrict any resource type by `criteria`](/docs/access/access-policies#criteria-based-access-control); otherwise reading the history and restoring the resource both fail with `404 Not Found`. A restore with an `If-Match` header fails with `412 Precondition Failed`, since a deleted resource has no current version to match. The restored version always takes the current time as `meta.lastUpdated`, even when the request supplies one.
 
 ```typescript
 import { MedplumClient } from '@medplum/core';

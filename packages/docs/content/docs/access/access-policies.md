@@ -78,6 +78,18 @@ While Medplum `AccessPolicies` use the [FHIR search syntax](/docs/search), it do
 
 {{< /warning >}}
 
+{{< note title="Access to Deleted Resources" >}}
+
+Deleting a resource clears the search data that `criteria` are checked against. If any `resource` entry in a user's access policies has `criteria` or the deprecated `compartment` field, deleted resources of **every** type are hidden from that user. For example, criteria on `Subscription` also hide deleted `Patient` resources:
+
+- Reading the deleted resource, its history, or a previous version returns `404 Not Found`.
+- Restoring it with a `PUT`, or deleting it again, returns `404 Not Found`.
+- Searches with [`_deleted=true`](/docs/search/advanced-search-parameters#_deleted) do not return it.
+
+The rule applies to all policies on the user's membership combined, including criteria added by [SMART scopes](/docs/access/smart-scopes) such as `patient/` scopes. Entries for project administration resource types, such as `ProjectMembership`, do not count. Super admins are not affected.
+
+{{< /note >}}
+
 ### Read-only Access
 
 The following access policy grants read-only access to the [`Patient`](/docs/api/fhir/resources/patient) resource type:
@@ -153,7 +165,7 @@ The `interaction` array can contain any of the supported interaction types:
 Some FHIR interactions are used in concert by the server, and so should be considered together:
 
 - [Upserts](/docs/fhir-datastore/working-with-fhir#upsert) require `search` to identify existing resources, in addition to both `create` and `update`
-- A `PUT` to a deleted resource restores it: it requires `update` access to the last version before the deletion, and `create` access to the restored resource
+- A `PUT` to a deleted resource restores it: it requires `update` access to the last version before the deletion, and `create` access to the restored resource. The user must also be able to [access deleted resources](#criteria-based-access-control)
 - `search` access may be required as part of a `create` or `update` if the resource contains any [Conditional references](/docs/migration/convert-to-fhir#linking-data-using-conditional-references), in order to resolve references to individual resources
 - `read` access to referenced resource types is required in `create` and `update` interactions, if [`Project.checkReferencesOnWrite`](/docs/api/fhir/medplum/project) is set
 - `history` and `vread` are often specified together, to grant access to the entire [version history](/docs/fhir-datastore/resource-history) of resources
