@@ -6,6 +6,7 @@ import {
   OperationOutcomeError,
   badRequest,
   createReference,
+  forbidden,
   getReferenceString,
   sleep,
 } from '@medplum/core';
@@ -34,6 +35,7 @@ import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
 import type * as Constants from '../constants';
 import { WEBSOCKET_SUB_PUBLISH_CHANNEL } from '../constants';
+import { getWsBindingTokenAudience } from '../fhir/operations/getwsbindingtoken';
 import type { Repository, SystemRepository } from '../fhir/repo';
 import type * as FhirRewrite from '../fhir/rewrite';
 import { globalLogger } from '../logger';
@@ -49,7 +51,7 @@ import {
   setActiveSubscription,
 } from '../pubsub';
 import * as redisModule from '../redis';
-import { addTestClient, createTestProject, waitFor, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, scopeAccessToken, waitFor, withTestContext } from '../test.setup';
 import { findAndExecDispatchJob } from '../workers/test-utils';
 import { cleanupR4SubscriptionResources } from './subscriptions';
 
@@ -68,6 +70,7 @@ vi.mock('../constants', async () => ({
 const wsTestMocks = vi.hoisted(() => ({
   mockRewriteAttachments: false,
   mockGetLoginForAccessToken: false,
+  nextGetLoginForAccessTokenError: undefined as Error | undefined,
 }));
 
 vi.mock('../fhir/rewrite', async (importOriginal) => {
@@ -90,6 +93,11 @@ vi.mock('../oauth/utils', async (importOriginal) => {
     getLoginForAccessToken: async (...args: Parameters<typeof actual.getLoginForAccessToken>) => {
       if (wsTestMocks.mockGetLoginForAccessToken) {
         return undefined;
+      }
+      const error = wsTestMocks.nextGetLoginForAccessTokenError;
+      if (error) {
+        wsTestMocks.nextGetLoginForAccessTokenError = undefined;
+        throw error;
       }
       return actual.getLoginForAccessToken(...args);
     },
@@ -600,6 +608,173 @@ describe('WebSocket Subscription', () => {
             resourceType: 'OperationOutcome',
             issue: [{ severity: 'error', code: 'forbidden' }],
           });
+        })
+        .close()
+        .expectClosed();
+    }));
+
+  test('Rejects binding on a project-scoped URL unless both caller and subscription are in the project', () =>
+    withTestContext(async () => {
+      const subscription = await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'websocket' },
+      });
+      const other = await createTestProject({ withClient: true, withAccessToken: true });
+      const token = await keysModule.generateAccessToken(
+        {
+          login_id: other.login.id,
+          sub: other.client.id,
+          username: other.client.id,
+          profile: getReferenceString(other.client),
+          scope: 'openid',
+          aud: getWsBindingTokenAudience(),
+        },
+        { additionalClaims: { subscription_id: subscription.id, membership_id: other.membership.id } }
+      );
+
+      for (const urlProjectId of [project.id, other.project.id]) {
+        await request(server)
+          .ws(`/projects/${urlProjectId}/ws/subscriptions-r4`)
+          .sendJson({ type: 'bind-with-token', payload: { token } })
+          .expectJson((actual) => {
+            expect(actual).toMatchObject(forbidden);
+          })
+          .close()
+          .expectClosed();
+      }
+    }));
+
+  test('Subscription in a linked project binds on an unscoped URL, but gets no project-scoped token', () =>
+    withTestContext(async () => {
+      const shared = await createTestProject({ project: { exportedResourceType: ['Subscription'] }, withRepo: true });
+      const linking = await createTestProject({
+        project: { features: ['websocket-subscriptions'], link: [{ project: createReference(shared.project) }] },
+        withAccessToken: true,
+      });
+      const subscription = await shared.repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'websocket' },
+      });
+      const path = `/fhir/R4/Subscription/${subscription.id}/$get-ws-binding-token`;
+
+      const scopedRes = await request(server)
+        .get(`/projects/${linking.project.id}${path}`)
+        .set('Authorization', 'Bearer ' + (await scopeAccessToken(linking.accessToken, linking.project.id)));
+      expect(scopedRes).toHaveStatus(403);
+
+      const res = await request(server)
+        .get(path)
+        .set('Authorization', 'Bearer ' + linking.accessToken);
+      expect(res).toHaveStatus(200);
+      const token = (res.body as FhirParameters).parameter?.[0]?.valueString as string;
+
+      await request(server)
+        .ws('/ws/subscriptions-r4')
+        .sendJson({ type: 'bind-with-token', payload: { token } })
+        .expectJson((actual) => {
+          expect(actual).toMatchObject({ entry: [{ resource: { type: 'handshake' } }] });
+        })
+        .close()
+        .expectClosed();
+    }));
+
+  test('Binding on a project-scoped URL is forbidden if the membership is deleted, but not on other errors', () =>
+    withTestContext(async () => {
+      const own = await createTestProject({
+        project: { features: ['websocket-subscriptions'] },
+        withClient: true,
+        withAccessToken: true,
+        withRepo: true,
+      });
+      const subscription = await own.repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'websocket' },
+      });
+      const res = await request(server)
+        .get(`/fhir/R4/Subscription/${subscription.id}/$get-ws-binding-token`)
+        .set('Authorization', 'Bearer ' + own.accessToken);
+      expect(res).toHaveStatus(200);
+      const token = (res.body as FhirParameters).parameter?.[0]?.valueString as string;
+      const errorSpy = vi.spyOn(globalLogger, 'error');
+
+      await request(server)
+        .ws(`/projects/${own.project.id}/ws/subscriptions-r4`)
+        .exec(() => {
+          wsTestMocks.nextGetLoginForAccessTokenError = new Error('Connection terminated');
+        })
+        .sendJson({ type: 'bind-with-token', payload: { token } })
+        .exec(() =>
+          waitFor(async () =>
+            expect(errorSpy).toHaveBeenCalledWith('[WS]: Error while binding with token: Connection terminated')
+          )
+        )
+        // The next message is the pong, so the error was not reported as forbidden
+        .sendJson({ type: 'ping' })
+        .expectJson({ type: 'pong' })
+        .exec(async () => {
+          await own.repo.getSystemRepo().deleteResource('ProjectMembership', own.membership.id);
+        })
+        .sendJson({ type: 'bind-with-token', payload: { token } })
+        .expectJson((actual) => {
+          expect(actual).toMatchObject(forbidden);
+        })
+        .close()
+        .expectClosed();
+      errorSpy.mockRestore();
+    }));
+
+  test('Token requested on a project-scoped URL is limited to that URL', () =>
+    withTestContext(async () => {
+      const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+      const subscription = await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'websocket' },
+      });
+      const res = await request(server)
+        .get(`/projects/${project.id}/fhir/R4/Subscription/${subscription.id}/$get-ws-binding-token`)
+        .set('Authorization', 'Bearer ' + (await scopeAccessToken(accessToken, project.id)));
+      const token = (res.body as FhirParameters).parameter?.[0]?.valueString as string;
+
+      for (const path of ['/ws/subscriptions-r4', `/projects/${randomUUID()}/ws/subscriptions-r4`]) {
+        await request(server)
+          .ws(path)
+          .sendJson({ type: 'bind-with-token', payload: { token } })
+          .expectJson((actual) => {
+            expect(actual).toMatchObject(
+              badRequest('Token is not a WebSocket binding token. Get a new one from $get-ws-binding-token.')
+            );
+          })
+          .close()
+          .expectClosed();
+      }
+
+      await request(server)
+        .ws(`/projects/${project.id}/ws/subscriptions-r4`)
+        .sendJson({ type: 'bind-with-token', payload: { token } })
+        .expectJson((actual) => {
+          expect(actual).toMatchObject({ entry: [{ resource: { type: 'handshake' } }] });
+        })
+        // The token is checked again for each event
+        .exec(async () => {
+          await publish(
+            WEBSOCKET_SUB_PUBLISH_CHANNEL,
+            JSON.stringify({ resource: patient, events: [[subscription.id, { includeResource: true }]] })
+          );
+        })
+        .expectJson((actual) => {
+          expect(actual).toMatchObject({ entry: [{ resource: { type: 'event-notification' } }, {}] });
         })
         .close()
         .expectClosed();

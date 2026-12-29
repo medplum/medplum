@@ -69,6 +69,7 @@ export type AuthenticatedContextOptions = {
   logger?: Logger;
   async?: boolean;
   logTag?: string; // Opaque caller-supplied string included in log output
+  requestUrl?: string; // Original URL of the HTTP request, including any project scope
 };
 
 export class AuthenticatedRequestContext extends RequestContext {
@@ -76,6 +77,7 @@ export class AuthenticatedRequestContext extends RequestContext {
   readonly project: WithId<Project>;
   readonly repo: Repository;
   readonly isAsync: boolean;
+  readonly requestUrl?: string;
   readonly fhirRateLimiter?: FhirRateLimiter;
   readonly resourceCap?: ResourceCap;
 
@@ -113,6 +115,7 @@ export class AuthenticatedRequestContext extends RequestContext {
     }
     this.project = project;
     this.isAsync = options?.async ?? false;
+    this.requestUrl = options?.requestUrl;
   }
 
   get membership(): WithId<ProjectMembership> {
@@ -217,7 +220,8 @@ async function authenticateContext(
       return { ctx: unauthenticatedCtx };
     }
     const { requestId, traceId } = unauthenticatedCtx;
-    return { ctx: new AuthenticatedRequestContext(requestId, traceId, result.authState, result.repo, { logTag }) };
+    const options = { logTag, requestUrl: req.originalUrl };
+    return { ctx: new AuthenticatedRequestContext(requestId, traceId, result.authState, result.repo, options) };
   } catch (err) {
     unauthenticatedCtx.logger.error('Authentication error', {
       err: String(err),
