@@ -230,7 +230,7 @@ export function analyzeProjectSecurity(input: SecurityCheckInput): SecurityFindi
       severity: 'medium',
       title: 'Not every patient access policy was evaluated',
       description:
-        'This check stopped before reading every patient membership with an access policy, so it may have missed patients whose access policy could not be read. Fix any listed issues and run the check again.',
+        'This project has more patient memberships with an access policy than this check can read, so it may have missed patients whose access policy could not be read. Running the check again will not cover more of them.',
     });
   }
   const result = capTotal(sortFindings(capped));
