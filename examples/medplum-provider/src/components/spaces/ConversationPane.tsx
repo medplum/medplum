@@ -423,13 +423,7 @@ export function ConversationPane(props: ConversationPaneProps): JSX.Element {
         </div>
       </div>
 
-      <SpaceInspector
-        state={inspector.state}
-        streamingCode={streamingComponentCode}
-        onDrillIn={inspector.drillIn}
-        onBack={inspector.back}
-        onClose={inspector.close}
-      />
+      <SpaceInspector inspector={inspector} streamingCode={streamingComponentCode} />
     </>
   );
 }
