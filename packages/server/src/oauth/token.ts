@@ -11,6 +11,7 @@ import {
   Operator,
   assert,
   badRequest,
+  concatUrls,
   createReference,
   getReferenceString,
   getStatus,
@@ -1182,7 +1183,8 @@ async function sendTokenResponse(
       const projectId = resolveId(membership.project);
       assert(projectId, 'Membership has no project');
       fhircastProps = {
-        'hub.url': `${config.baseUrl}fhircast/STU3`, // TODO: Figure out how to handle the split between STU2 and STU3...
+        // TODO: Figure out how to handle the split between STU2 and STU3...
+        'hub.url': concatUrls(getProjectScopedUrl(req.originalUrl, config.baseUrl), 'fhircast/STU3'),
         'hub.topic': await getTopicForUser(projectId, user.id),
       };
     } catch (err: unknown) {
