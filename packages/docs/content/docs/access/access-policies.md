@@ -78,17 +78,13 @@ While Medplum `AccessPolicies` use the [FHIR search syntax](/docs/search), it do
 
 {{< /warning >}}
 
-{{< note title="Access to Deleted Resources" >}}
+### Access to Deleted Resources
 
-Deleting a resource clears the search data that `criteria` are checked against. If any `resource` entry in a user's access policies has `criteria` or the deprecated `compartment` field, deleted resources of **every** type are hidden from that user. For example, criteria on `Subscription` also hide deleted `Patient` resources:
+If any `resource` entry in your access policy uses `criteria` or the deprecated `compartment` field, Medplum hides deleted resources of **all types**. For example, a filter on `Subscription` also hides deleted `Patient` resources. Deletion clears the search fields Medplum needs to evaluate these filters.
 
-- Reading the deleted resource, its history, or a previous version returns `404 Not Found`.
-- Restoring it with a `PUT`, or deleting it again, returns `404 Not Found`.
-- Searches with [`_deleted=true`](/docs/search/advanced-search-parameters#_deleted) do not return it.
+Medplum checks your combined policies, including filters from [SMART scopes](/docs/access/smart-scopes). It ignores entries for project administration resources such as `ProjectMembership`. Super admins are exempt.
 
-The rule applies to all policies on the user's membership combined, including criteria added by [SMART scopes](/docs/access/smart-scopes) such as `patient/` scopes. Entries for project administration resource types, such as `ProjectMembership`, do not count. Super admins are not affected.
-
-{{< /note >}}
+When Medplum hides a deleted resource, [reads, restores, and repeat deletes](/docs/fhir-datastore/deleting-data#delete-operation) return `404 Not Found`. This includes reads of its history and previous versions. Searches with [`_deleted=true`](/docs/search/advanced-search-parameters#_deleted) return no results.
 
 ### Read-only Access
 
@@ -165,7 +161,7 @@ The `interaction` array can contain any of the supported interaction types:
 Some FHIR interactions are used in concert by the server, and so should be considered together:
 
 - [Upserts](/docs/fhir-datastore/working-with-fhir#upsert) require `search` to identify existing resources, in addition to both `create` and `update`
-- A `PUT` to a deleted resource restores it: it requires `update` access to the last version before the deletion, and `create` access to the restored resource. The user must also be able to [access deleted resources](#criteria-based-access-control)
+- [Restoring a resource](/docs/fhir-datastore/deleting-data#restoring-data) with `PUT` requires [access to deleted resources](#access-to-deleted-resources), `update` access to the last version before deletion, and `create` access to the restored resource
 - `search` access may be required as part of a `create` or `update` if the resource contains any [Conditional references](/docs/migration/convert-to-fhir#linking-data-using-conditional-references), in order to resolve references to individual resources
 - `read` access to referenced resource types is required in `create` and `update` interactions, if [`Project.checkReferencesOnWrite`](/docs/api/fhir/medplum/project) is set
 - `history` and `vread` are often specified together, to grant access to the entire [version history](/docs/fhir-datastore/resource-history) of resources
