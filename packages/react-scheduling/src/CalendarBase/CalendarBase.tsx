@@ -427,7 +427,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
   // Add slight delay to click handler to permit double-clicks to register (but only when
   // there is a double click handler).
   const hasDoubleClickHandler = Boolean(onDoubleClickAppointment || onDoubleClickSlot);
-  const eventClickDebounced = useDebouncedCallback(rawEventClick ?? (() => {}), 100);
+  const eventClickDebounced = useDebouncedCallback(rawEventClick, 100);
   const openEvent = hasDoubleClickHandler ? eventClickDebounced : rawEventClick;
 
   const clicksPassThrough = Boolean(shadingOnShow && onSelectInterval);
