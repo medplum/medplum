@@ -184,7 +184,7 @@ export function AppointmentDetails(props: AppointmentDetailsProps): JSX.Element 
     commentMaxLength,
   } = props;
   const patient = getPatientParticipant(appointment)?.actor;
-  const patientResource = useResource(patient);
+  const [patientResource] = useResource(patient);
   const [editing, setEditing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const medplum = useMedplum();

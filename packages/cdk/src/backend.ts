@@ -59,7 +59,8 @@ export class BackEnd extends Construct {
   mtlsDnsRecord?: route53.ARecord;
   regionParameter: ssm.StringParameter;
   databaseSecretsParameter: ssm.StringParameter;
-  databaseProxyEndpointParameter?: ssm.StringParameter;
+  databaseHostParameter?: ssm.StringParameter;
+  databaseSslRequireParameter?: ssm.StringParameter;
   redisSecretsParameter: ssm.StringParameter;
   botLambdaRoleParameter: ssm.StringParameter;
   workersParameter?: ssm.StringParameter;
@@ -483,6 +484,23 @@ export class BackEnd extends Construct {
       );
     }
 
+    if (config.bedrockEnabled) {
+      // Every model: which projects may use Bedrock is set per project, by the aiProvider system setting.
+      // https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html
+      // The OpenAI-format Responses API also checks InvokeModel on a Bedrock project, such as project/default.
+      this.taskRolePolicies.addStatements(
+        new iam.PolicyStatement({
+          effect: iam.Effect.ALLOW,
+          actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+          resources: [
+            'arn:aws:bedrock:*::foundation-model/*',
+            `arn:aws:bedrock:*:${accountNumber}:inference-profile/*`,
+            `arn:aws:bedrock:*:${accountNumber}:project/*`,
+          ],
+        })
+      );
+    }
+
     // Task Role
     this.taskRole = new iam.Role(this, 'TaskExecutionRole', {
       assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
@@ -596,8 +614,7 @@ export class BackEnd extends Construct {
       sslPolicy,
       config.loadBalancerLoggingPrefix,
       config.apiWafIpSetArn,
-      config.wafLogGroupName,
-      config.wafLogGroupCreate,
+      config,
       undefined,
       loadBalancingAlgorithm
     );
@@ -613,8 +630,7 @@ export class BackEnd extends Construct {
         sslPolicy,
         config.loadBalancerLoggingPrefix,
         config.mtlsWafIpSetArn,
-        config.wafLogGroupName,
-        config.wafLogGroupCreate,
+        config,
         { mutualAuthenticationMode: elbv2.MutualAuthenticationMode.PASS_THROUGH },
         loadBalancingAlgorithm
       );
@@ -699,11 +715,18 @@ export class BackEnd extends Construct {
     });
 
     if (this.rdsProxy) {
-      this.databaseProxyEndpointParameter = new ssm.StringParameter(this, 'DatabaseProxyEndpointParameter', {
+      // Override the cluster host from DatabaseSecrets so the server connects through the proxy
+      this.databaseHostParameter = new ssm.StringParameter(this, 'DatabaseHostParameter', {
         tier: ssm.ParameterTier.STANDARD,
-        parameterName: `/medplum/${name}/databaseProxyEndpoint`,
-        description: 'Database proxy endpoint',
-        stringValue: this.rdsProxy?.endpoint,
+        parameterName: `/medplum/${name}/database.host`,
+        description: 'Database host (RDS Proxy endpoint)',
+        stringValue: this.rdsProxy.endpoint,
+      });
+      this.databaseSslRequireParameter = new ssm.StringParameter(this, 'DatabaseSslRequireParameter', {
+        tier: ssm.ParameterTier.STANDARD,
+        parameterName: `/medplum/${name}/database.ssl.require`,
+        description: 'Require SSL for the RDS Proxy connection',
+        stringValue: 'true',
       });
     }
 
@@ -1016,8 +1039,7 @@ export class BackEnd extends Construct {
    * @param sslPolicy - The ELB security policy for the HTTPS listener.
    * @param loadBalancerLoggingPrefix - Optional prefix for load balancer access log object keys.
    * @param wafIpSetArn - Optional WAF IP set ARN.
-   * @param wafLogGroupName - Optional WAF log group name.
-   * @param wafLogGroupCreate - Optional WAF log group create flag.
+   * @param config - The infra config.
    * @param mutualAuthentication - Optional mutual authentication configuration for the HTTPS listener.
    * @param loadBalancingAlgorithmType - Optional target group load balancing algorithm.
    * @returns The created Application Load Balancer.
@@ -1031,8 +1053,7 @@ export class BackEnd extends Construct {
     sslPolicy: elbv2.SslPolicy,
     loadBalancerLoggingPrefix: string | undefined,
     wafIpSetArn: string | undefined,
-    wafLogGroupName: string | undefined,
-    wafLogGroupCreate: boolean | undefined,
+    config: MedplumInfraConfig,
     mutualAuthentication?: elbv2.MutualAuthentication,
     loadBalancingAlgorithmType?: elbv2.TargetGroupLoadBalancingAlgorithmType
   ): elbv2.ApplicationLoadBalancer {
@@ -1077,8 +1098,7 @@ export class BackEnd extends Construct {
       `${stackName}-${namePrefix}BackEndWAF`,
       'REGIONAL',
       wafIpSetArn,
-      wafLogGroupName,
-      wafLogGroupCreate
+      config
     );
 
     // Create an association between the load balancer and the WAF

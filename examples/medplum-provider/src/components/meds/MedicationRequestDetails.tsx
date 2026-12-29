@@ -113,8 +113,8 @@ function DetailRow(props: { label: string; children: ReactNode }): JSX.Element {
 export function MedicationRequestDetails(props: MedicationRequestDetailsProps): JSX.Element {
   const { medicationRequest, medicationOrderExtensions, onOpenInScriptSure } = props;
   const navigate = useNavigate();
-  const requesterRes = useResource(medicationRequest.requester) as Practitioner | undefined;
-  const patientRes = useResource(medicationRequest.subject) as Patient | undefined;
+  const requesterRes = useResource(medicationRequest.requester)[0] as Practitioner | undefined;
+  const patientRes = useResource(medicationRequest.subject)[0] as Patient | undefined;
 
   const pendingId = getPendingMedicationOrderId(medicationRequest, medicationOrderExtensions);
   const pendingStatus = getPendingMedicationOrderStatus(medicationRequest, medicationOrderExtensions);

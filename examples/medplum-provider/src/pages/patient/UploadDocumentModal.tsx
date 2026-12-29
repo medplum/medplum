@@ -20,7 +20,7 @@ export interface UploadDocumentModalProps {
 
 export function UploadDocumentModal({ opened, onClose, patient, onCreated }: UploadDocumentModalProps): JSX.Element {
   const medplum = useMedplum();
-  const patientResource = useResource(patient);
+  const [patientResource] = useResource(patient);
 
   const [file, setFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);

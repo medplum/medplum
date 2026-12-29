@@ -9,6 +9,7 @@
         "url": "https://www.medplum.com/activitydefinition/venipuncture",
         "name": "Venipuncture",
         "status": "active",
+        "copyright": "CPT® copyright 2026 American Medical Association. All rights reserved.",
         "kind": "ServiceRequest",
         "intent": "order",
         "extension": [
@@ -44,6 +45,7 @@
         "url": "https://www.medplum.com/chargeItemDefinition/samplevisit",
         "title": "Simple Initial Visit + Billing",
         "status": "active",
+        "copyright": "CPT® copyright 2026 American Medical Association. All rights reserved.",
         "code": {
           "coding": [
             {
@@ -154,6 +156,7 @@
           ]
         },
         "status": "active",
+        "copyright": "CPT® copyright 2026 American Medical Association. All rights reserved.",
         "title": "Comprehensive Physical Exam for New Patient",
         "action": [
           {

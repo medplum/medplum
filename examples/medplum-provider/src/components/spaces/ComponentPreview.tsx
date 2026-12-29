@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as Mantine from '@mantine/core';
 import { Alert, Box, Code, ScrollArea, Stack, Tabs } from '@mantine/core';
+import type { Reference } from '@medplum/fhirtypes';
 import type { JSX, ReactNode } from 'react';
 import { Component, useState } from 'react';
 import { LiveError, LivePreview, LiveProvider } from 'react-live';
@@ -27,10 +28,13 @@ class ComponentErrorBoundary extends Component<{ children: ReactNode }, ErrorBou
   }
 }
 
+export type ComponentPreviewTab = 'preview' | 'code' | 'resources';
+
 interface ComponentPreviewProps {
   code: string;
-  resources?: string[];
-  onResourceClick?: (ref: string) => void;
+  resources?: Reference[];
+  initialTab?: ComponentPreviewTab;
+  onResourceClick?: (ref: Reference) => void;
 }
 
 /**
@@ -95,8 +99,9 @@ function transformCode(code: string): string {
   return transformed;
 }
 
-export function ComponentPreview({ code, resources, onResourceClick }: ComponentPreviewProps): JSX.Element {
-  const [activeTab, setActiveTab] = useState<string | null>('preview');
+export function ComponentPreview(props: ComponentPreviewProps): JSX.Element {
+  const { code, resources, initialTab = 'preview', onResourceClick } = props;
+  const [activeTab, setActiveTab] = useState<string | null>(initialTab);
 
   const transformedCode = transformCode(code);
 
@@ -132,7 +137,7 @@ export function ComponentPreview({ code, resources, onResourceClick }: Component
         <Tabs.Panel value="resources" pt="md">
           <Stack gap="xs">
             {resources.map((ref) => (
-              <ResourceBox key={ref} resourceReference={ref} onClick={onResourceClick ?? (() => undefined)} />
+              <ResourceBox key={ref.reference} reference={ref} onClick={onResourceClick ?? (() => undefined)} />
             ))}
           </Stack>
         </Tabs.Panel>

@@ -25,11 +25,7 @@ export interface MedplumServerConfig {
   supportEmail: string;
   approvedSenderEmails?: string;
   database: MedplumDatabaseConfig;
-  /** @deprecated specify `database.host` and `database.ssl.require` as needed */
-  databaseProxyEndpoint?: string;
   readonlyDatabase?: MedplumDatabaseConfig;
-  /** @deprecated specify `readonlyDatabase.host` and `readonlyDatabase.ssl.require` as needed */
-  readonlyDatabaseProxyEndpoint?: string;
   redis: MedplumRedisConfig;
   /**
    * Optional separate Redis config for caching (resource cache, keyvalue store, server registry, etc.).
@@ -73,7 +69,7 @@ export interface MedplumServerConfig {
   sseCustomerKey?: string;
   botLambdaRoleArn: string;
   botLambdaLayerName: string;
-  /** Write each bot invocation's input to binary storage (e.g. S3) for debugging and analytics. Default is `true`. */
+  /** Write each bot invocation's input to binary storage (e.g. S3) for debugging and analytics. Default is `false`. */
   storeBotInput?: boolean;
   logRequests?: boolean;
   logAuditEvents?: boolean;
@@ -185,6 +181,9 @@ export interface MedplumServerConfig {
 
   /** Optional flag to enable the MCP server beta */
   mcpEnabled?: boolean;
+
+  /** Optional flag to enable the AI gateway */
+  aiGatewayEnabled?: boolean;
 
   /** Optional config for Fission.io bots */
   fission?: MedplumFissionConfig;

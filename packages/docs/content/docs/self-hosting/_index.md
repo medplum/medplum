@@ -22,11 +22,11 @@ Deploy Medplum on Amazon Web Services using our industrial-strength AWS CDK and 
 
 Deploy Medplum directly on Ubuntu servers using our official APT repository ([apt.medplum.com](https://apt.medplum.com/)). This production-ready configuration offers a streamlined installation process while maintaining full control over your infrastructure.
 
-### [Install on GCP](/docs/self-hosting/install-on-gcp) (Beta)
+### [Install on GCP](/docs/self-hosting/install-on-gcp)
 
 Deploy Medplum on Google Cloud Platform using our Terraform configurations. Validated for production use, this deployment option provides a robust foundation, but offers a less-automated setup and requires additional operational expertise.
 
-### [Install on Azure](/docs/self-hosting/install-on-azure) (Beta)
+### [Install on Azure](/docs/self-hosting/install-on-azure)
 
 Deploy Medplum on Azure using our Terraform configurations. Validated for production use, this deployment option provides a robust foundation, but offers a less-automated setup and requires additional operational expertise.
 

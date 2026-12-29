@@ -1025,6 +1025,21 @@ export function isObject(obj: unknown): obj is Record<string, unknown> {
 }
 
 /**
+ * Parses a string that holds a JSON object.
+ * @param str - The input string.
+ * @returns The parsed object, or undefined if the string is not valid JSON or does not hold an object.
+ */
+export function parseJsonObject(str: string): Record<string, unknown> | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(str);
+  } catch {
+    return undefined;
+  }
+  return isObject(value) && !Array.isArray(value) ? value : undefined;
+}
+
+/**
  * Returns true if the input array is an array of strings.
  * @param arr - Input array.
  * @returns True if the input array is an array of strings.

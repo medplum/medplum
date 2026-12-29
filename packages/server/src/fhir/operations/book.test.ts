@@ -35,7 +35,7 @@ import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import type { SystemRepository } from '../../fhir/repo';
 import type { TestProjectResult } from '../../test.setup';
-import { addTestUser, createTestProject } from '../../test.setup';
+import { addTestClient, addTestUser, createTestProject } from '../../test.setup';
 import type {
   SchedulingParametersExtension,
   SchedulingParametersExtensionExtension,
@@ -2892,8 +2892,7 @@ describe('scheduling flow integration test', () => {
 
     // The documented tenant pattern: what the user creates goes in the tenant's account,
     // and their rules only match resources in it.
-    const { accessToken, profile } = await addTestUser(project.project, {
-      resourceType: 'Practitioner',
+    const { accessToken, client } = await addTestClient(project.project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
         compartment: createReference(tenant),
@@ -2951,7 +2950,7 @@ describe('scheduling flow integration test', () => {
     expect(slots).toHaveLength(1);
     const slot = await systemRepo.readResource<Slot>('Slot', slots[0].id as string);
     expect(slot.meta?.accounts).toStrictEqual([{ reference: getReferenceString(tenant) }]);
-    expect(slot.meta?.author?.reference).toBe(getReferenceString(profile));
+    expect(slot.meta?.author?.reference).toBe(getReferenceString(client));
   });
 
   test('booking a slot as a patient who cannot read Schedule.actor', async () => {

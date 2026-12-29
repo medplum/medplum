@@ -87,7 +87,7 @@ You must be a project administrator to add secrets. In the [Medplum App](https:/
 See [Bot Secrets](/docs/bots/bot-secrets) for the same workflow described in more detail.
 
 {{< warning >}}
-If the key is missing, the `$ai` operation returns `OpenAI API key not configured in project secrets` and every Spaces turn fails. Set this before rolling Spaces out to users.
+If the key is missing, the `$ai` operation returns `No AI provider is configured for this project` and every Spaces turn fails. Set this before rolling Spaces out to users.
 {{< /warning >}}
 
 ### Request The Spaces Bots
@@ -246,7 +246,7 @@ The dropdown contents are driven by a project setting named `aiModels`, so admin
 ]
 ```
 
-When `aiModels` is unset or empty, the UI falls back to a built-in default list (see [`spaceModels.ts`](https://github.com/medplum/medplum/blob/main/examples/medplum-provider/src/utils/spaceModels.ts)). Combined with the `LLM_BASE_URL` project secret on [`$ai`](/docs/ai/ai-operation), this lets you point Spaces at a LiteLLM proxy and expose that proxy's model names to users.
+When `aiModels` is unset or empty, the UI falls back to a built-in default list (see [`spaceModels.ts`](https://github.com/medplum/medplum/blob/main/examples/medplum-provider/src/utils/spaceModels.ts)) of Claude models, which requires the [AI gateway's](/docs/ai/ai-gateway#choosing-a-provider) Bedrock provider. Projects on any other provider must set `aiModels`. Combined with the `LLM_BASE_URL` project secret on [`$ai`](/docs/ai/ai-operation), this lets you point Spaces at a LiteLLM proxy and expose that proxy's model names to users.
 
 {{< warning title="Model names must match your LiteLLM config" >}}
 When routing through a LiteLLM proxy, each `value` must exactly match a `model_name` alias defined in the proxy's `config.yaml` – that field is LiteLLM's routing key. Neither the UI nor `$ai` validates the value; an unrecognized name surfaces as a failed AI call at request time, not a save error. The `label` is cosmetic. Keep the `aiModels` list in sync with the proxy config when you add or rename models.

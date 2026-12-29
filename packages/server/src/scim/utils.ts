@@ -15,7 +15,7 @@ import { retireAllSecurityRequests } from '../auth/securityrequest';
 import { revokeUserLogins } from '../auth/setpassword';
 import { getConfig } from '../config/loader';
 import { readResourceInProjects } from '../fhir/accesspolicy';
-import { getDefaultPatientAccessPolicy } from '../fhir/default-access-policies';
+import { getDefaultAccessPolicy } from '../fhir/default-access-policies';
 import type { SystemRepository } from '../fhir/repo';
 import { patchObject } from '../util/patch';
 import type { ScimListResponse, ScimPatchRequest, ScimUser } from './types';
@@ -94,7 +94,7 @@ export async function createScimUser(
   const resourceType = getScimUserResourceType(scimUser);
 
   // inviteUser creates a Patient with no policy when the project has none. SCIM refuses that case.
-  if (resourceType === 'Patient' && !getDefaultPatientAccessPolicy(project)) {
+  if (resourceType === 'Patient' && !getDefaultAccessPolicy(project, 'Patient')) {
     throw new OperationOutcomeError(badRequest('Missing default patient access policy'));
   }
 

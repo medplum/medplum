@@ -29,7 +29,7 @@ import supertest from 'supertest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import type { SystemRepository } from '../../fhir/repo';
-import { addTestUser, createTestProject } from '../../test.setup';
+import { addTestClient, createTestProject } from '../../test.setup';
 import type { SchedulingParametersExtensionExtension } from './utils/scheduling-parameters';
 
 const app = express();
@@ -1884,6 +1884,11 @@ describe('Appointment/$find', () => {
       start: new Date('2026-03-16T00:00:00Z').toISOString(),
       end: new Date('2026-03-17T00:00:00Z').toISOString(),
     };
+    let restrictedToken: string;
+
+    beforeAll(async () => {
+      ({ accessToken: restrictedToken } = await addTestClient(project, { accessPolicy: scheduleOnlyPolicy }));
+    });
 
     function startsOf(response: { body: Bundle<Appointment> }): (string | undefined)[] {
       return (response.body.entry ?? []).map((entry) => entry.resource?.start);
@@ -1896,7 +1901,6 @@ describe('Appointment/$find', () => {
         [{ service: genericVisit, duration: 60, timezone: 'America/Phoenix', availability: monTueAvailability }],
         { actor: [createReference(practitioner)] }
       );
-      const { accessToken: restrictedToken } = await addTestUser(project, { accessPolicy: scheduleOnlyPolicy });
 
       const params = {
         ...range,
@@ -1919,7 +1923,6 @@ describe('Appointment/$find', () => {
       const schedule = await makeSchedule([{ service: officeVisit, duration: 60, availability: monTueAvailability }], {
         actor: [createReference(practitioner)],
       });
-      const { accessToken: restrictedToken } = await addTestUser(project, { accessPolicy: scheduleOnlyPolicy });
 
       const params = {
         ...range,

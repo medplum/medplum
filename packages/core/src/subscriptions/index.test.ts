@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Bundle, Communication, Parameters, Subscription, SubscriptionChannel } from '@medplum/fhirtypes';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import { WS } from 'vitest-websocket-mock';
 import type { BackgroundJobInteraction, CriteriaState, SubscriptionEventMap } from '.';
 import { resourceMatchesSubscriptionCriteria, SubscriptionEmitter, SubscriptionManager } from '.';
@@ -193,10 +193,12 @@ describe('SubscriptionManager', () => {
 
     test('should NOT throw if `wsUrl` is a VALID URL or URL string', async () => {
       const manager1 = new SubscriptionManager(medplum, 'wss://example.com/ws/subscriptions-r4');
+      onTestFinished(() => manager1.closeWebSocket());
       expect(manager1).toBeDefined();
       await wsServer.connected;
 
       const manager2 = new SubscriptionManager(medplum, new URL('wss://example.com/ws/subscriptions-r4'));
+      onTestFinished(() => manager2.closeWebSocket());
       expect(manager2).toBeDefined();
       await wsServer.connected;
     });
@@ -760,6 +762,7 @@ describe('SubscriptionManager', () => {
     test('should always get the same emitter', async () => {
       const wsServer = new WS('wss://example.com/ws/subscriptions-r4');
       const manager = new SubscriptionManager(medplum, 'wss://example.com/ws/subscriptions-r4');
+      onTestFinished(() => manager.closeWebSocket());
       await wsServer.connected;
       expect(manager.getMasterEmitter()).toStrictEqual(manager.getMasterEmitter());
 
@@ -869,8 +872,8 @@ describe('SubscriptionManager', () => {
       const originalWarn = console.warn;
       console.warn = vi.fn();
 
-      // @ts-expect-error We don't use defaultManager
-      const _manager = new SubscriptionManager(medplum, 'wss://example.com/ws/subscriptions-r4');
+      const manager = new SubscriptionManager(medplum, 'wss://example.com/ws/subscriptions-r4');
+      onTestFinished(() => manager.closeWebSocket());
       await wsServer.connected;
 
       const timestamp = new Date().toISOString();
@@ -1099,6 +1102,7 @@ describe('SubscriptionManager', () => {
       const manager = new SubscriptionManager(medplum, 'wss://example.com/ws/subscriptions-r4', {
         pingIntervalMs: 500,
       });
+      onTestFinished(() => manager.closeWebSocket());
       const receivedEvent1Promise = new Promise<SubscriptionEventMap['open']>((resolve) => {
         manager.getMasterEmitter().addEventListener('open', (event) => {
           resolve(event);
@@ -1136,6 +1140,7 @@ describe('SubscriptionManager', () => {
       const manager = new SubscriptionManager(medplum, 'wss://example.com/ws/subscriptions-r4', {
         pingIntervalMs: 500,
       });
+      onTestFinished(() => manager.closeWebSocket());
       const receivedEvent1Promise = new Promise<SubscriptionEventMap['open']>((resolve) => {
         manager.getMasterEmitter().addEventListener('open', (event) => {
           resolve(event);

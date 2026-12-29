@@ -24,7 +24,7 @@ export interface ClaimSubmittedPanelProps {
 export const ClaimSubmittedPanel = (props: ClaimSubmittedPanelProps): JSX.Element | null => {
   const { claimResponse, exportMenu } = props;
   const medplum = useMedplum();
-  const claimResponseResource = useResource(claimResponse);
+  const [claimResponseResource] = useResource(claimResponse);
   // Only look up the bot; if it isn't deployed in this project the button never renders.
   const [candidUrlBot] = useSearchOne('Bot', {
     identifier: `${CANDID_CLAIM_URL_BOT_IDENTIFIER.system}|${CANDID_CLAIM_URL_BOT_IDENTIFIER.value}`,

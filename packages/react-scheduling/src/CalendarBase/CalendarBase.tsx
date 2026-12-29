@@ -45,6 +45,7 @@ import classes from './CalendarBase.module.css';
 import {
   availableTimeToBusinessHoursEntry,
   filterBookedSlots,
+  overlapsAny,
   SLOT_DURATION_MINUTES,
   splitAtMidnight,
 } from './CalendarBase.utils';
@@ -61,6 +62,8 @@ export interface FhirEventSource {
   interactive?: boolean;
   /** Names each of the source's appointments in place of its patient. */
   label?: string;
+  /** Among events at the same time, a source with a higher number is laid out further right. Defaults to 0. */
+  columnOrder?: number;
 }
 
 export type ExtendedEvent = (
@@ -149,6 +152,10 @@ function renderDayHeaderContent(info: DayHeaderInfo): JSX.Element {
 const SLOT_DURATION = { minutes: SLOT_DURATION_MINUTES };
 
 const VIEWS = {
+  // FullCalendar's default order, after `columnOrder`. Month view keeps the default, listing a day by time.
+  timeGrid: {
+    eventOrder: 'columnOrder,start,-duration,allDay,title',
+  },
   timeGridWeekdays: {
     type: 'timeGridWeek',
     weekends: false,
@@ -240,8 +247,9 @@ export interface CalendarBaseProps extends Omit<
   availableTime?: HealthcareServiceAvailableTime[];
   /**
    * Stretches of time shaded behind the events, such as when a visit could be booked. Drawn as given, so
-   * the caller merges any that overlap. Not drawn in month view. A new array redraws the shading, so keep
-   * the same one between renders.
+   * the caller merges any that overlap. Events with shading behind them are narrowed, so some of it shows
+   * beside them. Not drawn in month view. A new array redraws the shading, so keep the same one between
+   * renders.
    */
   shading?: readonly DateTimeRange[];
   /** A Mantine theme color such as `teal` or `teal.3`, or any CSS color. Defaults to gray. */
@@ -323,15 +331,17 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
   const fhirEventSources = useMemo(
     () =>
       props.eventSources.map((fhirSource): EventSourceInput => {
-        const { schedule, slots, appointments, interactive, label, ...source } = fhirSource;
+        const { schedule, slots, appointments, interactive, label, columnOrder = 0, ...source } = fhirSource;
         const filteredSlots = filterBookedSlots(slots, appointments);
 
         const appointmentExtra = {
           interactive: interactive ?? Boolean(props.onSelectAppointment || props.onDoubleClickAppointment),
+          columnOrder,
         };
 
         const slotExtra = {
           interactive: interactive ?? Boolean(props.onSelectSlot || props.onDoubleClickSlot),
+          columnOrder,
           display: viewType === 'dayGridMonth' ? 'none' : 'auto', // Hide slots in month view
         };
 
@@ -475,6 +485,12 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
 
   const shadingHoverProps = useShadingHover(shadingOnShow, onHoverShading);
 
+  const isOverShading = (event: EventApi): boolean => {
+    const { start, end } = event;
+    const isShading = (event.extendedProps as ExtendedEvent).type === 'shading';
+    return !!shadingOnShow && !isShading && !!start && !!end && overlapsAny({ start, end }, shadingOnShow);
+  };
+
   return (
     <div data-testid="calendar" className={cx(classes.wrapper, className)} {...shadingHoverProps}>
       <Group justify="space-between" pb="sm">
@@ -599,6 +615,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
             // Judged when the event is drawn, so one that ends while on show stays unmarked until redrawn.
             past: !!evt.event.end && evt.event.end.getTime() <= Date.now(),
             selected: evt.event.id === selectedId,
+            [classes.overShading]: isOverShading(evt.event),
           })
         }
         eventTimeClass={cx(props.eventTimeClass, classes.eventTime)}
@@ -608,7 +625,8 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         backgroundEventInnerClass={cx(props.backgroundEventInnerClass, classes.backgroundEventInner)}
         listItemEventBeforeClass={cx(props.listItemEventBeforeClass, classes.listItemEventBefore)}
         nonBusinessHoursClass={cx(props.nonBusinessHoursClass, classes.nonBusinessHours)}
-        dayLaneClass={cx(props.dayLaneClass, selectable && classes.clickable)}
+        dayLaneClass={cx(props.dayLaneClass, classes.dayLane, selectable && classes.clickable)}
+        dayLaneInnerClass={cx(props.dayLaneInnerClass, classes.dayLaneInner)}
         dayCellClass={cx(props.dayCellClass, selectable && classes.clickable)}
         highlightClass={cx(props.highlightClass, classes.selectedRange)}
       />

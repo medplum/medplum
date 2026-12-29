@@ -97,7 +97,8 @@ function buildOutputPropertyFields(resourceType: string, fields: GraphQLFieldCon
     };
   }
 
-  for (const [key, elementDefinition] of Object.entries(schema.elements)) {
+  for (const key of schema.elementKeys ?? Object.keys(schema.elements)) {
+    const elementDefinition = schema.elements[key];
     for (const type of elementDefinition.type as ElementDefinitionType[]) {
       buildOutputPropertyField(fields, key, elementDefinition, type);
     }
@@ -166,8 +167,9 @@ function buildListPropertyFieldArgs(fieldTypeName: string): GraphQLFieldConfigAr
 
     // Add all "string" and "code" properties as arguments
     const fieldTypeSchema = tryGetDataType(fieldTypeName);
-    if (fieldTypeSchema?.elements) {
-      for (const [fieldKey, fieldElementDefinition] of Object.entries(fieldTypeSchema.elements)) {
+    if (fieldTypeSchema) {
+      for (const fieldKey of fieldTypeSchema.elementKeys ?? Object.keys(fieldTypeSchema.elements)) {
+        const fieldElementDefinition = fieldTypeSchema.elements[fieldKey];
         for (const type of fieldElementDefinition.type) {
           buildListPropertyFieldArg(fieldArgs, fieldKey, fieldElementDefinition, type);
         }

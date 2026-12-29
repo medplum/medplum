@@ -390,9 +390,9 @@ describe('New user', () => {
             recaptchaSecretKey,
           },
         ],
-        defaultPatientAccessPolicy: {
-          reference: 'AccessPolicy/' + randomUUID(),
-        },
+        defaultAccessPolicies: [
+          { profileType: 'Patient', accessPolicy: { reference: 'AccessPolicy/' + randomUUID() } },
+        ],
       });
       return project;
     });

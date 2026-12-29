@@ -467,7 +467,7 @@ describe('EncounterCoverageEligibilityModal', () => {
       });
       expect(screen.getByRole('button', { name: 'Check Eligibility' })).toBeDisabled();
 
-      await act(async () => resolveOrganization(TestOrganization as Organization));
+      await act(async () => resolveOrganization(TestOrganization));
       await waitFor(() => {
         expect(screen.getByRole('button', { name: 'Check Eligibility' })).toBeEnabled();
       });

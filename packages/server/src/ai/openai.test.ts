@@ -6,6 +6,8 @@ import { vi } from 'vitest';
 import { loadTestConfig } from '../config/loader';
 import type { AiContext } from './openai';
 import { callOpenAi, selectApi, streamOpenAi } from './openai';
+import { getAiProvider } from './provider';
+import type { OpenAiTransport } from './types';
 
 /** The event `streamOpenAi` reports, derived so the provider need not export the type. */
 type StreamEvent = Parameters<Parameters<typeof streamOpenAi>[1]>[0];
@@ -13,8 +15,10 @@ type StreamEvent = Parameters<Parameters<typeof streamOpenAi>[1]>[0];
 const baseContext: AiContext = {
   messages: [{ role: 'user', content: 'Find Frodo' }],
   model: 'gpt-4',
-  apiKey: 'sk-test-key',
-  baseUrl: 'https://api.openai.com/v1',
+  transport: getAiProvider({
+    resourceType: 'Project',
+    secret: [{ name: 'OPENAI_API_KEY', valueString: 'sk-test-key' }],
+  })?.openai as OpenAiTransport,
 };
 
 const fhirTools = [
@@ -194,7 +198,7 @@ describe('OpenAI provider', () => {
       ]);
     });
 
-    test('Throws with statusCode on a non-ok response', async () => {
+    test('Throws with the status on a non-ok response', async () => {
       global.fetch = vi.fn().mockResolvedValue({
         ok: false,
         status: 429,
@@ -213,7 +217,7 @@ describe('OpenAI provider', () => {
         json: vi.fn().mockResolvedValue({ error: { message: 'Rate limit reached' } }),
       });
       // The status is surfaced for callers that map it onto an HTTP response
-      await expect(callOpenAi(baseContext)).rejects.toMatchObject({ statusCode: 429 });
+      await expect(callOpenAi(baseContext)).rejects.toMatchObject({ status: 429 });
     });
   });
 
@@ -340,7 +344,7 @@ describe('OpenAI provider', () => {
       expect(await collectEvents([])).toStrictEqual([]);
     });
 
-    test('Throws with statusCode on a non-ok response', async () => {
+    test('Throws with the status on a non-ok response', async () => {
       global.fetch = vi.fn().mockResolvedValue({
         ok: false,
         status: 401,

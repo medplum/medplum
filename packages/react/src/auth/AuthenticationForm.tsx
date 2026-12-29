@@ -69,7 +69,7 @@ export function EmailForm(props: EmailFormProps): JSX.Element {
       };
       let url: string;
       try {
-        url = (await medplum.post('auth/external/start', loginRequest)).url;
+        url = (await medplum.post<{ url: string }>('auth/external/start', loginRequest)).url;
       } catch (err) {
         // Servers without auth/external/start take the login request as JSON state
         if (!(err instanceof OperationOutcomeError && isNotFound(err.outcome))) {

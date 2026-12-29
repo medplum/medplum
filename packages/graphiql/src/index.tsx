@@ -71,7 +71,7 @@ async function fetcher(params: FetcherParams): Promise<SyncExecutionResult> {
       return (await fetch(config)).json();
     }
   }
-  return medplum.graphql(params.query, params.operationName, params.variables);
+  return medplum.graphql<SyncExecutionResult>(params.query, params.operationName, params.variables);
 }
 
 const medplumPlugin: GraphiQLPlugin = {

@@ -237,14 +237,22 @@ describe('Infra', () => {
   });
 
   test('RDS proxy', async () => {
-    const filename = await writeConfig('./medplum.rdsproxy.config.json', {
+    const config = await normalizeInfraConfig({
       ...baseConfig,
       stackName: 'MedplumRdsProxyStack',
       rdsProxyEnabled: true,
-    });
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
 
-    await expect(main({ config: filename })).resolves.not.toThrow();
-    await unlink(filename);
+    // The server reads these parameters and connects through the proxy
+    template.hasResourceProperties('AWS::SSM::Parameter', {
+      Name: Match.stringLikeRegexp('/database\\.host$'),
+      Value: { 'Fn::GetAtt': [Match.stringLikeRegexp('DatabaseProxy'), 'Endpoint'] },
+    });
+    template.hasResourceProperties('AWS::SSM::Parameter', {
+      Name: Match.stringLikeRegexp('/database\\.ssl\\.require$'),
+      Value: 'true',
+    });
   });
 
   test('Existing signing key', async () => {
@@ -631,6 +639,36 @@ describe('Infra', () => {
     await unlink(filename);
   });
 
+  test('Bedrock grants the server invoke permissions', async () => {
+    const sourceConfig = {
+      ...baseConfig,
+      stackName: 'MedplumBedrockStack',
+      bedrockEnabled: true,
+    } as unknown as MedplumSourceInfraConfig;
+    const config = await normalizeInfraConfig(sourceConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    template.hasResourceProperties('AWS::IAM::Role', {
+      Description: 'Medplum Server Task Execution Role',
+      Policies: Match.arrayWith([
+        Match.objectLike({
+          PolicyDocument: Match.objectLike({
+            Statement: Match.arrayWith([
+              Match.objectLike({
+                Action: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+                Resource: [
+                  Match.stringLikeRegexp('foundation-model/\\*$'),
+                  Match.stringLikeRegexp('inference-profile/\\*$'),
+                  Match.stringLikeRegexp('project/\\*$'),
+                ],
+              }),
+            ]),
+          }),
+        }),
+      ]),
+    });
+  });
+
   test.each([false, true])('GuardDuty (on-demand only %s) grants the server scan permissions', async (onDemandOnly) => {
     const sourceConfig = {
       ...baseConfig,
@@ -791,6 +829,101 @@ describe('Infra', () => {
         expect.stringMatching(/^BackEndVPCPrivateSubnet2Subnet/),
       ]);
     }
+  });
+
+  test('wafBlockRules and wafBlockedIpAddresses', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumWafBlockStack',
+      wafBlockRules: ['AWSManagedRulesAmazonIpReputationList'],
+      wafBlockedIpAddresses: ['203.0.113.4', '198.51.100.0/24', '2001:db8::1'],
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    template.hasResourceProperties('AWS::WAFv2::IPSet', {
+      Name: 'MedplumWafBlockStack-BackEndWAF-BlockedIPv4',
+      Scope: 'REGIONAL',
+      IPAddressVersion: 'IPV4',
+      Addresses: ['203.0.113.4/32', '198.51.100.0/24'],
+    });
+    template.hasResourceProperties('AWS::WAFv2::IPSet', {
+      Name: 'MedplumWafBlockStack-FrontEndWAF-BlockedIPv6',
+      Scope: 'CLOUDFRONT',
+      IPAddressVersion: 'IPV6',
+      Addresses: ['2001:db8::1/128'],
+    });
+
+    const webAcls = Object.values(template.findResources('AWS::WAFv2::WebACL'));
+    expect(webAcls).toHaveLength(3);
+    for (const webAcl of webAcls) {
+      const rules = webAcl.Properties.Rules as Record<string, any>[];
+      expect(rules[0]).toMatchObject({ Name: 'IPBlockListIPv4Rule', Priority: 1, Action: { Block: {} } });
+      expect(rules[1]).toMatchObject({ Name: 'IPBlockListIPv6Rule', Priority: 2, Action: { Block: {} } });
+      expect(rules.find((r) => r.Name === 'AWS-AWSManagedRulesAmazonIpReputationList')?.OverrideAction).toStrictEqual({
+        None: {},
+      });
+      expect(rules.find((r) => r.Name === 'AWSManagedRulesAnonymousIpList')?.OverrideAction).toStrictEqual({
+        Count: {},
+      });
+    }
+  });
+
+  test('wafLogFilterLabels', async () => {
+    const config = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumWafLogFilterStack',
+      mtlsDomainName: 'mtls.medplum.com',
+      mtlsSslCertArn: 'arn:aws:acm:us-east-1:647991932601:certificate/19d85245-0a1d-4bf5-9789-23082b1a15fc',
+      wafLogGroupName: 'aws-waf-logs-medplum',
+      wafLogGroupCreate: true,
+      wafLogFilterLabels: ['awswaf:managed:aws:anonymous-ip-list:AnonymousIPList'],
+    } as unknown as MedplumSourceInfraConfig);
+    const template = Template.fromStack(new MedplumStack(new App(), config).primaryStack);
+
+    expect(
+      Object.keys(
+        template.findResources('AWS::Logs::LogGroup', { Properties: { LogGroupName: 'aws-waf-logs-medplum' } })
+      )
+    ).toStrictEqual([expect.stringMatching(/^BackEndWAFLogs/)]);
+    template.resourceCountIs('AWS::WAFv2::LoggingConfiguration', 4);
+    for (const logging of Object.values(template.findResources('AWS::WAFv2::LoggingConfiguration'))) {
+      const destination = JSON.stringify(logging.Properties.LogDestinationConfigs);
+      expect(destination).toContain(':log-group:aws-waf-logs-medplum"');
+      expect(logging.DependsOn).toContainEqual(expect.stringMatching(/^BackEndWAFLogs/));
+    }
+    template.allResourcesProperties('AWS::WAFv2::LoggingConfiguration', {
+      LoggingFilter: {
+        DefaultBehavior: 'DROP',
+        Filters: [
+          {
+            Behavior: 'KEEP',
+            Requirement: 'MEETS_ANY',
+            Conditions: [
+              { ActionCondition: { Action: 'BLOCK' } },
+              { LabelNameCondition: { LabelName: 'awswaf:managed:aws:anonymous-ip-list:AnonymousIPList' } },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  test('Invalid WAF block config', async () => {
+    const unknownRule = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumWafUnknownRuleStack',
+      wafBlockRules: ['NotARuleGroup'],
+    } as unknown as MedplumSourceInfraConfig);
+    expect(() => new MedplumStack(new App(), unknownRule)).toThrow('Unknown wafBlockRules: NotARuleGroup');
+
+    const labelsWithoutLogGroup = await normalizeInfraConfig({
+      ...baseConfig,
+      stackName: 'MedplumWafLabelsWithoutLogGroupStack',
+      wafLogFilterLabels: ['awswaf:managed:aws:anonymous-ip-list:AnonymousIPList'],
+    } as unknown as MedplumSourceInfraConfig);
+    expect(() => new MedplumStack(new App(), labelsWithoutLogGroup)).toThrow(
+      'wafLogFilterLabels requires wafLogGroupName'
+    );
   });
 
   test('No storage lifecycle rules without storageBotInputExpirationDays', async () => {

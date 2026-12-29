@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { badRequest, isObject, OperationOutcomeError } from '@medplum/core';
+import { isObject } from '@medplum/core';
 import { getLogger } from '../logger';
-import { safeFetch } from '../util/url';
+import type { OpenAiTransport } from './types';
+import { AiUpstreamError } from './types';
 
 /**
  * The OpenAI provider.
@@ -28,12 +29,12 @@ import { safeFetch } from '../util/url';
 export type AiApi = 'chat' | 'responses';
 
 /**
- * What a caller asks the model to do, plus the credentials to do it with.
+ * What a caller asks the model to do, plus the transport to send it with.
  *
  * `messages` and `tools` are forwarded to the provider verbatim, so they stay `unknown[]`
- * instead of restating OpenAI's request schema here. Credentials travel with each request
- * rather than in a module singleton, because they come from `Project.secret` and therefore
- * differ between projects on the same server.
+ * instead of restating OpenAI's request schema here. The transport travels with each request
+ * rather than in a module singleton, because it comes from the project's AI provider and
+ * therefore differs between projects on the same server.
  */
 export interface AiContext {
   readonly messages: unknown[];
@@ -53,9 +54,8 @@ export interface AiContext {
    * lack a Responses endpoint working.
    */
   readonly api?: AiApi;
-  readonly apiKey: string;
-  /** Base URL of the provider's API, with no trailing slash. */
-  readonly baseUrl: string;
+  /** Sends the request to the project's AI provider, with its credentials. */
+  readonly transport: OpenAiTransport;
 }
 
 /**
@@ -308,25 +308,7 @@ function buildResponsesRequestBody(context: AiContext, stream: boolean): Record<
 async function postRequest(context: AiContext, api: AiApi, stream: boolean): Promise<Response> {
   const path = api === 'responses' ? '/responses' : '/chat/completions';
   const body = api === 'responses' ? buildResponsesRequestBody(context, stream) : buildChatRequestBody(context, stream);
-  try {
-    return await safeFetch(`${context.baseUrl}${path}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${context.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-  } catch (err) {
-    const cause = (err as Error).cause;
-    getLogger().warn('AI request could not be sent', {
-      name: (err as Error).name,
-      code: isObject(cause) ? cause.code : undefined,
-    });
-    throw new OperationOutcomeError(
-      badRequest('Request could not be sent - check the OPENAI_API_KEY and LLM_BASE_URL project secrets')
-    );
-  }
+  return context.transport.post(path, JSON.stringify(body));
 }
 
 /**
@@ -335,18 +317,17 @@ async function postRequest(context: AiContext, api: AiApi, stream: boolean): Pro
  * Both transports need this. A streaming request that skips the check reads an error body that
  * contains no `data:` lines, so it emits nothing and looks like an empty but successful answer.
  * @param response - The provider's response
- * @throws An error carrying the HTTP status, for callers that map it onto their own response
+ * @throws An `AiUpstreamError` carrying the HTTP status, for callers that map it onto their own response
  */
 async function throwIfNotOk(response: Response): Promise<void> {
   if (response.ok) {
     return;
   }
   const errorData = await response.json().catch(() => ({}));
-  const error = new Error(
+  throw new AiUpstreamError(
+    response.status,
     `OpenAI API error: ${response.status} ${response.statusText} - ${errorData?.error?.message || 'Unknown error'}`
   );
-  (error as Error & { statusCode: number }).statusCode = response.status;
-  throw error;
 }
 
 /**

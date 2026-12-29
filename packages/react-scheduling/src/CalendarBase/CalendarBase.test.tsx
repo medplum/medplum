@@ -870,6 +870,31 @@ describe('CalendarBase', () => {
       expect(onHoverShading.mock.calls).toEqual([[at(2, 21)], [at(3, 1)]]);
     });
 
+    test('marks the appointments and slots with shading behind them, until the shading is removed', () => {
+      const appointment = (id: string, start: Date, end: Date): Appointment =>
+        createAppointment({ id, start: start.toISOString(), end: end.toISOString() });
+      const slot = createSlot({ status: 'busy', start: at(2, 11).toISOString(), end: at(2, 11, 30).toISOString() });
+      const eventSources = [
+        {
+          appointments: [
+            appointment('partly', at(2, 9, 30), at(2, 10, 30)),
+            appointment('touching', at(2, 12), at(2, 13)),
+            appointment('another-day', at(3, 10), at(3, 11)),
+          ],
+          slots: [slot],
+        },
+      ];
+      const { container, rerender } = setup({ eventSources, initialDate, shading: [morning] });
+      const marked = (selector: string): boolean[] =>
+        [...container.querySelectorAll(selector)].map((event) => event.classList.contains('overShading'));
+
+      expect(marked('.appointment')).toEqual([true, false, false]);
+      expect(marked('.slot')).toEqual([true]);
+
+      rerender(<CalendarBase eventSources={eventSources} initialDate={initialDate} />);
+      expect(marked('.appointment, .slot')).toEqual([false, false, false, false]);
+    });
+
     test('opens nothing on a click or double click', async () => {
       const handlers = {
         onSelectAppointment: vi.fn(),

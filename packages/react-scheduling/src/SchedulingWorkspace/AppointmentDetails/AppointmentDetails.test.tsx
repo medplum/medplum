@@ -741,6 +741,12 @@ describe('AppointmentDetails editing', () => {
     return screen.getByRole('button', { name: 'Save Changes' });
   }
 
+  /** Swaps the procedure code on file for another: a row takes one code, so the first comes out. */
+  async function replaceProcedureCode(): Promise<void> {
+    await removePill(codePill(ProcedureCodes[0]));
+    await enterCode(/procedure code/i, ProcedureCodes[1]);
+  }
+
   async function clickSave(): Promise<void> {
     await act(async () => {
       fireEvent.click(saveButton());
@@ -762,7 +768,7 @@ describe('AppointmentDetails editing', () => {
   test('asks for what the visit type asked for, filled with what is on file', async () => {
     await renderEditable(AUTHORIZED_APPOINTMENT);
 
-    expect(await screen.findByRole('searchbox', { name: /procedure code/i })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Procedure codes' })).toBeInTheDocument();
     expect(hasPill(codePill(ProcedureCodes[0]))).toBe(true);
     expect(hasPill(codePill(DiagnosisCodes[0]))).toBe(true);
     expect(medicalNecessityBox()).toBeChecked();
@@ -793,7 +799,7 @@ describe('AppointmentDetails editing', () => {
 
   test('offers no save until something changes, nor while a required field is empty', async () => {
     await renderEditable(AUTHORIZED_APPOINTMENT);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     expect(saveButton()).toBeDisabled();
 
@@ -810,7 +816,7 @@ describe('AppointmentDetails editing', () => {
     const onUpdated = vi.fn();
     await medplum.createResource(AUTHORIZED_APPOINTMENT);
     await renderEditable(AUTHORIZED_APPOINTMENT, onUpdated);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     await addRow('procedure');
     await enterCode(/procedure 2/i, ProcedureCodes[1]);
@@ -844,7 +850,7 @@ describe('AppointmentDetails editing', () => {
     };
     await medplum.createResource(appointment);
     await renderEditable(appointment);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     expect(hasPill('INF-1')).toBe(true);
     expect(saveButton()).toBeDisabled();
@@ -868,7 +874,7 @@ describe('AppointmentDetails editing', () => {
     };
     await medplum.createResource(appointment);
     await renderEditable(appointment);
-    await screen.findByRole('searchbox', { name: /procedure 1/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     await removePill('INF-1');
     await act(async () => {
@@ -888,7 +894,7 @@ describe('AppointmentDetails editing', () => {
     };
     await medplum.createResource(unconfirmed);
     await renderEditable(unconfirmed);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     expect(medicalNecessityBox()).not.toBeChecked();
     // Required, as at booking.
@@ -904,8 +910,8 @@ describe('AppointmentDetails editing', () => {
 
   test('offers no save once medical necessity is unticked', async () => {
     await renderEditable(AUTHORIZED_APPOINTMENT);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
-    await enterCode(/procedure code/i, ProcedureCodes[1]);
+    await screen.findByRole('group', { name: 'Procedure codes' });
+    await replaceProcedureCode();
     expect(saveButton()).toBeEnabled();
     expect(screen.queryByText('Before you can save')).not.toBeInTheDocument();
 
@@ -938,7 +944,7 @@ describe('AppointmentDetails editing', () => {
     await medplum.createResource(appointment);
     await renderEditable(appointment);
 
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
     expect(screen.queryByRole('searchbox', { name: /diagnosis code/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: /medical necessity/i })).not.toBeInTheDocument();
 
@@ -961,7 +967,7 @@ describe('AppointmentDetails editing', () => {
     };
     await medplum.createResource(bare);
     await renderEditable(bare);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     expect(hasPill(codePill(ProcedureCodes[0]))).toBe(false);
     expect(medicalNecessityBox()).not.toBeChecked();
@@ -1025,8 +1031,8 @@ describe('AppointmentDetails editing', () => {
   test('discards unsaved changes when editing is cancelled', async () => {
     const update = vi.spyOn(medplum, 'updateResource');
     await renderEditable(AUTHORIZED_APPOINTMENT);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
-    await enterCode(/procedure code/i, ProcedureCodes[1]);
+    await screen.findByRole('group', { name: 'Procedure codes' });
+    await replaceProcedureCode();
 
     expect(screen.getByRole('heading', { name: 'Edit appointment' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Back to Appointment Details' }));
@@ -1034,7 +1040,7 @@ describe('AppointmentDetails editing', () => {
     expect(update).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
     expect(hasPill(codePill(ProcedureCodes[1]))).toBe(false);
     expect(saveButton()).toBeDisabled();
   });
@@ -1042,9 +1048,9 @@ describe('AppointmentDetails editing', () => {
   test('shows a refused save and keeps what was entered', async () => {
     vi.spyOn(medplum, 'updateResource').mockRejectedValue(new Error('Precondition failed'));
     await renderEditable(AUTHORIZED_APPOINTMENT);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
-    await enterCode(/procedure code/i, ProcedureCodes[1]);
+    await replaceProcedureCode();
     await clickSave();
 
     expect(await screen.findByText('Precondition failed')).toBeInTheDocument();
@@ -1056,7 +1062,7 @@ describe('AppointmentDetails editing', () => {
     const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
     const update = vi.spyOn(medplum, 'updateResource');
     await renderEditable(loaded);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
     await clickSave();
@@ -1072,7 +1078,7 @@ describe('AppointmentDetails editing', () => {
   async function saveOverNewerVersion(): Promise<{ loaded: WithId<Appointment>; written: WithId<Appointment> }> {
     const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
     await renderEditable(loaded);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     // As an integration writes back its external system's identifier, seconds after booking.
     const written = await medplum.updateResource({

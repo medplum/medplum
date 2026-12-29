@@ -66,7 +66,14 @@ export class GoogleCloudStorage extends BaseBinaryStorage {
   async copyFile(sourceKey: string, destinationKey: string): Promise<void> {
     const sourceFile = this.bucket.file(sourceKey);
     const destinationFile = this.bucket.file(destinationKey);
-    await sourceFile.copy(destinationFile);
+    try {
+      await sourceFile.copy(destinationFile);
+    } catch (err) {
+      // Source and destination share a bucket, so 404 means the source object is missing
+      if (!(err instanceof Error && 'code' in err && err.code === 404)) {
+        throw err;
+      }
+    }
   }
 
   async getPresignedUrl(binary: Binary, opts?: PresignedUrlOptions): Promise<string> {

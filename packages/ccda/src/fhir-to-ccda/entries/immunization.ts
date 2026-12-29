@@ -16,12 +16,13 @@ import {
 
 export function createImmunizationEntry(converter: FhirToCcdaConverter, immunization: Immunization): CcdaEntry {
   const manufacturer = immunization?.manufacturer;
+  const negated = immunization.status === 'not-done';
   const result = {
     substanceAdministration: [
       {
         '@_classCode': 'SBADM',
         '@_moodCode': 'EVN',
-        '@_negationInd': 'false',
+        '@_negationInd': negated ? 'true' : 'false',
         templateId: [
           { '@_root': OID_IMMUNIZATION_ACTIVITY },
           { '@_root': OID_IMMUNIZATION_ACTIVITY, '@_extension': '2015-08-01' },
@@ -29,7 +30,9 @@ export function createImmunizationEntry(converter: FhirToCcdaConverter, immuniza
         id: mapIdentifiers(immunization.id, immunization.identifier),
         text: createTextFromExtensions(immunization.extension),
         statusCode: {
-          '@_code': IMMUNIZATION_STATUS_MAPPER.mapFhirToCcdaWithDefault(immunization.status, 'completed'),
+          '@_code': negated
+            ? 'completed'
+            : IMMUNIZATION_STATUS_MAPPER.mapFhirToCcdaWithDefault(immunization.status, 'completed'),
         },
         effectiveTime: [{ '@_value': mapFhirToCcdaDate(immunization.occurrenceDateTime) }],
         consumable: {

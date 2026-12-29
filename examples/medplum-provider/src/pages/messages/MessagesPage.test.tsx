@@ -84,7 +84,7 @@ describe('MessagesPage', () => {
       data: {
         thread_comm123: [lastMessage],
       },
-    } as any);
+    });
 
     vi.spyOn(medplum, 'readResource').mockResolvedValue(mockCommunication as WithId<Communication>);
 
@@ -138,7 +138,7 @@ describe('MessagesPage', () => {
       data: {
         thread_comm123: [],
       },
-    } as any);
+    });
 
     vi.spyOn(medplum, 'readResource').mockResolvedValue(mockCommunication as WithId<Communication>);
 

@@ -96,18 +96,22 @@ export type ResourceCacheWrite =
  * @param shardId - The shard holding the resource.
  * @param options - Optional write options.
  * @param options.force - Create the entry even if it does not already exist.
+ * @param options.content - The resource already serialized with `stringify()`, to avoid serializing it again.
  * @returns The cache write.
  */
 export function buildResourceCacheSet(
   resource: WithId<Resource>,
   shardId: string,
-  options?: { force?: boolean }
+  options?: { force?: boolean; content?: string }
 ): ResourceCacheWrite {
+  const content = options?.content ?? stringify(resource);
+  // Always has shardId, so never `{}`; splice the resource in as the first key
+  const rest = stringify({ projectId: resource.meta?.project, shardId: normalizeShardId(shardId) });
   return {
     kind: 'set',
     resourceType: resource.resourceType,
     key: getResourceCacheKey(resource.resourceType, resource.id),
-    value: stringify({ resource, projectId: resource.meta?.project, shardId: normalizeShardId(shardId) }),
+    value: `{"resource":${content},${rest.slice(1)}`,
     force: options?.force ?? false,
   };
 }

@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Based on https://gist.github.com/statik/f1ac9d6227d98d30c7a7cec0c83f4e64
 
-import { aws_logs as logs, aws_wafv2 as wafv2 } from 'aws-cdk-lib';
+import type { MedplumInfraConfig } from '@medplum/core';
+import { ArnFormat, aws_logs as logs, Stack, aws_wafv2 as wafv2 } from 'aws-cdk-lib';
 import type { Construct } from 'constructs';
+
+// One WAF log group per stack, created under the first construct that needs it to keep its logical ID stable
+const wafLogGroups = new WeakMap<Stack, logs.LogGroup>();
 
 const awsManagedRules: wafv2.CfnWebACL.RuleProperty[] = [
   // Common Rule Set aligns with major portions of OWASP Core Rule Set
@@ -43,9 +47,6 @@ const awsManagedRules: wafv2.CfnWebACL.RuleProperty[] = [
         ],
       },
     },
-    overrideAction: {
-      count: {},
-    },
     visibilityConfig: {
       sampledRequestsEnabled: true,
       cloudWatchMetricsEnabled: true,
@@ -61,11 +62,7 @@ const awsManagedRules: wafv2.CfnWebACL.RuleProperty[] = [
       managedRuleGroupStatement: {
         vendorName: 'AWS',
         name: 'AWSManagedRulesAmazonIpReputationList',
-        excludedRules: [{ name: 'AWSManagedIPReputationList' }, { name: 'AWSManagedReconnaissanceList' }],
       },
-    },
-    overrideAction: {
-      count: {},
     },
     visibilityConfig: {
       sampledRequestsEnabled: true,
@@ -82,9 +79,6 @@ const awsManagedRules: wafv2.CfnWebACL.RuleProperty[] = [
       sampledRequestsEnabled: true,
       cloudWatchMetricsEnabled: true,
       metricName: 'AWSManagedRulesSQLiRuleSet',
-    },
-    overrideAction: {
-      count: {},
     },
     statement: {
       managedRuleGroupStatement: {
@@ -111,9 +105,6 @@ const awsManagedRules: wafv2.CfnWebACL.RuleProperty[] = [
       cloudWatchMetricsEnabled: true,
       metricName: 'AWSManagedRuleLinux',
     },
-    overrideAction: {
-      count: {},
-    },
     statement: {
       managedRuleGroupStatement: {
         vendorName: 'AWS',
@@ -132,9 +123,6 @@ const awsManagedRules: wafv2.CfnWebACL.RuleProperty[] = [
       cloudWatchMetricsEnabled: true,
       metricName: 'AWSManagedRulesAnonymousIpList',
     },
-    overrideAction: {
-      count: {},
-    },
     statement: {
       managedRuleGroupStatement: {
         vendorName: 'AWS',
@@ -149,11 +137,34 @@ const awsManagedRules: wafv2.CfnWebACL.RuleProperty[] = [
 
 /**
  * Builds a set of WAF rules to apply to a web ACL.
+ * @param construct - The CDK construct scope.
+ * @param id - The ID of the WAF configuration.
+ * @param name - The name of the WAF configuration.
+ * @param scope - The scope of the WAF configuration.
  * @param ipSetArn - The ARN of the IP set to use for IP allow listing.
+ * @param config - The infra config.
  * @returns The WAF rules to apply to the web ACL.
  */
-function buildWafRules(ipSetArn: string | undefined): wafv2.CfnWebACL.RuleProperty[] {
-  const rules = [...awsManagedRules];
+function buildWafRules(
+  construct: Construct,
+  id: string,
+  name: string,
+  scope: 'REGIONAL' | 'CLOUDFRONT',
+  ipSetArn: string | undefined,
+  config: MedplumInfraConfig
+): wafv2.CfnWebACL.RuleProperty[] {
+  const rules = buildIpBlockRules(construct, id, name, scope, config.wafBlockedIpAddresses);
+
+  const blockRules = new Set(config.wafBlockRules);
+  for (const rule of awsManagedRules) {
+    const statement = rule.statement as wafv2.CfnWebACL.StatementProperty;
+    const groupName = (statement.managedRuleGroupStatement as wafv2.CfnWebACL.ManagedRuleGroupStatementProperty).name;
+    const block = blockRules.delete(groupName);
+    rules.push({ ...rule, overrideAction: block ? { none: {} } : { count: {} } });
+  }
+  if (blockRules.size > 0) {
+    throw new Error(`Unknown wafBlockRules: ${[...blockRules].join(', ')}`);
+  }
 
   if (ipSetArn) {
     const ipAllowRule: wafv2.CfnWebACL.RuleProperty = {
@@ -180,14 +191,84 @@ function buildWafRules(ipSetArn: string | undefined): wafv2.CfnWebACL.RuleProper
 }
 
 /**
+ * Builds rules that block the configured IP addresses, one IP set per IP version.
+ * @param construct - The CDK construct scope.
+ * @param id - The ID of the WAF configuration.
+ * @param name - The name of the WAF configuration.
+ * @param scope - The scope of the WAF configuration.
+ * @param ipAddresses - IP addresses or CIDR ranges to block.
+ * @returns The WAF rules to apply to the web ACL.
+ */
+function buildIpBlockRules(
+  construct: Construct,
+  id: string,
+  name: string,
+  scope: 'REGIONAL' | 'CLOUDFRONT',
+  ipAddresses: string[] | undefined
+): wafv2.CfnWebACL.RuleProperty[] {
+  const addresses = { IPV4: [] as string[], IPV6: [] as string[] };
+  for (const address of ipAddresses ?? []) {
+    if (address.includes(':')) {
+      addresses.IPV6.push(address.includes('/') ? address : address + '/128');
+    } else {
+      addresses.IPV4.push(address.includes('/') ? address : address + '/32');
+    }
+  }
+
+  const rules: wafv2.CfnWebACL.RuleProperty[] = [];
+  for (const [version, versionAddresses] of Object.entries(addresses)) {
+    if (versionAddresses.length === 0) {
+      continue;
+    }
+    const suffix = version === 'IPV4' ? 'IPv4' : 'IPv6';
+    const ipSet = new wafv2.CfnIPSet(construct, `${id}BlockedIpSet${suffix}`, {
+      name: `${name}-Blocked${suffix}`,
+      scope,
+      ipAddressVersion: version,
+      addresses: versionAddresses,
+    });
+    rules.push({
+      name: `IPBlockList${suffix}Rule`,
+      priority: rules.length + 1,
+      action: { block: {} },
+      statement: { ipSetReferenceStatement: { arn: ipSet.attrArn } },
+      visibilityConfig: {
+        cloudWatchMetricsEnabled: true,
+        metricName: `IPBlockList${suffix}Rule`,
+        sampledRequestsEnabled: true,
+      },
+    });
+  }
+  return rules;
+}
+
+/**
+ * Builds a logging filter that keeps blocked requests and requests with any of the given labels.
+ * @param labels - Fully qualified WAF label names.
+ * @returns The CloudFormation logging filter, or undefined to log all requests.
+ */
+function buildLoggingFilter(labels: string[] | undefined): Record<string, unknown> | undefined {
+  if (!labels?.length) {
+    return undefined;
+  }
+  const conditions: Record<string, unknown>[] = [{ ActionCondition: { Action: 'BLOCK' } }];
+  for (const label of labels) {
+    conditions.push({ LabelNameCondition: { LabelName: label } });
+  }
+  return {
+    DefaultBehavior: 'DROP',
+    Filters: [{ Behavior: 'KEEP', Requirement: 'MEETS_ANY', Conditions: conditions }],
+  };
+}
+
+/**
  * Builds a WAF.
  * @param construct - The CDK construct scope.
  * @param id - The ID of the WAF configuration.
  * @param name - The name of the WAF configuration.
  * @param scope - The scope of the WAF configuration. Use "CLOUDFRONT" for CloudFront distributions. Use "REGIONAL" for Application Load Balancers.
  * @param ipSetArn - The ARN of the IP set to use for IP allow listing. IP Set scope must match the WAF scope.
- * @param logGroupName - The name of the CloudWatch Log Group to use for WAF logging.
- * @param logGroupCreate - Whether to create a new CloudWatch Log Group for WAF logging.
+ * @param config - The infra config.
  * @returns The WAF construct.
  */
 export function buildWaf(
@@ -196,14 +277,14 @@ export function buildWaf(
   name: string,
   scope: 'REGIONAL' | 'CLOUDFRONT',
   ipSetArn: string | undefined,
-  logGroupName: string | undefined,
-  logGroupCreate: boolean | undefined
+  config: MedplumInfraConfig
 ): wafv2.CfnWebACL {
+  const logGroupName = config.wafLogGroupName;
   const waf = new wafv2.CfnWebACL(construct, id, {
     name,
     scope,
     defaultAction: ipSetArn ? { block: {} } : { allow: {} },
-    rules: buildWafRules(ipSetArn),
+    rules: buildWafRules(construct, id, name, scope, ipSetArn, config),
     visibilityConfig: {
       metricName: `${name}-Metric`,
       cloudWatchMetricsEnabled: true,
@@ -211,19 +292,38 @@ export function buildWaf(
     },
   });
 
+  if (config.wafLogFilterLabels?.length && !logGroupName) {
+    throw new Error('wafLogFilterLabels requires wafLogGroupName');
+  }
+
   if (logGroupName) {
-    let wafLogGroup: logs.ILogGroup;
-    if (logGroupCreate) {
-      wafLogGroup = new logs.LogGroup(construct, 'WAFLogs', { logGroupName });
-    } else {
-      wafLogGroup = logs.LogGroup.fromLogGroupName(construct, 'WAFLogs', logGroupName);
+    const stack = Stack.of(construct);
+    if (config.wafLogGroupCreate && !wafLogGroups.has(stack)) {
+      wafLogGroups.set(stack, new logs.LogGroup(construct, 'WAFLogs', { logGroupName }));
     }
 
-    const wafLogging = new wafv2.CfnLoggingConfiguration(construct, 'WAFLoggingConfiguration', {
+    // Keep the original ID for the first WAF in a construct so existing logging configurations are not replaced
+    const loggingId = construct.node.tryFindChild('WAFLoggingConfiguration')
+      ? `${id}LoggingConfiguration`
+      : 'WAFLoggingConfiguration';
+    const wafLogging = new wafv2.CfnLoggingConfiguration(construct, loggingId, {
       resourceArn: waf.attrArn,
-      logDestinationConfigs: [wafLogGroup.logGroupArn],
+      // WAF rejects the ":*" suffix of LogGroup.logGroupArn
+      logDestinationConfigs: [
+        stack.formatArn({
+          service: 'logs',
+          resource: 'log-group',
+          resourceName: logGroupName,
+          arnFormat: ArnFormat.COLON_RESOURCE_NAME,
+        }),
+      ],
+      loggingFilter: buildLoggingFilter(config.wafLogFilterLabels),
     });
     wafLogging.addDependency(waf);
+    const wafLogGroup = wafLogGroups.get(stack);
+    if (wafLogGroup) {
+      wafLogging.node.addDependency(wafLogGroup);
+    }
   }
 
   return waf;

@@ -151,11 +151,14 @@ export async function uploadBinaryData(
     contentType: options?.contentType ?? DEFAULT_CONTENT_TYPE,
     securityContext: options?.securityContext ? { reference: options.securityContext } : undefined,
   };
-  const binary = await (options?.id ? repo.updateResource(resource) : repo.createResource(resource));
+  // New content needs a new version even when the metadata is unchanged, so the write checks run and earlier content is kept
+  const binary = await (options?.id
+    ? repo.updateResource(resource, { forceNewVersion: true, skipBinaryCopy: true })
+    : repo.createResource(resource));
 
   const contentType = options?.contentType ?? DEFAULT_CONTENT_TYPE;
   await getBinaryStorage().writeBinary(binary, options?.filename, contentType, source);
 
-  binary.url = await getPresignedUrl(binary);
+  binary.url = await getPresignedUrl(repo, binary);
   return binary;
 }

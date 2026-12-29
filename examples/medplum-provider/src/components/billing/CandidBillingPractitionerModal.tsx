@@ -298,7 +298,7 @@ function CandidBillingPractitionerForm(props: CandidBillingPractitionerFormProps
   const billsIndividually = !organization || roles.some((role) => role.id !== selectedRole?.id && !role.organization);
 
   const registration = useCandidProviderRegistration('Practitioner', npi);
-  const billingOrg = useResource<Organization>(
+  const [billingOrg] = useResource<Organization>(
     organization && 'resourceType' in organization ? createReference(organization) : organization
   );
   const registeredProviderId = registration.status === 'registered' ? registration.candidProviderId : undefined;

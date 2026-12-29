@@ -103,6 +103,8 @@ export interface MedplumSourceInfraConfig {
   guardDutyMalwareProtectionEnabled?: ValueOrExternalSecret<boolean>;
   /** With guardDutyMalwareProtectionEnabled, scan only via Binary $scan, and only block Binaries with threats found. */
   guardDutyMalwareProtectionOnDemandOnly?: ValueOrExternalSecret<boolean>;
+  /** Allow the server to invoke any model on AWS Bedrock, for projects whose AI provider is Bedrock. */
+  bedrockEnabled?: ValueOrExternalSecret<boolean>;
   /** Delete bot inputs written by the server's `storeBotInput` setting (`bot/` prefix) after this many days. */
   storageBotInputExpirationDays?: ValueOrExternalSecret<number>;
   /** @deprecated Use guardDutyMalwareProtectionEnabled instead */
@@ -115,6 +117,12 @@ export interface MedplumSourceInfraConfig {
   hostedZoneName?: ValueOrExternalSecret<string>;
   wafLogGroupName?: ValueOrExternalSecret<string>;
   wafLogGroupCreate?: ValueOrExternalSecret<boolean>;
+  /** AWS managed rule groups to switch from count to block on every WAF, e.g. `AWSManagedRulesAmazonIpReputationList`. */
+  wafBlockRules?: ValueOrExternalSecret<string>[];
+  /** IP addresses or CIDR ranges to block on every WAF. */
+  wafBlockedIpAddresses?: ValueOrExternalSecret<string>[];
+  /** Log only blocked requests and requests with one of these WAF labels, e.g. `awswaf:managed:aws:anonymous-ip-list:AnonymousIPList`. */
+  wafLogFilterLabels?: ValueOrExternalSecret<string>[];
   additionalContainers?: {
     name: ValueOrExternalSecret<string>;
     image: ValueOrExternalSecret<string>;
@@ -288,6 +296,8 @@ export interface MedplumInfraConfig {
   guardDutyMalwareProtectionEnabled?: boolean;
   /** With guardDutyMalwareProtectionEnabled, scan only via Binary $scan, and only block Binaries with threats found. */
   guardDutyMalwareProtectionOnDemandOnly?: boolean;
+  /** Allow the server to invoke any model on AWS Bedrock, for projects whose AI provider is Bedrock. */
+  bedrockEnabled?: boolean;
   /** Delete bot inputs written by the server's `storeBotInput` setting (`bot/` prefix) after this many days. */
   storageBotInputExpirationDays?: number;
   /** @deprecated Use guardDutyMalwareProtectionEnabled instead */
@@ -300,6 +310,9 @@ export interface MedplumInfraConfig {
   hostedZoneName?: string;
   wafLogGroupName?: string;
   wafLogGroupCreate?: boolean;
+  wafBlockRules?: string[];
+  wafBlockedIpAddresses?: string[];
+  wafLogFilterLabels?: string[];
   blockedEmailDomains?: string;
   additionalContainers?: {
     name: string;

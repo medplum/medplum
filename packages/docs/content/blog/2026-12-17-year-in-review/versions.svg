@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 148 68" aria-hidden="true" focusable="false" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="2" y="8" width="52" height="52" rx="7.5" fill="#fff" stroke="#ffe066" stroke-width="1.25"/><rect x="5.5" y="11.5" width="45" height="45" rx="4.5" fill="#fff3bf"/>
+  <g transform="translate(11 17) scale(1.4167)" stroke="#201929" stroke-width="1.7"><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5" />
+  <path d="M12 12l8 -4.5" />
+  <path d="M12 12l0 9" />
+  <path d="M12 12l-8 -4.5" />
+  <path d="M16 5.25l-8 4.5" /></g>
+  <path d="M55 34h43q6 0 6-6v-7q0-5 6-5h14m-20 12v18q0 5 6 5h14" stroke="#b197fc" stroke-width="2.5" stroke-dasharray=".25 4.2"/>
+  <circle cx="82" cy="34" r="11" fill="#e5dbff" stroke="none" stroke-width="1.5"/>
+  <g transform="translate(74 26) scale(0.6667)" stroke="#9c36b5" stroke-width="2.6"><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M5 12l5 5l10 -10" /></g>
+  <circle cx="130" cy="16" r="15" fill="#dbe4ff" stroke="none" stroke-width="1.5"/>
+  <g transform="translate(120 6) scale(0.8333)" stroke="#201929" stroke-width="1.7"><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M6.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" />
+  <path d="M3 6v5.172a2 2 0 0 0 .586 1.414l7.71 7.71a2.41 2.41 0 0 0 3.408 0l5.592 -5.592a2.41 2.41 0 0 0 0 -3.408l-7.71 -7.71a2 2 0 0 0 -1.414 -.586h-5.172a3 3 0 0 0 -3 3" /></g>
+  <circle cx="130" cy="51" r="15" fill="#f3d9fa" stroke="none" stroke-width="1.5"/>
+  <g transform="translate(119 40) scale(0.9167)" stroke="#201929" stroke-width="1.7"><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M4 13a8 8 0 0 1 7 7a6 6 0 0 0 3 -5a9 9 0 0 0 6 -8a3 3 0 0 0 -3 -3a9 9 0 0 0 -8 6a6 6 0 0 0 -5 3" />
+  <path d="M7 14a6 6 0 0 0 -3 6a6 6 0 0 0 6 -3" />
+  <path d="M14 9a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /></g>
+</svg>

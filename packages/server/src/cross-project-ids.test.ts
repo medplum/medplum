@@ -23,7 +23,7 @@ import { initApp, shutdownApp } from './app';
 import { loadTestConfig } from './config/loader';
 import type { SystemRepository } from './fhir/repo';
 import { getProjectSystemRepo } from './fhir/repo';
-import { addTestUser, createTestProject, setupRecaptchaMock, withTestContext } from './test.setup';
+import { addTestClient, addTestUser, createTestProject, setupRecaptchaMock, withTestContext } from './test.setup';
 
 type Attacker = { project: WithId<Project>; accessToken: string; userAccessToken: string; onBehalfOf: string };
 
@@ -317,13 +317,13 @@ describe('Resource IDs of other Projects', () => {
   });
 
   test('A login whose profile was deleted fails authentication', async () => {
-    const { profile, accessToken } = await withTestContext(() => addTestUser(attacker.project));
+    const { client, accessToken } = await withTestContext(() => addTestClient(attacker.project));
     const agent = request.agent(app).set('Authorization', 'Bearer ' + accessToken);
     expect(await agent.get('/fhir/R4/Patient?_count=1')).toHaveStatus(200);
 
     await withTestContext(async () => {
       const attackerRepo = await getProjectSystemRepo(attacker.project);
-      await attackerRepo.deleteResource(profile.resourceType, profile.id);
+      await attackerRepo.deleteResource(client.resourceType, client.id);
     });
 
     const res = await agent.get('/fhir/R4/Patient?_count=1');

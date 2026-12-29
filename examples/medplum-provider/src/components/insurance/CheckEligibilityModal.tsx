@@ -66,7 +66,7 @@ export function CheckEligibilityModal(props: CheckEligibilityModalProps): JSX.El
   const [chosenCodes, setChosenCodes] = useState<string[]>();
   const [submitting, setSubmitting] = useState(false);
 
-  const defaultCoverage = useResource<Coverage>(
+  const [defaultCoverage] = useResource<Coverage>(
     defaultCoverageId ? { reference: `Coverage/${defaultCoverageId}` } : undefined
   );
   const [activeCoverages] = useSearchResources(

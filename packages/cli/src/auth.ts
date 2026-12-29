@@ -103,7 +103,7 @@ whoami.action(async (options) => {
 
 token.action(async (options) => {
   const medplum = await createMedplumClient(options);
-  await medplum.getProfileAsync();
+  await medplum.refreshIfExpired();
   const token = medplum.getAccessToken();
   if (!token) {
     throw new Error('Not logged in');

@@ -22,7 +22,7 @@ interface LabListItemProps {
 export function LabListItem(props: LabListItemProps): JSX.Element {
   const { item, selectedItem, activeTab, onItemSelect } = props;
   const isSelected = selectedItem?.id === item.id;
-  const requester = useResource(item.requester) as Practitioner | undefined;
+  const requester = useResource(item.requester)[0] as Practitioner | undefined;
 
   return (
     <MedplumLink to={onItemSelect(item)} underline="never">

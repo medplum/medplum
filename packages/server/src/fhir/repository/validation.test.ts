@@ -18,6 +18,7 @@ import assert from 'node:assert';
 import { resolve } from 'path';
 import { initAppServices, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
+import { getLogger } from '../../logger';
 import { addTestUser, createTestProject, withTestContext } from '../../test.setup';
 import type { Repository } from '../repo';
 import { getProjectSystemRepo } from '../repo';
@@ -261,6 +262,43 @@ describe('Repository validation', () => {
       const updated = await repo.updateResource<ProjectMembership>({ ...invited, active: false });
       expect(updated.active).toBe(false);
       expect(updated.user.reference).toBe(`User/${otherPractitioner.user.id}`);
+    }));
+
+  test('ProjectMembership without an access policy', async () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject();
+      const { project: legacyProject } = await createTestProject({
+        project: { systemSetting: [{ name: 'legacyAllowNoAccessPolicy', valueBoolean: true }] },
+      });
+      const warnSpy = vi.spyOn(getLogger(), 'warn');
+      const write = async (
+        target: typeof project,
+        membership: Partial<ProjectMembership> = {}
+      ): Promise<ProjectMembership> =>
+        (await getProjectSystemRepo(target)).createResource<ProjectMembership>({
+          resourceType: 'ProjectMembership',
+          project: createReference(target),
+          user: { reference: `User/${randomUUID()}` },
+          profile: { reference: `Practitioner/${randomUUID()}` },
+          ...membership,
+        });
+      const writtenWithout = expect.objectContaining({ project: project.id });
+
+      await write(project);
+      expect(warnSpy).toHaveBeenCalledWith('ProjectMembership written without an access policy', writtenWithout);
+
+      warnSpy.mockClear();
+      const legacy = await write(legacyProject, { accessPolicy: { reference: `AccessPolicy/${randomUUID()}` } });
+      await (await getProjectSystemRepo(legacyProject)).updateResource({ ...legacy, accessPolicy: undefined });
+      expect(warnSpy).toHaveBeenCalledWith(
+        'ProjectMembership access policy removed',
+        expect.objectContaining({ project: legacyProject.id })
+      );
+
+      // A membership that never had an access policy is allowed in a project with the legacy setting
+      warnSpy.mockClear();
+      await write(legacyProject);
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringMatching(/^ProjectMembership/), expect.anything());
     }));
 
   test('DicomInstance raw must be readable by the author', async () =>

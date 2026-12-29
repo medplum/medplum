@@ -224,7 +224,7 @@ describe('MedicationRequestDetails', () => {
     setup({ ...baseRequest, subject: { reference: `Patient/${HomerSimpson.id}` } });
 
     expect(await screen.findByText('Patient')).toBeInTheDocument();
-    expect(screen.getByText(formatHumanName(HomerSimpson.name?.[0] as any))).toBeInTheDocument();
+    expect(screen.getByText(formatHumanName(HomerSimpson.name?.[0]))).toBeInTheDocument();
   });
 
   test('Prefers the requester display over the resolved resource', () => {
@@ -241,7 +241,7 @@ describe('MedicationRequestDetails', () => {
     setup({ ...baseRequest, requester: { reference: `Practitioner/${DrAliceSmith.id}` } });
 
     await waitFor(() => {
-      expect(screen.getByText(formatHumanName(DrAliceSmith.name?.[0] as any))).toBeInTheDocument();
+      expect(screen.getByText(formatHumanName(DrAliceSmith.name?.[0]))).toBeInTheDocument();
     });
   });
 

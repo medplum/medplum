@@ -54,7 +54,7 @@ export function FhirPathTable(props: FhirPathTableProps): JSX.Element {
       return;
     }
     medplum
-      .graphql(query)
+      .graphql<SmartSearchResponse>(query)
       .then(setResponse)
       .catch((err) => setOutcome(normalizeOperationOutcome(err)));
   }, [medplum, query]);

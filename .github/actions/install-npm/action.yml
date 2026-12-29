@@ -1,0 +1,8 @@
+name: Install npm from packageManager
+description: Installs the npm version pinned by the root package.json `packageManager` field, verified against its sha512 hash.
+runs:
+  using: composite
+  steps:
+    - name: Install npm from packageManager
+      shell: bash
+      run: sh ./scripts/install-npm.sh

@@ -49,7 +49,7 @@ import {
   setActiveSubscription,
 } from '../pubsub';
 import * as redisModule from '../redis';
-import { addTestUser, createTestProject, waitFor, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, waitFor, withTestContext } from '../test.setup';
 import { findAndExecDispatchJob } from '../workers/test-utils';
 import { cleanupR4SubscriptionResources } from './subscriptions';
 
@@ -701,7 +701,7 @@ describe('WebSocket Subscription', () => {
       // The two policies hide different fields so the assertions fail whichever socket is filtered
       // first: one shared resource, filtered in place, would strip the other subscriber's field too.
       const bindingTokenFor = async (hiddenField: string): Promise<string> => {
-        const { accessToken: userToken } = await addTestUser(project, {
+        const { accessToken: userToken } = await addTestClient(project, {
           accessPolicy: {
             resourceType: 'AccessPolicy',
             resource: [{ resourceType: 'Patient', hiddenFields: [hiddenField] }, { resourceType: 'Subscription' }],
@@ -762,7 +762,7 @@ describe('WebSocket Subscription', () => {
       ]);
     }));
 
-  test.each<[string, Parameters<typeof addTestUser>[1], 'Patient' | 'Binary']>([
+  test.each<[string, Parameters<typeof addTestClient>[1], 'Patient' | 'Binary']>([
     [
       'access policy',
       { accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'Subscription' }] } },
@@ -804,7 +804,7 @@ describe('WebSocket Subscription', () => {
       };
 
       // Baseline: the restricted user cannot read the resource over HTTP
-      const restrictedUser = await addTestUser(project, userOptions);
+      const restrictedUser = await addTestClient(project, userOptions);
       const restrictedRead = await request(server)
         .get(`/fhir/R4/${resourceType}/${resource.id}`)
         .set('Authorization', 'Bearer ' + restrictedUser.accessToken);
@@ -877,7 +877,7 @@ describe('WebSocket Subscription', () => {
         channel: { type: 'websocket' },
       });
 
-      const { accessToken: userToken } = await addTestUser(project, {
+      const { accessToken: userToken } = await addTestClient(project, {
         scope: 'openid user/Patient.rs?gender=female user/Subscription.cruds',
       });
       const res = await request(server)

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Loader, ScrollArea } from '@mantine/core';
 import { getReferenceString, isOk } from '@medplum/core';
-import type { OperationOutcome } from '@medplum/fhirtypes';
 import { Document, OperationOutcomeAlert, PatientSummary } from '@medplum/react';
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
@@ -24,8 +23,7 @@ function getTabFromLocation(location: Location): PatientPageTabInfo | undefined 
 export function PatientPage(): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
-  const [outcome, setOutcome] = useState<OperationOutcome>();
-  const patient = usePatient({ setOutcome });
+  const [patient, { outcome }] = usePatient();
   const [currentTab, setCurrentTab] = useState<string>(() => {
     return (getTabFromLocation(location) ?? PatientPageTabs[0]).id;
   });

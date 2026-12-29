@@ -14,8 +14,8 @@ interface TaskListItemProps {
 
 export function TaskListItem(props: TaskListItemProps): JSX.Element {
   const { task, getTaskUri } = props;
-  const patient = useResource(task.for);
-  const owner = useResource(task.owner);
+  const [patient] = useResource(task.for);
+  const [owner] = useResource(task.owner);
   const taskFrom = task?.authoredOn ? `from ${formatDate(task?.authoredOn)}` : '';
   const taskUrl = getTaskUri(task);
 

@@ -112,7 +112,7 @@ export function useThreadInbox({ query, threadId }: UseThreadInboxOptions): UseT
         }
       `;
 
-      const response = await medplum.graphql(fullQuery);
+      const response = await medplum.graphql<{ data: Record<string, Communication[] | undefined> }>(fullQuery);
       if (requestId !== loadRequestIdRef.current) {
         return;
       }
@@ -121,7 +121,7 @@ export function useThreadInbox({ query, threadId }: UseThreadInboxOptions): UseT
         .map((parent) => {
           const safeId = parent.id?.replaceAll('-', '') || '';
           const alias = `thread_${safeId}`;
-          const childList = response.data[alias] as Communication[] | undefined;
+          const childList = response.data[alias];
           const lastMessage = childList && childList.length > 0 ? childList[0] : undefined;
           return [parent, lastMessage];
         })

@@ -53,6 +53,7 @@ describe('Anonymous webhooks', () => {
       accessPolicy: {
         resource: [{ resourceType: '*' }],
       },
+      project: { exportedResourceType: ['Bot'] },
     });
     project = testSetup.project;
     accessPolicy = testSetup.accessPolicy;

@@ -161,7 +161,6 @@ describe('createScimUser', () => {
   test('Creating a Patient fails without a patient access policy', async () => {
     const projectWithoutPolicy = {
       ...project,
-      defaultPatientAccessPolicy: undefined,
       defaultAccessPolicies: project.defaultAccessPolicies?.filter((p) => p.profileType !== 'Patient'),
     };
     await expect(

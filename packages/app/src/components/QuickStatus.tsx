@@ -13,7 +13,7 @@ export interface QuickStatusProps {
 }
 
 export function QuickStatus(props: QuickStatusProps): JSX.Element | null {
-  const valueSet = useResource(props.valueSet);
+  const [valueSet] = useResource(props.valueSet);
   if (!valueSet) {
     return null;
   }

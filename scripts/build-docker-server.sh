@@ -24,6 +24,7 @@ set -x
 tar \
   --no-xattrs \
   -czf medplum-server-metadata.tar.gz \
+  .npmrc \
   package.json \
   package-lock.json \
   packages/bot-layer/package.json \

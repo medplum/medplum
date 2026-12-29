@@ -26,7 +26,7 @@ const esbuildOptions = {
   resolveExtensions: ['.ts'],
   external: botLayerDeps,
   format: 'esm',
-  target: 'es2020', // Set the target ECMAScript version
+  target: 'es2022', // Set the target ECMAScript version
   tsconfig: 'tsconfig.json',
 };
 

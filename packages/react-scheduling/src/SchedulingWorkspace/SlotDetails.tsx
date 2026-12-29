@@ -29,7 +29,7 @@ export interface SlotDetailsProps {
  */
 export function SlotDetails(props: SlotDetailsProps): JSX.Element {
   const { slot } = props;
-  const schedule = useResource(slot.schedule);
+  const [schedule] = useResource(slot.schedule);
   const actors = schedule?.actor;
   const medplum = useMedplum();
   const [holder, , holderOutcome] = useSearchOne('Appointment', { slot: getReferenceString(slot) });

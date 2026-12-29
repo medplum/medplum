@@ -29,6 +29,10 @@ const testHomeDir = mkdtempSync(__dirname + sep + 'storage-');
 
 const originalWindow = globalThis.window;
 
+function makeToken(claims: Record<string, unknown>): string {
+  return 'header.' + Buffer.from(JSON.stringify(claims)).toString('base64') + '.signature';
+}
+
 describe('createMedplumClient', () => {
   const env = process.env;
 
@@ -121,6 +125,23 @@ describe('createMedplumClient', () => {
     const medplumClient = await createMedplumClient({ fetch, profile: testProfile });
 
     expect(medplumClient.getAccessToken()).toBeDefined();
+  });
+
+  test('Resumes stored login without fetching auth/me', async () => {
+    const testProfile = 'resumeProfile';
+    const accessToken = makeToken({ client_id: 'testclientid', exp: Date.now() / 1000 + 3600 });
+    const storage = new FileSystemStorage(testProfile);
+    storage.setObject('options', { name: testProfile });
+    storage.setObject('activeLogin', { accessToken, refreshToken: 'refresh' });
+
+    const fetch = vi.fn();
+    const medplumClient = await createMedplumClient({ fetch, profile: testProfile });
+    await medplumClient.refreshIfExpired();
+    expect(medplumClient.getAccessToken()).toBe(accessToken);
+
+    // A client credentials profile reuses a valid token minted by the same client
+    await createMedplumClient({ fetch, profile: testProfile, clientId: 'testclientid', clientSecret: 'secret' });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   test('Profile named with -p beats env vars, which beat the default profile', async () => {

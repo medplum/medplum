@@ -25,7 +25,8 @@ FROM dhi.io/node:24.22-dev@sha256:20cf36e12660c68b1e28887d1e71a7f2494bcea9d03470
 ENV NODE_ENV=production
 WORKDIR /usr/src/medplum
 ADD ./medplum-server-metadata.tar.gz ./
-RUN npm ci --omit=dev && \
+# --engine-strict enforces engines.npm, the oldest npm that obeys allowScripts.
+RUN npm ci --omit=dev --engine-strict && \
   rm package-lock.json
 
 # Stage 2: Create the runtime image

@@ -99,12 +99,12 @@ export interface DicomInstance {
   /**
    * The study that this DICOM instance belongs to.
    */
-  study: Reference<DicomStudy>;
+  study?: Reference<DicomStudy>;
 
   /**
    * The series that this DICOM instance belongs to.
    */
-  series: Reference<DicomSeries>;
+  series?: Reference<DicomSeries>;
 
   /**
    * The SOP Class UID of the DICOM instance.
@@ -150,6 +150,12 @@ export interface DicomInstance {
    * The number of frames in the image.
    */
   numberOfFrames?: number;
+
+  /**
+   * The transfer syntax of the stored DICOM file, from its file meta
+   * information (0002,0010).
+   */
+  transferSyntaxUid?: string;
 
   /**
    * The DICOM metadata of the instance, typically stored as a JSON string
