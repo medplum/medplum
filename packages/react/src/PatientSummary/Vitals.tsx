@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Group, SimpleGrid, Stack, Text, Textarea, TextInput } from '@mantine/core';
+import { Alert, Group, SimpleGrid, Stack, Text, Textarea, TextInput } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { formatQuantity } from '@medplum/core';
+import { formatQuantity, normalizeErrorString } from '@medplum/core';
 import type { Encounter, Observation, Patient } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
 import type { JSX } from 'react';
@@ -118,10 +118,17 @@ export function Vitals(props: VitalsProps): JSX.Element {
   const { patient, encounter } = props;
   const [vitals, setVitals] = useState(props.vitals);
   const [opened, { open, close }] = useDisclosure(false);
+  const [error, setError] = useState<string | undefined>();
+
+  const handleClose = useCallback(() => {
+    setError(undefined);
+    close();
+  }, [close]);
 
   const handleSubmit = useCallback(
     (formData: Record<string, string>) => {
-      const newObservations = [];
+      setError(undefined);
+      const newObservations: (Observation | undefined)[] = [];
 
       // Blood pressure is special because it has two components
       newObservations.push(
@@ -152,13 +159,23 @@ export function Vitals(props: VitalsProps): JSX.Element {
         );
       }
 
-      Promise.all(newObservations.filter(Boolean).map((obs) => medplum.createResource(obs as Observation)))
-        .then((newVitals) => setVitals([...newVitals, ...vitals]))
-        .catch(console.error);
+      const notes = formData['notes']?.trim();
+      const createPromises: Promise<Observation>[] = [];
+      for (const obs of newObservations) {
+        if (!obs) {
+          continue;
+        }
+        createPromises.push(medplum.createResource(notes ? { ...obs, note: [{ text: notes }] } : obs));
+      }
 
-      close();
+      Promise.all(createPromises)
+        .then((newVitals) => {
+          setVitals((prev) => [...newVitals, ...prev]);
+          handleClose();
+        })
+        .catch((err) => setError(normalizeErrorString(err)));
     },
-    [medplum, patient, encounter, vitals, close]
+    [medplum, patient, encounter, handleClose]
   );
 
   return (
@@ -166,6 +183,7 @@ export function Vitals(props: VitalsProps): JSX.Element {
       <CollapsibleSection
         title="Vitals"
         onAdd={() => {
+          setError(undefined);
           open();
         }}
       >
@@ -184,13 +202,14 @@ export function Vitals(props: VitalsProps): JSX.Element {
 
       <Modal
         opened={opened}
-        onClose={close}
+        onClose={handleClose}
         title="Add Vitals"
         size="md"
         onSubmit={handleSubmit}
         actions={<SubmitButton>Save</SubmitButton>}
       >
         <Stack>
+          {error && <Alert color="red">{error}</Alert>}
           <SimpleGrid cols={2}>
             {LOINC_CODES.map((meta, index) => (
               <TextInput
