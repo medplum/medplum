@@ -55,6 +55,7 @@ function projectInput(
     project,
     memberships,
     accessPolicies: [policy('a1')],
+    unreadablePolicies: new Set(),
     users,
     secretRotations: new Map(),
     names: new Map(),
@@ -178,6 +179,20 @@ describe('security health check', () => {
     const input = makeInput(clientMembership({ accessPolicy: { reference: 'AccessPolicy/other' } }), []);
     expect(listClients(input)[0]).toMatchObject({ hasPolicy: true, policiesResolved: false, canWriteBots: false });
     expect(findingCodes(input)).toEqual(['policy-unresolved']);
+  });
+
+  test("linked project's policy that the caller cannot read", () => {
+    const linked = { reference: 'AccessPolicy/linked' };
+    const input: SecurityCheckInput = {
+      ...makeInput(clientMembership({ accessPolicy: linked }), []),
+      unreadablePolicies: new Set([linked.reference]),
+    };
+    expect(listClients(input)[0]).toMatchObject({ policiesResolved: false, ipRestricted: false });
+    expect(findingCodes(input)).toEqual([]);
+
+    const deleted = { policy: { reference: 'AccessPolicy/deleted' } };
+    const partlyDeleted = clientMembership({ accessPolicy: linked, access: [deleted] });
+    expect(findingCodes({ ...input, memberships: [partlyDeleted] })).toEqual(['policy-unresolved']);
   });
 
   test('Bot write with one policy that cannot be loaded', () => {

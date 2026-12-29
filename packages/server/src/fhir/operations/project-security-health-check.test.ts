@@ -13,6 +13,7 @@ import type {
   Practitioner,
   Project,
   ProjectMembership,
+  Reference,
   User,
 } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
@@ -53,6 +54,25 @@ async function addAdmin(project: WithId<Project>, options?: TestUserOptions): Pr
   const systemRepo = await getProjectSystemRepo(project);
   await systemRepo.updateResource<ProjectMembership>({ ...membership, admin: true });
   return accessToken;
+}
+
+async function createMember(
+  project: WithId<Project>,
+  profileType: 'Patient' | 'Practitioner',
+  rest: Partial<ProjectMembership>
+): Promise<WithId<ProjectMembership>> {
+  const systemRepo = await getProjectSystemRepo(project);
+  const profile = await systemRepo.createResource<Patient | Practitioner>({
+    resourceType: profileType,
+    meta: { project: project.id },
+  });
+  return systemRepo.createResource<ProjectMembership>({
+    resourceType: 'ProjectMembership',
+    project: createReference(project),
+    user: { reference: `User/${randomUUID()}` },
+    profile: createReference(profile),
+    ...rest,
+  });
 }
 
 async function readSavedBinary(projectId: string, job: AsyncJob): Promise<WithId<Binary>> {
@@ -312,36 +332,65 @@ describe('Project $security-health-check', () => {
     expect(report.findings.filter((f) => f.code === 'partial-coverage')).toHaveLength(0);
   });
 
-  test('Reports linked access policies and unknown staff emails as not checked', async () => {
-    const { checked, membership } = await withTestContext(async () => {
-      const linked = await createTestProject({ project: { exportedResourceType: ['AccessPolicy'] } });
-      const result = await createTestProject({ project: { link: [{ project: createReference(linked.project) }] } });
-      const systemRepo = await getProjectSystemRepo(result.project);
-      const policy = await systemRepo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        meta: { project: linked.project.id },
-        resource: [{ resourceType: 'Patient' }],
-      });
-      const practitioner = await systemRepo.createResource<Practitioner>({
-        resourceType: 'Practitioner',
-        meta: { project: result.project.id },
-      });
-      const created = await systemRepo.createResource<ProjectMembership>({
-        resourceType: 'ProjectMembership',
-        project: createReference(result.project),
-        user: { reference: `User/${randomUUID()}` },
-        profile: createReference(practitioner),
-        accessPolicy: createReference(policy),
-      });
-      return { checked: result, membership: created };
+  test('Reports unknown staff emails as not checked', async () => {
+    const checked = await withTestContext(async () => {
+      const result = await createTestProject();
+      await createMember(result.project, 'Practitioner', {});
+      return result;
     });
     const job = await runCheck(checked.project.id, await addAdmin(checked.project));
     const report = await readSavedReport(checked.project.id, job);
-    expect(report.findings.find((f) => f.code === 'policy-unresolved')?.membership?.reference).toBe(
-      `ProjectMembership/${membership.id}`
-    );
-    expect(report.findings.at(-1)?.description).toMatch(/Not fully checked: access policies, staff email addresses\.$/);
+    expect(report.findings.at(-1)?.description).toMatch(/Not fully checked: staff email addresses\.$/);
   });
+
+  test.each<['Practitioner' | 'Patient']>([['Practitioner'], ['Patient']])(
+    'Reports linked access policies of a %s as not checked',
+    async (profileType) => {
+      const { checked, unresolved } = await withTestContext(async () => {
+        const linked = await createTestProject({ project: { exportedResourceType: ['AccessPolicy'] } });
+        const notExported = await createTestProject({ project: { exportedResourceType: ['ValueSet'] } });
+        const result = await createTestProject({
+          project: {
+            link: [{ project: createReference(linked.project) }, { project: createReference(notExported.project) }],
+          },
+        });
+        const createPolicy = async (owner: WithId<Project>): Promise<Reference<AccessPolicy>> => {
+          const systemRepo = await getProjectSystemRepo(owner);
+          return createReference(
+            await systemRepo.createResource<AccessPolicy>({
+              resourceType: 'AccessPolicy',
+              meta: { project: owner.id },
+              resource: [{ resourceType: 'Patient' }],
+            })
+          );
+        };
+        const user = { reference: `User/${randomUUID()}`, display: 'member@example.com' };
+        await createMember(result.project, profileType, {
+          user,
+          access: [{ policy: await createPolicy(linked.project) }],
+        });
+        const members = [
+          await createMember(result.project, profileType, {
+            user,
+            accessPolicy: { reference: `AccessPolicy/${randomUUID()}` },
+          }),
+          await createMember(result.project, profileType, {
+            user,
+            accessPolicy: await createPolicy(notExported.project),
+          }),
+        ];
+        return { checked: result, unresolved: members.map((m) => `ProjectMembership/${m.id}`) };
+      });
+      const job = await runCheck(checked.project.id, await addAdmin(checked.project));
+      const report = await readSavedReport(checked.project.id, job);
+      const reported = report.findings
+        .filter((f) => f.code.endsWith('policy-unresolved'))
+        .map((f) => f.membership?.reference);
+      expect(new Set(reported)).toEqual(new Set(unresolved));
+      expect(reported).toHaveLength(2);
+      expect(report.findings.at(-1)?.description).toMatch(/Not fully checked: access policies\.$/);
+    }
+  );
 
   test('Reports client secrets hidden from the caller as not checked', async () => {
     const accessToken = await addAdmin(project, {

@@ -30,7 +30,6 @@ import type {
   Practitioner,
   Project,
   ProjectMembership,
-  Reference,
   RelatedPerson,
   Resource,
   ResourceType,
@@ -41,8 +40,9 @@ import { hasSmartResourceScopes } from '../../auth/utils';
 import { getConfig } from '../../config/loader';
 import { getAuthenticatedContext } from '../../context';
 import { getBinaryStorage } from '../../storage/loader';
+import { getAllowedProjects } from '../accesspolicy';
 import type { Repository, SystemRepository } from '../repo';
-import { getProjectSystemRepo } from '../repo';
+import { getPermittedProjectIds, getProjectSystemRepo } from '../repo';
 import { makeOperationDefinition } from './definitions';
 import { AsyncJobExecutor } from './utils/asyncjobexecutor';
 import { buildOutputParameters } from './utils/parameters';
@@ -215,10 +215,6 @@ function equals(code: string, value: string): Filter {
   return { code, operator: Operator.EQUALS, value };
 }
 
-function getProjectIds(project: Project): string[] {
-  return [project.id, ...(project.link?.map((l) => resolveId(l.project)) ?? [])].filter((id): id is string => !!id);
-}
-
 async function loadSecurityCheckInput(
   repo: Repository,
   systemRepo: SystemRepository,
@@ -226,8 +222,10 @@ async function loadSecurityCheckInput(
 ): Promise<SecurityCheckInput> {
   const memberFilter = equals('project', getReferenceString(project));
   const projectFilter = equals('_project', project.id);
+  const policyProjects = getPermittedProjectIds(await getAllowedProjects(project, systemRepo), 'AccessPolicy') ?? [];
+  const policyFilter = equals('_project', policyProjects.join(','));
 
-  const [memberships, patientAdmins, accessPolicies, clients, bots] = await Promise.all([
+  const [memberships, patientAdmins, accessPolicies, storedPolicies, clients, bots] = await Promise.all([
     searchAll<ProjectMembership>(repo, 'ProjectMembership', [
       memberFilter,
       { code: 'profile-type', operator: Operator.NOT, value: 'Patient' },
@@ -237,13 +235,17 @@ async function loadSecurityCheckInput(
       equals('profile-type', 'Patient'),
       equals('admin', 'true'),
     ]),
-    searchAll<AccessPolicy>(repo, 'AccessPolicy', [equals('_project', getProjectIds(project).join(','))]),
+    searchAll<AccessPolicy>(repo, 'AccessPolicy', [policyFilter]),
+    policyProjects.length > 1 ? searchAll<AccessPolicy>(systemRepo, 'AccessPolicy', [policyFilter], ['id']) : [],
     searchAll<ClientApplication>(repo, 'ClientApplication', [projectFilter]),
     searchAll<Bot>(repo, 'Bot', [projectFilter]),
   ]);
 
   const wildcardPolicies = getWildcardPolicyIds(accessPolicies).map((id) => `AccessPolicy/${id}`);
   const loadedPolicies = new Set(accessPolicies.map((p) => getReferenceString(p)));
+  const unreadablePolicies = new Set(
+    storedPolicies.map((p) => getReferenceString(p)).filter((reference) => !loadedPolicies.has(reference))
+  );
   const [users, secretRotations, patientsWithoutPolicy, patientsWithWildcardPolicy, patientsWithUnresolvedPolicy] =
     await Promise.all([
       readStaffUsers(repo, memberships),
@@ -258,7 +260,10 @@ async function loadSecurityCheckInput(
       searchActivePatientMemberships(
         repo,
         [memberFilter, { code: 'access-policy', operator: Operator.MISSING, value: 'false' }],
-        (m) => getPolicyReferences(m).some((r) => !loadedPolicies.has(r.reference as string))
+        (m) =>
+          getPolicyReferences(m).some(
+            ({ reference }) => !loadedPolicies.has(reference as string) && !unreadablePolicies.has(reference as string)
+          )
       ),
     ]);
 
@@ -274,6 +279,7 @@ async function loadSecurityCheckInput(
     project,
     memberships,
     accessPolicies,
+    unreadablePolicies,
     users: addEmailsFromMemberships(memberships, users),
     secretRotations,
     names: getProfileNames(memberships, [...clients, ...bots], users, profiles),
@@ -288,7 +294,7 @@ async function loadSecurityCheckInput(
 
 /**
  * Finds the areas the check could not fully cover because of the caller's access.
- * System access is used only to compare totals and to test whether a hidden secret or linked project's policy exists.
+ * System access is used only to compare totals and to test whether a hidden secret exists.
  * The result names areas, and never what is hidden or how much.
  * Hidden Bots and person profiles are left out on purpose: they only change the names shown, not the findings.
  * @param repo - The caller's repository.
@@ -320,22 +326,26 @@ async function findUncheckedAreas(
     const stored = references.length > 0 ? await systemRepo.readReferences(references) : [];
     return stored.some((c) => !(c instanceof Error) && !!getSecretValue(c));
   };
-  const hidesAnyLinkedPolicy = async (): Promise<boolean> => {
-    const loaded = new Set(input.accessPolicies.map((p) => getReferenceString(p)));
-    const missing = [...input.memberships, ...input.patientsWithUnresolvedPolicy.memberships]
-      .flatMap(getPolicyReferences)
-      .map((r) => r.reference as string)
-      .filter((reference) => !loaded.has(reference));
-    const references = [...new Set(missing)].map((reference): Reference<AccessPolicy> => ({ reference }));
-    const stored = references.length > 0 ? await systemRepo.readReferences(references) : [];
-    const projectIds = getProjectIds(input.project);
-    return stored.some((p) => !(p instanceof Error) && projectIds.includes(p.meta?.project as string));
+  const memberFilter = equals('project', getReferenceString(input.project as WithId<Project>));
+  const usesUnreadablePolicy = async (): Promise<boolean> => {
+    const { memberships, unreadablePolicies } = input;
+    if (unreadablePolicies.size === 0) {
+      return false;
+    }
+    if (memberships.flatMap(getPolicyReferences).some((r) => unreadablePolicies.has(r.reference as string))) {
+      return true;
+    }
+    const patients = await searchActivePatientMemberships(repo, [
+      memberFilter,
+      equals('access-policy', [...unreadablePolicies].join(',')),
+    ]);
+    return patients.memberships.length > 0;
   };
   const projectFilter = equals('_project', input.project.id as string);
   const [members, accessPolicies, linkedPolicies, clientApplications, secrets] = await Promise.all([
-    hidesAny('ProjectMembership', equals('project', getReferenceString(input.project as WithId<Project>))),
+    hidesAny('ProjectMembership', memberFilter),
     hidesAny('AccessPolicy', projectFilter),
-    hidesAnyLinkedPolicy(),
+    usesUnreadablePolicy(),
     hidesAny('ClientApplication', projectFilter),
     hidesAnySecret(),
   ]);
@@ -352,12 +362,13 @@ async function findUncheckedAreas(
 async function searchAll<T extends Resource>(
   repo: Repository,
   resourceType: T['resourceType'],
-  filters: Filter[]
+  filters: Filter[],
+  fields?: string[]
 ): Promise<WithId<T>[]> {
   const results: WithId<T>[] = [];
   if (repo.supportsInteraction(AccessPolicyInteraction.SEARCH, resourceType)) {
     await repo.processAllResources<T>(
-      { resourceType, filters, sortRules: [{ code: '_lastUpdated' }], count: DEFAULT_MAX_SEARCH_COUNT },
+      { resourceType, filters, fields, sortRules: [{ code: '_lastUpdated' }], count: DEFAULT_MAX_SEARCH_COUNT },
       (resource) => {
         results.push(resource);
         return Promise.resolve();

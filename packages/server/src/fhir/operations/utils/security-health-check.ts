@@ -71,6 +71,8 @@ export type StaffUser = Pick<User, 'id' | 'email'>;
  * - `secretRotations` maps a ClientApplication reference string to when its current secret was set.
  * - `users` are the project's staff users, with the email address when it is known.
  * - `names` maps membership profile references to the profile's current name.
+ * - `unreadablePolicies` are references to linked projects' access policies that members can be assigned but the caller
+ *   cannot read. Their use is reported once, as an unchecked area, instead of as a finding per member.
  * - `patientAdmins` are the project's Patient memberships with admin privileges, active or not.
  * - `patientsWithoutPolicy`, `patientsWithWildcardPolicy` and `patientsWithUnresolvedPolicy` are active Patient
  *   memberships found by targeted searches.
@@ -80,6 +82,7 @@ export interface SecurityCheckInput {
   readonly project: Project;
   readonly memberships: ProjectMembership[];
   readonly accessPolicies: AccessPolicy[];
+  readonly unreadablePolicies: ReadonlySet<string>;
   readonly users: StaffUser[];
   readonly secretRotations: Map<string, SecretRotation>;
   readonly names: Map<string, string>;
@@ -168,7 +171,7 @@ export function listClients(input: SecurityCheckInput): ClientEntry[] {
   return input.memberships
     .filter((m) => getProfileType(m.profile) === 'ClientApplication')
     .map((membership) => {
-      const resolved = resolvePolicies(membership, policiesByRef);
+      const resolved = resolvePolicies(membership, policiesByRef, input.unreadablePolicies);
       const secretAge = getSecretAge(membership.profile, input);
       return {
         membership: createReference(membership),
@@ -324,12 +327,12 @@ function checkMembership(
 ): SecurityFinding[] {
   const profileType = getProfileType(membership.profile);
   const name = getMembershipName(membership, input.names);
-  const resolved = resolvePolicies(membership, policiesByRef);
+  const resolved = resolvePolicies(membership, policiesByRef, input.unreadablePolicies);
   if (profileType === 'ClientApplication') {
     return [...checkClientPolicies(membership, name, resolved), ...checkClientSecret(membership, name, input)];
   }
   if (resolved) {
-    return resolved.complete ? [] : [getUnresolvedPolicyFinding(membership, name)];
+    return resolved.unresolved ? [getUnresolvedPolicyFinding(membership, name)] : [];
   }
   return [
     {
@@ -352,9 +355,7 @@ function checkClientPolicies(
   const base = { membership: createReference(membership), target: membership.profile };
   if (membership.admin) {
     const adminFinding = getClientAdminFinding(membership, name, resolved);
-    return resolved && !resolved.complete
-      ? [adminFinding, getUnresolvedPolicyFinding(membership, name)]
-      : [adminFinding];
+    return resolved?.unresolved ? [adminFinding, getUnresolvedPolicyFinding(membership, name)] : [adminFinding];
   }
   if (!resolved) {
     return [
@@ -369,7 +370,7 @@ function checkClientPolicies(
     ];
   }
   if (!resolved.complete) {
-    return [getUnresolvedPolicyFinding(membership, name)];
+    return resolved.unresolved ? [getUnresolvedPolicyFinding(membership, name)] : [];
   }
   const ipRestricted = hasIpRestriction(resolved.policies);
   if (canWrite(resolved.policies, 'Bot')) {
@@ -562,28 +563,36 @@ function getSecretAge(client: Reference, input: SecurityCheckInput): { days: num
 /**
  * The access policies assigned to a membership that could be read.
  * - `complete` is false when at least one assigned policy could not be loaded.
+ * - `unresolved` is true when at least one of those is not a known linked project's policy.
  */
 interface ResolvedPolicies {
   readonly policies: AccessPolicy[];
   readonly complete: boolean;
+  readonly unresolved: boolean;
 }
 
 /**
  * Looks up a membership's assigned access policies in membership order.
  * @param membership - The project membership.
  * @param policiesByRef - Readable access policies keyed by reference string.
+ * @param unreadablePolicies - References to linked projects' access policies that the caller cannot read.
  * @returns The resolved policies, or undefined when the membership has no access policy at all.
  */
 function resolvePolicies(
   membership: ProjectMembership,
-  policiesByRef: Map<string, AccessPolicy>
+  policiesByRef: Map<string, AccessPolicy>,
+  unreadablePolicies: ReadonlySet<string>
 ): ResolvedPolicies | undefined {
-  const refs = getPolicyReferences(membership);
+  const refs = getPolicyReferences(membership).map((r) => r.reference as string);
   if (refs.length === 0) {
     return undefined;
   }
-  const policies = refs.map((r) => policiesByRef.get(r.reference as string)).filter((p): p is AccessPolicy => !!p);
-  return { policies, complete: policies.length === refs.length };
+  const policies = refs.map((ref) => policiesByRef.get(ref)).filter((p): p is AccessPolicy => !!p);
+  return {
+    policies,
+    complete: policies.length === refs.length,
+    unresolved: refs.some((ref) => !policiesByRef.has(ref) && !unreadablePolicies.has(ref)),
+  };
 }
 
 /**
