@@ -4,7 +4,6 @@ import type { AccessPolicy, AccessPolicyIpAccessRule, Project, ProjectMembership
 import type { SecretRotation, SecurityCheckInput } from './security-health-check';
 import {
   analyzeProjectSecurity,
-  getTypesHidingRequiredFields,
   getWildcardPolicyIds,
   listAdmins,
   listClients,
@@ -425,18 +424,5 @@ describe('security health check', () => {
         description: expect.stringContaining('a@yahoo.com, b@gmail.com'),
       },
     ]);
-  });
-
-  test.each<[string, AccessPolicy['resource'], string[]]>([
-    ['required field', [{ resourceType: 'AccessPolicy', hiddenFields: ['ipAccessRule'] }], ['AccessPolicy']],
-    [
-      'part of a required field',
-      [{ resourceType: 'ProjectMembership', hiddenFields: ['access.policy'] }],
-      ['ProjectMembership'],
-    ],
-    ['optional field', [{ resourceType: 'ProjectMembership', hiddenFields: ['userName'] }], []],
-    ['another resource type', [{ resourceType: 'Patient', hiddenFields: ['active'] }], []],
-  ])('types hiding required fields: %s', (_name, resource, expected) => {
-    expect(getTypesHidingRequiredFields(policy('a1', { resource }))).toEqual(expected);
   });
 });

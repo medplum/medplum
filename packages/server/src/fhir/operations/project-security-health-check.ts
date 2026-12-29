@@ -55,7 +55,6 @@ import type {
 import {
   analyzeProjectSecurity,
   getPolicyReferences,
-  getTypesHidingRequiredFields,
   getWildcardPolicyIds,
   listAdmins,
   listClients,
@@ -111,7 +110,6 @@ const operation = makeOperationDefinition(
  * The saved report can be opened by those who can read the caller's membership. A caller who cannot read it gets a
  * report that the project's admins can open.
  * The job output holds only a reference to it, because AsyncJob readers are not limited to project admins.
- * Admins whose access policy hides fields the checks need are refused, because the report would have false findings.
  * @param req - The FHIR request.
  * @returns Accepted, with the AsyncJob status URL.
  */
@@ -120,12 +118,6 @@ export async function projectSecurityHealthCheckHandler(req: FhirRequest): Promi
   const projectId = req.params.id;
   if (!canCheckProject(projectId)) {
     return [forbidden];
-  }
-
-  const hiddenTypes = ctx.repo.isSuperAdmin() ? [] : getTypesHidingRequiredFields(ctx.repo.effectiveAccessPolicy());
-  if (hiddenTypes.length > 0) {
-    const text = `Your access policy hides fields that this check needs on ${hiddenTypes.join(' and ')}. Ask a project admin with full access to run it.`;
-    return [{ ...forbidden, issue: [{ severity: 'error', code: 'forbidden', details: { text } }] }];
   }
 
   await ctx.fhirRateLimiter?.recordSearch();

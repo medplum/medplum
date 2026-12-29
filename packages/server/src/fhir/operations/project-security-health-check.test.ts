@@ -462,22 +462,6 @@ describe('Project $security-health-check', () => {
     expect((await postCheck(project.id, await addAdmin(project, options))).status).toBe(403);
   });
 
-  test('Forbidden for admins whose access policy hides fields the checks need', async () => {
-    const effectiveAccessPolicy = vi.spyOn(Repository.prototype, 'effectiveAccessPolicy').mockReturnValue({
-      resourceType: 'AccessPolicy',
-      resource: [{ resourceType: 'ProjectMembership', hiddenFields: ['accessPolicy'] }],
-    });
-    try {
-      const res = await postCheck(project.id, adminToken);
-      expect(res.status).toBe(403);
-      expect(res.body.issue[0].details.text).toBe(
-        'Your access policy hides fields that this check needs on ProjectMembership. Ask a project admin with full access to run it.'
-      );
-    } finally {
-      effectiveAccessPolicy.mockRestore();
-    }
-  });
-
   test('Forbidden for another project', async () => {
     const other = await withTestContext(() => createTestProject());
     const res = await postCheck(other.project.id, adminToken);
