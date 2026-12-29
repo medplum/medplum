@@ -61,6 +61,7 @@ packages/server/geoip/
 *.p12
 
 # Agent artifacts
+.docs-run/
 packages/agent/agent.properties
 packages/agent/src/.*-audit.json
 packages/agent/*agent-*-linux*
