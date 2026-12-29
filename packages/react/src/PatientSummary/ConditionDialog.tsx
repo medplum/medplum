@@ -6,10 +6,9 @@ import type { Condition, Encounter, Patient } from '@medplum/fhirtypes';
 import type { JSX } from 'react';
 import { useCallback, useState } from 'react';
 import { CodeableConceptInput } from '../CodeableConceptInput/CodeableConceptInput';
-import { DateTimeInput } from '../DateTimeInput/DateTimeInput';
-import { convertLocalToIso } from '../DateTimeInput/DateTimeInput.utils';
 import { Form } from '../Form/Form';
 import { SubmitButton } from '../Form/SubmitButton';
+import { SummaryDateInput } from './SummaryDateInput';
 
 export interface ConditionDialogProps {
   readonly patient: Patient;
@@ -22,12 +21,13 @@ export function ConditionDialog(props: ConditionDialogProps): JSX.Element {
   const { patient, encounter, condition, onSubmit } = props;
   const [code, setCode] = useState(condition?.code);
   const [clinicalStatus, setClinicalStatus] = useState(condition?.clinicalStatus);
+  const [onsetDateTime, setOnsetDateTime] = useState(condition?.onsetDateTime);
 
-  const handleSubmit = useCallback(
-    (formData: Record<string, string>) => {
-      const updatedCondition: Condition = addProfileToResource(
+  const handleSubmit = useCallback(() => {
+    const base =
+      condition ??
+      addProfileToResource<Condition>(
         {
-          ...condition,
           resourceType: 'Condition',
           category: [
             {
@@ -43,16 +43,11 @@ export function ConditionDialog(props: ConditionDialogProps): JSX.Element {
           ],
           subject: createReference(patient),
           encounter: encounter && createReference(encounter),
-          code,
-          clinicalStatus,
-          onsetDateTime: formData.onsetDateTime ? convertLocalToIso(formData.onsetDateTime) : undefined,
         },
         HTTP_HL7_ORG + '/fhir/us/core/StructureDefinition/us-core-condition-problems-health-concerns'
       );
-      onSubmit(updatedCondition);
-    },
-    [patient, encounter, condition, code, clinicalStatus, onSubmit]
-  );
+    onSubmit({ ...base, code, clinicalStatus, onsetDateTime: onsetDateTime || undefined });
+  }, [patient, encounter, condition, code, clinicalStatus, onsetDateTime, onSubmit]);
 
   return (
     <Form key={condition?.id} onSubmit={handleSubmit}>
@@ -76,7 +71,17 @@ export function ConditionDialog(props: ConditionDialogProps): JSX.Element {
           onChange={(clinicalStatus) => setClinicalStatus(clinicalStatus)}
           outcome={undefined}
         />
-        <DateTimeInput name="onsetDateTime" label="Dx Date" defaultValue={condition?.onsetDateTime} required />
+        <SummaryDateInput
+          type="dateTime"
+          name="onsetDateTime"
+          label="Dx Date"
+          defaultValue={condition?.onsetDateTime}
+          onChange={setOnsetDateTime}
+          disabled={
+            !!(condition?.onsetAge || condition?.onsetPeriod || condition?.onsetRange || condition?.onsetString)
+          }
+          required={!condition || !!condition.onsetDateTime}
+        />
         <Group justify="flex-end" gap={4} mt="md">
           <SubmitButton>Save</SubmitButton>
         </Group>

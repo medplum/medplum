@@ -417,6 +417,22 @@ describe('Search Utils', () => {
     expect(result).toStrictEqual('?_total=accurate');
   });
 
+  test.each<['true' | 'text' | 'data']>([['true'], ['text'], ['data']])(
+    'Format Patient search summary=%s',
+    (summary) => {
+      const result = formatSearchQuery({
+        resourceType: 'Patient',
+        summary,
+      });
+      expect(result).toStrictEqual(`?_summary=${summary}`);
+    }
+  );
+
+  test('Format Patient search preserves _summary alongside other params', () => {
+    const parsed = parseSearchRequest('Patient?_summary=true&_count=5');
+    expect(formatSearchQuery(parsed)).toStrictEqual('?_count=5&_summary=true');
+  });
+
   test('Format number not equals', () => {
     expect(
       formatSearchQuery({

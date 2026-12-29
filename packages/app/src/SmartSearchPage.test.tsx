@@ -147,7 +147,7 @@ describe('SmartSearchPage', () => {
     });
 
     // Should open a new browser tab
-    expect(window.open).toHaveBeenCalledWith('/ServiceRequest/123', '_blank');
+    expect(window.open).toHaveBeenCalledWith('/ServiceRequest/123', '_blank', 'noopener,noreferrer');
 
     // Should still be on the home page
     expect(screen.getByTestId('search-control')).toBeInTheDocument();

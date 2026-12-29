@@ -51,8 +51,9 @@ export interface MultiCalendarProps {
   availableTime?: HealthcareServiceAvailableTime[];
   /**
    * Stretches of time shaded behind the events, such as when a visit could be booked. Drawn as given, so
-   * the caller merges any that overlap. Not drawn in month view. A new array redraws the shading, so keep
-   * the same one between renders.
+   * the caller merges any that overlap. Events with shading behind them are narrowed, so some of it shows
+   * beside them. Not drawn in month view. A new array redraws the shading, so keep the same one between
+   * renders.
    */
   shading?: readonly DateTimeRange[];
   /** A Mantine theme color such as `teal` or `teal.3`, or any CSS color. Defaults to gray. */
@@ -99,6 +100,9 @@ export const MultiCalendar = forwardRef<CalendarHandle, MultiCalendarProps>(func
         ...source,
         color: theme.colors[resolved][7],
         className: cx(`color-${resolved}`, { draft, preview }),
+        // Saved events, then the draft, then the preview, so a time previewed from the shading beside an
+        // appointment is drawn there, under the pointer.
+        columnOrder: (draft ? 1 : 0) + (preview ? 2 : 0),
       };
     });
   }, [sources, theme]);

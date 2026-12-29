@@ -324,6 +324,6 @@ describe('SearchPage', () => {
       fireEvent.click(screen.getAllByTestId('search-control-row')[0], { ctrlKey: true });
     });
 
-    expect(window.open).toHaveBeenCalledWith(expect.stringContaining('/Task/'), '_blank');
+    expect(window.open).toHaveBeenCalledWith(expect.stringContaining('/Task/'), '_blank', 'noopener,noreferrer');
   });
 });

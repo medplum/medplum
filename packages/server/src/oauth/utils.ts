@@ -1300,21 +1300,22 @@ export async function verifyMultipleMatchingException(
  * @param accessToken - The access token as provided by the client.
  * @param options - Optional verification options.
  * @param options.audience - The expected audience, for tokens issued to a specific endpoint. Defaults to the (project-scoped) issuer.
+ * @param options.requestUrl - The URL whose project scope applies when there is no `req`, as for WebSockets.
  * @returns On success, returns the login, membership, and project. On failure, throws an error.
  */
 export async function getLoginForAccessToken(
   req: Request | undefined,
   accessToken: string,
-  options?: { audience?: string }
+  options?: { audience?: string; requestUrl?: string }
 ): Promise<AuthenticationResult | undefined> {
   const globalSystemRepo = getGlobalSystemRepo();
+  const requestUrl = req?.originalUrl ?? options?.requestUrl ?? '';
+  const expectedIssuer = getProjectScopedUrl(requestUrl, getConfig().issuer);
   let verifyResult: Awaited<ReturnType<typeof verifyJwt>>;
   try {
-    const config = getConfig();
-    const expectedIssuer = req ? getProjectScopedUrl(req.originalUrl, config.issuer) : config.issuer;
     verifyResult = await verifyJwt(accessToken, expectedIssuer);
   } catch {
-    const externalAuthState = await tryExternalAuth(globalSystemRepo, req, accessToken);
+    const externalAuthState = await tryExternalAuth(globalSystemRepo, req, accessToken, requestUrl);
     if (!externalAuthState) {
       return undefined;
     }
@@ -1328,10 +1329,7 @@ export async function getLoginForAccessToken(
   // A valid signature only proves that this server minted the token, not that it minted an access token.
   // ID tokens are audienced to the client rather than to the issuer, and refresh tokens carry a refresh secret.
   // Without these checks, either one is accepted as an access token. See RFC 8725 sections 3.9 and 3.12.
-  const config = getConfig();
-  const expectedAudience =
-    options?.audience ?? (req ? getProjectScopedUrl(req.originalUrl, config.issuer) : config.issuer);
-  if (claims.aud !== expectedAudience || claims.refresh_secret !== undefined) {
+  if (claims.aud !== (options?.audience ?? expectedIssuer) || claims.refresh_secret !== undefined) {
     return undefined;
   }
 
@@ -1560,12 +1558,14 @@ async function tryAddOnBehalfOf(
  * @param systemRepo - The system repository.
  * @param req - The incoming HTTP request.
  * @param accessToken - The access token as provided by the client.
+ * @param requestUrl - The request URL, whose project scope selects the project's own identity providers.
  * @returns The login, project, and membership if the access token is valid and corresponds to an external authentication provider; otherwise, undefined.
  */
 async function tryExternalAuth(
   systemRepo: SystemRepository,
   req: Request | undefined,
-  accessToken: string
+  accessToken: string,
+  requestUrl: string
 ): Promise<Pick<AuthState, 'login' | 'project' | 'membership'> | undefined> {
   const externalAuthProviders = getConfig().externalAuthProviders;
   if (!isJwt(accessToken)) {
@@ -1583,7 +1583,7 @@ async function tryExternalAuth(
     return undefined;
   }
   const issuer = claims.iss;
-  const projectId = req ? getProjectIdFromUrl(req.originalUrl) : undefined;
+  const projectId = getProjectIdFromUrl(requestUrl);
   const externalAuthConfig = externalAuthProviders?.find(
     (provider) => (provider.identityProvider?.issuer ?? provider.issuer) === issuer
   );
@@ -1627,7 +1627,7 @@ async function tryExternalAuth(
     project = await systemRepo.readReference<Project>(membership.project);
   } else {
     // If not cached, try to authenticate the user with the external auth provider
-    const externalAuthState = await tryExternalAuthLogin(systemRepo, req, accessToken, claims, idp, client);
+    const externalAuthState = await tryExternalAuthLogin(systemRepo, req, accessToken, claims, idp, client, projectId);
     if (!externalAuthState) {
       return undefined;
     }
@@ -1644,11 +1644,11 @@ async function tryExternalAuthLogin(
   accessToken: string,
   claims: JWTPayload & { iss: string },
   idp: IdentityProvider,
-  client: WithId<ClientApplication> | undefined
+  client: WithId<ClientApplication> | undefined,
+  projectId: string | undefined
 ): Promise<Pick<AuthState, 'login' | 'project' | 'membership'> | undefined> {
   const extensions = claims.ext as Record<string, unknown> | undefined;
   const profileString = claims.fhirUser ?? extensions?.fhirUser;
-  const projectId = req ? getProjectIdFromUrl(req.originalUrl) : undefined;
   if (!isString(profileString) && !isString(claims.sub) && !projectId) {
     return undefined;
   }

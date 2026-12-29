@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { createReference, getReferenceString, sleep } from '@medplum/core';
+import { concatUrls, createReference, getReferenceString, parseJWTPayload, sleep } from '@medplum/core';
 import type {
   AccessPolicy,
   AsyncJob,
@@ -41,6 +41,7 @@ import './test-matchers';
 import type { Repository } from './fhir/repo';
 import { PLACEHOLDER_SHARD_ID } from './fhir/sharding';
 import type { PgQueryable } from './fhir/sql';
+import type { MedplumAccessTokenClaims } from './oauth/keys';
 // Dynamically imported below. A static import would load `fhir/repo` → `database` → `pg`
 // while setupFiles run, before per-test-file `vi.mock('pg')` is registered.
 import { requestContextStore } from './request-context-store';
@@ -397,6 +398,22 @@ export async function addTestUser(
   });
 
   return { ...inviteResponse, accessToken };
+}
+
+/**
+ * Reissues an access token as if it came from the token endpoint of a project-scoped URL.
+ * @param accessToken - The access token to reissue.
+ * @param projectId - The project in the URL, which need not be the project of the token's login.
+ * @returns An access token for the same login, with the project-scoped issuer.
+ */
+export async function scopeAccessToken(accessToken: string, projectId: string): Promise<string> {
+  const { getConfig } = await import('./config/loader');
+  const { generateAccessToken } = await import('./oauth/keys');
+  const { login_id, sub, username, scope, profile } = parseJWTPayload(
+    accessToken
+  ) as unknown as MedplumAccessTokenClaims;
+  const issuer = concatUrls(getConfig().issuer, `projects/${projectId}/`);
+  return generateAccessToken({ login_id, sub, username, scope, profile }, { issuer });
 }
 
 /**

@@ -42,6 +42,7 @@ const unguardedMembers = new Set<PropertyKey>([
   'removeHiddenFields',
   'generateId',
   'addDeletedFilter',
+  'canReadDeleted',
   'addSecurityFilters',
   'getSearchProjectIds',
   'isClosed',

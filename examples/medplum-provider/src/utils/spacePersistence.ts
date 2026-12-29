@@ -84,7 +84,7 @@ function buildMessageCommunication(topicId: string, message: Message): Communica
           content: message.content,
           tool_calls: message.tool_calls,
           tool_call_id: message.tool_call_id,
-          resources: message.resources,
+          resources: message.resources?.map((ref) => ref.reference),
           componentCode: message.componentCode,
         }),
       },
@@ -140,7 +140,7 @@ export async function loadConversationMessages(medplum: MedplumClient, topicId: 
           content: data.content,
           tool_calls: data.tool_calls,
           tool_call_id: data.tool_call_id,
-          resources: data.resources,
+          resources: data.resources?.map((reference: string) => ({ reference })),
           componentCode: data.componentCode,
         });
       } catch (error) {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { Badge, Box, Button, Card, Divider, Flex, Group, Loader, Stack, Text, Tooltip } from '@mantine/core';
-import { formatDateTime } from '@medplum/core';
+import { formatDateTime, locationUtils } from '@medplum/core';
 import type { ClaimResponse, Reference } from '@medplum/fhirtypes';
 import { useMedplum, useResource, useSearchOne } from '@medplum/react';
 import { IconExternalLink } from '@tabler/icons-react';
@@ -128,7 +128,7 @@ export const ClaimSubmittedPanel = (props: ClaimSubmittedPanelProps): JSX.Elemen
               <Button
                 variant="outline"
                 rightSection={<IconExternalLink size={14} />}
-                onClick={() => window.open(candidClaimUrl, '_blank')}
+                onClick={() => locationUtils.openInNewTab(candidClaimUrl)}
               >
                 View Claim on Candid
               </Button>

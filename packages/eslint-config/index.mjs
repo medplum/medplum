@@ -319,6 +319,32 @@ export const medplumEslintConfig = [
     },
   },
   {
+    // Browser navigation goes through locationUtils in packages/core/src/environment.ts, which checks the URL.
+    // Server blocks below that set no-restricted-syntax replace this one, which is fine because servers don't navigate.
+    files: ['**/*.ts', '**/*.tsx'],
+    ignores: ['**/*.test.ts', '**/*.test.tsx'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        { name: 'open', message: 'Use locationUtils.openInNewTab from @medplum/core' },
+      ],
+      'no-restricted-properties': [
+        'error',
+        { object: 'window', property: 'open', message: 'Use locationUtils.openInNewTab from @medplum/core' },
+        { object: 'globalThis', property: 'open', message: 'Use locationUtils.openInNewTab from @medplum/core' },
+        { object: 'self', property: 'open', message: 'Use locationUtils.openInNewTab from @medplum/core' },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "MemberExpression[property.name='assign']:matches([object.name='location'], [object.property.name='location'])",
+          message: 'Use locationUtils.assign from @medplum/core',
+        },
+      ],
+    },
+  },
+  {
     // attachRequestContext is the one place a request's context is set on its response.
     files: ['packages/server/src/**/*.ts'],
     ignores: ['packages/server/src/context.ts'],

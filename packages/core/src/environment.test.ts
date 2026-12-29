@@ -21,4 +21,21 @@ describe('Environment utils', () => {
     expect(() => locationUtils.getOrigin()).not.toThrow();
     expect(() => locationUtils.getLocation()).not.toThrow();
   });
+
+  test('assign rejects script URLs', () => {
+    expect(() => locationUtils.assign(' JaVaScRiPt:alert(1)')).toThrow('Unsupported URL');
+    expect(() => locationUtils.assign('data:text/html,hi')).toThrow('Unsupported URL');
+    expect(() => locationUtils.assign('myapp://callback')).not.toThrow();
+  });
+
+  test('openInNewTab', () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    expect(locationUtils.openInNewTab(undefined)).toBe(false);
+    expect(locationUtils.openInNewTab('java\tscript:alert(1)')).toBe(false);
+    expect(locationUtils.openInNewTab('data:text/html,hi')).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    expect(locationUtils.openInNewTab('/Patient/123')).toBe(true);
+    expect(open).toHaveBeenCalledWith('/Patient/123', '_blank', 'noopener,noreferrer');
+    open.mockRestore();
+  });
 });

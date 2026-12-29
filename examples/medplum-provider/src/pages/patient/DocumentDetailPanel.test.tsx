@@ -89,7 +89,7 @@ describe('DocumentDetailPanel', () => {
 
       fireEvent.click(iconButton('browser-share'));
 
-      expect(openSpy).toHaveBeenCalledWith(PDF_URL, '_blank');
+      expect(openSpy).toHaveBeenCalledWith(PDF_URL, '_blank', 'noopener,noreferrer');
     });
 
     test('Hides the open-in-browser action when the attachment has no url', () => {

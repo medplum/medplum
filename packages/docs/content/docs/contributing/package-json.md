@@ -82,6 +82,7 @@ The `allowScripts` field in the root `package.json` records the decision for eac
 
 - `"name": false` denies the scripts of every version of the package. Use it when the runtime does not use what the script makes. For example, the package already ships prebuilt binaries for the platforms that Medplum supports, or the script only prints a message.
 - `"name@1.2.3": true` allows the scripts of one exact version. A version upgrade removes the approval, so each new version needs a new review.
+- `"hugo-bin": true` is the one approval for every version. It releases with nearly every Hugo release. Its script only downloads the Hugo binary from the official gohugoio/hugo GitHub releases. Reviewing the script cannot verify that binary, so a pinned approval would add review work without adding safety.
 
 The root `.npmrc` sets `strict-allow-scripts=true`. If a dependency has an install script that `allowScripts` does not cover, `npm ci` and `npm i` fail with `ESTRICTALLOWSCRIPTS`. This applies on developer machines and in CI.
 
@@ -97,7 +98,9 @@ When an install fails with `ESTRICTALLOWSCRIPTS`, do these steps:
 
 Reject the approval if the script reads environment variables or credentials that it does not need, downloads code from a host that the package does not document, or contains minified or obfuscated code.
 
-The weekly dependency upgrade does not approve install scripts. It removes entries that no longer match an installed package, and comments on its pull request with the packages that need a review. CI fails on that pull request until a person completes the steps above.
+The weekly dependency upgrade does not approve install scripts. It comments on its pull request with the packages that need a review. CI fails on that pull request until a person completes the steps above.
+
+Do not run `npm install-scripts prune`. It removes entries for platform-specific packages that are not installed on the current operating system, such as `fsevents` on Linux, and then `npm ci` fails on macOS.
 
 ## Adding New Dependencies
 

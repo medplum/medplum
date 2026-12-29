@@ -3,7 +3,7 @@
 import { Button, Group, LoadingOverlay, Stack, Table, Tabs, Title } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
 import type { SearchRequest, WithId } from '@medplum/core';
-import { forbidden, formatSearchQuery, normalizeErrorString, Operator } from '@medplum/core';
+import { forbidden, formatSearchQuery, locationUtils, normalizeErrorString, Operator } from '@medplum/core';
 import type { AsyncJob, Resource } from '@medplum/fhirtypes';
 import {
   Container,
@@ -70,7 +70,7 @@ function AsyncJobs(): JSX.Element {
         checkboxesEnabled={false}
         search={search}
         onClick={(e) => navigate(getResourceUrl(e.resource))?.catch(console.error)}
-        onAuxClick={(e) => window.open(getResourceUrl(e.resource), '_blank')}
+        onAuxClick={(e) => locationUtils.openInNewTab(getResourceUrl(e.resource))}
       />
     </Stack>
   );

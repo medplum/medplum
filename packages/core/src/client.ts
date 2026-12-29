@@ -3879,9 +3879,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
   }
 
   private async fetchWithRetry(url: string, options: MedplumRequestOptions): Promise<Response> {
-    if (!url.startsWith('http')) {
-      url = concatUrls(this.baseUrl, url);
-    }
+    url = concatUrls(this.baseUrl, url);
 
     // Previously default for maxRetries was 3, but we will interpret maxRetries literally and not count first attempt
     // Default of 2 matches old behavior with the new semantics
@@ -4088,17 +4086,16 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @returns True if the URL should receive credentials
    */
   private isInternalUrl(url: string): boolean {
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      return true; // Relative URLs are internal
-    }
-
     try {
-      const target = new URL(url);
+      // Resolve exactly as fetchWithRetry does, so this checks the URL that is actually requested.
+      // Compare parsed origins, not raw strings: the URL parser normalizes scheme case, whitespace,
+      // and slashes, so inputs such as "HTTPS://host" or "http:/host" resolve to another origin.
+      const target = new URL(concatUrls(this.baseUrl, url));
+      const base = new URL(this.baseUrl);
       return (
-        url.startsWith(this.baseUrl) ||
-        url.startsWith(this.fhirBaseUrl) ||
-        (target.origin === new URL(this.baseUrl).origin &&
-          ensureTrailingSlash(target.pathname).startsWith(ensureTrailingSlash(new URL(this.baseUrl).pathname)))
+        target.href.startsWith(this.fhirBaseUrl) ||
+        (target.origin === base.origin &&
+          ensureTrailingSlash(target.pathname).startsWith(ensureTrailingSlash(base.pathname)))
       );
     } catch {
       return false; // Treat unparseable URLs as external

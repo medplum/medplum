@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Paper } from '@mantine/core';
 import type { SearchRequest } from '@medplum/core';
-import { DEFAULT_SEARCH_COUNT, formatSearchQuery, parseSearchRequest } from '@medplum/core';
+import { DEFAULT_SEARCH_COUNT, formatSearchQuery, locationUtils, parseSearchRequest } from '@medplum/core';
 import { Loading, SearchControl, useMedplum } from '@medplum/react';
 import type { JSX } from 'react';
 import { useEffect, useState } from 'react';
@@ -52,7 +52,9 @@ export function PatientSearchPage(): JSX.Element {
         onClick={(e) =>
           navigate(`/Patient/${patient.id}/${e.resource.resourceType}/${e.resource.id}`)?.catch(console.error)
         }
-        onAuxClick={(e) => window.open(`/Patient/${patient.id}/${e.resource.resourceType}/${e.resource.id}`, '_blank')}
+        onAuxClick={(e) =>
+          locationUtils.openInNewTab(`/Patient/${patient.id}/${e.resource.resourceType}/${e.resource.id}`)
+        }
         onNew={() => {
           navigate(prependPatientPath(patient, `/${search.resourceType}/new`))?.catch(console.error);
         }}
