@@ -12,6 +12,7 @@ import {
   ContentType,
   deepClone,
   EMPTY,
+  getSearchParameters,
   OAuthGrantType,
   OAuthSigningAlgorithm,
   OAuthTokenAuthMethod,
@@ -215,9 +216,33 @@ export function applySmartScopes(accessPolicy: PopulatedAccessPolicy, authState:
     // `patient/` scopes are scoped to a single patient compartment, which cannot be resolved without a context
     throw new OperationOutcomeError(badRequest(missingPatientContext));
   }
+  checkScopeParams(smartScopes);
 
   // Build an access policy that is the intersection of the existing access policy and the SMART scopes
   return intersectSmartScopes(accessPolicy, addImagingStudyScopedTypes(smartScopes), context);
+}
+
+/**
+ * Rejects SMART scope search parameters other than `token` parameters without a modifier.
+ * Scope parameters are added to access policy criteria, which are evaluated both in the database and in memory;
+ * this is the subset known to give consistent results.
+ * @param scopes - The parsed SMART scopes.
+ */
+function checkScopeParams(scopes: SmartScope[]): void {
+  for (const s of scopes) {
+    if (!s.params) {
+      continue;
+    }
+    const searchParams = s.resourceType === '*' ? undefined : getSearchParameters(s.resourceType);
+    for (const [key] of s.params) {
+      const [code, modifier = ''] = splitN(key, ':', 2);
+      // The database evaluates `_deleted` itself and the in-memory check does not, even if it is ever registered
+      const searchParam = code === '_deleted' ? undefined : searchParams?.[code];
+      if (searchParam?.type !== 'token' || modifier) {
+        throw new OperationOutcomeError(badRequest(`Unsupported search parameter in SMART scope: ${key}`));
+      }
+    }
+  }
 }
 
 /**
