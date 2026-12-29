@@ -30,6 +30,7 @@ import type {
   Practitioner,
   Project,
   ProjectMembership,
+  Reference,
   RelatedPerson,
   Resource,
   ResourceType,
@@ -50,6 +51,7 @@ import type {
   SecretRotation,
   SecurityCheckInput,
   SecurityReport,
+  StaffUser,
 } from './utils/security-health-check';
 import {
   analyzeProjectSecurity,
@@ -213,12 +215,15 @@ function equals(code: string, value: string): Filter {
   return { code, operator: Operator.EQUALS, value };
 }
 
+function getProjectIds(project: Project): string[] {
+  return [project.id, ...(project.link?.map((l) => resolveId(l.project)) ?? [])].filter((id): id is string => !!id);
+}
+
 async function loadSecurityCheckInput(
   repo: Repository,
   systemRepo: SystemRepository,
   project: WithId<Project>
 ): Promise<SecurityCheckInput> {
-  const projectIds = [project.id, ...(project.link?.map((l) => resolveId(l.project)) ?? [])].filter(Boolean);
   const memberFilter = equals('project', getReferenceString(project));
   const projectFilter = equals('_project', project.id);
 
@@ -232,7 +237,7 @@ async function loadSecurityCheckInput(
       equals('profile-type', 'Patient'),
       equals('admin', 'true'),
     ]),
-    searchAll<AccessPolicy>(repo, 'AccessPolicy', [equals('_project', projectIds.join(','))]),
+    searchAll<AccessPolicy>(repo, 'AccessPolicy', [equals('_project', getProjectIds(project).join(','))]),
     searchAll<ClientApplication>(repo, 'ClientApplication', [projectFilter]),
     searchAll<Bot>(repo, 'Bot', [projectFilter]),
   ]);
@@ -269,7 +274,7 @@ async function loadSecurityCheckInput(
     project,
     memberships,
     accessPolicies,
-    users,
+    users: addEmailsFromMemberships(memberships, users),
     secretRotations,
     names: getProfileNames(memberships, [...clients, ...bots], users, profiles),
     patientAdmins,
@@ -283,8 +288,8 @@ async function loadSecurityCheckInput(
 
 /**
  * Finds the areas the check could not fully cover because of the caller's access.
- * System access is used only to compare totals and to test whether a hidden secret exists. The result names areas, and
- * never what is hidden or how much.
+ * System access is used only to compare totals and to test whether a hidden secret or linked project's policy exists.
+ * The result names areas, and never what is hidden or how much.
  * Hidden Bots and person profiles are left out on purpose: they only change the names shown, not the findings.
  * @param repo - The caller's repository.
  * @param systemRepo - The system repository.
@@ -315,19 +320,31 @@ async function findUncheckedAreas(
     const stored = references.length > 0 ? await systemRepo.readReferences(references) : [];
     return stored.some((c) => !(c instanceof Error) && !!getSecretValue(c));
   };
+  const hidesAnyLinkedPolicy = async (): Promise<boolean> => {
+    const loaded = new Set(input.accessPolicies.map((p) => getReferenceString(p)));
+    const missing = [...input.memberships, ...input.patientsWithUnresolvedPolicy.memberships]
+      .flatMap(getPolicyReferences)
+      .map((r) => r.reference as string)
+      .filter((reference) => !loaded.has(reference));
+    const references = [...new Set(missing)].map((reference): Reference<AccessPolicy> => ({ reference }));
+    const stored = references.length > 0 ? await systemRepo.readReferences(references) : [];
+    const projectIds = getProjectIds(input.project);
+    return stored.some((p) => !(p instanceof Error) && projectIds.includes(p.meta?.project as string));
+  };
   const projectFilter = equals('_project', input.project.id as string);
-  const [members, accessPolicies, clientApplications, secrets] = await Promise.all([
+  const [members, accessPolicies, linkedPolicies, clientApplications, secrets] = await Promise.all([
     hidesAny('ProjectMembership', equals('project', getReferenceString(input.project as WithId<Project>))),
     hidesAny('AccessPolicy', projectFilter),
+    hidesAnyLinkedPolicy(),
     hidesAny('ClientApplication', projectFilter),
     hidesAnySecret(),
   ]);
   const areas: [string, boolean][] = [
     ['project members', members],
-    ['access policies', accessPolicies],
+    ['access policies', accessPolicies || linkedPolicies],
     ['client applications', clientApplications],
     ['client secret ages', secrets || [...input.secretRotations.values()].some((r) => r.historyDenied)],
-    ['staff email addresses', input.users.filter((u) => u.email).length < getStaffUserIds(input.memberships).length],
+    ['staff email addresses', input.users.length < getStaffUserIds(input.memberships).length],
   ];
   return areas.filter(([, unchecked]) => unchecked).map(([area]) => area);
 }
@@ -406,6 +423,26 @@ async function readStaffUsers(repo: Repository, memberships: ProjectMembership[]
     users.push(...(await searchAll<User>(repo, 'User', [equals('_id', chunk.join(','))])));
   }
   return users;
+}
+
+/**
+ * Adds the staff users the caller could not read, with the email address shown on their membership.
+ * Invited staff usually have server-level Users, which project admins cannot read, but an invite stores the email
+ * address as the display of the membership's `user` reference.
+ * @param memberships - The project's memberships.
+ * @param users - The staff users the caller could read.
+ * @returns The staff users, without those whose email address is unknown because they could not be read.
+ */
+function addEmailsFromMemberships(memberships: ProjectMembership[], users: User[]): StaffUser[] {
+  const result = new Map<string | undefined, StaffUser>(users.map((u) => [u.id, u]));
+  const staffIds = new Set(getStaffUserIds(memberships));
+  for (const { user } of memberships) {
+    const id = resolveId(user);
+    if (id && staffIds.has(id) && !result.has(id) && user?.display?.includes('@')) {
+      result.set(id, { id, email: user.display });
+    }
+  }
+  return [...result.values()];
 }
 
 function getStaffUserIds(memberships: ProjectMembership[]): string[] {

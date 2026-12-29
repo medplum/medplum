@@ -63,10 +63,13 @@ export interface PatientSearchResult {
   readonly incomplete?: boolean;
 }
 
+export type StaffUser = Pick<User, 'id' | 'email'>;
+
 /**
  * - `memberships` are the project's non-Patient memberships.
  * - `accessPolicies` are the policies that could be read, from the project and its linked projects.
  * - `secretRotations` maps a ClientApplication reference string to when its current secret was set.
+ * - `users` are the project's staff users, with the email address when it is known.
  * - `names` maps membership profile references to the profile's current name.
  * - `patientAdmins` are the project's Patient memberships with admin privileges, active or not.
  * - `patientsWithoutPolicy`, `patientsWithWildcardPolicy` and `patientsWithUnresolvedPolicy` are active Patient
@@ -77,7 +80,7 @@ export interface SecurityCheckInput {
   readonly project: Project;
   readonly memberships: ProjectMembership[];
   readonly accessPolicies: AccessPolicy[];
-  readonly users: User[];
+  readonly users: StaffUser[];
   readonly secretRotations: Map<string, SecretRotation>;
   readonly names: Map<string, string>;
   readonly patientAdmins: ProjectMembership[];
@@ -488,7 +491,7 @@ function checkAdmins(memberships: ProjectMembership[]): SecurityFinding[] {
  * @param users - The project's staff users.
  * @returns Email findings.
  */
-function checkStaffEmails(project: Project, memberships: ProjectMembership[], users: User[]): SecurityFinding[] {
+function checkStaffEmails(project: Project, memberships: ProjectMembership[], users: StaffUser[]): SecurityFinding[] {
   const staffUserIds = new Set(
     memberships.filter((m) => getProfileType(m.profile) === 'Practitioner').map((m) => resolveId(m.user))
   );

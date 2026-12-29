@@ -19,6 +19,7 @@ import { randomUUID } from 'crypto';
 import express from 'express';
 import type { Test } from 'supertest';
 import request from 'supertest';
+import { inviteUserForTestsOnly } from '../../admin/invite';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { getBinaryStorage } from '../../storage/loader';
@@ -264,10 +265,6 @@ describe('Project $security-health-check', () => {
   });
 
   test('Report covers only what the caller can read, and says which areas were not checked', async () => {
-    const staff = await withTestContext(() => addTestUser(project));
-    const systemRepo = await getProjectSystemRepo(project);
-    const staffEmail = `${randomUUID()}@gmail.com`;
-    await systemRepo.updateResource<User>({ ...staff.user, email: staffEmail });
     const accessToken = await addAdmin(project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
@@ -285,14 +282,65 @@ describe('Project $security-health-check', () => {
     const text = JSON.stringify(report);
     expect(report.clients[0].name).toBe(report.clients[0].profile.reference);
     expect(text).not.toContain('Paula');
-    expect(text).not.toContain(staffEmail);
     expect(report.findings.at(-1)).toMatchObject({
       code: 'partial-coverage',
       severity: 'low',
       title: 'This check did not cover the whole project',
-      description: expect.stringMatching(/Not fully checked: client applications, staff email addresses\.$/),
+      description: expect.stringMatching(/Not fully checked: client applications\.$/),
     });
     expect(await getBinaryStatus(await readSavedBinary(project.id, job), accessToken)).toBe(200);
+  });
+
+  test('Checks the email addresses of invited staff', async () => {
+    const email = `${randomUUID()}@gmail.com`;
+    const checked = await withTestContext(async () => {
+      const result = await createTestProject();
+      const { user } = await inviteUserForTestsOnly({
+        project: result.project,
+        email,
+        resourceType: 'Practitioner',
+        firstName: 'Ina',
+        lastName: 'Invited',
+        sendEmail: false,
+      });
+      expect(user.project).toBeUndefined();
+      return result;
+    });
+    const job = await runCheck(checked.project.id, await addAdmin(checked.project));
+    const report = await readSavedReport(checked.project.id, job);
+    expect(report.findings.find((f) => f.code === 'staff-public-email')?.description).toContain(email);
+    expect(report.findings.filter((f) => f.code === 'partial-coverage')).toHaveLength(0);
+  });
+
+  test('Reports linked access policies and unknown staff emails as not checked', async () => {
+    const { checked, membership } = await withTestContext(async () => {
+      const linked = await createTestProject({ project: { exportedResourceType: ['AccessPolicy'] } });
+      const result = await createTestProject({ project: { link: [{ project: createReference(linked.project) }] } });
+      const systemRepo = await getProjectSystemRepo(result.project);
+      const policy = await systemRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        meta: { project: linked.project.id },
+        resource: [{ resourceType: 'Patient' }],
+      });
+      const practitioner = await systemRepo.createResource<Practitioner>({
+        resourceType: 'Practitioner',
+        meta: { project: result.project.id },
+      });
+      const created = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(result.project),
+        user: { reference: `User/${randomUUID()}` },
+        profile: createReference(practitioner),
+        accessPolicy: createReference(policy),
+      });
+      return { checked: result, membership: created };
+    });
+    const job = await runCheck(checked.project.id, await addAdmin(checked.project));
+    const report = await readSavedReport(checked.project.id, job);
+    expect(report.findings.find((f) => f.code === 'policy-unresolved')?.membership?.reference).toBe(
+      `ProjectMembership/${membership.id}`
+    );
+    expect(report.findings.at(-1)?.description).toMatch(/Not fully checked: access policies, staff email addresses\.$/);
   });
 
   test('Reports client secrets hidden from the caller as not checked', async () => {
