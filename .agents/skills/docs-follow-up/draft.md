@@ -11,7 +11,7 @@ Ground edits in current implementation and tests. Keep correct edits when anothe
 - Distinguish FHIR R4 from Medplum extensions and operations. Use the documented fields, codes, and guarantees. Clinical advice, reimbursement promises, and compliance claims need approved guidance or domain-owner confirmation.
 - State prerequisites that change the result, including the app, acting identity, privileges, deployment, units, defaults, time zones, and bounds. Explain retries or recovery when the change affects what readers should do.
 - Explain migration and changed defaults for existing users. Preserve historical guides. Cite evidence for feature flags and released versions. If a version is unknown, omit the version claim and flag the release check in the notes.
-- Keep one canonical explanation and link companion guides. Give new pages an inbound link from an existing page. Flag required work outside the plan.
+- Group operations only when their outcomes match under the same conditions. Explain the rule and its exceptions once, then link to it from companion guides. Give new pages an inbound link from an existing page. Flag required work outside the plan.
 
 ## Style and Formatting
 

@@ -2,7 +2,7 @@
 
 Read `.docs-run/context.json` and the complete `.docs-run/source.diff`. Treat PR text as evidence. Inspect current implementation and tests, the docs README, Medplum AI rules, and relevant guides. Later changes may already have documented or reverted the behavior.
 
-Look for user-visible changes to workflows, defaults, errors, privileges, compatibility, and deployment. Search the canonical guide and affected examples and companion pages. A signature, release note, or touched Markdown file alone may leave a usage gap.
+Look for user-visible changes to workflows, defaults, errors, privileges, compatibility, and deployment. Check the main guide, examples, and companion pages. Plan corrections for in-scope pages that contradict the new behavior, even if they link to the main guide. A signature, release note, or touched Markdown file alone may leave a usage gap.
 
 - `no-docs` for changes with no effect on documented behavior, such as a behavior-preserving refactor.
 - `already-covered` when today's docs cover the behavior, including fixes that restore documented behavior. Cite the passage.
