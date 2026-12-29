@@ -505,11 +505,12 @@ describe('CLI Marketplace packages', () => {
       [
         'a bot access policy',
         (m) => {
-          (m.artifacts.consumer.webhookBots ?? [])[0].accessPolicy = { resource: [{ resourceType: 'Patient' }] };
+          (m.artifacts.consumer.webhookBots ?? [])[0].accessPolicy = {
+            resource: [{ resourceType: 'Bot', interaction: ['search'] }],
+          };
         },
       ],
       ['the setup bot', (m) => (m.hooks = { postInstall: 'demo-impl' })],
-      ['an impl bot’s runAsUser', (m) => (m.artifacts.impl.bots[0].runAsUser = false)],
       ['an impl bot’s timeout', (m) => (m.artifacts.impl.bots[0].runtime.staging.timeout = 31)],
       ['an impl bot’s streamingEnabled', (m) => (m.artifacts.impl.bots[0].streamingEnabled = false)],
       ['an impl bot’s runtimeVersion', (m) => (m.artifacts.impl.bots[0].runtime.staging.runtimeVersion = 'vmcontext')],

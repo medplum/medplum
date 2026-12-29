@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
   BotAccessPolicy,
+  BotAccessPolicyResource,
   BotIntegrationArtifacts,
   DataArtifacts,
   PackageManifest,
@@ -117,13 +118,12 @@ describe('validateManifestObject', () => {
     expect(errorCodes(m)).toContain('linked-unknown');
   });
 
-  it('flags a linked bot that would run as itself rather than the caller', () => {
-    // Reached across the link it would resolve to the impl project's membership,
-    // so it would read and write the publisher's project, not the customer's.
+  it('refuses an impl bot that runs as itself, whatever exposes it', () => {
+    // It has no membership in the customer project, so the server would refuse every call.
+    // A manifest is not type-checked, so the type alone does not prevent this.
     const m = baseManifest();
-    m.artifacts.consumer = { linkedBots: [{ identifier: 'demo-impl' }] };
-    m.artifacts.impl.bots[0].runAsUser = false;
-    expect(errorCodes(m)).toContain('linked-requires-run-as-user');
+    m.artifacts.impl.bots[0].runAsUser = false as unknown as true;
+    expect(errorCodes(m)).toEqual(['impl-run-as-user']);
   });
 
   it('flags a versioned linked identifier', () => {
@@ -299,21 +299,6 @@ describe('validateManifestObject', () => {
     expect(errorCodes(m)).toContain('admin-not-granted');
   });
 
-  it('flags a hook bot that would run as itself rather than as the installer', () => {
-    const m = baseManifest({ hooks: { postInstall: 'demo-hook' } });
-    m.artifacts.impl.bots.push({
-      identifier: 'demo-hook',
-      file: 'dist/hooks/post-install.js',
-      runAsUser: false,
-      runtime: {
-        local: { runtimeVersion: 'vmcontext' },
-        staging: { runtimeVersion: 'awslambda', timeout: 30 },
-        production: { runtimeVersion: 'awslambda', timeout: 30 },
-      },
-    });
-    expect(errorCodes(m)).toContain('hook-run-as-bot');
-  });
-
   it('accepts a hook bot without requiring internal, since hooks have no customer-side name', () => {
     const m = baseManifest({ hooks: { postInstall: 'demo-hook' } });
     m.artifacts.impl.bots.push({
@@ -329,7 +314,6 @@ describe('validateManifestObject', () => {
     const codes = errorCodes(m);
     expect(codes).not.toContain('impl-not-exposed');
     expect(codes).not.toContain('hook-unknown');
-    expect(codes).not.toContain('hook-run-as-bot');
   });
 
   it('does not require internal on reference-data impl bots, which have no exposure mechanism', () => {
@@ -436,6 +420,8 @@ describe('validateManifestObject', () => {
 });
 
 describe('bot access policies', () => {
+  const searchBots: BotAccessPolicyResource = { resourceType: 'Bot', interaction: ['search'] };
+
   function withWebhookPolicy(accessPolicy: BotAccessPolicy): BotManifest {
     const m = baseManifest();
     m.artifacts.consumer.webhookBots = [
@@ -458,7 +444,7 @@ describe('bot access policies', () => {
         identifier: 'demo-bot',
         delegatesTo: 'demo-impl',
         runAsUser: false,
-        accessPolicy: { resource: [{ resourceType: 'Patient', readonly: true }] },
+        accessPolicy: { resource: [{ resourceType: 'Patient', readonly: true }, searchBots] },
       },
     ];
     expect(validateManifestObject(m).issues).toEqual([]);
@@ -533,7 +519,16 @@ describe('bot access policies', () => {
       'access-policy-interaction-empty',
     ],
     ['an entry without a type', { resource: [{ readonly: true } as never] }, 'access-policy-type-missing'],
-  ])('refuses %s', (_, accessPolicy, code) => {
+  ])('refuses %s', (_, { resource }, code) => {
+    // Every policy but the empty one also has the entry they all need, so only the one fault is reported.
+    const accessPolicy = { resource: resource.length > 0 ? [...resource, searchBots] : [] };
     expect(errorCodes(withWebhookPolicy(accessPolicy))).toEqual([code]);
+  });
+
+  it.each<[string, BotAccessPolicy]>([
+    ['does not mention Bot', { resource: [{ resourceType: 'Patient', readonly: true }] }],
+    ['allows reading Bot but not searching it', { resource: [{ resourceType: 'Bot', interaction: ['read'] }] }],
+  ])('refuses a policy that %s', (_, accessPolicy) => {
+    expect(errorCodes(withWebhookPolicy(accessPolicy))).toEqual(['access-policy-bot-search']);
   });
 });

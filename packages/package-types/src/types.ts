@@ -83,6 +83,8 @@ export interface BotAccessPolicyResource extends Pick<
  * (`runAsUser: false`). `$install` gives it to the bot's membership in place of
  * the project's default Bot policy, and refuses it if it is broader than that
  * default. It is shown on the release, so the installer can read it first.
+ *
+ * It must allow `search` on `Bot`, which the bot needs to find its impl bot.
  */
 export interface BotAccessPolicy {
   resource: BotAccessPolicyResource[];
@@ -206,9 +208,14 @@ export interface LinkedBot extends Pick<Bot, 'description'> {
  * exposure. {@link implVersioning} decides which, and the rule is that the
  * version lives in exactly one of the two places.
  */
-export type ImplBot = Pick<Bot, 'name' | 'description' | 'runAsUser' | 'streamingEnabled'> & {
+export type ImplBot = Pick<Bot, 'name' | 'description' | 'streamingEnabled'> & {
   /** Base identifier. */
   identifier: string;
+  /**
+   * Narrowed from `Bot.runAsUser`: an impl bot always runs as its caller, because it
+   * has no membership in the customer project.
+   */
+  runAsUser?: true;
   /** Path (relative to the package dir) to the compiled bot JS. */
   file: string;
   /** Per-env runtime selection; all three targets required. */

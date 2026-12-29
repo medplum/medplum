@@ -196,7 +196,6 @@ interface SemanticContext {
   implBots: ImplBot[];
   /** Declared impl identifiers — the target set every `delegatesTo` must hit. */
   implIdentifiers: Set<string>;
-  implBotsByIdentifier: Map<string, ImplBot>;
   /**
    * Linked identifiers name impl bots directly rather than customer-side copies,
    * which exempts them from the file-basename and streaming checks.
@@ -266,7 +265,6 @@ function checkData(manifest: PackageManifest, issues: ValidationIssue[]): void {
 function collectImplBots(manifest: PackageManifest, issues: ValidationIssue[]): SemanticContext {
   const implBots = getImplBots(manifest);
   const implIdentifiers = new Set<string>();
-  const implBotsByIdentifier = new Map<string, ImplBot>();
 
   // Required for a bot package and optional for a data one, where the only
   // reason to ship code is a postInstall hook.
@@ -284,7 +282,6 @@ function collectImplBots(manifest: PackageManifest, issues: ValidationIssue[]): 
       issues.push(err('impl-identifier-duplicate', `duplicate impl identifier "${bot.identifier}".`, path));
     }
     implIdentifiers.add(bot.identifier);
-    implBotsByIdentifier.set(bot.identifier, bot);
     const implSlug = checkSlug(bot.identifier, 'identifier-format', 'impl bot identifier', `${path}.identifier`);
     if (implSlug) {
       issues.push(implSlug);
@@ -296,7 +293,6 @@ function collectImplBots(manifest: PackageManifest, issues: ValidationIssue[]): 
     issues,
     implBots,
     implIdentifiers,
-    implBotsByIdentifier,
     linkedIdentifiers: new Set<string>(
       hasConsumerArtifacts(manifest) ? (manifest.artifacts.consumer.linkedBots ?? []).map((b) => b.identifier) : []
     ),
@@ -304,7 +300,7 @@ function collectImplBots(manifest: PackageManifest, issues: ValidationIssue[]): 
 }
 
 // Per-bot checks that do not depend on the consumer section: file path, runtime
-// matrix completeness, and admin justification.
+// matrix completeness, admin justification, and running as the caller.
 function checkImplBots(ctx: SemanticContext): void {
   for (const [i, bot] of ctx.implBots.entries()) {
     if (!bot.identifier) {
@@ -321,6 +317,16 @@ function checkImplBots(ctx: SemanticContext): void {
       }
     }
     checkAdminReason(ctx.issues, bot, `impl bot "${bot.identifier}"`, `${path}.adminReason`);
+    // The type allows only true, but the CLI reads a manifest without type-checking it.
+    if ((bot.runAsUser as boolean | undefined) === false) {
+      ctx.issues.push(
+        err(
+          'impl-run-as-user',
+          `impl bot "${bot.identifier}" sets runAsUser: false, but it has no membership in the customer project to run as, so every call to it would fail. Remove runAsUser, or set it to true.`,
+          `${path}.runAsUser`
+        )
+      );
+    }
   }
 }
 
@@ -422,26 +428,11 @@ function checkLinkedBots(ctx: SemanticContext, consumer: ConsumerArtifacts, seen
       continue;
     }
 
-    const linked = ctx.implBotsByIdentifier.get(lb.identifier);
-    if (!linked) {
+    if (!ctx.implIdentifiers.has(lb.identifier)) {
       ctx.issues.push(
         err(
           'linked-unknown',
           `linked bot "${lb.identifier}" is not a declared impl bot. A linked exposure names the impl bot callers invoke directly.`,
-          `${path}.identifier`
-        )
-      );
-      continue;
-    }
-    // A bot reached across a link has no membership in the customer project, so
-    // `runAsUser: false` would resolve to the impl project's own membership and
-    // the bot would read and write the publisher's project instead of the
-    // caller's. That is not a degraded mode, it is the wrong project.
-    if (linked.runAsUser === false) {
-      ctx.issues.push(
-        err(
-          'linked-requires-run-as-user',
-          `linked bot "${lb.identifier}" sets runAsUser: false, so reached across Project.link it would execute in the impl project rather than the caller's. Expose it as a webhook or proxy bot instead.`,
           `${path}.identifier`
         )
       );
@@ -572,6 +563,15 @@ function checkBotAccessPolicy(
   for (const [i, entry] of policy.resource.entries()) {
     checkBotAccessPolicyResource(ctx, entry, label, `${path}.resource[${i}]`);
   }
+  if (!policy.resource.some(allowsBotSearch)) {
+    ctx.issues.push(
+      err(
+        'access-policy-bot-search',
+        `${label} accessPolicy must allow search on Bot, or the bot cannot find the impl bot it delegates to. Add { resourceType: 'Bot', interaction: ['search'] }.`,
+        `${path}.resource`
+      )
+    );
+  }
 }
 
 function checkBotAccessPolicyResource(
@@ -625,6 +625,10 @@ function isReadOnly(entry: BotAccessPolicyResource): boolean {
   return entry.interaction
     ? entry.interaction.every((interaction) => READ_INTERACTIONS.has(interaction))
     : entry.readonly === true;
+}
+
+function allowsBotSearch(entry: BotAccessPolicyResource): boolean {
+  return entry.resourceType === 'Bot' && (entry.interaction?.includes('search') ?? true);
 }
 
 // A linked identifier names a bot in the impl project; a proxy or webhook
@@ -754,30 +758,18 @@ function checkContractCompleteness(ctx: SemanticContext, consumer: ConsumerArtif
 }
 
 // A hook is published as an impl bot rather than shipped in the install Bundle,
-// so it must name one, and it must run as the installer: an impl bot's own
-// membership is in the impl project, not the customer's.
+// so it must name one.
 function checkHooks(ctx: SemanticContext): void {
   for (const [key, identifier] of Object.entries(ctx.manifest.hooks ?? {})) {
     if (!identifier) {
       continue;
     }
     const path = `hooks.${key}`;
-    const bot = ctx.implBotsByIdentifier.get(identifier);
-    if (!bot) {
+    if (!ctx.implIdentifiers.has(identifier)) {
       ctx.issues.push(
         err(
           'hook-unknown',
           `${path} names "${identifier}", which is not a declared impl bot. Hooks are published as impl bots, not shipped in the install Bundle.`,
-          path
-        )
-      );
-      continue;
-    }
-    if (bot.runAsUser === false) {
-      ctx.issues.push(
-        err(
-          'hook-run-as-bot',
-          `hook bot "${identifier}" sets runAsUser: false, so it would execute as its own membership in the impl project rather than in the customer's. Hooks must run as the installer.`,
           path
         )
       );

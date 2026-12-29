@@ -639,7 +639,7 @@ function buildImplBot(
     description: bot.description,
     runtimeVersion: runtime.runtimeVersion,
     timeout: runtime.timeout,
-    runAsUser: bot.runAsUser ?? true,
+    runAsUser: true,
     streamingEnabled: bot.streamingEnabled,
   };
 }
