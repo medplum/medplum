@@ -25,6 +25,7 @@ import type {
   Condition,
   Cron,
   Device,
+  Extension,
   Login,
   Observation,
   Organization,
@@ -2395,20 +2396,29 @@ describe('AccessPolicy', () => {
         userConfig: {} as UserConfiguration,
       });
 
+      const supportedInteraction: Extension = {
+        url: 'https://medplum.com/fhir/StructureDefinition/subscription-supported-interaction',
+        valueCode: 'create',
+      };
       const webSocket: Subscription = {
         resourceType: 'Subscription',
         status: 'active',
         reason: 'test',
         criteria: 'Communication',
         channel: { type: 'websocket' },
+        extension: [supportedInteraction],
       };
       const restHook: Subscription = {
         ...webSocket,
         channel: { type: 'rest-hook', endpoint: 'https://example.com/', header: ['Authorization: Bearer secret'] },
+        extension: [supportedInteraction, { url: 'https://example.com/delivery-config', valueString: 'xyz' }],
       };
 
       const own = await repo.createResource(webSocket);
-      await expect(repo.readResource('Subscription', own.id)).resolves.toMatchObject({ id: own.id });
+      await expect(repo.readResource('Subscription', own.id)).resolves.toMatchObject({
+        id: own.id,
+        extension: [supportedInteraction],
+      });
       await expect(repo.updateResource({ ...own, criteria: 'Task' })).resolves.toMatchObject({ criteria: 'Task' });
       await expect(repo.updateResource({ ...own, channel: restHook.channel })).rejects.toThrow('Forbidden');
       await expect(repo.deleteResource('Subscription', own.id)).resolves.toBeUndefined();
@@ -2417,6 +2427,7 @@ describe('AccessPolicy', () => {
       const adminRestHook = await adminRepo.createResource(restHook);
       const readRestHook = await repo.readResource<Subscription>('Subscription', adminRestHook.id);
       expect(readRestHook.channel).toStrictEqual({ type: 'rest-hook', endpoint: 'https://example.com/' });
+      expect(readRestHook.extension).toBeUndefined();
       await expect(repo.updateResource({ ...readRestHook, channel: webSocket.channel })).rejects.toThrow('Forbidden');
       await expect(repo.deleteResource('Subscription', adminRestHook.id)).rejects.toThrow('Forbidden');
 

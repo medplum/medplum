@@ -706,7 +706,7 @@ New projects are created with a set of **default access policies**, one per prof
 
 | Profile type        | Default policy grants                                                                                                                                                                                                                                            |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Practitioner`      | Read/write access to all resource types, **except** read-only access to a curated set of knowledge, terminology, and conformance resource types, plus read-only `Bot` and `ClientApplication` with `ClientApplication` secrets hidden, and create-only `Binary`. |
+| `Practitioner`      | Read/write access to all resource types, **except** read-only access to a curated set of knowledge, terminology, and conformance resource types, plus read-only `Agent`, `Bot`, `ClientApplication`, `Endpoint`, and `Subscription` with `ClientApplication` secrets, `Endpoint.header`, and `Subscription.channel.header` and extensions hidden, writable WebSocket `Subscription` resources of their own, and create-only `Binary`. |
 | `Admin`             | Full read/write access to all resource types (equivalent to having no access policy).                                                                                                                                                                            |
 | `Patient`           | Access scoped to the Patient's own FHIR compartment. `%patient` is the Patient profile. `RelatedPerson` records are read-only. See [Patient access](#patient-access).                                                                                            |
 | `RelatedPerson`     | Access scoped to the associated Patient's FHIR compartment. The invite stores that Patient on the membership. `RelatedPerson` records are read-only, except the caregiver's own profile. See [Caregiver access](#caregiver-access).                              |
@@ -718,6 +718,20 @@ When you [invite a user](/docs/app/invite) without specifying an access policy, 
 {{< note title="Deploying Bots with a ClientApplication" >}}
 
 The `ClientApplication` default access policy makes `Bot` read-only, so clients with that policy, including the default client in new projects, cannot save or deploy Bots. Saving requires write access to `Bot`. The `$deploy` operation additionally requires project-administrator or super-administrator status. For CLI or CI/CD deployments, set `admin: true` on the deployment client's `ProjectMembership` and assign it an `AccessPolicy` that grants write access to `Bot`.
+
+{{< /note >}}
+
+{{< note title="Delivery configuration" >}}
+
+The `Practitioner` default makes `Agent`, `Endpoint`, and `Subscription` read-only: these configure delivery out of the project rather than hold clinical data, and notifications are sent without the author's access policy applied. Credentials carried on them are hidden as well, including `Endpoint.header`, `Subscription.channel.header`, and the extensions of subscriptions the user does not administer, which configure what the server sends to the destination.
+
+The one exception is a user's own WebSocket subscriptions, which they can create, update, and delete, so that [`useSubscription`](/docs/react/use-subscription) works for practitioners. Those are delivered over the user's own connection, with their access policy applied. To let practitioners configure outbound delivery, give them an access policy that grants write access to these types.
+
+{{< /note >}}
+
+{{< note title="Defaults apply when the project is created" >}}
+
+These policies are saved as `AccessPolicy` resources in the project at creation, so changes to Medplum's defaults do not change projects that already exist. To adopt a change, edit the project's existing default policies, or create new ones and point `Project.defaultAccessPolicies` at them.
 
 {{< /note >}}
 

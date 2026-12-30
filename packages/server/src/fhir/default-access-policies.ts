@@ -26,7 +26,13 @@ export type DefaultAccessPolicyProfileType = ProjectDefaultAccessPolicies['profi
 export type DefaultAccessPolicy = Pick<AccessPolicy, 'name' | 'compartment' | 'resource'>;
 
 const CLIENT_SECRET_FIELDS = ['secret', 'retiringSecret'];
+const ENDPOINT_SECRET_FIELDS = ['header'];
 const SUBSCRIPTION_SECRET_FIELDS = ['channel.header'];
+/**
+ * Delivery settings on a subscription the user does not administer. `extension` configures delivery, including
+ * values the server sends to the destination, and entries are matched by URL rather than by field path.
+ */
+const MANAGED_SUBSCRIPTION_SECRET_FIELDS = [...SUBSCRIPTION_SECRET_FIELDS, 'extension'];
 
 /** Knowledge, terminology, and conformance resources managed by admins rather than front-line users. */
 // Content such as Bot code lives in Binaries, so replacing one in place would bypass the access rules of the
@@ -163,7 +169,7 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
     // Agent `$upgrade` and `$reload-config` act on the on-site agent. Front-line users read them, admins set them.
     resource: [
       // `useSubscription` creates and deletes these as the user. Unlike rest-hooks, their notifications apply the
-      // author's access policy.
+      // author's access policy, and the caller sets its own extensions, such as the supported interactions.
       {
         resourceType: 'Subscription',
         criteria: 'Subscription?type=websocket&author=%profile',
@@ -182,8 +188,8 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
         hiddenFields: {
           ClientApplication: CLIENT_SECRET_FIELDS,
           // Outbound credentials on a delivery channel, e.g. an `Authorization: Bearer` header
-          Endpoint: ['header'],
-          Subscription: SUBSCRIPTION_SECRET_FIELDS,
+          Endpoint: ENDPOINT_SECRET_FIELDS,
+          Subscription: MANAGED_SUBSCRIPTION_SECRET_FIELDS,
         },
       }),
     ],
