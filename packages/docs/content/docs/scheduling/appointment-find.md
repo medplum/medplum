@@ -76,6 +76,7 @@ curl -G 'https://api.medplum.com/fhir/R4/Appointment/$find' \
 
 - `start` must be before `end`
 - The search window cannot exceed **31 days**, or **7 days** with `occurrence-count`
+- The search window bounds each appointment's own start and end. Its `bufferBefore` and `bufferAfter` may fall outside the window, but must still be free, within the Schedule's hours, and within its planning horizon
 - At least one schedule must be provided
 - Each schedule must have exactly **one actor** reference
 - Each schedule's `serviceType` field must reference the requested HealthcareService, or mark the schedule as [offering all service types](/docs/scheduling/defining-availability#offering-all-service-types)
@@ -268,7 +269,7 @@ hold every occurrence, all or none.
 `$find` calculates available windows by:
 
 1. Reading each Schedule's `SchedulingParameters` extension to determine recurring availability windows, slot duration, buffer times, and alignment constraints
-2. Fetching existing Slot resources for each Schedule in the requested range (busy, busy-tentative, busy-unavailable, and free slots)
+2. Fetching existing Slot resources for each Schedule in the requested range, widened by the Schedules' buffers (busy, busy-tentative, busy-unavailable, and free slots)
 3. Discarding the Slots held by `ignore-appointment`, if it was provided
 4. Adding time for existing Slot resources with status `free`
 5. Removing occupied time: `busy`, `busy-tentative`, and `busy-unavailable` slots block a time when the bookings covering it reach the strictest applicable limit — the requested `slotCapacity` or the tolerance of any booking already there (see [Overbooking](/docs/scheduling/defining-availability#overbooking)).

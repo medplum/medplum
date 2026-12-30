@@ -122,21 +122,8 @@ async function handler(params: {
   }
 
   const ignoreAppointment = params.ignoreAppointment;
-  const [schedules, allSlotsByRange, healthcareService, ignoredAppointment] = await Promise.all([
+  const [schedules, healthcareService, ignoredAppointment] = await Promise.all([
     ctx.repo.readReferences(params.schedules).then((schedules) => copyPaths(params.schedules, schedules)),
-    Promise.all(
-      requestedRanges.map((range, idx) =>
-        slotsOverlappingInterval(
-          ctx.repo,
-          params.schedules,
-          range,
-          // The caller never sent a later week's bounds, so name them.
-          idx === 0
-            ? undefined
-            : `Too many slots found for occurrence ${idx + 1}, between ${range.start.toISOString()} and ${range.end.toISOString()}; try searching with smaller bounds`
-        )
-      )
-    ),
     ctx.repo.readReference<HealthcareService>(params.healthcareService).catch((err) => {
       if (err instanceof OperationOutcomeError && isNotFound(err.outcome)) {
         throw new OperationOutcomeError(badRequest('HealthcareService not found'));
@@ -154,11 +141,6 @@ async function handler(params: {
   ]);
 
   assertAllLoaded(schedules, 'Loading schedule failed');
-
-  // The Slots held by the appointment being reassigned shouldn't block that appointment from
-  // moving, so drop them before computing availability.
-  const ignoredSlotIds = new Set((ignoredAppointment?.slot ?? []).map((ref) => resolveId(ref)).filter(isDefined));
-  const slotsByRange = allSlotsByRange.map((slots) => slots.filter((slot) => !ignoredSlotIds.has(slot.id)));
 
   const parameterGroup = await getSchedulingParametersGroup(
     ctx.repo,
@@ -210,7 +192,30 @@ async function handler(params: {
   // availability-start is limited to one schedule, so its grid is that schedule's
   const [firstParameters] = parameterGroup.values();
 
-  // Where an appointment can go within `range`, given the Slots fetched for it.
+  // The range bounds the appointment, so its buffers may lie outside it. Fetch Slots with room for
+  // the longest buffers on any schedule.
+  const longestBufferBefore = Math.max(...[...parameterGroup.values()].map((p) => p.get('bufferBefore')));
+  const longestBufferAfter = Math.max(...[...parameterGroup.values()].map((p) => p.get('bufferAfter')));
+  const allSlotsByRange = await Promise.all(
+    requestedRanges.map((range, idx) =>
+      slotsOverlappingInterval(
+        ctx.repo,
+        params.schedules,
+        { start: addMinutes(range.start, -longestBufferBefore), end: addMinutes(range.end, longestBufferAfter) },
+        // The caller never sent a later week's bounds, so name them.
+        idx === 0
+          ? undefined
+          : `Too many slots found for occurrence ${idx + 1}, between ${range.start.toISOString()} and ${range.end.toISOString()}; try searching with smaller bounds`
+      )
+    )
+  );
+
+  // The Slots held by the appointment being reassigned shouldn't block that appointment from
+  // moving, so drop them before computing availability.
+  const ignoredSlotIds = new Set((ignoredAppointment?.slot ?? []).map((ref) => resolveId(ref)).filter(isDefined));
+  const slotsByRange = allSlotsByRange.map((slots) => slots.filter((slot) => !ignoredSlotIds.has(slot.id)));
+
+  // Where an appointment can go within `range`, given the Slots fetched around it.
   const findAvailability = (
     range: Interval,
     slots: Slot[]
@@ -223,21 +228,36 @@ async function handler(params: {
       const schedulingParameters = parameterGroup.get(schedule);
       assert(schedulingParameters);
 
+      // The buffers may lie outside `range`, but not outside the planning horizon
+      const bufferBefore = schedulingParameters.get('bufferBefore');
+      const bufferAfter = schedulingParameters.get('bufferAfter');
+      const widened = { start: addMinutes(range.start, -bufferBefore), end: addMinutes(range.end, bufferAfter) };
+      const window = intersectIntervals(widened, {
+        start: schedule.planningHorizon?.start ? new Date(schedule.planningHorizon.start) : widened.start,
+        end: schedule.planningHorizon?.end ? new Date(schedule.planningHorizon.end) : widened.end,
+      });
+      // `range` is already clamped to every planning horizon
+      assert(window);
+
       const scheduleSlots = slots.filter((slot) => resolveId(slot.schedule) === schedule.id);
-      let availability = resolveAvailability(schedulingParameters, range, schedulingParameters.get('timezone'));
+      let availability = resolveAvailability(schedulingParameters, window, schedulingParameters.get('timezone'));
       availability = applyExistingSlots({
         availability,
         slots: scheduleSlots,
-        range,
+        range: window,
         serviceType: healthcareService.type,
         capacity: schedulingParameters.get('slotCapacity'),
       });
 
-      // Trim off bufferBefore/bufferAfter from availability
-      availability = availability.map((interval) => ({
-        start: addMinutes(interval.start, schedulingParameters.get('bufferBefore')),
-        end: addMinutes(interval.end, -1 * schedulingParameters.get('bufferAfter')),
-      }));
+      // Trim off bufferBefore/bufferAfter from availability, then keep the appointment within `range`
+      availability = availability
+        .map((interval) =>
+          intersectIntervals(
+            { start: addMinutes(interval.start, bufferBefore), end: addMinutes(interval.end, -1 * bufferAfter) },
+            range
+          )
+        )
+        .filter(isDefined);
 
       // Optimization: restrict to windows long enough for the requested duration
       // here before trying to do intersections with other schedules later. This
