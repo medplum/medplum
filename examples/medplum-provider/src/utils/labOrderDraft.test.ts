@@ -289,6 +289,14 @@ describe('saveLabOrderDraft', () => {
     expect(defaults.specimenCollectedDateTime).toEqual(inputs.specimenCollectedDateTime);
   });
 
+  test('resumes with a time zone that keeps the saved collection time offset', async () => {
+    const saved = await saveLabOrderDraft(medplum, { ...inputs, specimenCollectedTimeZone: 'America/Chicago' });
+    const defaults = await getLabOrderDraftDefaults(medplum, saved);
+    const resaved = await saveLabOrderDraft(medplum, { ...inputs, ...defaults, billingInformation: {} }, saved);
+    const specimen = await medplum.readReference(resaved.specimen?.[0] as Reference<Specimen>);
+    expect(specimen.collection?.collectedDateTime).toBe('2024-03-01T04:00:00-06:00');
+  });
+
   // Resumes the draft as the form does, so the client cache is warm, then saves it again
   async function resaveDraft(
     draft: ServiceRequest,

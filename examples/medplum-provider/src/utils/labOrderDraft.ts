@@ -47,6 +47,7 @@ import {
 } from '@medplum/health-gorilla-core';
 import type { TestSearch } from '@medplum/health-gorilla-react';
 import { getAutocompleteSearchFunction } from '@medplum/health-gorilla-react';
+import { findTimeZoneForDateTime } from './specimenTimeZone';
 
 /** Marks a ServiceRequest as a lab order in `code.coding` on care-plan generated drafts; it is not a test. */
 const SNOMED_LAB_PROCEDURE_CODE = '108252007';
@@ -78,6 +79,8 @@ export interface LabOrderDraftDefaults {
   billTo?: BillTo;
   orderNotes?: string;
   specimenCollectedDateTime?: Date;
+  /** IANA time zone matching the saved collection time's UTC offset. */
+  specimenCollectedTimeZone?: string;
 }
 
 /**
@@ -169,6 +172,7 @@ export async function getLabOrderDraftDefaults(
     billTo: isBillTo(billTo) ? billTo : undefined,
     orderNotes: order.note?.[0]?.text,
     specimenCollectedDateTime: collectedDateTime ? new Date(collectedDateTime) : undefined,
+    specimenCollectedTimeZone: collectedDateTime ? findTimeZoneForDateTime(collectedDateTime) : undefined,
   };
 }
 

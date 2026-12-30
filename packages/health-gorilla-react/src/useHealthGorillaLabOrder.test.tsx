@@ -255,30 +255,23 @@ describe('useHealthGorilla', () => {
   );
 
   test.each([
-    ['resource with timezone extension', true, '2026-01-15T10:30:00-05:00'],
-    ['reference', false, '2026-01-15T15:30:00.000Z'],
-  ])('Specimen collectedDateTime with requester as %s', async (_description, asResource, expected) => {
-    const requesterWithTimeZone: Practitioner = {
-      ...requester,
-      extension: [{ url: 'http://hl7.org/fhir/StructureDefinition/timezone', valueCode: 'America/New_York' }],
-    };
-    const { result } = setup({
-      patient,
-      requester: asResource ? requesterWithTimeZone : createReference(requesterWithTimeZone),
-    });
+    ['America/New_York', '2026-01-15T10:30:00-05:00'],
+    [undefined, '2026-01-15T15:30:00.000Z'],
+  ])('Specimen collectedDateTime with time zone %s', async (timeZone, expected) => {
+    const { result } = setup({ patient, requester });
     await act(async () => {
       result.current.addTest(NO_AOE_TEST);
       result.current.setPerformingLab({ resourceType: 'Organization', id: 'Lab-123' });
       result.current.updateBillingInformation({ billTo: 'patient' });
       result.current.setSpecimenCollectedDateTime(new Date('2026-01-15T15:30:00Z'));
+      result.current.setSpecimenCollectedTimeZone(timeZone);
     });
 
-    const { transactionResponse, serviceRequest } = await result.current.createOrderBundle();
+    const { transactionResponse } = await result.current.createOrderBundle();
 
     const specimen = transactionResponse.entry?.find((e) => e.resource?.resourceType === 'Specimen')?.resource as
       Specimen | undefined;
     expect(specimen?.collection?.collectedDateTime).toStrictEqual(expected);
-    expect(serviceRequest.requester).toMatchObject({ reference: getReferenceString(requester) });
   });
 
   test('AOE required when specimen', async () => {
@@ -437,5 +430,6 @@ function getDefaultState(): HealthGorillaLabOrderState {
     diagnoses: [],
     orderNotes: undefined,
     specimenCollectedDateTime: undefined,
+    specimenCollectedTimeZone: undefined,
   });
 }

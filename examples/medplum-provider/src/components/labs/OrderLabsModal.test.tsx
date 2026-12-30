@@ -86,6 +86,7 @@ describe('OrderLabsModal', () => {
           billTo: 'patient',
         },
         specimenCollectedDateTime: undefined,
+        specimenCollectedTimeZone: undefined,
         orderNotes: undefined,
       },
       removeDiagnosis: vi.fn(),
@@ -93,6 +94,7 @@ describe('OrderLabsModal', () => {
       getActivePatientCoverages: vi.fn().mockResolvedValue([]),
       updateBillingInformation: vi.fn(),
       setSpecimenCollectedDateTime: vi.fn(),
+      setSpecimenCollectedTimeZone: vi.fn(),
       setOrderNotes: vi.fn(),
       validateOrder: vi.fn().mockReturnValue(undefined),
       createOrderBundle: vi.fn().mockResolvedValue({
@@ -507,6 +509,7 @@ describe('OrderLabsModal', () => {
         setPerformingLabAccountNumber: (...args) => mockLabOrderReturn.setPerformingLabAccountNumber(...args),
         setOrderNotes: (...args) => mockLabOrderReturn.setOrderNotes(...args),
         setSpecimenCollectedDateTime: (...args) => mockLabOrderReturn.setSpecimenCollectedDateTime(...args),
+        setSpecimenCollectedTimeZone: (...args) => mockLabOrderReturn.setSpecimenCollectedTimeZone(...args),
       }));
     });
 

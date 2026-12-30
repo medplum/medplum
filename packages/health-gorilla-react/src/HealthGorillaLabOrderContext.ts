@@ -26,6 +26,8 @@ export type HealthGorillaLabOrderState = {
   diagnoses: DiagnosisCodeableConcept[];
   billingInformation: BillingInformation;
   specimenCollectedDateTime: Date | undefined;
+  /** IANA time zone the specimen was collected in. */
+  specimenCollectedTimeZone: string | undefined;
   orderNotes: string | undefined;
 };
 
@@ -64,6 +66,11 @@ export type UseHealthGorillaLabOrderReturn = {
   updateBillingInformation: (billingInfo: Partial<BillingInformation>) => void;
 
   setSpecimenCollectedDateTime: (date: Date | undefined) => void;
+  /**
+   * Sets the IANA time zone (e.g. `America/New_York`) the specimen was collected in. The collection time is
+   * sent to the lab as local time in this zone. If not provided, it is sent in UTC.
+   */
+  setSpecimenCollectedTimeZone: (timeZone: string | undefined) => void;
 
   setOrderNotes: (orderNotes: string | undefined) => void;
 

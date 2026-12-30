@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient } from '@medplum/core';
 import {
-  createReference,
   getExtension,
   getReferenceString,
   indexSearchParameterBundle,
@@ -11,7 +10,6 @@ import {
 import { readJson as readDefinitionsJson, SEARCH_PARAMETER_BUNDLE_FILES } from '@medplum/definitions';
 import type {
   Bundle,
-  Extension,
   Organization,
   Patient,
   Practitioner,
@@ -364,84 +362,28 @@ describe('createLabOrderBundle', () => {
   });
 
   describe('specimen collectedDateTime time zone', () => {
-    function getCollectedDateTime(
-      ctx: TestContext,
-      specimenCollectedDateTime: Date,
-      requester: PartialLabOrderInputs['requester'],
-      specimenCollectedTimeZone?: string
-    ): string | undefined {
+    test.each([
+      ['America/New_York', '2026-01-15T15:30:00Z', '2026-01-15T10:30:00-05:00'],
+      ['America/New_York', '2026-07-15T15:30:00Z', '2026-07-15T11:30:00-04:00'],
+      ['America/Chicago', '2026-01-16T03:15:00Z', '2026-01-15T21:15:00-06:00'],
+      ['Asia/Kolkata', '2026-01-15T20:00:00Z', '2026-01-16T01:30:00+05:30'],
+      ['Etc/UTC', '2026-01-15T15:30:00Z', '2026-01-15T15:30:00+00:00'],
+      [undefined, '2026-01-15T15:30:00.123Z', '2026-01-15T15:30:00.123Z'],
+      ['Not/AZone', '2026-01-15T15:30:00.000Z', '2026-01-15T15:30:00.000Z'],
+    ])('%s: %s -> %s', async (specimenCollectedTimeZone, instant, expected) => {
       const bundle = createLabOrderBundle({
-        patient: ctx.patient,
-        requester,
-        performingLab: ctx.performingLab,
+        patient: { resourceType: 'Patient', id: 'patient-1' },
+        requester: { resourceType: 'Practitioner', id: 'practitioner-1' },
+        performingLab: { resourceType: 'Organization', id: 'lab-1' },
         selectedTests: TEST_CODES.map((code) => ({ code })),
         testMetadata: {},
         billingInformation: { billTo: 'patient' },
-        specimenCollectedDateTime,
+        specimenCollectedDateTime: new Date(instant),
         specimenCollectedTimeZone,
       });
       const specimen = bundle.entry?.find((e) => e.resource?.resourceType === 'Specimen')?.resource as
         Specimen | undefined;
-      return specimen?.collection?.collectedDateTime;
-    }
-
-    function withTimeZone(requester: Practitioner, extension: Extension): Practitioner {
-      return { ...requester, extension: [...(requester.extension ?? []), extension] };
-    }
-
-    for (const [timeZone, instant, expected] of [
-      ['America/New_York', '2026-01-15T15:30:00Z', '2026-01-15T10:30:00-05:00'],
-      ['America/New_York', '2026-07-15T15:30:00Z', '2026-07-15T11:30:00-04:00'],
-      ['America/Chicago', '2026-01-15T15:30:00Z', '2026-01-15T09:30:00-06:00'],
-      ['America/Chicago', '2026-01-16T03:15:00Z', '2026-01-15T21:15:00-06:00'],
-      ['Asia/Kolkata', '2026-01-15T20:00:00Z', '2026-01-16T01:30:00+05:30'],
-    ]) {
-      test<TestContext>(`${timeZone} valueCode: ${instant} -> ${expected}`, (ctx) => {
-        const requester = withTimeZone(ctx.requester, {
-          url: 'http://hl7.org/fhir/StructureDefinition/timezone',
-          valueCode: timeZone,
-        });
-        expect(getCollectedDateTime(ctx, new Date(instant), requester)).toStrictEqual(expected);
-      });
-    }
-
-    test<TestContext>('valueString', (ctx) => {
-      const requester = withTimeZone(ctx.requester, {
-        url: 'http://hl7.org/fhir/StructureDefinition/timezone',
-        valueString: 'America/New_York',
-      });
-      expect(getCollectedDateTime(ctx, new Date('2026-01-15T15:30:00Z'), requester)).toStrictEqual(
-        '2026-01-15T10:30:00-05:00'
-      );
-    });
-
-    test<TestContext>('no extension stays UTC', (ctx) => {
-      const date = new Date('2026-01-15T15:30:00.123Z');
-      expect(getCollectedDateTime(ctx, date, ctx.requester)).toStrictEqual('2026-01-15T15:30:00.123Z');
-    });
-
-    test<TestContext>('requester reference stays UTC', (ctx) => {
-      const date = new Date('2026-01-15T15:30:00.000Z');
-      expect(getCollectedDateTime(ctx, date, createReference(ctx.requester))).toStrictEqual('2026-01-15T15:30:00.000Z');
-    });
-
-    test<TestContext>('invalid time zone falls back to UTC', (ctx) => {
-      const requester = withTimeZone(ctx.requester, {
-        url: 'http://hl7.org/fhir/StructureDefinition/timezone',
-        valueCode: 'Not/AZone',
-      });
-      const date = new Date('2026-01-15T15:30:00.000Z');
-      expect(getCollectedDateTime(ctx, date, requester)).toStrictEqual('2026-01-15T15:30:00.000Z');
-    });
-
-    test<TestContext>('explicit specimenCollectedTimeZone overrides requester extension', (ctx) => {
-      const requester = withTimeZone(ctx.requester, {
-        url: 'http://hl7.org/fhir/StructureDefinition/timezone',
-        valueCode: 'America/New_York',
-      });
-      expect(
-        getCollectedDateTime(ctx, new Date('2026-01-15T15:30:00Z'), createReference(requester), 'America/Chicago')
-      ).toStrictEqual('2026-01-15T09:30:00-06:00');
+      expect(specimen?.collection?.collectedDateTime).toStrictEqual(expected);
     });
   });
 
