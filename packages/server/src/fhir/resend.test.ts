@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { getReferenceString } from '@medplum/core';
+import { createReference, getReferenceString } from '@medplum/core';
 import type { Patient, Subscription } from '@medplum/fhirtypes';
 import type { Mock } from 'vitest';
 import { initAppServices, shutdownApp } from '../app';
@@ -55,6 +55,34 @@ describe('Resend subscriptions', () => {
   function getQueuedJobs(add: Mock): SubscriptionJobData[] {
     return add.mock.calls.map((call) => call[1] as SubscriptionJobData);
   }
+
+  test('Resources of linked projects cannot be resent', () =>
+    withTestContext(async () => {
+      const { project, repo: linkedRepo } = await createTestProject({
+        project: { exportedResourceType: ['Patient'] },
+        withRepo: true,
+        membership: { admin: true },
+      });
+      await createSubscription(undefined, linkedRepo);
+      const patient = await linkedRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const { repo: linkingRepo } = await createTestProject({
+        project: { link: [{ project: createReference(project) }] },
+        withRepo: true,
+        membership: { admin: true },
+        extendedMode: false,
+      });
+
+      const add = clearQueue();
+      await expect(linkingRepo.resendSubscriptions('Patient', patient.id)).rejects.toThrow('Forbidden');
+      await expect(
+        linkingRepo.resendSubscriptions('Patient', patient.id, { versionId: patient.meta?.versionId })
+      ).rejects.toThrow('Forbidden');
+      await linkedRepo.deleteResource('Patient', patient.id);
+      await expect(linkingRepo.resendSubscriptions('Patient', patient.id, { interaction: 'delete' })).rejects.toThrow(
+        'Forbidden'
+      );
+      expect(getQueuedJobs(add)).toHaveLength(0);
+    }));
 
   describe('Current version', () => {
     test('Resend current version', () =>
