@@ -432,10 +432,12 @@ function indentStyle(depth: number): { paddingInlineStart: string } | undefined 
 
 /**
  * Sentinel value Quest Diagnostics uses for a sub-result that was intentionally not reported,
- * such as a skipped reflex microscopy panel. Stands for "Do Not Report". The value may carry the
- * result's units after it (e.g. "DNR %", "DNR cells/uL"), so match it as the leading token.
+ * such as a skipped reflex microscopy panel. Stands for "Do Not Report".
  */
-const DO_NOT_REPORT_PATTERN = /^DNR(\s|$)/;
+const DO_NOT_REPORT_VALUE = 'DNR';
+
+/** The sentinel followed by the result's units, e.g. "DNR %" or "DNR cells/uL". */
+const DO_NOT_REPORT_WITH_UNITS_PATTERN = /^DNR\s+\S/;
 
 /**
  * Returns true if the observation is a leaf result whose value is the "Do Not Report" sentinel.
@@ -447,12 +449,24 @@ const DO_NOT_REPORT_PATTERN = /^DNR(\s|$)/;
  * would not match a well-formed group - but excluding them explicitly means a group can never be
  * hidden by this check even if some future or malformed feed puts "DNR" on a group's own value,
  * which would otherwise hide every result nested under it.
+ *
+ * Text after the sentinel is only trusted to be units on a cancelled string result, so that a real
+ * result that happens to start with "DNR" is never hidden.
  * @param observation - The FHIR observation.
  * @returns True if the observation is a non-grouping result reported as "DNR", with or without units.
  */
 function isDoNotReportObservation(observation: Observation): boolean {
-  const isLeafResult = !observation.hasMember?.length;
-  return isLeafResult && DO_NOT_REPORT_PATTERN.test(formatObservationValue(observation).trim());
+  if (observation.hasMember?.length) {
+    return false;
+  }
+  if (formatObservationValue(observation) === DO_NOT_REPORT_VALUE) {
+    return true;
+  }
+  return (
+    observation.status === 'cancelled' &&
+    !observation.component?.length &&
+    DO_NOT_REPORT_WITH_UNITS_PATTERN.test(observation.valueString?.trim() ?? '')
+  );
 }
 
 /**

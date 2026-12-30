@@ -355,8 +355,62 @@ describe('DiagnosticReportDisplay', () => {
     expect(screen.queryByText('NEUTROPHILS')).toBeNull();
     expect(screen.queryByText('ABSOLUTE NEUTROPHILS')).toBeNull();
     expect(screen.queryByText('MPV')).toBeNull();
+    expect(screen.queryByText(/^DNR\s/)).toBeNull();
     expect(screen.getByText('DNRASE detected')).toBeInTheDocument();
     expect(screen.getByText('14.0 g/dL')).toBeInTheDocument();
+  });
+
+  test.each<[string, Partial<Observation>, string]>([
+    ['final string result', { status: 'final', valueString: 'DNR order on file' }, 'DNR order on file'],
+    ['final result with units', { status: 'final', valueString: 'DNR %' }, 'DNR %'],
+    [
+      'final coded result',
+      {
+        status: 'final',
+        valueCodeableConcept: { coding: [{ code: 'order-on-file', display: 'DNR order on file' }] },
+      },
+      'DNR order on file',
+    ],
+    [
+      'cancelled coded result',
+      {
+        status: 'cancelled',
+        valueCodeableConcept: { coding: [{ code: 'order-on-file', display: 'DNR order on file' }] },
+      },
+      'DNR order on file',
+    ],
+    [
+      'cancelled result with components',
+      {
+        status: 'cancelled',
+        valueString: 'DNR %',
+        component: [{ code: { text: 'Part' }, valueString: 'Detected' }],
+      },
+      'DNR % / Detected',
+    ],
+  ])('Shows %s starting with DNR', async (_name, observation, expected) => {
+    const result = await medplum.createResource<Observation>({
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'Code status' },
+      note: [{ text: 'Synthetic note' }],
+      ...observation,
+    });
+    const report = await medplum.createResource<DiagnosticReport>({
+      resourceType: 'DiagnosticReport',
+      status: 'final',
+      code: { text: 'Panel' },
+      subject: createReference(HomerSimpson),
+      result: [createReference(result)],
+    });
+
+    await act(async () => {
+      setup({ value: report });
+    });
+
+    expect(screen.getByText('Code status')).toBeInTheDocument();
+    expect(screen.getByText(expected)).toBeInTheDocument();
+    expect(screen.getByText('Synthetic note')).toBeInTheDocument();
   });
 
   test('Renders specimen note', async () => {

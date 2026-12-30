@@ -66,6 +66,7 @@ export const Completed = (): JSX.Element => {
 export const Open = (): JSX.Element => <LabOrdersPanelStory activeTab="open" selectedId={HomerServiceRequest.id} />;
 
 // A CBC as resulted by a lab feed: unreported sub-results arrive as "DNR", often followed by units.
+// Those units are part of the string value, so the unit column is intentionally undefined.
 const CbcResults: WithId<Observation>[] = [
   ['WHITE BLOOD CELL COUNT', 10.9, 'Thousand/uL', '3.8-10.8', 'H'],
   ['RED BLOOD CELL COUNT', 4.75, 'Million/uL', '3.80-5.10', 'N'],
