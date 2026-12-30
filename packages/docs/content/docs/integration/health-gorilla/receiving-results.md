@@ -371,17 +371,20 @@ Currently, the main source of `DetectedIssues` are unsolicited reports (see belo
 
 **Common Issue Types:**
 
-| Issue Type             | Description                                                                 |
-| ---------------------- | --------------------------------------------------------------------------- |
-| **Unsolicited Report** | Results received for a patient without a corresponding order in your system |
-| **Unknown Patient**    | Results received for a patient not found in your patient database           |
+| Issue Type                | Description                                                                 |
+| ------------------------- | --------------------------------------------------------------------------- |
+| **Unsolicited Report**    | Results received for a patient without a corresponding order in your system |
+| **Unknown Patient**       | Results received for a patient not found in your patient database           |
+| **Multiple Requisitions** | Results associated with more than one lab requisition                       |
+
+The `LabOrdersPanel` React component shows these issues as warnings on the lab report. "Mark reviewed" adds a `mitigation` entry to the `DetectedIssue`.
 
 **Example Unsolicited Report:**
 
 ```js
 {
   "resourceType": "DetectedIssue",
-  // Code is `unsolicited-diagnostic-report` or  `unknown-patient`
+  // Code is `unsolicited-diagnostic-report`, `unknown-patient`, or `multiple-requisitions`
   "code": {
     "coding": [
       {
