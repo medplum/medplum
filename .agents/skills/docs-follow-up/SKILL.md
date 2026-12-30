@@ -15,7 +15,9 @@ Write concise Markdown reports. Start the draft report with the outcome and put 
 
 ## Manual Pilot
 
-In **Actions → Documentation assistant (manual pilot)**, enter a merged PR number. By default, the run saves the report and any patch. To share a draft, select **Push a docs branch and comment on the merged PR** or run `gh workflow run docs-automation.yml -f pr_number=11443 -f push_branch=true`.
+In **Actions → Documentation assistant (manual pilot)**, enter a merged PR number. By default, the run saves the report and any patch.
+
+Only runs from `main` can share a draft. Select **Push a docs branch and comment on the merged PR** or run `gh workflow run docs-automation.yml --ref main -f pr_number=11443 -f push_branch=true`.
 
 The run summary and a comment on the merged PR link to the prefilled PR form. The comment mentions the author unless they are a bot. Review the diff and submit the form as a draft or ready for review. If a docs PR already exists, even a closed one, the summary links to it instead.
 

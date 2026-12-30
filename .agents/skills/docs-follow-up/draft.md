@@ -22,6 +22,7 @@ After editing, summarize the actual changes in `.docs-run/pr.json` as `{"title":
 - On new pages use title case for the front-matter title and all section headings. Lowercase articles and short conjunctions or prepositions except at the beginning or end. Preserve acronym, identifier, and UI casing. Begin body headings at `##`. On small edits preserve headings, IDs, aliases, anchors, and URLs.
 - Organize how-tos around prerequisites, steps, and results. Organize references around inputs, constraints, outputs, and errors. Use numbered lists for sequences, parallel bullets for alternatives, and tables for comparable attributes. Keep paragraphs and table cells short, with blank lines between blocks.
 - Use backticks for resource types, fields, operations, and code. Bold exact UI labels. Link the first useful mention to a descriptive `/docs/...` destination.
+- Reread each edited section in full, combine overlapping guidance, and cut details that don't change what readers should do.
 
 ## Examples and Visuals
 

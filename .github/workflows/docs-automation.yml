@@ -154,21 +154,25 @@ jobs:
 
   publish:
     needs: draft
-    if: inputs.push_branch && needs.draft.outputs.tree != ''
+    if: github.ref == 'refs/heads/main' && inputs.push_branch && needs.draft.outputs.tree != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: { contents: write, pull-requests: read, issues: write, actions: read }
+    permissions: { contents: write, pull-requests: read, actions: read }
+    outputs:
+      link: ${{ steps.push.outputs.link }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: '${{ needs.draft.outputs.base }}' }
-      - name: Push docs branch and share the PR form
+        with: { ref: '${{ needs.draft.outputs.base }}', persist-credentials: false }
+      - name: Push docs branch and prepare the PR form
+        id: push
         env:
           GH_TOKEN: ${{ github.token }}
           DOCS_TREE: ${{ needs.draft.outputs.tree }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
           branch="docs/automated-pr-$PR_NUMBER"
-          existing=$(gh pr list --head "$branch" --state all --json url --jq '.[0].url // empty')
+          existing=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=all \
+            -f head="$GITHUB_REPOSITORY_OWNER:$branch" --jq '.[0].html_url // empty')
           if [[ -n "$existing" ]]; then echo "Existing documentation PR: $existing" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
           gh run download "$GITHUB_RUN_ID" --name "docs-review-$PR_NUMBER" --dir .docs-run
           git apply --cached .docs-run/docs.patch
@@ -184,17 +188,31 @@ jobs:
           else
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit --signoff -m "docs: follow up on #$PR_NUMBER"
-            git push origin "HEAD:refs/heads/$branch"
+            git -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
           fi
           link="[Review the docs draft and open a PR]($repo/compare/$BASE_BRANCH...$branch?quick_pull=1&$query)"
           echo "$link" >> "$GITHUB_STEP_SUMMARY"
-          author=$(gh pr view "$PR_NUMBER" --json author --jq '.author | select(.is_bot == false) | .login')
+          echo "link=$link" >> "$GITHUB_OUTPUT"
+
+  notify:
+    needs: publish
+    if: needs.publish.outputs.link != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { pull-requests: write }
+    steps:
+      - name: Share the PR form with the original author
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCS_LINK: ${{ needs.publish.outputs.link }}
+        run: |
+          author=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.user | select(.type == "User") | .login')
           issues="repos/$GITHUB_REPOSITORY/issues"
           marker="<!-- docs-follow-up -->"
           id=$(gh api --paginate "$issues/$PR_NUMBER/comments" | jq -sr --arg marker "$marker" \
             'first(.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker))) | .id) // empty')
           message="$marker
-          ${author:+@$author }$link · [Review notes]($run)"
+          ${author:+@$author }$DOCS_LINK · [Review notes]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
           if [[ -n "$id" ]]; then
             gh api --silent --method PATCH "$issues/comments/$id" -f body="$message"
           else

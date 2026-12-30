@@ -4,6 +4,8 @@ Read `context.json`, `source.diff`, `report.md`, `docs.patch`, and `pr.json` in 
 
 Check each changed claim against the full code path, including guards, early returns, and exceptions that limit broad claims. Trace each failure condition to its own outcome. Check permissions, defaults, release assumptions, companion guides, links, code block markers, and visual assets where relevant. Clinical, reimbursement, and compliance claims need approved evidence. Look for missing work, unrelated edits, and existing guidance the change makes inaccurate.
 
+Walk through the procedure as a user, checking first-time use, retries, replacements, and concurrent changes where relevant.
+
 Use the exact first line `## Verification (revise)` if at least one required correction to a drafted page or PR text can be resolved from the repo. Otherwise use `## Verification (no edits)`, including when only human questions remain. Separate corrections from questions.
 
 Cite the sources you checked in the report's evidence by path, line, and a short note. Put confirmations there, never in findings.
