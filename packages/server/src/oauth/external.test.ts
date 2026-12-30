@@ -170,6 +170,53 @@ describe('External auth', () => {
     });
   });
 
+  test('Project-scoped client token is checked against IP Access Rules on every request', async () => {
+    const keyPair = await generateKeyPair('ES256');
+    const publicJwk = await exportJWK(keyPair.publicKey);
+    const { project } = await createTestProject({
+      withClient: true,
+      client: {
+        identityProvider: {
+          issuer: 'https://external-auth.example.com',
+          jwksUrl: 'https://external-auth.example.com/.well-known/ip-rules-jwks.json',
+          audience: 'https://api.example.com',
+        },
+      },
+      accessPolicy: {
+        resourceType: 'AccessPolicy',
+        resource: [{ resourceType: '*' }],
+        ipAccessRule: [
+          { value: '5.5.5.5', action: 'allow' },
+          { value: '*', action: 'block' },
+        ],
+      },
+    });
+    await withExternalAuthProviders(undefined, async () => {
+      const jwt = await new SignJWT({ nonce: randomUUID() })
+        .setProtectedHeader({ alg: 'ES256' })
+        .setIssuer('https://external-auth.example.com')
+        .setAudience('https://api.example.com')
+        .setSubject('external-client-subject')
+        .setIssuedAt()
+        .setExpirationTime('2h')
+        .sign(keyPair.privateKey);
+      fetchMock.mockImplementationOnce(() => mockFetchJson({ keys: [publicJwk] }));
+
+      // The first request verifies the token and caches the login; later requests use the cached login
+      for (const [ip, status] of [
+        ['6.6.6.6', 401],
+        ['5.5.5.5', 200],
+        ['6.6.6.6', 401],
+      ] as const) {
+        const res = await request(app)
+          .get(`/projects/${project.id}/fhir/R4/Patient`)
+          .set('Authorization', 'Bearer ' + jwt)
+          .set('X-Forwarded-For', ip);
+        expect(res).toHaveStatus(status);
+      }
+    });
+  });
+
   test('Project-scoped client token honors on-behalf-of and extended mode', async () => {
     const keyPair = await generateKeyPair('ES256');
     const publicJwk = await exportJWK(keyPair.publicKey);

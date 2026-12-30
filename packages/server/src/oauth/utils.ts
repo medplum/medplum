@@ -1321,6 +1321,15 @@ export async function getLoginForAccessToken(
     }
     const { login, project, membership } = externalAuthState;
     const systemRepo = await getProjectSystemRepo(project);
+    // External tokens have no login step, and the login is cached across requests,
+    // so check IP Access Rules against the current request every time, as Basic auth does.
+    const userConfig = await getUserConfiguration(systemRepo, project, membership);
+    const accessPolicy = await getAccessPolicyForLogin({ login, project, membership, userConfig });
+    try {
+      await checkIpAccessRules({ ...login, remoteAddress: req?.ip }, accessPolicy);
+    } catch {
+      return undefined;
+    }
     return makeAuthResult(systemRepo, req, login, project, membership, { accessToken, remoteAddress: req?.ip });
   }
 
