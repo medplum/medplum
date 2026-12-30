@@ -11,7 +11,7 @@ description: Resolve a FHIR resource or reference in a React component, and hand
 const [resource, { loading, outcome }] = useResource(reference);
 ```
 
-The hook returns a two-element tuple: the resource, then a status object with `loading` and `outcome`.
+The hook returns a two-element tuple: the resource, then a status object with `loading` and `outcome`. This return value requires Medplum v6. In v5, the hook returns only the resource; see [Migrating from Medplum v5](#migrating-from-v5).
 
 | Value      | Type                            | Meaning                                                                                 |
 | ---------- | ------------------------------- | --------------------------------------------------------------------------------------- |
@@ -104,3 +104,5 @@ const [patient, { loading, outcome }] = useResource(reference);
 ```
 
 The v5 callback received errors only, so code that treated any outcome as an error, such as `if (outcome) { ... }`, now needs `if (outcome && !isOk(outcome)) { ... }`, because a successful read returns `allOk`.
+
+Also check components that switch between references, such as a detail panel beside a list. When the new resource is not in the client's cache, v5 kept the previous resource on screen until the read finished. In v6, `resource` is `undefined` and `loading` is `true` during the read, so use `loading` to show a loader instead of an empty state. A cached resource is returned immediately, with no loading state.
