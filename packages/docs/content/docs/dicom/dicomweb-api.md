@@ -31,7 +31,9 @@ The implemented surface is the subset needed for storage and for a DICOMweb view
 | **STOW-RS** | `POST` | `/dicomweb/studies/{studyUid}`                                                           |
 | **QIDO-RS** | `GET`  | `/dicomweb/studies`                                                                      |
 | **QIDO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series`                                                    |
+| **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/metadata`                                                  |
 | **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/metadata`                               |
+| **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/metadata`       |
 | **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/frames/{frame}` |
 
 ## STOW-RS: Store instances
@@ -137,6 +139,18 @@ cleaned dataset stored in [`DicomInstance.metadata`](/docs/dicom/data-model#what
 the call a viewer makes to learn the geometry of a series before it starts pulling frames.
 
 **Response `404`** — the study or the series could not be found.
+
+## WADO-RS: Retrieve study and instance metadata
+
+```
+GET /dicomweb/studies/{studyUid}/metadata
+GET /dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/metadata
+Accept: application/dicom+json
+```
+
+The same DICOM JSON array as series metadata, for every instance in the study, or for one instance.
+
+**Response `404`** — the study, series, or instance could not be found.
 
 ## WADO-RS: Retrieve frames
 

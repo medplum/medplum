@@ -4988,10 +4988,12 @@ describe('AccessPolicy', () => {
       compartmentCondition = await repo.createResource<Condition>({
         resourceType: 'Condition',
         subject: createReference(patient),
+        code: { coding: [{ code: 'x?y' }] },
       });
       otherCondition = await repo.createResource<Condition>({
         resourceType: 'Condition',
         subject: { reference: `Patient/${randomUUID()}` },
+        code: { coding: [{ code: 'x?y' }] },
       });
     });
 
@@ -5062,7 +5064,7 @@ describe('AccessPolicy', () => {
 
         const patientRepo = await getRepoForLogin({
           // Matches both Conditions, so only the Patient compartment hides otherCondition
-          login: { ...login, scope: 'openid launch/patient patient/Condition.rs?code:not=x?y' },
+          login: { ...login, scope: 'openid launch/patient patient/Condition.rs?code=x?y' },
           project,
           membership,
           userConfig: { resourceType: 'UserConfiguration' },

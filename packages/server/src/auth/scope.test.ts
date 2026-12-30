@@ -274,7 +274,7 @@ describe('Scope', () => {
 
   test('Disallow selection of conflicting granular scope', async () => {
     const res1 = await request(app).post('/auth/login').type('json').send({
-      scope: 'openid profile patient/Condition.rs?encounter=Encounter/1',
+      scope: 'openid profile patient/Condition.rs?category=problem-list-item',
       email,
       password,
       launch: launchId,

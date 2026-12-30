@@ -23,7 +23,7 @@ Medplum also provides the `readResource` helper function as a part of the `Medpl
 
 {{< note title="Reading a Deleted Resource" >}}
 
-If you attempt to read a resource with an `id` that does not exist, you will receive a status code of `404 Not Found`. However, if you search for a resource that has been deleted you will receive a staus code of `410 Gone`.
+Reading a deleted resource returns `410 Gone` if you have [access to deleted resources](/docs/access/access-policies#access-to-deleted-resources). Otherwise, you get `404 Not Found`, the same response as for an ID that never existed.
 
 {{< /note >}}
 {{< note title="Reading Multiple Resources" >}}
