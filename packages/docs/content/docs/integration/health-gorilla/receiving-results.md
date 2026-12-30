@@ -393,7 +393,7 @@ The `LabOrdersPanel` React component shows these issues as warnings on the lab r
       }
     ]
   },
-  // Reference to the  offending report
+  // Reference to the offending report (for `unknown-patient`, the newly created Patient instead)
   "implicated": [
     {
       "reference": "DiagnosticReport/123abc"
