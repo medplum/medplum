@@ -128,31 +128,34 @@ describe('Default access policies', () => {
     }
   });
 
-  // Whether a profile type that can read a resource type can also read its previous versions
-  const expectedVersionAccess: Record<DefaultAccessPolicyProfileType, boolean> = {
-    Patient: true,
-    RelatedPerson: true,
-    Admin: true,
-    Practitioner: false,
-    Bot: true,
-    ClientApplication: true,
+  // Resource types a profile type can read, but only in their current version
+  const expectedCurrentVersionOnly: Record<DefaultAccessPolicyProfileType, ResourceType[]> = {
+    Patient: [],
+    RelatedPerson: [],
+    Admin: [],
+    Practitioner: ['Binary', 'Bot', 'ClientApplication', 'Endpoint', 'SmartHealthLink', 'Subscription'],
+    Bot: [],
+    ClientApplication: [],
   };
 
-  test.each(Object.entries(expectedVersionAccess))('%s default previous version access', (profileType, expected) => {
-    const policy = buildPolicy(profileType as DefaultAccessPolicyProfileType);
-    for (const resourceType of getResourceTypes()) {
-      if (!accessPolicySupportsInteraction(policy, AccessPolicyInteraction.READ, resourceType)) {
-        continue;
-      }
-      for (const interaction of [AccessPolicyInteraction.HISTORY, AccessPolicyInteraction.VREAD]) {
-        expect([
-          resourceType,
-          interaction,
-          accessPolicySupportsInteraction(policy, interaction, resourceType),
-        ]).toStrictEqual([resourceType, interaction, expected]);
+  test.each(Object.entries(expectedCurrentVersionOnly))(
+    '%s default previous version access',
+    (profileType, limited) => {
+      const policy = buildPolicy(profileType as DefaultAccessPolicyProfileType);
+      for (const resourceType of getResourceTypes()) {
+        if (!accessPolicySupportsInteraction(policy, AccessPolicyInteraction.READ, resourceType)) {
+          continue;
+        }
+        for (const interaction of [AccessPolicyInteraction.HISTORY, AccessPolicyInteraction.VREAD]) {
+          expect([
+            resourceType,
+            interaction,
+            accessPolicySupportsInteraction(policy, interaction, resourceType),
+          ]).toStrictEqual([resourceType, interaction, !limited.includes(resourceType)]);
+        }
       }
     }
-  });
+  );
 
   // Intentionally exhaustive instead of partial: changing a hidden field must be reflected here.
   // A resource type may appear more than once, in policy order; the entries are listed in that order.

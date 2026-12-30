@@ -2420,6 +2420,7 @@ describe('AccessPolicy', () => {
         extension: [supportedInteraction],
       });
       await expect(repo.updateResource({ ...own, criteria: 'Task' })).resolves.toMatchObject({ criteria: 'Task' });
+      await expect(repo.readHistory('Practitioner', practitioner.id)).resolves.toMatchObject({ total: 1 });
       await expect(repo.readHistory('Subscription', own.id)).rejects.toThrow('Forbidden');
       await expect(repo.readVersion('Subscription', own.id, own.meta?.versionId as string)).rejects.toThrow(
         'Forbidden'

@@ -56,23 +56,70 @@ const VERSION_INTERACTIONS: AccessPolicyInteraction[] = [
   AccessPolicyInteraction.VREAD,
 ];
 
+/** Resource types without hidden fields whose previous versions are also kept from front-line users. */
+const PRACTITIONER_CURRENT_VERSION_ONLY_RESOURCE_TYPES: ResourceType[] = ['Binary', 'Bot'];
+
+function withoutVersionInteractions(entry: AccessPolicyResource): AccessPolicyResource {
+  const { readonly, ...rest } = entry;
+  const granted = rest.interaction ?? (readonly ? readInteractions : Object.values(AccessPolicyInteraction));
+  const interaction: AccessPolicyInteraction[] = [];
+  for (const candidate of granted) {
+    if (!VERSION_INTERACTIONS.includes(candidate)) {
+      interaction.push(candidate);
+    }
+  }
+  return { ...rest, interaction };
+}
+
+function grantsVersionInteractions(entry: AccessPolicyResource): boolean {
+  return !entry.interaction || entry.interaction.includes(AccessPolicyInteraction.HISTORY);
+}
+
 /**
- * Limits entries to the current version of each resource. An entry without `interaction` grants every interaction
- * its `readonly` flag allows, so each entry gets an explicit list, which replaces the flag.
+ * Limits some resource types to their current version: every type with hidden fields, and `resourceTypes`.
+ *
+ * Permissions are additive, so a wildcard entry would grant the previous versions back, without the hidden fields
+ * of the entry it bypasses. Wildcards are limited too, and each other type they covered gets its own read entry.
  * @param entries - The access policy entries.
- * @returns The entries, without the interactions that read previous versions.
+ * @param resourceTypes - More resource types to limit to the current version.
+ * @returns The entries, where the limited types have no interactions that read previous versions.
  */
-function currentVersionOnly(entries: AccessPolicyResource[]): AccessPolicyResource[] {
+function currentVersionOnly(entries: AccessPolicyResource[], resourceTypes: ResourceType[]): AccessPolicyResource[] {
+  const limited = new Set<string>(resourceTypes);
+  for (const entry of entries) {
+    if (entry.hiddenFields) {
+      limited.add(entry.resourceType);
+    }
+  }
+
   const result: AccessPolicyResource[] = [];
-  for (const { readonly, ...entry } of entries) {
-    const granted = entry.interaction ?? (readonly ? readInteractions : Object.values(AccessPolicyInteraction));
-    const interaction: AccessPolicyInteraction[] = [];
-    for (const candidate of granted) {
-      if (!VERSION_INTERACTIONS.includes(candidate)) {
-        interaction.push(candidate);
+  const keepsVersions = new Set<string>();
+  let wildcard = false;
+  for (const entry of entries) {
+    if (entry.resourceType === '*') {
+      wildcard = true;
+      result.push(withoutVersionInteractions(entry));
+    } else if (limited.has(entry.resourceType)) {
+      result.push(withoutVersionInteractions(entry));
+    } else {
+      if (grantsVersionInteractions(entry)) {
+        keepsVersions.add(entry.resourceType);
+      }
+      result.push(entry);
+    }
+  }
+
+  if (wildcard) {
+    // '*' never matches project admin types
+    for (const resourceType of getResourceTypes()) {
+      if (
+        !limited.has(resourceType) &&
+        !keepsVersions.has(resourceType) &&
+        !projectAdminResourceTypes.includes(resourceType)
+      ) {
+        result.push({ resourceType, interaction: readInteractions });
       }
     }
-    result.push({ ...entry, interaction });
   }
   return result;
 }
@@ -194,34 +241,36 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
     name: 'Default Practitioner Access Policy',
     // Agent, Endpoint and Subscription configure delivery out of the project rather than hold clinical data, and
     // Agent `$upgrade` and `$reload-config` act on the on-site agent. Front-line users read them, admins set them.
-    // Front-line users work with the current version of a resource; version history is for admins.
-    resource: currentVersionOnly([
-      // `useSubscription` creates and deletes these as the user, and the caller sets its own extensions, such as the
-      // supported interactions.
-      {
-        resourceType: 'Subscription',
-        criteria: 'Subscription?type=websocket&author=%profile',
-        hiddenFields: SUBSCRIPTION_SECRET_FIELDS,
-      },
-      ...writableExcept({
-        readonly: [
-          ...PRACTITIONER_READONLY_RESOURCE_TYPES,
-          'Agent',
-          'Bot',
-          'ClientApplication',
-          'Endpoint',
-          'Subscription',
-        ],
-        createOnly: CREATE_ONLY_RESOURCE_TYPES,
-        hiddenFields: {
-          ClientApplication: CLIENT_SECRET_FIELDS,
-          // Outbound credentials on a delivery channel, e.g. an `Authorization: Bearer` header
-          Endpoint: ENDPOINT_SECRET_FIELDS,
-          SmartHealthLink: SHARED_LINK_SECRET_FIELDS,
-          Subscription: MANAGED_SUBSCRIPTION_SECRET_FIELDS,
+    resource: currentVersionOnly(
+      [
+        // `useSubscription` creates and deletes these as the user, and the caller sets its own extensions, such as the
+        // supported interactions.
+        {
+          resourceType: 'Subscription',
+          criteria: 'Subscription?type=websocket&author=%profile',
+          hiddenFields: SUBSCRIPTION_SECRET_FIELDS,
         },
-      }),
-    ]),
+        ...writableExcept({
+          readonly: [
+            ...PRACTITIONER_READONLY_RESOURCE_TYPES,
+            'Agent',
+            'Bot',
+            'ClientApplication',
+            'Endpoint',
+            'Subscription',
+          ],
+          createOnly: CREATE_ONLY_RESOURCE_TYPES,
+          hiddenFields: {
+            ClientApplication: CLIENT_SECRET_FIELDS,
+            // Outbound credentials on a delivery channel, e.g. an `Authorization: Bearer` header
+            Endpoint: ENDPOINT_SECRET_FIELDS,
+            SmartHealthLink: SHARED_LINK_SECRET_FIELDS,
+            Subscription: MANAGED_SUBSCRIPTION_SECRET_FIELDS,
+          },
+        }),
+      ],
+      PRACTITIONER_CURRENT_VERSION_ONLY_RESOURCE_TYPES
+    ),
   }),
   Bot: () => ({
     name: 'Default Bot Access Policy',
