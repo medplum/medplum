@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { SimpleGrid, Stack, UnstyledButton } from '@mantine/core';
-import { CalendarHeader } from '@mantine/dates';
 import type { JSX, ReactNode } from 'react';
 import { useState } from 'react';
 import classes from './MonthYearGrid.module.css';
+import { PickerHeader } from './PickerHeader';
 
 export interface MonthYearGridProps {
   /** The month on show, marked in the month grid, with its year in the header. */
@@ -21,7 +21,7 @@ const YEARS_PER_PAGE = 12;
 
 /**
  * A month grid under a `‹ 2026 ›` header that steps the year. Clicking the year swaps the months
- * for a page of years, as Mantine's MonthPicker drills up to its decade view.
+ * for a page of years.
  * @param props - The month on show, the earliest pickable date, and the pick callbacks.
  * @returns The grid.
  */
@@ -41,8 +41,8 @@ export function MonthYearGrid(props: MonthYearGridProps): JSX.Element {
   if (pageStart !== undefined) {
     const pageEnd = pageStart + YEARS_PER_PAGE - 1;
     return (
-      <Stack gap="xs" w={180}>
-        <YearHeader
+      <Stack gap="lg" w={180}>
+        <PickerHeader
           label={`${pageStart} – ${pageEnd}`}
           previousLabel="Previous years"
           nextLabel="Next years"
@@ -73,15 +73,22 @@ export function MonthYearGrid(props: MonthYearGridProps): JSX.Element {
   }
 
   return (
-    <Stack gap="xs" w={180}>
-      <YearHeader
-        label={String(selectedYear)}
+    <Stack gap="lg" w={180}>
+      <PickerHeader
+        label={
+          <UnstyledButton
+            className={classes.year}
+            aria-label="Pick a year"
+            onClick={() => setPageStart(Math.floor(selectedYear / YEARS_PER_PAGE) * YEARS_PER_PAGE)}
+          >
+            {selectedYear}
+          </UnstyledButton>
+        }
         previousLabel="Previous year"
         nextLabel="Next year"
         previousDisabled={selectedYear <= minYear}
         onPrevious={() => pickYear(selectedYear - 1)}
         onNext={() => pickYear(selectedYear + 1)}
-        onLevelClick={() => setPageStart(Math.floor(selectedYear / YEARS_PER_PAGE) * YEARS_PER_PAGE)}
       />
       <SimpleGrid cols={3} spacing={2} verticalSpacing={2}>
         {Array.from({ length: 12 }, (_, monthIndex) => {
@@ -99,29 +106,6 @@ export function MonthYearGrid(props: MonthYearGridProps): JSX.Element {
         })}
       </SimpleGrid>
     </Stack>
-  );
-}
-
-interface YearHeaderProps {
-  readonly label: string;
-  readonly previousLabel: string;
-  readonly nextLabel: string;
-  readonly previousDisabled: boolean;
-  readonly onPrevious: () => void;
-  readonly onNext: () => void;
-  readonly onLevelClick?: () => void;
-}
-
-function YearHeader(props: YearHeaderProps): JSX.Element {
-  const { onLevelClick, ...rest } = props;
-  return (
-    <CalendarHeader
-      {...rest}
-      hasNextLevel={!!onLevelClick}
-      onLevelClick={onLevelClick}
-      levelControlAriaLabel={onLevelClick ? 'Pick a year' : undefined}
-      styles={{ calendarHeaderLevel: { fontWeight: 700 } }}
-    />
   );
 }
 

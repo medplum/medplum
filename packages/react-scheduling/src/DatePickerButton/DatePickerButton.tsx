@@ -2,13 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ButtonProps } from '@mantine/core';
 import { Divider, Group } from '@mantine/core';
-import { DatePicker } from '@mantine/dates';
-import '@mantine/dates/styles.css';
 import type { JSX, ReactNode } from 'react';
 import { useState } from 'react';
-import { Temporal } from 'temporal-polyfill';
 import { MonthYearGrid } from '../MonthPickerButton/MonthYearGrid';
 import { PopoverButton } from '../MonthPickerButton/PopoverButton';
+import { DayGrid } from './DayGrid';
 
 export interface DatePickerButtonProps {
   readonly label: ReactNode;
@@ -21,11 +19,6 @@ export interface DatePickerButtonProps {
   readonly onPickDay: (day: Date) => void;
 }
 
-// Mantine's DatePicker reports days as 'YYYY-MM-DD' strings; this turns one into local midnight.
-function toLocalMidnight(day: Temporal.PlainDate): Date {
-  return new Date(day.year, day.month - 1, day.day);
-}
-
 export function DatePickerButton(props: DatePickerButtonProps): JSX.Element {
   const { label, date, size, onChangeMonth, onPickDay } = props;
   // Every pick moves the calendar and leaves the popover open, so it can be paged through.
@@ -36,22 +29,7 @@ export function DatePickerButton(props: DatePickerButtonProps): JSX.Element {
       <Group align="flex-start" gap="xs" wrap="nowrap">
         <MonthYearGrid month={date} onPickYear={onChangeMonth} onPickMonth={onChangeMonth} />
         <Divider orientation="vertical" />
-        <DatePicker
-          value={date}
-          date={date}
-          onDateChange={(d) => onChangeMonth(toLocalMidnight(Temporal.PlainDate.from(d).with({ day: 1 })))}
-          onChange={(d) => {
-            if (d) {
-              onPickDay(toLocalMidnight(Temporal.PlainDate.from(d)));
-            }
-          }}
-          // The year header and month grid pick the month, so the header label doesn't open year or decade views.
-          maxLevel="month"
-          // Weeks start on Sunday, like the calendar's.
-          firstDayOfWeek={0}
-          ariaLabels={{ previousMonth: 'Previous month', nextMonth: 'Next month' }}
-          styles={{ calendarHeaderLevel: { fontWeight: 700 } }}
-        />
+        <DayGrid date={date} onChangeMonth={onChangeMonth} onPickDay={onPickDay} />
       </Group>
     </PopoverButton>
   );

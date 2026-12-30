@@ -1,3 +1,14 @@
+.year {
+  width: 100%;
+  border-radius: var(--mantine-radius-default);
+  font: inherit;
+  text-align: center;
+}
+
+.year:hover {
+  background-color: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-5));
+}
+
 .pill {
   height: 32px;
   padding-inline: 8px;

@@ -62,7 +62,7 @@ describe('MonthPickerButton', () => {
     fireEvent.click(screen.getByRole('button', { name: 'March 2027' }));
     fireEvent.click(screen.getByRole('button', { name: 'Pick a year' }));
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '2025' }).disabled).toBe(true);
-    expect(screen.getByRole('button', { name: 'Previous years' })).toHaveAttribute('data-disabled');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Previous years' }).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '2026' }));
     expect(onChange).toHaveBeenCalledWith(new Date(2026, 8, 1));
 
@@ -74,7 +74,7 @@ describe('MonthPickerButton', () => {
         onChange={onChange}
       />
     );
-    expect(screen.getByRole('button', { name: 'Previous year' })).toHaveAttribute('data-disabled');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Previous year' }).disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Aug' }).disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Sep' }).disabled).toBe(false);
   });

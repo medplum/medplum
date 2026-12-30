@@ -1,0 +1,28 @@
+.day {
+  height: 36px;
+  border-radius: var(--mantine-radius-default);
+  font-size: 13px;
+  text-align: center;
+}
+
+.day:hover {
+  background-color: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-5));
+}
+
+.day[data-weekend] {
+  color: var(--mantine-color-red-6);
+}
+
+.day[data-outside] {
+  color: var(--mantine-color-dimmed);
+  opacity: 0.5;
+}
+
+.day[data-selected] {
+  background-color: var(--mantine-primary-color-filled);
+  color: var(--mantine-primary-color-contrast);
+}
+
+.day[data-selected]:hover {
+  background-color: var(--mantine-primary-color-filled-hover);
+}
