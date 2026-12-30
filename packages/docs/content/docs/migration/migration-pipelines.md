@@ -235,18 +235,21 @@ Use the `valueUri` of the `url` parameter in the returned FHIR `Parameters` reso
 
 #### Upload and Verify a File
 
-The migration service needs read and update access to the `Binary`. Allow only one upload at a time per `Binary`.
+The migration service needs read and update access to the `Binary`. Allow only one writer per `Binary` through verification.
+
+**Replacing a file?** Confirm the migration source is still authoritative. Attachments that reference `Binary/{id}` use the current version. To keep the original visible until verification, upload the replacement to a separate `Binary`.
 
 1. Set `Binary.contentType` and `Binary.securityContext`. For a patient document, reference an existing `DocumentReference` linked to the patient.
 2. Request an upload URL. This creates a new `Binary` version and counts as both a read and an update toward your [FHIR interaction quota](/docs/rate-limits#fhir-interaction-load-rate-limit).
 3. Read `Binary/{id}` with `Accept: application/fhir+json`. Record the `Binary` ID and the new `meta.versionId` in your manifest.
-4. Upload the file with `PUT`. Keep the `Binary` metadata unchanged until verification finishes.
+4. Upload the file with `PUT`. Keep the `Binary` metadata unchanged.
 5. Download the current file and compare its bytes with the source. A failed upload can leave the previous file in the new version.
-6. Once the bytes match, set the attachment URL to `Binary/{id}` and mark the file complete in the manifest.
+6. Read the metadata again and compare `meta.versionId` with the manifest. If the version and bytes match, set the attachment URL to `Binary/{id}` and mark the file complete.
 
-**Before retrying**, compare the current version ID with your manifest. If the version changed or the URL expired, stop outstanding uploads. Confirm you can still replace the file, then request a fresh URL and record the new version. Some storage providers [accept uploads to an older version](/docs/api/fhir/operations/binary-presigned-url#using-the-presigned-url).
+**Before retrying**, compare the current version ID with your manifest.
 
-**Before replacing a file**, confirm the migration source is still authoritative. To keep the original visible until verification, upload to a separate `Binary` and switch the attachment after the bytes match.
+- If the version matches and the URL is still valid, retry the `PUT` with the same URL and file.
+- If the version changed or the URL expired, stop outstanding transfers. Some providers [accept uploads to older versions](/docs/api/fhir/operations/binary-presigned-url#using-the-presigned-url). Confirm you can still replace the file, then request a fresh URL and record the new version.
 
 #### Download a File
 
