@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { Response as SuperAgentResponse } from 'superagent';
 import request from 'supertest';
+import type { MockInstance } from 'vitest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import { Repository } from '../fhir/repo';
@@ -304,20 +305,7 @@ describe('DICOM Routes', () => {
       );
     }
 
-    // Use the smallest cursor page size, and update an instance once its page is read, as the DICOM worker can
-    const search = Repository.prototype.search;
-    let updated = false;
-    const searchSpy = vi.spyOn(Repository.prototype, 'search').mockImplementation(async function (
-      this: Repository,
-      searchRequest: SearchRequest
-    ) {
-      const result = await search.call(this, { ...searchRequest, count: 20 });
-      if (searchRequest.resourceType === 'DicomInstance' && !updated) {
-        updated = true;
-        await repo.updateResource({ ...instances[1], sopClassUid: '1.2.4' });
-      }
-      return result;
-    });
+    const searchSpy = mockSmallPages(() => repo.updateResource({ ...instances[1], sopClassUid: '1.2.4' }));
 
     try {
       const res = await request(app)
@@ -334,6 +322,7 @@ describe('DICOM Routes', () => {
     }
 
     // A search that fails after the response has started aborts the response
+    const search = Repository.prototype.search;
     let instanceSearches = 0;
     const failingSpy = vi.spyOn(Repository.prototype, 'search').mockImplementation(async function (
       this: Repository,
@@ -667,6 +656,40 @@ describe('DICOM Routes', () => {
     expect(json.status).toBe(406);
   });
 
+  test('Retrieve study reads every page once', async () => {
+    const study = await repo.createResource<DicomStudy>({ resourceType: 'DicomStudy', studyInstanceUid: randomUUID() });
+    const instances: WithId<DicomInstance>[] = [];
+    for (let i = 0; i < 45; i++) {
+      const raw = await repo.createResource<Binary>({ resourceType: 'Binary', contentType: 'application/dicom' });
+      await getBinaryStorage().writeBinary(
+        raw,
+        undefined,
+        'application/dicom',
+        Readable.from(Buffer.from(`file-${i}`))
+      );
+      instances.push(
+        await repo.createResource<DicomInstance>({
+          resourceType: 'DicomInstance',
+          sopInstanceUid: String(i),
+          sopClassUid: '1.2.3',
+          transferSyntaxUid: '1.2.840.10008.1.2.1',
+          study: createReference(study),
+          raw: createReference(raw),
+          metadata: '{}',
+        })
+      );
+    }
+
+    const searchSpy = mockSmallPages(() => repo.updateResource({ ...instances[1], sopClassUid: '1.2.4' }));
+    try {
+      const res = await retrieve(`/dicomweb/studies/${study.studyInstanceUid}`);
+      expect(res.status).toBe(200);
+      expect(parseMultipart(res).map((p) => p.body.toString())).toStrictEqual(instances.map((_, i) => `file-${i}`));
+    } finally {
+      searchSpy.mockRestore();
+    }
+  });
+
   test('An instance stored in Implicit VR Little Endian is stored but not retrievable', async () => {
     const studyUid = '1.2.826.0.1.3680043.10.543.200';
     const sopInstanceUid = '1.2.826.0.1.3680043.10.543.202';
@@ -780,6 +803,27 @@ describe('DICOM Routes', () => {
     // A caller with Binary access is served as before
     expect((await retrieve(`/dicomweb/studies/${otherStudyUid}`)).status).toBe(200);
   });
+
+  /**
+   * Makes searches use the smallest cursor page size.
+   * @param afterFirstPage - Called once after the first page of instances is read, to update one as the DICOM worker can.
+   * @returns The spy to restore.
+   */
+  function mockSmallPages(afterFirstPage: () => Promise<unknown>): MockInstance {
+    const search = Repository.prototype.search;
+    let updated = false;
+    return vi.spyOn(Repository.prototype, 'search').mockImplementation(async function (
+      this: Repository,
+      searchRequest: SearchRequest
+    ) {
+      const result = await search.call(this, { ...searchRequest, count: 20 });
+      if (searchRequest.resourceType === 'DicomInstance' && !updated) {
+        updated = true;
+        await afterFirstPage();
+      }
+      return result;
+    });
+  }
 
   /**
    * Runs the worker jobs that link uploaded instances to their study and series and compute its

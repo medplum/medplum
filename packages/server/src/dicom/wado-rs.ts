@@ -334,13 +334,15 @@ async function sendInstances(req: Request, res: Response, repo: Repository, filt
     return;
   }
 
-  const instances: WithId<DicomInstance>[] = [];
+  // Keyed by ID, because an instance updated mid-read moves to a later page and is read again
+  const instancesById = new Map<string, WithId<DicomInstance>>();
   await repo.processAllResources<DicomInstance>(
-    { resourceType: 'DicomInstance', filters, count: 1000 },
+    { resourceType: 'DicomInstance', filters, sortRules: [{ code: '_lastUpdated' }], count: 1000 },
     async (instance) => {
-      instances.push(instance);
+      instancesById.set(instance.id, instance);
     }
   );
+  const instances = Array.from(instancesById.values());
   if (instances.length === 0) {
     res.status(404).json({ error: 'Instance not found' });
     return;
