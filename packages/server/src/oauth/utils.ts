@@ -49,7 +49,7 @@ import { assertMfaLoginActive, reserveMfaAttempt, tryReleaseMfaAttempt, verifyTo
 import { enrollTotp, getEnrolledMfaMethods } from '../auth/utils';
 import { getConfig } from '../config/loader';
 import { MFA_LOGIN_ATTEMPT_LIMIT } from '../constants';
-import { getAccessPolicyForLogin, getRepoForLogin } from '../fhir/accesspolicy';
+import { buildAccessPolicy, getAccessPolicyForLogin, getRepoForLogin } from '../fhir/accesspolicy';
 import { getInactiveReason, membershipProfileTypes, readMembershipReference } from '../fhir/projectmembership';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, getShardSystemRepo } from '../fhir/repo';
@@ -1323,12 +1323,14 @@ export async function getLoginForAccessToken(
     const systemRepo = await getProjectSystemRepo(project);
     // External tokens have no login step, and the login is cached across requests,
     // so check IP Access Rules against the current request every time, as Basic auth does.
-    const userConfig = await getUserConfiguration(systemRepo, project, membership);
-    const accessPolicy = await getAccessPolicyForLogin({ login, project, membership, userConfig });
-    try {
-      await checkIpAccessRules({ ...login, remoteAddress: req?.ip }, accessPolicy);
-    } catch {
-      return undefined;
+    // IP Access Rules come only from the membership's policies, so SMART scopes and on-behalf-of are not needed here.
+    if (req) {
+      const accessPolicy = await buildAccessPolicy(membership);
+      try {
+        await checkIpAccessRules({ ...login, remoteAddress: req.ip }, accessPolicy);
+      } catch {
+        return undefined;
+      }
     }
     return makeAuthResult(systemRepo, req, login, project, membership, { accessToken, remoteAddress: req?.ip });
   }
