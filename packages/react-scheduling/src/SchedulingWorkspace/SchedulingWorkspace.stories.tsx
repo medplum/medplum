@@ -107,6 +107,10 @@ export default {
  * the shading picks the time at the pointer's minute. Hovering a time in the form's list previews it on the
  * calendar too.
  *
+ * An appointment with shading behind it, such as Dr. Brown's on Tuesday, takes the pointer the same way: hovering
+ * it previews the time behind it, and a click picks that time. While anything is shaded a single click opens no
+ * appointment or blocked time; double-click one instead, or focus it and press Enter.
+ *
  * Clicking a booked appointment instead — the Tuesday and Wednesday imaging visits, or
  * anything booked from the form — opens its details in the same pane the booking form
  * uses, closing the form; closing the details closes the pane, and clicking open time or the

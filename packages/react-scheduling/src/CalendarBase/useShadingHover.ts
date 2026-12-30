@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useStabilizedCallback } from '@medplum/react-hooks';
 import type { MouseEvent } from 'react';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Temporal } from 'temporal-polyfill';
 import type { DateTimeRange } from '../types';
 
@@ -16,6 +16,11 @@ const FOREGROUND_EVENT_SELECTOR = '.appointment, .slot';
 interface Point {
   readonly clientX: number;
   readonly clientY: number;
+}
+
+interface ShadingPointerOptions {
+  /** Whether the pointer reaches the shading behind an event. Otherwise it is off the shading there. */
+  readonly throughEvents: boolean;
 }
 
 // The minute at `clientY`, read linearly from the block's top (its start) to its bottom (its end) in wall-clock
@@ -37,56 +42,68 @@ function minuteAt(block: Element, clientY: number): number {
     .toZonedDateTime(timeZone).epochMilliseconds;
 }
 
-// FullCalendar's events layer covers each day's column in front of the background events, so a block
-// never gets the pointer. `elementsFromPoint` sees through it, and through any event with `pointer-events: none`.
-function minuteUnder({ clientX, clientY }: Point): number | undefined {
-  for (const element of document.elementsFromPoint(clientX, clientY)) {
-    if (element.closest(FOREGROUND_EVENT_SELECTOR)) {
+/**
+ * Finds the minute a point on the calendar's shading stands for.
+ *
+ * FullCalendar's events layer covers each day's column in front of the background events, so a block
+ * never gets the pointer. `elementsFromPoint` sees through it, and through any event with `pointer-events: none`.
+ * @param point - The point, such as a mouse event.
+ * @param options - Whether to look behind events.
+ * @returns The minute in epoch milliseconds, or undefined where there is no shading.
+ */
+export function minuteUnder(point: Point, options: ShadingPointerOptions): number | undefined {
+  for (const element of document.elementsFromPoint(point.clientX, point.clientY)) {
+    if (!options.throughEvents && element.closest(FOREGROUND_EVENT_SELECTOR)) {
       return undefined;
     }
     if (element.hasAttribute(SHADING_START_ATTRIBUTE)) {
-      return minuteAt(element, clientY);
+      return minuteAt(element, point.clientY);
     }
   }
   return undefined;
 }
 
-export interface ShadingHoverProps {
-  readonly onMouseMove?: (event: MouseEvent) => void;
-  readonly onMouseLeave?: () => void;
-  readonly onScrollCapture?: () => void;
+export interface ShadingHover {
+  /** Whether the pointer is over the shading. */
+  readonly overShading: boolean;
+  /** The handlers to spread onto the calendar's wrapper. */
+  readonly hoverProps: {
+    readonly onMouseMove: (event: MouseEvent) => void;
+    readonly onMouseLeave: () => void;
+    readonly onScrollCapture: () => void;
+  };
 }
 
 /**
- * Reports the minute under the pointer while it is over a shaded block with no event in front of it.
+ * Follows the pointer over the shaded blocks, reporting the minute under it.
  * @param shading - The shading on show, if any. Only watched for changes; the times are read from the drawn blocks.
  * @param onHoverShading - See `CalendarBaseProps.onHoverShading`.
- * @returns The handlers to spread onto the calendar's wrapper; none while there is no shading.
+ * @param options - Whether to look behind events.
+ * @returns Whether the pointer is over the shading, and the handlers that follow it.
  */
 export function useShadingHover(
   shading: readonly DateTimeRange[] | undefined,
-  onHoverShading: ((instant: Date | undefined) => void) | undefined
-): ShadingHoverProps {
-  const enabled = Boolean(shading && onHoverShading);
+  onHoverShading: ((instant: Date | undefined) => void) | undefined,
+  options: ShadingPointerOptions
+): ShadingHover {
+  const { throughEvents } = options;
+  const enabled = Boolean(shading && (onHoverShading || throughEvents));
   const latestOnHoverShading = useStabilizedCallback(onHoverShading);
+  const [overShading, setOverShading] = useState(false);
 
   const pointer = useRef<Point | undefined>(undefined);
   const reportedMinute = useRef<number | undefined>(undefined);
   const recheck = useCallback((): void => {
-    const minute = pointer.current && minuteUnder(pointer.current);
+    const minute = enabled && pointer.current ? minuteUnder(pointer.current, { throughEvents }) : undefined;
     if (minute !== reportedMinute.current) {
       reportedMinute.current = minute;
+      setOverShading(minute !== undefined);
       latestOnHoverShading(minute === undefined ? undefined : new Date(minute));
     }
-  }, [latestOnHoverShading]);
+  }, [enabled, latestOnHoverShading, throughEvents]);
 
   // New shading can put another minute, or none, under a still pointer.
-  useEffect(() => {
-    if (!enabled) {
-      pointer.current = undefined;
-    }
-    recheck();
-  }, [enabled, shading, recheck]);
+  useEffect(() => recheck(), [shading, recheck]);
 
   const onMouseMove = useCallback(
     (event: MouseEvent): void => {
@@ -100,5 +117,5 @@ export function useShadingHover(
     recheck();
   }, [recheck]);
   // Scrolling the grid moves the blocks under a still pointer.
-  return enabled ? { onMouseMove, onMouseLeave, onScrollCapture: recheck } : {};
+  return { overShading, hoverProps: { onMouseMove, onMouseLeave, onScrollCapture: recheck } };
 }
