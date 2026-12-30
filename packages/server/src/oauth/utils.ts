@@ -1321,18 +1321,24 @@ export async function getLoginForAccessToken(
     }
     const { login, project, membership } = externalAuthState;
     const systemRepo = await getProjectSystemRepo(project);
+    const result = await makeAuthResult(systemRepo, req, login, project, membership, {
+      accessToken,
+      remoteAddress: req?.ip,
+    });
     // External tokens have no login step, and the login is cached across requests,
     // so check IP Access Rules against the current request every time, as Basic auth does.
-    // IP Access Rules come only from the membership's policies, so SMART scopes and on-behalf-of are not needed here.
+    // The repository's policy is the caller's, unless it acts on behalf of another membership.
     if (req) {
-      const accessPolicy = await buildAccessPolicy(membership);
+      const accessPolicy = result.authState.onBehalfOfMembership
+        ? await buildAccessPolicy(membership)
+        : result.repo.effectiveAccessPolicy();
       try {
         await checkIpAccessRules({ ...login, remoteAddress: req.ip }, accessPolicy);
       } catch {
         return undefined;
       }
     }
-    return makeAuthResult(systemRepo, req, login, project, membership, { accessToken, remoteAddress: req?.ip });
+    return result;
   }
 
   const claims = verifyResult.payload as MedplumAccessTokenClaims;

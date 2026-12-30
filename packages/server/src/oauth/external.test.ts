@@ -175,6 +175,7 @@ describe('External auth', () => {
     const publicJwk = await exportJWK(keyPair.publicKey);
     const { project } = await createTestProject({
       withClient: true,
+      membership: { admin: true },
       client: {
         identityProvider: {
           issuer: 'https://external-auth.example.com',
@@ -212,6 +213,20 @@ describe('External auth', () => {
           .get(`/projects/${project.id}/fhir/R4/Patient`)
           .set('Authorization', 'Bearer ' + jwt)
           .set('X-Forwarded-For', ip);
+        expect(res).toHaveStatus(status);
+      }
+
+      // Acting on behalf of a membership without IP Access Rules still applies the caller's rules
+      const { client: onBehalfOf } = await addTestClient(project);
+      for (const [ip, status] of [
+        ['6.6.6.6', 401],
+        ['5.5.5.5', 200],
+      ] as const) {
+        const res = await request(app)
+          .get(`/projects/${project.id}/fhir/R4/Patient`)
+          .set('Authorization', 'Bearer ' + jwt)
+          .set('X-Forwarded-For', ip)
+          .set('X-Medplum-On-Behalf-Of', getReferenceString(onBehalfOf));
         expect(res).toHaveStatus(status);
       }
     });
