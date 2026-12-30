@@ -739,9 +739,9 @@ Passcodes and client secrets are set by the operations that issue them, which ru
 
 {{< note title="Delivery configuration" >}}
 
-The `Practitioner` default makes `Agent`, `Endpoint`, and `Subscription` read-only: these configure delivery out of the project rather than hold clinical data, and notifications are sent without the author's access policy applied. Credentials carried on them are hidden as well, including the extensions of subscriptions the user does not administer, which configure what the server sends to the destination.
+The `Practitioner` default makes `Agent`, `Endpoint`, and `Subscription` read-only: these configure delivery out of the project rather than hold clinical data. Credentials carried on them are hidden as well, including the extensions of subscriptions the user does not administer, which configure what the server sends to the destination.
 
-The one exception is a user's own WebSocket subscriptions, which they can create, update, and delete, so that [`useSubscription`](/docs/react/use-subscription) works for practitioners. Those are delivered over the user's own connection, with their access policy applied. To let practitioners configure outbound delivery, give them an access policy that grants write access to these types.
+The one exception is a user's own WebSocket subscriptions, which they can create, update, and delete, so that [`useSubscription`](/docs/react/use-subscription) works for practitioners. Those are delivered over the user's own connection. To let practitioners configure outbound delivery, give them an access policy that grants write access to these types.
 
 {{< /note >}}
 

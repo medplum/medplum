@@ -192,13 +192,12 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
   }),
   Practitioner: () => ({
     name: 'Default Practitioner Access Policy',
-    // Agent, Endpoint and Subscription configure delivery out of the project rather than hold clinical data:
-    // the subscription worker sends rest-hook notifications without applying the author's access policy, and
+    // Agent, Endpoint and Subscription configure delivery out of the project rather than hold clinical data, and
     // Agent `$upgrade` and `$reload-config` act on the on-site agent. Front-line users read them, admins set them.
     // Front-line users work with the current version of a resource; version history is for admins.
     resource: currentVersionOnly([
-      // `useSubscription` creates and deletes these as the user. Unlike rest-hooks, their notifications apply the
-      // author's access policy, and the caller sets its own extensions, such as the supported interactions.
+      // `useSubscription` creates and deletes these as the user, and the caller sets its own extensions, such as the
+      // supported interactions.
       {
         resourceType: 'Subscription',
         criteria: 'Subscription?type=websocket&author=%profile',
