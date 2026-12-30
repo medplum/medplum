@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ProfileResource, WithId } from '@medplum/core';
 import {
+  AccessPolicyInteraction,
   badRequest,
   createReference,
   EMPTY,
+  getExtensionValue,
   getReferenceString,
   isNotFound,
   isResource,
@@ -14,6 +16,7 @@ import {
   projectAdminResourceTypes,
   readInteractions,
   resolveId,
+  shallowMatchesResourcePolicy,
 } from '@medplum/core';
 import type {
   AccessPolicy,
@@ -22,12 +25,14 @@ import type {
   Bot,
   ClientApplication,
   Expression,
+  Login,
   Project,
   ProjectMembership,
   ProjectMembershipAccess,
   Reference,
   Resource,
 } from '@medplum/fhirtypes';
+import { LoginPackageCodeUrl } from '../constants';
 import { getLogger } from '../logger';
 import type { AuthState } from '../oauth/middleware';
 import { LogThrottle } from '../util/logthrottle';
@@ -247,7 +252,31 @@ export async function getAccessPolicyForLogin(authState: AuthState): Promise<Acc
     accessPolicy = applyBotSystemReadonly(accessPolicy);
   }
 
+  if (isPackageCodeLogin(login)) {
+    accessPolicy = applyPackageCodeRestrictions(accessPolicy);
+  }
+
   return accessPolicy;
+}
+
+/**
+ * Returns whether a login runs marketplace package code, or code that package code executed.
+ * @param login - The login.
+ * @returns True if the login carries the package code marker.
+ */
+export function isPackageCodeLogin(login: Login): boolean {
+  return getExtensionValue(login, LoginPackageCodeUrl) === true;
+}
+
+/**
+ * Returns the membership a login acts with: the stored one, without admin rights if the login runs package code.
+ * Every auth state built from a stored membership needs this, including one a background job refreshes.
+ * @param login - The login.
+ * @param membership - The membership as stored.
+ * @returns The membership to authorize with.
+ */
+export function getMembershipForLogin(login: Login, membership: WithId<ProjectMembership>): WithId<ProjectMembership> {
+  return membership.admin && isPackageCodeLogin(login) ? { ...membership, admin: false } : membership;
 }
 
 /**
@@ -555,6 +584,98 @@ function applyBotSystemReadonly(accessPolicy: PopulatedAccessPolicy): PopulatedA
     return [r];
   });
   return accessPolicy;
+}
+
+type PackageCodeRestriction = Pick<AccessPolicyResource, 'hiddenFields' | 'readonlyFields' | 'writeConstraint'>;
+
+/**
+ * Fields package code may not read or change, whatever its caller may do. A client's secrets and the fields that
+ * decide who can sign in as it would let package code take the client's identity, and a bot's code fields would let
+ * it run its own code as that bot. Either can be an admin's, which package code is not trusted with.
+ */
+const packageCodeRestrictions: Record<string, PackageCodeRestriction> = {
+  ClientApplication: {
+    hiddenFields: ['secret', 'retiringSecret'],
+    readonlyFields: [
+      'status',
+      'jwksUri',
+      'redirectUri',
+      'redirectUris',
+      'launchUri',
+      'pkceOptional',
+      'identityProvider',
+      'allowedOrigin',
+      'grantType',
+      'responseType',
+      'certificateTrustStore',
+    ],
+  },
+  Bot: {
+    readonlyFields: ['runtimeVersion', 'runAsUser', 'sourceCode', 'executableCode', 'code'],
+  },
+  // A subscription is another way to receive a resource, so it is limited to types package code may read in full
+  Subscription: {
+    writeConstraint: [
+      {
+        language: 'text/fhirpath',
+        expression: `criteria.matches('^(?!(${[...projectAdminResourceTypes, 'ClientApplication'].join('|')})([?]|$))[A-Za-z]+([?]|$)')`,
+      },
+    ],
+  },
+};
+
+/**
+ * Refuses every update of a Binary, as the default access policies do. A Binary holds content that other resources
+ * reference, such as a bot's code, so replacing one in place would get round the limits on those resources.
+ */
+const packageCodeBinaryUpdate: AccessPolicyResource = {
+  resourceType: 'Binary',
+  interaction: ['update'],
+  writeConstraint: [{ language: 'text/fhirpath', expression: 'false' }],
+};
+
+/**
+ * Applies `packageCodeRestrictions` to every entry that can match a restricted type. As in `applyBotSystemReadonly`,
+ * the first matching entry applies, so a wildcard grant gets a restricted entry for each type ahead of it. Read-only
+ * fields are also dropped on create, so package code cannot replace a resource with one carrying its own values.
+ * @param accessPolicy - The access policy.
+ * @returns The access policy with the restrictions applied.
+ */
+function applyPackageCodeRestrictions(accessPolicy: PopulatedAccessPolicy): PopulatedAccessPolicy {
+  accessPolicy.resource = accessPolicy.resource.flatMap((r) => {
+    const restriction = packageCodeRestrictions[r.resourceType];
+    if (restriction) {
+      return [withRestriction(r, restriction)];
+    }
+    if (r.resourceType === '*') {
+      const typed = Object.entries(packageCodeRestrictions).map(([resourceType, typeRestriction]) => {
+        const entry: AccessPolicyResource = { ...r, resourceType };
+        if (r.criteria) {
+          entry.criteria = r.criteria.replace(/^\*\?/, `${resourceType}?`);
+        }
+        return withRestriction(entry, typeRestriction);
+      });
+      return [...typed, r];
+    }
+    return [r];
+  });
+  // Ahead of the entries that allow the update, and only if one does: the entry itself would otherwise grant reads.
+  if (accessPolicy.resource.some((r) => shallowMatchesResourcePolicy(r, 'Binary', AccessPolicyInteraction.UPDATE))) {
+    accessPolicy.resource.unshift(packageCodeBinaryUpdate);
+  }
+  return accessPolicy;
+}
+
+function withRestriction(entry: AccessPolicyResource, restriction: PackageCodeRestriction): AccessPolicyResource {
+  const hiddenFields = [...new Set([...(entry.hiddenFields ?? []), ...(restriction.hiddenFields ?? [])])];
+  const readonlyFields = [...new Set([...(entry.readonlyFields ?? []), ...(restriction.readonlyFields ?? [])])];
+  const writeConstraint = [...(entry.writeConstraint ?? []), ...(restriction.writeConstraint ?? [])];
+  return {
+    ...entry,
+    hiddenFields: hiddenFields.length ? hiddenFields : undefined,
+    readonlyFields: readonlyFields.length ? readonlyFields : undefined,
+    writeConstraint: writeConstraint.length ? writeConstraint : undefined,
+  };
 }
 
 function withReadonlyField(entry: AccessPolicyResource, field: string): AccessPolicyResource {

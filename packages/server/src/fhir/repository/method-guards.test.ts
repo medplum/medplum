@@ -90,6 +90,7 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'isResourceWriteable',
   'isCacheOnly',
   'restoreReadonlyFields',
+  'keepPackageInstallTags',
   'removePolicyHiddenFields',
   'logPostMetadataFieldMatch',
   'logAccountsChange',

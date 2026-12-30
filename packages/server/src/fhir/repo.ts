@@ -15,6 +15,7 @@ import {
   allOk,
   append,
   badRequest,
+  catalogResourceTypes,
   copyElement,
   deepClone,
   deepEquals,
@@ -71,6 +72,7 @@ import type {
   Binary,
   Bundle,
   BundleEntry,
+  Coding,
   Meta,
   OperationDefinition,
   OperationDefinitionParameter,
@@ -125,6 +127,7 @@ import { checkWebSocketSubscriptionLimit } from '../ws/subscriptions';
 import type { FhirRateLimiter } from './fhirquota';
 import { FhirQuotaCost } from './fhirquota';
 import { logAsyncJobAccess } from './operations/utils/asyncjobexecutor';
+import { PackageInstallTagSystem } from './operations/utils/packages';
 import { clamp, makeOperationDefinitionParameter, parseParametersFromDefinitions } from './operations/utils/parameters';
 import { getPatients } from './patient';
 import { preCommitValidation } from './precommit';
@@ -271,8 +274,9 @@ function addSyntheticR4ProjectIfMissing(context: RepositoryContext): void {
  * Returns the project IDs a caller may read for the given resource type.
  *
  * Linked projects are readable only for resource types listed in their `exportedResourceType`, and
- * always for `Project`. Project admin resource types never cross a link, except `Project` and
- * `AccessPolicy`, so memberships can reference access policies shared by linked projects.
+ * always for `Project`. Project admin resource types never cross a link, except `Project`; `AccessPolicy`,
+ * so memberships can reference access policies shared by linked projects; and the catalog types `Package`
+ * and `PackageRelease`, so a project admin can install from a linked catalog project that exports them.
  * @param projects - Projects the caller may access; the first is the caller's own.
  * @param resourceType - The resource type being read.
  * @returns The permitted project IDs, or undefined if all projects are permitted.
@@ -291,10 +295,13 @@ export function getPermittedProjectIds(
   if (
     resourceType !== 'Project' &&
     resourceType !== 'AccessPolicy' &&
-    projectAdminResourceTypes.includes(resourceType)
+    projectAdminResourceTypes.includes(resourceType) &&
+    !catalogResourceTypes.includes(resourceType)
   ) {
     // If the resource type is a project admin resource, only include the current project (the first project)
-    // AccessPolicy is exempt so memberships can reference policies shared by linked projects
+    // AccessPolicy is exempt so memberships can reference policies shared by linked projects.
+    // Catalog resource types (Package, PackageRelease) are exempt so a project admin can browse and
+    // install packages published in a linked catalog project; they are read-only to project admins.
     return projectIds;
   }
 
@@ -1215,6 +1222,7 @@ export class Repository extends FhirRepository implements Disposable {
     }
 
     const restoredFields = this.restoreReadonlyFields(validatedResource, previous);
+    this.keepPackageInstallTags(validatedResource, previous);
     // replaceConditionalReferences rewrites nested references in place, so it needs a resource
     // that shares no structure with validatedResource or the cached existing resource.
     let updated = await rewriteAttachments(RewriteMode.REFERENCE, this, deepClone(validatedResource));
@@ -3052,6 +3060,26 @@ export class Repository extends FhirRepository implements Disposable {
       }
     }
     return original ? fieldsToRestore : EMPTY;
+  }
+
+  /**
+   * Lets only an admin add or remove package install tags; any other write keeps those of the stored version.
+   * Removing one from a bot would lift the package code restriction from it. Adding one to a customer's resource
+   * would let the package's next install overwrite that resource.
+   * @param input - The resource being written, updated in place.
+   * @param original - The stored version, if any.
+   */
+  private keepPackageInstallTags<T extends Resource>(input: T, original: T | undefined): void {
+    if (this.isSuperAdmin() || this.isProjectAdmin()) {
+      return;
+    }
+    const isInstallTag = (tag: Coding): boolean => tag.system === PackageInstallTagSystem;
+    const installTags = original?.meta?.tag?.filter(isInstallTag) ?? [];
+    if (!installTags.length && !input.meta?.tag?.some(isInstallTag)) {
+      return;
+    }
+    const tag = [...(input.meta?.tag ?? []).filter((t) => !isInstallTag(t)), ...installTags];
+    input.meta = { ...input.meta, tag: tag.length ? tag : undefined };
   }
 
   /**

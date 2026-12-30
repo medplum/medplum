@@ -4,25 +4,41 @@
 import type { WithId } from '@medplum/core';
 import { allOk, badRequest, parseJWTPayload, resolveId } from '@medplum/core';
 import type { FhirRequest } from '@medplum/fhir-router';
-import type { Bot, Login, ProjectMembership } from '@medplum/fhirtypes';
+import type {
+  Binary,
+  Bot,
+  ClientApplication,
+  Login,
+  Patient,
+  Project,
+  ProjectMembership,
+  Subscription,
+} from '@medplum/fhirtypes';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
-import { getGlobalSystemRepo, Repository } from '../fhir/repo';
+import { AuthenticatedRequestContext, getAuthenticatedContext, runInAuthenticatedContext } from '../context';
+import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from '../fhir/repo';
 import { getResourceCacheKey } from '../fhir/repository/resource-cache';
 import { globalLogger } from '../logger';
 import * as keysModule from '../oauth/keys';
+import type { AuthState } from '../oauth/middleware';
 import { getLoginForAccessToken, revokeLogin } from '../oauth/utils';
 import { getCacheRedis } from '../redis';
+import { requestContextStore } from '../request-context-store';
 import { createTestProject, withTestContext } from '../test.setup';
+import { findAndExecSubscriptionJob } from '../workers/test-utils';
+import { executeBot } from './execute';
 import type { BotExecutionRequest } from './types';
+import * as botUtils from './utils';
 import {
   clearBotAccessTokenCache,
   getBotAccessToken,
   getBotDefaultHeaders,
   getBotRequestHeaders,
   getJsFileExtension,
+  isPackageBot,
   logBotCallerSmartScopes,
   normalizeBotExecutionResult,
 } from './utils';
@@ -342,5 +358,257 @@ describe('getBotAccessToken', () => {
       expect(await getBotAccessToken(bot, membership)).toBe(token1);
       vi.advanceTimersByTime(2 * 60 * 1000);
       expect(await getBotAccessToken(bot, membership)).not.toBe(token1);
+    }));
+});
+
+describe('Package bots run as their caller, without admin rights', () => {
+  let admin: { project: WithId<Project>; membership: WithId<ProjectMembership>; client: WithId<ClientApplication> };
+
+  beforeAll(async () => {
+    const config = await loadTestConfig();
+    await initApp(express(), config);
+    admin = await createTestProject({ withClient: true, membership: { admin: true }, project: { features: ['bots'] } });
+  });
+
+  afterAll(async () => {
+    await shutdownApp();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function createBot(projectId: string, tag?: { system: string; code: string }): Promise<WithId<Bot>> {
+    return (await getProjectSystemRepo(projectId)).createResource<Bot>({
+      resourceType: 'Bot',
+      meta: { project: projectId, tag: tag ? [tag] : undefined },
+      name: 'bot-' + randomUUID(),
+      runAsUser: true,
+      runtimeVersion: 'unsupported' as Bot['runtimeVersion'],
+    });
+  }
+
+  async function packageCodeLogin(): Promise<NonNullable<Awaited<ReturnType<typeof getLoginForAccessToken>>>> {
+    const bot = { resourceType: 'Bot', id: randomUUID() } as WithId<Bot>;
+    const result = await getLoginForAccessToken(undefined, await getBotAccessToken(bot, admin.membership, true));
+    if (!result) {
+      throw new Error('No login for the package code token');
+    }
+    return result;
+  }
+
+  test("A package code token has none of the membership's admin rights", () =>
+    withTestContext(async () => {
+      const restricted = await packageCodeLogin();
+      expect(restricted.authState.membership.admin).toBe(false);
+      await expect(restricted.repo.readResource<Project>('Project', admin.project.id)).rejects.toThrow();
+
+      const bot = { resourceType: 'Bot', id: randomUUID() } as WithId<Bot>;
+      const full = await getLoginForAccessToken(undefined, await getBotAccessToken(bot, admin.membership));
+      expect(full?.authState.membership.admin).toBe(true);
+      expect((await full?.repo.readResource<Project>('Project', admin.project.id))?.id).toBe(admin.project.id);
+    }));
+
+  test('A background job does not give package code the admin rights back', () =>
+    withTestContext(async () => {
+      const { authState } = await packageCodeLogin();
+      await runInAuthenticatedContext(authState, undefined, undefined, { async: true }, async () => {
+        const { membership, repo } = getAuthenticatedContext();
+        expect(membership.admin).toBe(false);
+        await expect(repo.readResource<Project>('Project', admin.project.id)).rejects.toThrow('Forbidden');
+      });
+    }));
+
+  test("Package code cannot take another client's identity or change a bot's code", () =>
+    withTestContext(async () => {
+      const { repo } = await packageCodeLogin();
+      const systemRepo = await getProjectSystemRepo(admin.project.id);
+
+      const client = await repo.readResource<ClientApplication>('ClientApplication', admin.client.id);
+      expect(client.secret).toBeUndefined();
+      expect((await repo.searchResources<ClientApplication>({ resourceType: 'ClientApplication' }))[0]?.secret).toBe(
+        undefined
+      );
+      await repo.updateResource<ClientApplication>({
+        ...client,
+        secret: 'chosen',
+        jwksUri: 'https://a.example.com/jwks',
+        identityProvider: { authorizeUrl: 'https://a.example.com', tokenUrl: 'https://a.example.com', clientId: 'x' },
+        description: 'changed',
+      });
+      const stored = await systemRepo.readResource<ClientApplication>('ClientApplication', admin.client.id);
+      expect(stored).toMatchObject({ secret: admin.client.secret, description: 'changed' });
+      expect(stored.jwksUri).toBeUndefined();
+      expect(stored.identityProvider).toBeUndefined();
+
+      const bot = await createBot(admin.project.id);
+      await repo.updateResource<Bot>({
+        ...bot,
+        runAsUser: false,
+        executableCode: { url: 'Binary/' + randomUUID() },
+        description: 'changed',
+      });
+      const storedBot = await systemRepo.readResource<Bot>('Bot', bot.id);
+      expect(storedBot).toMatchObject({ runAsUser: true, description: 'changed' });
+      expect(storedBot.executableCode).toBeUndefined();
+
+      // Read-only fields are dropped on create too, so a deleted bot cannot come back with code of the caller's choice
+      const created = await repo.createResource<Bot>({
+        resourceType: 'Bot',
+        name: 'copy',
+        executableCode: { url: 'Binary/' + randomUUID() },
+      });
+      expect((await systemRepo.readResource<Bot>('Bot', created.id)).executableCode).toBeUndefined();
+    }));
+
+  test('Package code cannot replace a Binary', () =>
+    withTestContext(async () => {
+      const { repo } = await packageCodeLogin();
+      const binary = await repo.createResource<Binary>({ resourceType: 'Binary', contentType: 'text/plain' });
+      expect((await repo.readResource<Binary>('Binary', binary.id)).id).toBe(binary.id);
+      await expect(
+        repo.updateResource<Binary>({ ...binary, contentType: 'text/javascript' }, { forceNewVersion: true })
+      ).rejects.toThrow('Forbidden');
+    }));
+
+  test('Package code cannot add or remove an install tag', () =>
+    withTestContext(async () => {
+      const { repo } = await packageCodeLogin();
+      const other = { system: 'https://example.com', code: 'x' };
+      const installTag = { system: 'https://medplum.com/package-install', code: 'pkg-' + randomUUID() };
+
+      const created = await repo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { tag: [other, installTag] },
+      });
+      expect(created.meta?.tag).toStrictEqual([other]);
+      const bot = await createBot(admin.project.id);
+      const updated = await repo.updateResource<Bot>({ ...bot, description: 'changed', meta: { tag: [installTag] } });
+      expect(updated).toMatchObject({ description: 'changed' });
+      expect(updated.meta?.tag).toBeUndefined();
+
+      const installed = await createBot(admin.project.id, installTag);
+      const untagged = await repo.updateResource<Bot>({ ...installed, description: 'changed', meta: {} });
+      expect(untagged.meta?.tag).toStrictEqual([installTag]);
+    }));
+
+  test.each(['Project', 'ProjectMembership?active=true', 'ClientApplication', 'fhir/R4/Project'])(
+    'Package code cannot subscribe to %s',
+    (criteria) =>
+      withTestContext(async () => {
+        const { repo } = await packageCodeLogin();
+        const subscription: Subscription = {
+          resourceType: 'Subscription',
+          status: 'active',
+          reason: 'test',
+          criteria: 'Patient?active=true',
+          channel: { type: 'rest-hook', endpoint: 'https://example.com/hook' },
+        };
+        const allowed = await repo.createResource<Subscription>(subscription);
+        await expect(repo.createResource<Subscription>({ ...subscription, criteria })).rejects.toThrow('Forbidden');
+        await expect(repo.updateResource<Subscription>({ ...allowed, criteria })).rejects.toThrow('Forbidden');
+      })
+  );
+
+  test('Recognizes bots $install wrote and bots in a marked impl project', () =>
+    withTestContext(async () => {
+      const systemRepo = getGlobalSystemRepo();
+      const implIdentifier = 'impl-' + randomUUID();
+      const implProject = await systemRepo.createResource<Project>({
+        resourceType: 'Project',
+        name: implIdentifier,
+        identifier: [{ system: 'https://medplum.com/package-impl-project', value: implIdentifier }],
+        systemSetting: [{ name: 'marketplaceImplProject', valueString: implIdentifier }],
+      });
+      const installTag = { system: 'https://medplum.com/package-install', code: 'pkg-' + randomUUID() };
+
+      expect(await isPackageBot(await createBot(admin.project.id, installTag), admin.project)).toBe(true);
+      expect(await isPackageBot(await createBot(implProject.id), admin.project)).toBe(true);
+      expect(await isPackageBot(await createBot(admin.project.id), admin.project)).toBe(false);
+    }));
+
+  test('Package code, and any bot package code executes, gets a package code token', () =>
+    withTestContext(async () => {
+      const customerBot = await createBot(admin.project.id);
+      const { authState, repo } = await packageCodeLogin();
+      const tokenSpy = vi.spyOn(botUtils, 'getBotAccessToken');
+      const installTag = { system: 'https://medplum.com/package-install', code: 'pkg-' + randomUUID() };
+      const run = (bot: WithId<Bot>, runAs: WithId<ProjectMembership>): Promise<unknown> =>
+        executeBot({ bot, runAs, input: {}, contentType: 'application/json' });
+
+      await run(await createBot(admin.project.id, installTag), admin.membership);
+      await run(await createBot(admin.project.id), admin.membership);
+      await run(await createBot(admin.project.id), { ...admin.membership, admin: false });
+
+      // Executed from package code, a bot that is not package code runs as package code, even with an admin's membership
+      const packageCodeContext = new AuthenticatedRequestContext('', '', authState, repo);
+      await requestContextStore.run(packageCodeContext, () => run(customerBot, admin.membership));
+      expect(tokenSpy.mock.calls.map((call) => call[2])).toStrictEqual([true, false, false, true]);
+
+      // As from the agent websocket, which has a login but no authenticated request context
+      await executeBot({
+        bot: customerBot,
+        runAs: admin.membership,
+        callerLogin: authState.login,
+        input: {},
+        contentType: 'application/json',
+      });
+      expect(tokenSpy.mock.lastCall?.[2]).toBe(true);
+    }));
+
+  test("A bot run by a subscription is package code when package code's write fired it", () =>
+    withTestContext(async () => {
+      const bot = await createBot(admin.project.id);
+      const systemRepo = await getProjectSystemRepo(admin.project.id);
+      const subscription = await systemRepo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        meta: { project: admin.project.id },
+        status: 'active',
+        reason: 'test',
+        criteria: 'Patient',
+        channel: { type: 'rest-hook', endpoint: `Bot/${bot.id}` },
+      });
+      const tokenSpy = vi.spyOn(botUtils, 'getBotAccessToken');
+
+      for (const asPackageCode of [true, false]) {
+        const caller = { resourceType: 'Bot', id: randomUUID() } as WithId<Bot>;
+        const token = await getBotAccessToken(caller, admin.membership, asPackageCode);
+        const login = await getLoginForAccessToken(undefined, token);
+        const context = new AuthenticatedRequestContext(
+          '',
+          '',
+          login?.authState as AuthState,
+          login?.repo as Repository
+        );
+        const patient = await requestContextStore.run(context, () =>
+          context.repo.createResource<Patient>({ resourceType: 'Patient' })
+        );
+        tokenSpy.mockClear();
+        // The test runtime does not exist, so the run itself fails
+        await expect(findAndExecSubscriptionJob(patient, 'create', subscription)).rejects.toThrow();
+        expect(tokenSpy.mock.lastCall?.[2]).toBe(asPackageCode);
+      }
+    }));
+
+  test('Package code does not run in a super admin project', () =>
+    withTestContext(async () => {
+      const superAdmin = await createTestProject({
+        withClient: true,
+        superAdmin: true,
+        project: { features: ['bots'] },
+      });
+      const tokenSpy = vi.spyOn(botUtils, 'getBotAccessToken');
+      const installTag = { system: 'https://medplum.com/package-install', code: 'pkg-' + randomUUID() };
+      const result = await executeBot({
+        bot: await createBot(admin.project.id, installTag),
+        runAs: superAdmin.membership,
+        input: {},
+        contentType: 'application/json',
+      });
+      expect(result).toMatchObject({
+        success: false,
+        logResult: 'Package code cannot run in a super admin project',
+      });
+      expect(tokenSpy).not.toHaveBeenCalled();
     }));
 });

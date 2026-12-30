@@ -145,6 +145,7 @@ console.log(turns);
 // start-block invokeTranslatorBotTs
 // Direct invocation of the translator bot. The Provider UI does this on every
 // loop iteration; you only need this snippet to build your own client.
+// Bots installed as a Marketplace package use the system https://www.medplum.com/bots/spaces.
 const translatorResponse = await medplum.executeBot(
   { system: 'https://www.medplum.com/bots', value: 'ai-fhir-request-tools' },
   {

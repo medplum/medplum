@@ -15,7 +15,7 @@ import { DEFAULT_LAMBDA_TIMEOUT } from '../../cloud/aws/deploy';
 import { loadTestConfig } from '../../config/loader';
 import * as storage from '../../storage/loader';
 import type { BinaryStorage } from '../../storage/types';
-import { createTestProject, withTestContext } from '../../test.setup';
+import { createTestProject, getSuperAdminAccessToken, withTestContext } from '../../test.setup';
 import * as streamUtils from '../../util/streams';
 import { getProjectSystemRepo } from '../repo';
 
@@ -193,6 +193,28 @@ describe('Deploy', () => {
       }),
       code
     );
+  });
+
+  test("Stores the code in the bot's project when a super admin deploys from another one", async () => {
+    const superAdminToken = await getSuperAdminAccessToken();
+    const res1 = await request(app)
+      .post(`/fhir/R4/Bot`)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + superAdminToken)
+      .send({ resourceType: 'Bot', meta: { project: projectId }, name: 'Test Bot', runtimeVersion: 'awslambda' });
+    expect(res1).toHaveStatus(201);
+
+    const res2 = await request(app)
+      .post(`/fhir/R4/Bot/${res1.body.id}/$deploy`)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + superAdminToken)
+      .send({ code: 'exports.handler = async () => {};' });
+    expect(res2).toHaveStatus(200);
+
+    const systemRepo = await getProjectSystemRepo(projectId);
+    const bot = await systemRepo.readResource<Bot>('Bot', res1.body.id);
+    const binary = await systemRepo.readReference<Binary>({ reference: bot.executableCode?.url });
+    expect(binary.meta?.project).toBe(projectId);
   });
 
   test('Deploy bot with missing code', async () => {

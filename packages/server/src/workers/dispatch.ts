@@ -8,7 +8,7 @@ import { Queue, Worker } from 'bullmq';
 import { deleteLambda, getLambdaNameForBot } from '../cloud/aws/deploy';
 import { getBotManagementLambdaClient } from '../cloud/aws/lambda';
 import { getConfig } from '../config/loader';
-import { tryGetRequestContext, tryRunInRequestContext } from '../context';
+import { isPackageCodeContext, tryGetRequestContext, tryRunInRequestContext } from '../context';
 import { getLogger } from '../logger';
 import type { ProjectJobTarget } from './base';
 import { getJobSystemRepo, getProjectJobTarget } from './base';
@@ -37,6 +37,8 @@ export interface DispatchJobData {
   readonly previousVersionId?: string;
   readonly requestId?: string;
   readonly traceId?: string;
+  /** Whether package code made the change, so that bots its subscriptions run are limited as package code */
+  readonly fromPackageCode?: boolean;
 }
 
 const queueName = 'DispatchQueue';
@@ -97,6 +99,7 @@ export async function addDispatchJobs(
     interaction: context.interaction,
     requestId: ctx?.requestId,
     traceId: ctx?.traceId,
+    fromPackageCode: isPackageCodeContext() || undefined,
   });
 }
 
@@ -161,7 +164,7 @@ export async function execDispatchJob(job: Job<DispatchJobData>): Promise<void> 
   }
 
   try {
-    await addSubscriptionJobs(resource, previousVersion, context);
+    await addSubscriptionJobs(resource, previousVersion, context, { fromPackageCode: job.data.fromPackageCode });
   } catch (err) {
     getLogger().error('Error adding subscription jobs', {
       resourceType: resource.resourceType,
