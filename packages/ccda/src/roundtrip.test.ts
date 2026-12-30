@@ -6,6 +6,12 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { convertCcdaToFhir } from './ccda-to-fhir';
 import { convertFhirToCcda } from './fhir-to-ccda/convert';
+import {
+  OID_LOINC_CODE_SYSTEM,
+  OID_RESULT_OBSERVATION,
+  OID_RESULTS_SECTION_ENTRIES_REQUIRED,
+  OID_VITAL_SIGNS_OBSERVATION,
+} from './oids';
 import type { Ccda } from './types';
 import { convertCcdaToXml, convertXmlToCcda } from './xml';
 
@@ -48,6 +54,34 @@ describe('convertCcdaToFhir', () => {
 
     const expected = JSON.parse(readFileSync(join(testDataFolder, `${name}.json`), 'utf8'));
     expect(bundle).toEqual(expected);
+  });
+
+  test.each([
+    [OID_RESULT_OBSERVATION, 'completed', 'final'],
+    [OID_RESULT_OBSERVATION, 'active', 'registered'],
+    [OID_RESULT_OBSERVATION, 'aborted', 'cancelled'],
+    [OID_RESULT_OBSERVATION, 'unexpected', 'final'],
+    [OID_RESULT_OBSERVATION, undefined, 'final'],
+    [OID_VITAL_SIGNS_OBSERVATION, 'active', 'final'],
+  ])('should import observation template %s with status %s as %s', (templateId, status, expected) => {
+    const xml = `<ClinicalDocument xmlns="urn:hl7-org:v3">
+      <recordTarget><patientRole><patient><name><given>Test</given></name></patient></patientRole></recordTarget>
+      <component><structuredBody><component><section>
+        <templateId root="${OID_RESULTS_SECTION_ENTRIES_REQUIRED}"/>
+        <entry>
+          <observation classCode="OBS" moodCode="EVN">
+            <templateId root="1.2.3"/>
+            <templateId root="${templateId}" extension="2015-08-01"/>
+            <code code="5803-2" codeSystem="${OID_LOINC_CODE_SYSTEM}"/>
+            ${status ? `<statusCode code="${status}"/>` : ''}
+          </observation>
+        </entry>
+      </section></component></structuredBody></component>
+    </ClinicalDocument>`;
+
+    const bundle = convertCcdaToFhir(convertXmlToCcda(xml));
+    const observation = bundle.entry?.find((e) => e.resource?.resourceType === 'Observation')?.resource;
+    expect(observation).toMatchObject({ status: expected });
   });
 
   test('unrecognized act element', () => {
