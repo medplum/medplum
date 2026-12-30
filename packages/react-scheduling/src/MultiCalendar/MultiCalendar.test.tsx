@@ -13,8 +13,8 @@ import {
 } from '@medplum/core';
 import type { Appointment, Schedule, Slot } from '@medplum/fhirtypes';
 import { DrAliceSmith, DrAliceSmithSchedule, HomerSimpson, MockClient } from '@medplum/mock';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
+import { fireEvent, renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
 import { formatZonedTimeRange } from '../timezones';
 import type { MultiCalendarSource } from './MultiCalendar';
 import { MultiCalendar } from './MultiCalendar';
@@ -365,6 +365,46 @@ describe('MultiCalendar', () => {
     const rows = primary.closest('.mantine-Stack-root')?.querySelectorAll(':scope > .mantine-Group-root');
     expect(rows).toHaveLength(4);
     expect(screen.queryByText(/^(Practitioner|Device|Location)\//)).not.toBeInTheDocument();
+  });
+
+  test('hides the card over shading a click would pick from, and elsewhere says a double click opens the event', async () => {
+    const HINT = 'Double-click to open';
+    const end = new Date(baseDate.getTime() + 60 * 60 * 1000);
+    const appointment: Appointment = {
+      resourceType: 'Appointment',
+      id: 'test-appointment-1',
+      status: 'booked',
+      start: baseDate.toISOString(),
+      end: end.toISOString(),
+      participant: [{ actor: createReference(HomerSimpson), status: 'accepted' }],
+    };
+    const props = {
+      sources: [{ appointments: [appointment], slots: [] }],
+      onSelectInterval: vi.fn(),
+      onSelectAppointment: vi.fn(),
+    };
+    // jsdom has no layout, so what is under the pointer is listed for it.
+    let underPointer: Element[] = [];
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => underPointer });
+    onTestFinished(() => {
+      Reflect.deleteProperty(document, 'elementsFromPoint');
+    });
+
+    const { rerender } = renderWithMedplum(<MultiCalendar {...props} shading={[{ start: baseDate, end }]} />, medplum);
+    const event = screen.getByText('Homer Simpson');
+    await userEvent.hover(event);
+    expect(await screen.findByText(HINT)).toBeInTheDocument();
+    expect(screen.getByText('booked')).toBeInTheDocument();
+
+    const block = screen.getByTestId('shading');
+    vi.spyOn(block, 'getBoundingClientRect').mockReturnValue({ top: 0, height: 200 } as DOMRect);
+    underPointer = [event, block];
+    fireEvent.mouseMove(event);
+    expect(screen.queryByText('booked')).not.toBeInTheDocument();
+
+    rerender(<MultiCalendar {...props} />);
+    expect(await screen.findByText('booked')).toBeInTheDocument();
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument();
   });
 
   test('marks occurrences of a recurring series', async () => {

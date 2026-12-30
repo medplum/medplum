@@ -1342,6 +1342,58 @@ describe('Appointment/$find', () => {
     expect(starts).not.toContain(new Date('2026-03-16T15:00:00-04:00').toISOString());
   });
 
+  test('the search range bounds the appointment, and its buffers may lie outside it', async () => {
+    const schedule = await makeSchedule([
+      { service: genericVisit, duration: 60, bufferBefore: 15, bufferAfter: 15, availability: monTueAvailability },
+    ]);
+    const search = {
+      start: new Date('2026-03-17T13:00:00-04:00').toISOString(),
+      end: new Date('2026-03-17T16:00:00-04:00').toISOString(),
+      'service-type-reference': `HealthcareService/${genericVisit.id}`,
+      schedule: `Schedule/${schedule.id}`,
+    };
+
+    // 1pm's bufferBefore (12:45-1pm) and 3pm's bufferAfter (4-4:15pm) lie outside the range, within hours
+    const open = await makeRequest(search);
+    expect(open).toHaveStatus(200);
+    expect((open.body as Bundle<Appointment>).entry?.map((e) => e.resource?.start)).toStrictEqual([
+      new Date('2026-03-17T13:00:00-04:00').toISOString(),
+      new Date('2026-03-17T14:00:00-04:00').toISOString(),
+      new Date('2026-03-17T15:00:00-04:00').toISOString(),
+    ]);
+
+    // Like $book, the planning horizon bounds the buffers too
+    const horizonBound = await makeSchedule(
+      [{ service: genericVisit, duration: 60, bufferBefore: 15, bufferAfter: 15, availability: monTueAvailability }],
+      { planningHorizon: { start: search.start, end: search.end } }
+    );
+    const withinHorizon = await makeRequest({ ...search, schedule: `Schedule/${horizonBound.id}` });
+    expect(withinHorizon).toHaveStatus(200);
+    expect((withinHorizon.body as Bundle<Appointment>).entry?.map((e) => e.resource?.start)).toStrictEqual([
+      new Date('2026-03-17T14:00:00-04:00').toISOString(),
+    ]);
+
+    // Bookings outside the range still block the buffers laid over them
+    for (const [start, end] of [
+      ['2026-03-17T12:30:00-04:00', '2026-03-17T12:50:00-04:00'],
+      ['2026-03-17T16:10:00-04:00', '2026-03-17T16:30:00-04:00'],
+    ]) {
+      await systemRepo.createResource<Slot>({
+        resourceType: 'Slot',
+        meta: { project: project.id },
+        schedule: createReference(schedule),
+        status: 'busy',
+        start: new Date(start).toISOString(),
+        end: new Date(end).toISOString(),
+      });
+    }
+    const blocked = await makeRequest(search);
+    expect(blocked).toHaveStatus(200);
+    expect((blocked.body as Bundle<Appointment>).entry?.map((e) => e.resource?.start)).toStrictEqual([
+      new Date('2026-03-17T14:00:00-04:00').toISOString(),
+    ]);
+  });
+
   test('errors when one schedule is inactive', async () => {
     const practitionerSchedule = await makeSchedule(
       [{ service: genericVisit, duration: 30, availability: monTueAvailability }],

@@ -249,7 +249,9 @@ async function getExistingLogin(req: Request, client: ClientApplication): Promis
 
   const authTime = getDateProperty(login.authTime) as Date;
   const age = (Date.now() - authTime.getTime()) / 1000;
-  const maxAge = req.query.max_age ? Number.parseInt(req.query.max_age as string, 10) : 3600;
+  // max_age can only shorten the default limit, never extend it
+  const requestedMaxAge = Number(req.query.max_age);
+  const maxAge = Number.isFinite(requestedMaxAge) ? Math.min(requestedMaxAge, 3600) : 3600;
   if (age > maxAge) {
     return undefined;
   }

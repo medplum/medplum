@@ -133,7 +133,8 @@ export async function updateStudyAggregates(repo: Repository, projectId: string,
 
   await updateWithRetry<DicomStudy>(repo, 'DicomStudy', studyId, async (study) => {
     const modalities = new Set<string>();
-    let seriesCount = 0;
+    // Counted by ID, because a series updated mid-read moves to a later page and is read again
+    const seriesIds = new Set<string>();
     await repo.processAllResources<DicomSeries>(
       {
         resourceType: 'DicomSeries',
@@ -141,10 +142,11 @@ export async function updateStudyAggregates(repo: Repository, projectId: string,
           { code: '_project', operator: Operator.EQUALS, value: projectId },
           { code: 'study', operator: Operator.EQUALS, value: studyReference },
         ],
+        sortRules: [{ code: '_lastUpdated' }],
         count: 1000,
       },
       async (series) => {
-        seriesCount++;
+        seriesIds.add(series.id);
         const modality = series.modality?.trim().toUpperCase();
         if (modality) {
           modalities.add(modality);
@@ -168,7 +170,7 @@ export async function updateStudyAggregates(repo: Repository, projectId: string,
 
     if (
       deepEquals(study.modalitiesInStudy, modalitiesInStudy) &&
-      study.numberOfStudyRelatedSeries === seriesCount &&
+      study.numberOfStudyRelatedSeries === seriesIds.size &&
       study.numberOfStudyRelatedInstances === instanceBundle.total
     ) {
       return undefined;
@@ -177,7 +179,7 @@ export async function updateStudyAggregates(repo: Repository, projectId: string,
     return {
       ...study,
       modalitiesInStudy,
-      numberOfStudyRelatedSeries: seriesCount,
+      numberOfStudyRelatedSeries: seriesIds.size,
       numberOfStudyRelatedInstances: instanceBundle.total,
     };
   });

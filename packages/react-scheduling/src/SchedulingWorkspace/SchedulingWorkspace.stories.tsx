@@ -107,6 +107,10 @@ export default {
  * the shading picks the time at the pointer's minute. Hovering a time in the form's list previews it on the
  * calendar too.
  *
+ * An appointment with shading behind it, such as Dr. Brown's on Tuesday, takes the pointer the same way: hovering
+ * it previews the time behind it, and a click picks that time. While anything is shaded a single click opens no
+ * appointment or blocked time; double-click one instead, or focus it and press Enter.
+ *
  * Clicking a booked appointment instead — the Tuesday and Wednesday imaging visits, or
  * anything booked from the form — opens its details in the same pane the booking form
  * uses, closing the form; closing the details closes the pane, and clicking open time or the
@@ -204,6 +208,18 @@ FromADifferentTimezone.decorators = [withFixtures(ELSEWHERE_FIXTURES)];
  *
  * Close the booking pane with its toolbar toggle and click open time: **Date & Time** starts
  * out on the time clicked, unless that time has passed or a whole day was picked in month view.
+ *
+ * To see a time the search doesn't offer: choose **Ultrasound Imaging** and **Dr. Maya Rivera**,
+ * then type one, such as a time after her last one that day, 9:07 when times fall on the half
+ * hour, or a Saturday. Any day is checked, not only the ones listed. A line appears under the
+ * fields:
+ *
+ * > Not one of the times offered. Booking it overrides the scheduling rules.
+ *
+ * Change the length instead, and the line names the visit type's own length.
+ *
+ * This story's search doesn't account for booked visits, so the clash below is still listed as
+ * offered and shows only its own line.
  *
  * To see a clash: find Dr. Maya Rivera's booked imaging visit for Miles Cooper on the Tuesday.
  * In the booking form, choose **Ultrasound Imaging** and **Dr. Maya Rivera**, then type that Tuesday and *the time

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { WithId } from '@medplum/core';
-import { ContentType, createReference, getReferenceString, Operator } from '@medplum/core';
+import type { SearchRequest, WithId } from '@medplum/core';
+import { ContentType, createReference, getReferenceString, Logger, Operator } from '@medplum/core';
 import type { Binary, DicomInstance, DicomSeries, DicomStudy, Project, Reference } from '@medplum/fhirtypes';
 import dcmjs from 'dcmjs';
 import type { Request, Response } from 'express';
@@ -10,15 +10,16 @@ import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { Response as SuperAgentResponse } from 'superagent';
 import request from 'supertest';
+import type { MockInstance } from 'vitest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
-import type { Repository } from '../fhir/repo';
+import { Repository } from '../fhir/repo';
 import { generateAccessToken } from '../oauth/keys';
 import { getBinaryStorage } from '../storage/loader';
 import { addTestClient, createTestProject } from '../test.setup';
 import { findAndExecDicomJobs } from '../workers/test-utils';
 import { handleSearchSeries } from './qido-rs';
-import { handleRetrieveInstanceFrame, handleRetrieveSeriesMetadata } from './wado-rs';
+import { handleRetrieveInstanceFrame, handleRetrieveInstanceMetadata, handleRetrieveSeriesMetadata } from './wado-rs';
 
 const { data } = dcmjs;
 const { DicomDict, DicomMetaDictionary } = data;
@@ -255,11 +256,117 @@ describe('DICOM Routes', () => {
     expect(res).toHaveStatus(200);
   });
 
+  test('Get study metadata', async () => {
+    const res = await request(app)
+      .get(`/dicomweb/studies/123/metadata`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(200);
+    expect(res.headers['content-type']).toContain(ContentType.DICOM_JSON);
+    expect(res.body).toHaveLength(3);
+    expect(res.body).toContainEqual({
+      '00080016': { vr: 'UI', Value: ['1.2.3'] },
+      '00080018': { vr: 'UI', Value: ['789'] },
+    });
+  });
+
+  test('Get study metadata with unknown study', async () => {
+    const res = await request(app)
+      .get(`/dicomweb/studies/unknown/metadata`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(404);
+    expect(res.body).toMatchObject({ error: 'Study not found' });
+  });
+
+  test('Get study metadata with no instances', async () => {
+    const study = await repo.createResource<DicomStudy>({ resourceType: 'DicomStudy', studyInstanceUid: randomUUID() });
+    const res = await request(app)
+      .get(`/dicomweb/studies/${study.studyInstanceUid}/metadata`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(200);
+    expect(res.body).toEqual([]);
+  });
+
+  test('Study metadata reads every page once and skips invalid metadata', async () => {
+    const study = await repo.createResource<DicomStudy>({ resourceType: 'DicomStudy', studyInstanceUid: randomUUID() });
+    const raw = createReference(
+      await repo.createResource<Binary>({ resourceType: 'Binary', contentType: 'application/dicom' })
+    );
+    const instances: WithId<DicomInstance>[] = [];
+    for (let i = 0; i < 45; i++) {
+      instances.push(
+        await repo.createResource<DicomInstance>({
+          resourceType: 'DicomInstance',
+          sopInstanceUid: String(i),
+          sopClassUid: '1.2.3',
+          study: createReference(study),
+          raw,
+          metadata: i === 0 ? 'not json' : JSON.stringify({ '00080018': { vr: 'UI', Value: [String(i)] } }),
+        })
+      );
+    }
+
+    const searchSpy = mockSmallPages(() => repo.updateResource({ ...instances[1], sopClassUid: '1.2.4' }));
+
+    try {
+      const res = await request(app)
+        .get(`/dicomweb/studies/${study.studyInstanceUid}/metadata`)
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(res).toHaveStatus(200);
+      const expected = [];
+      for (let i = 1; i < instances.length; i++) {
+        expected.push(JSON.parse(instances[i].metadata));
+      }
+      expect(res.body).toEqual(expected);
+    } finally {
+      searchSpy.mockRestore();
+    }
+
+    // A search that fails after the response has started aborts the response
+    const search = Repository.prototype.search;
+    let instanceSearches = 0;
+    const failingSpy = vi.spyOn(Repository.prototype, 'search').mockImplementation(async function (
+      this: Repository,
+      searchRequest: SearchRequest
+    ) {
+      if (searchRequest.resourceType === 'DicomInstance' && ++instanceSearches > 1) {
+        throw new Error('search failed');
+      }
+      return search.call(this, { ...searchRequest, count: 20 });
+    });
+    const errorSpy = vi.spyOn(Logger.prototype, 'error');
+    try {
+      await expect(
+        request(app)
+          .get(`/dicomweb/studies/${study.studyInstanceUid}/metadata`)
+          .set('Authorization', 'Bearer ' + accessToken)
+      ).rejects.toThrow();
+      expect(errorSpy).toHaveBeenCalledWith('Error streaming DICOM metadata', expect.anything());
+    } finally {
+      failingSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
   test('Get instance metadata', async () => {
     const res = await request(app)
       .get(`/dicomweb/studies/123/series/456/instances/789/metadata`)
       .set('Authorization', 'Bearer ' + accessToken);
     expect(res).toHaveStatus(200);
+    expect(res.headers['content-type']).toContain(ContentType.DICOM_JSON);
+    expect(res.body).toEqual([
+      {
+        '00080016': { vr: 'UI', Value: ['1.2.3'] },
+        '00080018': { vr: 'UI', Value: ['789'] },
+      },
+    ]);
+  });
+
+  test('Get instance metadata with unknown instance', async () => {
+    const res = await request(app)
+      .get(`/dicomweb/studies/123/series/456/instances/unknown/metadata`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(404);
+    expect(res.body).toMatchObject({ error: 'Instance not found' });
   });
 
   test('Get frame', async () => {
@@ -549,6 +656,40 @@ describe('DICOM Routes', () => {
     expect(json.status).toBe(406);
   });
 
+  test('Retrieve study reads every page once', async () => {
+    const study = await repo.createResource<DicomStudy>({ resourceType: 'DicomStudy', studyInstanceUid: randomUUID() });
+    const instances: WithId<DicomInstance>[] = [];
+    for (let i = 0; i < 45; i++) {
+      const raw = await repo.createResource<Binary>({ resourceType: 'Binary', contentType: 'application/dicom' });
+      await getBinaryStorage().writeBinary(
+        raw,
+        undefined,
+        'application/dicom',
+        Readable.from(Buffer.from(`file-${i}`))
+      );
+      instances.push(
+        await repo.createResource<DicomInstance>({
+          resourceType: 'DicomInstance',
+          sopInstanceUid: String(i),
+          sopClassUid: '1.2.3',
+          transferSyntaxUid: '1.2.840.10008.1.2.1',
+          study: createReference(study),
+          raw: createReference(raw),
+          metadata: '{}',
+        })
+      );
+    }
+
+    const searchSpy = mockSmallPages(() => repo.updateResource({ ...instances[1], sopClassUid: '1.2.4' }));
+    try {
+      const res = await retrieve(`/dicomweb/studies/${study.studyInstanceUid}`);
+      expect(res.status).toBe(200);
+      expect(parseMultipart(res).map((p) => p.body.toString())).toStrictEqual(instances.map((_, i) => `file-${i}`));
+    } finally {
+      searchSpy.mockRestore();
+    }
+  });
+
   test('An instance stored in Implicit VR Little Endian is stored but not retrievable', async () => {
     const studyUid = '1.2.826.0.1.3680043.10.543.200';
     const sopInstanceUid = '1.2.826.0.1.3680043.10.543.202';
@@ -664,6 +805,27 @@ describe('DICOM Routes', () => {
   });
 
   /**
+   * Makes searches use the smallest cursor page size.
+   * @param afterFirstPage - Called once after the first page of instances is read, to update one as the DICOM worker can.
+   * @returns The spy to restore.
+   */
+  function mockSmallPages(afterFirstPage: () => Promise<unknown>): MockInstance {
+    const search = Repository.prototype.search;
+    let updated = false;
+    return vi.spyOn(Repository.prototype, 'search').mockImplementation(async function (
+      this: Repository,
+      searchRequest: SearchRequest
+    ) {
+      const result = await search.call(this, { ...searchRequest, count: 20 });
+      if (searchRequest.resourceType === 'DicomInstance' && !updated) {
+        updated = true;
+        await afterFirstPage();
+      }
+      return result;
+    });
+  }
+
+  /**
    * Runs the worker jobs that link uploaded instances to their study and series and compute its
    * aggregates, which STOW-RS leaves to the DICOM worker.
    * @param sopInstanceUids - The SOP Instance UIDs of the uploaded instances.
@@ -713,6 +875,14 @@ describe('DICOM Routes', () => {
     await handleRetrieveSeriesMetadata(
       { params: { studyUid: '123' } } as unknown as Request,
       createMockResponse(400, { error: 'Invalid series UID' })
+    );
+    await handleRetrieveInstanceMetadata(
+      { params: { seriesUid: '456', instanceUid: '789' } } as unknown as Request,
+      createMockResponse(400, { error: 'Invalid study UID' })
+    );
+    await handleRetrieveInstanceMetadata(
+      { params: { studyUid: '123', seriesUid: '456' } } as unknown as Request,
+      createMockResponse(400, { error: 'Invalid instance UID' })
     );
     await handleRetrieveInstanceFrame(
       { params: { seriesUid: '456', instanceUid: '789', frame: '1' } } as unknown as Request,

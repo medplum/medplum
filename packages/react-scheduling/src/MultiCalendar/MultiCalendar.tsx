@@ -54,13 +54,18 @@ export interface MultiCalendarProps {
    * the caller merges any that overlap. Events with shading behind them are narrowed, so some of it shows
    * beside them. Not drawn in month view. A new array redraws the shading, so keep the same one between
    * renders.
+   *
+   * With `onSelectInterval`, a click on an event goes to the shading behind it, selecting the grid row there,
+   * and does nothing where there is none. Enter opens the event. So does a double click, but its first click
+   * still selects any shading behind the event.
    */
   shading?: readonly DateTimeRange[];
   /** A Mantine theme color such as `teal` or `teal.3`, or any CSS color. Defaults to gray. */
   shadingColor?: MantineColor;
   /**
    * Called with the minute under the pointer, not snapped to the grid's rows, each time it changes while the
-   * pointer is over `shading` with no appointment or slot in front of it, and with `undefined` once it is not.
+   * pointer is over `shading`, and with `undefined` once it is not. Shading behind an appointment or slot counts
+   * only with `onSelectInterval`, when a click there selects it.
    */
   onHoverShading?: (instant: Date | undefined) => void;
   loading?: boolean;
