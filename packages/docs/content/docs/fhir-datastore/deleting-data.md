@@ -97,7 +97,7 @@ async function restoreDeletedResource(
   resourceType: ResourceType,
   resourceId: string
 ): Promise<Resource | undefined> {
-  const history = await medplum.readHistory(resourceType, resourceId, { count: 2 });
+  const history = await medplum.readHistory(resourceType, resourceId, { count: 2 }, { cache: 'no-cache' });
   const [latest, previous] = history.entry ?? [];
   if (latest?.response?.status !== '410' || !previous?.resource) {
     return undefined;

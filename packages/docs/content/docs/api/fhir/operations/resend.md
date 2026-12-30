@@ -81,7 +81,7 @@ Medplum evaluates subscription criteria against the version you specify and deli
 
 - **Create**: pass `"interaction": "create"` to replay the event for the version that was created.
 - **Update**: pass `"interaction": "update"` (the default). Medplum uses the preceding version in the resource history as `%previous`.
-- **Delete**: pass `"interaction": "delete"` to the instance URL (`/<resourceType>/<id>/$resend`). Medplum sends the last version before deletion. A version URL must point to that same version.
+- **Delete**: pass `"interaction": "delete"` to the instance URL (`/<resourceType>/<id>/$resend`). Medplum sends the last version before deletion. If you specify a different version in the URL, `$resend` returns `400 Bad Request`.
 
 Replaying a delete requires [access to deleted resources](/docs/access/access-policies#access-to-deleted-resources). If your policy hides the deleted resource, `$resend` returns `404 Not Found`. If you can read the history but the latest entry is not a deletion, `$resend` returns `412 Precondition Failed`.
 
