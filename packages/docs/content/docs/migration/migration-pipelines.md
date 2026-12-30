@@ -224,30 +224,35 @@ Reconcile file counts and bytes, verify downloads complete, open representative 
 
 ### Uploading and Downloading with Presigned URLs
 
-Use [Binary `$presigned-url`](/docs/api/fhir/operations/binary-presigned-url) when a transfer process needs temporary access to a specific file. The authenticated migration service obtains the URL; the process transferring the bytes can use it without Medplum credentials.
+Use [Binary `$presigned-url`](/docs/api/fhir/operations/binary-presigned-url) to let a separate process transfer a file without Medplum credentials. Your migration service authenticates with Medplum and passes the returned URL to that process.
 
 | Transfer | Authenticated request to Medplum                      | Use the returned URL                                                                    |
 | -------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | Upload   | `GET /fhir/R4/Binary/{id}/$presigned-url?upload=true` | Send the file bytes with HTTP `PUT` and a `Content-Type` matching `Binary.contentType`. |
 | Download | `GET /fhir/R4/Binary/{id}/$presigned-url`             | Retrieve the file bytes with HTTP `GET`.                                                |
 
-Both requests return a FHIR `Parameters` resource with the URL in the parameter named `url`, in `valueUri`.
+Use the `valueUri` of the `url` parameter in the returned FHIR `Parameters` resource. Anyone with the URL can use it until it expires. Keep it out of logs and manifests. Never send a Medplum bearer token to the storage URL.
 
-For uploads, finalize the Binary metadata first, with the correct `contentType` and a `securityContext` pointing to an existing, appropriately protected resource. For a patient document, use a patient-linked DocumentReference as that security context. The identity requesting an upload URL needs read and update access to that Binary.
+#### Upload and Verify a File
 
-Requesting an upload URL creates a new Binary version and counts as an update toward your [FHIR interaction quota](/docs/rate-limits#fhir-interaction-load-rate-limit). After you receive the URL and before transferring bytes, read the Binary with `Accept: application/fhir+json` and record its ID and new `meta.versionId` so retries can detect a changed version.
+The migration service needs read and update access to the `Binary`. Allow only one upload at a time per `Binary`.
 
-Keep the Binary unchanged until the upload is verified, and use only one upload URL for it at a time. Each upload URL targets the Binary version created when the URL was issued. Updating Binary metadata or requesting another upload URL during a transfer makes the first URL stale. With direct storage URLs, including S3 upload URLs, a stale upload can succeed but leave the bytes attached to an older version. URLs served by the Medplum server's `/storage/` endpoint reject a stale upload with `412 Precondition Failed`. See [Using the Presigned URL](/docs/api/fhir/operations/binary-presigned-url#using-the-presigned-url) to tell which kind of URL you have. If the Binary changes, stop outstanding transfers, obtain a fresh upload URL, record the new version, and retry. Do not mix old and renewed URLs across versions; verify the bytes retrieved through the current Binary before marking the transfer complete.
+1. Set `Binary.contentType` and `Binary.securityContext`. For a patient document, reference an existing `DocumentReference` linked to the patient.
+2. Request an upload URL. This creates a new `Binary` version and counts as both a read and an update toward your [FHIR interaction quota](/docs/rate-limits#fhir-interaction-load-rate-limit).
+3. Read `Binary/{id}` with `Accept: application/fhir+json`. Record the `Binary` ID and the new `meta.versionId` in your manifest.
+4. Upload the file with `PUT`. Keep the `Binary` metadata unchanged until verification finishes.
+5. Download the current file and compare its bytes with the source. A failed upload can leave the previous file in the new version.
+6. Once the bytes match, set the attachment URL to `Binary/{id}` and mark the file complete in the manifest.
 
-After a successful upload, populate the document's attachment with `Binary/{id}`, verify the content, and only then mark the file complete in the manifest. Metadata creation and byte transfer are separate steps; a Binary ID alone does not prove that the file was uploaded. When you replace a file, the new version returns the earlier bytes until the upload finishes, so compare the retrieved bytes with the source.
+**Before retrying**, compare the current version ID with your manifest. If the version changed or the URL expired, stop outstanding uploads. Confirm you can still replace the file, then request a fresh URL and record the new version. Some storage providers [accept uploads to an older version](/docs/api/fhir/operations/binary-presigned-url#using-the-presigned-url).
 
-Do not overwrite a completed file unless the migration's source-of-truth rules authorize replacement. Earlier bytes remain in the Binary's history when you request a new upload URL for the replacement. Repeating a `PUT` to the same URL overwrites that version's bytes without a history entry. Attachments that reference `Binary/{id}` use the current version, so readers can see a replacement before you verify it. To keep the earlier file in use until verification, upload the replacement to a new Binary and then update the attachment.
+**Before replacing a file**, confirm the migration source is still authoritative. To keep the original visible until verification, upload to a separate `Binary` and switch the attachment after the bytes match.
 
-For downloads, obtain a fresh URL when the transfer is ready to run. Medplum also supplies presigned download URLs when reading attachments that reference a Binary; see [Consuming a FHIR Binary](/docs/fhir-datastore/binary-data#consuming-a-fhir-binary-in-an-application). Verify retrieved bytes and content type against the source manifest.
+#### Download a File
 
-Presigned URLs expire and grant access to anyone holding them. Treat them as temporary credentials: exclude them from logs and durable manifests, pass them only to the intended transfer process, and request a fresh URL after expiry. Store the stable Binary reference for retries. Do not send the Medplum bearer token to the returned storage URL.
+Request a fresh download URL when the transfer starts. You can also use the [URL Medplum returns in an attachment](/docs/fhir-datastore/binary-data#consuming-a-fhir-binary-in-an-application). Check the bytes and content type against the source manifest.
 
-If the legacy source supplies presigned download URLs for [auto-download](#migrating-binary-files), ensure they remain valid until Medplum's background downloader retrieves the bytes. Queue delays and retries can outlast a source URL; track failures and arrange fresh source URLs before retrying.
+For [auto-download](#migrating-binary-files), the source URL must remain valid through queue delays and retries. Track failures and renew expired URLs before retrying.
 
 ## An End-to-End Example
 

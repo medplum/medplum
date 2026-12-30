@@ -4,10 +4,7 @@ title: Binary $presigned-url
 weight: 300
 ---
 
-Binary resources containing non-FHIR data such as images or PDF documents are often used to enrich and add context
-to clinical resources. If an unauthenticated user needs to read or write those files, this can be allowed by generating
-a pre-signed URL for the Binary. Any user can access this temporary secure URL to either read the contents of the file,
-or to write new data to the Binary.
+Use `$presigned-url` to let someone download or upload a file without a Medplum access token. A download URL reads a specific version of a [`Binary`](/docs/fhir-datastore/binary-data). Requesting an upload URL creates a new version before the upload starts.
 
 ## Invocation
 
@@ -17,42 +14,42 @@ GET [base]/Binary/[id]/$presigned-url
 
 ## Input Query Parameters
 
-| Parameter | Cardinality | Type      | Description                                                                     |
-| --------- | ----------- | --------- | ------------------------------------------------------------------------------- |
-| `upload`  | 0..1        | `boolean` | Whether the link is used for reading (default = false) or writing (set to true) |
+| Parameter | Cardinality | Type      | Description                                                               |
+| --------- | ----------- | --------- | ------------------------------------------------------------------------- |
+| `upload`  | 0..1        | `boolean` | Set to `true` for an upload URL. The default (`false`) is a download URL. |
 
 ## Output Parameters
 
-| Parameter | Cardinality | Type     | Description                                                            |
-| --------- | ----------- | -------- | ---------------------------------------------------------------------- |
-| `url`     | 1..1        | `string` | The presigned URL granting read or write access to the Binary contents |
+| Parameter | Cardinality | Type  | Description                                              |
+| --------- | ----------- | ----- | -------------------------------------------------------- |
+| `url`     | 1..1        | `uri` | The presigned URL in the `valueUri` field of the result. |
 
 ## Example
 
 ### Request
 
-**Read URL:**
+To request either URL, you need read access to the `Binary` and its `securityContext` resource, if set.
+
+For a **download URL**, omit the `upload` parameter.
 
 ```http
 GET /fhir/R4/Binary/[id]/$presigned-url
 ```
 
-**Write URL:**
+For an **upload URL**, you also need update access to the `Binary`.
 
 ```http
 GET /fhir/R4/Binary/[id]/$presigned-url?upload=true
 ```
 
-Requesting a write URL updates the Binary, even though the request is a `GET`. Medplum creates a new Binary version,
-copies the current content to it, and returns a URL that writes to that version. The earlier version and its content
-remain available at `Binary/[id]/_history/[versionId]`.
+This `GET` updates the `Binary`. Medplum copies any existing file into the new version and signs the URL for that version. You can still retrieve the earlier file at `Binary/[id]/_history/[versionId]`.
 
-The caller needs read and update access to the Binary. The request returns `403 Forbidden` if the caller cannot update
-the Binary or if a [write constraint](/docs/access/access-policies#write-constraints) rejects the update. It returns
-`412 Precondition Failed` if another update changes the Binary while the request is being processed. In that case,
-request the URL again.
+- `403 Forbidden` means you lack update access or a [write constraint](/docs/access/access-policies#write-constraints) rejected the update.
+- `412 Precondition Failed` means another update changed the `Binary` while Medplum was generating the URL. Check the latest version before requesting another URL.
 
 ### Response
+
+Both requests return a `Parameters` resource. This example shows a download URL.
 
 ```json
 {
@@ -70,33 +67,25 @@ request the URL again.
 
 {{< warning >}}
 
-The generated presigned URLs are **unauthenticated**, and can be accessed by anyone who has the URL
-without an access token. Care should be taken to ensure that the URLs are restricted to the intended users.
+Anyone with the URL can use it until it expires. Share it only with the intended recipient and keep it out of logs.
 
 {{< /warning >}}
 
-For reads/downloads, the URL can be accessed directly to retrieve the Binary contents:
+For a download, set `READ_URL` to the returned `valueUri`. The URL reads the version that was current when you requested it.
 
 ```bash
-curl 'https://storage.medplum.com/binary/c138a343-02e1-40f0-801f-e3d7f5317d4e/f4609304-c1ca-4a5b-af7d-77a289a2ac55?Signature=RJKaFn[...]'
+curl --fail "$READ_URL" --output report.txt
 ```
 
-To send data to a presigned upload URL, use an HTTP PUT request with the same content type as defined in the resource's `Binary.contentType` field:
+For an upload, set `UPLOAD_URL` to the `valueUri` from the request with `upload=true`. Use `PUT` with a `Content-Type` that matches `Binary.contentType`. This example uploads a text file through Medplum's storage endpoint.
 
 ```bash
-curl -X PUT 'https://storage.medplum.com/binary/c138a343-02e1-40f0-801f-e3d7f5317d4e/f4609304-c1ca-4a5b-af7d-77a289a2ac55?Signature=RJKaFn[...]' \
-    -H 'Content-Type: text/plain'
-    --data-raw 'lorem ipsum dolor sit amet...'
+curl --fail --upload-file replacement.txt -H 'Content-Type: text/plain' "$UPLOAD_URL"
 ```
 
-Until the upload finishes, reading the Binary returns the previous content, if there was any. Uploading again with the
-same URL overwrites the content of the same version without adding a history entry.
+Until the upload succeeds, the new version still contains the previous file, if any. A second successful `PUT` to the same URL replaces that version's contents without adding a history entry.
 
-Each URL applies to one Binary version. A read URL keeps returning the version it was issued for. Updating the Binary or
-requesting another write URL creates a newer version, so upload only with the most recent write URL. The result of using
-an older write URL depends on where it points:
+Stop using the upload URL if the `Binary` version changes, including when someone requests another upload URL.
 
-- **Medplum server's `/storage/` endpoint:** The upload fails with `412 Precondition Failed`. This applies to write URLs
-  that start with the Medplum server's base URL, and to all write URLs from servers that use file system storage.
-- **Storage provider, such as Amazon S3:** The upload can succeed, but it changes the older version. The current version
-  keeps its content. This applies to all other write URLs.
+- **Medplum's `/storage/` endpoint** rejects uploads to an older version with `412 Precondition Failed`. This applies when the URL starts with the Medplum server's base URL or the server uses file system storage.
+- **Direct storage URLs**, such as Amazon S3 URLs, can still accept the upload. The bytes then replace the older version's contents while the current version stays unchanged.
