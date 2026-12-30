@@ -19,7 +19,7 @@ user who cannot read a `DicomStudy` cannot retrieve it over DICOMweb either. COR
 
 {{< info title="Beta" >}}
 
-The implemented surface is the subset needed for storage and for a DICOMweb viewer to display a study.
+The implemented surface is the subset needed to store and retrieve DICOM files and for a DICOMweb viewer to display a study.
 
 {{< /info >}}
 
@@ -31,6 +31,9 @@ The implemented surface is the subset needed for storage and for a DICOMweb view
 | **STOW-RS** | `POST` | `/dicomweb/studies/{studyUid}`                                                           |
 | **QIDO-RS** | `GET`  | `/dicomweb/studies`                                                                      |
 | **QIDO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series`                                                    |
+| **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}`                                                           |
+| **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}`                                        |
+| **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}`                |
 | **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/metadata`                                                  |
 | **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/metadata`                               |
 | **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/metadata`       |
@@ -126,6 +129,64 @@ applied and are listed in a `Warning: 299` header.
 **Response `404`** — no study with that Study Instance UID is visible to the caller.
 
 **Response `400`** — the study UID was missing or malformed.
+
+## WADO-RS: Retrieve DICOM files
+
+```
+GET /dicomweb/studies/{studyUid}
+GET /dicomweb/studies/{studyUid}/series/{seriesUid}
+GET /dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}
+Accept: multipart/related; type="application/dicom"; transfer-syntax=*
+```
+
+Returns the original DICOM files for a study, a series, or one instance as a `multipart/related` body, with one
+part per instance. Each part's `Content-Type` names the file's transfer syntax, which is how its data is encoded,
+for example `application/dicom; transfer-syntax=1.2.840.10008.1.2.1`.
+
+Medplum returns files as stored and does not convert them, so the `Accept` header determines which files you can
+retrieve:
+
+| `Accept`                                                             | Transfer syntaxes accepted                                      |
+| -------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Omitted, `*/*`, or `multipart/related; type="application/dicom"`     | Explicit VR Little Endian (`1.2.840.10008.1.2.1`) only          |
+| `multipart/related; type="application/dicom"; transfer-syntax={uid}` | The one named. Separate several media ranges with commas        |
+| `multipart/related; type="application/dicom"; transfer-syntax=*`     | Any except Implicit VR Little Endian and Explicit VR Big Endian |
+
+Use `transfer-syntax=*` when a study may contain compressed images. In this example, set `STUDY_UID` to the Study
+Instance UID `(0020,000D)` and `MEDPLUM_TOKEN` to your access token:
+
+```bash
+curl --fail "https://api.medplum.com/dicomweb/studies/$STUDY_UID" \
+  -H "Authorization: Bearer $MEDPLUM_TOKEN" \
+  -H 'Accept: multipart/related; type="application/dicom"; transfer-syntax=*' \
+  --output study.multipart
+```
+
+The output is a multipart body, not a single `.dcm` file. Split it into parts before opening the files in a DICOM tool.
+
+If the caller has an access policy, it must grant read access to `Binary` as well as the DICOM resources.
+
+| Status | Meaning                                                                                     |
+| ------ | ------------------------------------------------------------------------------------------- |
+| `200`  | Files returned                                                                              |
+| `404`  | Study, series, or instance not found or not yet processed, or the caller cannot read a file |
+| `406`  | Unsupported media type in `Accept`, or an instance has no acceptable transfer syntax        |
+
+One instance without an acceptable transfer syntax makes the whole request return `406`. To retrieve the others,
+request them by series or instance.
+
+Files stored in Implicit VR Little Endian (`1.2.840.10008.1.2`) or Explicit VR Big Endian (`1.2.840.10008.1.2.2`)
+always return `406`, because DICOMweb does not allow those transfer syntaxes. Read the `Binary` referenced by
+`DicomInstance.raw` through the FHIR API instead.
+
+Right after an upload, a study or series response contains only the instances that the
+[background worker](/docs/dicom/data-model#pixel-data-extraction) has linked so far.
+
+### Instances without a recorded transfer syntax
+
+Instances with no `DicomInstance.transferSyntaxUid`, such as ones stored by an earlier Medplum version, return `406`.
+Sending the file through STOW-RS again does not fix this, because Medplum keeps the existing instance. Instead, update
+the `DicomInstance` and set `transferSyntaxUid` to the Transfer Syntax UID `(0002,0010)` in its `raw` file.
 
 ## WADO-RS: Retrieve series metadata
 

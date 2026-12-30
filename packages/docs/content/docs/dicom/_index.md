@@ -47,7 +47,8 @@ integration engine, or the [Medplum CLI](/docs/dicom/cli) — can `POST` directl
 
 **Out, over HTTPS.** [QIDO-RS and WADO-RS](/docs/dicom/dicomweb-api) serve the study list, series metadata,
 and pixel frames that a DICOMweb viewer needs. Medplum's implementation targets the request sequence
-the [OHIF Viewer](/docs/dicom/ohif-viewer) makes.
+the [OHIF Viewer](/docs/dicom/ohif-viewer) makes. WADO-RS also returns the
+[original DICOM files](/docs/dicom/dicomweb-api#wado-rs-retrieve-dicom-files) for a study, series, or instance.
 
 ## What gets stored
 

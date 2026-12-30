@@ -82,6 +82,7 @@ One [`DicomInstance`](/docs/api/fhir/medplum/dicominstance) per stored SOP insta
 | `rows`, `columns`       | `(0028,0010)`, `(0028,0011)` |                                                                            |
 | `bitsAllocated`         | `(0028,0100)`                |                                                                            |
 | `numberOfFrames`        | `(0028,0008)`                |                                                                            |
+| `transferSyntaxUid`     | `(0002,0010)`                | Encoding of the `raw` file. WADO-RS file retrieval requires it             |
 | `metadata`              |                              | The instance's full DICOM JSON dataset, serialized as a JSON string        |
 | `raw`                   |                              | Reference to the `Binary` holding the original `.dcm` file                 |
 | `pixelData`             |                              | References to per-frame pixel `Binary` resources, filled in asynchronously |
@@ -92,7 +93,7 @@ One [`DicomInstance`](/docs/api/fhir/medplum/dicominstance) per stored SOP insta
 metadata request returns — stored as a string. It is cleaned on the way in:
 
 - **File meta group `(0002,xxxx)`**, **`PixelData` `(7FE0,0010)`**, and **overlay data `(60xx,3000)`**
-  are removed. Pixel data lives in `Binary` resources, not in the JSON.
+  are removed. Pixel data lives in `Binary` resources and the transfer syntax in `transferSyntaxUid`, not in the JSON.
 - **Binary-valued attributes** (value representations `OB`, `OD`, `OF`, `OL`, `OV`, `OW`, `UN`) up to
   **10 KB** are inlined as base64 under `InlineBinary`. Anything larger is dropped rather than
   bloating the resource.
@@ -110,8 +111,9 @@ decoding. Instead, the create is dispatched to a background worker:
 1. A `DicomInstance` is created, or its `raw` reference changes.
 2. The `dicom` worker enqueues a job on the `DicomQueue` BullMQ queue (three attempts, exponential
    backoff starting at one second).
-3. The worker reads the raw `Binary` and parses the full file. If the instance is not yet linked to a
-   study and series, the worker finds or creates them by UID and links it.
+3. The worker reads the raw `Binary`, parses the full file, and updates `transferSyntaxUid` to match it, including
+   for instances created through the FHIR API. If the instance is not yet linked to a study and series, the worker
+   finds or creates them by UID and links it.
 4. The worker schedules a recomputation of the study's counts (`numberOfStudyRelatedSeries`,
    `numberOfStudyRelatedInstances`, `numberOfSeriesRelatedInstances`). It runs a few seconds later,
    so a study arriving one instance at a time is recomputed a handful of times, not once per instance.
