@@ -68,6 +68,8 @@ import { BookingRequirementFields } from './BookingRequirementFields';
 import type { BookingConflict } from './findConflicts';
 import { describeConflict } from './findConflicts';
 import type { BookingDraft, TypedTime } from './useBookingDraft';
+import type { ManualTimeOverride } from './useManualTimeOverride';
+import { describeManualTimeOverride } from './useManualTimeOverride';
 
 // No month-wide scan exists, so every day is offered and the search answers.
 const NO_MARKED_DATES: Date[] = [];
@@ -469,6 +471,7 @@ function DraftForm(props: AppointmentProposalFormProps): JSX.Element {
                   onCustomizeDuration: draft.customizeDuration,
                   onResetDuration: draft.resetDuration,
                   conflicts: draft.conflicts,
+                  manualTimeOverride: draft.manualTimeOverride,
                   onChange: draft.enterManualTime,
                 }
               : undefined
@@ -798,6 +801,8 @@ interface ManualTimeValue extends TypedTime {
   readonly onCustomizeDuration: () => void;
   readonly onResetDuration: () => void;
   readonly conflicts: readonly BookingConflict[];
+  /** Why booking the manually entered time overrides the scheduling rules, if it does. */
+  readonly manualTimeOverride: ManualTimeOverride | undefined;
   readonly onChange: (dateTime: string, durationMinutes: number | undefined) => void;
 }
 
@@ -824,6 +829,7 @@ function ManualTime(props: ManualTimeProps): JSX.Element {
     onCustomizeDuration,
     onResetDuration,
     conflicts,
+    manualTimeOverride,
     onChange,
     timezone,
     disabled,
@@ -911,6 +917,12 @@ function ManualTime(props: ManualTimeProps): JSX.Element {
             </Tooltip>
           }
         />
+      )}
+
+      {manualTimeOverride && (
+        <Text size="xs" c="orange.8">
+          {describeManualTimeOverride(manualTimeOverride)}
+        </Text>
       )}
 
       {conflicts.map((conflict) => (
