@@ -56,7 +56,8 @@ export interface MultiCalendarProps {
    * renders.
    *
    * With `onSelectInterval`, a click on an event goes to the shading behind it, selecting the grid row there,
-   * and does nothing where there is none. A double click, or Enter, opens the event instead.
+   * and does nothing where there is none. Enter opens the event. So does a double click, but its first click
+   * still selects any shading behind the event.
    */
   shading?: readonly DateTimeRange[];
   /** A Mantine theme color such as `teal` or `teal.3`, or any CSS color. Defaults to gray. */
