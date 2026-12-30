@@ -12,7 +12,7 @@ Another busy month at Medplum, here's what we have been up to.
 
 **The section we most want you to read this month is [Security: Review Your Project](#security-review-your-project).** There is a new Security Health Check in the Medplum App, and we are asking every customer to run it and to review their access policies and client credentials.
 
-December brought 224 commits from 21 contributors, with five releases, v5.2.19 through v5.3.1.
+December brought 247 commits from 21 contributors, with five releases, v5.2.19 through v5.3.1.
 
 All of this continues to drive forward our [2026 roadmap priorities](/blog/2026-roadmap).
 
@@ -64,12 +64,13 @@ v5.3.0 adds server warnings for several upcoming breaking changes. If you self-h
 <img src="https://github.com/Filupnot.png" alt="Philip Knott" width="50" height="50" style="border-radius: 50%" /> **[Philip Knott](https://github.com/Filupnot)** and <img src="https://github.com/noahsilas.png" alt="Noah Silas" width="50" height="50" style="border-radius: 50%" /> **[Noah Silas](https://github.com/noahsilas)**
 
 - **Booking beside the calendar**: The booking pane is docked beside the calendar and open at launch, in place of a drawer. Its time search follows the period the calendar shows, and the form's facility, visit type, and providers decide which calendars are displayed. See the [scheduling components](/docs/scheduling/react-components)
-- **Shading where a booking could go**: Once you select a provider, the calendar highlights available times in the visit type's color. Hover to preview an appointment and click to select a start time
+- **Shading where a booking could go**: Once you select a provider, the calendar highlights available times in the visit type's color. Hover to preview an appointment and click to select a start time, including a time that sits behind an existing appointment
 - **Rescheduling on the calendar**: Moving a visit works the way booking does, with the same shading, preview, and click to pick. The visit stays drawn where it is and the new time is drawn as a draft labeled "Moving to"
 - **Filtering by several facilities and visit types**: The Service Facility and Visit Type filters each hold any number of values
 - **Edits that do not overwrite each other**: Saving an appointment's details checks that it has not changed since it was opened, shows a conflict alert when it has, and the `Appointment` instance operations honor `If-Match`
 - **Notes on cancelation**: [`$cancel`](/docs/scheduling/appointment-cancel) takes an optional `comment`, so notes written while canceling are saved on the canceled version, and a `remove` code to clear them
-- **Smaller changes**: A refused time is explained in plain language with an offer to refresh times, procedure and diagnosis rows take one code each, manual reschedules can use schedules that offer all visit types, block time controls the calendar from its pane, and the booking form carries `data-tour-id` targets for product tours
+- **Manual times that override the rules**: When a manually entered time is not one the schedule offers, the booking and reschedule forms show a warning before the visit is booked
+- **Smaller changes**: A refused time is explained in plain language with an offer to refresh times, [`$find`](/docs/scheduling/appointment-find) offers times whose buffers fall outside the search range, procedure and diagnosis rows take one code each, manual reschedules can use schedules that offer all visit types, block time controls the calendar from its pane, and the booking form carries `data-tour-id` targets for product tours
 
 ### Provider App
 
@@ -88,7 +89,7 @@ v5.3.0 adds server warnings for several upcoming breaking changes. If you self-h
 <img src="https://github.com/codyebberson.png" alt="Cody Ebberson" width="50" height="50" style="border-radius: 50%" /> **[Cody Ebberson](https://github.com/codyebberson)**, <img src="https://github.com/mattwiller.png" alt="Matt Willer" width="50" height="50" style="border-radius: 50%" /> **[Matt Willer](https://github.com/mattwiller)**, and <img src="https://github.com/ThatOneBro.png" alt="Derrick Farris" width="50" height="50" style="border-radius: 50%" /> **[Derrick Farris](https://github.com/ThatOneBro)**
 
 - **[AI gateway](/docs/ai/ai-gateway)**: The new AI gateway supports the Anthropic Messages and OpenAI Chat Completions APIs using a Medplum access token. Requests go to the project's configured AI provider, with support for streaming responses. The gateway requires the `ai` project feature ([David Yanez](https://github.com/techdavidy))
-- **[DICOMweb](/docs/dicom/dicomweb-api) retrieval**: WADO-RS retrieves a study, series, or instance as stored. SMART `ImagingStudy` scopes grant DICOMweb retrieval, the SMART configuration advertises SMART Imaging Access, and QIDO-RS matching keys apply to study and series search
+- **[DICOMweb](/docs/dicom/dicomweb-api) retrieval**: WADO-RS retrieves a study, series, or instance as stored, and returns study, series, and instance metadata as DICOM JSON. SMART `ImagingStudy` scopes grant DICOMweb retrieval, the SMART configuration advertises SMART Imaging Access, and QIDO-RS matching keys apply to study and series search
 - **FHIRPath**: `repeat`, `children`, `descendants`, more string functions, date arithmetic, `sort`, and `aggregate` are implemented, and quantities convert between UCUM units when compared or combined. Quantities with units that cannot be compared now evaluate to empty. Parsing and evaluation are also faster
 - **Retries for Bot subscriptions**: A `Subscription` that targets a Bot honors [`subscription-max-attempts`](/docs/subscriptions/subscription-extensions#retry-policy), counted the same way as for rest-hooks ([Darren Eam](https://github.com/deam65))
 - **[Project-scoped URLs](/docs/access/project-scoped-urls)**: Subscription, FHIRcast, and AI realtime WebSockets are available on project-scoped URLs, and an authenticated caller on one receives a project-scoped `CapabilityStatement`
@@ -104,7 +105,7 @@ v5.3.0 adds server warnings for several upcoming breaking changes. If you self-h
 
 - **GCP and Azure**: The [GCP](/docs/self-hosting/install-on-gcp) and [Azure](/docs/self-hosting/install-on-azure) install options are no longer labeled Beta
 - **Private networking on AWS**: The [CDK](/docs/self-hosting/aws-cdk-settings) takes `s3GatewayEndpointEnabled` and `vpcInterfaceEndpoints`, so private subnets reach S3 and other AWS services through VPC endpoints in place of NAT
-- **DICOM at scale**: Instances are linked and study aggregates computed in the worker, with new indexes for study and series lookups
+- **DICOM at scale**: Instances are linked and study aggregates computed in the worker, with new indexes for study and series lookups, and studies with more than 1,000 instances are read in a stable order
 - **Binary versions**: Every raw upload writes a new `Binary` version, and files from a bulk export are deleted when the export is deleted
 
 ### Integrations
@@ -125,11 +126,12 @@ v5.3.0 adds server warnings for several upcoming breaking changes. If you self-h
 - **[IP Access Rules](/docs/access/ip-access-rules)**: How to use them ([Finn Bergquist](https://github.com/finnbergquist))
 - **[AI Gateway](/docs/ai/ai-gateway)** and **[`useResource`](/docs/react/use-resource)**: New reference pages
 - **[Processing async bundles](/docs/fhir-datastore/processing-async-bundles)**: Completion time expectations for async bundles ([Darren Eam](https://github.com/deam65))
-- **Reference updates**: [Multiple DEA registrations](/docs/administration/provider-directory/provider-credentials) modeled as `Practitioner` qualifications ([Maddy Li](https://github.com/maddyli)), pagination documented in the OpenAPI description, and a simpler DCO sign-off guide for contributors
+- **Reference updates**: [Multiple DEA registrations](/docs/administration/provider-directory/provider-credentials) modeled as `Practitioner` qualifications ([Maddy Li](https://github.com/maddyli)), who can read and restore [deleted resources](/docs/fhir-datastore/deleting-data), pagination documented in the OpenAPI description, and a simpler DCO sign-off guide for contributors
 
 ## Bug Fixes
 
 - C-CDA immunizations honor `negationInd`, CVX vaccine codes import with the FHIR system URI, and the ICD-10-CM system is preserved on import and export ([Marco Argentieri](https://github.com/yllaw))
+- `formatTiming` shows frequency and period ranges, such as "1-2 times per day" ([Marco Argentieri](https://github.com/yllaw))
 - `formatSearchQuery` includes `_summary` ([Kruti Vijay](https://github.com/kvijay5))
 - Invalid HL7 date and time values return `undefined` ([Rajdeep Bandyopadhaya](https://github.com/rxxj25))
 - A custom operation Bot that fails without returning a resource returns a 400
