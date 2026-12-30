@@ -276,6 +276,22 @@ Optional flag whether new user registration is enabled. When `false`, the server
 
 **Default:** `true`
 
+### newProjectRegistrationEnabled
+
+Optional flag whether users can create new projects. When `false`, users can still register for existing projects, but the server rejects new project creation (`/auth/newproject`).
+
+**Default:** `true`
+
+### newProjectsActiveByDefault
+
+Optional flag whether projects created through registration (`/auth/newproject`) can be used immediately. When `false`, the project is created with `Project.active` set to `false`, and the user is told that the project is pending activation and to contact [`supportEmail`](#supportemail-required) with questions. No welcome email is sent.
+
+To activate the project, a super admin sets `Project.active` to `true`. The server does not send a notification when a project is waiting for activation or when it is activated.
+
+Projects created by a super admin with `Project/$init` are not affected.
+
+**Default:** `true`
+
 ### mfaAuthenticatorWindow
 
 Optional TOTP authenticator window for MFA token validation. This controls how many time steps (each 30 seconds) are accepted before and after the current time. A higher value is more lenient but less secure.

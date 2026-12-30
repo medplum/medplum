@@ -225,6 +225,7 @@ const booleanKeys = new Set([
   'logAuditEvents',
   'mcpEnabled',
   'newProjectRegistrationEnabled',
+  'newProjectsActiveByDefault',
   'registerEnabled',
   'requireVerifiedEmailForProjectCreation',
   'serverScopedSubscriptionsEnabled',

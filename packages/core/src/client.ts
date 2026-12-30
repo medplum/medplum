@@ -541,6 +541,10 @@ export interface GoogleLoginRequest extends BaseLoginRequest {
 export interface LoginAuthenticationResponse {
   readonly login: string;
   readonly emailVerificationRequired?: boolean;
+  /** True if the new project was created, but must be activated by an administrator before it can be used. */
+  readonly projectActivationRequired?: boolean;
+  /** The email address to contact for help, returned when project activation is required. */
+  readonly supportEmail?: string;
   readonly mfaEnrollRequired?: boolean;
   readonly mfaRequired?: boolean;
   readonly enrollQrCode?: string;
