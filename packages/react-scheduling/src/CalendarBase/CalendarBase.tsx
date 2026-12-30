@@ -436,6 +436,8 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
   const eventClickDebounced = useDebouncedCallback(rawEventClick, 100);
   const openEvent = hasDoubleClickHandler ? eventClickDebounced : rawEventClick;
 
+  const calendarRef = useRef<CalendarRef>(null);
+  const ownsSelection = selection !== undefined;
   const clicksPassThrough = Boolean(shadingOnShow && onSelectInterval);
   const eventClick = (info: EventClickInfo): void => {
     const clickCount = info.jsEvent.detail;
@@ -491,10 +493,8 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
   // prop has to be pushed in. Keyed on the instants rather than the object: a host
   // reporting the interval back hands over a fresh pair of `Date`s each time, and
   // clearing is its own case only because `unselectAuto` is false.
-  const calendarRef = useRef<CalendarRef>(null);
   const startMs = selection?.start.getTime();
   const endMs = selection?.end.getTime();
-  const ownsSelection = selection !== undefined;
   const [selectCount, setSelectCount] = useState(0);
   useEffect(() => {
     const api = calendarRef.current?.getApi();
