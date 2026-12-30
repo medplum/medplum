@@ -688,6 +688,9 @@ export const RESULT_OBSERVATION_STATUS_MAPPER = new EnumMapper<Observation['stat
   { ccdaValue: 'completed', fhirValue: 'final', displayName: 'Completed' },
   { ccdaValue: 'active', fhirValue: 'registered', displayName: 'Active' },
   { ccdaValue: 'aborted', fhirValue: 'cancelled', displayName: 'Aborted' },
+  { ccdaValue: 'cancelled', fhirValue: 'cancelled', displayName: 'Cancelled' },
+  { ccdaValue: 'held', fhirValue: 'registered', displayName: 'Held' },
+  { ccdaValue: 'suspended', fhirValue: 'registered', displayName: 'Suspended' },
 ]);
 
 export const ENCOUNTER_STATUS_MAPPER = new EnumMapper({}, [
