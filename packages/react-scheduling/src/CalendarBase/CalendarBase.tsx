@@ -653,7 +653,8 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
           eventClick={eventClick}
           eventClass={(evt) =>
             cx(props.eventClass, classes.event, {
-              [classes.clickable]: evt.isInteractive || (clicksPassThrough && isOverShading(evt.event)),
+              [classes.clickable]: evt.isInteractive,
+              [classes.clicksThrough]: clicksPassThrough && isOverShading(evt.event),
               [classes.shortEvent]: evt.isShort,
               // Judged when the event is drawn, so one that ends while on show stays unmarked until redrawn.
               past: !!evt.event.end && evt.event.end.getTime() <= Date.now(),
