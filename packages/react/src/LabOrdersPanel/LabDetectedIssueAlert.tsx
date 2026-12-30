@@ -3,7 +3,7 @@
 import { Alert, Badge, Button, Group, Stack, Text } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
 import type { WithId } from '@medplum/core';
-import { createReference, normalizeErrorString } from '@medplum/core';
+import { createReference, getReferenceString, normalizeErrorString } from '@medplum/core';
 import type { DetectedIssue, DetectedIssueMitigation, DiagnosticReport } from '@medplum/fhirtypes';
 import { useMedplum } from '@medplum/react-hooks';
 import { IconAlertTriangle } from '@tabler/icons-react';
@@ -46,7 +46,7 @@ function useLabDetectedIssues(report: DiagnosticReport): {
 } {
   const medplum = useMedplum();
   const [issues, setIssues] = useState<WithId<DetectedIssue>[]>([]);
-  const reportRef = report.id ? `DiagnosticReport/${report.id}` : undefined;
+  const reportRef = getReferenceString(report);
   const subjectRef = report.subject?.reference;
 
   useEffect(() => {
@@ -102,6 +102,13 @@ function useLabDetectedIssues(report: DiagnosticReport): {
         setIssues((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
       } catch (err) {
         showNotification({ color: 'red', message: normalizeErrorString(err) });
+        // The issue may have changed since it was loaded, so refresh it to let the user retry.
+        try {
+          const latest = await medplum.readResource('DetectedIssue', issue.id, { cache: 'reload' });
+          setIssues((prev) => prev.map((i) => (i.id === latest.id ? latest : i)));
+        } catch (refreshErr) {
+          console.error('Error refreshing DetectedIssue:', refreshErr);
+        }
       }
     },
     [medplum]
@@ -154,8 +161,11 @@ function IssueAlert(props: IssueAlertProps): JSX.Element | null {
 
   async function handleClick(): Promise<void> {
     setSaving(true);
-    await onMarkReviewed(issue);
-    setSaving(false);
+    try {
+      await onMarkReviewed(issue);
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (

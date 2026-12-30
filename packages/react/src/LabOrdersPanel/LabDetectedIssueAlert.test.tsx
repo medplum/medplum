@@ -130,7 +130,7 @@ describe('LabDetectedIssueAlert', () => {
     expect(patchSpy).toHaveBeenCalledTimes(1);
   });
 
-  test('Does not overwrite an issue changed since it was loaded', async () => {
+  test('Does not overwrite an issue changed since it was loaded, and allows a retry', async () => {
     const created = await issue('unsolicited-diagnostic-report', `DiagnosticReport/${report.id}`);
     await setup();
     const button = await screen.findByRole('button', { name: 'Mark reviewed' });
@@ -142,6 +142,14 @@ describe('LabDetectedIssueAlert', () => {
     const current = await medplum.readResource('DetectedIssue', created.id as string, { cache: 'reload' });
     expect(current.detail).toBe('Changed elsewhere');
     expect(current.mitigation).toBeUndefined();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+    });
+    expect(await screen.findByText('Reviewed')).toBeInTheDocument();
+    const retried = await medplum.readResource('DetectedIssue', created.id as string, { cache: 'reload' });
+    expect(retried.detail).toBe('Changed elsewhere');
+    expect(retried.mitigation).toHaveLength(1);
   });
 
   test('Shows an already-reviewed issue as Reviewed', async () => {
