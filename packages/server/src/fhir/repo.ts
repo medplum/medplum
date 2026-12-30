@@ -1756,6 +1756,11 @@ export class Repository extends FhirRepository implements Disposable {
       }
     }
 
+    // Linked Projects are read-only, so only resources in the caller's own Project can be resent
+    if (!this.isSuperAdmin() && resource.meta?.project !== this.currentProject()?.id) {
+      throw new OperationOutcomeError(forbidden);
+    }
+
     return addSubscriptionJobs(
       resource,
       previousVersion,
