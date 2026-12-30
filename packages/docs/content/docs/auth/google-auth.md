@@ -58,6 +58,13 @@ You can initiate a login attempt using the Medplum Client with the [`startGoogle
 
 Go to the [sites](https://app.medplum.com/admin/sites) section of your admin console to set up your domain.
 
+Use a separate Google Client ID for each Project, or select the Project at sign-in. If the same Google Client ID is listed on more than one Project, pass one of these to `SignInForm` or `startGoogleLogin`:
+
+- `projectId`: the ID of the Project to sign in to
+- `clientId`: the ID of a [`ClientApplication`](/docs/auth/medplum-as-idp#create-a-client-application) in that Project. If you already set `clientId` on your `MedplumClient`, it is sent automatically.
+
+Otherwise, sign-in fails with `projectId or clientId is required`. Previously, users could choose from all of their memberships, so update any existing app that shares a Google Client ID without selecting a Project. On self-hosted servers, this requirement does not apply to the Google Client ID set as [`googleClientId`](/docs/self-hosting/server-config#googleclientid) in the server config.
+
 ### Add Google Client ID to your SignInForm
 
 If using the Medplum React Component library, add your Google Client ID:
