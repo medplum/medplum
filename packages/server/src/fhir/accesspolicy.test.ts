@@ -1629,6 +1629,59 @@ describe('AccessPolicy', () => {
       expect(readResource.name?.[0].family).toBeUndefined();
     }));
 
+  test('Hidden fields are removed from old versions that do not match the criteria', () =>
+    withTestContext(async () => {
+      const v1 = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: testProject.id },
+        gender: 'male',
+        identifier: [{ value: 'secret' }],
+      });
+      const v2 = await systemRepo.updateResource<Patient>({ ...v1, gender: 'female' });
+
+      const repo = getRepository({
+        projects: [testProject],
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [{ resourceType: 'Patient', criteria: 'Patient?gender=female', hiddenFields: ['identifier'] }],
+        },
+      });
+
+      const history = await repo.readHistory<Patient>('Patient', v2.id);
+      expect(history.entry?.map((e) => e.resource?.gender)).toStrictEqual(['female', 'male']);
+      expect(history.entry?.map((e) => e.resource?.identifier)).toStrictEqual([undefined, undefined]);
+      const version = await repo.readVersion<Patient>('Patient', v2.id, v1.meta?.versionId as string);
+      expect(version.identifier).toBeUndefined();
+    }));
+
+  test('Hidden fields of every entry are removed when no criteria match in memory', () =>
+    withTestContext(async () => {
+      const patient = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: testProject.id },
+        gender: 'female',
+        birthDate: '2000-01-01',
+        name: [{ family: 'Smith' }],
+      });
+
+      const repo = getRepository({
+        projects: [testProject],
+        accessPolicy: {
+          resourceType: 'AccessPolicy',
+          resource: [
+            // The database evaluates _filter, the in-memory check does not
+            { resourceType: 'Patient', criteria: 'Patient?_filter=gender eq "female"', hiddenFields: ['birthDate'] },
+            { resourceType: 'Patient', criteria: 'Patient?gender=male', hiddenFields: ['name'] },
+          ],
+        },
+      });
+
+      const readResource = await repo.readResource<Patient>('Patient', patient.id);
+      expect(readResource.gender).toBe('female');
+      expect(readResource.birthDate).toBeUndefined();
+      expect(readResource.name).toBeUndefined();
+    }));
+
   test('canPerformInteractionById checks fields hidden from reads', () =>
     withTestContext(async () => {
       const patient = await systemRepo.createResource<Patient>({

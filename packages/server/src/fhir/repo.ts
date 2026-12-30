@@ -2834,6 +2834,17 @@ export class Repository extends FhirRepository implements Disposable {
     }
     const interactions = typeof interaction === 'string' ? [interaction] : interaction;
     const policies = satisfiedAccessPolicies(input, interactions, accessPolicy);
+    // The database can select rows whose criteria the in-memory check cannot confirm, such as old versions or
+    // unsupported search parameters. Then no entry matches, so hide the fields of every entry for the interaction.
+    for (let i = 0; i < interactions.length; i++) {
+      if (!policies[i]) {
+        for (const entry of accessPolicy.resource ?? EMPTY) {
+          if (shallowMatchesResourcePolicy(entry, input.resourceType, interactions[i])) {
+            policies.push(entry);
+          }
+        }
+      }
+    }
     return this.removePolicyHiddenFields(input, policies, extendedMode);
   }
 
