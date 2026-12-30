@@ -49,7 +49,7 @@ import { assertMfaLoginActive, reserveMfaAttempt, tryReleaseMfaAttempt, verifyTo
 import { enrollTotp, getEnrolledMfaMethods } from '../auth/utils';
 import { getConfig } from '../config/loader';
 import { MFA_LOGIN_ATTEMPT_LIMIT } from '../constants';
-import { getAccessPolicyForLogin, getRepoForLogin } from '../fhir/accesspolicy';
+import { buildAccessPolicy, getAccessPolicyForLogin, getRepoForLogin } from '../fhir/accesspolicy';
 import { getInactiveReason, membershipProfileTypes, readMembershipReference } from '../fhir/projectmembership';
 import type { SystemRepository } from '../fhir/repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, getShardSystemRepo } from '../fhir/repo';
@@ -1321,7 +1321,24 @@ export async function getLoginForAccessToken(
     }
     const { login, project, membership } = externalAuthState;
     const systemRepo = await getProjectSystemRepo(project);
-    return makeAuthResult(systemRepo, req, login, project, membership, { accessToken, remoteAddress: req?.ip });
+    const result = await makeAuthResult(systemRepo, req, login, project, membership, {
+      accessToken,
+      remoteAddress: req?.ip,
+    });
+    // External tokens have no login step, and the login is cached across requests,
+    // so check IP Access Rules against the current request every time, as Basic auth does.
+    // The repository's policy is the caller's, unless it acts on behalf of another membership.
+    if (req) {
+      const accessPolicy = result.authState.onBehalfOfMembership
+        ? await buildAccessPolicy(membership)
+        : result.repo.effectiveAccessPolicy();
+      try {
+        await checkIpAccessRules({ ...login, remoteAddress: req.ip }, accessPolicy);
+      } catch {
+        return undefined;
+      }
+    }
+    return result;
   }
 
   const claims = verifyResult.payload as MedplumAccessTokenClaims;
