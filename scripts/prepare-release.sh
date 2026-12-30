@@ -92,5 +92,5 @@ git push origin "$BRANCH_NAME"
 # Create pull request
 gh pr create --title "Release Version $NEW_VERSION" --body "$RELEASE_NOTES" --base "$GITHUB_REF_NAME"
 
-# Create draft release
-gh release create "v$NEW_VERSION" --notes "$RELEASE_NOTES" --title "Version $NEW_VERSION" --draft --latest=$IS_LATEST
+# Create draft release on the branch it was prepared from (gh otherwise targets main)
+gh release create "v$NEW_VERSION" --notes "$RELEASE_NOTES" --title "Version $NEW_VERSION" --draft --latest=$IS_LATEST --target "$GITHUB_REF_NAME"
