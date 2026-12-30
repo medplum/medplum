@@ -323,6 +323,96 @@ describe('DiagnosticReportDisplay', () => {
     expect(screen.getByText('1+')).toBeInTheDocument();
   });
 
+  test('Hides DNR observations that carry units', async () => {
+    const results = await Promise.all(
+      [
+        { text: 'NEUTROPHILS', valueString: 'DNR %', status: 'cancelled' },
+        { text: 'ABSOLUTE NEUTROPHILS', valueString: 'DNR cells/uL', status: 'cancelled' },
+        { text: 'MPV', valueString: 'DNR fL', status: 'cancelled' },
+        { text: 'COMMENT', valueString: 'DNRASE detected', status: 'final' },
+        { text: 'HEMOGLOBIN', valueString: '14.0 g/dL', status: 'final' },
+      ].map(({ text, valueString, status }) =>
+        medplum.createResource<Observation>({
+          resourceType: 'Observation',
+          status: status as Observation['status'],
+          code: { text },
+          valueString,
+        })
+      )
+    );
+    const dnrReport = await medplum.createResource<DiagnosticReport>({
+      resourceType: 'DiagnosticReport',
+      status: 'final',
+      code: { text: 'CBC' },
+      subject: createReference(HomerSimpson),
+      result: results.map((r) => createReference(r)),
+    });
+
+    await act(async () => {
+      setup({ value: dnrReport });
+    });
+
+    expect(screen.queryByText('NEUTROPHILS')).toBeNull();
+    expect(screen.queryByText('ABSOLUTE NEUTROPHILS')).toBeNull();
+    expect(screen.queryByText('MPV')).toBeNull();
+    expect(screen.queryByText(/^DNR\s/)).toBeNull();
+    expect(screen.getByText('DNRASE detected')).toBeInTheDocument();
+    expect(screen.getByText('14.0 g/dL')).toBeInTheDocument();
+  });
+
+  test.each<[string, Partial<Observation>, string]>([
+    ['final string result', { status: 'final', valueString: 'DNR order on file' }, 'DNR order on file'],
+    ['final result with units', { status: 'final', valueString: 'DNR %' }, 'DNR %'],
+    [
+      'final coded result',
+      {
+        status: 'final',
+        valueCodeableConcept: { coding: [{ code: 'order-on-file', display: 'DNR order on file' }] },
+      },
+      'DNR order on file',
+    ],
+    [
+      'cancelled coded result',
+      {
+        status: 'cancelled',
+        valueCodeableConcept: { coding: [{ code: 'order-on-file', display: 'DNR order on file' }] },
+      },
+      'DNR order on file',
+    ],
+    [
+      'cancelled result with components',
+      {
+        status: 'cancelled',
+        valueString: 'DNR %',
+        component: [{ code: { text: 'Part' }, valueString: 'Detected' }],
+      },
+      'DNR % / Detected',
+    ],
+  ])('Shows %s starting with DNR', async (_name, observation, expected) => {
+    const result = await medplum.createResource<Observation>({
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'Code status' },
+      note: [{ text: 'Synthetic note' }],
+      ...observation,
+    });
+    const report = await medplum.createResource<DiagnosticReport>({
+      resourceType: 'DiagnosticReport',
+      status: 'final',
+      code: { text: 'Panel' },
+      subject: createReference(HomerSimpson),
+      result: [createReference(result)],
+    });
+
+    await act(async () => {
+      setup({ value: report });
+    });
+
+    expect(screen.getByText('Code status')).toBeInTheDocument();
+    expect(screen.getByText(expected)).toBeInTheDocument();
+    expect(screen.getByText('Synthetic note')).toBeInTheDocument();
+  });
+
   test('Renders specimen note', async () => {
     await act(async () => {
       setup({ value: syntheaReport });

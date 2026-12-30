@@ -436,6 +436,9 @@ function indentStyle(depth: number): { paddingInlineStart: string } | undefined 
  */
 const DO_NOT_REPORT_VALUE = 'DNR';
 
+/** The sentinel followed by the result's units, e.g. "DNR %" or "DNR cells/uL". */
+const DO_NOT_REPORT_WITH_UNITS_PATTERN = /^DNR\s+\S/;
+
 /**
  * Returns true if the observation is a leaf result whose value is the "Do Not Report" sentinel.
  * DiagnosticReportDisplay always hides these rows, matching how such not-reported sub-results
@@ -446,12 +449,24 @@ const DO_NOT_REPORT_VALUE = 'DNR';
  * would not match a well-formed group - but excluding them explicitly means a group can never be
  * hidden by this check even if some future or malformed feed puts "DNR" on a group's own value,
  * which would otherwise hide every result nested under it.
+ *
+ * Text after the sentinel is only trusted to be units on a cancelled string result, so that a real
+ * result that happens to start with "DNR" is never hidden.
  * @param observation - The FHIR observation.
- * @returns True if the observation is a non-grouping result reported as "DNR".
+ * @returns True if the observation is a non-grouping result reported as "DNR", with or without units.
  */
 function isDoNotReportObservation(observation: Observation): boolean {
-  const isLeafResult = !observation.hasMember?.length;
-  return isLeafResult && formatObservationValue(observation) === DO_NOT_REPORT_VALUE;
+  if (observation.hasMember?.length) {
+    return false;
+  }
+  if (formatObservationValue(observation) === DO_NOT_REPORT_VALUE) {
+    return true;
+  }
+  return (
+    observation.status === 'cancelled' &&
+    !observation.component?.length &&
+    DO_NOT_REPORT_WITH_UNITS_PATTERN.test(observation.valueString?.trim() ?? '')
+  );
 }
 
 /**
