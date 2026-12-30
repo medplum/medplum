@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Reference } from '@medplum/fhirtypes';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { GeneratedComponent } from '../../types/spaces';
 import type { ComponentPreviewTab } from './ComponentPreview';
 
@@ -42,7 +42,7 @@ const STREAMING: InspectorState = { kind: 'component', preview: { status: 'strea
  * the streaming code, switches to the finished component, and closes if none arrives. A panel the
  * user opens during generation stays; one they closed reopens for the finished component.
  * @param options - The conversation's generation state.
- * @returns The panel state and the actions that change it.
+ * @returns The panel state and the actions that change it. The same object until the state changes.
  */
 export function useSpaceInspector(options: UseSpaceInspectorOptions): UseSpaceInspectorResult {
   const { generating, generatedComponent } = options;
@@ -68,23 +68,26 @@ export function useSpaceInspector(options: UseSpaceInspectorOptions): UseSpaceIn
     }
   }
 
-  return {
-    state,
-    openResults: (refs) => setState({ kind: 'results', refs }),
-    openResource: (ref) => setState({ kind: 'resource', ref }),
-    drillIn: (ref) =>
-      setState((current) => {
-        let back: InspectorOrigin | undefined;
-        if (current.kind === 'results') {
-          back = current;
-        } else if (current.kind === 'component') {
-          back = { ...current, initialTab: 'resources' };
-        }
-        return { kind: 'resource', ref, back };
-      }),
-    openComponent: (component) => setState({ kind: 'component', preview: { status: 'ready', component } }),
-    openStreaming: () => setState(STREAMING),
-    back: () => setState((current) => (current.kind === 'resource' && current.back) || CLOSED),
-    close: () => setState(CLOSED),
-  };
+  return useMemo(
+    () => ({
+      state,
+      openResults: (refs) => setState({ kind: 'results', refs }),
+      openResource: (ref) => setState({ kind: 'resource', ref }),
+      drillIn: (ref) =>
+        setState((current) => {
+          let back: InspectorOrigin | undefined;
+          if (current.kind === 'results') {
+            back = current;
+          } else if (current.kind === 'component') {
+            back = { ...current, initialTab: 'resources' };
+          }
+          return { kind: 'resource', ref, back };
+        }),
+      openComponent: (component) => setState({ kind: 'component', preview: { status: 'ready', component } }),
+      openStreaming: () => setState(STREAMING),
+      back: () => setState((current) => (current.kind === 'resource' && current.back) || CLOSED),
+      close: () => setState(CLOSED),
+    }),
+    [state]
+  );
 }

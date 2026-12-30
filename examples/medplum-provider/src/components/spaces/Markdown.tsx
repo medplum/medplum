@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Anchor, Code, List, Table, Text, Title } from '@mantine/core';
 import type { JSX } from 'react';
+import { memo } from 'react';
 import type { Components } from 'react-markdown';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { HastNode } from './rehypeFadeWords';
+import { rehypeFadeWords } from './rehypeFadeWords';
+import { rehypeListParagraphs } from './rehypeListParagraphs';
+import classes from './SpacesInbox.module.css';
 
 interface MarkdownProps {
   children: string;
-}
-
-interface HastNode {
-  type: string;
-  value?: string;
-  children?: HastNode[];
+  /** Fades in the words from this offset on. Omit for static text. */
+  fadeFrom?: number;
 }
 
 function hastToText(node: HastNode | undefined): string {
@@ -98,10 +99,18 @@ const components: Components = {
   td: ({ children }) => <Table.Td>{children}</Table.Td>,
 };
 
-export function Markdown({ children }: MarkdownProps): JSX.Element {
+export const Markdown = memo(function Markdown({ children, fadeFrom }: MarkdownProps): JSX.Element {
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      rehypePlugins={
+        fadeFrom === undefined
+          ? [rehypeListParagraphs]
+          : [rehypeListParagraphs, [rehypeFadeWords, { from: fadeFrom, className: classes.fadeWord }]]
+      }
+      components={components}
+    >
       {children}
     </ReactMarkdown>
   );
-}
+});
