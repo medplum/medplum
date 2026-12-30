@@ -444,7 +444,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     if (!clicksPassThrough || clickCount === KEY_PRESS) {
       openEvent(info);
     } else if (clickCount === SINGLE_CLICK) {
-      const minute = minuteUnder(info.jsEvent, true);
+      const minute = minuteUnder(info.jsEvent, { throughEvents: true });
       if (minute !== undefined) {
         const row = getGridRow(new Date(minute));
         if (!ownsSelection) {
@@ -519,7 +519,9 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     [shadingCssColor]
   );
 
-  const { overShading, hoverProps } = useShadingHover(shadingOnShow, onHoverShading, clicksPassThrough);
+  const { overShading, hoverProps } = useShadingHover(shadingOnShow, onHoverShading, {
+    throughEvents: clicksPassThrough,
+  });
   let clickEffect: EventClickEffect = 'open';
   if (clicksPassThrough) {
     clickEffect = overShading ? 'pick' : 'none';

@@ -18,6 +18,11 @@ interface Point {
   readonly clientY: number;
 }
 
+interface ShadingPointerOptions {
+  /** Whether the pointer reaches the shading behind an event. Otherwise it is off the shading there. */
+  readonly throughEvents: boolean;
+}
+
 // The minute at `clientY`, read linearly from the block's top (its start) to its bottom (its end) in wall-clock
 // time, as FullCalendar lays its rows out by wall clock, which skips or repeats an hour at a clock change.
 function minuteAt(block: Element, clientY: number): number {
@@ -43,12 +48,12 @@ function minuteAt(block: Element, clientY: number): number {
  * FullCalendar's events layer covers each day's column in front of the background events, so a block
  * never gets the pointer. `elementsFromPoint` sees through it, and through any event with `pointer-events: none`.
  * @param point - The point, such as a mouse event.
- * @param throughEvents - Whether to look behind the events in front of the shading too.
+ * @param options - Whether to look behind events.
  * @returns The minute in epoch milliseconds, or undefined where there is no shading.
  */
-export function minuteUnder(point: Point, throughEvents: boolean): number | undefined {
+export function minuteUnder(point: Point, options: ShadingPointerOptions): number | undefined {
   for (const element of document.elementsFromPoint(point.clientX, point.clientY)) {
-    if (!throughEvents && element.closest(FOREGROUND_EVENT_SELECTOR)) {
+    if (!options.throughEvents && element.closest(FOREGROUND_EVENT_SELECTOR)) {
       return undefined;
     }
     if (element.hasAttribute(SHADING_START_ATTRIBUTE)) {
@@ -73,14 +78,15 @@ export interface ShadingHover {
  * Follows the pointer over the shaded blocks, reporting the minute under it.
  * @param shading - The shading on show, if any. Only watched for changes; the times are read from the drawn blocks.
  * @param onHoverShading - See `CalendarBaseProps.onHoverShading`.
- * @param throughEvents - Whether the pointer reaches the shading behind an event. Otherwise it is off the shading there.
+ * @param options - Whether to look behind events.
  * @returns Whether the pointer is over the shading, and the handlers that follow it.
  */
 export function useShadingHover(
   shading: readonly DateTimeRange[] | undefined,
   onHoverShading: ((instant: Date | undefined) => void) | undefined,
-  throughEvents: boolean
+  options: ShadingPointerOptions
 ): ShadingHover {
+  const { throughEvents } = options;
   const enabled = Boolean(shading && (onHoverShading || throughEvents));
   const latestOnHoverShading = useStabilizedCallback(onHoverShading);
   const [overShading, setOverShading] = useState(false);
@@ -88,7 +94,7 @@ export function useShadingHover(
   const pointer = useRef<Point | undefined>(undefined);
   const reportedMinute = useRef<number | undefined>(undefined);
   const recheck = useCallback((): void => {
-    const minute = enabled && pointer.current ? minuteUnder(pointer.current, throughEvents) : undefined;
+    const minute = enabled && pointer.current ? minuteUnder(pointer.current, { throughEvents }) : undefined;
     if (minute !== reportedMinute.current) {
       reportedMinute.current = minute;
       setOverShading(minute !== undefined);
