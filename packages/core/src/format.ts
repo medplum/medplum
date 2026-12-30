@@ -370,7 +370,7 @@ function formatTimingRepeat(builder: string[], repeat: TimingRepeat | undefined)
     return;
   }
 
-  const frequency = formatTimingRange(repeat.frequency, repeat.frequencyMax);
+  const frequency = formatTimingRange(repeat.frequency ?? 1, repeat.frequencyMax);
   const period = formatTimingRange(repeat.period, repeat.periodMax);
   const periodUnit = repeat.periodUnit;
 
