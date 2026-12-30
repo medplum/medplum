@@ -125,7 +125,7 @@ Retention behaves slightly differently across the three kinds of data on the pla
 
 FHIR resources (patients, encounters, observations, and everything else) are stored in the primary database and retained indefinitely.
 
-The FHIR `delete` operation performs a **soft delete**. The resource stops appearing in searches and reads return `HTTP 410 Gone`, but the prior versions remain in the resource history and can still be read. A soft delete is therefore recoverable without involving Medplum support.
+The FHIR `delete` operation performs a **soft delete**. It preserves previous versions in the resource history. A user with [access to deleted resources](/docs/access/access-policies#access-to-deleted-resources) and the required permissions can [restore the resource](/docs/fhir-datastore/deleting-data#restoring-data) without contacting Medplum support.
 
 When data must be destroyed rather than hidden, the [`$expunge`](/docs/api/fhir/operations/expunge) operation permanently removes a resource and its entire history from the database. This is irreversible and is the correct tool for regulatory deletion requests. See [Deleting Data](/docs/fhir-datastore/deleting-data) for the full comparison of soft and hard deletes.
 
