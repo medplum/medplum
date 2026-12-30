@@ -24,7 +24,8 @@
   display: none;
 }
 
-.clickable {
+.clickable,
+.clicksThrough {
   cursor: pointer;
 }
 
@@ -34,7 +35,7 @@
  * is misleading. Unset the pointer for that case here.
  * See also: https://github.com/fullcalendar/fullcalendar/issues/8071#issuecomment-6085650613
  */
-.event:not(.clickable) {
+.event:not(.clickable, .clicksThrough) {
   cursor: default;
 }
 

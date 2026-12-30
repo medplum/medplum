@@ -84,6 +84,17 @@ export function overlapsAny(range: DateTimeRange, others: readonly DateTimeRange
 }
 
 /**
+ * Finds the row of the time grid holding an instant, which is what a click there selects.
+ * @param instant - The instant, on a whole minute.
+ * @returns The row's start and end.
+ */
+export function getGridRow(instant: Date): DateTimeRange {
+  // Counted back from the instant rather than set by the clock, which reads the same twice when it goes back an hour.
+  const start = instant.getTime() - (instant.getMinutes() % SLOT_DURATION_MINUTES) * 60_000;
+  return { start: new Date(start), end: new Date(start + SLOT_DURATION_MINUTES * 60_000) };
+}
+
+/**
  * Cuts ranges at each local midnight they cross, into one piece per day.
  * @param ranges - The ranges to cut.
  * @returns The pieces, in order.
