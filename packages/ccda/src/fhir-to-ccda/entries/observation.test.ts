@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createReference } from '@medplum/core';
+import { createReference, UCUM } from '@medplum/core';
 import type { Bundle, Observation, Patient } from '@medplum/fhirtypes';
 import {
   OID_ASSESSMENT_SCALE_OBSERVATION,
@@ -556,6 +556,8 @@ describe('observation entry functions', () => {
         valueQuantity: {
           value: 120,
           unit: 'mmHg',
+          system: UCUM,
+          code: 'mm[Hg]',
         },
         extension: [
           {
@@ -570,7 +572,7 @@ describe('observation entry functions', () => {
       expect(result).toBeDefined();
       expect(result.code?.['@_code']).toBe('8480-6');
       expect(result.code?.['@_displayName']).toBe('Systolic blood pressure');
-      expect(result.value).toBeDefined();
+      expect(result.value).toEqual({ '@_xsi:type': 'PQ', '@_value': '120', '@_unit': 'mm[Hg]' });
       expect(result.text?.reference?.['@_value']).toBe('#component-text');
     });
 
@@ -989,6 +991,19 @@ describe('observation entry functions', () => {
       });
     });
 
+    test.each([
+      { system: UCUM, code: 'mm[Hg]', unit: 'mmHg', expected: 'mm[Hg]' },
+      { system: UCUM, code: 'mm[Hg]', unit: undefined, expected: 'mm[Hg]' },
+      { system: 'urn:example', code: 'other', unit: 'mmHg', expected: 'mmHg' },
+      { system: undefined, code: 'other', unit: 'mmHg', expected: 'mmHg' },
+      { system: UCUM, code: undefined, unit: 'mmHg', expected: 'mmHg' },
+      { system: UCUM, code: '', unit: 'mmHg', expected: 'mmHg' },
+    ])('should map quantity unit for system=$system, code=$code, unit=$unit', ({ system, code, unit, expected }) => {
+      const result = mapObservationValue({ code: {}, valueQuantity: { value: 120, system, code, unit } });
+
+      expect(result).toEqual({ '@_xsi:type': 'PQ', '@_value': '120', '@_unit': expected });
+    });
+
     test('should map valueCodeableConcept', () => {
       const observation: Observation = {
         resourceType: 'Observation',
@@ -1133,6 +1148,19 @@ describe('observation entry functions', () => {
         '@_xsi:type': 'IVL_PQ',
         low: { '@_value': '60', '@_unit': 'bpm' },
         high: { '@_value': '100', '@_unit': 'bpm' },
+      });
+    });
+
+    test('should use UCUM codes for both reference range bounds', () => {
+      const result = mapReferenceRange({
+        low: { value: 0, system: UCUM, code: 'mm[Hg]' },
+        high: { value: 140, system: UCUM, code: 'mm[Hg]', unit: 'mmHg' },
+      });
+
+      expect(result?.observationRange?.value).toEqual({
+        '@_xsi:type': 'IVL_PQ',
+        low: { '@_value': '0', '@_unit': 'mm[Hg]' },
+        high: { '@_value': '140', '@_unit': 'mm[Hg]' },
       });
     });
 
