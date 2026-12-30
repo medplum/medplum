@@ -212,7 +212,7 @@ export interface BookingDraft {
   readonly durationResetTo: number | undefined;
   /** What a typed time runs into. */
   readonly conflicts: readonly BookingConflict[];
-  /** Whether the draft holds answers beyond the ones it opened with. */
+  /** Whether the draft holds answers beyond the ones it opened with, other than its service facility. */
   readonly dirty: boolean;
   /** Changes the site, dropping the actors, the chosen time, and a visit type it does not offer. */
   readonly setServiceFacility: (serviceFacility: WithId<Location> | undefined) => void;
@@ -310,7 +310,7 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
   const [pickCount, setPickCount] = useState(0);
   const [proposalCount, setProposalCount] = useState(0);
   const [resetCount, setResetCount] = useState(0);
-  const [initial, setInitial] = useState({ serviceFacility, service, selections });
+  const [initial, setInitial] = useState({ service, selections });
 
   const manual = chosen !== undefined && chosen === manualChoice;
   // A time picked from the search fills the fields, so adjusting it starts from there.
@@ -426,8 +426,8 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
 
   const chosenActors = useMemo(() => getAppointmentActors(chosen, actorResources), [chosen, actorResources]);
 
+  // The service facility doesn't count: the workspace's calendar filters keep it once the pane closes.
   const dirty =
-    serviceFacility !== initial.serviceFacility ||
     service !== initial.service ||
     !deepEquals(selections, initial.selections) ||
     occurrenceCount !== 1 ||
@@ -693,7 +693,6 @@ export function useBookingDraft(options: BookingDraftOptions): BookingDraft {
     setService(defaults.defaultService);
     setSelections(nextSelections);
     setInitial({
-      serviceFacility: defaults.defaultServiceFacility,
       service: defaults.defaultService,
       selections: nextSelections,
     });
