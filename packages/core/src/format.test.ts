@@ -362,6 +362,7 @@ test('Format timing ranges', () => {
   expect(formatTiming({ repeat: { frequency: 1, frequencyMax: 2, period: 1, periodUnit: 'd' } })).toStrictEqual(
     '1-2 times per day'
   );
+  expect(formatTiming({ repeat: { frequencyMax: 3, period: 1, periodUnit: 'd' } })).toStrictEqual('1-3 times per day');
   expect(
     formatTiming({ repeat: { frequency: 2, frequencyMax: 3, period: 1, periodMax: 2, periodUnit: 'wk' } })
   ).toStrictEqual('2-3 times per 1-2 weeks');
