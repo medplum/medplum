@@ -11,7 +11,7 @@ export interface HastNode {
   position?: { start: { offset?: number } };
 }
 
-export interface FadeWordsOptions {
+interface FadeWordsOptions {
   /** Words starting at or after this offset in the Markdown source get the class. */
   readonly from: number;
   readonly className: string;

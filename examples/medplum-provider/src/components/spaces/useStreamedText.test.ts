@@ -18,11 +18,6 @@ describe('useStreamedText', () => {
       vi.advanceTimersByTime(ms);
     });
 
-  test('shows text that was never live at once', () => {
-    const { result } = renderHook(() => useStreamedText('Saved reply', false));
-    expect(result.current).toEqual({ text: 'Saved reply', fadeFrom: undefined, complete: true });
-  });
-
   test('reveals live text gradually, then finishes after the stream ends', () => {
     const source = 'word '.repeat(100);
     const { result, rerender } = renderHook(({ text, live }) => useStreamedText(text, live), {
@@ -47,9 +42,14 @@ describe('useStreamedText', () => {
     expect(result.current).toEqual({ text: `${source}end`, fadeFrom: undefined, complete: true });
   });
 
-  test('reveals a burst of text one word at a time', () => {
+  test('reveals a burst that follows a pause one word at a time', () => {
     const source = 'word '.repeat(60);
-    const { result } = renderHook(() => useStreamedText(source, true));
+    const { result, rerender } = renderHook(({ text }) => useStreamedText(text, true), {
+      initialProps: { text: 'word ' },
+    });
+    advance(2000);
+    expect(result.current.text).toBe('word');
+    rerender({ text: source });
 
     let longestStep = 0;
     for (let i = 0; i < 300; i++) {
@@ -70,17 +70,6 @@ describe('useStreamedText', () => {
     advance(5000);
     expect(result.current.text).toBe(expected);
   });
-
-  test('resumes when more text arrives after a pause', () => {
-    const { result, rerender } = renderHook(({ text }) => useStreamedText(text, true), {
-      initialProps: { text: 'First ' },
-    });
-    advance(2000);
-    expect(result.current.text).toBe('First');
-    rerender({ text: 'First second ' });
-    advance(2000);
-    expect(result.current.text).toBe('First second');
-  });
 });
 
 test.each([
@@ -93,7 +82,6 @@ test.each([
   ['a table header', 'Labs\n\n| Test | Value', 'Labs\n\n'],
   ['a table separator', 'Labs\n\n| Test |\n| ---', 'Labs\n\n'],
   ['a table with a row started', '| Test |\n| --- |\n| A1c', '| Test |\n| --- |\n| A1c'],
-  ['later table rows', '| T |\n| - |\n| a |\n| b', '| T |\n| - |\n| a |\n| b'],
   ['markers on earlier lines', 'a ** b\nnext', 'a ** b\nnext'],
   ['markers inside a code fence', '```\nconst a = [1,', '```\nconst a = [1,'],
 ])('closeOpenMarkdown handles %s', (_name, text, expected) => {

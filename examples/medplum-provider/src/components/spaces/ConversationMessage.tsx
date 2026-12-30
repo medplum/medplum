@@ -17,7 +17,7 @@ import { useStreamedText } from './useStreamedText';
 
 export interface ConversationMessageProps {
   readonly message: Message;
-  /** Tool replies by the id of the call they answer. */
+  /** Tool replies by the id of the call they answer. Each is shown with its call, not as a row. */
   readonly toolResponses: ReadonlyMap<string, Message>;
   readonly inspector: UseSpaceInspectorResult;
   /** Called when the reply gets taller while its text is revealed. */
@@ -37,7 +37,6 @@ export const ConversationMessage = memo(function ConversationMessage(
   const { message, toolResponses } = props;
 
   if (message.role === 'tool') {
-    // Rendered with the request it answers
     return null;
   }
 
@@ -205,20 +204,18 @@ function ToolCall({ toolCall, response }: ToolCallProps): JSX.Element {
               {expanded ? '▲' : '▼'}
             </Text>
           </Group>
-          <Collapse in={expanded}>{opened && <ToolResponse content={response.content ?? ''} />}</Collapse>
+          <Collapse in={expanded}>
+            {opened && (
+              <Code block className={classes.toolResponseCode}>
+                {formatJson(response.content ?? '')}
+              </Code>
+            )}
+          </Collapse>
         </>
       )}
     </Stack>
   );
 }
-
-const ToolResponse = memo(function ToolResponse({ content }: { readonly content: string }): JSX.Element {
-  return (
-    <Code block className={classes.toolResponseCode}>
-      {formatJson(content)}
-    </Code>
-  );
-});
 
 function PatientContextBubble({ patient }: { readonly patient: Patient | Reference<Patient> }): JSX.Element {
   const [resource] = useResource(patient);

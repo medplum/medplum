@@ -18,7 +18,7 @@ const LONG_WORD_STEP = 8;
 const MIN_WORD_COST = 4;
 const MAX_WORD_COST = 10;
 
-export interface StreamedText {
+interface StreamedText {
   /** The text to show now. */
   readonly text: string;
   /** Words from this offset on are new and should fade in. Undefined when nothing is animating. */
@@ -29,7 +29,8 @@ export interface StreamedText {
 
 /**
  * Reveals text at a steady pace while it streams in, and finishes revealing it after the stream
- * ends. Text that was not live when the component mounted is shown at once.
+ * ends. Text that was not live when the component mounted is shown at once. Renders once per word,
+ * not once per frame, so parsing Markdown keeps up on long replies.
  * @param source - All the text received so far.
  * @param live - True while more text may arrive.
  * @returns The text to show.
@@ -38,7 +39,6 @@ export function useStreamedText(source: string, live: boolean): StreamedText {
   const [animated] = useState(live);
   const [revealed, setRevealed] = useState({ text: '', settled: 0 });
   const inputRef = useRef({ source, live });
-  const pacingRef = useRef({ shown: 0, budget: 0, speed: MIN_SPEED_LIVE });
 
   useEffect(() => {
     inputRef.current = { source, live };
@@ -50,10 +50,12 @@ export function useStreamedText(source: string, live: boolean): StreamedText {
     if (!running) {
       return undefined;
     }
-    const pacing = pacingRef.current;
     const history: { time: number; shown: number }[] = [];
     let last: number | undefined;
-    let settled: number | undefined;
+    let shown = 0;
+    let settled = 0;
+    let budget = 0;
+    let speed = MIN_SPEED_LIVE;
 
     const tick = (now: number): void => {
       frame = requestAnimationFrame(tick);
@@ -61,35 +63,29 @@ export function useStreamedText(source: string, live: boolean): StreamedText {
       const elapsed = now - (last ?? now);
       last = now;
 
-      const remaining = Math.max(0, input.source.length - pacing.shown);
-      const target = Math.max(input.live ? MIN_SPEED_LIVE : MIN_SPEED_DONE, remaining / BUFFER_MS);
-      pacing.speed += (target - pacing.speed) * (1 - Math.exp(-elapsed / SPEED_EASE_MS));
-      pacing.budget += elapsed * pacing.speed;
+      const target = Math.max(input.live ? MIN_SPEED_LIVE : MIN_SPEED_DONE, (input.source.length - shown) / BUFFER_MS);
+      speed += (target - speed) * (1 - Math.exp(-elapsed / SPEED_EASE_MS));
+      budget += elapsed * speed;
 
-      let word = nextWord(input.source, pacing.shown, input.live);
-      while (word && pacing.budget >= word.cost) {
-        pacing.budget -= word.cost;
-        pacing.shown = word.end;
-        history.push({ time: now, shown: word.end });
-        word = nextWord(input.source, pacing.shown, input.live);
+      let word = nextWord(input.source, shown, input.live);
+      while (word && budget >= word.cost) {
+        budget -= word.cost;
+        shown = word.end;
+        history.push({ time: now, shown });
+        word = nextWord(input.source, shown, input.live);
       }
       if (!word) {
-        pacing.budget = 0;
+        budget = 0;
       }
 
       const allShown = !input.live && !word;
-      const text = allShown ? input.source : closeOpenMarkdown(input.source.slice(0, pacing.shown));
+      const text = allShown ? input.source : closeOpenMarkdown(input.source.slice(0, shown));
       while (history.length > 0 && now - history[0].time >= FADE_MS) {
-        settled = history.shift()?.shown;
+        settled = history.shift()?.shown ?? settled;
       }
-      // Renders once per word, not once per frame, so parsing Markdown keeps up on long replies
-      setRevealed((prev) => {
-        const finished = allShown && history.length === 0;
-        if (prev.text === text && !finished) {
-          return prev;
-        }
-        return { text, settled: finished ? text.length : (settled ?? prev.settled) };
-      });
+      const finished = allShown && history.length === 0;
+      const next = { text, settled: finished ? text.length : settled };
+      setRevealed((prev) => (prev.text === text && !finished ? prev : next));
     };
     let frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);

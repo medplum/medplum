@@ -19,8 +19,12 @@ export interface ConversationPaneProps extends Omit<
   onAdd?: () => void;
 }
 
-// One conversation's chat, composer and side panels. Mounted with key={conversationKey}, so a
-// change of conversation starts from fresh view state.
+/**
+ * One conversation's chat, composer and side panels. Mounted with key={conversationKey}, so a
+ * change of conversation starts from fresh view state.
+ * @param props - The conversation and the sidebar controls.
+ * @returns The conversation view.
+ */
 export function ConversationPane(props: ConversationPaneProps): JSX.Element {
   const { streamingComponentCode, generatedComponent, sidebarOpen, onShowSidebar, onAdd } = props;
   const generating = streamingComponentCode !== undefined;

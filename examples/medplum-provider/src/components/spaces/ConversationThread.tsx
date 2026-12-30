@@ -23,7 +23,7 @@ export interface ConversationThreadProps extends Pick<
  * The scrolling message list. It stays pinned to the bottom until the user scrolls up.
  *
  * The reply being streamed takes the key its finished message will have, so finishing updates
- * that row in place instead of mounting a new one.
+ * that row in place instead of mounting a new one. Both must be in one array for keys to match.
  * @param props - The conversation state and the inspector the message cards open.
  * @returns The message list, or the welcome message before anything is sent.
  */
@@ -41,7 +41,6 @@ export function ConversationThread(props: ConversationThreadProps): JSX.Element 
 
   useEffect(followBottom, [followBottom, messages, hasStarted, status, currentFhirRequest, generating]);
 
-  // Scroll again after a send finishes to show resources
   useEffect(() => {
     if (!hasStarted || status !== 'idle') {
       return undefined;
@@ -51,17 +50,12 @@ export function ConversationThread(props: ConversationThreadProps): JSX.Element 
   }, [status, hasStarted, followBottom]);
 
   const scrollToBottom = (): void => {
-    const viewport = viewportRef.current;
-    if (viewport) {
-      viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' });
-    }
+    viewportRef.current?.scrollTo({ top: viewportRef.current.scrollHeight, behavior: 'smooth' });
     repin();
   };
 
   const visibleMessages = messages.filter((m) => m.role !== 'system');
 
-  // Map each tool response to the tool call that produced it, so each request can
-  // be rendered together with its matching response.
   const toolResponses = useMemo(() => {
     const map = new Map<string, Message>();
     for (const message of messages) {
@@ -77,7 +71,6 @@ export function ConversationThread(props: ConversationThreadProps): JSX.Element 
     <ConversationMessage key={index} message={message} {...shared} />
   ));
   if (sending) {
-    // Must be in the same array as the messages for React to match the keys
     rows.push(
       <ConversationMessage
         key={visibleMessages.length}

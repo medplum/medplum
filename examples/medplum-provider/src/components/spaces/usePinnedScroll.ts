@@ -20,7 +20,8 @@ export interface UsePinnedScrollResult {
 }
 
 /**
- * Keeps a scroll area at the bottom as its content grows, until the user scrolls up.
+ * Keeps a scroll area at the bottom as its content grows, until the user scrolls up. The glide
+ * tracks its own position: browsers may round scrollTop, which would stall the last pixels.
  * @param viewportRef - The scrolling element.
  * @returns Whether the view is pinned, and the actions that move or pin it.
  */
@@ -51,17 +52,16 @@ export function usePinnedScroll(viewportRef: RefObject<HTMLDivElement | null>): 
       return;
     }
     const getBottom = (): number => viewport.scrollHeight - viewport.clientHeight;
-    if (reduceMotion || getBottom() - viewport.scrollTop > viewport.clientHeight) {
+    let top = viewport.scrollTop;
+    const gap = getBottom() - top;
+    if (gap < 1) {
+      return;
+    }
+    if (reduceMotion || gap > viewport.clientHeight) {
       viewport.scrollTo({ top: viewport.scrollHeight, behavior: 'auto' });
       return;
     }
 
-    if (getBottom() - viewport.scrollTop < 1) {
-      return;
-    }
-
-    // Tracked here because the browser may round scrollTop, which would stall the last pixels
-    let top = viewport.scrollTop;
     let last: number | undefined;
     const glide = (now: number): void => {
       const elapsed = now - (last ?? now);
