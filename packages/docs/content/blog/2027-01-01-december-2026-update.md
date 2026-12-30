@@ -28,7 +28,7 @@ This is an intense time for security across healthcare and the wider software ec
 
 - **Run the Security Health Check**: Project admins will find a new **Security Health Check** tab in the [project admin page](https://app.medplum.com/admin/security). It reviews the project and lists findings by severity, for example: client applications with no access policy or no IP restriction, client secrets that have not been rotated in 180 days, patients with no access policy or a wildcard one, members with no access policy, a high number of staff who are project admins, staff accounts on public email addresses, and staff email domains that are not locked with the `allowedPractitionerEmailDomain` project setting. The last report is saved, so you can work through the findings and run it again
 - **Give every membership an access policy**: [Access policies](/docs/access/access-policies) allow you to ensure that minimal access is given to applications and staff members. It is crucial that all memberships have the appropriate low scoped policy
-- **Lock down and rotate client credentials**: A new guide to [server-to-server communication](/docs/auth/server-to-server-communication) covers the recommended setup for API clients, and the [IP access rules](/docs/access/ip-access-rules) page now explains how to restrict a client to known addresses. We recommend both for every `ClientApplication` that runs on infrastructure you control. [mTLS](/docs/auth/mtls) and [post-quantum](/blog/post-quantum-cryptography) configurations are strongly preferred, and we recommend that you start upgrading immediately
+- **Lock down and rotate client credentials**: A new guide to [server-to-server communication](/docs/auth/server-to-server-communication) covers the recommended setup for API clients, and the [IP access rules](/docs/access/ip-access-rules) page now explains how to restrict a client to known addresses. We recommend both for every `ClientApplication` that runs on infrastructure you control. For client authentication, we recommend mTLS, and the [mTLS guide](/docs/auth/mtls) walks through certificates, `ClientApplication` configuration, and load balancer setup. Make sure your integrations support TLS 1.3 and use current runtimes and libraries that support [post-quantum cryptography](/blog/post-quantum-cryptography)
 - **Read the Shared Responsibility Model**: The [Shared Responsibility Model](/docs/compliance/shared-responsibility-model) page describes what Medplum operates and what you configure, for Medplum Cloud, self-hosted Enterprise, and self-hosted Community
 - **If you self-host, stay current**: Releases carry security fixes. v5.3.1 is the current release, and the [versions policy](/docs/compliance/versions) describes how to upgrade one minor version at a time
 
@@ -36,7 +36,7 @@ _If you have questions, please reach out to your FDE, contact us on [Discord](ht
 
 ### Also new this month
 
-- **Server-issued state for external sign-in**: The SDK and React components start an external identity provider login through a new `/auth/external/start` endpoint. The server issues a single-use `state` and, when the provider uses PKCE, keeps the code verifier and sends only the challenge. Upgrading `@medplum/core` and `@medplum/react` picks this up
+- **Server-issued state for external sign-in**: The SDK and React components start an external identity provider login through a new `/auth/external/start` endpoint. The server issues a single-use `state` and, when the provider uses PKCE, keeps the code verifier and sends only the challenge. Upgrade `@medplum/core` and `@medplum/react` to v5.2.21 or later. Self-hosted deployments also need Medplum Server v5.2.19 or later
 - **Multiple audiences per identity provider**: `IdentityProvider.audiences` accepts several audience values, for resource servers that have more than one identifier, such as CDS Hooks services. The single `audience` field still works and is deprecated
 - **Microsoft Entra object IDs**: External logins can be matched on the Entra `oid` claim, which is the same across app registrations, so users can be [provisioned by external ID](/docs/user-management/external-ids#microsoft-entra-id) before they first sign in ([Maddy Li](https://github.com/maddyli))
 - **Default access policies**: The default `Patient` and `RelatedPerson` policies are more specific about `Communication` updates and about `Patient` references on clinical resources ([Philip Knott](https://github.com/Filupnot)), and the project owner receives the default Admin access policy ([Ian Plunkett](https://github.com/ianplunkett))
@@ -47,7 +47,7 @@ _If you have questions, please reach out to your FDE, contact us on [Discord](ht
 
 <img src="https://github.com/mattlong.png" alt="Matt Long" width="50" height="50" style="border-radius: 50%" /> **[Matt Long](https://github.com/mattlong)**, <img src="https://github.com/ThatOneBro.png" alt="Derrick Farris" width="50" height="50" style="border-radius: 50%" /> **[Derrick Farris](https://github.com/ThatOneBro)**, <img src="https://github.com/mattwiller.png" alt="Matt Willer" width="50" height="50" style="border-radius: 50%" /> **[Matt Willer](https://github.com/mattwiller)**, and <img src="https://github.com/noahsilas.png" alt="Noah Silas" width="50" height="50" style="border-radius: 50%" /> **[Noah Silas](https://github.com/noahsilas)**
 
-v5.3.0 logs a warning for each thing Medplum v6 will change, so the server logs are the place to find out what applies to you before upgrading. The changes below have merged for v6:
+v5.3.0 adds server warnings for several upcoming breaking changes. If you self-host, check your logs and review the changes below before upgrading to v6. These changes have merged for v6:
 
 - **Linked projects**: A shared `Project` that omits `exportedResourceType` exports no resource types in v6. v5.3 logs a warning when a linked project relies on the old default, and the [Projects](/docs/access/projects#exported-resource-types-v6) page describes how to find affected projects
 - **Patient default access policy**: `Project.defaultPatientAccessPolicy` is removed. v5.3.0 migrates existing values into the `Patient` entry of `Project.defaultAccessPolicies`
@@ -64,7 +64,7 @@ v5.3.0 logs a warning for each thing Medplum v6 will change, so the server logs 
 <img src="https://github.com/Filupnot.png" alt="Philip Knott" width="50" height="50" style="border-radius: 50%" /> **[Philip Knott](https://github.com/Filupnot)** and <img src="https://github.com/noahsilas.png" alt="Noah Silas" width="50" height="50" style="border-radius: 50%" /> **[Noah Silas](https://github.com/noahsilas)**
 
 - **Booking beside the calendar**: The booking pane is docked beside the calendar and open at launch, in place of a drawer. Its time search follows the period the calendar shows, and the form's facility, visit type, and providers decide which calendars are displayed. See the [scheduling components](/docs/scheduling/react-components)
-- **Shading where a booking could go**: While booking, the calendar shades the visit type's hours, then the times the search offers once a provider is named, in the visit type's color. The time under the pointer is previewed as a draft, and clicking the shading picks that time to the minute
+- **Shading where a booking could go**: Once you select a provider, the calendar highlights available times in the visit type's color. Hover to preview an appointment and click to select a start time
 - **Rescheduling on the calendar**: Moving a visit works the way booking does, with the same shading, preview, and click to pick. The visit stays drawn where it is and the new time is drawn as a draft labeled "Moving to"
 - **Filtering by several facilities and visit types**: The Service Facility and Visit Type filters each hold any number of values
 - **Edits that do not overwrite each other**: Saving an appointment's details checks that it has not changed since it was opened, shows a conflict alert when it has, and the `Appointment` instance operations honor `If-Match`
@@ -87,7 +87,7 @@ v5.3.0 logs a warning for each thing Medplum v6 will change, so the server logs 
 
 <img src="https://github.com/codyebberson.png" alt="Cody Ebberson" width="50" height="50" style="border-radius: 50%" /> **[Cody Ebberson](https://github.com/codyebberson)**, <img src="https://github.com/mattwiller.png" alt="Matt Willer" width="50" height="50" style="border-radius: 50%" /> **[Matt Willer](https://github.com/mattwiller)**, and <img src="https://github.com/ThatOneBro.png" alt="Derrick Farris" width="50" height="50" style="border-radius: 50%" /> **[Derrick Farris](https://github.com/ThatOneBro)**
 
-- **[AI gateway](/docs/ai/ai-gateway)**: A new endpoint accepts the Anthropic Messages API, authenticates with a Medplum access token, and forwards requests to Anthropic models on AWS Bedrock, including streamed responses. It is enabled per project with the `ai-gateway` feature ([David Yanez](https://github.com/techdavidy))
+- **[AI gateway](/docs/ai/ai-gateway)**: The new AI gateway supports the Anthropic Messages and OpenAI Chat Completions APIs using a Medplum access token. Requests go to the project's configured AI provider, with support for streaming responses. The gateway requires the `ai` project feature ([David Yanez](https://github.com/techdavidy))
 - **[DICOMweb](/docs/dicom/dicomweb-api) retrieval**: WADO-RS retrieves a study, series, or instance as stored. SMART `ImagingStudy` scopes grant DICOMweb retrieval, the SMART configuration advertises SMART Imaging Access, and QIDO-RS matching keys apply to study and series search
 - **FHIRPath**: `repeat`, `children`, `descendants`, more string functions, date arithmetic, `sort`, and `aggregate` are implemented, and quantities convert between UCUM units when compared or combined. Quantities with units that cannot be compared now evaluate to empty. Parsing and evaluation are also faster
 - **Retries for Bot subscriptions**: A `Subscription` that targets a Bot honors [`subscription-max-attempts`](/docs/subscriptions/subscription-extensions#retry-policy), counted the same way as for rest-hooks ([Darren Eam](https://github.com/deam65))
@@ -113,7 +113,7 @@ v5.3.0 logs a warning for each thing Medplum v6 will change, so the server logs 
 
 - **Document intake**: `$aws-textract` outputs are linked to their source document and labeled by the tool that produced them, so a consumer can tell which document an output came from
 - **Provider lookup**: The NPPES lookup returns a FHIR `Bundle` of `Practitioner` and `PractitionerRole` resources, with NPI, name, practice address, and specialties, in place of raw JSON
-- **E-prescribing**: Medication checkout decodes replaced items, and the ScriptSure guides cover linking a provider and how patient sync treats medications once they end
+- **E-prescribing**: The SDK now identifies prescription drafts that have changed since they were first queued. Updated guides cover linking prescriber accounts and syncing discontinued medications
 - **CDS Hooks**: A Bot's CDS service can declare the CDS Hooks extension object ([Cody Ebberson](https://github.com/codyebberson))
 
 ## Documentation
@@ -207,7 +207,7 @@ In January we published the [2026 roadmap](/blog/2026-roadmap). Here is where ea
 
 ## Looking Ahead
 
-January is a good month to run the [Security Health Check](https://app.medplum.com/admin/security) and to read your server logs for v6 warnings. If the health check lists a finding you are not sure how to resolve, or it misses something you expected it to catch, we would like to hear about it.
+January is a good month to run the [Security Health Check](https://app.medplum.com/admin/security) and to review the [changes coming in v6](#getting-ready-for-v6). If the health check lists a finding you are not sure how to resolve, or it misses something you expected it to catch, we would like to hear about it.
 
 If you are in San Francisco for JPM, [join us at the office on January 11](https://luma.com/huyjkyip). Upcoming events are on the [events calendar](/blog/events-calendar).
 
