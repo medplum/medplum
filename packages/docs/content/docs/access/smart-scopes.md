@@ -40,6 +40,7 @@ Medplum supports the following scopes.
 Scopes grant read, write, search and update access to specific resources, here are some examples of scopes and what they grant access to.
 
 - `scope=patient/Observation.r`: the user is allowed to read Observation resources for a specific patient
+- `scope=patient/Observation.rs?category=laboratory`: the user is allowed to read and search only Observation resources in the `laboratory` category for a specific patient
 - `scope=user/Encounter.cu`: the user is allowed to write (create and update) Encounter resources
 - `scope=user/*.rs`: the user is allowed to read and search any type of resource
 - `scope=user/*.cu`: the user is allowed to write (create and update) any type of resource
@@ -57,6 +58,10 @@ Each permission letter grants exactly its FHIR interactions, within what the use
 | `s`    | search               |
 
 `write` is equivalent to `cud`, and `read` to `rs`. Without `r`, write and delete responses omit fields copied from the stored version and internal `meta` fields, even with `X-Medplum: extended`. `PATCH` also requires `r`, because its response and failing JSON Patch `test` operations disclose the stored resource. Conditional create, update and delete search for the target, so they also require `s`.
+
+To limit a scope to matching resources, add search parameters after `?`. Each one must be a [`token` search parameter](/docs/search/basic-search#token) defined for the scope's resource type, such as `category` or `code` for `Observation`. Other parameter types (such as `birthdate` or `subject`), [modifiers](/docs/search/basic-search#search-modifiers) (such as `code:text`), chained parameters, `_filter`, `_has`, `_deleted`, and any parameter on a wildcard scope such as `user/*.rs` are not supported.
+
+Signing in or requesting a client credentials token with an unsupported parameter fails with `400 Bad Request` and `Unsupported search parameter in SMART scope`. API requests with an existing token that has such a scope also fail with `400 Bad Request`, and the `diagnostics` field of the response gives this reason. Refreshing the token keeps the same scope, so sign in again or request a new token with a supported scope.
 
 Wildcard scopes such as `user/*.rs` do not include the [project admin resource types](/docs/access/admin), such as `Project`, `ProjectMembership`, `User` and `AccessPolicy`. A project admin's token reaches those types only through scopes that name them, such as `user/ProjectMembership.rs`. Super admin logins cannot use `patient/`, `user/` or `system/` scopes or a SMART App Launch.
 
