@@ -25,8 +25,10 @@ export type DefaultAccessPolicyProfileType = ProjectDefaultAccessPolicies['profi
 /** Content of a default access policy, before it is saved to a project. */
 export type DefaultAccessPolicy = Pick<AccessPolicy, 'name' | 'compartment' | 'resource'>;
 
-const CLIENT_SECRET_FIELDS = ['secret', 'retiringSecret'];
+// `identityProvider` holds the credentials for an external login provider, so the whole element is hidden
+const CLIENT_SECRET_FIELDS = ['secret', 'retiringSecret', 'identityProvider'];
 const ENDPOINT_SECRET_FIELDS = ['header'];
+const SHARED_LINK_SECRET_FIELDS = ['passcodeHash'];
 const SUBSCRIPTION_SECRET_FIELDS = ['channel.header'];
 /**
  * Delivery settings on a subscription the user does not administer. `extension` configures delivery, including
@@ -48,6 +50,32 @@ const PRACTITIONER_READONLY_RESOURCE_TYPES: ResourceType[] = [
   'StructureDefinition',
   'CodeSystem',
 ];
+
+const VERSION_INTERACTIONS: AccessPolicyInteraction[] = [
+  AccessPolicyInteraction.HISTORY,
+  AccessPolicyInteraction.VREAD,
+];
+
+/**
+ * Limits entries to the current version of each resource. An entry without `interaction` grants every interaction
+ * its `readonly` flag allows, so each entry gets an explicit list, which replaces the flag.
+ * @param entries - The access policy entries.
+ * @returns The entries, without the interactions that read previous versions.
+ */
+function currentVersionOnly(entries: AccessPolicyResource[]): AccessPolicyResource[] {
+  const result: AccessPolicyResource[] = [];
+  for (const { readonly, ...entry } of entries) {
+    const granted = entry.interaction ?? (readonly ? readInteractions : Object.values(AccessPolicyInteraction));
+    const interaction: AccessPolicyInteraction[] = [];
+    for (const candidate of granted) {
+      if (!VERSION_INTERACTIONS.includes(candidate)) {
+        interaction.push(candidate);
+      }
+    }
+    result.push({ ...entry, interaction });
+  }
+  return result;
+}
 
 function fhirPath(expression: string): Expression {
   return { language: 'text/fhirpath', expression };
@@ -167,7 +195,8 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
     // Agent, Endpoint and Subscription configure delivery out of the project rather than hold clinical data:
     // the subscription worker sends rest-hook notifications without applying the author's access policy, and
     // Agent `$upgrade` and `$reload-config` act on the on-site agent. Front-line users read them, admins set them.
-    resource: [
+    // Front-line users work with the current version of a resource; version history is for admins.
+    resource: currentVersionOnly([
       // `useSubscription` creates and deletes these as the user. Unlike rest-hooks, their notifications apply the
       // author's access policy, and the caller sets its own extensions, such as the supported interactions.
       {
@@ -189,17 +218,21 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
           ClientApplication: CLIENT_SECRET_FIELDS,
           // Outbound credentials on a delivery channel, e.g. an `Authorization: Bearer` header
           Endpoint: ENDPOINT_SECRET_FIELDS,
+          SmartHealthLink: SHARED_LINK_SECRET_FIELDS,
           Subscription: MANAGED_SUBSCRIPTION_SECRET_FIELDS,
         },
       }),
-    ],
+    ]),
   }),
   Bot: () => ({
     name: 'Default Bot Access Policy',
     resource: writableExcept({
       readonly: ['AccessPolicy', 'Bot', 'ClientApplication'],
       createOnly: CREATE_ONLY_RESOURCE_TYPES,
-      hiddenFields: { ClientApplication: CLIENT_SECRET_FIELDS },
+      hiddenFields: {
+        ClientApplication: CLIENT_SECRET_FIELDS,
+        SmartHealthLink: SHARED_LINK_SECRET_FIELDS,
+      },
     }),
   }),
   ClientApplication: () => ({
@@ -207,7 +240,10 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
     resource: writableExcept({
       readonly: ['AccessPolicy', 'Bot', 'ClientApplication'],
       createOnly: CREATE_ONLY_RESOURCE_TYPES,
-      hiddenFields: { ClientApplication: CLIENT_SECRET_FIELDS },
+      hiddenFields: {
+        ClientApplication: CLIENT_SECRET_FIELDS,
+        SmartHealthLink: SHARED_LINK_SECRET_FIELDS,
+      },
     }),
   }),
 };

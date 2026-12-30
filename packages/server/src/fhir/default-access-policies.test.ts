@@ -128,6 +128,32 @@ describe('Default access policies', () => {
     }
   });
 
+  // Whether a profile type that can read a resource type can also read its previous versions
+  const expectedVersionAccess: Record<DefaultAccessPolicyProfileType, boolean> = {
+    Patient: true,
+    RelatedPerson: true,
+    Admin: true,
+    Practitioner: false,
+    Bot: true,
+    ClientApplication: true,
+  };
+
+  test.each(Object.entries(expectedVersionAccess))('%s default previous version access', (profileType, expected) => {
+    const policy = buildPolicy(profileType as DefaultAccessPolicyProfileType);
+    for (const resourceType of getResourceTypes()) {
+      if (!accessPolicySupportsInteraction(policy, AccessPolicyInteraction.READ, resourceType)) {
+        continue;
+      }
+      for (const interaction of [AccessPolicyInteraction.HISTORY, AccessPolicyInteraction.VREAD]) {
+        expect([
+          resourceType,
+          interaction,
+          accessPolicySupportsInteraction(policy, interaction, resourceType),
+        ]).toStrictEqual([resourceType, interaction, expected]);
+      }
+    }
+  });
+
   // Intentionally exhaustive instead of partial: changing a hidden field must be reflected here.
   // A resource type may appear more than once, in policy order; the entries are listed in that order.
   const expectedHiddenFields: Record<DefaultAccessPolicyProfileType, [ResourceType, string[]][]> = {
@@ -136,12 +162,19 @@ describe('Default access policies', () => {
     Admin: [],
     Practitioner: [
       ['Subscription', ['channel.header']],
-      ['ClientApplication', ['secret', 'retiringSecret']],
+      ['ClientApplication', ['secret', 'retiringSecret', 'identityProvider']],
       ['Endpoint', ['header']],
+      ['SmartHealthLink', ['passcodeHash']],
       ['Subscription', ['channel.header', 'extension']],
     ],
-    Bot: [['ClientApplication', ['secret', 'retiringSecret']]],
-    ClientApplication: [['ClientApplication', ['secret', 'retiringSecret']]],
+    Bot: [
+      ['ClientApplication', ['secret', 'retiringSecret', 'identityProvider']],
+      ['SmartHealthLink', ['passcodeHash']],
+    ],
+    ClientApplication: [
+      ['ClientApplication', ['secret', 'retiringSecret', 'identityProvider']],
+      ['SmartHealthLink', ['passcodeHash']],
+    ],
   };
 
   test.each(Object.entries(expectedHiddenFields))('%s default hidden fields', (profileType, expected) => {
@@ -151,8 +184,9 @@ describe('Default access policies', () => {
       .map((entry) => [entry.resourceType, entry.hiddenFields]);
     expect(declared).toStrictEqual(expected);
 
-    // Hidden fields come from the first entry matching the interaction, so updates must also match an entry with them,
-    // or new values would be saved over them. Later entries for a type are reached by criteria alone.
+    // Hidden fields come from the first entry matching the interaction, so every interaction that returns the
+    // resource must match an entry with them, and updates must too, or new values would be saved over them.
+    // Later entries for a type are reached by criteria alone.
     const firstEntryFields = new Map<string, string[]>();
     for (const [resourceType, fields] of expected) {
       if (!firstEntryFields.has(resourceType)) {
@@ -160,7 +194,13 @@ describe('Default access policies', () => {
       }
     }
     for (const [resourceType, fields] of firstEntryFields) {
-      for (const interaction of [AccessPolicyInteraction.READ, AccessPolicyInteraction.UPDATE]) {
+      for (const interaction of [
+        AccessPolicyInteraction.READ,
+        AccessPolicyInteraction.VREAD,
+        AccessPolicyInteraction.HISTORY,
+        AccessPolicyInteraction.SEARCH,
+        AccessPolicyInteraction.UPDATE,
+      ]) {
         if (accessPolicySupportsInteraction(policy, interaction, resourceType as ResourceType)) {
           expect([
             resourceType,

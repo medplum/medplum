@@ -2420,6 +2420,10 @@ describe('AccessPolicy', () => {
         extension: [supportedInteraction],
       });
       await expect(repo.updateResource({ ...own, criteria: 'Task' })).resolves.toMatchObject({ criteria: 'Task' });
+      await expect(repo.readHistory('Subscription', own.id)).rejects.toThrow('Forbidden');
+      await expect(repo.readVersion('Subscription', own.id, own.meta?.versionId as string)).rejects.toThrow(
+        'Forbidden'
+      );
       await expect(repo.updateResource({ ...own, channel: restHook.channel })).rejects.toThrow('Forbidden');
       await expect(repo.deleteResource('Subscription', own.id)).resolves.toBeUndefined();
 
