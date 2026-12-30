@@ -118,15 +118,22 @@ function initPoolConfig(config: MedplumDatabaseConfig, applicationName = 'medplu
   };
 }
 
+function logDatabaseConnectionError(err: Error): void {
+  globalLogger.error('Database connection error', err);
+}
+
 function initPool(shardId: string, config: MedplumDatabaseConfig): Pool {
   const pool = new Pool(initPoolConfig(config));
   setConnectionShardId(pool, shardId);
   // 'connect' fires once per new client, before it is handed out by either connect() or query()
   pool.on('connect', (client) => setConnectionShardId(client, shardId));
 
-  pool.on('error', (err) => {
-    globalLogger.error('Database connection error', err);
-  });
+  // pg-pool removes its idle error listener while a client is checked out, so attach one for the
+  // checkout window to prevent socket errors (e.g. ECONNRESET) from becoming uncaught exceptions.
+  pool.on('acquire', (client) => client.on('error', logDatabaseConnectionError));
+  pool.on('release', (_err, client) => client.off('error', logDatabaseConnectionError));
+
+  pool.on('error', logDatabaseConnectionError);
 
   return pool;
 }
