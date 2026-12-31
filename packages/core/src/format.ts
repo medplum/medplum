@@ -548,6 +548,10 @@ export function formatObservationValue(obs: Observation | ObservationComponent |
     result.push(formatQuantity(obs.valueQuantity, getPreservedValuePrecision(obs.valueQuantity)));
   } else if (obs.valueCodeableConcept) {
     result.push(formatCodeableConcept(obs.valueCodeableConcept));
+  } else if (typeof obs.valueInteger === 'number') {
+    result.push(obs.valueInteger.toString());
+  } else if (typeof obs.valueBoolean === 'boolean') {
+    result.push(obs.valueBoolean.toString());
   } else {
     const valueString = ensureString(obs.valueString);
     if (valueString) {
