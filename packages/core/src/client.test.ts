@@ -3153,7 +3153,11 @@ describe('Client', () => {
       await client.search('Patient', 'name=Smith');
       expect(fetch).toHaveBeenCalledTimes(2);
 
-      await client.executeBatch(bundle);
+      await client.executeBatch({
+        resourceType: 'Bundle',
+        type: 'batch',
+        entry: [{ resource: { resourceType: 'Patient' }, request: { method: 'POST', url: 'Patient' } }],
+      });
       await client.search('Patient', 'name=Smith');
       expect(fetch).toHaveBeenCalledTimes(4);
     });
