@@ -48,6 +48,19 @@ describe('usePharmacySearch', () => {
     });
   });
 
+  test('searchPharmacies throws when response contains a non-Organization element', async () => {
+    const medplum = new MockClient();
+    vi.spyOn(medplum, 'executeBot').mockResolvedValue([PHARMACY, { resourceType: 'Patient', id: 'pat-1' }]);
+
+    const { result } = renderHook(() => usePharmacySearch(SEARCH_BOT, ADD_BOT), { wrapper: wrapper(medplum) });
+
+    await act(async () => {
+      await expect(result.current.searchPharmacies({ name: 'Test' })).rejects.toThrow(
+        'Invalid response from pharmacy search'
+      );
+    });
+  });
+
   test('addToFavorites resolves the practice reference for the add bot', async () => {
     const medplum = new MockClient();
     const response: AddPharmacyResponse = { success: true, message: 'ok', organization: PHARMACY };
