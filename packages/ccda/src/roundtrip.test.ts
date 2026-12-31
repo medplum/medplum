@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { stringify } from '@medplum/core';
-import type { AllergyIntolerance, Bundle, Procedure, Resource } from '@medplum/fhirtypes';
+import { stringify, UCUM } from '@medplum/core';
+import type { AllergyIntolerance, Bundle, Observation, Procedure, Resource } from '@medplum/fhirtypes';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { convertCcdaToFhir } from './ccda-to-fhir';
@@ -85,6 +85,30 @@ describe('convertCcdaToFhir', () => {
     const bundle = convertCcdaToFhir(convertXmlToCcda(xml));
     const observation = bundle.entry?.find((e) => e.resource?.resourceType === 'Observation')?.resource;
     expect(observation).toMatchObject({ status: expected });
+  });
+
+  test.each([
+    ['<value xsi:type="REAL" value="1.1"/>', { value: 1.1 }],
+    ['<value xsi:type="REAL" value="7.4" unit="[pH]"/>', { value: 7.4, unit: '[pH]', system: UCUM, code: '[pH]' }],
+    ['<value xsi:type="REAL" nullFlavor="UNK"/>', undefined],
+  ])('should import observation value %s', (valueXml, expected) => {
+    const xml = `<ClinicalDocument xmlns="urn:hl7-org:v3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+      <recordTarget><patientRole><patient><name><given>Test</given></name></patient></patientRole></recordTarget>
+      <component><structuredBody><component><section>
+        <templateId root="${OID_RESULTS_SECTION_ENTRIES_REQUIRED}"/>
+        <entry>
+          <observation classCode="OBS" moodCode="EVN">
+            <templateId root="${OID_RESULT_OBSERVATION}" extension="2015-08-01"/>
+            <code code="6301-6" codeSystem="${OID_LOINC_CODE_SYSTEM}"/>
+            ${valueXml}
+          </observation>
+        </entry>
+      </section></component></structuredBody></component>
+    </ClinicalDocument>`;
+
+    const bundle = convertCcdaToFhir(convertXmlToCcda(xml));
+    const observation = bundle.entry?.find((e) => e.resource?.resourceType === 'Observation')?.resource as Observation;
+    expect(observation.valueQuantity).toEqual(expected);
   });
 
   test('unrecognized act element', () => {
