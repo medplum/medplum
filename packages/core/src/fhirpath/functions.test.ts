@@ -557,7 +557,7 @@ describe('FHIRPath functions', () => {
   });
 
   test('replace', () => {
-    for (const substitution of ['$$', '$&', "$'", '$`']) {
+    for (const substitution of ['$$', '$&', "$'", '$`', '$1']) {
       expect(
         functions.replace(
           context,
