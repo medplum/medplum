@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { CPT, EMPTY, HTTP_HL7_ORG, HTTP_TERMINOLOGY_HL7_ORG, LOINC, NDC, RXNORM, SNOMED } from '@medplum/core';
-import type { CodeableConcept, Coding, Immunization, MedicationRequest } from '@medplum/fhirtypes';
+import type { CodeableConcept, Coding, Immunization, MedicationRequest, Observation } from '@medplum/fhirtypes';
 import {
   OID_ACT_CODE_CODE_SYSTEM,
   OID_ADMINISTRATIVE_GENDER_CODE_SYSTEM,
@@ -682,6 +682,15 @@ export const IMMUNIZATION_STATUS_MAPPER = new EnumMapper<
   { ccdaValue: 'aborted', fhirValue: 'not-done', displayName: 'Aborted' },
   { ccdaValue: 'cancelled', fhirValue: 'not-done', displayName: 'Cancelled' },
   { ccdaValue: 'obsolete', fhirValue: 'not-done', displayName: 'Obsolete' },
+]);
+
+export const RESULT_OBSERVATION_STATUS_MAPPER = new EnumMapper<Observation['status'], string>({}, [
+  { ccdaValue: 'completed', fhirValue: 'final', displayName: 'Completed' },
+  { ccdaValue: 'active', fhirValue: 'registered', displayName: 'Active' },
+  { ccdaValue: 'aborted', fhirValue: 'cancelled', displayName: 'Aborted' },
+  { ccdaValue: 'cancelled', fhirValue: 'cancelled', displayName: 'Cancelled' },
+  { ccdaValue: 'held', fhirValue: 'registered', displayName: 'Held' },
+  { ccdaValue: 'suspended', fhirValue: 'registered', displayName: 'Suspended' },
 ]);
 
 export const ENCOUNTER_STATUS_MAPPER = new EnumMapper({}, [
