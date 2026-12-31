@@ -33,6 +33,17 @@ Before using Subscriptions for intake, messaging, work queues, or migration side
 - **Idempotency:** Use stable identifiers and conditional writes for generated resources. Track external deliveries separately so replaying an event does not duplicate a message, order, or payment.
 - **Failure recovery:** Assign an owner for detecting and recovering failed work. Both external HTTP endpoints and Bot endpoints support a [configurable retry policy](/docs/subscriptions/subscription-extensions#retry-policy) via `subscription-max-attempts`. External HTTP endpoints retry 4 times by default; Bots run once by default unless `subscription-max-attempts` is set (errors thrown before the Bot is invoked may still retry). Test recovery for the endpoint type you use.
 
+## Subscriptions and Access Policies
+
+What a `rest-hook` Subscription delivers depends on the resource type, for both external HTTP endpoints and Bot endpoints:
+
+- **[Project administration resources](/docs/access/admin#project-admin) and `ClientApplication`:** The notification contains only what the Subscription's author can read through the API. These types are `AccessPolicy`, `ClientApplication`, `Cron`, `Package`, `PackageInstallation`, `PackageRelease`, `Project`, `ProjectMembership`, `User`, and `UserSecurityRequest`. If the author cannot read the resource, nothing is sent. Fields hidden from the author are removed.
+- **All other resources:** The `criteria` decide what is delivered. The author's [AccessPolicy](/docs/access/access-policies) is not applied, so give permission to create or update Subscriptions only to trusted users and clients.
+
+The author is the last user or client to write the Subscription, or the user it was written [on behalf of](/docs/auth/on-behalf-of). Access is checked at each delivery, so a Subscription on these types stops delivering when its author loses access, for example when their `ProjectMembership` is deactivated or removed. To restore it, have an active project admin save the Subscription again. A Subscription last written by the server itself, such as by [`$set-accounts`](/docs/api/fhir/operations/set-accounts), delivers what a project admin can read.
+
+WebSocket Subscriptions apply the subscriber's AccessPolicy to every resource type. See [WebSocket Subscriptions](/docs/access/access-policies#websocket-subscriptions-usesubscription-hook) for the policy they need. [Server-scoped Subscriptions](/docs/subscriptions/server-scoped-subscriptions) are not limited by an AccessPolicy.
+
 **Additional Documentation**
 
 - Use the [subscription](/docs/tags/subscription) tag to quickly find all documentation related to Subscriptions

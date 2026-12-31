@@ -689,6 +689,12 @@ To use the [`useSubscription`](/docs/react/use-subscription) hook, users need tw
 
 Add one entry per resource type your application subscribes to.
 
+### Rest-Hook Subscriptions
+
+A policy that can create or update `Subscription` resources lets the user choose what is sent to an external URL or a Bot. For project administration resources and `ClientApplication`, a `rest-hook` Subscription delivers only what its author can read. For all other resources, the Subscription's `criteria` decide, not the author's policy. See [Subscriptions and Access Policies](/docs/subscriptions#subscriptions-and-access-policies).
+
+To let users create only WebSocket Subscriptions, limit the `Subscription` entry with `criteria`, as in the example above.
+
 ### Streamlined linkage and RBAC Control with AccessPolicy.basedOn
 
 In Medplum, users can attach one or more parameterized AccessPolicy resources to their ProjectMembership. During runtime, the Medplum server consolidates these resources into a single enforceable AccessPolicy.  

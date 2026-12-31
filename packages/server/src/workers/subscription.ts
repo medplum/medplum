@@ -64,6 +64,7 @@ import { isAllowedOutboundUrlForQueue, safeFetch } from '../util/url';
 import type { SubEventEntry, SubEventPayload } from '../ws/subscriptions';
 import type { ProjectJobTarget } from './base';
 import { getJobSystemRepo } from './base';
+import { getSubscriptionAuthorView } from './subscription-author';
 import {
   clearSubscriptionFailures,
   getSubscriptionAutoDisableTriggers,
@@ -251,6 +252,7 @@ export function getSubscriptionQueue(): Queue<SubscriptionJobData> | undefined {
  * Currently we log if the `AccessPolicy` is not satisfied only.
  *
  * TODO: Actually prevent notifications for `Subscriptions` where the `AccessPolicy` is not satisfied (for rest-hook subscriptions)
+ * Delivery already does for the types that `getSubscriptionAuthorView` covers.
  *
  * @param resource - The resource to evaluate against the `AccessPolicy`.
  * @param project - The project containing the resource.
@@ -764,7 +766,13 @@ async function deliverSubscriptionJob(job: Job<SubscriptionJobData>, summary: Su
       }
     }
 
-    const versionedResource = await systemRepo.readVersion(resourceType, id, versionId);
+    const storedResource = await systemRepo.readVersion(resourceType, id, versionId);
+    const versionedResource = await getSubscriptionAuthorView(subscription, project, storedResource);
+    if (!versionedResource) {
+      summary.skipReason = 'Subscription author cannot read resource';
+      return;
+    }
+
     // We use the resource with rewritten attachments here since we want subscribers to get the resource with the same attachment URLs
     // They would get if they did a search, so only sign the attachments that the resource's own project can read
     rewrittenResource = versionedResource;
