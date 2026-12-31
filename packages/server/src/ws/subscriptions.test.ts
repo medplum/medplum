@@ -1,7 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { ContentType, OperationOutcomeError, badRequest, getReferenceString, sleep } from '@medplum/core';
+import {
+  ContentType,
+  OperationOutcomeError,
+  badRequest,
+  createReference,
+  forbidden,
+  getReferenceString,
+  sleep,
+} from '@medplum/core';
 import type {
   Binary,
   Bundle,
@@ -12,6 +20,7 @@ import type {
   Patient,
   Project,
   ProjectMembership,
+  Resource,
   Subscription,
   SubscriptionStatus,
 } from '@medplum/fhirtypes';
@@ -23,9 +32,10 @@ import request from 'superwstest';
 import type { Mock } from 'vitest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
-import type { MedplumServerConfig } from '../config/types';
+import type { ServerConfig } from '../config/utils';
 import type * as Constants from '../constants';
 import { WEBSOCKET_SUB_PUBLISH_CHANNEL } from '../constants';
+import { getWsBindingTokenAudience } from '../fhir/operations/getwsbindingtoken';
 import type { Repository, SystemRepository } from '../fhir/repo';
 import type * as FhirRewrite from '../fhir/rewrite';
 import { globalLogger } from '../logger';
@@ -41,7 +51,7 @@ import {
   setActiveSubscription,
 } from '../pubsub';
 import * as redisModule from '../redis';
-import { addTestUser, createTestProject, waitFor, withTestContext } from '../test.setup';
+import { addTestClient, createTestProject, scopeAccessToken, waitFor, withTestContext } from '../test.setup';
 import { findAndExecDispatchJob } from '../workers/test-utils';
 import { cleanupR4SubscriptionResources } from './subscriptions';
 
@@ -60,6 +70,7 @@ vi.mock('../constants', async () => ({
 const wsTestMocks = vi.hoisted(() => ({
   mockRewriteAttachments: false,
   mockGetLoginForAccessToken: false,
+  nextGetLoginForAccessTokenError: undefined as Error | undefined,
 }));
 
 vi.mock('../fhir/rewrite', async (importOriginal) => {
@@ -83,13 +94,18 @@ vi.mock('../oauth/utils', async (importOriginal) => {
       if (wsTestMocks.mockGetLoginForAccessToken) {
         return undefined;
       }
+      const error = wsTestMocks.nextGetLoginForAccessTokenError;
+      if (error) {
+        wsTestMocks.nextGetLoginForAccessTokenError = undefined;
+        throw error;
+      }
       return actual.getLoginForAccessToken(...args);
     },
   };
 });
 
 describe('WebSocket Subscription', () => {
-  let config: MedplumServerConfig;
+  let config: ServerConfig;
   let server: Server;
   let project: WithId<Project>;
   let repo: Repository;
@@ -597,6 +613,173 @@ describe('WebSocket Subscription', () => {
         .expectClosed();
     }));
 
+  test('Rejects binding on a project-scoped URL unless both caller and subscription are in the project', () =>
+    withTestContext(async () => {
+      const subscription = await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'websocket' },
+      });
+      const other = await createTestProject({ withClient: true, withAccessToken: true });
+      const token = await keysModule.generateAccessToken(
+        {
+          login_id: other.login.id,
+          sub: other.client.id,
+          username: other.client.id,
+          profile: getReferenceString(other.client),
+          scope: 'openid',
+          aud: getWsBindingTokenAudience(),
+        },
+        { additionalClaims: { subscription_id: subscription.id, membership_id: other.membership.id } }
+      );
+
+      for (const urlProjectId of [project.id, other.project.id]) {
+        await request(server)
+          .ws(`/projects/${urlProjectId}/ws/subscriptions-r4`)
+          .sendJson({ type: 'bind-with-token', payload: { token } })
+          .expectJson((actual) => {
+            expect(actual).toMatchObject(forbidden);
+          })
+          .close()
+          .expectClosed();
+      }
+    }));
+
+  test('Subscription in a linked project binds on an unscoped URL, but gets no project-scoped token', () =>
+    withTestContext(async () => {
+      const shared = await createTestProject({ project: { exportedResourceType: ['Subscription'] }, withRepo: true });
+      const linking = await createTestProject({
+        project: { features: ['websocket-subscriptions'], link: [{ project: createReference(shared.project) }] },
+        withAccessToken: true,
+      });
+      const subscription = await shared.repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'websocket' },
+      });
+      const path = `/fhir/R4/Subscription/${subscription.id}/$get-ws-binding-token`;
+
+      const scopedRes = await request(server)
+        .get(`/projects/${linking.project.id}${path}`)
+        .set('Authorization', 'Bearer ' + (await scopeAccessToken(linking.accessToken, linking.project.id)));
+      expect(scopedRes).toHaveStatus(403);
+
+      const res = await request(server)
+        .get(path)
+        .set('Authorization', 'Bearer ' + linking.accessToken);
+      expect(res).toHaveStatus(200);
+      const token = (res.body as FhirParameters).parameter?.[0]?.valueString as string;
+
+      await request(server)
+        .ws('/ws/subscriptions-r4')
+        .sendJson({ type: 'bind-with-token', payload: { token } })
+        .expectJson((actual) => {
+          expect(actual).toMatchObject({ entry: [{ resource: { type: 'handshake' } }] });
+        })
+        .close()
+        .expectClosed();
+    }));
+
+  test('Binding on a project-scoped URL is forbidden if the membership is deleted, but not on other errors', () =>
+    withTestContext(async () => {
+      const own = await createTestProject({
+        project: { features: ['websocket-subscriptions'] },
+        withClient: true,
+        withAccessToken: true,
+        withRepo: true,
+      });
+      const subscription = await own.repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'websocket' },
+      });
+      const res = await request(server)
+        .get(`/fhir/R4/Subscription/${subscription.id}/$get-ws-binding-token`)
+        .set('Authorization', 'Bearer ' + own.accessToken);
+      expect(res).toHaveStatus(200);
+      const token = (res.body as FhirParameters).parameter?.[0]?.valueString as string;
+      const errorSpy = vi.spyOn(globalLogger, 'error');
+
+      await request(server)
+        .ws(`/projects/${own.project.id}/ws/subscriptions-r4`)
+        .exec(() => {
+          wsTestMocks.nextGetLoginForAccessTokenError = new Error('Connection terminated');
+        })
+        .sendJson({ type: 'bind-with-token', payload: { token } })
+        .exec(() =>
+          waitFor(async () =>
+            expect(errorSpy).toHaveBeenCalledWith('[WS]: Error while binding with token: Connection terminated')
+          )
+        )
+        // The next message is the pong, so the error was not reported as forbidden
+        .sendJson({ type: 'ping' })
+        .expectJson({ type: 'pong' })
+        .exec(async () => {
+          await own.repo.getSystemRepo().deleteResource('ProjectMembership', own.membership.id);
+        })
+        .sendJson({ type: 'bind-with-token', payload: { token } })
+        .expectJson((actual) => {
+          expect(actual).toMatchObject(forbidden);
+        })
+        .close()
+        .expectClosed();
+      errorSpy.mockRestore();
+    }));
+
+  test('Token requested on a project-scoped URL is limited to that URL', () =>
+    withTestContext(async () => {
+      const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+      const subscription = await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'websocket' },
+      });
+      const res = await request(server)
+        .get(`/projects/${project.id}/fhir/R4/Subscription/${subscription.id}/$get-ws-binding-token`)
+        .set('Authorization', 'Bearer ' + (await scopeAccessToken(accessToken, project.id)));
+      const token = (res.body as FhirParameters).parameter?.[0]?.valueString as string;
+
+      for (const path of ['/ws/subscriptions-r4', `/projects/${randomUUID()}/ws/subscriptions-r4`]) {
+        await request(server)
+          .ws(path)
+          .sendJson({ type: 'bind-with-token', payload: { token } })
+          .expectJson((actual) => {
+            expect(actual).toMatchObject(
+              badRequest('Token is not a WebSocket binding token. Get a new one from $get-ws-binding-token.')
+            );
+          })
+          .close()
+          .expectClosed();
+      }
+
+      await request(server)
+        .ws(`/projects/${project.id}/ws/subscriptions-r4`)
+        .sendJson({ type: 'bind-with-token', payload: { token } })
+        .expectJson((actual) => {
+          expect(actual).toMatchObject({ entry: [{ resource: { type: 'handshake' } }] });
+        })
+        // The token is checked again for each event
+        .exec(async () => {
+          await publish(
+            WEBSOCKET_SUB_PUBLISH_CHANNEL,
+            JSON.stringify({ resource: patient, events: [[subscription.id, { includeResource: true }]] })
+          );
+        })
+        .expectJson((actual) => {
+          expect(actual).toMatchObject({ entry: [{ resource: { type: 'event-notification' } }, {}] });
+        })
+        .close()
+        .expectClosed();
+    }));
+
   test('Should respond with a pong if sent a ping', () =>
     withTestContext(async () => {
       await request(server)
@@ -607,11 +790,11 @@ describe('WebSocket Subscription', () => {
         .expectClosed();
     }));
 
-  test('Receives v1 sub event payload', () =>
+  test('Receives sub event payload', () =>
     withTestContext(async () => {
       const patient = await repo.createResource<Patient>({
         resourceType: 'Patient',
-        name: [{ given: ['V1'], family: 'Test' }],
+        name: [{ given: ['SubEvent'], family: 'Test' }],
       });
 
       const subscription = await repo.createResource<Subscription>({
@@ -644,9 +827,8 @@ describe('WebSocket Subscription', () => {
             await sleep(0);
             subActive = (await isSubscriptionActive(project.id, 'Patient', `Subscription/${subscription.id}`)) === 1;
           }
-          // Publish a v1 payload (array of [resource, subscriptionId, options] tuples)
-          const v1Payload = [[patient, subscription.id, { includeResource: true }]];
-          await publish(WEBSOCKET_SUB_PUBLISH_CHANNEL, JSON.stringify(v1Payload));
+          const payload = { resource: patient, events: [[subscription.id, { includeResource: true }]] };
+          await publish(WEBSOCKET_SUB_PUBLISH_CHANNEL, JSON.stringify(payload));
         })
         .expectJson((msg: Bundle): boolean => {
           if (msg.entry?.[0]?.resource?.resourceType !== 'SubscriptionStatus') {
@@ -663,74 +845,7 @@ describe('WebSocket Subscription', () => {
           if (focus?.reference !== getReferenceString(patient)) {
             return false;
           }
-          // v1 payload with includeResource should include the resource entry
-          const patientEntry = msg.entry?.[1] as BundleEntry<Patient> | undefined;
-          if (patientEntry?.resource?.id !== patient.id) {
-            return false;
-          }
-          return true;
-        })
-        .close()
-        .expectClosed();
-    }));
-
-  test('Receives v2 sub event payload', () =>
-    withTestContext(async () => {
-      const patient = await repo.createResource<Patient>({
-        resourceType: 'Patient',
-        name: [{ given: ['V2'], family: 'Test' }],
-      });
-
-      const subscription = await repo.createResource<Subscription>({
-        resourceType: 'Subscription',
-        reason: 'test',
-        status: 'active',
-        criteria: 'Patient',
-        channel: { type: 'websocket' },
-      });
-
-      const res = await request(server)
-        .get(`/fhir/R4/Subscription/${subscription.id}/$get-ws-binding-token`)
-        .set('Authorization', 'Bearer ' + accessToken);
-
-      const token = (res.body as FhirParameters).parameter?.[0]?.valueString as string;
-
-      await request(server)
-        .ws('/ws/subscriptions-r4')
-        .sendJson({ type: 'bind-with-token', payload: { token } })
-        .expectJson((actual) => {
-          expect(actual).toMatchObject({
-            resourceType: 'Bundle',
-            type: 'history',
-            entry: [{ resource: { resourceType: 'SubscriptionStatus', type: 'handshake' } }],
-          });
-        })
-        .exec(async () => {
-          let subActive = false;
-          while (!subActive) {
-            await sleep(0);
-            subActive = (await isSubscriptionActive(project.id, 'Patient', `Subscription/${subscription.id}`)) === 1;
-          }
-          // Publish a v2 payload ({ resource, events: [[subscriptionId, options]] })
-          const v2Payload = { resource: patient, events: [[subscription.id, { includeResource: true }]] };
-          await publish(WEBSOCKET_SUB_PUBLISH_CHANNEL, JSON.stringify(v2Payload));
-        })
-        .expectJson((msg: Bundle): boolean => {
-          if (msg.entry?.[0]?.resource?.resourceType !== 'SubscriptionStatus') {
-            return false;
-          }
-          const status = msg.entry[0].resource;
-          if (status.type !== 'event-notification') {
-            return false;
-          }
-          if (status.subscription?.reference !== `Subscription/${subscription.id}`) {
-            return false;
-          }
-          const focus = status.notificationEvent?.[0]?.focus;
-          if (focus?.reference !== getReferenceString(patient)) {
-            return false;
-          }
-          // v2 payload with includeResource should include the resource entry
+          // includeResource should include the resource entry
           const patientEntry = msg.entry?.[1] as BundleEntry<Patient> | undefined;
           if (patientEntry?.resource?.id !== patient.id) {
             return false;
@@ -761,7 +876,7 @@ describe('WebSocket Subscription', () => {
       // The two policies hide different fields so the assertions fail whichever socket is filtered
       // first: one shared resource, filtered in place, would strip the other subscriber's field too.
       const bindingTokenFor = async (hiddenField: string): Promise<string> => {
-        const { accessToken: userToken } = await addTestUser(project, {
+        const { accessToken: userToken } = await addTestClient(project, {
           accessPolicy: {
             resourceType: 'AccessPolicy',
             resource: [{ resourceType: 'Patient', hiddenFields: [hiddenField] }, { resourceType: 'Subscription' }],
@@ -822,7 +937,152 @@ describe('WebSocket Subscription', () => {
       ]);
     }));
 
-  test('V2 payload with multiple subscriptions fires all events', () =>
+  test.each<[string, Parameters<typeof addTestClient>[1], 'Patient' | 'Binary']>([
+    [
+      'access policy',
+      { accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'Subscription' }] } },
+      'Patient',
+    ],
+    ['token scope', { scope: 'openid user/Subscription.cruds' }, 'Patient'],
+    ['token scope criteria', { scope: 'openid user/Patient.rs?gender=male user/Subscription.cruds' }, 'Patient'],
+    ['Binary security context', { scope: 'openid user/Binary.rs user/Subscription.cruds' }, 'Binary'],
+  ])('Does not notify a subscriber whose %s does not permit reading the resource', (_, userOptions, resourceType) =>
+    withTestContext(async () => {
+      const patient = await repo.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ given: ['Not'], family: 'Readable' }],
+        gender: 'female',
+      });
+      const resource: WithId<Resource> =
+        resourceType === 'Binary'
+          ? await repo.createResource<Binary>({
+              resourceType: 'Binary',
+              contentType: ContentType.TEXT,
+              securityContext: createReference(patient),
+            })
+          : patient;
+
+      const subscription = await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: resourceType,
+        channel: { type: 'websocket' },
+      });
+
+      const bindingTokenFor = async (userToken: string): Promise<string> => {
+        const res = await request(server)
+          .get(`/fhir/R4/Subscription/${subscription.id}/$get-ws-binding-token`)
+          .set('Authorization', 'Bearer ' + userToken);
+        expect(res.status).toBe(200);
+        return (res.body as FhirParameters).parameter?.[0]?.valueString as string;
+      };
+
+      // Baseline: the restricted user cannot read the resource over HTTP
+      const restrictedUser = await addTestClient(project, userOptions);
+      const restrictedRead = await request(server)
+        .get(`/fhir/R4/${resourceType}/${resource.id}`)
+        .set('Authorization', 'Bearer ' + restrictedUser.accessToken);
+      expect([403, 404]).toContain(restrictedRead.status);
+
+      const restrictedToken = await bindingTokenFor(restrictedUser.accessToken);
+      const permittedToken = await bindingTokenFor(accessToken);
+
+      const expectHandshake = (actual: Bundle): void => {
+        expect(actual).toMatchObject({
+          resourceType: 'Bundle',
+          entry: [{ resource: { resourceType: 'SubscriptionStatus', type: 'handshake' } }],
+        });
+      };
+
+      // Sockets are notified in bind order, so with the restricted socket bound first, its next message
+      // after the permitted socket is notified must be the pong rather than a notification.
+      let restrictedBound = false;
+      let permittedNotified = false;
+
+      await Promise.all([
+        request(server)
+          .ws('/ws/subscriptions-r4')
+          .sendJson({ type: 'bind-with-token', payload: { token: restrictedToken } })
+          .expectJson(expectHandshake)
+          .exec(() => {
+            restrictedBound = true;
+          })
+          .exec(() => waitFor(async () => expect(permittedNotified).toStrictEqual(true)))
+          .sendJson({ type: 'ping' })
+          .expectJson({ type: 'pong' })
+          .close()
+          .expectClosed(),
+        request(server)
+          .ws('/ws/subscriptions-r4')
+          .exec(() => waitFor(async () => expect(restrictedBound).toStrictEqual(true)))
+          .sendJson({ type: 'bind-with-token', payload: { token: permittedToken } })
+          .expectJson(expectHandshake)
+          .exec(() =>
+            publish(
+              WEBSOCKET_SUB_PUBLISH_CHANNEL,
+              JSON.stringify({ resource, events: [[subscription.id, { includeResource: true }]] })
+            )
+          )
+          .expectJson((msg: Bundle) => {
+            expect(msg.entry?.[1]?.resource?.id).toStrictEqual(resource.id);
+          })
+          .exec(() => {
+            permittedNotified = true;
+          })
+          .close()
+          .expectClosed(),
+      ]);
+    })
+  );
+
+  test('Notifies a subscriber whose token scope permits reading the resource', () =>
+    withTestContext(async () => {
+      const patient = await repo.createResource<Patient>({
+        resourceType: 'Patient',
+        name: [{ given: ['Readable'], family: 'ByScope' }],
+        gender: 'female',
+      });
+
+      const subscription = await repo.createResource<Subscription>({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'websocket' },
+      });
+
+      const { accessToken: userToken } = await addTestClient(project, {
+        scope: 'openid user/Patient.rs?gender=female user/Subscription.cruds',
+      });
+      const res = await request(server)
+        .get(`/fhir/R4/Subscription/${subscription.id}/$get-ws-binding-token`)
+        .set('Authorization', 'Bearer ' + userToken);
+      const token = (res.body as FhirParameters).parameter?.[0]?.valueString as string;
+
+      await request(server)
+        .ws('/ws/subscriptions-r4')
+        .sendJson({ type: 'bind-with-token', payload: { token } })
+        .expectJson((actual) => {
+          expect(actual).toMatchObject({
+            resourceType: 'Bundle',
+            entry: [{ resource: { resourceType: 'SubscriptionStatus', type: 'handshake' } }],
+          });
+        })
+        .exec(() =>
+          publish(
+            WEBSOCKET_SUB_PUBLISH_CHANNEL,
+            JSON.stringify({ resource: patient, events: [[subscription.id, { includeResource: true }]] })
+          )
+        )
+        .expectJson((msg: Bundle) => {
+          expect((msg.entry?.[1] as BundleEntry<Patient> | undefined)?.resource?.id).toStrictEqual(patient.id);
+        })
+        .close()
+        .expectClosed();
+    }));
+
+  test('Payload with multiple subscriptions fires all events', () =>
     withTestContext(async () => {
       const patient = await repo.createResource<Patient>({
         resourceType: 'Patient',
@@ -888,15 +1148,15 @@ describe('WebSocket Subscription', () => {
             sub1Active = (await isSubscriptionActive(project.id, 'Patient', `Subscription/${subscription1.id}`)) === 1;
             sub2Active = (await isSubscriptionActive(project.id, 'Patient', `Subscription/${subscription2.id}`)) === 1;
           }
-          // Publish a single v2 payload with both subscriptions in the events array
-          const v2Payload = {
+          // Publish a single payload with both subscriptions in the events array
+          const payload = {
             resource: patient,
             events: [
               [subscription1.id, { includeResource: true }],
               [subscription2.id, { includeResource: true }],
             ],
           };
-          await publish(WEBSOCKET_SUB_PUBLISH_CHANNEL, JSON.stringify(v2Payload));
+          await publish(WEBSOCKET_SUB_PUBLISH_CHANNEL, JSON.stringify(payload));
         })
         // Expect first event-notification
         .expectJson((msg: Bundle): boolean => {
@@ -1093,6 +1353,40 @@ describe('WebSocket Subscription', () => {
         });
 
       // Restore original implementation
+      verifyJwtSpy.mockRestore();
+    }));
+
+  test('Token with a different audience', () =>
+    withTestContext(async () => {
+      const verifyJwtSpy = vi.spyOn(keysModule, 'verifyJwt').mockImplementation(async () => ({
+        payload: {
+          subscription_id: randomUUID(),
+          login_id: randomUUID(),
+          membership_id: randomUUID(),
+          aud: config.issuer,
+        },
+        protectedHeader: { alg: 'RS256' },
+      }));
+
+      await request(server)
+        .ws('/ws/subscriptions-r4')
+        .sendJson({ type: 'bind-with-token', payload: { token: 'issuer-audience-token' } })
+        .expectJson({
+          resourceType: 'OperationOutcome',
+          issue: [
+            {
+              severity: 'error',
+              code: 'invalid',
+              details: { text: 'Token is not a WebSocket binding token. Get a new one from $get-ws-binding-token.' },
+            },
+          ],
+        })
+        .close()
+        .expectClosed()
+        .exec(async () => {
+          await sleep(0);
+        });
+
       verifyJwtSpy.mockRestore();
     }));
 
@@ -2040,7 +2334,7 @@ describe('WebSocket Subscription', () => {
 
 describe('Subscription Heartbeat', () => {
   let app: Express;
-  let config: MedplumServerConfig;
+  let config: ServerConfig;
   let server: Server;
   let project: WithId<Project>;
   let repo: Repository;

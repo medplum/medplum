@@ -10,14 +10,17 @@ import { readAppointmentWrite } from './AppointmentFinder.writes';
 import type { AppointmentProposalFormProps, BookOptions } from './AppointmentProposalForm';
 import { AppointmentProposalForm } from './AppointmentProposalForm';
 import { writeElevatedBooking } from './buildElevatedBooking';
+import type { NewBookingDraft } from './useBookingDraft';
 
 /** What a booking wrote, as `Appointment/$book` returned it. */
 export type AppointmentBooking = AppointmentWrite;
 
-export interface AppointmentBookingFormProps extends Omit<
-  AppointmentProposalFormProps,
-  'onSubmit' | 'mode' | 'ignoreAppointment'
-> {
+export interface AppointmentBookingFormProps extends Omit<AppointmentProposalFormProps, 'onSubmit' | 'draft'> {
+  /**
+   * The new visit the form books, from `useBookingDraft` opened without a `mode` or
+   * `ignoreAppointment`. Moving a visit is {@link AppointmentRescheduleForm}'s.
+   */
+  readonly draft: NewBookingDraft;
   /**
    * Called with what the booking wrote.
    *
@@ -34,7 +37,7 @@ export interface AppointmentBookingFormProps extends Omit<
  *
  * Wraps {@link AppointmentProposalForm}: writes the booking, announces the
  * appointment and every time it reserved so views reading them refresh, then
- * reports what was written through `onBooked` — the only required prop.
+ * reports what was written through `onBooked`.
  *
  * A host doing something else with the proposal mounts the proposal form instead.
  *
@@ -54,15 +57,19 @@ export function AppointmentBookingForm(props: AppointmentBookingFormProps): JSX.
             resourceType: 'Parameters',
             parameter: [{ name: 'appointment', resource: proposal }],
           });
-      const booking = readAppointmentWrite(written, options.manual ? 'manual booking' : '$book');
+      const booking = readAppointmentWrite(written, options.manual ? 'manual booking' : '$book', {
+        allowSeries: !options.manual,
+      });
 
       // Neither path above notifies the client what it changed.
-      medplum.notifyResourceModified({
-        resourceType: 'Appointment',
-        operation: 'create',
-        id: booking.appointment.id,
-        resource: booking.appointment,
-      });
+      for (const appointment of booking.appointments) {
+        medplum.notifyResourceModified({
+          resourceType: 'Appointment',
+          operation: 'create',
+          id: appointment.id,
+          resource: appointment,
+        });
+      }
       for (const slot of booking.slots) {
         medplum.notifyResourceModified({ resourceType: 'Slot', operation: 'create', id: slot.id, resource: slot });
       }

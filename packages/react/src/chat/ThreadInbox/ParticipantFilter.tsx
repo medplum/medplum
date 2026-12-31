@@ -223,7 +223,7 @@ interface ParticipantItemProps {
 
 function ParticipantItem(props: ParticipantItemProps): JSX.Element | null {
   const { participant, isSelected, isCurrentUser, onToggle, onRemove } = props;
-  const patientResource = useResource(participant);
+  const [patientResource] = useResource(participant);
 
   if (!patientResource) {
     return null;

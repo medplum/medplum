@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { Observation } from '@medplum/fhirtypes';
+import type { Observation, Quantity } from '@medplum/fhirtypes';
 import { LOINC, UCUM } from './constants';
 import {
   formatAddress,
@@ -20,6 +20,7 @@ import {
   formatTime,
   formatTiming,
   formatWallTime,
+  getPreservedValuePrecision,
   typedValueToString,
 } from './format';
 
@@ -354,6 +355,22 @@ test('Format timing', () => {
   ).toStrictEqual('2 times per 3 hours');
 });
 
+test('Format timing ranges', () => {
+  expect(formatTiming({ repeat: { frequency: 1, period: 4, periodMax: 6, periodUnit: 'h' } })).toStrictEqual(
+    'Once per 4-6 hours'
+  );
+  expect(formatTiming({ repeat: { frequency: 1, frequencyMax: 2, period: 1, periodUnit: 'd' } })).toStrictEqual(
+    '1-2 times per day'
+  );
+  expect(formatTiming({ repeat: { frequencyMax: 3, period: 1, periodUnit: 'd' } })).toStrictEqual('1-3 times per day');
+  expect(
+    formatTiming({ repeat: { frequency: 2, frequencyMax: 3, period: 1, periodMax: 2, periodUnit: 'wk' } })
+  ).toStrictEqual('2-3 times per 1-2 weeks');
+  expect(
+    formatTiming({ repeat: { frequency: 1, frequencyMax: 1, period: 1, periodMax: 1, periodUnit: 'd' } })
+  ).toStrictEqual('Daily');
+});
+
 test('Format Range', () => {
   expect(formatRange(undefined)).toBe('');
   expect(formatRange({})).toBe('');
@@ -422,6 +439,8 @@ test('Format CodeableConcept', () => {
   expect(formatCodeableConcept({})).toBe('');
   expect(formatCodeableConcept({ text: 'foo' })).toBe('foo');
   expect(formatCodeableConcept({ coding: [{ display: 'foo' }] })).toBe('foo');
+  expect(formatCodeableConcept({ coding: [{}, {}] })).toBe('');
+  expect(formatCodeableConcept({ coding: [{}, { display: 'foo' }, {}, { code: 'bar' }] })).toBe('foo, bar');
 });
 
 test('Format Coding', () => {
@@ -499,4 +518,72 @@ test('Format Observation value', () => {
       ],
     })
   ).toBe('36.7 C / Oral');
+});
+
+test('getPreservedValuePrecision', () => {
+  expect(getPreservedValuePrecision(undefined)).toBeUndefined();
+  expect(getPreservedValuePrecision({})).toBeUndefined();
+  expect(getPreservedValuePrecision({ value: 1.3 })).toBeUndefined();
+  expect(
+    getPreservedValuePrecision({
+      value: 1.3,
+      // @ts-expect-error _value isn't in the generated Quantity type, but is valid FHIR JSON
+      _value: { extension: [{ url: 'https://example.com/other-extension', valueString: 'ignored' }] },
+    })
+  ).toBeUndefined();
+  expect(
+    getPreservedValuePrecision({
+      value: 1.3,
+      // @ts-expect-error _value isn't in the generated Quantity type, but is valid FHIR JSON
+      _value: {
+        extension: [{ url: 'http://hl7.org/fhir/StructureDefinition/quantity-precision', valueInteger: 2 }],
+      },
+    })
+  ).toBe(2);
+  expect(
+    getPreservedValuePrecision({
+      value: 100,
+      // @ts-expect-error _value isn't in the generated Quantity type, but is valid FHIR JSON
+      _value: {
+        extension: [{ url: 'http://hl7.org/fhir/StructureDefinition/quantity-precision', valueInteger: 0 }],
+      },
+    })
+  ).toBe(0);
+});
+
+test('getPreservedValuePrecision ignores malformed valueInteger', () => {
+  const withPrecision = (valueInteger: unknown): Quantity => ({
+    value: 1.3,
+    // @ts-expect-error _value isn't in the generated Quantity type, but is valid FHIR JSON; and
+    // valueInteger is deliberately malformed here to exercise the bounds check.
+    _value: { extension: [{ url: 'http://hl7.org/fhir/StructureDefinition/quantity-precision', valueInteger }] },
+  });
+  expect(getPreservedValuePrecision(withPrecision(-1))).toBeUndefined();
+  expect(getPreservedValuePrecision(withPrecision(101))).toBeUndefined();
+  expect(getPreservedValuePrecision(withPrecision(2.5))).toBeUndefined();
+  expect(getPreservedValuePrecision(withPrecision('2'))).toBeUndefined();
+});
+
+test('formatObservationValue preserves original decimal precision when present', () => {
+  expect(
+    formatObservationValue({
+      resourceType: 'Observation',
+      valueQuantity: { value: 1.3, unit: 'mg/dL' },
+    } as Observation)
+  ).toBe('1.3 mg/dL');
+  expect(
+    formatObservationValue({
+      resourceType: 'Observation',
+      valueQuantity: {
+        value: 1.3,
+        unit: 'mg/dL',
+        _value: {
+          extension: [{ url: 'http://hl7.org/fhir/StructureDefinition/quantity-precision', valueInteger: 2 }],
+        },
+      },
+      // _value isn't in the generated Quantity type (valid FHIR JSON regardless - see
+      // getPreservedValuePrecision's doc comment), which makes this object literal too dissimilar
+      // from Observation for a direct `as` cast; go through `unknown` first.
+    } as unknown as Observation)
+  ).toBe('1.30 mg/dL');
 });

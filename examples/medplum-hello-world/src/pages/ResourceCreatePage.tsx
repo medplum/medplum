@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Stack, Text } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
-import { createReference, normalizeErrorString, normalizeOperationOutcome } from '@medplum/core';
+import { createReference, isOk, normalizeErrorString, normalizeOperationOutcome } from '@medplum/core';
 import type { OperationOutcome, Patient, Resource, ResourceType } from '@medplum/fhirtypes';
 import { Document, Loading, useMedplum, ResourceForm } from '@medplum/react';
 import { useEffect, useState } from 'react';
@@ -54,7 +54,8 @@ function getResourceTypeFromPath(pathname: string): ResourceType | undefined {
 export function ResourceCreatePage(): JSX.Element {
   const medplum = useMedplum();
   const [outcome, setOutcome] = useState<OperationOutcome | undefined>();
-  const patient = usePatient({ ignoreMissingPatientId: true, setOutcome });
+  const [patient, { outcome: patientOutcome }] = usePatient({ ignoreMissingPatientId: true });
+  const patientError = patientOutcome && !isOk(patientOutcome) ? patientOutcome : undefined;
   const navigate = useNavigate();
   const params = useParams() as { patientId?: string; resourceType?: ResourceType };
   const resourceType = params.resourceType || getResourceTypeFromPath(location.pathname);
@@ -102,7 +103,7 @@ export function ResourceCreatePage(): JSX.Element {
     <Document shadow="xs">
       <Stack>
         <Text fw={500}>New&nbsp;{resourceType}</Text>
-        <ResourceForm defaultValue={defaultValue} onSubmit={handleSubmit} outcome={outcome} />
+        <ResourceForm defaultValue={defaultValue} onSubmit={handleSubmit} outcome={outcome ?? patientError} />
       </Stack>
     </Document>
   );

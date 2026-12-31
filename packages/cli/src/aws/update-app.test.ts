@@ -27,7 +27,6 @@ import type { AwsStub } from 'aws-sdk-client-mock';
 import { mockClient } from 'aws-sdk-client-mock';
 import fastGlob from 'fast-glob';
 import fs from 'node:fs';
-import { Writable } from 'node:stream';
 import * as tar from 'tar';
 import type { Mock, MockInstance } from 'vitest';
 import { main } from '../index';
@@ -202,13 +201,7 @@ describe('update-app command', () => {
       .mockResolvedValueOnce(new Response(emptyResponse(), { status: 200 }));
 
     // Mock the tar extract
-    (tar.extract as unknown as Mock).mockReturnValueOnce(
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback();
-        },
-      })
-    );
+    (tar.extract as unknown as Mock).mockResolvedValueOnce(undefined);
 
     // Mock the readdirSync to list files to replace variables
     (fs.readdirSync as Mock).mockImplementation((folderName: string) => {
@@ -259,13 +252,7 @@ describe('update-app command', () => {
       .mockResolvedValueOnce(new Response(emptyResponse(), { status: 200 }));
 
     // Mock the tar extract
-    (tar.extract as unknown as Mock).mockReturnValueOnce(
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback();
-        },
-      })
-    );
+    (tar.extract as unknown as Mock).mockResolvedValueOnce(undefined);
 
     // Mock the readdirSync to list files to replace variables
     (fs.readdirSync as Mock).mockImplementation((folderName: string) => {
@@ -312,13 +299,7 @@ describe('update-app command', () => {
       .mockResolvedValueOnce(new Response(emptyResponse(), { status: 200 }));
 
     // Mock the tar extract
-    (tar.extract as unknown as Mock).mockReturnValueOnce(
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback();
-        },
-      })
-    );
+    (tar.extract as unknown as Mock).mockResolvedValueOnce(undefined);
 
     // Mock the readdirSync to list files to replace variables
     (fs.readdirSync as Mock).mockImplementation((folderName: string) => {

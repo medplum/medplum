@@ -5,6 +5,7 @@ import { escapeIdentifier } from 'pg';
 import type { Mock, MockInstance } from 'vitest';
 import { loadTestConfig } from '../config/loader';
 import { closeDatabase, DatabaseMode, getDatabasePool, initDatabase } from '../database';
+import { GLOBAL_SHARD_ID } from '../fhir/sharding';
 import { globalLogger } from '../logger';
 import {
   buildCreateTables,
@@ -61,10 +62,11 @@ describe('Generator', () => {
   });
 
   describe('generateMigrationActions', () => {
+    const shardId = GLOBAL_SHARD_ID;
     test('generates migration without errors', async () => {
       await expect(
         generateMigrationActions({
-          dbClient: getDatabasePool(DatabaseMode.WRITER),
+          dbClient: getDatabasePool(DatabaseMode.WRITER, shardId),
           dropUnmatchedIndexes: false,
           analyzeResourceTables: true,
         })
@@ -73,7 +75,7 @@ describe('Generator', () => {
 
     test('returns PhasalMigration with preDeploy and postDeploy arrays', async () => {
       const result = await generateMigrationActions({
-        dbClient: getDatabasePool(DatabaseMode.WRITER),
+        dbClient: getDatabasePool(DatabaseMode.WRITER, shardId),
         dropUnmatchedIndexes: false,
         analyzeResourceTables: false,
       });
@@ -117,7 +119,7 @@ describe('Generator', () => {
       });
 
       const result = await generateMigrationActions({
-        dbClient: getDatabasePool(DatabaseMode.WRITER),
+        dbClient: getDatabasePool(DatabaseMode.WRITER, shardId),
       });
 
       expect(result.preDeploy).toContainEqual(expect.objectContaining({ type: 'CREATE_TABLE' }));
@@ -437,6 +439,29 @@ describe('Generator', () => {
         expect(columns).toContainEqual(['subject']);
         expect(columns).toContainEqual(['subject', 'date']);
       });
+
+      test('HumanName project-scopes its GIN indexes and keeps unscoped btree ones', () => {
+        const schemaBuilder = new FileBuilder();
+        buildSchema(schemaBuilder);
+        const schema = schemaBuilder.toString();
+
+        expect(schema).toContain('"projectId" UUID');
+        for (const column of ['name', 'given', 'family']) {
+          expect(schema).toContain(`CREATE INDEX "HumanName_${column}_idx" ON "HumanName" ("${column}");`);
+          expect(schema).toContain(
+            `CREATE INDEX "HumanName_projectId_${column}_idx" ON "HumanName" ("projectId", "${column}");`
+          );
+          expect(schema).not.toContain(`"HumanName_${column}Trgm_idx"`);
+          expect(schema).toContain(
+            `CREATE INDEX "HumanName_projectId_${column}Trgm_idx" ON "HumanName" USING gin ("projectId", ${column} gin_trgm_ops);`
+          );
+          expect(schema).not.toContain(`"HumanName_${column}_idx_tsv"`);
+          expect(schema).toContain(
+            `CREATE INDEX "HumanName_projectId_${column}_idx_tsv" ON "HumanName" USING gin ("projectId", `
+          );
+        }
+        expect(schema).not.toContain('"HumanName_projectId_resourceId_idx"');
+      });
     });
 
     describe('identity columns', () => {
@@ -519,6 +544,7 @@ describe('Generator', () => {
   });
 
   describe('generateIndexesActions', () => {
+    const shardId = GLOBAL_SHARD_ID;
     test('allows a primary key to satisfy a structurally identical unique index declaration', () => {
       const startTable: TableDefinition = {
         name: 'Coding',
@@ -539,7 +565,7 @@ describe('Generator', () => {
       };
 
       const result = generateIndexesActions(startTable, targetTable, {
-        dbClient: getDatabasePool(DatabaseMode.WRITER),
+        dbClient: getDatabasePool(DatabaseMode.WRITER, shardId),
         dropUnmatchedIndexes: true,
       });
 
@@ -591,7 +617,7 @@ describe('Generator', () => {
       };
 
       const result = generateIndexesActions(startTable, targetTable, {
-        dbClient: getDatabasePool(DatabaseMode.WRITER),
+        dbClient: getDatabasePool(DatabaseMode.WRITER, shardId),
         dropUnmatchedIndexes: true,
       });
 
@@ -602,6 +628,50 @@ describe('Generator', () => {
         ],
         postDeploy: [],
       });
+    });
+
+    test('creates GIN index with fastupdate before WHERE', () => {
+      const startTable: TableDefinition = { name: 'Task', columns: [], indexes: [] };
+      const targetTable: TableDefinition = {
+        name: 'Task',
+        columns: [],
+        indexes: [
+          {
+            indexNameOverride: 'Task_open_idx',
+            indexType: 'gin',
+            columns: ['projectId', 'status'],
+            where: 'deleted = false',
+            fastupdate: false,
+          },
+        ],
+      };
+
+      const result = generateIndexesActions(startTable, targetTable, {
+        dbClient: getDatabasePool(DatabaseMode.WRITER, shardId),
+      });
+
+      expect(result.postDeploy).toEqual([
+        {
+          type: 'CREATE_INDEX',
+          indexName: 'Task_open_idx',
+          createIndexSql:
+            'CREATE INDEX CONCURRENTLY IF NOT EXISTS "Task_open_idx" ON "Task" USING gin ("projectId", "status") WITH (fastupdate = off) WHERE (deleted = false)',
+        },
+      ]);
+    });
+
+    test('rejects fastupdate on non-GIN index', () => {
+      const targetTable: TableDefinition = {
+        name: 'Task',
+        columns: [],
+        indexes: [{ columns: ['status'], indexType: 'btree', fastupdate: false }],
+      };
+
+      expect(() =>
+        generateIndexesActions({ name: 'Task', columns: [], indexes: [] }, targetTable, {
+          dbClient: getDatabasePool(DatabaseMode.WRITER, shardId),
+        })
+      ).toThrow('fastupdate is only supported for GIN indexes');
     });
   });
 
@@ -908,7 +978,7 @@ import type { CustomPostDeployMigration } from './types';
 
 export const migration: CustomPostDeployMigration = {
   type: 'custom',
-  prepareJobData: (asyncJob) => prepareCustomMigrationJobData(asyncJob),
+  prepareJobData: prepareCustomMigrationJobData,
   run: async (repo, job, jobData) => runCustomMigration(repo, job, jobData, callback),
 };
 

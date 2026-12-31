@@ -1,8 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { LOINC, SNOMED } from '@medplum/core';
-import { OID_SNOMED_CT_CODE_SYSTEM } from './oids';
-import { EnumMapper, mapCcdaCodeToCodeableConcept, mapCodeableConceptToCcdaCode } from './systems';
+import { OID_CVX_CODE_SYSTEM, OID_SNOMED_CT_CODE_SYSTEM } from './oids';
+import {
+  EnumMapper,
+  mapCcdaCodeToCodeableConcept,
+  mapCcdaSystemToFhir,
+  mapCodeableConceptToCcdaCode,
+  mapFhirSystemToCcda,
+  PROCEDURE_STATUS_MAPPER,
+} from './systems';
 
 describe('EnumMapper', () => {
   const mapper = new EnumMapper<string, string>(
@@ -189,5 +196,59 @@ describe('EnumMapper', () => {
       expect(result?.coding?.[1]?.code).toBe('trans1');
       expect(result?.coding?.[2]?.code).toBe('trans2');
     });
+  });
+});
+
+test('imports the canonical CVX system and accepts both CVX URLs on export', () => {
+  expect(mapCcdaSystemToFhir(OID_CVX_CODE_SYSTEM)).toBe('http://hl7.org/fhir/sid/cvx');
+  expect(mapFhirSystemToCcda('http://hl7.org/fhir/sid/cvx')).toBe(OID_CVX_CODE_SYSTEM);
+  expect(mapFhirSystemToCcda('http://nucc.org/cvx')).toBe(OID_CVX_CODE_SYSTEM);
+});
+
+describe('ICD-10-CM', () => {
+  const oid = '2.16.840.1.113883.6.90';
+  const uri = 'http://hl7.org/fhir/sid/icd-10-cm';
+  const icd = { '@_codeSystem': oid, '@_code': 'I10' };
+  const snomed = { '@_codeSystem': OID_SNOMED_CT_CODE_SYSTEM, '@_code': '59621000' };
+
+  test('imports primary codes and translations with the FHIR system URI', () => {
+    const coding = { system: uri, code: 'I10' };
+    expect(mapCcdaCodeToCodeableConcept(icd)?.coding).toEqual([coding]);
+    expect(mapCcdaCodeToCodeableConcept({ ...snomed, translation: [icd] })?.coding).toEqual([
+      { system: SNOMED, code: '59621000' },
+      coding,
+    ]);
+  });
+
+  test.each([uri, `urn:oid:${oid}`])('exports primary codes and translations with the OID for %s', (system) => {
+    const coding = { system, code: 'I10' };
+    expect(mapCodeableConceptToCcdaCode({ coding: [coding] })).toMatchObject(icd);
+    expect(mapCodeableConceptToCcdaCode({ coding: [{ system: SNOMED, code: '59621000' }, coding] })).toMatchObject({
+      ...snomed,
+      translation: [icd],
+    });
+  });
+});
+
+describe('PROCEDURE_STATUS_MAPPER', () => {
+  test('maps C-CDA active to FHIR in-progress and back', () => {
+    expect(PROCEDURE_STATUS_MAPPER.mapCcdaToFhir('active')).toBe('in-progress');
+    expect(PROCEDURE_STATUS_MAPPER.mapFhirToCcda('in-progress')).toBe('active');
+  });
+
+  test('only produces valid FHIR R4 Procedure status values', () => {
+    const validStatuses = [
+      'preparation',
+      'in-progress',
+      'not-done',
+      'on-hold',
+      'stopped',
+      'completed',
+      'entered-in-error',
+      'unknown',
+    ];
+    for (const ccdaStatus of ['completed', 'active', 'aborted', 'cancelled', 'new', 'unknown'] as const) {
+      expect(validStatuses).toContain(PROCEDURE_STATUS_MAPPER.mapCcdaToFhir(ccdaStatus));
+    }
   });
 });

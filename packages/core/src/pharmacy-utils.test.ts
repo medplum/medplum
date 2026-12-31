@@ -311,6 +311,16 @@ describe('isOrganizationArray', () => {
     expect(isOrganizationArray([{ resourceType: 'Organization', name: 'Test' }])).toBe(true);
   });
 
+  test('Returns true for array of multiple Organizations', () => {
+    expect(
+      isOrganizationArray([
+        { resourceType: 'Organization', name: 'Pharmacy 1' },
+        { resourceType: 'Organization', name: 'Pharmacy 2' },
+        { resourceType: 'Organization', name: 'Pharmacy 3' },
+      ])
+    ).toBe(true);
+  });
+
   test('Returns false for non-array', () => {
     expect(isOrganizationArray('string')).toBe(false);
     expect(isOrganizationArray(null)).toBe(false);
@@ -319,6 +329,23 @@ describe('isOrganizationArray', () => {
 
   test('Returns false for array of non-Organizations', () => {
     expect(isOrganizationArray([{ resourceType: 'Patient' }])).toBe(false);
+  });
+
+  test.each<unknown>([null, undefined, { resourceType: 'Patient' }, {}, 'string', 42])(
+    'Returns false when Organization is followed by %j',
+    (invalid) => {
+      expect(isOrganizationArray([{ resourceType: 'Organization', name: 'Test' }, invalid])).toBe(false);
+    }
+  );
+
+  test('Returns false when invalid entry is in the middle of valid Organizations', () => {
+    expect(
+      isOrganizationArray([
+        { resourceType: 'Organization', name: 'Pharmacy 1' },
+        { resourceType: 'Patient' },
+        { resourceType: 'Organization', name: 'Pharmacy 2' },
+      ])
+    ).toBe(false);
   });
 });
 

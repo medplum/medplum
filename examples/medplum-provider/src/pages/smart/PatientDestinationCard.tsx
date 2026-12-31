@@ -24,7 +24,7 @@ export interface PatientDestinationCardProps {
  */
 export function PatientDestinationCard(props: PatientDestinationCardProps): JSX.Element | null {
   const { selected, onClick, showNewPatientBadge, matchGrade, secondaryText } = props;
-  const patient = useResource<Patient>(props.patient);
+  const [patient] = useResource<Patient>(props.patient);
 
   if (!patient) {
     return null;

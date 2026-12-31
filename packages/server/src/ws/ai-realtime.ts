@@ -5,11 +5,13 @@ import type { IncomingMessage } from 'node:http';
 import os from 'node:os';
 import type { WebSocket as IncomingWebSocket, RawData } from 'ws';
 import WebSocket from 'ws';
+import { hasSmartResourceScopes } from '../auth/utils';
 import { getConfig } from '../config/loader';
 import { DEFAULT_HEARTBEAT_MS, heartbeat } from '../heartbeat';
 import { globalLogger } from '../logger';
 import { getLoginForAccessToken } from '../oauth/utils';
 import { setGauge } from '../otel/otel';
+import { isProjectAllowedByUrl } from '../util/url';
 
 export interface OpenAIRealtimeConnectRequest {
   type: 'ai-realtime:connect';
@@ -133,7 +135,7 @@ export async function handleAiRealtimeConnection(socket: IncomingWebSocket, requ
   });
 
   async function connectToUpstream(accessToken: string): Promise<void> {
-    const authResult = await getLoginForAccessToken(undefined, accessToken);
+    const authResult = await getLoginForAccessToken(undefined, accessToken, { requestUrl: request.url });
     if (!authResult) {
       sendError('Invalid access token');
       closeClient(1008);
@@ -141,8 +143,20 @@ export async function handleAiRealtimeConnection(socket: IncomingWebSocket, requ
     }
 
     const { project } = authResult.authState;
+    if (!isProjectAllowedByUrl(request.url, project.id)) {
+      sendError('Forbidden');
+      closeClient(1008);
+      return;
+    }
+
     if (!hasProjectFeature(project.features, 'ai-realtime')) {
       sendError('OpenAI realtime transcription is not enabled for this project');
+      closeClient(1008);
+      return;
+    }
+
+    if (hasSmartResourceScopes(authResult.authState.login)) {
+      sendError('Forbidden');
       closeClient(1008);
       return;
     }

@@ -49,13 +49,15 @@ export type DataTypesMap = { [type: string]: InternalTypeSchema };
 export function inflateBaseSchema(base: BaseSchema): DataTypesMap {
   const output: DataTypesMap = Object.create(null);
   for (const [key, schema] of Object.entries(base)) {
+    const elementKeys = Object.keys(schema.elements);
     output[key] = {
       name: key,
       type: key,
       path: key,
       elements: Object.fromEntries(
-        Object.entries(schema.elements).map(([property, partial]) => [property, inflateElement(property, partial)])
+        elementKeys.map((property) => [property, inflateElement(property, schema.elements[property])])
       ),
+      elementKeys,
       constraints: [],
       innerTypes: [],
     };

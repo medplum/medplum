@@ -39,7 +39,7 @@ export interface PlanDefinitionBuilderProps {
 
 export function PlanDefinitionBuilder(props: PlanDefinitionBuilderProps): JSX.Element | null {
   const medplum = useMedplum();
-  const defaultValue = useResource(props.value);
+  const [defaultValue] = useResource(props.value);
   const [schemaLoaded, setSchemaLoaded] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string>();
   const [hoverKey, setHoverKey] = useState<string>();

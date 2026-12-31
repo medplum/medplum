@@ -3,10 +3,9 @@
 import type { TextProps } from '@mantine/core';
 import { Text } from '@mantine/core';
 import { getDisplayString, isOk, normalizeErrorString } from '@medplum/core';
-import type { OperationOutcome, Reference, Resource } from '@medplum/fhirtypes';
+import type { Reference, Resource } from '@medplum/fhirtypes';
 import { useResource } from '@medplum/react-hooks';
 import type { JSX } from 'react';
-import { useState } from 'react';
 import { MedplumLink } from '../MedplumLink/MedplumLink';
 
 export interface ResourceNameProps extends TextProps {
@@ -16,8 +15,7 @@ export interface ResourceNameProps extends TextProps {
 
 export function ResourceName(props: ResourceNameProps): JSX.Element | null {
   const { value, link, ...rest } = props;
-  const [outcome, setOutcome] = useState<OperationOutcome | undefined>();
-  const resource = useResource(value, setOutcome);
+  const [resource, { outcome }] = useResource(value);
   let text: string;
 
   if (outcome && !isOk(outcome)) {

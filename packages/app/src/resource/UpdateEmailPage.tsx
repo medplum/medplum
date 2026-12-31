@@ -12,7 +12,7 @@ import { useParams } from 'react-router';
 export function UpdateEmailPage(): JSX.Element | null {
   const medplum = useMedplum();
   const { id } = useParams() as { id: string };
-  const user = useResource<User>({ reference: `User/${id}` });
+  const [user] = useResource<User>({ reference: `User/${id}` });
   const [email, setEmail] = useState('');
   const [updateProfileTelecom, setUpdateProfileTelecom] = useState(false);
   const [skipEmailVerification, setSkipEmailVerification] = useState(false);

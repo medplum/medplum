@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Binary } from '@medplum/fhirtypes';
 import { PassThrough } from 'stream';
+import type { Mock } from 'vitest';
 import { vi } from 'vitest';
 import { GoogleCloudStorage } from './storage';
 
@@ -51,6 +52,21 @@ describe('Integration Tests for GoogleCloudStorage', () => {
       data += chunk;
     }
     expect(data).toEqual(content);
+  });
+
+  test('should skip a missing source when copying', async () => {
+    // The bucket is private; the mocked @google-cloud/storage makes its file() a vi.fn
+    const mocked = storage as unknown as { bucket: { file: Mock } };
+    const file = mocked.bucket.file;
+    file.mockReturnValueOnce({
+      copy: vi.fn().mockRejectedValue(Object.assign(new Error('No such object'), { code: 404 })),
+    });
+    await expect(storage.copyFile('source', 'destination')).resolves.toBeUndefined();
+
+    file.mockReturnValueOnce({
+      copy: vi.fn().mockRejectedValue(Object.assign(new Error('Permission denied'), { code: 403 })),
+    });
+    await expect(storage.copyFile('source', 'destination')).rejects.toThrow('Permission denied');
   });
 
   test('should generate a valid signed URL', async () => {

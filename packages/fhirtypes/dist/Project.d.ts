@@ -102,6 +102,14 @@ export interface Project {
   identifier?: Identifier[];
 
   /**
+   * Whether this project is in active use. When a project is inactive, no
+   * one can log in to the project, existing sessions in the project stop
+   * working, and its subscriptions, cron bots, and async jobs do not run.
+   * Can only be set by a super admin.
+   */
+  active?: boolean;
+
+  /**
    * A name associated with the Project.
    */
   name?: string;
@@ -140,13 +148,7 @@ export interface Project {
    */
   features?: ('ai' | 'ai-realtime' | 'aws-comprehend' | 'aws-textract' | 'billing' | 'bots' | 'cron' | 'email' |
       'google-auth-required' | 'graphql-introspection' | 'scheduling' | 'websocket-subscriptions' | 'transaction-bundles' |
-      'validate-terminology' | 'range-search' | 'log-streaming' | 'async-batch')[];
-
-  /**
-   * @deprecated Use defaultAccessPolicies instead. The default access
-   * policy for patients using open registration.
-   */
-  defaultPatientAccessPolicy?: Reference<AccessPolicy>;
+      'validate-terminology' | 'range-search' | 'log-streaming' | 'async-batch' | 'archive')[];
 
   /**
    * Option or parameter that can be adjusted within the Medplum Project to
@@ -209,7 +211,7 @@ export interface ProjectDefaultAccessPolicies {
   /**
    * The member role this policy applies to.
    */
-  profileType: 'Patient' | 'Practitioner' | 'RelatedPerson' | 'Admin';
+  profileType: 'Patient' | 'Practitioner' | 'RelatedPerson' | 'Admin' | 'Bot' | 'ClientApplication';
 
   /**
    * The access policy to apply to members of this role.

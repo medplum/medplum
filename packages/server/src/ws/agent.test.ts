@@ -1,6 +1,17 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { allOk, ContentType, getReferenceString, Hl7Message, MEDPLUM_VERSION, sleep } from '@medplum/core';
+import type { WithId } from '@medplum/core';
+import {
+  allOk,
+  ContentType,
+  createReference,
+  getReferenceString,
+  Hl7Message,
+  Logger,
+  MEDPLUM_VERSION,
+  parseJWTPayload,
+  sleep,
+} from '@medplum/core';
 import type { Agent, Bot, Device } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
@@ -13,17 +24,19 @@ import { initApp, shutdownApp } from '../app';
 import * as executeBotModule from '../bots/execute';
 import type { BotExecutionResult } from '../bots/types';
 import { loadTestConfig } from '../config/loader';
-import type { MedplumServerConfig } from '../config/types';
+import type { ServerConfig } from '../config/utils';
+import * as agentCallbackModule from '../fhir/operations/utils/agentcallback';
 import { heartbeat } from '../heartbeat';
 import { globalLogger } from '../logger';
 import * as redisModule from '../redis';
 import { getCacheRedis } from '../redis';
-import { initTestAuth } from '../test.setup';
+import { addTestClient, createTestProject, initTestAuth, withTestContext } from '../test.setup';
 
 const app = express();
-let config: MedplumServerConfig;
+let config: ServerConfig;
 let server: Server;
 let accessToken: string;
+let projectId: string;
 let bot: Bot;
 let agent: Agent;
 let device: Device;
@@ -35,7 +48,9 @@ describe('Agent WebSockets', () => {
     config.heartbeatMilliseconds = 5000;
 
     server = await initApp(app, config);
-    accessToken = await initTestAuth({ membership: { admin: true } });
+    const testProject = await createTestProject({ membership: { admin: true }, withAccessToken: true });
+    accessToken = testProject.accessToken;
+    projectId = testProject.project.id;
 
     await new Promise<void>((resolve) => {
       server.listen(0, 'localhost', 8512, resolve);
@@ -43,7 +58,7 @@ describe('Agent WebSockets', () => {
 
     // Create a test bot
     const res1 = await request(server)
-      .post('/admin/projects/projectId/bot')
+      .post(`/admin/projects/${projectId}/bot`)
       .set('Content-Type', ContentType.FHIR_JSON)
       .set('Authorization', 'Bearer ' + accessToken)
       .send({
@@ -143,6 +158,85 @@ describe('Agent WebSockets', () => {
       })
       .close()
       .expectClosed();
+  });
+
+  test('Transmit by a caller with SMART scopes is logged', async () => {
+    const { project, accessToken: adminToken } = await createTestProject({
+      withAccessToken: true,
+      membership: { admin: true },
+    });
+
+    const res1 = await request(server)
+      .post('/fhir/R4/Bot')
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({ resourceType: 'Bot', name: 'Scope Bot', runtimeVersion: 'vmcontext' });
+    expect(res1.status).toBe(201);
+    const bot = res1.body as WithId<Bot>;
+
+    const res2 = await request(server)
+      .post(`/fhir/R4/Bot/${bot.id}/$deploy`)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({ code: `exports.handler = async (medplum) => medplum.getAccessToken();` });
+    expect(res2.status).toBe(200);
+
+    const res3 = await request(server)
+      .post('/fhir/R4/Agent')
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({
+        resourceType: 'Agent',
+        name: 'Scope Agent',
+        status: 'active',
+        channel: [{ name: 'test', endpoint: { reference: 'Endpoint/123' }, targetReference: createReference(bot) }],
+      });
+    expect(res3.status).toBe(201);
+
+    const scope = 'openid user/Agent.rs user/Bot.rs';
+    const caller = await withTestContext(() => addTestClient(project, { scope }));
+
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn');
+    try {
+      await request(server)
+        .ws('/ws/agent')
+        .sendText(
+          JSON.stringify({ type: 'agent:connect:request', accessToken: caller.accessToken, agentId: res3.body.id })
+        )
+        .expectText('{"type":"agent:connect:response"}')
+        .sendText(
+          JSON.stringify({
+            type: 'agent:transmit:request',
+            accessToken: caller.accessToken,
+            channel: 'test',
+            remote: '0.0.0.0:57000',
+            contentType: ContentType.TEXT,
+            body: 'input',
+          })
+        )
+        .expectJson((actual) => {
+          expect(actual).toMatchObject({ type: 'agent:transmit:response', statusCode: 200 });
+          expect(parseJWTPayload(actual.body).scope).toBe('openid');
+        })
+        .close()
+        .expectClosed();
+
+      const calls = warnSpy.mock.calls.filter(([msg]) => msg === 'Bot ran as a caller with SMART scopes');
+      expect(calls.map(([, data]) => data)).toStrictEqual([
+        {
+          botId: bot.id,
+          runAsProject: project.id,
+          callerMembership: getReferenceString(caller.membership),
+          callerProfile: getReferenceString(caller.client),
+          scope,
+          launch: undefined,
+          entryPoint: 'agent',
+          suppressed: 0,
+        },
+      ]);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   test('Send non-JSON', async () => {
@@ -599,6 +693,88 @@ describe('Agent WebSockets', () => {
       .expectClosed();
   });
 
+  describe('Linked projects', () => {
+    let sharedAccessToken: string;
+    let sharedAgent: WithId<Agent>;
+    let linkingAccessToken: string;
+
+    beforeAll(async () => {
+      const shared = await createTestProject({ withAccessToken: true, project: { exportedResourceType: ['Agent'] } });
+      sharedAccessToken = shared.accessToken;
+      linkingAccessToken = await initTestAuth({
+        project: { link: [{ project: createReference(shared.project) }] },
+      });
+
+      const res1 = await request(server)
+        .post('/fhir/R4/Agent')
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .set('Authorization', 'Bearer ' + sharedAccessToken)
+        .send({
+          resourceType: 'Agent',
+          name: 'Shared Agent',
+          status: 'active',
+          channel: [
+            {
+              name: 'test',
+              endpoint: { reference: 'Endpoint/123' },
+              targetReference: { reference: 'Bot/' + randomUUID() },
+            },
+          ],
+        } satisfies Agent);
+      expect(res1).toHaveStatus(201);
+      sharedAgent = res1.body as WithId<Agent>;
+
+      // The agent of the linked project is readable
+      const res2 = await request(server)
+        .get(`/fhir/R4/Agent/${sharedAgent.id}`)
+        .set('Authorization', 'Bearer ' + linkingAccessToken);
+      expect(res2).toHaveStatus(200);
+    });
+
+    test('Agent connection is limited to agents in own project', async () => {
+      await request(server)
+        .ws('/ws/agent')
+        .sendJson({ type: 'agent:connect:request', accessToken: linkingAccessToken, agentId: sharedAgent.id })
+        .expectJson({ type: 'agent:error', body: 'Forbidden' })
+        .sendJson({ type: 'agent:heartbeat:response', version: MEDPLUM_VERSION })
+        .close()
+        .expectClosed();
+
+      await sleep(100);
+      expect(await getCacheRedis().get(`medplum:agent:${sharedAgent.id}:info`)).toBeNull();
+    });
+
+    test('Rejected connection does not update agent status', async () => {
+      await request(server)
+        .ws('/ws/agent')
+        .sendJson({ type: 'agent:connect:request', accessToken: 'invalid', agentId: sharedAgent.id })
+        .expectJson((msg) => msg.type === 'agent:error')
+        .close()
+        .expectClosed();
+
+      await sleep(100);
+      expect(await getCacheRedis().get(`medplum:agent:${sharedAgent.id}:info`)).toBeNull();
+    });
+
+    test('Transmit is limited to agents in own project', async () => {
+      await request(server)
+        .ws('/ws/agent')
+        .sendJson({ type: 'agent:connect:request', accessToken: sharedAccessToken, agentId: sharedAgent.id })
+        .expectJson({ type: 'agent:connect:response' })
+        .sendJson({
+          type: 'agent:transmit:request',
+          accessToken: linkingAccessToken,
+          channel: 'test',
+          remote: '0.0.0.0:57000',
+          contentType: ContentType.HL7_V2,
+          body: 'MSH|...',
+        })
+        .expectJson({ type: 'agent:error', body: 'Forbidden' })
+        .close()
+        .expectClosed();
+    });
+  });
+
   test('Unknown message type', async () => {
     await request(server)
       .ws('/ws/agent')
@@ -616,16 +792,37 @@ describe('Agent WebSockets', () => {
       .expectClosed();
   });
 
+  test.each(['agent:transmit:response', 'agent:error'])('Received %s before connect', async (type) => {
+    const publishSpy = vi.spyOn(agentCallbackModule, 'publishAgentCallback');
+    await request(server)
+      .ws('/ws/agent')
+      .sendText(JSON.stringify({ type, callback: `${projectId}:my-topic:x`, body: 'MSH|...' }))
+      .expectText('{"type":"agent:error","body":"Not connected"}')
+      .close()
+      .expectClosed();
+    expect(publishSpy).not.toHaveBeenCalled();
+    publishSpy.mockRestore();
+  });
+
   test('Received agent:error without callback', async () => {
     const writeSpy = vi.spyOn(globalLogger, 'write' as any).mockImplementation(() => undefined);
     await request(server)
       .ws('/ws/agent')
       .sendText(
         JSON.stringify({
+          type: 'agent:connect:request',
+          accessToken,
+          agentId: agent.id,
+        })
+      )
+      .expectText('{"type":"agent:connect:response"}')
+      .sendText(
+        JSON.stringify({
           type: 'agent:error',
           body: 'Something bad happened',
         })
       )
+      .wait(100)
       .close()
       .expectClosed();
     expect(writeSpy).toHaveBeenLastCalledWith(
@@ -641,7 +838,7 @@ describe('Agent WebSockets', () => {
     beforeAll(async () => {
       // Create a test bot
       const res1 = await request(server)
-        .post('/admin/projects/projectId/bot')
+        .post(`/admin/projects/${projectId}/bot`)
         .set('Content-Type', ContentType.FHIR_JSON)
         .set('Authorization', 'Bearer ' + accessToken)
         .send({

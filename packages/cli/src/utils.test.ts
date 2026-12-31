@@ -2,55 +2,50 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ContentType } from '@medplum/core';
 import { Option } from 'commander';
-import { Writable } from 'node:stream';
-import type { ReadEntry } from 'tar';
-import * as tar from 'tar';
-import type { Mocked } from 'vitest';
-import { getCodeContentType, MedplumCommand, safeTarExtractor } from './utils';
-
-vi.mock('tar', () => ({
-  extract: vi.fn(),
-}));
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { create } from 'tar';
+import { getCodeContentType, MedplumCommand, safeTarExtract } from './utils';
 
 describe('CLI utils', () => {
-  test('safeTarExtractor throws an error when fileCount > MAX_FILES', async () => {
-    (tar as Mocked<typeof tar>).extract.mockImplementationOnce((options: Parameters<typeof tar.extract>[0]) => {
-      const writable = new Writable({
-        write(chunk, _, callback) {
-          options.filter?.(chunk.toString(), { size: 1 } as unknown as ReadEntry);
-          callback();
-        },
-      }) as unknown as tar.Unpack;
-      return writable;
+  describe('safeTarExtract', () => {
+    let srcDir: string;
+    let destDir: string;
+
+    beforeEach(() => {
+      srcDir = mkdtempSync(join(tmpdir(), 'tar-src-'));
+      destDir = mkdtempSync(join(tmpdir(), 'tar-dest-'));
     });
 
-    const extractor = safeTarExtractor('/tmp/');
-    expect(() => {
-      for (let i = 0; i < 101; i++) {
-        extractor.write(`file-${i}.txt`);
-      }
-      extractor.end();
-    }).toThrow('Tar extractor reached max number of files');
-  });
-
-  test('safeTarExtractor throws an error when size > MAX_SIZE', async () => {
-    (tar as Mocked<typeof tar>).extract.mockImplementationOnce((options: Parameters<typeof tar.extract>[0]) => {
-      const writable = new Writable({
-        write(chunk, _, callback) {
-          options.filter?.(chunk.toString(), { size: 1024 * 1024 } as unknown as ReadEntry);
-          callback();
-        },
-      }) as unknown as tar.Unpack;
-      return writable;
+    afterEach(() => {
+      rmSync(srcDir, { recursive: true, force: true });
+      rmSync(destDir, { recursive: true, force: true });
     });
 
-    expect(() => {
-      const extractor = safeTarExtractor('/tmp/');
-      for (let i = 0; i < 11; i++) {
-        extractor.write(`file-${i}.txt`);
+    function createArchive(files: Record<string, string | Uint8Array>): ReadableStream<Uint8Array> {
+      for (const [name, content] of Object.entries(files)) {
+        writeFileSync(join(srcDir, name), content);
       }
-      extractor.end();
-    }).toThrow('Tar extractor reached max size');
+      return create({ cwd: srcDir, gzip: true }, Object.keys(files));
+    }
+
+    test('extracts a gzipped archive', async () => {
+      await safeTarExtract(createArchive({ 'a.txt': 'a', 'b.txt': 'b' }), destDir);
+      expect(readdirSync(destDir).sort()).toStrictEqual(['a.txt', 'b.txt']);
+    });
+
+    test('throws an error when fileCount > MAX_FILES', async () => {
+      const files = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`file-${i}.txt`, 'x']));
+      await expect(safeTarExtract(createArchive(files), destDir)).rejects.toThrow(
+        'Tar extractor reached max number of files'
+      );
+    });
+
+    test('throws an error when size > MAX_SIZE', async () => {
+      const files = { 'big.bin': new Uint8Array(10 * 1024 * 1024 + 1) };
+      await expect(safeTarExtract(createArchive(files), destDir)).rejects.toThrow('Tar extractor reached max size');
+    });
   });
 
   test('getCodeContentType', () => {

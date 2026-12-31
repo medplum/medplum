@@ -3,6 +3,7 @@
 import { concatUrls, ContentType } from '@medplum/core';
 import type { Request, Response } from 'express';
 import { getConfig } from './config/loader';
+import { SERVER_CARD_CONTENT_TYPE } from './mcp/server-card';
 
 // RFC 9727 API catalog
 // See: https://www.rfc-editor.org/rfc/rfc9727.html
@@ -18,6 +19,8 @@ const API_CATALOG_PATH = '.well-known/api-catalog';
 const RFC_9727_PROFILE = 'https://www.rfc-editor.org/info/rfc9727';
 const API_CATALOG_CONTENT_TYPE = `${ContentType.LINKSET_JSON}; profile="${RFC_9727_PROFILE}"`;
 const DOCS_URL = 'https://www.medplum.com/docs/';
+// See: https://www.iana.org/assignments/media-types/application/vnd.oai.openapi+json
+const OPENAPI_JSON_CONTENT_TYPE = 'application/vnd.oai.openapi+json';
 
 /** RFC 9264 link target object. */
 interface LinksetTarget {
@@ -37,11 +40,14 @@ interface LinksetContext {
  * @returns The link context objects, one per API.
  */
 function buildLinkset(): LinksetContext[] {
-  const { baseUrl, issuer } = getConfig();
-  return [
+  const { baseUrl, issuer, mcpEnabled } = getConfig();
+  const linkset: LinksetContext[] = [
     {
       anchor: concatUrls(baseUrl, 'fhir/R4'),
-      'service-desc': [{ href: concatUrls(baseUrl, 'fhir/R4/metadata'), type: ContentType.FHIR_JSON }],
+      'service-desc': [
+        { href: concatUrls(baseUrl, 'fhir/R4/metadata'), type: ContentType.FHIR_JSON },
+        { href: concatUrls(baseUrl, 'openapi.json'), type: OPENAPI_JSON_CONTENT_TYPE },
+      ],
       'service-doc': [{ href: concatUrls(DOCS_URL, 'api/fhir'), type: ContentType.HTML }],
     },
     {
@@ -67,6 +73,15 @@ function buildLinkset(): LinksetContext[] {
       'service-doc': [{ href: concatUrls(DOCS_URL, 'api/scim/overview'), type: ContentType.HTML }],
     },
   ];
+  if (mcpEnabled) {
+    const mcpUrl = concatUrls(baseUrl, 'mcp/stream');
+    linkset.push({
+      anchor: mcpUrl,
+      'service-desc': [{ href: concatUrls(mcpUrl, 'server-card'), type: SERVER_CARD_CONTENT_TYPE }],
+      'service-doc': [{ href: concatUrls(DOCS_URL, 'ai/mcp'), type: ContentType.HTML }],
+    });
+  }
+  return linkset;
 }
 
 /**

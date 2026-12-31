@@ -13,7 +13,7 @@ import {
   aws_route53_targets as targets,
 } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
-import { grantBucketAccessToOriginAccessIdentity } from './oai';
+import { acknowledgeImportedBucketPolicyWarning, grantBucketAccessToOriginAccessIdentity } from './oai';
 import { buildWaf } from './waf';
 
 /**
@@ -62,7 +62,7 @@ export class FrontEnd extends Construct {
             {
               header: 'Permissions-Policy',
               value:
-                'accelerometer=(), camera=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()',
+                'accelerometer=(), camera=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()',
               override: true,
             },
           ],
@@ -118,8 +118,7 @@ export class FrontEnd extends Construct {
         `${config.stackName}-FrontEndWAF`,
         'CLOUDFRONT',
         config.appWafIpSetArn,
-        config.wafLogGroupName,
-        config.wafLogGroupCreate
+        config
       );
 
       // API Origin Cache Policy
@@ -186,6 +185,7 @@ export class FrontEnd extends Construct {
           : undefined,
         logFilePrefix: config.appLoggingPrefix,
       });
+      acknowledgeImportedBucketPolicyWarning(this.distribution);
 
       // DNS
       if (!config.skipDns) {

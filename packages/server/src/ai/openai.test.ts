@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import { OperationOutcomeError } from '@medplum/core';
 import type { Mock } from 'vitest';
 import { vi } from 'vitest';
 import { loadTestConfig } from '../config/loader';
 import type { AiContext } from './openai';
 import { callOpenAi, selectApi, streamOpenAi } from './openai';
+import { getAiProvider } from './provider';
+import type { OpenAiTransport } from './types';
 
 /** The event `streamOpenAi` reports, derived so the provider need not export the type. */
 type StreamEvent = Parameters<Parameters<typeof streamOpenAi>[1]>[0];
@@ -12,8 +15,10 @@ type StreamEvent = Parameters<Parameters<typeof streamOpenAi>[1]>[0];
 const baseContext: AiContext = {
   messages: [{ role: 'user', content: 'Find Frodo' }],
   model: 'gpt-4',
-  apiKey: 'sk-test-key',
-  baseUrl: 'https://api.openai.com/v1',
+  transport: getAiProvider({
+    resourceType: 'Project',
+    secret: [{ name: 'OPENAI_API_KEY', valueString: 'sk-test-key' }],
+  })?.openai as OpenAiTransport,
 };
 
 const fhirTools = [
@@ -193,7 +198,7 @@ describe('OpenAI provider', () => {
       ]);
     });
 
-    test('Throws with statusCode on a non-ok response', async () => {
+    test('Throws with the status on a non-ok response', async () => {
       global.fetch = vi.fn().mockResolvedValue({
         ok: false,
         status: 429,
@@ -212,7 +217,7 @@ describe('OpenAI provider', () => {
         json: vi.fn().mockResolvedValue({ error: { message: 'Rate limit reached' } }),
       });
       // The status is surfaced for callers that map it onto an HTTP response
-      await expect(callOpenAi(baseContext)).rejects.toMatchObject({ statusCode: 429 });
+      await expect(callOpenAi(baseContext)).rejects.toMatchObject({ status: 429 });
     });
   });
 
@@ -339,7 +344,7 @@ describe('OpenAI provider', () => {
       expect(await collectEvents([])).toStrictEqual([]);
     });
 
-    test('Throws with statusCode on a non-ok response', async () => {
+    test('Throws with the status on a non-ok response', async () => {
       global.fetch = vi.fn().mockResolvedValue({
         ok: false,
         status: 401,
@@ -352,6 +357,19 @@ describe('OpenAI provider', () => {
       await expect(streamOpenAi(baseContext, () => undefined)).rejects.toThrow(
         'OpenAI API error: 401 Unauthorized - Incorrect API key provided'
       );
+    });
+
+    test('Does not forward the fetch error when the request cannot be sent', async () => {
+      const original = 'Failed to parse URL from example';
+      global.fetch = vi.fn().mockRejectedValue(new TypeError(original));
+
+      const callError = await callOpenAi(baseContext).catch((err) => err);
+      expect(callError).toBeInstanceOf(OperationOutcomeError);
+      expect(JSON.stringify(callError.outcome)).not.toContain(original);
+
+      const streamError = await streamOpenAi(baseContext, () => undefined).catch((err) => err);
+      expect(streamError).toBeInstanceOf(OperationOutcomeError);
+      expect(JSON.stringify(streamError.outcome)).not.toContain(original);
     });
 
     test('Throws when the response has no body', async () => {

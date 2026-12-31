@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Button, Group, Paper, Stack, Text, Title, Tooltip, VisuallyHidden } from '@mantine/core';
+import { Alert, Button, Group, Paper, Stack, Text, Title, Tooltip, VisuallyHidden } from '@mantine/core';
 import type { JSX, ReactNode } from 'react';
 import { useId } from 'react';
+import { VersionConflictAlert } from '../../VersionConflictAlert';
 import classes from './ConfigPage.module.css';
+import type { ConfigSaveFailure } from './configSave';
 
 export interface ConfigSectionProps {
   readonly title: string;
@@ -87,4 +89,34 @@ export function SaveBar(props: SaveBarProps): JSX.Element | null {
       {blocked && <VisuallyHidden id={reasonId}>{blockedReason}</VisuallyHidden>}
     </Group>
   );
+}
+
+export interface SaveFailureAlertProps {
+  /** Why the last save failed, if it did. */
+  readonly failure: Pick<ConfigSaveFailure, 'conflict' | 'message'> | undefined;
+  /** What changed, should the save have failed on a conflict. */
+  readonly conflictSubject: string;
+  readonly reloading: boolean;
+  readonly onReload: () => void;
+}
+
+/**
+ * Says why a configuration page's save failed: a conflict, with a way to reload the newer version, or anything
+ * else, with the server's reason.
+ * @param props - The failure, the conflict's title, and how to reload.
+ * @returns The alert, or null when the last save didn't fail.
+ */
+export function SaveFailureAlert(props: SaveFailureAlertProps): JSX.Element | null {
+  const { failure } = props;
+  if (!failure) {
+    return null;
+  }
+  if (!failure.conflict) {
+    return (
+      <Alert color="red" title="Not saved">
+        {failure.message}
+      </Alert>
+    );
+  }
+  return <VersionConflictAlert subject={props.conflictSubject} reloading={props.reloading} onReload={props.onReload} />;
 }

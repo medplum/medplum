@@ -1,25 +1,58 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { ContentType } from '@medplum/core';
-import type { Binary, BulkDataExportOutput, Observation, Patient } from '@medplum/fhirtypes';
+import { assert, ContentType, sleep } from '@medplum/core';
+import type { FhirRequest } from '@medplum/fhir-router';
+import type {
+  AsyncJob,
+  Binary,
+  BulkDataExportOutput,
+  Bundle,
+  CodeableConcept,
+  Encounter,
+  Observation,
+  Patient,
+} from '@medplum/fhirtypes';
+import type { Job } from 'bullmq';
 import express from 'express';
 import request from 'supertest';
+import type { MockInstance } from 'vitest';
 import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
-import { loadTestConfig } from '../../config/loader';
+import { getConfig, loadTestConfig } from '../../config/loader';
+import { DatabaseMode, getDatabasePool } from '../../database';
 import type { FileSystemStorage } from '../../storage/filesystem';
 import { getBinaryStorage } from '../../storage/loader';
 import {
-  addTestUser,
+  addTestClient,
   createTestProject,
   initTestAuth,
   streamToString,
   waitForAsyncJob,
   withTestContext,
 } from '../../test.setup';
+import { execBulkExportJob } from '../../workers/bulk-export';
+import { queueRegistry } from '../../workers/utils';
 import { getTestProjectSystemRepo } from '../repository/test-utils';
-import { exportResourceType, exportResources } from './export';
+import type { ExportParameters } from './export';
+import { exportResources, exportResourceType, parseExportParameters } from './export';
 import { BulkExporter } from './utils/bulkexporter';
+
+function spyOnDatabasePools(shardId: string): {
+  readerSpy: MockInstance;
+  writerSpy: MockInstance;
+  restore: () => void;
+} {
+  const readerSpy = vi.spyOn(getDatabasePool(DatabaseMode.READER, shardId), 'query');
+  const writerSpy = vi.spyOn(getDatabasePool(DatabaseMode.WRITER, shardId), 'query');
+  return {
+    readerSpy,
+    writerSpy,
+    restore: () => {
+      readerSpy.mockRestore();
+      writerSpy.mockRestore();
+    },
+  };
+}
 
 describe('Export', () => {
   const app = express();
@@ -28,10 +61,33 @@ describe('Export', () => {
   beforeAll(async () => {
     const config = await loadTestConfig();
     await initApp(app, config);
+    vi.mocked(queueRegistry.get('BulkExportQueue')?.add)?.mockImplementation(async (name, data) => {
+      const job = { name, data, queueName: 'BulkExportQueue' } as Job;
+      await execBulkExportJob(job);
+      return job;
+    });
   });
 
   afterAll(async () => {
     await shutdownApp();
+  });
+
+  test('Kickoff queues the export without running it', async () => {
+    const { accessToken, repo } = await createTestProject({ withAccessToken: true, withRepo: true });
+    const queue = queueRegistry.get('BulkExportQueue');
+    assert(queue);
+    vi.mocked(queue.add).mockImplementationOnce(async (name, data) => ({ name, data }) as Job);
+    const res = await request(app)
+      .get('/fhir/R4/$export?_type=Patient')
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(202);
+    const id = res.headers['content-location'].split('/').pop() as string;
+    expect((await repo.readResource<AsyncJob>('AsyncJob', id)).status).toBe('active');
+    expect(queue.add).toHaveBeenLastCalledWith(
+      'BulkExport',
+      expect.objectContaining({ exportLevel: 'System', types: ['Patient'] }),
+      { jobId: id }
+    );
   });
 
   test('Success', async () => {
@@ -90,7 +146,6 @@ describe('Export', () => {
     expect(Object.values(output).map((ex) => ex.type)).toContainExactly([
       'ClientApplication',
       'Observation',
-      'OperationDefinition',
       'Patient',
       'Project',
       'ProjectMembership',
@@ -152,7 +207,7 @@ describe('Export', () => {
       `AsyncJob/${new URL(initRes.headers['content-location']).pathname.split('/').filter(Boolean).at(-1)}`
     );
 
-    const restrictedUser = await addTestUser(testProject.project, {
+    const restrictedUser = await addTestClient(testProject.project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
         resource: [{ resourceType: 'Binary', interaction: ['read'] }],
@@ -200,6 +255,139 @@ describe('Export', () => {
     await waitForAsyncJob(initRes.headers['content-location'], app, accessToken);
   });
 
+  test.each([
+    '',
+    'Observation?_sort=date',
+    'Observation?_include=Observation:subject',
+    'Patient/123/Observation?status=final',
+    'Observation?unknown=x',
+  ])('Rejects unsupported _typeFilter %s before starting a job', async (typeFilter) => {
+    const accessToken = await initTestAuth();
+    const res = await request(app)
+      .get('/fhir/R4/$export?_typeFilter=' + encodeURIComponent(typeFilter))
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(400);
+    expect(res.headers['content-location']).toBeUndefined();
+  });
+
+  test('_typeFilter', async () => {
+    const { repo, accessToken } = await createTestProject({ withAccessToken: true, withRepo: true });
+    const lab = { coding: [{ code: 'laboratory' }] };
+    const vitals = { coding: [{ code: 'vital-signs' }] };
+    const createObservation = (status: Observation['status'], category: CodeableConcept): Promise<Observation> =>
+      repo.createResource<Observation>({
+        resourceType: 'Observation',
+        status,
+        category: [category],
+        code: { text: 'test' },
+      });
+    const finalLab = await createObservation('final', lab);
+    const preliminaryLab = await createObservation('preliminary', lab);
+    const finalVitals = await createObservation('final', vitals);
+    await createObservation('preliminary', vitals);
+    const patient = await repo.createResource<Patient>({ resourceType: 'Patient' });
+    await repo.createResource<Encounter>({ resourceType: 'Encounter', status: 'finished', class: { code: 'AMB' } });
+
+    const initRes = await request(app)
+      .post('/fhir/R4/$export')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'Parameters',
+        parameter: [
+          { name: '_type', valueString: 'Patient' },
+          { name: '_type', valueString: 'Observation' },
+          { name: '_typeFilter', valueString: 'Observation?status=final' },
+          { name: '_typeFilter', valueString: 'Observation?category=laboratory' },
+          { name: '_typeFilter', valueString: 'Encounter?status=finished' },
+        ],
+      });
+    expect(initRes).toHaveStatus(202);
+    await waitForAsyncJob(initRes.headers['content-location'], app, accessToken);
+
+    const statusRes = await request(app)
+      .get(new URL(initRes.headers['content-location']).pathname)
+      .set('Authorization', 'Bearer ' + accessToken);
+    const output = statusRes.body.output as BulkDataExportOutput[];
+    const getIds = (type: string): string[] =>
+      (getBinaryStorage() as FileSystemStorage)
+        .readFileByUrlForTests(new URL(output.find((o) => o.type === type)?.url as string))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line).id);
+
+    // Encounter is filtered but not selected by _type, and unfiltered Patient output is unaffected
+    expect(output.map((o) => o.type)).toContainExactly(['Observation', 'Patient']);
+    expect(getIds('Patient')).toStrictEqual([patient.id]);
+    // Filters for the same type are ORed, and finalLab matches both without being duplicated
+    expect(getIds('Observation')).toContainExactly([finalLab.id, preliminaryLab.id, finalVitals.id]);
+  });
+
+  test.each<[string, Pick<FhirRequest, 'method' | 'query' | 'body'>, ExportParameters]>([
+    ['no parameters', { method: 'GET', query: {}, body: undefined }, {}],
+    [
+      'repeated and comma-delimited query values',
+      {
+        method: 'GET',
+        query: { _type: ['Patient,Observation', 'Encounter'], _since: '2024-01-01T00:00:00Z' },
+        body: {},
+      },
+      { types: ['Patient', 'Observation', 'Encounter'], since: '2024-01-01T00:00:00Z' },
+    ],
+    ['explicitly empty _type', { method: 'GET', query: { _type: '' }, body: {} }, { types: [''] }],
+    [
+      'repeated and comma-delimited body values',
+      {
+        method: 'POST',
+        query: {},
+        body: {
+          resourceType: 'Parameters',
+          parameter: [
+            { name: '_type', valueString: 'Patient,Observation' },
+            { name: '_type', valueString: 'Encounter' },
+            { name: '_typeFilter', valueString: 'Observation?status=final,preliminary' },
+            { name: '_typeFilter', valueString: 'Encounter?status=finished' },
+            { name: '_since', valueInstant: '2024-01-01T00:00:00Z' },
+          ],
+        },
+      },
+      {
+        types: ['Patient', 'Observation', 'Encounter'],
+        typeFilters: ['Observation?status=final,preliminary', 'Encounter?status=finished'],
+        since: '2024-01-01T00:00:00Z',
+      },
+    ],
+    [
+      'body takes precedence, query fills omitted parameters',
+      {
+        method: 'POST',
+        query: { _type: 'Encounter', _since: '2023-01-01T00:00:00Z' },
+        body: { resourceType: 'Parameters', parameter: [{ name: '_type', valueString: 'Patient' }] },
+      },
+      { types: ['Patient'], since: '2023-01-01T00:00:00Z' },
+    ],
+  ])('parseExportParameters: %s', (_name, req, expected) => {
+    expect(parseExportParameters({ url: '', pathname: '/$export', params: {}, ...req })).toStrictEqual({
+      since: undefined,
+      types: undefined,
+      typeFilters: undefined,
+      ...expected,
+    });
+  });
+
+  test('parseExportParameters rejects non-string _type', () => {
+    expect(() =>
+      parseExportParameters({
+        method: 'POST',
+        url: '',
+        pathname: '/$export',
+        params: {},
+        query: {},
+        body: { resourceType: 'Parameters', parameter: [{ name: '_type', valueInteger: 5 }] },
+      })
+    ).toThrow('_type and _typeFilter values must be strings');
+  });
+
   test('exportResourceType iterating through paginated search results', async () =>
     withTestContext(async () => {
       // Scope export to observations created in this test so pagination stays fast.
@@ -232,6 +420,20 @@ describe('Export', () => {
       const bulkDataExport = await exporter.close(project);
       expect(bulkDataExport.status).toBe('completed');
       expect(exportWriteResourceSpy).toHaveBeenCalled();
+    }));
+
+  test('Expunges the files of an export cancelled while running', async () =>
+    withTestContext(async () => {
+      const exporter = new BulkExporter(systemRepo);
+      const job = await exporter.start('http://example.com');
+      await exporter.writeResource(await systemRepo.createResource<Patient>({ resourceType: 'Patient' }));
+      await systemRepo.updateResource<AsyncJob>({ ...job, status: 'cancelled' });
+
+      const { project } = await createTestProject();
+      expect(await exporter.close(project)).toMatchObject({ status: 'active' });
+      const binary = (await exporter.getWriter('Patient')).binary;
+      await expect(systemRepo.readResource('Binary', binary.id)).rejects.toThrow('Not found');
+      await expect(getBinaryStorage().readBinary(binary)).rejects.toThrow();
     }));
 
   test('closeWriter removes only specified resource type from tracking', async () =>
@@ -376,4 +578,152 @@ describe('Export', () => {
       const { project } = await createTestProject();
       await exporter.close(project);
     }));
+
+  async function exportPatientsSince(accessToken: string, since: string, extra = ''): Promise<Record<string, unknown>> {
+    const initRes = await request(app)
+      .get(`/fhir/R4/$export?_type=Patient&_since=${encodeURIComponent(since)}${extra}`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(initRes).toHaveStatus(202);
+    await waitForAsyncJob(initRes.headers['content-location'], app, accessToken);
+    const statusRes = await request(app)
+      .get(new URL(initRes.headers['content-location']).pathname)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(statusRes).toHaveStatus(200);
+    return statusRes.body;
+  }
+
+  const readNdjson = <T>(url: string): T[] =>
+    (getBinaryStorage() as FileSystemStorage)
+      .readFileByUrlForTests(new URL(url))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as T);
+
+  test('Admin _since export lists resources deleted since then in deleted, not output', async () => {
+    const { repo, accessToken } = await createTestProject({
+      withAccessToken: true,
+      withRepo: true,
+      membership: { admin: true },
+    });
+    const deletedBefore = await repo.createResource<Patient>({ resourceType: 'Patient' });
+    await repo.deleteResource('Patient', deletedBefore.id);
+    await sleep(5);
+    const kept = await repo.createResource<Patient>({ resourceType: 'Patient' });
+    const since = kept.meta?.lastUpdated as string;
+    const deletedAfter = await repo.createResource<Patient>({ resourceType: 'Patient' });
+    await repo.deleteResource('Patient', deletedAfter.id);
+
+    const manifest = await exportPatientsSince(accessToken, since);
+    const output = manifest.output as BulkDataExportOutput[];
+    expect(readNdjson<Patient>(output[0].url).map((p) => p.id)).toStrictEqual([kept.id]);
+
+    const deleted = manifest.deleted as BulkDataExportOutput[];
+    expect(deleted.map((d) => d.type)).toStrictEqual(['Bundle']);
+    const bundles = readNdjson<Bundle>(deleted[0].url);
+    expect(bundles.map((b) => b.type)).toStrictEqual(['transaction']);
+    expect(bundles[0].entry).toStrictEqual([{ request: { method: 'DELETE', url: `Patient/${deletedAfter.id}` } }]);
+  });
+
+  test.each([
+    ['non-admins', {}, ''],
+    ['_typeFilter types', { membership: { admin: true } }, `&_typeFilter=${encodeURIComponent('Patient?active=true')}`],
+    [
+      'admins with a criteria access policy',
+      {
+        membership: { admin: true },
+        accessPolicy: {
+          resource: [
+            { resourceType: 'AsyncJob' },
+            { resourceType: 'Patient' },
+            { resourceType: 'Observation', criteria: 'Observation?status=final' },
+          ],
+        },
+      },
+      '',
+    ],
+  ])('Omits deleted for %s', async (_label, options, extra) => {
+    const { repo, accessToken } = await createTestProject({ withAccessToken: true, withRepo: true, ...options });
+    const since = new Date().toISOString();
+    const patient = await repo.createResource<Patient>({ resourceType: 'Patient', active: true });
+    await repo.deleteResource('Patient', patient.id);
+    expect(await exportPatientsSince(accessToken, since, extra)).not.toHaveProperty('deleted');
+  });
+
+  test('transactionTime bounds the export to resources modified before it', async () =>
+    withTestContext(async () => {
+      const since = new Date().toISOString();
+      const before = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      const exporter = new BulkExporter(systemRepo);
+      await exporter.start('http://example.com');
+
+      await sleep(5);
+      const after = await systemRepo.createResource<Patient>({ resourceType: 'Patient' });
+      await exportResourceType(exporter, 'Patient', 1000, since);
+      await sleep(5);
+      const updated = await systemRepo.updateResource<Patient>({ ...before, active: true });
+
+      const { project } = await createTestProject();
+      const job = await exporter.close(project);
+
+      const binary = await systemRepo.readResource<Binary>('Binary', exporter.writers.Patient.binary.id);
+      const content = await streamToString(await getBinaryStorage().readBinary(binary));
+      const ids = content
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line).id);
+      expect(ids).toContain(before.id);
+      expect(ids).not.toContain(after.id);
+
+      assert(job.transactionTime);
+      expect(job.transactionTime).toBe(exporter.transactionTime);
+      expect(Date.parse(job.transactionTime)).toBeLessThan(Date.parse(after.meta?.lastUpdated as string));
+      expect(Date.parse(job.transactionTime)).toBeLessThan(Date.parse(updated.meta?.lastUpdated as string));
+    }));
+
+  test('transactionTime subtracts the configured margin', async () =>
+    withTestContext(async () => {
+      const config = getConfig();
+      const original = config.bulkExportTransactionTimeMarginMs;
+      config.bulkExportTransactionTimeMarginMs = 60_000;
+      try {
+        const t0 = Date.now();
+        const exporter = new BulkExporter(systemRepo);
+        const t1 = Date.now();
+        const time = Date.parse(exporter.transactionTime);
+        expect(time).toBeGreaterThanOrEqual(t0 - 60_000);
+        expect(time).toBeLessThanOrEqual(t1 - 60_000);
+      } finally {
+        config.bulkExportTransactionTimeMarginMs = original;
+      }
+    }));
+
+  test('System export searches run on the reader pool', async () => {
+    const { accessToken, repo } = await createTestProject({
+      withAccessToken: true,
+      withRepo: true,
+      membership: { admin: true },
+    });
+    await repo.createResource<Patient>({ resourceType: 'Patient' });
+
+    const { readerSpy, writerSpy, restore } = spyOnDatabasePools(repo.shardId);
+    try {
+      const initRes = await request(app)
+        .get('/fhir/R4/$export?_type=Patient')
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(initRes).toHaveStatus(202);
+      await waitForAsyncJob(initRes.headers['content-location'], app, accessToken);
+      const statusRes = await request(app)
+        .get(new URL(initRes.headers['content-location']).pathname)
+        .set('Authorization', 'Bearer ' + accessToken);
+      expect(statusRes).toHaveStatus(200);
+      expect((statusRes.body.output as BulkDataExportOutput[]).map((o) => o.type)).toContain('Patient');
+
+      const selectsFrom = (spy: MockInstance): boolean =>
+        spy.mock.calls.some(([sql]) => typeof sql === 'string' && sql.includes('FROM "Patient"'));
+      expect(selectsFrom(readerSpy)).toBe(true);
+      expect(selectsFrom(writerSpy)).toBe(false);
+    } finally {
+      restore();
+    }
+  });
 });

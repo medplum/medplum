@@ -3,9 +3,9 @@
 import { HTTP_HL7_ORG, createReference, deepClone, indexStructureDefinitionBundle, loadDataType } from '@medplum/core';
 import { readJson } from '@medplum/definitions';
 import type {
-  Bot,
   Bundle,
   Condition,
+  Observation,
   OperationOutcome,
   Patient,
   Specimen,
@@ -275,8 +275,12 @@ describe('ResourceForm', () => {
 
     expect(await screen.findByText('Resource Type')).toBeInTheDocument();
 
+    // A missing Patient.active means active, so the checkbox starts checked
+    const checkbox = screen.getByLabelText<HTMLInputElement>('Active');
+    expect(checkbox.checked).toBe(true);
+
     await act(async () => {
-      fireEvent.click(screen.getByLabelText('Active'));
+      fireEvent.click(checkbox);
     });
 
     await act(async () => {
@@ -287,22 +291,22 @@ describe('ResourceForm', () => {
 
     const patient = onSubmit.mock.calls[0][0] as Patient;
     expect(patient.resourceType).toBe('Patient');
-    expect(patient.active).toBe(true);
+    expect(patient.active).toBe(false);
   });
 
   test('Clear choice-of-type string', async () => {
     const onSubmit = vi.fn();
 
     await setup({
-      defaultValue: { resourceType: 'Bot', id: '123', cronString: '0 0 0 0 0 0' },
+      defaultValue: { resourceType: 'Observation', id: '123', valueString: 'hello' },
       onSubmit,
     });
 
-    const cronStringInput = await screen.findByTestId('cron[x]');
-    expect(cronStringInput).toBeInTheDocument();
+    const valueInput = await screen.findByTestId('value[x]');
+    expect(valueInput).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.change(cronStringInput, { target: { value: '' } });
+      fireEvent.change(valueInput, { target: { value: '' } });
     });
 
     await act(async () => {
@@ -311,9 +315,9 @@ describe('ResourceForm', () => {
 
     expect(onSubmit).toHaveBeenCalled();
 
-    const bot = onSubmit.mock.calls[0][0] as Bot;
-    expect(bot.resourceType).toBe('Bot');
-    expect(bot.cronString).toBeUndefined();
+    const observation = onSubmit.mock.calls[0][0] as Observation;
+    expect(observation.resourceType).toBe('Observation');
+    expect(observation.valueString).toBeUndefined();
   });
 
   test('Remove CodeableConcept', async () => {
@@ -538,5 +542,48 @@ describe('ResourceForm', () => {
       }
       expect(within(typeLabel2.parentElement).queryByText('Missing required property')).not.toBeInTheDocument();
     });
+  });
+
+  test('hideSubmitButton omits the built-in submit action row', async () => {
+    const onSubmit = vi.fn();
+
+    await setup({
+      defaultValue: { resourceType: 'Practitioner', id: '123' },
+      onSubmit,
+      hideSubmitButton: true,
+    });
+
+    expect(await screen.findByText('Resource Type')).toBeInTheDocument();
+    expect(screen.queryByText('Update')).not.toBeInTheDocument();
+    expect(screen.queryByText('Create')).not.toBeInTheDocument();
+  });
+
+  test('formId lets a submit control outside the form target it', async () => {
+    const onSubmit = vi.fn();
+
+    await act(async () => {
+      render(
+        <MedplumProvider medplum={medplum}>
+          <ResourceForm
+            defaultValue={{ resourceType: 'Practitioner', id: '123' }}
+            onSubmit={onSubmit}
+            formId="test-resource-form"
+            hideSubmitButton
+          />
+          <button type="submit" form="test-resource-form">
+            External Save
+          </button>
+        </MedplumProvider>
+      );
+    });
+
+    expect(await screen.findByText('Resource Type')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('External Save'));
+    });
+
+    expect(onSubmit).toHaveBeenCalled();
+    expect((onSubmit.mock.calls[0][0] as Patient).resourceType).toBe('Practitioner');
   });
 });

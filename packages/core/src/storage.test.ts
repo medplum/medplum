@@ -48,6 +48,39 @@ describe('Storage', () => {
     Object.defineProperty(globalThis, 'localStorage', { value: localStorage });
   });
 
+  test('Falls back to MemoryStorage when localStorage has no Storage methods', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { value: {}, configurable: true });
+    try {
+      const storage = new ClientStorage(undefined, '@medplum:');
+      storage.setString('foo', 'bar');
+      expect(storage.getString('foo')).toStrictEqual('bar');
+      storage.clear();
+      expect(storage.getString('foo')).toBeUndefined();
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', descriptor as PropertyDescriptor);
+    }
+  });
+
+  test('Falls back to MemoryStorage when accessing localStorage throws', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      get: () => {
+        throw new Error('localStorage is not available');
+      },
+      configurable: true,
+    });
+    try {
+      const storage = new ClientStorage(undefined, '@medplum:');
+      storage.setString('foo', 'bar');
+      expect(storage.getString('foo')).toStrictEqual('bar');
+      expect(() => storage.clear()).not.toThrow();
+      expect(storage.getString('foo')).toBeUndefined();
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', descriptor as PropertyDescriptor);
+    }
+  });
+
   test('Clearing should keep all non-prefixed keys intact when using localStorage with prefix', () => {
     localStorage.clear();
     const storage = new ClientStorage(undefined, '@medplum:');
@@ -59,6 +92,18 @@ describe('Storage', () => {
 
     storage.clear();
     expect(localStorage.length).toStrictEqual(1);
+  });
+
+  test('Clearing should keep all non-prefixed keys intact when localStorage is passed explicitly with prefix', () => {
+    localStorage.clear();
+    const storage = new ClientStorage(localStorage, '@medplum:');
+
+    localStorage.setItem('foo', 'bar');
+    storage.setString('baz', 'qux');
+
+    storage.clear();
+    expect(localStorage.getItem('foo')).toStrictEqual('bar');
+    expect(storage.getString('baz')).toBeUndefined();
   });
 
   test('getString/setString without prefix (localStorage)', () => {

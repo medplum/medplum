@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { MantineProvider } from '@mantine/core';
 import type { WithId } from '@medplum/core';
 import type {
   Encounter,
@@ -12,10 +11,11 @@ import type {
 } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { render } from '../../../test-utils/render';
 import { TaskQuestionnaireForm } from './TaskQuestionnaireForm';
 
 const mockQuestionnaire: Questionnaire = {
@@ -101,6 +101,7 @@ const mockEncounter: WithId<Encounter> = {
 
 const mockTaskWithEncounter: Task = {
   ...mockTask,
+  for: { reference: 'Patient/patient-123' },
   encounter: {
     reference: 'Encounter/encounter-123',
   },
@@ -130,9 +131,7 @@ describe('TaskQuestionnaireForm', () => {
     return render(
       <MemoryRouter>
         <MedplumProvider medplum={medplum}>
-          <MantineProvider>
-            <TaskQuestionnaireForm task={task} onChangeResponse={onChangeResponse} />
-          </MantineProvider>
+          <TaskQuestionnaireForm task={task} onChangeResponse={onChangeResponse} />
         </MedplumProvider>
       </MemoryRouter>
     );
@@ -227,7 +226,7 @@ describe('TaskQuestionnaireForm', () => {
     expect(callArgs.source).toBeDefined();
   });
 
-  test('includes encounter in onChangeResponse when task has encounter', async () => {
+  test('includes patient and encounter in onChangeResponse when task has them', async () => {
     const user = userEvent.setup();
     await medplum.createResource(mockQuestionnaire);
     await medplum.createResource(mockQuestionnaireResponse);
@@ -266,6 +265,7 @@ describe('TaskQuestionnaireForm', () => {
     const callArgs = onChangeResponse.mock.calls[onChangeResponse.mock.calls.length - 1][0];
     expect(callArgs.encounter).toBeDefined();
     expect(callArgs.encounter?.reference).toBe('Encounter/encounter-123');
+    expect(callArgs.subject?.reference).toBe('Patient/patient-123');
   });
 
   test('does not include encounter in onChangeResponse when task has no encounter', async () => {
@@ -331,9 +331,7 @@ describe('TaskQuestionnaireForm', () => {
       rerender(
         <MemoryRouter>
           <MedplumProvider medplum={medplum}>
-            <MantineProvider>
-              <TaskQuestionnaireForm task={mockCompletedTask} />
-            </MantineProvider>
+            <TaskQuestionnaireForm task={mockCompletedTask} />
           </MedplumProvider>
         </MemoryRouter>
       );

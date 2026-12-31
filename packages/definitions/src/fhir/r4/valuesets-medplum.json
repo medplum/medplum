@@ -327,6 +327,11 @@
             "code": "async-batch",
             "display": "Async Batch",
             "definition": "Asynchronous processing of FHIR Batch requests for bulk data import"
+          },
+          {
+            "code": "archive",
+            "display": "Archive",
+            "definition": "Allow project admins to export a history-preserving archive of the project with Project/$archive"
           }
         ]
       }
@@ -376,6 +381,16 @@
             "code": "Admin",
             "display": "Admin",
             "definition": "Project administrator"
+          },
+          {
+            "code": "Bot",
+            "display": "Bot",
+            "definition": "Bot"
+          },
+          {
+            "code": "ClientApplication",
+            "display": "ClientApplication",
+            "definition": "ClientApplication"
           }
         ]
       }
@@ -1076,6 +1091,11 @@
             "definition": "Use the subject claim from the external identity provider."
           },
           {
+            "code": "object-id",
+            "display": "Object ID",
+            "definition": "Use the oid (object ID) claim from the external identity provider, such as Microsoft Entra ID."
+          },
+          {
             "code": "fhir-user",
             "display": "FHIR User",
             "definition": "Use the fhirUser claim from the external identity provider."
@@ -1267,6 +1287,7 @@
         "hierarchyMeaning": "is-a",
         "content": "example",
         "description": "Stub version of CPT code system",
+        "copyright": "CPT® copyright 2026 American Medical Association. All rights reserved.",
         "concept": [
           {
             "code": "99213",

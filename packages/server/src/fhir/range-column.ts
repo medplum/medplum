@@ -6,6 +6,7 @@ import {
   evalFhirPathTyped,
   flatMapFilter,
   getSearchParameterDetails,
+  isNumericSearchValue,
   OperationOutcomeError,
   Operator,
   SearchParameterType,
@@ -25,7 +26,7 @@ import { shouldSearchParameterExist } from './presence';
 import type { RangeColumnSearchParameterImplementation } from './searchparameter';
 import { getSearchParameterImplementation, SearchStrategies } from './searchparameter';
 import type { Expression, SelectQuery } from './sql';
-import { Column, ColumnType, Condition, Negation } from './sql';
+import { ArraySubquery, Column, ColumnType, Condition, Conjunction, Negation } from './sql';
 
 type Interval<T extends number | Date> = {
   left?: T;
@@ -75,13 +76,14 @@ function extractDateTimeParameter(
       return formatRange(range);
     });
     columns[impl.rangeColumnName] = `{${values.join(',')}}`;
-    columns[impl.sortColumnName] = lowest?.toISOString();
+    columns[impl.sortColumnName] = lowest && formatTimestamp(lowest);
     columns[impl.columnName] = typedValues.map((t) => t.value);
   } else {
     const range = buildDateTimeRange(typedValues[0]);
     if (range) {
       columns[impl.rangeColumnName] = formatRange(range);
-      columns[impl.sortColumnName] = range.left?.toISOString() ?? range.right?.toISOString();
+      const bound = range.left ?? range.right;
+      columns[impl.sortColumnName] = bound && formatTimestamp(bound);
       columns[impl.columnName] = typedValues[0].value;
     }
   }
@@ -140,27 +142,28 @@ function buildRangeFromPeriod({ start, end }: Period): Interval<Date> {
 export function parseDateTimeToRange(dt: string, approximate?: boolean): Interval<Date> {
   let start = new Date(dt);
   let end = new Date(start); // Copy start time before modifying
-  const len = dt.length;
-  if (len <= 4) {
-    // Year precision
-    end.setUTCFullYear(end.getUTCFullYear() + 1);
-  } else if (len <= 7) {
-    // Month precision
-    end.setUTCMonth(end.getUTCMonth() + 1);
-  } else if (len <= 10) {
-    // Day precision
-    end.setUTCDate(end.getUTCDate() + 1);
-  } else if (len <= 20) {
-    // Second precision
-    end.setUTCSeconds(end.getUTCSeconds() + 1);
-  } else {
-    // Millisecond precision
+  const [datePart, timePart] = dt.split('T');
+  const time = timePart?.replace(/(Z|[+-]\d{2}:\d{2})$/, '');
+  if (!time) {
+    if (datePart.length <= 4) {
+      end.setUTCFullYear(end.getUTCFullYear() + 1);
+    } else if (datePart.length <= 7) {
+      end.setUTCMonth(end.getUTCMonth() + 1);
+    } else {
+      end.setUTCDate(end.getUTCDate() + 1);
+    }
+  } else if (time.includes('.')) {
     end.setUTCMilliseconds(end.getUTCMilliseconds() + 1);
+  } else if (time.length <= 5) {
+    end.setUTCMinutes(end.getUTCMinutes() + 1);
+  } else {
+    end.setUTCSeconds(end.getUTCSeconds() + 1);
   }
 
   if (approximate) {
+    // Recommended approximation is 10% of the gap between now and the date, in either direction
     const startTime = start.getTime();
-    const deltaMs = (Date.now() - startTime) * 0.1;
+    const deltaMs = Math.abs(Date.now() - startTime) * 0.1;
     start = new Date(startTime - deltaMs);
     end = new Date(end.getTime() + deltaMs);
   }
@@ -171,8 +174,30 @@ function formatRange(r: Interval<any>): string {
   return `${r.lInc ? '[' : '('}${formatEndpoint(r.left)},${formatEndpoint(r.right)}${r.rInc ? ']' : ')'}`;
 }
 
-function formatEndpoint(e: any): string {
-  return e?.toISOString?.() ?? e?.toString?.() ?? '';
+function formatEndpoint(e: number | Date | undefined): string {
+  if (e instanceof Date) {
+    return formatTimestamp(e);
+  }
+  return e?.toString() ?? '';
+}
+
+/**
+ * Formats a Date for Postgres. Outside years 0000–9999, `toISOString` uses the extended year format
+ * (`+010000-…`, `-000001-…`), which Postgres misreads as a time zone offset. Postgres also has no year 0,
+ * so years before 1 AD use the `BC` suffix.
+ * @param d - The date to format.
+ * @returns The timestamp string accepted by Postgres.
+ */
+function formatTimestamp(d: Date): string {
+  const iso = d.toISOString();
+  const year = d.getUTCFullYear();
+  if (year > 9999) {
+    return iso.replace(/^\+0*/, '');
+  }
+  if (year < 1) {
+    return String(1 - year).padStart(4, '0') + iso.substring(iso.indexOf('-', 1)) + ' BC';
+  }
+  return iso;
 }
 
 function extractNumberParameter(
@@ -314,6 +339,35 @@ export function addRangeColumnsOrderBy(
   selectQuery.orderBy(new Column(undefined, impl.sortColumnName), sortRule.descending);
 }
 
+/**
+ * Builds a condition matching when the search range fully contains the target range.
+ * For array columns, at least one of the target ranges must be contained.
+ * See: https://hl7.org/fhir/R4/search.html#prefix
+ * @param column - The range column.
+ * @param array - True if the column is a multirange.
+ * @param range - The formatted search range.
+ * @param colType - The range column type.
+ * @returns The SQL condition.
+ */
+function buildRangeContainedBy(
+  column: Column,
+  array: boolean | undefined,
+  range: string,
+  colType: ColumnType
+): Expression {
+  if (!array) {
+    return new Condition(column, 'RANGE_CONTAINED_BY', range, colType);
+  }
+  // The overlap check is redundant but lets Postgres use the index before unnesting
+  return new Conjunction([
+    new Condition(column, 'RANGE_OVERLAPS', range, colType),
+    new ArraySubquery(
+      column,
+      new Condition(new Column(undefined, column.effectiveColumnName), 'RANGE_CONTAINED_BY', range, colType)
+    ),
+  ]);
+}
+
 export function buildRangeColumnsSearchFilter(
   resourceType: ResourceType,
   tableName: string,
@@ -335,18 +389,27 @@ export function buildRangeColumnsSearchFilter(
     );
     colType = impl.type === SearchParameterType.DATE ? ColumnType.DATERANGE : ColumnType.TSTZRANGE;
   } else {
+    if (
+      filter.operator !== Operator.MISSING &&
+      filter.operator !== Operator.PRESENT &&
+      !isNumericSearchValue(param.type === 'quantity' ? 'quantity' : 'number', filter.value)
+    ) {
+      const kind = param.type === 'quantity' ? 'quantity' : 'number';
+      throw new OperationOutcomeError(badRequest(`Invalid ${kind} value: ${filter.value}`));
+    }
     range = parseNumberToRange(Number.parseFloat(filter.value), approximate);
     colType = ColumnType.NUMRANGE;
   }
   const column = new Column(tableName, impl.rangeColumnName);
   switch (filter.operator) {
-    case Operator.EXACT: // Alias needed for _filter search
     case Operator.APPROXIMATELY: // Approximate target range calculated above, match against it here
-    case Operator.EQUALS:
       return new Condition(column, 'RANGE_OVERLAPS', formatRange(range), colType);
+    case Operator.EXACT: // Alias needed for _filter search
+    case Operator.EQUALS:
+      return buildRangeContainedBy(column, impl.array, formatRange(range), colType);
     case Operator.NOT:
     case Operator.NOT_EQUALS:
-      return new Negation(new Condition(column, 'RANGE_OVERLAPS', formatRange(range), colType));
+      return new Negation(buildRangeContainedBy(column, impl.array, formatRange(range), colType));
     case Operator.LESS_THAN:
       return new Condition(
         column,

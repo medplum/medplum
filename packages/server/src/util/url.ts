@@ -6,7 +6,7 @@ import dns from 'node:dns';
 import type { Dispatcher } from 'undici';
 import { Agent, buildConnector } from 'undici';
 import { getConfig } from '../config/loader';
-import type { MedplumServerConfig } from '../config/types';
+import type { ServerConfig } from '../config/utils';
 
 export interface OutboundUrlValidationOptions {
   readonly allowHttp?: boolean;
@@ -28,6 +28,17 @@ export function getProjectIdFromUrl(url: string): string | undefined {
   const segments = url.split('?', 1)[0].split('/');
   const index = segments[1] === 'api' ? 2 : 1;
   return segments[index] === 'projects' ? segments[index + 1] : undefined;
+}
+
+/**
+ * Checks a project against the project in a request URL, as `authenticateRequest` does for the caller of HTTP requests.
+ * @param url - The HTTP or WebSocket upgrade request URL.
+ * @param projectId - The project of the caller, or of the resource being accessed.
+ * @returns True if the URL is not project scoped, or is scoped to the given project.
+ */
+export function isProjectAllowedByUrl(url: string | undefined, projectId: string | undefined): boolean {
+  const urlProjectId = getProjectIdFromUrl(url ?? '');
+  return !urlProjectId || urlProjectId === projectId;
 }
 
 /**
@@ -122,7 +133,7 @@ export function safeFetch(input: RequestInfo | URL, init?: RequestInit): Promise
  */
 export function isAllowedOutboundUrlForQueue(
   value: string,
-  config: Pick<MedplumServerConfig, 'allowUnsafeOutbound'>
+  config: Pick<ServerConfig, 'allowUnsafeOutbound'>
 ): boolean {
   try {
     validateOutboundUrl(value, {
@@ -197,6 +208,17 @@ export function isUnsafeIpAddress(address: string): boolean {
     return true;
   }
   return parsedAddress.range() !== 'unicast';
+}
+
+/**
+ * Returns true if the remote address matches the rule value.
+ * @param remoteAddress - The login remote address.
+ * @param ruleValue - The IP Access Rule value.
+ * @returns True if the remote address matches the rule value; otherwise false.
+ */
+export function matchesIpAccessRule(remoteAddress: string, ruleValue: string): boolean {
+  const prefix = ruleValue.endsWith('.') ? ruleValue : ruleValue + '.';
+  return ruleValue === '*' || ruleValue === remoteAddress || remoteAddress.startsWith(prefix);
 }
 
 function stripIpv6Brackets(hostname: string): string {

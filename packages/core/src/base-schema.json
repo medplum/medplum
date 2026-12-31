@@ -4252,6 +4252,14 @@
           }
         ]
       },
+      "audiences": {
+        "max": 9007199254740991,
+        "type": [
+          {
+            "code": "string"
+          }
+        ]
+      },
       "jwksUrl": {
         "type": [
           {

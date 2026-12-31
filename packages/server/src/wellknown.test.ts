@@ -142,6 +142,21 @@ describe('Well Known', () => {
     });
   });
 
+  test('Path-inserted protected resource metadata', async () => {
+    const { baseUrl } = getConfig();
+    const projectId = '00000000-0000-0000-0000-000000000000';
+    const res1 = await request(app).get('/.well-known/oauth-protected-resource/mcp/stream');
+    expect(res1).toHaveStatus(200);
+    expect(res1.body).toMatchObject({ resource: `${baseUrl}mcp/stream`, authorization_servers: [baseUrl] });
+
+    const res2 = await request(app).get(`/projects/${projectId}/.well-known/oauth-protected-resource/mcp/stream`);
+    expect(res2).toHaveStatus(200);
+    expect(res2.body).toMatchObject({
+      resource: `${baseUrl}projects/${projectId}/mcp/stream`,
+      authorization_servers: [`${baseUrl}projects/${projectId}/`],
+    });
+  });
+
   test('Protected resource with custom request', async () => {
     const res = await request(app).get(
       '/.well-known/oauth-protected-resource?resource=http://localhost:8103/fhir/R4/Patient/123'

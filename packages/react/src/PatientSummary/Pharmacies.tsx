@@ -44,7 +44,7 @@ export function Pharmacies(props: PharmaciesProps): JSX.Element {
   const [loadState, setLoadState] = useState<LoadState>('loading');
 
   // Use useResource to get the latest patient data (in case it's updated)
-  const patient = useResource(patientProp);
+  const [patient] = useResource(patientProp);
 
   // Extract pharmacy references from Patient extensions
   const pharmacyRefs = useMemo(() => {
