@@ -56,7 +56,7 @@ export function SexualOrientation(props: SexualOrientationProps): JSX.Element {
         .createResource<Observation>({
           resourceType: 'Observation',
           meta: {
-            profile: [HTTP_HL7_ORG + '/fhir/us/core/ValueSet/us-core-sexual-orientation'],
+            profile: [HTTP_HL7_ORG + '/fhir/us/core/StructureDefinition/us-core-observation-sexual-orientation'],
           },
           status: 'final',
           category: [
