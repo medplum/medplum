@@ -1883,8 +1883,13 @@ describe('OAuth2 Token', () => {
     const client2 = await withTestContext(async () => {
       // Create a new client
       const client = await createClient(systemRepo, { project, name: 'Test Client 2' });
-      // Set the client jwksUri
-      await systemRepo.updateResource<ClientApplication>({ ...client, jwksUri: 'https://example.com/jwks.json' });
+      // Set the client jwksUri, with no secret: the JWT alone authenticates it
+      await systemRepo.updateResource<ClientApplication>({
+        ...client,
+        secret: undefined,
+        secretHash: undefined,
+        jwksUri: 'https://example.com/jwks.json',
+      });
       return client;
     });
 

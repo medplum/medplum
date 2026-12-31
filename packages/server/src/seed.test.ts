@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { WithId } from '@medplum/core';
 import { Operator } from '@medplum/core';
 import type { ClientApplication, Project } from '@medplum/fhirtypes';
 import express from 'express';
@@ -26,6 +27,7 @@ import {
   getPreDeployMigrationVersions,
   MigrationVersion,
 } from './migrations/migration-versions';
+import { generateHashedSecret } from './oauth/secrets';
 import { closeRedis, getCacheRedis, initRedis } from './redis';
 import * as seedModule from './seed';
 import { deleteRedisKeys, withTestContext } from './test.setup';
@@ -181,16 +183,19 @@ describe('Seed', () => {
     });
     expect(userTokenRes).toHaveStatus(200);
 
-    // Look up the seeded client: on an already-seeded database, `config` has fresh random client credentials
+    // Look up the seeded client: on an already-seeded database, `config` has fresh random client credentials.
+    // Only the secret's hash is stored, so give the client a known secret.
     const client = await getGlobalSystemRepo().searchOne<ClientApplication>({
       resourceType: 'ClientApplication',
       filters: [{ code: 'name', operator: Operator.EXACT, value: 'Default Super Admin Client' }],
     });
     expect(client).toBeDefined();
+    const { secret, hash } = generateHashedSecret(32);
+    await getGlobalSystemRepo().updateResource({ ...(client as WithId<ClientApplication>), secretHash: hash });
     const clientTokenRes = await request(app).post('/oauth2/token').type('form').send({
       grant_type: 'client_credentials',
       client_id: client?.id,
-      client_secret: client?.secret,
+      client_secret: secret,
     });
     expect(clientTokenRes).toHaveStatus(200);
 

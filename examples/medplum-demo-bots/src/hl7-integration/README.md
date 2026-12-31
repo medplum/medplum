@@ -8,7 +8,7 @@ This folder contains a set of tools to onboard remote sites to Medplum using the
 - `Agent` to configure and test the onsite [Agent](https://www.medplum.com/docs/agent)
 - `Endpoint` resources for inbound communication channels, plus `Bots` to handle inbound traffic
 - `Device` resources to represent remote devices (e.g. EMR, LIS, RIS/PACS) for outbound communication
-- `ClientApplication` use to Authenticate the agent
+- `ClientApplication` use to Authenticate the agent. Its secret is not printed: open the `ClientApplication` in the Medplum app and use **Reset secret** on its **Secret** tab to get one.
 - `Bot` resources to handle the inbound / outbound messages
   - One `Bot` per inbound channel
   - A single `Bot` to handle all outbound traffic

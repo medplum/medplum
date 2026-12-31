@@ -86,14 +86,14 @@ Do not build a passthrough proxy that forwards any path, method, or body supplie
 Medplum checks every delegated FHIR request against the delegated membership's access policy. That policy is the main control on what the end user can see and change.
 
 - Assign an explicit [access policy](/docs/access/access-policies) to every membership you delegate to. A `ProjectMembership` without an access policy has full read and write access to the project's resources, including `ClientApplication` resources and their secrets.
-- Exclude `ClientApplication`, `Bot`, and other configuration resources from end-user policies. If a role needs to read `ClientApplication`, add `secret` and `retiringSecret` to [hidden fields](/docs/access/access-policies#hidden-elements).
+- Exclude `ClientApplication`, `Bot`, and other configuration resources from end-user policies. If a role needs to read `ClientApplication`, add `secret`, `secretHash`, `retiringSecret`, and `retiringSecretHash` to [hidden fields](/docs/access/access-policies#hidden-elements).
 - Do not delegate end-user requests to Project Admin memberships. A delegated admin membership has admin rights, including on the `/admin/` endpoints.
 
 ### Protect the application credential
 
 - Store the client ID and secret only on the backend, and never return them to the browser.
 - Use a dedicated `ClientApplication` for each delegating backend, so you can identify its traffic and revoke it on its own.
-- If you suspect that a client secret was exposed, rotate it with [`$rotate-secret`](/docs/api/fhir/operations/rotate-client-secret), and review the `AuditEvent` resources and resource history created by that application.
+- If you suspect that a client secret was exposed, reset it with [`$rotate-secret`](/docs/api/fhir/operations/rotate-client-secret) and `reset` set to `true`, and review the `AuditEvent` resources and resource history created by that application.
 
 ## How it Works
 

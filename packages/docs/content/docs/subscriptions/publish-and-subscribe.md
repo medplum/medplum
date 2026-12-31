@@ -21,7 +21,7 @@ This tutorial will walk through an common clinical example, to demonstrate both 
 
 ## Prerequisites
 
-You will need to have a `ClientApplication` and `ClientSecret` in order to get this sample to work via the API. You can find your [ClientApplication](https://app.medplum.com/ClientApplication)s on Medplum.
+You will need to have a `ClientApplication` and `ClientSecret` in order to get this sample to work via the API. The Medplum app shows the client secret once, when you create the client. To get a new secret for an existing [ClientApplication](https://app.medplum.com/ClientApplication), use its **Secret** tab.
 
 If you just want to set up the FHIR notifications, you can drive the full workflow through the [Medplum](https://app.medplum.com) webapp by editing the objects from the web application.
 

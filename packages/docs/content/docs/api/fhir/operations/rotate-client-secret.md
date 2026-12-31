@@ -28,31 +28,40 @@ This operation is only available to Project Admins and Super Admins. Project Adm
 The default `ClientApplication` access policy makes `ClientApplication` read-only, so an admin client using it cannot
 rotate secrets.
 
+With `reset`, the operation returns a working credential for the client, so it also requires that the admin's
+access policy does not hide `secret` or `secretHash` on the `ClientApplication`.
+
 {{< /warning >}}
 
 ## Parameters
 
-| Name             | Type     | Description                                                                                   | Required       |
-| ---------------- | -------- | --------------------------------------------------------------------------------------------- | -------------- |
-| `secret`         | `string` | Rotate the primary secret, generating a new one and placing the old one into `retiringSecret` | No (see below) |
-| `retiringSecret` | `string` | Rotate the retiring secret, removing it from use                                              | No             |
+| Name             | Type      | Description                                                 | Required |
+| ---------------- | --------- | ----------------------------------------------------------- | -------- |
+| `secret`         | `string`  | The current secret, to rotate it                            | No       |
+| `retiringSecret` | `string`  | The retiring secret, to remove it from use                  | No       |
+| `reset`          | `boolean` | Replace the secret without knowing it, revoking the old one | No       |
 
-{{< note title="Mutually Exclusive Parameters" >}}
-
-One and only one of the `secret` and `retiringSecret` parameters must be provided, and must match the corresponding
-value in the `ClientApplication`.
-
-{{< /note >}}
+Exactly one of `secret`, `retiringSecret`, and `reset` must be provided.
 
 ## Output
 
-The operation returns the `ClientApplication` resource with the updated secret value.
+The operation returns the `ClientApplication` resource.
 
-- If the `secret` is provided and matches the current `ClientApplication.secret`, that value is copied into
-  `ClientApplication.retiringSecret` (overwriting any other value there), and a new secret is securely generated and
-  placed into `ClientApplication.secret`; both secrets can be used to grant application access
-- If the `retiringSecret` parameter is provided and matches the current `ClientApplication.retiringSecret` value,
-  the `retiringSecret` is removed from the resource and can no longer be used to grant application access
+- With the current `secret`, a new secret is generated and returned in `ClientApplication.secret`. The previous secret
+  moves to the retiring slot and keeps working until it is removed with `retiringSecret`, so that running instances can
+  be updated.
+- With `retiringSecret`, the retiring secret is removed and can no longer be used to grant application access.
+- With `reset` set to `true`, a new secret is generated and returned, and the current and retiring secrets stop working
+  immediately. Use this when the current secret is lost or leaked. Access tokens already issued to the client stay valid
+  until they expire.
+
+{{< note title="The new secret is shown once" >}}
+
+Client secrets are stored only as hashes (`secretHash` and `retiringSecretHash`). The plaintext of a new secret appears
+only in this response, so store it before the response is discarded. Reading the `ClientApplication` afterwards does
+not return it. If it is lost, reset it.
+
+{{< /note >}}
 
 ## Examples
 

@@ -21,6 +21,7 @@ import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { DatabaseMode, getDatabasePool } from '../../database';
+import { hashSecret } from '../../oauth/secrets';
 import { getBinaryStorage } from '../../storage/loader';
 import { createTestProject, streamToString, waitForAsyncJob } from '../../test.setup';
 import { execBulkExportJob } from '../../workers/bulk-export';
@@ -161,7 +162,7 @@ describe('Project $archive and $restore', () => {
     expect(patients.find((p) => p.id === deleted.id && p.meta?.deleted)).toBeDefined();
 
     const clients = await readOutput<ClientApplication>(job, 'ClientApplication');
-    expect(clients.find((c) => c.id === client.id)?.secret).toBe(client.secret);
+    expect(clients.find((c) => c.id === client.id)?.secretHash).toBe(hashSecret(client.secret as string));
 
     const users = await readOutput<User>(job, 'User');
     expect(users.filter((u) => u.id === user.id)).toHaveLength(2);

@@ -66,11 +66,17 @@ describe('CreateClientPage', () => {
       });
     });
 
+    const postSpy = vi
+      .spyOn(medplum, 'post')
+      .mockResolvedValueOnce({ resourceType: 'ClientApplication', id: 'new-client', secret: 'shown-once' });
     await act(async () => {
       fireEvent.click(screen.getByText('Create Client'));
     });
 
     expect(screen.getByText('Client created')).toBeInTheDocument();
+    expect(screen.getByLabelText('Client ID')).toHaveValue('new-client');
+    expect(screen.getByLabelText('Client secret')).toHaveValue('shown-once');
+    postSpy.mockRestore();
   });
 
   test('Submit with access policy', async () => {
