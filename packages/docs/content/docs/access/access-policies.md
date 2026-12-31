@@ -84,7 +84,7 @@ If any `resource` entry in your access policy uses `criteria` or the deprecated 
 
 Medplum checks your combined policies, including filters from [SMART scopes](/docs/access/smart-scopes). It ignores entries for project administration resources such as `ProjectMembership`. Super admins are exempt.
 
-When Medplum hides a deleted resource, [reads, restores, and repeat deletes](/docs/fhir-datastore/deleting-data#delete-operation) return `404 Not Found`. This includes reads of its history and previous versions. Searches with [`_deleted=true`](/docs/search/advanced-search-parameters#_deleted) return no results.
+When Medplum hides a deleted resource, [reads, restores, and repeat deletes](/docs/fhir-datastore/deleting-data#delete-operation) return `404 Not Found`. This includes reads of its history and previous versions. Searches with [`_deleted=true`](/docs/search/advanced-search-parameters#_deleted) return no results, and bulk exports omit the [list of deleted resources](/docs/api/fhir/operations/bulk-fhir#deleted-resources).
 
 ### Read-only Access
 

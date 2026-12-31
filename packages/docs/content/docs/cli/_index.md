@@ -461,6 +461,7 @@ medplum bulk export [options]
 - `-s, --since <since>`
 
   - Resources will be included in the response if their state has changed after the supplied time (e.g. if Resource.meta.lastUpdated is later than the supplied \_since time).
+  - The command saves only the files listed under `output`. To get the list of [deleted resources](/docs/api/fhir/operations/bulk-fhir#deleted-resources), call the API directly.
 
 - `-d, --target-directory <targetDirectory>`
 

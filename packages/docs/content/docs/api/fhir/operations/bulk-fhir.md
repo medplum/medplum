@@ -62,6 +62,58 @@ An export can also be performed for all resources in a Project by making a `GET`
 
 {{< code-example file="packages/examples/src/api/fhir/operations/bulk-fhir.py" language="py" lineNumbers="true" >}}
 
+## Incremental Export
+
+To export only what changed since an earlier export, set `_since` to the `transactionTime` in that export's completed status response:
+
+```bash
+curl 'https://api.medplum.com/fhir/R4/$export?_since=<TRANSACTION_TIME>' \
+  -H 'Authorization: Bearer <ACCESS_TOKEN>'
+```
+
+By default, `transactionTime` is one minute before Medplum starts reading data. Changes made after `transactionTime` appear in the next incremental export.
+
+### Deleted Resources
+
+System level exports and patient level exports (`/fhir/R4/Patient/$export`) can also list the resources deleted since `_since`. To receive this list:
+
+- Set `_since`.
+- Run the export as a [project admin](/docs/access/admin).
+- Use an access policy that allows [access to deleted resources](/docs/access/access-policies#access-to-deleted-resources).
+
+The completed status response then links to the list under `deleted`:
+
+```json
+{
+  "transactionTime": "2026-01-02T00:00:00.000Z",
+  "request": "https://api.medplum.com/fhir/R4/$export",
+  "requiresAccessToken": false,
+  "output": [{ "type": "Patient", "url": "https://storage.example.com/patient.ndjson" }],
+  "error": [],
+  "deleted": [{ "type": "Bundle", "url": "https://storage.example.com/deleted.ndjson" }]
+}
+```
+
+Each line of the `deleted` file is a `transaction` Bundle with one `DELETE` entry per deleted resource:
+
+```json
+{ "resourceType": "Bundle", "type": "transaction", "entry": [{ "request": { "method": "DELETE", "url": "Patient/123" } }] }
+```
+
+Use these entries to remove the resources from your copy of the data. A resource that was deleted and then restored before the export appears in `output` instead.
+
+Some deletions are never listed:
+
+- Deletions of any resource type you filter with `_typeFilter`. Other types in the same export are still listed.
+- Deletions in a [Group export](#group-export).
+- Resources permanently erased with [`$expunge`](/docs/fhir-datastore/deleting-data#expunge-operation).
+
+{{< warning title="`deleted` can be missing even when resources were deleted" >}}
+
+Medplum omits `deleted` when nothing was deleted, when the export does not meet the requirements, or when none of the deletions can be listed. It does not return an error in any of these cases.
+
+{{< /warning >}}
+
 ## Deleting an Export
 
 Export files are kept until you delete the export. Once you have downloaded them, send a `DELETE` request to the status URL:
