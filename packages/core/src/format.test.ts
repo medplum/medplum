@@ -459,6 +459,29 @@ test('Format Coding', () => {
   expect(formatCoding({ code: { foo: 'bar' } as unknown as string }, true)).toBe('');
 });
 
+test.each([
+  [{ valueInteger: 0 }, '0'],
+  [{ valueInteger: 3 }, '3'],
+  [{ valueBoolean: false }, 'false'],
+  [{ valueBoolean: true }, 'true'],
+])('Format Observation value %j', (value, expected) => {
+  expect(formatObservationValue({ resourceType: 'Observation', status: 'final', code: {}, ...value })).toBe(expected);
+});
+
+test('Format integer and boolean Observation components', () => {
+  expect(
+    formatObservationValue({
+      resourceType: 'Observation',
+      status: 'final',
+      code: {},
+      component: [
+        { code: { text: 'Count' }, valueInteger: 0 },
+        { code: { text: 'Present' }, valueBoolean: false },
+      ],
+    })
+  ).toBe('0 / false');
+});
+
 test('Format Observation value', () => {
   expect(formatObservationValue(undefined)).toBe('');
   expect(formatObservationValue({} as Observation)).toBe('');
