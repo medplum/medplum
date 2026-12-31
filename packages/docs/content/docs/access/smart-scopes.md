@@ -60,6 +60,8 @@ Each permission letter grants exactly its FHIR interactions, within what the use
 
 Wildcard scopes such as `user/*.rs` do not include the [project admin resource types](/docs/access/admin), such as `Project`, `ProjectMembership`, `User` and `AccessPolicy`. A project admin's token reaches those types only through scopes that name them, such as `user/ProjectMembership.rs`. Super admin logins cannot use `patient/`, `user/` or `system/` scopes or a SMART App Launch.
 
+`ImagingStudy` scopes without search parameters also cover `DicomStudy`, `DicomSeries` and `DicomInstance`. To let an app retrieve images, see [SMART scopes for DICOMweb](/docs/dicom/dicomweb-api#smart-scopes).
+
 ## Authorization UI
 
 During authorization, the user has an option to select/deselect scopes and will see a scope selection page like the below.

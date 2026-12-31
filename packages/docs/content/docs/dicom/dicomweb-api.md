@@ -39,6 +39,24 @@ The implemented surface is the subset needed to store and retrieve DICOM files a
 | **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/metadata`       |
 | **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/frames/{frame}` |
 
+## SMART scopes
+
+To limit an app to imaging, request `user/ImagingStudy.rs`, or `system/ImagingStudy.rs` for a client that acts without
+a user. An `ImagingStudy` [SMART scope](/docs/access/smart-scopes) also applies to `DicomStudy`, `DicomSeries`, and
+`DicomInstance`, within what the caller's access policy already allows.
+
+- **Request both `r` and `s` to retrieve files and frames.** Every QIDO-RS and WADO-RS request searches for the study, so
+  a token with only `ImagingStudy.r` gets a `403`.
+- **You do not need a `Binary` scope to retrieve files stored through STOW-RS, or their frames.** The caller's access
+  policy must still grant read access to both `ImagingStudy` and `Binary`. If a file's
+  [`securityContext`](/docs/access/binary-security-context) is not its `DicomInstance`, the token also needs a `Binary`
+  read scope, such as `system/Binary.r`, and read access to any resource the `securityContext` names.
+- **Do not rely on `patient/ImagingStudy.rs` for DICOMweb.** DICOM resources are not in the Patient compartment by
+  default, so study searches return no results and retrieval returns `404`.
+- **Scopes with search parameters**, such as `user/ImagingStudy.rs?status=available`, do not apply to the DICOM resources.
+- **To store files with STOW-RS, request scopes that can create and search `DicomInstance` and create `Binary`**, such as
+  `system/DicomInstance.cs` and `system/Binary.c`. `ImagingStudy` scopes do not grant `Binary` creation.
+
 ## STOW-RS: Store instances
 
 ```
@@ -164,7 +182,8 @@ curl --fail "https://api.medplum.com/dicomweb/studies/$STUDY_UID" \
 
 The output is a multipart body, not a single `.dcm` file. Split it into parts before opening the files in a DICOM tool.
 
-If the caller has an access policy, it must grant read access to `Binary` as well as the DICOM resources.
+If the caller has an access policy, it must grant read access to `Binary` as well as the DICOM resources. If the token
+has SMART scopes, see [which scopes allow retrieval](#smart-scopes).
 
 | Status | Meaning                                                                                     |
 | ------ | ------------------------------------------------------------------------------------------- |
@@ -223,12 +242,12 @@ Returns one frame of pixel data as a `multipart/related` body. Frame numbers are
 the DICOM standard. The part's `Content-Type` reflects the encoding the frame was stored in — see
 [pixel data extraction](/docs/dicom/data-model#pixel-data-extraction).
 
-| Status | Meaning                                                                                |
-| ------ | -------------------------------------------------------------------------------------- |
-| `200`  | Frame returned                                                                         |
-| `400`  | Missing or malformed study UID, series UID, instance UID, or a frame number below 1    |
-| `404`  | Study, series, or instance not found — or pixel data has not been extracted for it yet |
-| `416`  | The requested frame number exceeds the number of frames available for the instance     |
+| Status | Meaning                                                                                                      |
+| ------ | ------------------------------------------------------------------------------------------------------------ |
+| `200`  | Frame returned                                                                                               |
+| `400`  | Missing or malformed study UID, series UID, instance UID, or a frame number below 1                          |
+| `404`  | Study, series, or instance not found, pixel data not extracted yet, or the caller cannot read the frame file |
+| `416`  | The requested frame number exceeds the number of frames available for the instance                           |
 
 A `404` immediately after upload usually means the background worker has not finished extracting
 pixel data. Retry, or check that the `dicom` worker is running.
