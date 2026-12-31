@@ -25,7 +25,7 @@ import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
 import { getCacheRedis } from '../redis';
-import { createTestProject, withTestContext } from '../test.setup';
+import { createTestProject, scopeAccessToken, withTestContext } from '../test.setup';
 import type { EventCategory } from './routes';
 import { getEventCategory } from './routes';
 import {
@@ -378,6 +378,36 @@ describe('FHIRcast routes', () => {
 
       // The subscription record is gone, so a reconnect to this endpoint would be denied
       await expect(getEndpointSubscription(extractEndpoint(endpointUrl) as string)).resolves.toBeUndefined();
+    }
+  });
+
+  test('Unsubscribe response shares the project scope of the request', async () => {
+    for (const [prefix, token] of [
+      ['', accessToken],
+      [`/projects/${project.id}`, await scopeAccessToken(accessToken, project.id)],
+    ]) {
+      const subscriptionRequest = {
+        mode: 'subscribe',
+        channelType: 'websocket',
+        topic: randomUUID(),
+        events: ['Patient-open'],
+      } satisfies PendingSubscriptionRequest;
+      const subRes = await request(server)
+        .post(STU3_BASE_ROUTE)
+        .set('Content-Type', ContentType.FORM_URL_ENCODED)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .send(serializeFhircastSubscriptionRequest(subscriptionRequest));
+      const endpoint = subRes.body['hub.channel.endpoint'];
+
+      const unsubRes = await request(server)
+        .post(prefix + STU3_BASE_ROUTE)
+        .set('Content-Type', ContentType.FORM_URL_ENCODED)
+        .set('Authorization', 'Bearer ' + token)
+        .send(serializeFhircastSubscriptionRequest({ ...subscriptionRequest, mode: 'unsubscribe', endpoint }));
+      expect(unsubRes).toHaveStatus(202);
+      expect(new URL(unsubRes.body['hub.channel.endpoint']).pathname).toBe(
+        `${prefix}/ws/fhircast/${extractEndpoint(endpoint)}`
+      );
     }
   });
 

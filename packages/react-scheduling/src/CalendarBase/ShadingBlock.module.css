@@ -1,0 +1,10 @@
+/* See-through, so the grid lines show and an appointment's opaque card reads as sitting on top. */
+.block {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: light-dark(
+    color-mix(in oklab, var(--shading-color) 24%, transparent),
+    color-mix(in oklab, var(--shading-color) 32%, transparent)
+  );
+}

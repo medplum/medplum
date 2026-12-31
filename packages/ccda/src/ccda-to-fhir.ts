@@ -64,6 +64,7 @@ import {
   OID_PROBLEMS_SECTION_V2_ENTRIES_REQUIRED,
   OID_PROCEDURES_SECTION_ENTRIES_REQUIRED,
   OID_REASON_FOR_REFERRAL,
+  OID_RESULT_OBSERVATION,
   OID_SNOMED_CT_CODE_SYSTEM,
 } from './oids';
 import { sanitizeNullFlavors } from './sanitize';
@@ -94,6 +95,7 @@ import {
   PARTICIPATION_CODE_SYSTEM,
   PROBLEM_STATUS_MAPPER,
   PROCEDURE_STATUS_MAPPER,
+  RESULT_OBSERVATION_STATUS_MAPPER,
   TELECOM_USE_MAPPER,
   US_CORE_CONDITION_URL,
   US_CORE_ETHNICITY_URL,
@@ -509,11 +511,14 @@ class CcdaToFhirConverter {
       allergy.code = allergen;
     }
 
-    const reactionObservations = observation.entryRelationship?.find(
-      (rel) => rel['@_typeCode'] === 'MFST'
-    )?.observation;
-    if (reactionObservations) {
-      allergy.reaction = reactionObservations.map((ro) => this.processReaction(ro));
+    for (const rel of observation.entryRelationship ?? []) {
+      if (rel['@_typeCode'] !== 'MFST') {
+        continue;
+      }
+      for (const reaction of rel.observation ?? []) {
+        allergy.reaction ??= [];
+        allergy.reaction.push(this.processReaction(reaction));
+      }
     }
 
     allergy.asserter = this.mapAuthorToReference(observation.author?.[0]);
@@ -738,11 +743,16 @@ class CcdaToFhirConverter {
       return undefined;
     }
 
+    const status = IMMUNIZATION_STATUS_MAPPER.mapCcdaToFhirWithDefault(
+      substanceAdmin.statusCode?.['@_code'],
+      'completed'
+    );
+    const negated = substanceAdmin['@_negationInd'] === 'true';
     const result: Immunization = {
       resourceType: 'Immunization',
       id: this.mapId(substanceAdmin.id),
       identifier: this.mapIdentifiers(substanceAdmin.id),
-      status: IMMUNIZATION_STATUS_MAPPER.mapCcdaToFhirWithDefault(substanceAdmin.statusCode?.['@_code'], 'completed'),
+      status: negated && status === 'completed' ? 'not-done' : status,
       vaccineCode: this.mapCode(
         consumable.manufacturedProduct?.[0]?.manufacturedMaterial?.[0]?.code?.[0]
       ) as CodeableConcept,
@@ -1285,7 +1295,9 @@ class CcdaToFhirConverter {
       resourceType: 'Observation',
       id: this.mapId(observation.id),
       identifier: this.mapIdentifiers(observation.id),
-      status: 'final',
+      status: observation.templateId?.some((id) => id['@_root'] === OID_RESULT_OBSERVATION)
+        ? RESULT_OBSERVATION_STATUS_MAPPER.mapCcdaToFhirWithDefault(observation.statusCode?.['@_code'], 'final')
+        : 'final',
       category: this.mapObservationTemplateIdToObservationCategory(observation.templateId),
       code,
       subject: createReference(this.patient as Patient),

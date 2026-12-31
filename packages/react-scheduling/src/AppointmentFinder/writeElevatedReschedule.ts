@@ -11,7 +11,7 @@ import {
   isValidDate,
   OccurrenceChangedExtensionURI,
   RecurrenceIdExtensionURI,
-  serviceTypeIncludesService,
+  serviceTypeOffersService,
   setPrimaryProvider,
 } from '@medplum/core';
 import type { Appointment, AppointmentParticipant, Reference, Schedule, Slot } from '@medplum/fhirtypes';
@@ -131,7 +131,7 @@ export async function writeElevatedReschedule(
       (schedule) =>
         schedule.active === false ||
         schedule.actor.length !== 1 ||
-        !serviceTypeIncludesService(schedule.serviceType, service)
+        !serviceTypeOffersService(schedule.serviceType, service)
     )
   ) {
     throw new Error(

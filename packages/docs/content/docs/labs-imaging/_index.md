@@ -12,12 +12,12 @@ Lab orders and imaging results in FHIR follow a request-and-report pattern. A [`
 ```mermaid
 
 flowchart RL
-    patient[<table><thead><tr><th>Patient</th></tr></thead><tbody><tr><td>Lisa Simpson</td></tr></tbody></table>]
-    order[<table><thead><tr><th>ServiceRequest</th></tr></thead><tbody><tr><td>Basic Metabolic Panel</td></tr></tbody></table>]
-    specimen[<table><thead><tr><th>Specimen</th></tr></thead><tbody><tr><td>Whole Blood</td></tr><tr><td><em>Collected: 2020-01-01T14:12</em></td></tr></tbody></table>]
-    obs1[<table><thead><tr><th>Observation</th></tr></thead><tbody><tr><td>Glucose in Blood</td></tr><tr><td>4.0 mmol/L</td></tr></tbody></table>]
-    obs2[<table><thead><tr><th>Observation</th></tr></thead><tbody><tr><td>Urea nitrogen in Blood</td></tr></tbody></table>]
-    report[<table><thead><tr><th>DiagnosticReport</th></tr></thead></table>]
+    patient[<b>Patient</b><br/>Lisa Simpson]
+    order[<b>ServiceRequest</b><br/>Basic Metabolic Panel]
+    specimen[<b>Specimen</b><br/>Whole Blood<br/><em>Collected: 2020-01-01T14:12</em>]
+    obs1[<b>Observation</b><br/>Glucose in Blood<br/>4.0 mmol/L]
+    obs2[<b>Observation</b><br/>Urea nitrogen in Blood]
+    report[<b>DiagnosticReport</b>]
 
     subgraph Order
     order -->|subject| patient

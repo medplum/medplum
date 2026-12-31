@@ -323,10 +323,21 @@ Because these steps run inside a `SERIALIZABLE` transaction, two requests racing
 
 ### Time Not Available
 
+`details.coding` carries the code `time-unavailable` from `https://medplum.com/fhir/CodeSystem/scheduling-unavailable-reason`, so a client can recognize this refusal without matching its text.
+
 ```json
 {
   "resourceType": "OperationOutcome",
-  "issue": [{ "severity": "error", "code": "invalid", "details": { "text": "Requested time slot is not available" } }]
+  "issue": [
+    {
+      "severity": "error",
+      "code": "invalid",
+      "details": {
+        "coding": [{ "system": "https://medplum.com/fhir/CodeSystem/scheduling-unavailable-reason", "code": "time-unavailable" }],
+        "text": "Requested time slot is not available"
+      }
+    }
+  ]
 }
 ```
 

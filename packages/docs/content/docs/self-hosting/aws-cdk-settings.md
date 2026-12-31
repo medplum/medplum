@@ -4,6 +4,12 @@ title: AWS CDK Settings Reference
 weight: 30
 ---
 
+{{< warning >}}
+
+`@medplum/cdk` is deprecated and will not receive new features. Medplum is moving its infrastructure as code to Terraform.
+
+{{< /warning >}}
+
 When deploying Medplum on AWS using the provided CDK, you will need to create a configuration file to define your infrastructure settings. This is a JSON file that contains all of the custom infrastructure configuration settings for your environment.
 
 Here is a full example for the Medplum staging environment. See the detailed information for each setting below.
@@ -119,6 +125,18 @@ The contents of the public key file that you created before. By default, the fil
 
 Optional ARN of the WAF IP Set to use for the storage CloudFront Distribution. When set, the WAF will use the IP Set as an "allow" list, and default to "block". The IP Set must be in the special "Global (CloudFront)" region.
 
+### wafBlockRules
+
+Optional list of AWS managed rule groups to switch from "count" to "block" on every WAF (API, app, storage, and mTLS). By default, all managed rule groups only count matching requests, which records them in WAF metrics and logs without blocking them. Valid values are `AWSManagedRulesCommonRuleSet`, `AWSManagedRulesAmazonIpReputationList`, `AWSManagedRulesSQLiRuleSet`, `AWSManagedRulesLinuxRuleSet`, and `AWSManagedRulesAnonymousIpList`. Some rules within these groups are excluded by Medplum and keep counting; for example, `AWSManagedRulesAnonymousIpList` excludes `HostingProviderIPList` so that server-to-server traffic from cloud providers is not blocked. Review WAF logs for false positives before blocking a rule group.
+
+### wafBlockedIpAddresses
+
+Optional list of IP addresses or CIDR ranges to block on every WAF, such as `["203.0.113.4", "2001:db8::/32"]`. Addresses without a prefix length block a single address. The list is managed as WAF IP Sets, one per IP version, and is evaluated before all other WAF rules, including the IP allow lists.
+
+### wafLogFilterLabels
+
+Optional list of WAF labels, such as `["awswaf:managed:aws:amazon-ip-list:AWSManagedIPReputationList"]`, that limits WAF logging to requests that were blocked or that have one of these labels. Requires `wafLogGroupName`. Labels must be fully qualified; see the [AWS managed rule groups list](https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-list.html) for the labels each rule adds. Use this to measure what a counting rule group would block without logging every request. By default, all requests are logged.
+
 ### storageBotInputExpirationDays
 
 Optional number of days after which bot inputs written by the server [`storeBotInput`](/docs/self-hosting/server-config#storebotinput) setting are deleted. When set, the storage bucket gets lifecycle rules scoped to the `bot/` prefix; other objects, such as Binary content, are unaffected. Because the bucket is versioned, the expired version is permanently removed one day after expiration. By default, bot inputs are kept indefinitely.
@@ -126,6 +144,20 @@ Optional number of days after which bot inputs written by the server [`storeBotI
 ### maxAzs
 
 The maximum number of availability zones to use. If you want to use all availability zones, choose a large number such as 99. If you want to restrict the number, for example to manage EIP limits, then choose a small number such as 1 or 2.
+
+### s3GatewayEndpointEnabled
+
+Optional flag that adds an [S3 gateway endpoint](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html) to the route tables of the VPC's private subnets. S3 requests from private subnets to buckets in the same region then bypass the NAT gateways, which charge per GB processed. Gateway endpoints have no hourly or per-GB charge. Default is `false`.
+
+With the endpoint, S3 sees requests from private subnets as coming from private VPC addresses, not the NAT gateway's public IP. Bucket policies that match `aws:SourceIp` will no longer match those requests; use `aws:SourceVpc` or `aws:SourceVpce` instead. When using `vpcId`, the VPC must have private subnets with egress, and their route tables must not already route through another S3 gateway endpoint.
+
+### vpcInterfaceEndpoints
+
+Optional list of AWS service names, such as `["logs", "s3tables"]`, to reach from the VPC's private subnets through [interface VPC endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/create-interface-endpoint.html) instead of the NAT gateways. Each name is the last part of the endpoint service name `com.amazonaws.<region>.<name>`. Each endpoint is placed in one private subnet per availability zone, has private DNS enabled, and gets a security group allowing HTTPS from the VPC CIDR. Default is no endpoints.
+
+Interface endpoints are billed per hour in each availability zone and per GB processed, at lower rates than NAT gateway data processing. They pay off for services with heavy traffic from private subnets: for example `logs` for container logs written by the `awslogs` driver.
+
+Private DNS applies to the whole VPC: every client in it, not only Medplum, resolves the service's regional hostname to the endpoint. Requests arrive from private VPC addresses, so policies that match `aws:SourceIp` will no longer match them; use `aws:SourceVpc` or `aws:SourceVpce` instead. When using `vpcId`, the VPC must not already have an endpoint with private DNS for the same service.
 
 ### rdsInstances
 
@@ -149,7 +181,7 @@ Optional AWS RDS Aurora instance type for reader instances. Default value is `rd
 
 ### rdsProxyEnabled
 
-Optional flag to enable [AWS RDS Proxy](https://aws.amazon.com/rds/proxy/).
+Optional flag to enable [AWS RDS Proxy](https://aws.amazon.com/rds/proxy/). The CDK sets the `database.host` parameter to the proxy endpoint and `database.ssl.require` to `true`, so the server connects through the proxy. If you created either parameter by hand, delete it before you deploy, because the deploy fails when the parameter already exists.
 
 ### maxConnections
 

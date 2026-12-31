@@ -107,7 +107,7 @@ async function validateAuthorizeRequest(req: Request, res: Response, params: Rec
     sendErrorRedirect(res, redirectUri, 'invalid_request', 'Missing code challenge method', state);
     return false;
   }
-  if (params.launch && !(await isValidLaunch(params.launch))) {
+  if (params.launch && !(await isValidLaunch(params.launch, client))) {
     sendErrorRedirect(res, redirectUri, 'invalid_request', 'Invalid launch', state);
     return false;
   }
@@ -196,15 +196,20 @@ function isValidAudience(aud: string | undefined): boolean {
 }
 
 /**
- * Returns true if the launch parameter is valid.
+ * Returns true if the launch parameter is valid for the client.
  * @param launch - The launch parameter (which is a SmartAppLaunch ID).
+ * @param client - The client application.
  * @returns True if the launch is valid; false otherwise.
  */
-async function isValidLaunch(launch: string): Promise<boolean> {
+async function isValidLaunch(launch: string, client: ClientApplication): Promise<boolean> {
+  if (!client.meta?.project) {
+    // Standard clients have no project, and sign-in checks the launch
+    return true;
+  }
   const systemRepo = getGlobalSystemRepo();
   try {
-    await systemRepo.readResource('SmartAppLaunch', launch);
-    return true;
+    const smartAppLaunch = await systemRepo.readResource<SmartAppLaunch>('SmartAppLaunch', launch);
+    return smartAppLaunch.meta?.project === client.meta.project;
   } catch {
     return false;
   }
@@ -244,7 +249,9 @@ async function getExistingLogin(req: Request, client: ClientApplication): Promis
 
   const authTime = getDateProperty(login.authTime) as Date;
   const age = (Date.now() - authTime.getTime()) / 1000;
-  const maxAge = req.query.max_age ? Number.parseInt(req.query.max_age as string, 10) : 3600;
+  // max_age can only shorten the default limit, never extend it
+  const requestedMaxAge = Number(req.query.max_age);
+  const maxAge = Number.isFinite(requestedMaxAge) ? Math.min(requestedMaxAge, 3600) : 3600;
   if (age > maxAge) {
     return undefined;
   }

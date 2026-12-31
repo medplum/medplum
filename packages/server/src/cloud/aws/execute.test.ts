@@ -59,6 +59,7 @@ describe('Execute', () => {
 
   beforeAll(async () => {
     const config = await loadTestConfig();
+    config.storeBotInput = true;
     await initApp(app, config);
     ({ project, accessToken } = await createTestProject({ withAccessToken: true, membership: { admin: true } }));
 

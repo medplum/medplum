@@ -1,4 +1,4 @@
-{{- /* Headings with a "#" link to themselves, shown on hover, as Docusaurus renders them (styled in main.css). One line:
+{{- /* Headings with a "#" link to themselves, shown on hover (styled in main.css). One line:
   fhir/page.html splits rendered prose on its <h2>s. .PlainText stops at code or a link inside emphasis, so the link's
   label comes from .Text. */ -}}
 {{- $label := printf "Direct link to %s" (.Text | plainify | htmlUnescape) -}}

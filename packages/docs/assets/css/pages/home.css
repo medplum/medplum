@@ -7,7 +7,7 @@
   --layout-padding: 2rem;
   --layout-padding-md: 1.5rem;
   --layout-padding-sm: 1rem;
-  /* The gutter for the current viewport, resolved from the three widths above (as in Docusaurus custom.css) */
+  /* The gutter for the current viewport, resolved from the three widths above */
   --layout-gutter: var(--layout-padding);
 
   --landing-font-display: 'Poppins', sans-serif;
@@ -50,8 +50,7 @@ body[data-page] main#swup {
   max-width: 100%;
 }
 
-/* As in Docusaurus, the home and products pages fix the navbar over the hero, transparent at the
-   top of the page, gaining its background once scrolled (main.mjs). Solutions keeps the normal navbar. */
+/* The home and products pages fix the navbar over the hero, transparent at the top of the page, gaining its background once scrolled (main.mjs). Solutions keeps the normal navbar. */
 body[data-page='home'] .navbar,
 body[data-page='products'] .navbar {
   position: fixed;
@@ -274,11 +273,8 @@ body[data-page] .footer {
   }
 }
 
-.build-dropdown-menu {
-  position: absolute;
-  top: calc(100% + 0.5rem);
-  left: 0;
-  width: 400px;
+/* Shared visual surface for landing-page dropdowns. */
+.landing-menu-surface {
   background-color: #fff;
   border: 1px solid var(--oc-gray-1);
   border-radius: 1rem;
@@ -286,6 +282,13 @@ body[data-page] .footer {
     0px 3px 9px rgba(0, 0, 0, 0.08),
     0px 0.7px 1.4625px rgba(0, 0, 0, 0.015);
   padding: 0.5rem;
+}
+
+.build-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  left: 0;
+  width: 400px;
   z-index: 1000;
   display: flex;
   flex-direction: column;
@@ -337,7 +340,7 @@ body[data-page] .footer {
   color: var(--oc-grape-5);
 }
 
-[data-theme='dark'] .build-dropdown-menu {
+[data-theme='dark'] .landing-menu-surface {
   background-color: #1a1a1a;
   border: 1px solid rgba(var(--oc-gray-8-rgb), 0.5);
 }
@@ -604,12 +607,16 @@ body[data-page] .footer {
 /* Logo scroller */
 
 .landing-logos-title {
-  color: var(--oc-gray-4);
+  color: var(--oc-gray-7);
   text-align: center;
   font-weight: 700;
   font-size: 1.125rem;
   line-height: 1.75rem;
   margin: 0;
+}
+
+[data-theme='dark'] .landing-logos-title {
+  color: var(--oc-gray-4);
 }
 
 .landing-logo-scroller {
@@ -1178,7 +1185,7 @@ body[data-page] .footer {
   font-size: 4.5em;
   font-weight: 700;
   line-height: 1;
-  color: var(--oc-indigo-3);
+  color: var(--oc-indigo-5);
   margin-bottom: 0.5rem;
   letter-spacing: -0.05em;
   font-variant-numeric: tabular-nums;
@@ -1320,7 +1327,7 @@ body[data-page] .footer {
   font-family: system-ui;
   font-feature-settings: normal;
   font-weight: 500;
-  color: var(--oc-gray-6);
+  color: var(--oc-gray-7);
   text-align: center;
 }
 
@@ -1483,7 +1490,7 @@ body[data-page] .footer {
   font-family: system-ui;
   font-feature-settings: normal;
   font-weight: 500;
-  color: var(--oc-gray-6);
+  color: var(--oc-gray-7);
   text-wrap-style: balance;
 }
 

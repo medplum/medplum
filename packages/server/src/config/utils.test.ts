@@ -12,6 +12,7 @@ describe('utils', () => {
     expect(isBooleanConfig('logRequests')).toBe(true);
     expect(isBooleanConfig('rateLimitsEnabled')).toBe(true);
     expect(isBooleanConfig('requireVerifiedEmailForProjectCreation')).toBe(true);
+    expect(isBooleanConfig('newProjectsActiveByDefault')).toBe(true);
     expect(isBooleanConfig('storeBotInput')).toBe(true);
     expect(isBooleanConfig('allowProjectSmtp')).toBe(true);
     expect(isBooleanConfig('vmContextBotsEnabled')).toBe(true);
@@ -30,12 +31,26 @@ describe('utils', () => {
     expect(config.maxSearchOffset).toBe(10_000);
   });
 
+  test('addDefaults sets bulkExportTransactionTimeMarginMs default', () => {
+    const config = addDefaults({
+      baseUrl: 'https://example.com',
+    } as any);
+    expect(config.bulkExportTransactionTimeMarginMs).toBe(60_000);
+  });
+
   test('addDefaults enables rate limits by default', () => {
     const config = addDefaults({
       baseUrl: 'https://example.com',
     } as any);
     expect(config.rateLimitsEnabled).toBe(true);
     expect(config.defaultMfaRateLimit).toBe(10);
+  });
+
+  test('addDefaults disables storeBotInput by default', () => {
+    const config = addDefaults({
+      baseUrl: 'https://example.com',
+    } as any);
+    expect(config.storeBotInput).toBe(false);
   });
 
   test('addDefaults preserves existing maxSearchOffset', () => {

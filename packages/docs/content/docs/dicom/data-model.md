@@ -29,9 +29,9 @@ flowchart TD
 
 ### DicomStudy
 
-One [`DicomStudy`](/docs/api/fhir/medplum/dicomstudy) per DICOM Study Instance UID. Created
-conditionally on `studyInstanceUid`, so instances arriving over separate uploads collect under one
-study.
+One [`DicomStudy`](/docs/api/fhir/medplum/dicomstudy) per DICOM Study Instance UID in a project.
+Created by the [background worker](#pixel-data-extraction) when it processes the study's first
+instance, so instances arriving over separate uploads collect under one study.
 
 | Field                           | DICOM tag     | Notes                                                   |
 | ------------------------------- | ------------- | ------------------------------------------------------- |
@@ -53,7 +53,7 @@ study.
 
 ### DicomSeries
 
-One [`DicomSeries`](/docs/api/fhir/medplum/dicomseries) per Series Instance UID, created conditionally on `seriesInstanceUid`.
+One [`DicomSeries`](/docs/api/fhir/medplum/dicomseries) per Series Instance UID in a project, created by the background worker in the same way.
 
 | Field                             | DICOM tag                            |
 | --------------------------------- | ------------------------------------ |
@@ -69,7 +69,7 @@ One [`DicomSeries`](/docs/api/fhir/medplum/dicomseries) per Series Instance UID,
 
 ### DicomInstance
 
-One [`DicomInstance`](/docs/api/fhir/medplum/dicominstance) per stored SOP instance. Unlike study and series, instances are **not** created conditionally.
+One [`DicomInstance`](/docs/api/fhir/medplum/dicominstance) per stored SOP instance, created by STOW-RS conditionally on `sopInstanceUid`, so re-sending an instance does not duplicate it.
 
 | Field                   | DICOM tag                    | Notes                                                                      |
 | ----------------------- | ---------------------------- | -------------------------------------------------------------------------- |
@@ -82,6 +82,7 @@ One [`DicomInstance`](/docs/api/fhir/medplum/dicominstance) per stored SOP insta
 | `rows`, `columns`       | `(0028,0010)`, `(0028,0011)` |                                                                            |
 | `bitsAllocated`         | `(0028,0100)`                |                                                                            |
 | `numberOfFrames`        | `(0028,0008)`                |                                                                            |
+| `transferSyntaxUid`     | `(0002,0010)`                | Encoding of the `raw` file. WADO-RS file retrieval requires it             |
 | `metadata`              |                              | The instance's full DICOM JSON dataset, serialized as a JSON string        |
 | `raw`                   |                              | Reference to the `Binary` holding the original `.dcm` file                 |
 | `pixelData`             |                              | References to per-frame pixel `Binary` resources, filled in asynchronously |
@@ -92,7 +93,7 @@ One [`DicomInstance`](/docs/api/fhir/medplum/dicominstance) per stored SOP insta
 metadata request returns — stored as a string. It is cleaned on the way in:
 
 - **File meta group `(0002,xxxx)`**, **`PixelData` `(7FE0,0010)`**, and **overlay data `(60xx,3000)`**
-  are removed. Pixel data lives in `Binary` resources, not in the JSON.
+  are removed. Pixel data lives in `Binary` resources and the transfer syntax in `transferSyntaxUid`, not in the JSON.
 - **Binary-valued attributes** (value representations `OB`, `OD`, `OF`, `OL`, `OV`, `OW`, `UN`) up to
   **10 KB** are inlined as base64 under `InlineBinary`. Anything larger is dropped rather than
   bloating the resource.
@@ -110,10 +111,16 @@ decoding. Instead, the create is dispatched to a background worker:
 1. A `DicomInstance` is created, or its `raw` reference changes.
 2. The `dicom` worker enqueues a job on the `DicomQueue` BullMQ queue (three attempts, exponential
    backoff starting at one second).
-3. The worker reads the raw `Binary`, parses the full file, and splits `PixelData` into frames.
-4. Each frame is written as its own `Binary`, with `securityContext` set to the `DicomInstance` so it
+3. The worker reads the raw `Binary`, parses the full file, and updates `transferSyntaxUid` to match it, including
+   for instances created through the FHIR API. If the instance is not yet linked to a study and series, the worker
+   finds or creates them by UID and links it.
+4. The worker schedules a recomputation of the study's counts (`numberOfStudyRelatedSeries`,
+   `numberOfStudyRelatedInstances`, `numberOfSeriesRelatedInstances`). It runs a few seconds later,
+   so a study arriving one instance at a time is recomputed a handful of times, not once per instance.
+5. The worker splits `PixelData` into frames.
+6. Each frame is written as its own `Binary`, with `securityContext` set to the `DicomInstance` so it
    inherits the instance's access control.
-5. `DicomInstance.pixelData` is patched with references to those binaries, in frame order.
+7. `DicomInstance.pixelData` is patched with references to those binaries, in frame order.
 
 The `Binary.contentType` of each frame is derived from the file's Transfer Syntax UID:
 
@@ -124,13 +131,14 @@ The `Binary.contentType` of each frame is derived from the file's Transfer Synta
 | `1.2.840.10008.1.2.4.201`, `.202`      | `image/jxl`                |
 | Anything else, including uncompressed  | `application/octet-stream` |
 
-Until the worker finishes, [frame retrieval](/docs/dicom/dicomweb-api#wado-rs-retrieve-frames) returns
-`404` for that instance. Study and series queries work immediately.
+Until the worker links an instance, it does not appear in study or series queries or retrieval, and
+until it finishes, [frame retrieval](/docs/dicom/dicomweb-api#wado-rs-retrieve-frames) returns `404`
+for that instance.
 
 The worker is named `dicom` and can be enabled or disabled per server instance through the
 `workers.enabled` configuration setting, like any other Medplum worker. A deployment that runs
-workers on dedicated hosts needs `dicom` enabled on at least one of them, or pixel data is never
-extracted.
+workers on dedicated hosts needs `dicom` enabled on at least one of them, or uploaded instances are
+never linked to a study and series.
 
 ## Search parameters
 

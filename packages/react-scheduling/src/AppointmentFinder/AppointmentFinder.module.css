@@ -4,8 +4,8 @@
   row-gap: var(--mantine-spacing-xs);
 }
 
-/* The form, and beside it the times once the search is open. Wraps rather than
-   scrolling sideways, so a narrow host stacks the two instead of clipping one. */
+/* The form, and beside it the times. Wraps rather than scrolling sideways, so a narrow host
+   stacks the two instead of clipping one. */
 .layout {
   display: flex;
   flex-wrap: wrap;
@@ -38,8 +38,7 @@
   margin-top: auto;
 }
 
-/* Only present while the time search is open, which is what widens the panel. No wider
-   than CalendarDateInput's max-width, so the calendar at its top fills it. */
+/* No wider than CalendarDateInput's max-width, so the calendar at its top fills it. */
 .results {
   flex: 1 1 350px;
   min-width: 0;
@@ -105,7 +104,7 @@
   max-width: 14rem;
 }
 
-/* Flashes the chosen time as the search closes on it, drawing the eye from where the time
+/* Flashes the chosen time as a pick lands in it, drawing the eye from where the time
    was picked to where it landed. */
 .justPicked {
   animation: justPicked 0.8s linear;

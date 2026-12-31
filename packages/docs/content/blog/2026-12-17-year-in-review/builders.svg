@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 148 68" aria-hidden="true" focusable="false" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M19 35H129" stroke="#b197fc" stroke-width="2.5" stroke-dasharray=".25 4.2"/>
+  <circle cx="21" cy="34" r="20" fill="#e5dbff" stroke="none" stroke-width="1.5"/>
+  <g transform="translate(8 21) scale(1.0833)" stroke="#201929" stroke-width="1.7"><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0" />
+  <path d="M6 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2" /></g>
+  <circle cx="127" cy="34" r="20" fill="#ffe8cc" stroke="none" stroke-width="1.5"/>
+  <g transform="translate(114 21) scale(1.0833)" stroke="#201929" stroke-width="1.7"><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0" />
+  <path d="M6 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2" /></g>
+  <circle cx="74" cy="20" r="19" fill="#dbe4ff" stroke="none" stroke-width="1.5"/>
+  <g transform="translate(60 6) scale(1.1667)" stroke="#201929" stroke-width="1.7"><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0" />
+  <path d="M6 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2" /></g>
+  <rect x="49" y="29" width="50" height="32" rx="7.5" fill="#fff" stroke="#da77f2" stroke-width="1.25"/><rect x="52.5" y="32.5" width="43" height="25" rx="4.5" fill="#f3d9fa"/>
+  <g transform="translate(63 34) scale(0.9167)" stroke="#201929" stroke-width="1.7"><path stroke="none" d="M0 0h24v24H0z" fill="none" />
+  <path d="M7 8l-4 4l4 4" />
+  <path d="M17 8l4 4l-4 4" />
+  <path d="M14 4l-4 16" /></g>
+  <path d="M44 64h60" stroke="#201929" stroke-width="2.4"/>
+</svg>

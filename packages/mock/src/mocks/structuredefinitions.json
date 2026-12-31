@@ -12039,6 +12039,17 @@
           ]
         },
         {
+          "id": "Project.active",
+          "path": "Project.active",
+          "min": 0,
+          "max": "1",
+          "type": [
+            {
+              "code": "boolean"
+            }
+          ]
+        },
+        {
           "id": "Project.name",
           "path": "Project.name",
           "min": 0,
@@ -12113,18 +12124,6 @@
           "type": [
             {
               "code": "code"
-            }
-          ]
-        },
-        {
-          "id": "Project.defaultPatientAccessPolicy",
-          "path": "Project.defaultPatientAccessPolicy",
-          "min": 0,
-          "max": "1",
-          "type": [
-            {
-              "code": "Reference",
-              "targetProfile": ["https://medplum.com/fhir/StructureDefinition/AccessPolicy"]
             }
           ]
         },
@@ -12581,14 +12580,11 @@
           ]
         },
         {
-          "id": "Bot.cron[x]",
-          "path": "Bot.cron[x]",
+          "id": "Bot.cronString",
+          "path": "Bot.cronString",
           "min": 0,
           "max": "1",
           "type": [
-            {
-              "code": "Timing"
-            },
             {
               "code": "string"
             }

@@ -19,21 +19,13 @@ blog_tags: [community]
   </thead>
   <tbody>
     <tr>
-      <td style="white-space: nowrap">May 20, 2026, 5:30 PM - 7:30 PM PT</td>
-      <td><strong><a href="https://builder.aws.com/content/3D2vYjWJjwRu0dfmxZEVrlBos6a/startups-building-agents-for-healthcare">Startups Building Agents for Healthcare</a></strong></td>
-      <td><a href="https://events.builder.aws.com/rxMVZ2">AWS Builder Loft, San Francisco</a></td>
+      <td style="white-space: nowrap">Jan 11, 2027, 4:00 PM - 6:30 PM PT</td>
+      <td><strong><a href="https://luma.com/huyjkyip">New Year, New Regs feat. Brendan Keeler & Medplum Team</a></strong></td>
+      <td>Medplum, SF</td>
       <td align="center">
-        <img src="https://github.com/reshmakh.png" alt="Reshma Khilnani" width="50" height="50" style="border-radius: 50%" />
-        <a href="https://github.com/reshmakh">Reshma Khilnani</a>
-      </td>
-    </tr>
-    <tr>
-      <td style="white-space: nowrap">Sept 3, 2026</td>
-      <td><strong><a href="/blog/plumcon-2026">PlumCon 2026</a></strong></td>
-      <td>San Francisco</td>
-      <td align="center">
-        <img src="https://github.com/medplum.png" alt="Medplum Team" width="50" height="50" style="border-radius: 50%" />
-        <a href="https://github.com/medplum">Medplum Team</a>
+        <img src="https://github.com/healthbjk.png" alt="Brendan Keeler" width="50" height="50" style="border-radius: 50%" />
+        <img src="https://github.com/medplum.png" alt="Medplum" width="50" height="50" style="border-radius: 50%" />
+        <a href="https://github.com/healthbjk">Brendan Keeler</a>, <a href="https://github.com/medplum">Medplum Team</a>
       </td>
     </tr>
   </tbody>
@@ -53,6 +45,33 @@ blog_tags: [community]
     </tr>
   </thead>
   <tbody>
+  <tr>
+      <td style="white-space: nowrap">Sept 3, 2026</td>
+      <td><strong><a href="/blog/plumcon-2026-materials">PlumCon 2026</a></strong></td>
+      <td>San Francisco</td>
+      <td align="center">
+        <img src="https://github.com/medplum.png" alt="Medplum Team" width="50" height="50" style="border-radius: 50%" />
+        <a href="https://github.com/medplum">Medplum Team</a>
+      </td>
+    </tr>
+  <tr>
+      <td style="white-space: nowrap">Aug 1, 2026</td>
+      <td><strong><a href="/blog/yc-medplum-hackathon-2026-recap">YC x Medplum Hackathon</a></strong></td>
+      <td>Y Combinator, San Francisco</td>
+      <td align="center">
+        <img src="https://github.com/medplum.png" alt="Medplum Team" width="50" height="50" style="border-radius: 50%" />
+        <a href="https://github.com/medplum">Medplum Team</a>
+      </td>
+    </tr>
+  <tr>
+      <td style="white-space: nowrap">May 20, 2026, 5:30 PM - 7:30 PM PT</td>
+      <td><strong><a href="https://builder.aws.com/content/3D2vYjWJjwRu0dfmxZEVrlBos6a/startups-building-agents-for-healthcare">Startups Building Agents for Healthcare</a></strong></td>
+      <td><a href="https://events.builder.aws.com/rxMVZ2">AWS Builder Loft, San Francisco</a></td>
+      <td align="center">
+        <img src="https://github.com/reshmakh.png" alt="Reshma Khilnani" width="50" height="50" style="border-radius: 50%" />
+        <a href="https://github.com/reshmakh">Reshma Khilnani</a>
+      </td>
+    </tr>
   <tr>
       <td style="white-space: nowrap">March 2026</td>
       <td><strong>HIMSS Happy Hour! Hosted by Medplum & Phenoml</strong></td>

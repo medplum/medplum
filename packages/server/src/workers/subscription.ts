@@ -5,6 +5,7 @@ import {
   AccessPolicyInteraction,
   ContentType,
   EMPTY,
+  OperationOutcomeError,
   Operator,
   append,
   createReference,
@@ -40,7 +41,7 @@ import type { Job, MinimalJob } from 'bullmq';
 import { Queue, UnrecoverableError, Worker } from 'bullmq';
 import { createHmac } from 'node:crypto';
 import { executeBot } from '../bots/execute';
-import { canProjectReadBot } from '../bots/utils';
+import { canProjectReadBot, getRunAsProject, isBotEnabledForProject } from '../bots/utils';
 import { getConfig } from '../config/loader';
 import type { SubscriptionAutoDisableTrigger } from '../config/types';
 import { WEBSOCKET_SUB_PUBLISH_CHANNEL } from '../constants';
@@ -92,10 +93,22 @@ const REQUEST_TIMEOUT = 120_000; // 120 seconds, 2 mins
 const MAX_JOB_ATTEMPTS = 19;
 
 /**
- * The default number of times a job will be attempted.
- * This can be overridden by the subscription-max-attempts extension.
+ * The default number of retries after the first attempt fails (5 attempts in total).
+ * This can be overridden by the subscription-max-attempts extension, which also counts retries.
  */
 const DEFAULT_ATTEMPTS = 4;
+
+/**
+ * The default number of retries for a failed Bot execution when subscription-max-attempts is not specified.
+ * Bot handlers are not guaranteed to be idempotent, so they run once unless retries are opted into.
+ */
+const DEFAULT_BOT_EXECUTION_FAILURE_ATTEMPTS = 0;
+
+/**
+ * Thrown when executeBot returns an unsuccessful result: the handler failed, or the invocation itself failed
+ * (for example, Lambda throttling). Errors thrown before the Bot is invoked use other error types.
+ */
+class BotExecutionFailedError extends OperationOutcomeError {}
 
 /**
  * The maximum number of attempts to get through the preamble (loading subscription and resource).
@@ -1053,11 +1066,13 @@ async function execBot(
   const body = interaction === 'delete' ? { deletedResource: resource } : resource;
   const headers = buildRestHookHeaders(job, subscription, resource, interaction, JSON.stringify(body));
 
-  await executeBot({
+  const runAsProject = await getRunAsProject(runAs, project);
+
+  const result = await executeBot({
     subscription,
     bot,
     runAs,
-    runAsProject: project,
+    runAsProject,
     requester,
     input: body,
     contentType: ContentType.FHIR_JSON,
@@ -1065,6 +1080,17 @@ async function execBot(
     traceId: ctx.traceId,
     headers,
   });
+
+  // When bots are not enabled on the runAs project, executeBot records an AuditEvent and
+  // returns { success: false, logResult: 'Bots not enabled' }; treat this project configuration
+  // state as a no-op rather than failing or retrying the subscription job.
+  if (!result.success && isBotEnabledForProject(runAsProject)) {
+    // Keep logResult (which may contain PHI) out of the error; it is already on the AuditEvent
+    throw new BotExecutionFailedError({
+      resourceType: 'OperationOutcome',
+      issue: [{ severity: 'error', code: 'processing', details: { text: `Bot execution failed (Bot/${bot.id})` } }],
+    });
+  }
 }
 
 async function catchJobError(
@@ -1076,7 +1102,8 @@ async function catchJobError(
 ): Promise<void> {
   const maxJobAttempts =
     getExtension(subscription, 'https://medplum.com/fhir/StructureDefinition/subscription-max-attempts')
-      ?.valueInteger ?? DEFAULT_ATTEMPTS;
+      ?.valueInteger ??
+    (err instanceof BotExecutionFailedError ? DEFAULT_BOT_EXECUTION_FAILURE_ATTEMPTS : DEFAULT_ATTEMPTS);
 
   if (job.attemptsMade >= maxJobAttempts) {
     // All retries exhausted - record as a final failure for auto-disable tracking

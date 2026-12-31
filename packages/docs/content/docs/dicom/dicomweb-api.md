@@ -19,7 +19,7 @@ user who cannot read a `DicomStudy` cannot retrieve it over DICOMweb either. COR
 
 {{< info title="Beta" >}}
 
-The implemented surface is the subset needed for storage and for a DICOMweb viewer to display a study.
+The implemented surface is the subset needed to store and retrieve DICOM files and for a DICOMweb viewer to display a study.
 
 {{< /info >}}
 
@@ -31,7 +31,12 @@ The implemented surface is the subset needed for storage and for a DICOMweb view
 | **STOW-RS** | `POST` | `/dicomweb/studies/{studyUid}`                                                           |
 | **QIDO-RS** | `GET`  | `/dicomweb/studies`                                                                      |
 | **QIDO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series`                                                    |
+| **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}`                                                           |
+| **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}`                                        |
+| **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}`                |
+| **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/metadata`                                                  |
 | **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/metadata`                               |
+| **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/metadata`       |
 | **WADO-RS** | `GET`  | `/dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/frames/{frame}` |
 
 ## STOW-RS: Store instances
@@ -81,13 +86,31 @@ GET /dicomweb/studies
 Accept: application/dicom+json
 ```
 
-Returns every `DicomStudy` visible to the caller as a DICOM JSON array, one dataset per study, with
-the study-level attributes described in the [data model](/docs/dicom/data-model#dicomstudy).
+Returns the `DicomStudy` resources visible to the caller that match the query, as a DICOM JSON array, one
+dataset per study, with the study-level attributes described in the [data model](/docs/dicom/data-model#dicomstudy).
 
-Query parameters such as `PatientName`, `AccessionNumber`, `ModalitiesInStudy`, `limit`, `offset`,
-`includefield`, and `fuzzymatching` are accepted by the route but are not applied — every study the
-caller can read is returned. For filtered or paginated queries, use the
+Matching keys can be named by keyword or by tag, for example `StudyInstanceUID` or `0020000D`:
+
+| Attribute                | Tag           | Matching                                                                       |
+| ------------------------ | ------------- | ------------------------------------------------------------------------------ |
+| `StudyInstanceUID`       | `(0020,000D)` | Exact. A list of UIDs separated by `\` or `,` matches any of them              |
+| `PatientID`              | `(0010,0020)` | Exact, or a wildcard match                                                     |
+| `AccessionNumber`        | `(0008,0050)` | Exact, or a wildcard match                                                     |
+| `StudyID`                | `(0020,0010)` | Exact, or a wildcard match                                                     |
+| `PatientName`            | `(0010,0010)` | Exact, or a wildcard match, for example `DOE*` or `*doe*`                      |
+| `ReferringPhysicianName` | `(0008,0090)` | Exact, or a wildcard match                                                     |
+| `ModalitiesInStudy`      | `(0008,0061)` | Any of the codes separated by `\` or `,`                                       |
+| `StudyDate`              | `(0008,0020)` | A date (`YYYYMMDD`) or a range (`YYYYMMDD-YYYYMMDD`, `YYYYMMDD-`, `-YYYYMMDD`) |
+
+A wildcard match is `x*` for a prefix or `*x*` for a substring, both case-insensitive. An empty value or a value made
+only of `*` matches every study. A key that is repeated must match on every value. `limit` and
+`offset` page through the results, and every stored study attribute is returned regardless of `includefield`.
+
+Other matching keys, other wildcard positions, and `fuzzymatching=true` are not applied. The response then includes a
+`Warning: 299` header that lists them, as the DICOM standard requires. For other queries, use the
 [FHIR search API](/docs/dicom/data-model#search-parameters) against `DicomStudy`.
+
+**Response `400`** — a `StudyDate` value or range is malformed.
 
 ## QIDO-RS: Search for series
 
@@ -99,9 +122,71 @@ Accept: application/dicom+json
 Returns the series in one study, as a DICOM JSON array. Each series dataset also repeats the
 study-level attributes, which is what viewers expect when building a study/series tree.
 
+The series can be filtered by `SeriesInstanceUID` (`0020000E`), with the same UID list matching as
+`StudyInstanceUID`, and by `SeriesNumber` (`00200011`). Other matching keys, including `Modality`, are not
+applied and are listed in a `Warning: 299` header.
+
 **Response `404`** — no study with that Study Instance UID is visible to the caller.
 
 **Response `400`** — the study UID was missing or malformed.
+
+## WADO-RS: Retrieve DICOM files
+
+```
+GET /dicomweb/studies/{studyUid}
+GET /dicomweb/studies/{studyUid}/series/{seriesUid}
+GET /dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}
+Accept: multipart/related; type="application/dicom"; transfer-syntax=*
+```
+
+Returns the original DICOM files for a study, a series, or one instance as a `multipart/related` body, with one
+part per instance. Each part's `Content-Type` names the file's transfer syntax, which is how its data is encoded,
+for example `application/dicom; transfer-syntax=1.2.840.10008.1.2.1`.
+
+Medplum returns files as stored and does not convert them, so the `Accept` header determines which files you can
+retrieve:
+
+| `Accept`                                                             | Transfer syntaxes accepted                                      |
+| -------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Omitted, `*/*`, or `multipart/related; type="application/dicom"`     | Explicit VR Little Endian (`1.2.840.10008.1.2.1`) only          |
+| `multipart/related; type="application/dicom"; transfer-syntax={uid}` | The one named. Separate several media ranges with commas        |
+| `multipart/related; type="application/dicom"; transfer-syntax=*`     | Any except Implicit VR Little Endian and Explicit VR Big Endian |
+
+Use `transfer-syntax=*` when a study may contain compressed images. In this example, set `STUDY_UID` to the Study
+Instance UID `(0020,000D)` and `MEDPLUM_TOKEN` to your access token:
+
+```bash
+curl --fail "https://api.medplum.com/dicomweb/studies/$STUDY_UID" \
+  -H "Authorization: Bearer $MEDPLUM_TOKEN" \
+  -H 'Accept: multipart/related; type="application/dicom"; transfer-syntax=*' \
+  --output study.multipart
+```
+
+The output is a multipart body, not a single `.dcm` file. Split it into parts before opening the files in a DICOM tool.
+
+If the caller has an access policy, it must grant read access to `Binary` as well as the DICOM resources.
+
+| Status | Meaning                                                                                     |
+| ------ | ------------------------------------------------------------------------------------------- |
+| `200`  | Files returned                                                                              |
+| `404`  | Study, series, or instance not found or not yet processed, or the caller cannot read a file |
+| `406`  | Unsupported media type in `Accept`, or an instance has no acceptable transfer syntax        |
+
+One instance without an acceptable transfer syntax makes the whole request return `406`. To retrieve the others,
+request them by series or instance.
+
+Files stored in Implicit VR Little Endian (`1.2.840.10008.1.2`) or Explicit VR Big Endian (`1.2.840.10008.1.2.2`)
+always return `406`, because DICOMweb does not allow those transfer syntaxes. Read the `Binary` referenced by
+`DicomInstance.raw` through the FHIR API instead.
+
+Right after an upload, a study or series response contains only the instances that the
+[background worker](/docs/dicom/data-model#pixel-data-extraction) has linked so far.
+
+### Instances without a recorded transfer syntax
+
+Instances with no `DicomInstance.transferSyntaxUid`, such as ones stored by an earlier Medplum version, return `406`.
+Sending the file through STOW-RS again does not fix this, because Medplum keeps the existing instance. Instead, update
+the `DicomInstance` and set `transferSyntaxUid` to the Transfer Syntax UID `(0002,0010)` in its `raw` file.
 
 ## WADO-RS: Retrieve series metadata
 
@@ -115,6 +200,18 @@ cleaned dataset stored in [`DicomInstance.metadata`](/docs/dicom/data-model#what
 the call a viewer makes to learn the geometry of a series before it starts pulling frames.
 
 **Response `404`** — the study or the series could not be found.
+
+## WADO-RS: Retrieve study and instance metadata
+
+```
+GET /dicomweb/studies/{studyUid}/metadata
+GET /dicomweb/studies/{studyUid}/series/{seriesUid}/instances/{instanceUid}/metadata
+Accept: application/dicom+json
+```
+
+The same DICOM JSON array as series metadata, for every instance in the study, or for one instance.
+
+**Response `404`** — the study, series, or instance could not be found.
 
 ## WADO-RS: Retrieve frames
 

@@ -226,6 +226,34 @@ describe('TaskInputNote', () => {
     expect(onTaskChange).not.toHaveBeenCalled();
   });
 
+  test('shows an empty form when switching to another task of the same questionnaire', async () => {
+    await medplum.createResource(questionnaireFixture);
+    await medplum.createResource<QuestionnaireResponse>({
+      resourceType: 'QuestionnaireResponse',
+      id: 'qr-a',
+      status: 'in-progress',
+      questionnaire: 'Questionnaire/q-note',
+      item: [{ linkId: 'q1', answer: [{ valueString: 'Severe: penicillin' }] }],
+    });
+    const taskA: Task = {
+      ...questionnaireTask,
+      id: 'task-a',
+      output: [
+        { type: { text: 'QuestionnaireResponse' }, valueReference: { reference: 'QuestionnaireResponse/qr-a' } },
+      ],
+    };
+
+    const { rerender } = setup(taskA);
+    expect(await screen.findByDisplayValue('Severe: penicillin')).toBeInTheDocument();
+
+    rerender(
+      <MedplumProvider medplum={medplum}>
+        <TaskInputNote task={{ ...questionnaireTask, id: 'task-b' }} />
+      </MedplumProvider>
+    );
+    expect(await screen.findByLabelText('Note Question')).toHaveValue('');
+  });
+
   test('shows an error notification when saving the questionnaire response fails', async () => {
     const user = userEvent.setup();
     await medplum.createResource(questionnaireFixture);

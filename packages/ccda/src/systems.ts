@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { CPT, EMPTY, HTTP_HL7_ORG, HTTP_TERMINOLOGY_HL7_ORG, LOINC, NDC, RXNORM, SNOMED } from '@medplum/core';
-import type { CodeableConcept, Coding, Immunization, MedicationRequest } from '@medplum/fhirtypes';
+import type { CodeableConcept, Coding, Immunization, MedicationRequest, Observation } from '@medplum/fhirtypes';
 import {
   OID_ACT_CODE_CODE_SYSTEM,
   OID_ADMINISTRATIVE_GENDER_CODE_SYSTEM,
@@ -20,6 +20,7 @@ import {
   OID_DIET_STATEMENT_NUTRITION,
   OID_FUNCTIONAL_STATUS_RESULT_OBSERVATION,
   OID_FUNCTIONAL_STATUS_RESULT_ORGANIZER,
+  OID_ICD10CM_CODE_SYSTEM,
   OID_ICF_CODE_SYSTEM,
   OID_LABORATORY_BATTERY_ID,
   OID_LABORATORY_OBSERVATION_ID,
@@ -327,6 +328,11 @@ export const SYSTEM_MAPPER = new EnumMapper<string, string>({}, [
     fhirValue: RXNORM,
     displayName: 'RxNorm',
   },
+  {
+    ccdaValue: OID_ICD10CM_CODE_SYSTEM,
+    fhirValue: `${HTTP_HL7_ORG}/fhir/sid/icd-10-cm`,
+    displayName: 'ICD-10-CM',
+  },
   { ccdaValue: OID_SNOMED_CT_CODE_SYSTEM, fhirValue: SNOMED, displayName: 'SNOMED CT' },
   {
     ccdaValue: OID_NUCC_TAXONOMY_CODE_SYSTEM,
@@ -343,7 +349,11 @@ export const SYSTEM_MAPPER = new EnumMapper<string, string>({}, [
     fhirValue: NDFRT_URL,
     displayName: 'National Drug File Reference Terminology (NDF-RT)',
   },
-  { ccdaValue: OID_CVX_CODE_SYSTEM, fhirValue: CVX_URL, displayName: 'CVX' },
+  {
+    ccdaValue: OID_CVX_CODE_SYSTEM,
+    fhirValue: FHIR_CVX_URL,
+    displayName: 'Vaccine Administered Code Set (CVX)',
+  },
   {
     ccdaValue: OID_CONFIDENTIALITY_VALUE_SET,
     fhirValue: 'Confidentiality',
@@ -366,11 +376,7 @@ export const SYSTEM_MAPPER = new EnumMapper<string, string>({}, [
   },
 
   // Alternate FHIR System:
-  {
-    ccdaValue: OID_CVX_CODE_SYSTEM,
-    fhirValue: FHIR_CVX_URL,
-    displayName: 'Vaccine Administered Code Set (CVX)',
-  },
+  { ccdaValue: OID_CVX_CODE_SYSTEM, fhirValue: CVX_URL, displayName: 'CVX' },
   {
     ccdaValue: OID_ICF_CODE_SYSTEM,
     fhirValue: FHIR_ICF_URL,
@@ -676,6 +682,15 @@ export const IMMUNIZATION_STATUS_MAPPER = new EnumMapper<
   { ccdaValue: 'aborted', fhirValue: 'not-done', displayName: 'Aborted' },
   { ccdaValue: 'cancelled', fhirValue: 'not-done', displayName: 'Cancelled' },
   { ccdaValue: 'obsolete', fhirValue: 'not-done', displayName: 'Obsolete' },
+]);
+
+export const RESULT_OBSERVATION_STATUS_MAPPER = new EnumMapper<Observation['status'], string>({}, [
+  { ccdaValue: 'completed', fhirValue: 'final', displayName: 'Completed' },
+  { ccdaValue: 'active', fhirValue: 'registered', displayName: 'Active' },
+  { ccdaValue: 'aborted', fhirValue: 'cancelled', displayName: 'Aborted' },
+  { ccdaValue: 'cancelled', fhirValue: 'cancelled', displayName: 'Cancelled' },
+  { ccdaValue: 'held', fhirValue: 'registered', displayName: 'Held' },
+  { ccdaValue: 'suspended', fhirValue: 'registered', displayName: 'Suspended' },
 ]);
 
 export const ENCOUNTER_STATUS_MAPPER = new EnumMapper({}, [

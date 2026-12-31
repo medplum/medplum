@@ -77,11 +77,13 @@ To replay the original event for a historical version of a resource, for example
 POST /fhir/R4/<resourceType>/<id>/_history/<versionId>/$resend
 ```
 
-The subscription criteria are evaluated against that version, and that version is delivered, even if the resource has changed since. The version before it in the resource history is used as the previous version (`%previous`), so the same subscriptions match as for the original event.
+Medplum evaluates subscription criteria against the version you specify and delivers that version, even if the resource has changed since.
 
 - **Create**: pass `"interaction": "create"` to replay the event for the version that was created.
-- **Update**: pass `"interaction": "update"` (the default).
-- **Delete**: pass `"interaction": "delete"`. The resource must currently be deleted. The server sends the last version before the delete, so the version can be omitted by using the instance URL (`/<resourceType>/<id>/$resend`). If a version is specified, it must be the last version before the delete.
+- **Update**: pass `"interaction": "update"` (the default). Medplum uses the preceding version in the resource history as `%previous`.
+- **Delete**: pass `"interaction": "delete"` to the instance URL (`/<resourceType>/<id>/$resend`). Medplum sends the last version before deletion. If you specify a different version in the URL, `$resend` returns `400 Bad Request`.
+
+Replaying a delete requires [access to deleted resources](/docs/access/access-policies#access-to-deleted-resources). If your policy hides the deleted resource, `$resend` returns `404 Not Found`. If you can read the history but the latest entry is not a deletion, `$resend` returns `412 Precondition Failed`.
 
 {{< tabs >}}
   {{< tab value="ts" label="TypeScript" >}}

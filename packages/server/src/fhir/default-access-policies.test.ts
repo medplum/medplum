@@ -35,7 +35,12 @@ function getHiddenFields(
   resourceType: ResourceType,
   interaction: AccessPolicyInteraction
 ): string[] | undefined {
-  return satisfiedAccessPolicy({ resourceType } as Resource, interaction, policy)?.hiddenFields;
+  // Criteria such as `subject=%patient` can't match a bare resource, so match on type and interaction alone
+  const withoutCriteria: AccessPolicy = {
+    ...policy,
+    resource: policy.resource?.map((entry) => ({ ...entry, criteria: undefined })),
+  };
+  return satisfiedAccessPolicy({ resourceType } as Resource, interaction, withoutCriteria)?.hiddenFields;
 }
 
 // Project admin and protected resource types are governed by server rules, not these policies
@@ -85,8 +90,11 @@ describe('Default access policies', () => {
     DefaultAccessPolicyProfileType,
     { others: Access; except: Partial<Record<ResourceType, Access>> }
   > = {
-    Patient: { others: 'none', except: { ...patientCompartmentAccess, RelatedPerson: 'read' } },
-    RelatedPerson: { others: 'none', except: patientCompartmentAccess },
+    Patient: {
+      others: 'none',
+      except: { ...patientCompartmentAccess, RelatedPerson: 'read', SmartHealthLink: 'create' },
+    },
+    RelatedPerson: { others: 'none', except: { ...patientCompartmentAccess, SmartHealthLink: 'create' } },
     Admin: { others: 'write', except: {} },
     Practitioner: {
       others: 'write',
@@ -119,8 +127,8 @@ describe('Default access policies', () => {
 
   // Intentionally exhaustive instead of partial: changing a hidden fields must be reflected here
   const expectedHiddenFields: Record<DefaultAccessPolicyProfileType, Partial<Record<ResourceType, string[]>>> = {
-    Patient: {},
-    RelatedPerson: {},
+    Patient: { SmartHealthLink: ['passcodeHash'] },
+    RelatedPerson: { SmartHealthLink: ['passcodeHash'] },
     Admin: {},
     Practitioner: { ClientApplication: ['secret', 'retiringSecret'] },
     Bot: { ClientApplication: ['secret', 'retiringSecret'] },

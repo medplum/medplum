@@ -82,14 +82,16 @@ export async function googleHandler(req: Request, res: Response): Promise<void> 
       return;
     }
 
-    if (projects.length === 1) {
-      projectId = projects[0].id;
-    } else {
+    if (projects.length > 1) {
       getLogger().warn('Google client ID matches multiple projects', {
         googleClientId,
         projectIds: projects.map((p) => p.id),
       });
+      sendOutcome(res, badRequest('projectId or clientId is required'));
+      return;
     }
+
+    projectId = projects[0].id;
   }
 
   const googleJwt = req.body.googleCredential as string;

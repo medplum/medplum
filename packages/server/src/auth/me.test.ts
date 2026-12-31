@@ -279,7 +279,9 @@ describe('Me', () => {
     const { project, membership, accessToken } = await withTestContext(() =>
       createTestProject({ withClient: true, withAccessToken: true })
     );
-    const { project: linkedProject } = await withTestContext(() => createTestProject());
+    const { project: linkedProject } = await withTestContext(() =>
+      createTestProject({ project: { exportedResourceType: ['UserConfiguration'] } })
+    );
     const systemRepo = await getProjectSystemRepo(project);
     const linkedConfig = await systemRepo.createResource<UserConfiguration>({
       resourceType: 'UserConfiguration',

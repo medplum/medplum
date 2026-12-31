@@ -62,7 +62,7 @@ export class FrontEnd extends Construct {
             {
               header: 'Permissions-Policy',
               value:
-                'accelerometer=(), camera=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()',
+                'accelerometer=(), camera=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()',
               override: true,
             },
           ],
@@ -118,8 +118,7 @@ export class FrontEnd extends Construct {
         `${config.stackName}-FrontEndWAF`,
         'CLOUDFRONT',
         config.appWafIpSetArn,
-        config.wafLogGroupName,
-        config.wafLogGroupCreate
+        config
       );
 
       // API Origin Cache Policy

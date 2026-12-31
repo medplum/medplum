@@ -4,7 +4,8 @@ import { readJson } from '@medplum/definitions';
 import type { Bundle, BundleEntry, Encounter, Observation, Patient, SearchParameter } from '@medplum/fhirtypes';
 import { PropertyType } from '../types';
 import { indexStructureDefinitionBundle } from '../typeschema/types';
-import { evalFhirPath, evalFhirPathTyped, parseFhirPath } from './parse';
+import { evalFhirPath, evalFhirPathTyped, initFhirPathParserBuilder, parseFhirPath } from './parse';
+import { tokenize } from './tokenize';
 import { toTypedValue } from './utils';
 
 describe('FHIRPath parser', () => {
@@ -33,12 +34,24 @@ describe('FHIRPath parser', () => {
     expect(result).toStrictEqual([-17]);
   });
 
+  test('Unary minus on undefined throws error', () => {
+    expect(() => evalFhirPathTyped('-($this)', [{ type: 'undefined', value: undefined }])).toThrow(
+      'Unexpected type for negation operand: undefined'
+    );
+  });
+
   test('Parser throws on missing closing parentheses', () => {
     expect(() => parseFhirPath('(2 + 1')).toThrow('Parse error: expected `)`');
   });
 
   test('Parser throws on unexpected symbol', () => {
     expect(() => parseFhirPath('*')).toThrow('Parse error at "*" (line 1, column 0). No matching prefix parselet.');
+    expect(() => parseFhirPath('a +\n  *')).toThrow(
+      'Parse error at "*" (line 2, column 2). No matching prefix parselet.'
+    );
+    expect(() => initFhirPathParserBuilder().construct(tokenize('a +\n  *')).consumeAndParse()).toThrow(
+      'Parse error at "*" (line 1, column 6). No matching prefix parselet.'
+    );
   });
 
   test('Parser throws on missing tokens', () => {
@@ -52,6 +65,26 @@ describe('FHIRPath parser', () => {
   test('Evaluate FHIRPath Patient.name.given on empty resource', () => {
     const result = evalFhirPath('Patient.name.given', [toTypedValue({})]);
     expect(result).toStrictEqual([]);
+  });
+
+  test('evalFhirPath does not modify its input array', () => {
+    const input = [{ resourceType: 'Patient' }, { resourceType: 'Patient' }];
+    const copy = input.slice();
+    evalFhirPath('$this ~ $this', input);
+    expect(input).toHaveLength(2);
+    expect(input[0]).toBe(copy[0]);
+    expect(input[1]).toBe(copy[1]);
+  });
+
+  test('Primitive extensions are not modified by evaluation', () => {
+    const patient = {
+      resourceType: 'Patient',
+      birthDate: '2000-01-01',
+      _birthDate: { id: 'x', constructor: 'y' },
+    };
+    const before = JSON.stringify(patient);
+    evalFhirPath('Patient.birthDate', [toTypedValue(patient)]);
+    expect(JSON.stringify(patient)).toBe(before);
   });
 
   test('Evaluate FHIRPath Patient.name.given', () => {
@@ -589,6 +622,18 @@ describe('FHIRPath parser', () => {
         value: 'foo',
         path: 'value',
       },
+    ]);
+  });
+
+  test('Unary minus negates Quantity and preserves unit and comparator', () => {
+    const observation: Observation = {
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'test' },
+      valueQuantity: { value: 5, unit: 'mg', comparator: '<' },
+    };
+    expect(evalFhirPathTyped('-Observation.value', [toTypedValue(observation)])).toStrictEqual([
+      { type: PropertyType.Quantity, value: { value: -5, unit: 'mg', comparator: '<' } },
     ]);
   });
 

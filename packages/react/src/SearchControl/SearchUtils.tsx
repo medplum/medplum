@@ -254,6 +254,7 @@ function addDayFilter(definition: SearchRequest, field: string, delta: number): 
 
   const endTime = new Date(startTime.getTime());
   endTime.setDate(endTime.getDate() + 1);
+  endTime.setHours(0, 0, 0, 0);
   endTime.setTime(endTime.getTime() - 1);
 
   return addDateFilterBetween(definition, field, startTime, endTime);
@@ -314,8 +315,8 @@ export function addNextMonthFilter(definition: SearchRequest, field: string): Se
  */
 function addMonthFilter(definition: SearchRequest, field: string, delta: number): SearchRequest {
   const startTime = new Date();
+  startTime.setDate(1); // First, so that a month without the current day (e.g. February 31) does not roll over
   startTime.setMonth(startTime.getMonth() + delta);
-  startTime.setDate(1);
   startTime.setHours(0, 0, 0, 0);
 
   const endTime = new Date(startTime.getTime());

@@ -1,6 +1,6 @@
 {
   "name": "@medplum/docs",
-  "version": "5.2.18",
+  "version": "5.3.1",
   "description": "Medplum Docs",
   "homepage": "https://www.medplum.com/",
   "bugs": {
@@ -14,10 +14,11 @@
   "license": "Apache-2.0",
   "author": "Medplum <hello@medplum.com>",
   "scripts": {
-    "build": "rimraf public && hugo --minify",
+    "build": "rimraf public && node scripts/render-mermaid.mjs && hugo --minify",
     "build:guides": "node scripts/build-decision-guides.mjs",
-    "dev": "hugo server --buildDrafts --buildFuture --noHTTPCache",
-    "preview": "hugo server -e production --minify --disableLiveReload"
+    "dev": "node scripts/render-mermaid.mjs && hugo server --buildDrafts --buildFuture --noHTTPCache",
+    "preview": "node scripts/render-mermaid.mjs && hugo server -e production --minify --disableLiveReload",
+    "render:mermaid": "node scripts/render-mermaid.mjs"
   },
   "prettier": {
     "printWidth": 160,
@@ -25,16 +26,17 @@
     "trailingComma": "es5"
   },
   "devDependencies": {
-    "@docsearch/css": "5.2.0",
-    "@docsearch/js": "5.2.0",
-    "@medplum/core": "5.2.18",
+    "@docsearch/css": "5.3.0",
+    "@docsearch/js": "5.3.0",
+    "@medplum/core": "5.3.1",
     "@swup/preload-plugin": "3.2.12",
-    "@tabler/icons": "3.52.0",
-    "hugo-bin": "0.167.0",
+    "@tabler/icons": "3.62.0",
+    "hugo-bin": "0.171.1",
     "infima": "0.2.0-alpha.45",
-    "mermaid": "12.3.0",
+    "markdown-it": "15.2.1",
+    "mermaid": "13.0.0",
     "open-color": "1.9.1",
-    "rimraf": "6.1.4",
+    "rimraf": "6.1.6",
     "swup": "4.10.0"
   }
 }

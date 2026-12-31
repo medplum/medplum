@@ -26,6 +26,7 @@ describe('PatientSummary - Allergies', () => {
       vi.runOnlyPendingTimers();
     });
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   test('Renders empty', async () => {
@@ -92,6 +93,103 @@ describe('PatientSummary - Allergies', () => {
     await act(async () => {
       fireEvent.click(screen.getByText('Save'));
     });
+  });
+
+  test.each(['Hives', 'Hives\nafter exposure', undefined])(
+    'Preserves reactions with first manifestation text %s on save',
+    async (text) => {
+      const allergy: AllergyIntolerance = {
+        resourceType: 'AllergyIntolerance',
+        id: 'peanut',
+        patient: createReference(HomerSimpson),
+        encounter: { reference: 'Encounter/original' },
+        code: { text: 'Peanut' },
+        onsetDateTime: '1998',
+        recordedDate: '2024-06-15T12:00:00Z',
+        reaction: [
+          { severity: 'severe', manifestation: [{ coding: [{ code: 'hives' }], text }, { text: 'Swelling' }] },
+          { manifestation: [{ text: 'Rash' }] },
+        ],
+      };
+      const update = vi.spyOn(medplum, 'updateResource');
+      await setup(<Allergies patient={HomerSimpson} allergies={[allergy]} />);
+      fireEvent.click(screen.getByText('Peanut'));
+      expect(screen.getByLabelText('Onset')).toHaveValue('1998');
+      await act(async () => {
+        fireEvent.click(screen.getByText('Save'));
+      });
+
+      expect(update).toHaveBeenCalledWith(allergy);
+    }
+  );
+
+  test.each(['Itching', ''])('Updates only the first manifestation text to "%s"', async (text) => {
+    const allergy: AllergyIntolerance = {
+      resourceType: 'AllergyIntolerance',
+      id: 'peanut',
+      patient: createReference(HomerSimpson),
+      code: { text: 'Peanut' },
+      reaction: [
+        { severity: 'moderate', manifestation: [{ text: 'Hives' }, { text: 'Swelling' }] },
+        { manifestation: [{ text: 'Rash' }] },
+      ],
+    };
+    const update = vi.spyOn(medplum, 'updateResource');
+    await setup(<Allergies patient={HomerSimpson} allergies={[allergy]} />);
+    fireEvent.click(screen.getByText('Peanut'));
+    fireEvent.change(screen.getByLabelText('Reaction'), { target: { value: text } });
+    fireEvent.change(screen.getByLabelText('Onset'), { target: { value: '2024-01-03T10:00' } });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save'));
+    });
+
+    expect(update.mock.calls[0][0]).toMatchObject({
+      onsetDateTime: new Date('2024-01-03T10:00').toISOString(),
+      reaction: [
+        { severity: 'moderate', manifestation: text ? [{ text }, { text: 'Swelling' }] : [{ text: 'Swelling' }] },
+        { manifestation: [{ text: 'Rash' }] },
+      ],
+    });
+  });
+
+  test('Replaces a coded manifestation when its text is edited', async () => {
+    const allergy: AllergyIntolerance = {
+      resourceType: 'AllergyIntolerance',
+      id: 'peanut',
+      patient: createReference(HomerSimpson),
+      code: { text: 'Peanut' },
+      reaction: [{ severity: 'severe', manifestation: [{ coding: [{ code: 'hives' }], text: 'Hives' }] }],
+    };
+    const update = vi.spyOn(medplum, 'updateResource');
+    await setup(<Allergies patient={HomerSimpson} allergies={[allergy]} />);
+    fireEvent.click(screen.getByText('Peanut'));
+    fireEvent.change(screen.getByDisplayValue('Hives'), { target: { value: 'Itching' } });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save'));
+    });
+    expect((update.mock.calls[0][0] as AllergyIntolerance).reaction).toEqual([
+      { severity: 'severe', manifestation: [{ text: 'Itching' }] },
+    ]);
+  });
+
+  test('Cannot silently remove a severe reaction by clearing its only manifestation', async () => {
+    const allergy: AllergyIntolerance = {
+      resourceType: 'AllergyIntolerance',
+      id: 'peanut',
+      patient: createReference(HomerSimpson),
+      code: { text: 'Peanut' },
+      reaction: [{ severity: 'severe', manifestation: [{ text: 'Hives' }] }],
+    };
+    const update = vi.spyOn(medplum, 'updateResource');
+    await setup(<Allergies patient={HomerSimpson} allergies={[allergy]} />);
+    fireEvent.click(screen.getByText('Peanut'));
+    const input = screen.getByDisplayValue('Hives');
+    fireEvent.change(input, { target: { value: '' } });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save'));
+    });
+    expect(input).toBeInvalid();
+    expect(update).not.toHaveBeenCalled();
   });
 
   test('Allergy status colors', async () => {

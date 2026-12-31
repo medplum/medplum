@@ -44,6 +44,7 @@ import { getGlobalSystemRepo, getProjectSystemRepo } from '../fhir/repo';
 import { GLOBAL_SHARD_ID } from '../fhir/sharding';
 import { SelectQuery } from '../fhir/sql';
 import {
+  addTestClient,
   addTestUser,
   createTestProject,
   getSuperAdminAccessToken,
@@ -51,7 +52,8 @@ import {
   setupRecaptchaMock,
   withTestContext,
 } from '../test.setup';
-import { inviteUser } from './invite';
+import type { ServerInviteRequest } from './invite';
+import { inviteUser, inviteUserForTestsOnly } from './invite';
 
 const { mockCreateTransport } = vi.hoisted(() => {
   const mockSendMail = vi.fn().mockResolvedValue(undefined);
@@ -347,6 +349,74 @@ describe('Admin Invite', () => {
     expect(user.meta?.project).toStrictEqual(undefined);
   });
 
+  test('Invite patient by email with existing member', async () => {
+    const { project, accessToken } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Alice',
+        lastName: 'Smith',
+        projectName: 'Alice Project',
+        email: `alice${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+
+    const email = `bob${randomUUID()}@example.com`;
+    const existing = await withTestContext(async () => {
+      const member = await addTestUser(project, { resourceType: 'Patient' });
+      const systemRepo = await getProjectSystemRepo(project);
+      return systemRepo.updateResource({
+        ...member.profile,
+        telecom: [...(member.profile.telecom ?? []), { system: 'email', value: email }],
+      });
+    });
+
+    const bobInvite = {
+      resourceType: 'Patient',
+      firstName: 'Bob',
+      lastName: 'Jones',
+      email: email,
+      sendEmail: false,
+    };
+    const res1 = await request(app)
+      .post('/admin/projects/' + project.id + '/invite')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send(bobInvite);
+    expect(res1).toHaveStatus(200);
+    expect(res1.body.profile.reference).not.toStrictEqual(getReferenceString(existing));
+    expect(res1.body.profile.display).toStrictEqual('Bob Jones');
+
+    const res2 = await request(app)
+      .post('/admin/projects/' + project.id + '/invite')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ ...bobInvite, upsert: true });
+    expect(res2).toHaveStatus(200);
+    expect(res2.body.id).toStrictEqual(res1.body.id);
+    expect(res2.body.profile.reference).toStrictEqual(res1.body.profile.reference);
+  });
+
+  test('Invite patient by email with inactive existing member', () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject();
+      const email = `bob${randomUUID()}@example.com`;
+      const member = await addTestUser(project, { resourceType: 'Patient' });
+      const systemRepo = await getProjectSystemRepo(project);
+      const existing = await systemRepo.updateResource({
+        ...member.profile,
+        telecom: [...(member.profile.telecom ?? []), { system: 'email', value: email }],
+      });
+      await getGlobalSystemRepo().updateResource({ ...member.membership, active: false });
+
+      const { profile } = await inviteUser({
+        project,
+        resourceType: 'Patient',
+        firstName: 'Bob',
+        lastName: 'Jones',
+        email,
+        sendEmail: false,
+      });
+      expect(profile.id).not.toStrictEqual(existing.id);
+    }));
+
   test('Specified practitioner to project', async () => {
     // First, Alice creates a project
     const { project, accessToken } = await withTestContext(() =>
@@ -408,8 +478,8 @@ describe('Admin Invite', () => {
       })
     );
 
-    // Second, Alice invites Bob to project
-    const bobRegistration = await addTestUser(aliceRegistration.project);
+    // Second, Alice adds Bob to project
+    const bobRegistration = await addTestClient(aliceRegistration.project);
 
     // Third, Bob tries to invite Carol to Alice's project
     // In this example, Bob is not an admin of Alice's project
@@ -1492,7 +1562,7 @@ describe('Admin Invite', () => {
     expect(res).toHaveStatus(400);
     expect(res.body.issue).toBeDefined();
     expect(normalizeErrorString(res.body)).toContain('Access policy');
-    expect(normalizeErrorString(res.body)).toContain('does not belong to this project');
+    expect(normalizeErrorString(res.body)).toContain('does not exist');
 
     const res2 = await request(app)
       .post('/admin/projects/' + bobRegistration.project.id + '/invite')
@@ -1507,7 +1577,7 @@ describe('Admin Invite', () => {
       });
 
     expect(res2).toHaveStatus(400);
-    expect(normalizeErrorString(res2.body)).toContain('does not belong to this project');
+    expect(normalizeErrorString(res2.body)).toContain('does not exist');
   });
 
   test('Invite with access policy from linked project', async () => {
@@ -1542,7 +1612,7 @@ describe('Admin Invite', () => {
     expect(await invite(accessPolicy)).toHaveStatus(200);
     const res = await invite(projectlessPolicy);
     expect(res).toHaveStatus(400);
-    expect(normalizeErrorString(res.body)).toContain('does not belong to this project');
+    expect(normalizeErrorString(res.body)).toContain('does not exist');
   });
 
   test('Invite without access policy (backwards compatibility)', async () => {
@@ -1768,7 +1838,7 @@ describe('Admin Invite', () => {
     expect(normalizeErrorString(res2.body)).toStrictEqual('User is already a member of this project');
   });
 
-  test('Invite Patient applies defaultPatientAccessPolicy when no explicit policy', () =>
+  test('Invite Patient applies the Patient default access policy when no explicit policy', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
@@ -1780,7 +1850,7 @@ describe('Admin Invite', () => {
       });
       const projectWithDefault = await systemRepo.updateResource({
         ...project,
-        defaultPatientAccessPolicy: createReference(defaultAccessPolicy),
+        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(defaultAccessPolicy) }],
       });
 
       const { membership } = await inviteUser({
@@ -1795,7 +1865,7 @@ describe('Admin Invite', () => {
       expect(membership.accessPolicy?.reference).toBe(getReferenceString(defaultAccessPolicy));
     }));
 
-  test('Invite Patient uses explicit access policy over defaultPatientAccessPolicy', () =>
+  test('Invite Patient uses explicit access policy over the Patient default access policy', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
@@ -1813,7 +1883,7 @@ describe('Admin Invite', () => {
       });
       const projectWithDefault = await systemRepo.updateResource({
         ...project,
-        defaultPatientAccessPolicy: createReference(defaultAccessPolicy),
+        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(defaultAccessPolicy) }],
       });
 
       const { membership } = await inviteUser({
@@ -1829,7 +1899,7 @@ describe('Admin Invite', () => {
       expect(membership.accessPolicy?.reference).toBe(getReferenceString(explicitAccessPolicy));
     }));
 
-  test('Invite Patient without explicit policy and no defaultPatientAccessPolicy', () =>
+  test('Invite Patient without explicit policy and no Patient default access policy', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
 
@@ -1845,7 +1915,7 @@ describe('Admin Invite', () => {
       expect(membership.accessPolicy).toBeUndefined();
     }));
 
-  test('Invite Practitioner does not apply defaultPatientAccessPolicy', () =>
+  test('Invite Practitioner does not apply the Patient default access policy', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
@@ -1857,7 +1927,7 @@ describe('Admin Invite', () => {
       });
       const projectWithDefault = await systemRepo.updateResource({
         ...project,
-        defaultPatientAccessPolicy: createReference(defaultAccessPolicy),
+        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(defaultAccessPolicy) }],
       });
 
       const { membership } = await inviteUser({
@@ -1872,7 +1942,7 @@ describe('Admin Invite', () => {
       expect(membership.accessPolicy).toBeUndefined();
     }));
 
-  test('Invite RelatedPerson does not apply defaultPatientAccessPolicy', () =>
+  test('Invite RelatedPerson does not apply the Patient default access policy', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
@@ -1895,7 +1965,7 @@ describe('Admin Invite', () => {
       });
       const projectWithDefault = await systemRepo.updateResource({
         ...project,
-        defaultPatientAccessPolicy: createReference(defaultAccessPolicy),
+        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(defaultAccessPolicy) }],
       });
 
       const { membership } = await inviteUser({
@@ -2018,6 +2088,80 @@ describe('Admin Invite', () => {
     expect(res.body.profile).toMatchObject(createReference(relatedPerson));
   });
 
+  test('Invite RelatedPerson by email with existing member', () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject();
+      const systemRepo = await getProjectSystemRepo(project);
+      const patient = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: project.id },
+        name: [{ given: ['Carol'], family: 'Patient' }],
+      });
+
+      const bobEmail = `bob${randomUUID()}@example.com`;
+      const dave = await inviteUser({
+        project,
+        resourceType: 'RelatedPerson',
+        firstName: 'Dave',
+        lastName: 'Smith',
+        email: `dave${randomUUID()}@example.com`,
+        patient: createReference(patient),
+        sendEmail: false,
+      });
+      await systemRepo.updateResource({
+        ...dave.profile,
+        telecom: [...(dave.profile.telecom ?? []), { system: 'email', value: bobEmail }],
+      });
+
+      await expect(
+        inviteUser({
+          project,
+          resourceType: 'RelatedPerson',
+          firstName: 'Bob',
+          lastName: 'Jones',
+          email: bobEmail,
+          sendEmail: false,
+        })
+      ).rejects.toThrow('Patient is required to create a RelatedPerson');
+    }));
+
+  test('Invite RelatedPerson by email with patient', () =>
+    withTestContext(async () => {
+      const { project } = await createTestProject();
+      const systemRepo = await getProjectSystemRepo(project);
+      const carol = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: project.id },
+        name: [{ given: ['Carol'], family: 'Patient' }],
+      });
+      const dave = await systemRepo.createResource<Patient>({
+        resourceType: 'Patient',
+        meta: { project: project.id },
+        name: [{ given: ['Dave'], family: 'Patient' }],
+      });
+
+      const bobEmail = `bob${randomUUID()}@example.com`;
+      const existing = await systemRepo.createResource<RelatedPerson>({
+        resourceType: 'RelatedPerson',
+        meta: { project: project.id },
+        patient: createReference(dave),
+        name: [{ given: ['Bob'], family: 'Jones' }],
+        telecom: [{ system: 'email', use: 'work', value: bobEmail }],
+      });
+
+      const { profile } = await inviteUser({
+        project,
+        resourceType: 'RelatedPerson',
+        firstName: 'Bob',
+        lastName: 'Jones',
+        email: bobEmail,
+        patient: createReference(carol),
+        sendEmail: false,
+      });
+      expect(profile.id).not.toStrictEqual(existing.id);
+      expect((profile as RelatedPerson).patient.reference).toStrictEqual(getReferenceString(carol));
+    }));
+
   test('Invite RelatedPerson by email with duplicate matches throws', async () => {
     const { project, accessToken } = await withTestContext(() =>
       registerNew({
@@ -2088,7 +2232,7 @@ describe('Admin Invite', () => {
           sendEmail: false,
           patient: createReference(otherPatient),
         })
-      ).rejects.toThrow('Patient does not belong to project');
+      ).rejects.toThrow('does not exist');
     }));
 
   test('Invite Practitioner without patient does not error', () =>
@@ -2107,60 +2251,27 @@ describe('Admin Invite', () => {
       expect(profile.resourceType).toStrictEqual('Practitioner');
     }));
 
-  test('Invite Patient prefers defaultAccessPolicies over legacy defaultPatientAccessPolicy', () =>
+  test('Invite Patient ignores default access policies for other profile types', () =>
     withTestContext(async () => {
       const { project } = await createTestProject();
       const systemRepo = await getProjectSystemRepo(project);
-      const legacyPolicy = await systemRepo.createResource<AccessPolicy>({
+      const relatedPersonPolicy = await systemRepo.createResource<AccessPolicy>({
         resourceType: 'AccessPolicy',
-        name: 'Legacy Patient Policy',
+        name: 'RelatedPerson Policy',
         resource: [{ resourceType: 'Patient' }],
       });
-      const newPolicy = await systemRepo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        name: 'New Patient Policy',
-        resource: [{ resourceType: 'Patient' }],
-      });
-      const projectWithBoth = await systemRepo.updateResource({
+      const projectWithRelatedPersonOnly = await systemRepo.updateResource({
         ...project,
-        defaultPatientAccessPolicy: createReference(legacyPolicy),
-        defaultAccessPolicies: [{ profileType: 'Patient', accessPolicy: createReference(newPolicy) }],
-      });
-
-      const { membership } = await inviteUser({
-        project: projectWithBoth,
-        resourceType: 'Patient',
-        firstName: 'Bob',
-        lastName: 'Jones',
-        externalId: randomUUID(),
-        sendEmail: false,
-      });
-
-      expect(membership.accessPolicy?.reference).toBe(getReferenceString(newPolicy));
-    }));
-
-  test('Invite Patient falls back to legacy defaultPatientAccessPolicy when not in defaultAccessPolicies', () =>
-    withTestContext(async () => {
-      const { project } = await createTestProject();
-      const systemRepo = await getProjectSystemRepo(project);
-      const legacyPolicy = await systemRepo.createResource<AccessPolicy>({
-        resourceType: 'AccessPolicy',
-        name: 'Legacy Patient Policy',
-        resource: [{ resourceType: 'Patient' }],
-      });
-      const projectWithLegacyOnly = await systemRepo.updateResource({
-        ...project,
-        defaultPatientAccessPolicy: createReference(legacyPolicy),
         defaultAccessPolicies: [
           {
             profileType: 'RelatedPerson',
-            accessPolicy: createReference(legacyPolicy),
+            accessPolicy: createReference(relatedPersonPolicy),
           },
         ],
       });
 
       const { membership } = await inviteUser({
-        project: projectWithLegacyOnly,
+        project: projectWithRelatedPersonOnly,
         resourceType: 'Patient',
         firstName: 'Bob',
         lastName: 'Jones',
@@ -2168,7 +2279,7 @@ describe('Admin Invite', () => {
         sendEmail: false,
       });
 
-      expect(membership.accessPolicy?.reference).toBe(getReferenceString(legacyPolicy));
+      expect(membership.accessPolicy).toBeUndefined();
     }));
 
   test('Invite RelatedPerson applies defaultAccessPolicies with patient parameter', () =>
@@ -2576,4 +2687,16 @@ describe('Admin Invite', () => {
     });
     expect(users).toHaveLength(0);
   });
+});
+
+test('inviteUserForTestsOnly only runs in tests and rejects upsert', async () => {
+  const request = { upsert: true } as ServerInviteRequest;
+  await expect(inviteUserForTestsOnly(request)).rejects.toThrow('inviteUserForTestsOnly does not support upsert');
+
+  vi.stubEnv('NODE_ENV', 'production');
+  try {
+    await expect(inviteUserForTestsOnly(request)).rejects.toThrow('inviteUserForTestsOnly is for tests only');
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

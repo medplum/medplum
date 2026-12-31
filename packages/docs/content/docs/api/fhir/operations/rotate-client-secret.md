@@ -23,7 +23,10 @@ Regular credential rotation is a security best practice that limits the impact o
 
 {{< warning title="Privileged Operation" >}}
 
-This operation is only available to Project Admins and Super Admins.
+This operation is only available to Project Admins and Super Admins. Project Admins can only rotate secrets of
+`ClientApplication` resources in their own Project, and their access policy must allow updating the `ClientApplication`.
+The default `ClientApplication` access policy makes `ClientApplication` read-only, so an admin client using it cannot
+rotate secrets.
 
 {{< /warning >}}
 

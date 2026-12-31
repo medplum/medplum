@@ -6,6 +6,7 @@ import {
   getExtension,
   isOperationOutcome,
   isResource,
+  isString,
   normalizeOperationOutcome,
   Operator,
 } from '@medplum/core';
@@ -35,6 +36,12 @@ export async function tryCustomOperation(
   const operationPart = parts.find((part) => part.startsWith('$'));
   if (!operationPart) {
     // No operation found
+    return undefined;
+  }
+
+  // Operations are found by code, which a super admin would resolve in every project. Every "not found" on a
+  // FHIR route is retried here, so answer as for an unknown operation rather than with forbidden.
+  if (repo.isSuperAdmin()) {
     return undefined;
   }
 
@@ -118,8 +125,15 @@ export async function tryCustomOperation(
   }
 
   if (!result.success) {
-    // On error, the return value is the OperationOutcome
-    return [badRequest(result.logResult), result.returnValue];
+    const returnValue = result.returnValue;
+    if (isOperationOutcome(returnValue)) {
+      return [badRequest(result.logResult), returnValue];
+    }
+    // Lambda reports an unhandled error as { errorType, errorMessage }; prefer that over the full bot log
+    if (isString(returnValue?.errorMessage)) {
+      return [badRequest(returnValue.errorMessage)];
+    }
+    return [badRequest(result.logResult)];
   }
 
   if (isResource(result.returnValue, 'Parameters')) {

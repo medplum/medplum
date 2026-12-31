@@ -17,7 +17,18 @@ import themePlugin from '@fullcalendar/react/themes/classic';
 import '@fullcalendar/react/themes/classic/palette.css';
 import '@fullcalendar/react/themes/classic/theme.css';
 import timeGridPlugin from '@fullcalendar/react/timegrid';
-import { ActionIcon, Button, Group, Loader, NativeSelect, Text, useComputedColorScheme } from '@mantine/core';
+import type { MantineColor } from '@mantine/core';
+import {
+  ActionIcon,
+  Button,
+  getThemeColor,
+  Group,
+  Loader,
+  NativeSelect,
+  Text,
+  useComputedColorScheme,
+  useMantineTheme,
+} from '@mantine/core';
 import { useDebouncedCallback } from '@mantine/hooks';
 import type { WithId } from '@medplum/core';
 import { assertNever } from '@medplum/core';
@@ -25,13 +36,24 @@ import type { Appointment, HealthcareServiceAvailableTime, Schedule, Slot } from
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import cx from 'clsx';
 import type { JSX, ReactNode } from 'react';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { getPatientParticipant } from '../actors';
 import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
-import type { CalendarSelection, DateTimeRange } from '../types';
+import type { CalendarRangeInfo, CalendarSelection, DateTimeRange } from '../types';
 import { AppointmentPatientName } from './AppointmentPatientName';
 import classes from './CalendarBase.module.css';
-import { availableTimeToBusinessHoursEntry, filterBookedSlots } from './CalendarBase.utils';
+import {
+  availableTimeToBusinessHoursEntry,
+  filterBookedSlots,
+  getGridRow,
+  overlapsAny,
+  SLOT_DURATION_MINUTES,
+  splitAtMidnight,
+} from './CalendarBase.utils';
+import type { EventClickEffect } from './EventClickEffect';
+import { EventClickEffectContext } from './EventClickEffect';
+import { ShadingBlock } from './ShadingBlock';
+import { minuteUnder, useShadingHover } from './useShadingHover';
 
 export interface FhirEventSource {
   schedule?: WithId<Schedule>;
@@ -43,6 +65,8 @@ export interface FhirEventSource {
   interactive?: boolean;
   /** Names each of the source's appointments in place of its patient. */
   label?: string;
+  /** Among events at the same time, a source with a higher number is laid out further right. Defaults to 0. */
+  columnOrder?: number;
 }
 
 export type ExtendedEvent = (
@@ -56,6 +80,11 @@ export type ExtendedEvent = (
       type: 'slot';
       slot: Slot;
       schedule?: WithId<Schedule>;
+    }
+  | {
+      type: 'shading';
+      /** The part of a shaded block one day's column shows. */
+      range: DateTimeRange;
     }
 ) & {
   interactive?: boolean;
@@ -122,7 +151,19 @@ function renderDayHeaderContent(info: DayHeaderInfo): JSX.Element {
   );
 }
 
+// What a click event's `detail` counts: the clicks in a row so far, or none for a key pressed on a focused event.
+const KEY_PRESS = 0;
+const SINGLE_CLICK = 1;
+const DOUBLE_CLICK = 2;
+
+// Held once, so FullCalendar isn't handed a new duration on every render.
+const SLOT_DURATION = { minutes: SLOT_DURATION_MINUTES };
+
 const VIEWS = {
+  // FullCalendar's default order, after `columnOrder`. Month view keeps the default, listing a day by time.
+  timeGrid: {
+    eventOrder: 'columnOrder,start,-duration,allDay,title',
+  },
   timeGridWeekdays: {
     type: 'timeGridWeek',
     weekends: false,
@@ -189,16 +230,48 @@ export interface CalendarBaseProps extends Omit<
   onDoubleClickAppointment?: (appointment: Appointment, schedule?: WithId<Schedule>) => void;
   onDoubleClickSlot?: (slot: Slot, schedule?: WithId<Schedule>) => void;
   onSelectInterval?: (interval: CalendarSelection) => void;
-  selection?: DateTimeRange;
+  /**
+   * The time range to highlight on the calendar. Passing a range or `null` makes the highlight controlled.
+   * Leaving it `undefined` lets the calendar control the highlight itself, e.g. by user clicks.
+   */
+  selection?: DateTimeRange | null;
   /** The id of the event to mark `selected`, such as the appointment open in a details pane. */
   selectedId?: string;
   eventSources: FhirEventSource[];
   /** The view the calendar opens on, which has to be one the view dropdown offers. */
   initialView?: (typeof VIEW_OPTIONS)[number]['value'];
 
-  onRangeChange?: (range: DateTimeRange) => void;
+  /**
+   * Called when the calendar moves to other dates, with two ranges, both `end` exclusive:
+   * - `range`: the days drawn on the grid. A month view draws whole weeks, so its range reaches into
+   *   the months on either side.
+   * - `info.period`: the dates the view is of, such as just the month. A Weekdays view's period still
+   *   includes the weekend its grid hides.
+   *
+   * These are FullCalendar's `activeRange` and `currentRange`.
+   */
+  onRangeChange?: (range: DateTimeRange, info: CalendarRangeInfo) => void;
   className?: string;
   availableTime?: HealthcareServiceAvailableTime[];
+  /**
+   * Stretches of time shaded behind the events, such as when a visit could be booked. Drawn as given, so
+   * the caller merges any that overlap. Events with shading behind them are narrowed, so some of it shows
+   * beside them. Not drawn in month view. A new array redraws the shading, so keep the same one between
+   * renders.
+   *
+   * With `onSelectInterval`, a click on an event goes to the shading behind it, selecting the grid row there,
+   * and does nothing where there is none. Enter opens the event. So does a double click, but its first click
+   * still selects any shading behind the event.
+   */
+  shading?: readonly DateTimeRange[];
+  /** A Mantine theme color such as `teal` or `teal.3`, or any CSS color. Defaults to gray. */
+  shadingColor?: MantineColor;
+  /**
+   * Called with the minute under the pointer, not snapped to the grid's rows, each time it changes while the
+   * pointer is over `shading`, and with `undefined` once it is not. Shading behind an appointment or slot counts
+   * only with `onSelectInterval`, when a click there selects it.
+   */
+  onHoverShading?: (instant: Date | undefined) => void;
   loading?: boolean;
   /** Placed at the start of the toolbar, before the navigation buttons. */
   toolbarStart?: ReactNode;
@@ -214,6 +287,8 @@ export interface CalendarHandle {
    * if the date is on a weekend.
    */
   readonly gotoDate: (date: Date) => void;
+  /** Pages the calendar on to the days after the ones on screen, as its "Next" button does. */
+  readonly next: () => void;
 }
 
 // Some common calendar features:
@@ -240,6 +315,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         }
         controller.gotoDate(date);
       },
+      next: () => controller.next(),
     }),
     [controller]
   );
@@ -248,6 +324,9 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     onRangeChange,
     className,
     availableTime,
+    shading,
+    shadingColor = 'gray',
+    onHoverShading,
     onSelectAppointment,
     onSelectSlot,
     onDoubleClickAppointment,
@@ -262,18 +341,20 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     ...fullCalendarProps
   } = props;
 
-  const eventSources = useMemo(
+  const fhirEventSources = useMemo(
     () =>
       props.eventSources.map((fhirSource): EventSourceInput => {
-        const { schedule, slots, appointments, interactive, label, ...source } = fhirSource;
+        const { schedule, slots, appointments, interactive, label, columnOrder = 0, ...source } = fhirSource;
         const filteredSlots = filterBookedSlots(slots, appointments);
 
         const appointmentExtra = {
           interactive: interactive ?? Boolean(props.onSelectAppointment || props.onDoubleClickAppointment),
+          columnOrder,
         };
 
         const slotExtra = {
           interactive: interactive ?? Boolean(props.onSelectSlot || props.onDoubleClickSlot),
+          columnOrder,
           display: viewType === 'dayGridMonth' ? 'none' : 'auto', // Hide slots in month view
         };
 
@@ -295,6 +376,26 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     ]
   );
 
+  // Month view has no time grid to shade.
+  const shadingOnShow = viewType === 'dayGridMonth' || !shading?.length ? undefined : shading;
+  const eventSources = useMemo((): EventSourceInput[] => {
+    if (!shadingOnShow) {
+      return fhirEventSources;
+    }
+    const shadingSource: EventSourceInput = {
+      // Clears the theme's own fill so only the block's color shows.
+      color: 'transparent',
+      display: 'background',
+      // Cut here rather than by FullCalendar so each piece carries its own start and end.
+      events: splitAtMidnight(shadingOnShow).map((range) => ({
+        start: range.start,
+        end: range.end,
+        extendedProps: { type: 'shading', range } satisfies ExtendedEvent,
+      })),
+    };
+    return [...fhirEventSources, shadingSource];
+  }, [fhirEventSources, shadingOnShow]);
+
   const rawEventClick = useCallback(
     (eventClickInfo: EventClickInfo) => {
       const ext = eventClickInfo.event.extendedProps as ExtendedEvent;
@@ -306,7 +407,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         onSelectAppointment?.(ext.appointment, ext.schedule);
       } else if (ext.type === 'slot') {
         onSelectSlot?.(ext.slot, ext.schedule);
-      } else {
+      } else if (ext.type !== 'shading') {
         assertNever(ext);
       }
     },
@@ -321,7 +422,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
         return true;
       } else if (ext.type === 'slot') {
         onDoubleClickSlot?.(ext.slot, ext.schedule);
-      } else {
+      } else if (ext.type !== 'shading') {
         assertNever(ext);
       }
       return false;
@@ -332,8 +433,33 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
   // Add slight delay to click handler to permit double-clicks to register (but only when
   // there is a double click handler).
   const hasDoubleClickHandler = Boolean(onDoubleClickAppointment || onDoubleClickSlot);
-  const eventClickDebounced = useDebouncedCallback(rawEventClick ?? (() => {}), 100);
-  const eventClick = hasDoubleClickHandler ? eventClickDebounced : rawEventClick;
+  const eventClickDebounced = useDebouncedCallback(rawEventClick, 100);
+  const openEvent = hasDoubleClickHandler ? eventClickDebounced : rawEventClick;
+
+  const calendarRef = useRef<CalendarRef>(null);
+  const ownsSelection = selection !== undefined;
+  const clicksPassThrough = Boolean(shadingOnShow && onSelectInterval);
+  const eventClick = (info: EventClickInfo): void => {
+    const clickCount = info.jsEvent.detail;
+    if (!clicksPassThrough || clickCount === KEY_PRESS) {
+      openEvent(info);
+    } else if (clickCount === SINGLE_CLICK) {
+      const minute = minuteUnder(info.jsEvent, { throughEvents: true });
+      if (minute !== undefined) {
+        const row = getGridRow(new Date(minute));
+        if (!ownsSelection) {
+          calendarRef.current?.getApi().select(row.start, row.end);
+        }
+        onSelectInterval?.({ ...row, allDay: false });
+      }
+    } else if (clickCount === DOUBLE_CLICK) {
+      const isAppointment = (info.event.extendedProps as ExtendedEvent).type === 'appointment';
+      // A handler for double clicks is called from `handleDblClick`.
+      if (!(isAppointment ? onDoubleClickAppointment : onDoubleClickSlot)) {
+        rawEventClick(info);
+      }
+    }
+  };
 
   // FullCalendar creates new elements on each render rather than recycling them,
   // so dblclick listeners are cleaned up automatically when the old element is GC'd
@@ -367,9 +493,9 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
   // prop has to be pushed in. Keyed on the instants rather than the object: a host
   // reporting the interval back hands over a fresh pair of `Date`s each time, and
   // clearing is its own case only because `unselectAuto` is false.
-  const calendarRef = useRef<CalendarRef>(null);
   const startMs = selection?.start.getTime();
   const endMs = selection?.end.getTime();
+  const [selectCount, setSelectCount] = useState(0);
   useEffect(() => {
     const api = calendarRef.current?.getApi();
     if (!api) {
@@ -380,10 +506,35 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     } else {
       api.unselect();
     }
-  }, [startMs, endMs]);
+  }, [startMs, endMs, selectCount]);
+
+  const theme = useMantineTheme();
+  const shadingCssColor = getThemeColor(shadingColor, theme);
+  const renderBackgroundEventContent = useCallback(
+    (info: EventDisplayInfo): JSX.Element | true => {
+      const ext = info.event.extendedProps as ExtendedEvent;
+      // `true` keeps FullCalendar's default for other background events.
+      return ext.type === 'shading' ? <ShadingBlock range={ext.range} color={shadingCssColor} /> : true;
+    },
+    [shadingCssColor]
+  );
+
+  const { overShading, hoverProps } = useShadingHover(shadingOnShow, onHoverShading, {
+    throughEvents: clicksPassThrough,
+  });
+  let clickEffect: EventClickEffect = 'open';
+  if (clicksPassThrough) {
+    clickEffect = overShading ? 'pick' : 'none';
+  }
+
+  const isOverShading = (event: EventApi): boolean => {
+    const { start, end } = event;
+    const isShading = (event.extendedProps as ExtendedEvent).type === 'shading';
+    return !!shadingOnShow && !isShading && !!start && !!end && overlapsAny({ start, end }, shadingOnShow);
+  };
 
   return (
-    <div data-testid="calendar" className={cx(classes.wrapper, className)}>
+    <div data-testid="calendar" className={cx(classes.wrapper, className)} {...hoverProps}>
       <Group justify="space-between" pb="sm">
         <Group gap="md">
           {toolbarStart}
@@ -446,69 +597,84 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
           {toolbarEnd}
         </Group>
       </Group>
-      <FullCalendar
-        height="100%"
-        plugins={[timeGridPlugin, dayGridPlugin, themePlugin, interactionPlugin]}
-        initialView={initialView}
-        slotMinHeight={38}
-        eventShortHeight={33}
-        colorScheme={colorScheme}
-        displayEventEnd={false}
-        eventTimeFormat={{ timeStyle: 'short' }}
-        allDaySlot={false}
-        views={VIEWS}
-        selectable={selectable}
-        unselectAuto={false} // keep selected even if user clicks elsewhere, like booking form
-        select={(eventInfo) => {
-          // `api.select` above comes back through here with a null `jsEvent`; only a
-          // pointer gesture is news to the host.
-          if (!eventInfo.jsEvent) {
-            return;
+      <EventClickEffectContext.Provider value={clickEffect}>
+        <FullCalendar
+          height="100%"
+          plugins={[timeGridPlugin, dayGridPlugin, themePlugin, interactionPlugin]}
+          initialView={initialView}
+          slotMinHeight={38}
+          slotDuration={SLOT_DURATION}
+          eventShortHeight={33}
+          colorScheme={colorScheme}
+          displayEventEnd={false}
+          eventTimeFormat={{ timeStyle: 'short' }}
+          allDaySlot={false}
+          views={VIEWS}
+          selectable={selectable}
+          unselectAuto={false} // keep selected even if user clicks elsewhere, like booking form
+          select={(eventInfo) => {
+            // `api.select` above comes back through here with a null `jsEvent`; only a
+            // pointer gesture is news to the host.
+            if (!eventInfo.jsEvent) {
+              return;
+            }
+            onSelectInterval?.({ start: eventInfo.start, end: eventInfo.end, allDay: eventInfo.allDay });
+            if (ownsSelection) {
+              setSelectCount((count) => count + 1);
+            }
+          }}
+          eventContent={renderEventContent}
+          backgroundEventContent={renderBackgroundEventContent}
+          dayHeaderContent={renderDayHeaderContent}
+          dayCellTopInnerClass={classes.dayCellTopInner}
+          slotHeaderInnerClass={classes.slotHeaderInner}
+          nowIndicatorLineClass={classes.nowIndicatorLine}
+          nowIndicatorDotClass={classes.nowIndicatorDot}
+          nowIndicatorHeaderClass={classes.nowIndicatorHeader}
+          {...fullCalendarProps}
+          ref={calendarRef}
+          eventSources={eventSources}
+          controller={controller}
+          headerToolbar={false}
+          datesSet={(info) =>
+            onRangeChange?.(
+              { start: info.start, end: info.end },
+              { period: { start: info.view.currentStart, end: info.view.currentEnd } }
+            )
           }
-          onSelectInterval?.({ start: eventInfo.start, end: eventInfo.end, allDay: eventInfo.allDay });
-        }}
-        eventContent={renderEventContent}
-        dayHeaderContent={renderDayHeaderContent}
-        dayCellTopInnerClass={classes.dayCellTopInner}
-        slotHeaderInnerClass={classes.slotHeaderInner}
-        nowIndicatorLineClass={classes.nowIndicatorLine}
-        nowIndicatorDotClass={classes.nowIndicatorDot}
-        nowIndicatorHeaderClass={classes.nowIndicatorHeader}
-        {...fullCalendarProps}
-        ref={calendarRef}
-        eventSources={eventSources}
-        controller={controller}
-        headerToolbar={false}
-        datesSet={(info) => onRangeChange?.({ start: info.start, end: info.end })}
-        className={cx(classes.calendar, controller.view?.type)}
-        eventDidMount={(info) => {
-          if (hasDoubleClickHandler && (info.event.extendedProps as ExtendedEvent).interactive !== false) {
-            eventDataRef.current.set(info.el, info.event);
-            info.el.addEventListener('dblclick', handleDblClick);
+          className={cx(classes.calendar, controller.view?.type)}
+          eventDidMount={(info) => {
+            if (hasDoubleClickHandler && (info.event.extendedProps as ExtendedEvent).interactive !== false) {
+              eventDataRef.current.set(info.el, info.event);
+              info.el.addEventListener('dblclick', handleDblClick);
+            }
+          }}
+          businessHours={businessHours}
+          eventClick={eventClick}
+          eventClass={(evt) =>
+            cx(props.eventClass, classes.event, {
+              [classes.clickable]: evt.isInteractive,
+              [classes.clicksThrough]: clicksPassThrough && isOverShading(evt.event),
+              [classes.shortEvent]: evt.isShort,
+              // Judged when the event is drawn, so one that ends while on show stays unmarked until redrawn.
+              past: !!evt.event.end && evt.event.end.getTime() <= Date.now(),
+              selected: evt.event.id === selectedId,
+              [classes.overShading]: isOverShading(evt.event),
+            })
           }
-        }}
-        businessHours={businessHours}
-        eventClick={eventClick}
-        eventClass={(evt) =>
-          cx(props.eventClass, classes.event, {
-            [classes.clickable]: evt.isInteractive,
-            [classes.shortEvent]: evt.isShort,
-            // Judged when the event is drawn, so one that ends while on show stays unmarked until redrawn.
-            past: !!evt.event.end && evt.event.end.getTime() <= Date.now(),
-            selected: evt.event.id === selectedId,
-          })
-        }
-        eventTimeClass={cx(props.eventTimeClass, classes.eventTime)}
-        eventTitleClass={cx(props.eventTitleClass, classes.eventTitle)}
-        eventInnerClass={cx(props.eventInnerClass, classes.eventInner)}
-        backgroundEventClass={cx(props.backgroundEventClass, classes.backgroundEvent)}
-        backgroundEventInnerClass={cx(props.backgroundEventInnerClass, classes.backgroundEventInner)}
-        listItemEventBeforeClass={cx(props.listItemEventBeforeClass, classes.listItemEventBefore)}
-        nonBusinessHoursClass={cx(props.nonBusinessHoursClass, classes.nonBusinessHours)}
-        dayLaneClass={cx(props.dayLaneClass, selectable && classes.clickable)}
-        dayCellClass={cx(props.dayCellClass, selectable && classes.clickable)}
-        highlightClass={cx(props.highlightClass, classes.selectedRange)}
-      />
+          eventTimeClass={cx(props.eventTimeClass, classes.eventTime)}
+          eventTitleClass={cx(props.eventTitleClass, classes.eventTitle)}
+          eventInnerClass={cx(props.eventInnerClass, classes.eventInner)}
+          backgroundEventClass={cx(props.backgroundEventClass, classes.backgroundEvent)}
+          backgroundEventInnerClass={cx(props.backgroundEventInnerClass, classes.backgroundEventInner)}
+          listItemEventBeforeClass={cx(props.listItemEventBeforeClass, classes.listItemEventBefore)}
+          nonBusinessHoursClass={cx(props.nonBusinessHoursClass, classes.nonBusinessHours)}
+          dayLaneClass={cx(props.dayLaneClass, classes.dayLane, selectable && classes.clickable)}
+          dayLaneInnerClass={cx(props.dayLaneInnerClass, classes.dayLaneInner)}
+          dayCellClass={cx(props.dayCellClass, selectable && classes.clickable)}
+          highlightClass={cx(props.highlightClass, classes.selectedRange)}
+        />
+      </EventClickEffectContext.Provider>
     </div>
   );
 });

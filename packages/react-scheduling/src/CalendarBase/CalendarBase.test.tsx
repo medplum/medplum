@@ -5,8 +5,8 @@ import { createReference, sleep } from '@medplum/core';
 import type { Appointment, Patient, Slot } from '@medplum/fhirtypes';
 import { DrAliceSmith, DrAliceSmithSchedule, HomerSimpson, MockClient } from '@medplum/mock';
 import { createRef } from 'react';
-import { describe, expect, test, vi } from 'vitest';
-import { act, renderWithMedplum, screen, userEvent } from '../test-utils/render';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { act, fireEvent, renderWithMedplum, screen, userEvent } from '../test-utils/render';
 import type { CalendarBaseProps, CalendarHandle } from './CalendarBase';
 import { CalendarBase } from './CalendarBase';
 
@@ -506,6 +506,28 @@ describe('CalendarBase', () => {
   });
 
   describe('onRangeChange', () => {
+    test('reports a month view’s own month as its period, inside the weeks on its grid', async () => {
+      const onRangeChange = vi.fn();
+      setup({ eventSources: [], onRangeChange, initialView: 'dayGridMonth', initialDate: '2026-05-15' });
+
+      const [range, { period }] = onRangeChange.mock.lastCall ?? [];
+      expect({ range, period }).toStrictEqual({
+        range: { start: new Date(2026, 3, 26), end: new Date(2026, 5, 7) },
+        period: { start: new Date(2026, 4, 1), end: new Date(2026, 5, 1) },
+      });
+    });
+
+    test('reports a Weekdays view’s whole week as its period, around the weekdays on its grid', async () => {
+      const onRangeChange = vi.fn();
+      setup({ eventSources: [], onRangeChange, initialView: 'timeGridWeekdays', initialDate: '2026-05-13' });
+
+      const [range, { period }] = onRangeChange.mock.lastCall ?? [];
+      expect({ range, period }).toStrictEqual({
+        range: { start: new Date(2026, 4, 11), end: new Date(2026, 4, 16) },
+        period: { start: new Date(2026, 4, 10), end: new Date(2026, 4, 17) },
+      });
+    });
+
     test('calls onRangeChange on initial render', async () => {
       const onRangeChange = vi.fn();
       setup({ eventSources: [], onRangeChange });
@@ -702,6 +724,314 @@ describe('CalendarBase', () => {
       // A `selection` prop should be respected on its own — the host isn't required
       // to also wire up click-to-select just to get a highlight rendered.
       expect(highlightedDays(container)).toEqual([3]);
+    });
+  });
+
+  describe('shading', () => {
+    // A Wednesday, so the week on show also holds the Thursday a block runs into.
+    const initialDate = new Date(2030, 0, 2);
+    const at = (day: number, hour: number, minute = 0): Date => new Date(2030, 0, day, hour, minute);
+    const morning = { start: at(2, 10), end: at(2, 12) };
+
+    // jsdom has no layout: each block is 200px tall, starting 100px down.
+    const layOut = (block: Element): void => {
+      vi.spyOn(block, 'getBoundingClientRect').mockReturnValue({ top: 100, height: 200 } as DOMRect);
+    };
+
+    // jsdom has no `elementsFromPoint` either: list what is under the pointer, topmost first.
+    const underPointer = (...elements: Element[]): void => {
+      Object.defineProperty(document, 'elementsFromPoint', {
+        configurable: true,
+        value: () => [...elements, document.body],
+      });
+    };
+
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'elementsFromPoint');
+    });
+
+    test('draws the shading in its color, alongside the non-business hours, in the time-grid views only', async () => {
+      const { container } = setup({
+        eventSources: [],
+        initialDate,
+        shading: [morning],
+        shadingColor: 'teal',
+        availableTime: [{ daysOfWeek: ['wed'], availableStartTime: '09:00:00', availableEndTime: '17:00:00' }],
+      });
+      const block = screen.getByTestId('shading');
+      expect(block.style.getPropertyValue('--shading-color')).toBe('var(--mantine-color-teal-filled)');
+      expect(block.closest('[role="cell"][data-date]')).toHaveAttribute('data-date', '2030-01-02');
+      expect(container.querySelectorAll('.nonBusinessHours').length).toBeGreaterThan(0);
+
+      await userEvent.selectOptions(screen.getByLabelText('View'), 'Month');
+      expect(screen.queryByTestId('shading')).not.toBeInTheDocument();
+
+      await userEvent.selectOptions(screen.getByLabelText('View'), 'Day');
+      expect(screen.getByTestId('shading')).toBeInTheDocument();
+    });
+
+    test('reports the minute under the pointer as it moves or the grid scrolls, and undefined over an event or off the calendar', () => {
+      const onHoverShading = vi.fn();
+      const appointment = createAppointment({ start: at(2, 10).toISOString(), end: at(2, 10, 30).toISOString() });
+      setup({
+        eventSources: [{ appointments: [appointment], slots: [] }],
+        initialDate,
+        shading: [morning],
+        onHoverShading,
+      });
+      const calendar = screen.getByTestId('calendar');
+      const block = screen.getByTestId('shading');
+      layOut(block);
+
+      underPointer(block);
+      fireEvent.mouseMove(calendar, { clientY: 150 }); // A quarter of the way through two hours.
+      fireEvent.mouseMove(calendar, { clientY: 151 }); // The same minute.
+      fireEvent.mouseMove(calendar, { clientY: 300 }); // The bottom edge reads as the block's last minute.
+      underPointer(screen.getByText('Homer Simpson'), block);
+      fireEvent.mouseMove(calendar, { clientY: 110 });
+      underPointer(block);
+      fireEvent.mouseMove(calendar, { clientY: 110 });
+      vi.mocked(block.getBoundingClientRect).mockReturnValue({ top: 0, height: 200 } as DOMRect);
+      fireEvent.scroll(block); // Up by 100px, under a pointer that stays put.
+      fireEvent.mouseLeave(calendar);
+
+      expect(onHoverShading.mock.calls).toEqual([
+        [at(2, 10, 30)],
+        [at(2, 11, 59)],
+        [undefined],
+        [at(2, 10, 6)],
+        [at(2, 11, 6)],
+        [undefined],
+      ]);
+    });
+
+    test('rechecks a still pointer when the shading changes or comes back, and reports nothing while it is removed', () => {
+      const onHoverShading = vi.fn();
+      const { rerender } = setup({ eventSources: [], initialDate, shading: [morning], onHoverShading });
+      const calendar = screen.getByTestId('calendar');
+      const block = screen.getByTestId('shading');
+      layOut(block);
+      underPointer(block);
+      fireEvent.mouseMove(calendar, { clientY: 150 });
+
+      underPointer(); // The afternoon's shading leaves none under the pointer.
+      const afternoon = { start: at(2, 14), end: at(2, 16) };
+      rerender(
+        <CalendarBase
+          eventSources={[]}
+          initialDate={initialDate}
+          shading={[afternoon]}
+          onHoverShading={onHoverShading}
+        />
+      );
+      expect(onHoverShading.mock.calls).toEqual([[at(2, 10, 30)], [undefined]]);
+
+      rerender(<CalendarBase eventSources={[]} initialDate={initialDate} onHoverShading={onHoverShading} />);
+      underPointer(block);
+      fireEvent.mouseMove(calendar, { clientY: 150 });
+      expect(onHoverShading).toHaveBeenCalledTimes(2);
+
+      rerender(
+        <CalendarBase eventSources={[]} initialDate={initialDate} shading={[morning]} onHoverShading={onHoverShading} />
+      );
+      expect(onHoverShading.mock.calls.slice(2)).toEqual([[at(2, 10, 30)]]);
+    });
+
+    // The US spring-forward. Skipped in the runner's default UTC; run with `TZ=America/New_York npm test`.
+    const springForward = new Date(2030, 2, 10);
+    test.runIf(springForward.getTimezoneOffset() !== new Date(2030, 2, 11).getTimezoneOffset())(
+      'reads the rows by wall-clock time on a day the clocks change',
+      () => {
+        const onHoverShading = vi.fn();
+        setup({
+          eventSources: [],
+          initialDate: springForward,
+          shading: [{ start: springForward, end: new Date(2030, 2, 11) }],
+          onHoverShading,
+        });
+        layOut(screen.getByTestId('shading'));
+        underPointer(screen.getByTestId('shading'));
+
+        fireEvent.mouseMove(screen.getByTestId('calendar'), { clientY: 200 }); // Halfway down the day's 24 rows.
+
+        expect(onHoverShading).toHaveBeenCalledWith(new Date(2030, 2, 10, 12));
+      }
+    );
+
+    test('reads each day of shading that runs past midnight from its own times', () => {
+      const onHoverShading = vi.fn();
+      setup({ eventSources: [], initialDate, shading: [{ start: at(2, 20), end: at(3, 4) }], onHoverShading });
+      const calendar = screen.getByTestId('calendar');
+      const [evening, night] = screen.getAllByTestId('shading');
+      layOut(evening);
+      layOut(night);
+
+      underPointer(evening);
+      fireEvent.mouseMove(calendar, { clientY: 150 });
+      underPointer(night);
+      fireEvent.mouseMove(calendar, { clientY: 150 });
+
+      // A quarter of the way through each day's four hours.
+      expect(onHoverShading.mock.calls).toEqual([[at(2, 21)], [at(3, 1)]]);
+    });
+
+    test('marks the appointments and slots with shading behind them, until the shading is removed', () => {
+      const appointment = (id: string, start: Date, end: Date): Appointment =>
+        createAppointment({ id, start: start.toISOString(), end: end.toISOString() });
+      const slot = createSlot({ status: 'busy', start: at(2, 11).toISOString(), end: at(2, 11, 30).toISOString() });
+      const eventSources = [
+        {
+          appointments: [
+            appointment('partly', at(2, 9, 30), at(2, 10, 30)),
+            appointment('touching', at(2, 12), at(2, 13)),
+            appointment('another-day', at(3, 10), at(3, 11)),
+          ],
+          slots: [slot],
+        },
+      ];
+      const { container, rerender } = setup({ eventSources, initialDate, shading: [morning] });
+      const marked = (selector: string): boolean[] =>
+        [...container.querySelectorAll(selector)].map((event) => event.classList.contains('overShading'));
+
+      expect(marked('.appointment')).toEqual([true, false, false]);
+      expect(marked('.slot')).toEqual([true]);
+
+      rerender(<CalendarBase eventSources={eventSources} initialDate={initialDate} />);
+      expect(marked('.appointment, .slot')).toEqual([false, false, false, false]);
+    });
+
+    describe('behind events, with onSelectInterval', () => {
+      const appointment = createAppointment({ start: at(2, 10).toISOString(), end: at(2, 11).toISOString() });
+      const slot = createSlot({ status: 'busy', start: at(2, 11).toISOString(), end: at(2, 12).toISOString() });
+      const handlers = {
+        onSelectInterval: vi.fn(),
+        onSelectAppointment: vi.fn(),
+        onSelectSlot: vi.fn(),
+        onHoverShading: vi.fn(),
+      };
+
+      beforeEach(() => vi.clearAllMocks());
+
+      const setupBehindEvents = (props?: Partial<CalendarBaseProps>): Element => {
+        setup({
+          eventSources: [{ appointments: [appointment], slots: [slot] }],
+          initialDate,
+          shading: [morning],
+          ...handlers,
+          ...props,
+        });
+        const block = screen.getByTestId('shading');
+        layOut(block);
+        return block;
+      };
+
+      // Presses at a height on the page. The block's two hours run from 100px to 300px.
+      const press = async (target: Element, clientY: number, keys = '[MouseLeft]'): Promise<void> => {
+        await userEvent.pointer([
+          { target, coords: { clientY } },
+          { target, keys, coords: { clientY } },
+        ]);
+      };
+
+      test('hovers and selects the grid row behind an appointment or slot, opening neither', async () => {
+        const block = setupBehindEvents();
+        const appointmentEvent = screen.getByText('Homer Simpson');
+        const slotEvent = screen.getByText('Blocked');
+
+        underPointer(appointmentEvent, block);
+        await press(appointmentEvent, 175); // 10:45
+        underPointer(slotEvent, block);
+        await press(slotEvent, 210); // 11:06
+
+        expect(handlers.onHoverShading.mock.calls).toEqual([[at(2, 10, 45)], [at(2, 11, 6)]]);
+        expect(handlers.onSelectInterval.mock.calls).toEqual([
+          [{ start: at(2, 10, 30), end: at(2, 11), allDay: false }],
+          [{ start: at(2, 11), end: at(2, 11, 30), allDay: false }],
+        ]);
+        expect(handlers.onSelectAppointment).not.toHaveBeenCalled();
+        expect(handlers.onSelectSlot).not.toHaveBeenCalled();
+      });
+
+      test('does nothing on a click where no shading is behind the event', async () => {
+        setupBehindEvents();
+        const event = screen.getByText('Homer Simpson');
+        underPointer(event);
+
+        await press(event, 50);
+
+        expect(handlers.onSelectInterval).not.toHaveBeenCalled();
+        expect(handlers.onSelectAppointment).not.toHaveBeenCalled();
+      });
+
+      test('opens an appointment or slot on a double click, once, or on Enter', async () => {
+        underPointer();
+        setupBehindEvents();
+        const event = screen.getByText('Homer Simpson');
+
+        await press(event, 50, '[MouseLeft][MouseLeft]');
+        expect(handlers.onSelectAppointment.mock.calls).toEqual([[appointment, undefined]]);
+
+        act(() => event.closest<HTMLElement>('[role="button"]')?.focus());
+        await userEvent.keyboard('{Enter}');
+        expect(handlers.onSelectAppointment).toHaveBeenCalledTimes(2);
+
+        await press(screen.getByText('Blocked'), 50, '[MouseLeft][MouseLeft]');
+        expect(handlers.onSelectSlot.mock.calls).toEqual([[slot, undefined]]);
+      });
+
+      test('gives a double click to its own handler where there is one', async () => {
+        underPointer();
+        const onDoubleClickAppointment = vi.fn();
+        setupBehindEvents({ onDoubleClickAppointment });
+
+        await press(screen.getByText('Homer Simpson'), 50, '[MouseLeft][MouseLeft]');
+        await press(screen.getByText('Blocked'), 50, '[MouseLeft][MouseLeft]');
+
+        expect(onDoubleClickAppointment).toHaveBeenCalledTimes(1);
+        expect(handlers.onSelectAppointment).not.toHaveBeenCalled();
+        expect(handlers.onSelectSlot).toHaveBeenCalledTimes(1);
+      });
+
+      test('selects behind an event that is not interactive, which a double click still leaves closed', async () => {
+        const block = setupBehindEvents({
+          eventSources: [{ appointments: [appointment], slots: [], interactive: false }],
+        });
+        const event = screen.getByText('Homer Simpson');
+        underPointer(event, block);
+
+        await press(event, 110, '[MouseLeft][MouseLeft]');
+
+        expect(handlers.onSelectInterval.mock.calls).toEqual([
+          [{ start: at(2, 10), end: at(2, 10, 30), allDay: false }],
+        ]);
+        expect(handlers.onSelectAppointment).not.toHaveBeenCalled();
+      });
+
+      test('opens on a single click with no shading on the calendar', async () => {
+        setup({ eventSources: [{ appointments: [appointment], slots: [] }], initialDate, shading: [], ...handlers });
+
+        await userEvent.click(screen.getByText('Homer Simpson'));
+
+        expect(handlers.onSelectAppointment).toHaveBeenCalledTimes(1);
+        expect(handlers.onSelectInterval).not.toHaveBeenCalled();
+      });
+    });
+
+    test('opens nothing on a click or double click', async () => {
+      const handlers = {
+        onSelectAppointment: vi.fn(),
+        onSelectSlot: vi.fn(),
+        onDoubleClickAppointment: vi.fn(),
+        onDoubleClickSlot: vi.fn(),
+      };
+      setup({ eventSources: [], initialDate, shading: [morning], ...handlers });
+
+      await userEvent.dblClick(screen.getByTestId('shading'));
+      await sleep(150); // Past the click's debounce.
+
+      for (const handler of Object.values(handlers)) {
+        expect(handler).not.toHaveBeenCalled();
+      }
     });
   });
 

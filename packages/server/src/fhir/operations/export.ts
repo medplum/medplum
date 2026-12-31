@@ -13,7 +13,6 @@ import {
   OperationOutcomeError,
   Operator,
   parseSearchRequest,
-  projectAdminResourceTypes,
   protectedResourceTypes,
   singularize,
 } from '@medplum/core';
@@ -89,7 +88,7 @@ async function startExport(req: FhirRequest, exportType: 'System' | 'Patient'): 
   const { baseUrl } = getConfig();
   const { since, types, typeFilters } = parseExportParameters(req);
   const typeFilterSearches = parseTypeFilters(ctx.repo, typeFilters);
-  const includeDeleted = !!since && ctx.membership.admin === true && !hasRestrictiveAccessPolicy(ctx.repo);
+  const includeDeleted = !!since && ctx.membership.admin === true && ctx.repo.canReadDeleted();
 
   const exporter = new BulkExporter(ctx.repo);
   const bulkDataExport = await exporter.start(concatUrls(baseUrl, 'fhir/R4' + req.pathname));
@@ -189,19 +188,6 @@ export async function exportResources(
 }
 
 /**
- * Deleted rows keep only id, project, and lastUpdated, so access policy criteria and compartments
- * would silently drop them from the `deleted` output. Project admin resource types are exempt
- * because their admin criteria only match on `_project` or `_id`.
- * @param repo - The repository.
- * @returns True if the access policy filters any non-admin resource type by criteria or compartment.
- */
-function hasRestrictiveAccessPolicy(repo: Repository): boolean {
-  return !!repo
-    .effectiveAccessPolicy()
-    ?.resource?.some((p) => !projectAdminResourceTypes.includes(p.resourceType) && (p.criteria || p.compartment));
-}
-
-/**
  * Writes resources of one type deleted since the given time to the `deleted` output,
  * one transaction Bundle of DELETE entries per page.
  * @param exporter - The bulk exporter.
@@ -227,6 +213,7 @@ async function exportDeletedResourceType(
       filters: [
         { code: '_deleted', operator: Operator.EQUALS, value: 'true' },
         { code: '_lastUpdated', operator: Operator.GREATER_THAN_OR_EQUALS, value: since },
+        { code: '_lastUpdated', operator: Operator.LESS_THAN_OR_EQUALS, value: exporter.transactionTime },
       ],
       sortRules: [{ code: '_lastUpdated', descending: false }],
     },
@@ -258,7 +245,11 @@ export async function exportResourceType<T extends Resource>(
     const searchRequest: SearchRequest<T> = {
       resourceType,
       count,
-      filters: [...sinceFilters, ...(typeFilter?.filters ?? [])],
+      filters: [
+        ...sinceFilters,
+        { code: '_lastUpdated', operator: Operator.LESS_THAN_OR_EQUALS, value: exporter.transactionTime },
+        ...(typeFilter?.filters ?? []),
+      ],
       sortRules: [{ code: '_lastUpdated', descending: false }],
     };
     await repo.processAllResources(searchRequest, async (resource) => {

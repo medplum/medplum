@@ -13,8 +13,8 @@ import {
 } from '@medplum/core';
 import type { Appointment, Schedule, Slot } from '@medplum/fhirtypes';
 import { DrAliceSmith, DrAliceSmithSchedule, HomerSimpson, MockClient } from '@medplum/mock';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
+import { fireEvent, renderWithMedplum, screen, userEvent, waitFor, within } from '../test-utils/render';
 import { formatZonedTimeRange } from '../timezones';
 import type { MultiCalendarSource } from './MultiCalendar';
 import { MultiCalendar } from './MultiCalendar';
@@ -153,7 +153,7 @@ describe('MultiCalendar', () => {
     expect(onSelectAppointment).toHaveBeenCalledWith(expect.objectContaining({ id: 'clickable' }), undefined);
   });
 
-  test('marks the appointments of a draft source, and only those, as drafts', () => {
+  test('marks the appointments of draft and preview sources, each apart from the other', () => {
     const appointment = (id: string, display: string, offsetMinutes: number): Appointment => ({
       resourceType: 'Appointment',
       id,
@@ -165,6 +165,7 @@ describe('MultiCalendar', () => {
     const sources: MultiCalendarSource[] = [
       { appointments: [appointment('stored', 'Homer Simpson', 0)], slots: [] },
       { appointments: [appointment('unsaved', 'Jane Williams', 60)], slots: [], draft: true, label: 'Draft' },
+      { appointments: [appointment('hovered', 'Bart Simpson', 120)], slots: [], preview: true, label: 'Preview' },
     ];
     renderWithMedplum(<MultiCalendar sources={sources} />, medplum);
 
@@ -172,6 +173,32 @@ describe('MultiCalendar', () => {
     // Named by the source's label in place of its patient.
     expect(screen.queryByText(/Jane Williams/)).not.toBeInTheDocument();
     expect(screen.getByText('Draft').closest('.event')).toHaveClass('draft');
+    expect(screen.getByText('Draft').closest('.event')).not.toHaveClass('preview');
+    expect(screen.getByText('Preview').closest('.event')).toHaveClass('preview');
+    expect(screen.getByText('Preview').closest('.event')).not.toHaveClass('draft');
+  });
+
+  test('stacks a draft, then a preview, in front of the saved appointments they overlap', () => {
+    const appointment = (id: string, minutes: number): Appointment => ({
+      resourceType: 'Appointment',
+      id,
+      status: 'booked',
+      start: baseDate.toISOString(),
+      end: new Date(baseDate.getTime() + minutes * 60 * 1000).toISOString(),
+      participant: [{ actor: { reference: `Patient/${id}`, display: id }, status: 'accepted' }],
+    });
+    // By length and then title, as FullCalendar orders them, the preview would come first and the saved one last.
+    const sources: MultiCalendarSource[] = [
+      { appointments: [appointment('preview', 60)], slots: [], draft: true, preview: true, label: '10:00 AM' },
+      { appointments: [appointment('draft', 60)], slots: [], draft: true, label: 'Draft' },
+      { appointments: [appointment('Saved', 30)], slots: [] },
+    ];
+    renderWithMedplum(<MultiCalendar sources={sources} />, medplum);
+
+    // jsdom lays nothing out, but FullCalendar stacks each column in front of the one to its left.
+    const stackLevel = (text: string): string | undefined =>
+      screen.getByText(text).closest<HTMLElement>('[role="listitem"]')?.style.zIndex;
+    expect(['Saved', 'Draft', '10:00 AM'].map(stackLevel)).toEqual(['1', '2', '3']);
   });
 
   test('names everyone a slot holds time for, and gives its time when its schedule is unknown', async () => {
@@ -340,6 +367,46 @@ describe('MultiCalendar', () => {
     expect(screen.queryByText(/^(Practitioner|Device|Location)\//)).not.toBeInTheDocument();
   });
 
+  test('hides the card over shading a click would pick from, and elsewhere says a double click opens the event', async () => {
+    const HINT = 'Double-click to open';
+    const end = new Date(baseDate.getTime() + 60 * 60 * 1000);
+    const appointment: Appointment = {
+      resourceType: 'Appointment',
+      id: 'test-appointment-1',
+      status: 'booked',
+      start: baseDate.toISOString(),
+      end: end.toISOString(),
+      participant: [{ actor: createReference(HomerSimpson), status: 'accepted' }],
+    };
+    const props = {
+      sources: [{ appointments: [appointment], slots: [] }],
+      onSelectInterval: vi.fn(),
+      onSelectAppointment: vi.fn(),
+    };
+    // jsdom has no layout, so what is under the pointer is listed for it.
+    let underPointer: Element[] = [];
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => underPointer });
+    onTestFinished(() => {
+      Reflect.deleteProperty(document, 'elementsFromPoint');
+    });
+
+    const { rerender } = renderWithMedplum(<MultiCalendar {...props} shading={[{ start: baseDate, end }]} />, medplum);
+    const event = screen.getByText('Homer Simpson');
+    await userEvent.hover(event);
+    expect(await screen.findByText(HINT)).toBeInTheDocument();
+    expect(screen.getByText('booked')).toBeInTheDocument();
+
+    const block = screen.getByTestId('shading');
+    vi.spyOn(block, 'getBoundingClientRect').mockReturnValue({ top: 0, height: 200 } as DOMRect);
+    underPointer = [event, block];
+    fireEvent.mouseMove(event);
+    expect(screen.queryByText('booked')).not.toBeInTheDocument();
+
+    rerender(<MultiCalendar {...props} />);
+    expect(await screen.findByText('booked')).toBeInTheDocument();
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+  });
+
   test('marks occurrences of a recurring series', async () => {
     const appointments: Appointment[] = [
       {
@@ -366,6 +433,14 @@ describe('MultiCalendar', () => {
     expect(recurring.getByRole('img', { name: 'Recurring' })).toBeInTheDocument();
     const single = within(screen.getByText('Jane Roe').closest('.event') as HTMLElement);
     expect(single.queryByRole('img', { name: 'Recurring' })).not.toBeInTheDocument();
+  });
+
+  test('draws the shading it is given, in its color', () => {
+    const shading = [{ start: baseDate, end: new Date(baseDate.getTime() + 60 * 60 * 1000) }];
+    renderWithMedplum(<MultiCalendar sources={[]} shading={shading} shadingColor="grape" />, medplum);
+    expect(screen.getByTestId('shading').style.getPropertyValue('--shading-color')).toBe(
+      'var(--mantine-color-grape-filled)'
+    );
   });
 
   describe('source color', () => {

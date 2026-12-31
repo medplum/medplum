@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { EMPTY, getTypedPropertyValueWithoutSchema, isPopulated, toTypedValue } from '@medplum/core';
-import type { Observation, ObservationComponent, ObservationReferenceRange } from '@medplum/fhirtypes';
+import { EMPTY, getTypedPropertyValueWithoutSchema, isPopulated, toTypedValue, UCUM } from '@medplum/core';
+import type { Observation, ObservationComponent, ObservationReferenceRange, Quantity } from '@medplum/fhirtypes';
 import { mapFhirPeriodOrDateTimeToCcda, mapFhirToCcdaDateTime } from '../../datetime';
 import {
   OID_ASSESSMENT_SCALE_OBSERVATION,
@@ -258,11 +258,15 @@ export function mapObservationTemplateId(observation: Observation, component?: O
   ];
 }
 
+function getQuantityUnit(quantity: Quantity): string | undefined {
+  return quantity.system === UCUM && quantity.code ? quantity.code : quantity.unit;
+}
+
 export function mapObservationValue(observation: Observation | ObservationComponent): CcdaValue | undefined {
   if (observation.valueQuantity) {
     return {
       '@_xsi:type': 'PQ',
-      '@_unit': observation.valueQuantity.unit,
+      '@_unit': getQuantityUnit(observation.valueQuantity),
       '@_value': observation.valueQuantity.value?.toString(),
     };
   }
@@ -316,10 +320,10 @@ export function mapReferenceRange(
         value: {
           '@_xsi:type': 'IVL_PQ',
           low: referenceRange.low
-            ? { '@_value': referenceRange.low.value?.toString(), '@_unit': referenceRange.low.unit }
+            ? { '@_value': referenceRange.low.value?.toString(), '@_unit': getQuantityUnit(referenceRange.low) }
             : undefined,
           high: referenceRange.high
-            ? { '@_value': referenceRange.high.value?.toString(), '@_unit': referenceRange.high.unit }
+            ? { '@_value': referenceRange.high.value?.toString(), '@_unit': getQuantityUnit(referenceRange.high) }
             : undefined,
         },
       },

@@ -128,6 +128,8 @@ To set up an unauthenticated webhook, follow these steps:
 4.  **Test the Webhook Integration:**
     Use the third-party service's test tools to send a sample webhook notification and verify that your Medplum Bot executes correctly and processes the payload as expected. Check your Bot's logs for any errors related to signature verification or Access Policy.
 
+    The endpoint answers `404` when the ProjectMembership does not exist, is not a Bot membership, or its Bot cannot be read from the membership's project (the Bot was deleted, or lives in a linked project that does not export `Bot`). It answers `403` with a message when the membership has no access policy or the Bot lacks `publicWebhook: true`. A rejected request never runs the Bot, so the Bot's logs stay empty.
+
 ## Monitoring your integration
 
 As data flows through the system, you can see event logs in your Medplum app as [AuditEvents](https://app.medplum.com/AuditEvent?_count=20&_fields=id,_lastUpdated,entity,type&_offset=0&_sort=-_lastUpdated).

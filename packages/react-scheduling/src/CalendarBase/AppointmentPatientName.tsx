@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { getDisplayString, isOk, normalizeErrorString } from '@medplum/core';
-import type { Appointment, OperationOutcome } from '@medplum/fhirtypes';
+import type { Appointment } from '@medplum/fhirtypes';
 import { useResource } from '@medplum/react-hooks';
 import type { JSX } from 'react';
-import { useState } from 'react';
 import { getPatientParticipant } from '../actors';
 import { isDeceased } from '../patients';
 
@@ -20,8 +19,7 @@ export interface AppointmentPatientNameProps {
  */
 export function AppointmentPatientName(props: AppointmentPatientNameProps): JSX.Element {
   const actor = getPatientParticipant(props.appointment)?.actor;
-  const [outcome, setOutcome] = useState<OperationOutcome>();
-  const patient = useResource(actor, setOutcome);
+  const [patient, { outcome }] = useResource(actor);
   if (!actor?.reference) {
     return <>No Patient</>;
   }

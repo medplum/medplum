@@ -93,7 +93,7 @@ export class Storage extends Construct {
             {
               header: 'Permissions-Policy',
               value:
-                'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()',
+                'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()',
               override: true,
             },
           ],
@@ -142,8 +142,7 @@ export class Storage extends Construct {
         `${config.stackName}-StorageWAF`,
         'CLOUDFRONT',
         config.storageWafIpSetArn,
-        config.wafLogGroupName,
-        config.wafLogGroupCreate
+        config
       );
 
       // Origin access identity

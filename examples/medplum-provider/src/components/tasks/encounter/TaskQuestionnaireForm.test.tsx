@@ -101,6 +101,7 @@ const mockEncounter: WithId<Encounter> = {
 
 const mockTaskWithEncounter: Task = {
   ...mockTask,
+  for: { reference: 'Patient/patient-123' },
   encounter: {
     reference: 'Encounter/encounter-123',
   },
@@ -225,7 +226,7 @@ describe('TaskQuestionnaireForm', () => {
     expect(callArgs.source).toBeDefined();
   });
 
-  test('includes encounter in onChangeResponse when task has encounter', async () => {
+  test('includes patient and encounter in onChangeResponse when task has them', async () => {
     const user = userEvent.setup();
     await medplum.createResource(mockQuestionnaire);
     await medplum.createResource(mockQuestionnaireResponse);
@@ -264,6 +265,7 @@ describe('TaskQuestionnaireForm', () => {
     const callArgs = onChangeResponse.mock.calls[onChangeResponse.mock.calls.length - 1][0];
     expect(callArgs.encounter).toBeDefined();
     expect(callArgs.encounter?.reference).toBe('Encounter/encounter-123');
+    expect(callArgs.subject?.reference).toBe('Patient/patient-123');
   });
 
   test('does not include encounter in onChangeResponse when task has no encounter', async () => {

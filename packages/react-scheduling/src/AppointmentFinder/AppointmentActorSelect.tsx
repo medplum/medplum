@@ -60,7 +60,7 @@ export interface AppointmentActorSelectProps {
 export function AppointmentActorSelect(props: AppointmentActorSelectProps): JSX.Element {
   const { actorType, service, serviceFacility, defaultValue, onChange, error, disabled, candidates } = props;
   const medplum = useMedplum();
-  const resolvedService = useResource<HealthcareService>(service);
+  const [resolvedService] = useResource<HealthcareService>(service);
   const serviceFacilityReference = serviceFacility && getReferenceString(serviceFacility);
   const lowercaseLabel = getActorTypeLabel(actorType).toLowerCase();
   const label = props.label ?? getActorTypeLabel(actorType);
@@ -73,10 +73,10 @@ export function AppointmentActorSelect(props: AppointmentActorSelectProps): JSX.
         return candidates.filter((candidate) => getCandidateDisplay(candidate).toLowerCase().includes(needle));
       }
       return resolvedService
-        ? searchScheduleCandidates(medplum, resolvedService, {
+        ? searchScheduleCandidates(medplum, [resolvedService], {
             actorType,
             query,
-            location: serviceFacilityReference ? { reference: serviceFacilityReference } : undefined,
+            locations: serviceFacilityReference ? [{ reference: serviceFacilityReference }] : undefined,
             signal,
           })
         : [];

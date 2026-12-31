@@ -1378,6 +1378,7 @@ export const DrBrownAppointments: WithId<Appointment>[] = DrBrownSlots.map((slot
     ],
     createReference(DrBrownPractitioner)
   ),
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
   ...(idx === 1 && garciaSeriesOccurrence(2)),
 }));
 
@@ -1454,6 +1455,7 @@ export const MondayTelehealthAppointment: WithId<Appointment> = {
     ],
     createReference(DrBrownPractitioner)
   ),
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
 };
 
 /**
@@ -1585,6 +1587,7 @@ export const LonelyAppointment: WithId<Appointment> = {
   status: 'booked',
   start: '2020-05-07T18:00:00Z',
   end: '2020-05-07T19:00:00Z',
+  supportingInformation: [toAppointmentSiteReference(MainClinic)],
   participant: [
     { status: 'accepted', actor: createReference(ElderJordanPatient) },
     { status: 'accepted', actor: createReference(DrChenPractitioner) },

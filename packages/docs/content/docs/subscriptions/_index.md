@@ -5,6 +5,12 @@ docs_tags:
   - subscription
 ---
 
+{{< tip title="Choose a notification destination" >}}
+
+Start with a Medplum Bot to handle FHIR event notifications. Use [Running Server Side Code: Bots and Subscriptions](/docs/decision-guides/running-server-side-code#decision-2-where-should-this-subscription-send-notifications) to choose the destination and matching resource changes for each Subscription, then follow [Implementing FHIR Event Notifications](/docs/subscriptions/fhir-event-notifications) for setup.
+
+{{< /tip >}}
+
 Subscriptions are event-driven notifications, like webhooks, and are commonly used for integrations and automations. Medplum supports subscribing to changes on FHIR resources. There is a description [FHIR Subscriptions](https://www.hl7.org/fhir/subscription.html) on HL7.org that describes the functionality in detail.
 
 - [Subscriptions](https://app.medplum.com/Subscription) can be created and updated on the [Medplum App](/docs/app)
@@ -25,7 +31,7 @@ Before using Subscriptions for intake, messaging, work queues, or migration side
 - **Scale and triggers:** Keep persisted subscriptions within the project limit and scope their criteria to the required resources and events. Use [create/update and transition criteria](/docs/subscriptions/subscription-extensions) to avoid processing unrelated edits.
 - **Tenant scope and execution identity:** A Subscription with `meta.accounts` only matches resources sharing at least one account, even when its search criteria match. Verify inherited account assignments as described in [Publish and Subscribe](/docs/subscriptions/publish-and-subscribe). A Bot normally uses its own membership; select [Run as User](/docs/bots/bot-run-as-user) deliberately. Do not assume the subscription author's policy defines the Bot's permissions.
 - **Idempotency:** Use stable identifiers and conditional writes for generated resources. Track external deliveries separately so replaying an event does not duplicate a message, order, or payment.
-- **Failure recovery:** Assign an owner for detecting and recovering failed work. Application-level Bot handler failures are not automatically retried by `subscription-max-attempts`; errors thrown during setup or invocation may still retry. External HTTP endpoints have a [configurable retry policy](/docs/subscriptions/subscription-extensions#retry-policy). Test recovery for the endpoint type you use.
+- **Failure recovery:** Assign an owner for detecting and recovering failed work. Both external HTTP endpoints and Bot endpoints support a [configurable retry policy](/docs/subscriptions/subscription-extensions#retry-policy) via `subscription-max-attempts`. External HTTP endpoints retry 4 times by default; Bots run once by default unless `subscription-max-attempts` is set (errors thrown before the Bot is invoked may still retry). Test recovery for the endpoint type you use.
 
 **Additional Documentation**
 

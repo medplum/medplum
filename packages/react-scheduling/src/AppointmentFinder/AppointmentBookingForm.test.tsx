@@ -13,6 +13,7 @@ import {
   DrOkaforSchedule,
   DrRiveraSchedule,
   ElderJordanPatient,
+  MainClinic,
   UltrasoundImagingService,
 } from '../stories/scheduling';
 import { installAutocompleteTimers, settleAutocomplete } from '../test-utils/asyncAutocomplete';
@@ -31,15 +32,15 @@ import {
   fillBooking,
   MONDAY_MORNING,
   openDurationEditor,
-  openTimeFinder,
   patientDetail,
   setupBookingClient,
   typedTimeField,
   typeDuration,
 } from '../test-utils/bookingForm';
+import type { BookingFormTestProps } from '../test-utils/formsWithDraft';
+import { BookingFormWithDraft } from '../test-utils/formsWithDraft';
 import { act, fireEvent, renderWithMedplum, screen, within } from '../test-utils/render';
-import type { AppointmentBooking, AppointmentBookingFormProps } from './AppointmentBookingForm';
-import { AppointmentBookingForm } from './AppointmentBookingForm';
+import type { AppointmentBooking } from './AppointmentBookingForm';
 import { createActorRequirement, MAX_ACTOR_COMBINATIONS } from './AppointmentFinder.schedules';
 import { formatZonedDateTimeInput, getDurationMinutes } from './AppointmentFinder.times';
 
@@ -48,8 +49,10 @@ installAutocompleteTimers();
 /** Every mount needs one, and it is the only prop a host must supply. */
 const onBooked = vi.fn();
 
-function setup(medplum: MockClient, props?: Partial<AppointmentBookingFormProps>): void {
-  const element: JSX.Element = <AppointmentBookingForm onBooked={onBooked} {...props} />;
+function setup(medplum: MockClient, props?: Partial<BookingFormTestProps>): void {
+  const element: JSX.Element = (
+    <BookingFormWithDraft onBooked={onBooked} defaultServiceFacility={MainClinic} {...props} />
+  );
   renderWithMedplum(element, medplum);
 }
 
@@ -164,7 +167,6 @@ describe('AppointmentBookingForm', () => {
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 2 weeks');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
       await clickBook();
@@ -180,7 +182,6 @@ describe('AppointmentBookingForm', () => {
       await chooseImagingService();
       await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
       await chooseRepeat('Once a week for 2 weeks');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       await choosePatient('Jordan', patientDetail(ElderJordanPatient, '100041'));
       await clickBook();
@@ -236,7 +237,7 @@ describe('AppointmentBookingForm', () => {
     });
   });
 
-  /** Answers everything but the time, leaving the finder closed. */
+  /** Answers everything but the time. */
   async function fillWithoutTime(): Promise<void> {
     await chooseImagingService();
     await chooseActor(/provider/i, 'riv', 'Dr. Maya Rivera');
@@ -252,7 +253,6 @@ describe('AppointmentBookingForm', () => {
     test('Offers nothing to type without the prop', async () => {
       setup(medplum);
       await fillWithoutTime();
-      await openTimeFinder();
 
       // The times on offer are there; the way past them is not.
       expect(durationEditorButton()).not.toBeInTheDocument();
@@ -267,7 +267,6 @@ describe('AppointmentBookingForm', () => {
       expect(screen.queryByText(/min visit/i)).not.toBeInTheDocument();
       await fillWithoutTime();
       expect(typedTimeField()).toHaveValue('');
-      await openTimeFinder();
       await chooseFirstOfferedTime();
       const picked = typedTimeField().value;
       expect(picked).not.toBe('');
@@ -325,6 +324,30 @@ describe('AppointmentBookingForm', () => {
       // fits neither the alignment grid nor the configured length.
       expect(bookCount(post)).toBe(0);
       expect(executeBatch).toHaveBeenCalledTimes(1);
+    });
+
+    test('Says a typed time off the times offered overrides the scheduling rules', async () => {
+      setup(medplum, { canBypassSchedulingRules: true });
+      await fillWithoutTime();
+      // The visit type's own length, so `$find` is what rules out 14:07.
+      await typeTime('2026-08-17T14:07', '30');
+      await settleAutocomplete();
+
+      expect(
+        screen.getByText('Not one of the times offered. Booking it overrides the scheduling rules.')
+      ).toBeInTheDocument();
+    });
+
+    test('Names the length when that is what overrides the scheduling rules', async () => {
+      setup(medplum, { canBypassSchedulingRules: true });
+      await fillWithoutTime();
+      await typeTime('2026-08-17T14:07', '45');
+      await settleAutocomplete();
+
+      expect(
+        screen.getByText('This visit type is 30 min. Booking another length overrides the scheduling rules.')
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Not one of the times offered/)).not.toBeInTheDocument();
     });
 
     test('Still books a searched time through $book', async () => {
@@ -405,7 +428,6 @@ describe('AppointmentBookingForm', () => {
         const post = vi.spyOn(medplum, 'post');
         setup(medplum, { canBypassSchedulingRules: true, defaultDateTime: OFFERED });
         await fillWithoutTime();
-        await openTimeFinder();
 
         expect(typedTimeField()).toHaveValue(formatZonedDateTimeInput(OFFERED, 'America/New_York'));
         const timeButtons = screen

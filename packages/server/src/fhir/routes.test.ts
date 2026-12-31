@@ -1,8 +1,16 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { ContentType, getReferenceString } from '@medplum/core';
-import type { Bundle, Meta, Organization, Parameters, Patient, Reference } from '@medplum/fhirtypes';
+import { ContentType, encodeBase64, getReferenceString } from '@medplum/core';
+import type {
+  Bundle,
+  CapabilityStatement,
+  Meta,
+  Organization,
+  Parameters,
+  Patient,
+  Reference,
+} from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import request from 'supertest';
@@ -10,9 +18,10 @@ import type { Mock, MockInstance } from 'vitest';
 import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../app';
 import { registerNew } from '../auth/register';
-import { loadTestConfig } from '../config/loader';
+import { getConfig, loadTestConfig } from '../config/loader';
 import { DatabaseMode, getDatabasePool } from '../database';
-import { addTestUser, bundleContains, createTestProject, initTestAuth, withTestContext } from '../test.setup';
+import { generateAccessToken } from '../oauth/keys';
+import { addTestClient, bundleContains, createTestProject, initTestAuth, withTestContext } from '../test.setup';
 import { getSubscriptionQueue } from '../workers/subscription';
 
 const app = express();
@@ -92,6 +101,55 @@ describe('FHIR Routes', () => {
     expect(res.body.resourceType).toStrictEqual('CapabilityStatement');
   });
 
+  test.each(['', '/api'])(
+    'CapabilityStatement at %s/projects/{id} is project-scoped for its members',
+    async (prefix) => {
+      const { baseUrl } = getConfig();
+      const { project, client, login } = await createTestProject({ withClient: true, withAccessToken: true });
+      const other = await createTestProject({ withClient: true, withAccessToken: true });
+      const issuer = `${getConfig().issuer}projects/${project.id}/`;
+      const bearerTokens: string[] = [];
+      for (const caller of [{ client, login }, other]) {
+        const claims = {
+          login_id: caller.login.id,
+          sub: caller.client.id,
+          username: caller.client.id,
+          scope: 'openid',
+          profile: getReferenceString(caller.client),
+        };
+        bearerTokens.push('Bearer ' + (await generateAccessToken(claims, { issuer })));
+      }
+      const [memberToken, otherProjectToken] = bearerTokens;
+      const basicAuth = 'Basic ' + encodeBase64(`${client.id}:${client.secret}`);
+      const projectPath = `${prefix}/projects/${project.id}`;
+      for (const [path, authorization, expectedBaseUrl] of [
+        [projectPath, basicAuth, `${baseUrl}projects/${project.id}/`],
+        [projectPath, memberToken, `${baseUrl}projects/${project.id}/`],
+        // Authenticates on this URL, but as a member of another project
+        [projectPath, otherProjectToken, baseUrl],
+        [projectPath, undefined, baseUrl],
+        [projectPath, 'Bearer invalid', baseUrl],
+        [`${prefix}/projects/${randomUUID()}`, basicAuth, baseUrl],
+        [prefix, basicAuth, baseUrl],
+      ] as const) {
+        const req = request(app).get(`${path}/fhir/R4/metadata`);
+        const res = await (authorization ? req.set('Authorization', authorization) : req);
+        expect(res).toHaveStatus(200);
+        const { url, implementation, rest } = res.body as CapabilityStatement;
+        expect(url).toBe(`${expectedBaseUrl}fhir/R4/metadata`);
+        expect(implementation?.url).toBe(`${expectedBaseUrl}fhir/R4/`);
+        expect(rest?.[0].extension?.[0].extension).toStrictEqual([
+          { url: 'hub.url', valueUrl: `${expectedBaseUrl}fhircast/STU3` },
+        ]);
+        expect(rest?.[0].security?.extension?.[0].extension).toStrictEqual([
+          { url: 'authorize', valueUri: `${expectedBaseUrl}oauth2/authorize` },
+          { url: 'token', valueUri: `${expectedBaseUrl}oauth2/token` },
+          { url: 'introspect', valueUri: `${expectedBaseUrl}oauth2/introspect` },
+        ]);
+      }
+    }
+  );
+
   test('Get CapabilityStatement authenticated', async () => {
     const res = await request(app)
       .get(`/fhir/R4/metadata`)
@@ -163,7 +221,8 @@ describe('FHIR Routes', () => {
       expect.arrayContaining(['authorization_code', 'refresh_token', 'client_credentials'])
     );
     expect(res.body.token_endpoint).toMatch(/\/oauth2\/token$/);
-    expect(res.body.capabilities).toBeDefined();
+    expect(res.body.capabilities).toContain('smart-imaging-access');
+    expect(res.body.scopes_supported).toContain('system/*.cruds');
     expect(res.body.code_challenge_methods_supported).toEqual(expect.arrayContaining(['S256']));
 
     // Additional fields
@@ -773,6 +832,30 @@ describe('FHIR Routes', () => {
     }
   });
 
+  test('searchOnReaderResourceTypes only routes listed resource types to reader', async () => {
+    const token = await initTestAuth({
+      project: { systemSetting: [{ name: 'searchOnReaderResourceTypes', valueString: 'AuditEvent, Provenance' }] },
+    });
+
+    for (const [url, expectReader] of [
+      ['/fhir/R4/AuditEvent?type=rest', true],
+      ['/fhir/R4/Provenance?agent=Practitioner/123', true],
+      ['/fhir/R4/Patient?name=Alice', false],
+    ] as const) {
+      const { readerSpy, writerSpy, restore } = spyOnDatabasePools(shardId);
+      try {
+        const res = await request(app)
+          .get(url)
+          .set('Authorization', 'Bearer ' + token);
+        expect(res).toHaveStatus(200);
+        expect(readerSpy).toHaveBeenCalledTimes(expectReader ? 1 : 0);
+        expect(writerSpy).toHaveBeenCalledTimes(expectReader ? 0 : 1);
+      } finally {
+        restore();
+      }
+    }
+  });
+
   test('readonlyBatchOnReader only routes read-only batches to reader', async () => {
     const token = await initTestAuth({
       project: { systemSetting: [{ name: 'readonlyBatchOnReader', valueBoolean: true }] },
@@ -1030,7 +1113,7 @@ describe('FHIR Routes', () => {
       });
       expect(adminRegistration).toBeDefined();
 
-      const normalRegistration = await addTestUser(adminRegistration.project);
+      const normalRegistration = await addTestClient(adminRegistration.project);
       expect(normalRegistration).toBeDefined();
 
       const membership = normalRegistration.membership;

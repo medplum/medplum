@@ -22,7 +22,7 @@ import { requireSuperAdmin } from '../../context';
 import { getLogger } from '../../logger';
 import { getUserByEmailWithoutProject } from '../../oauth/utils';
 import type { DefaultAccessPolicyProfileType } from '../default-access-policies';
-import { DEFAULT_ACCESS_POLICIES } from '../default-access-policies';
+import { DEFAULT_ACCESS_POLICIES, getDefaultAccessPolicy } from '../default-access-policies';
 import type { SystemRepository } from '../repo';
 import { getShardSystemRepo } from '../repo';
 import { PLACEHOLDER_SHARD_ID } from '../sharding';
@@ -98,15 +98,22 @@ export async function projectInitHandler(req: FhirRequest): Promise<FhirResponse
   return [created, buildOutputParameters(projectInitOperation, project)];
 }
 
+export interface CreateProjectOptions {
+  /** Set to `false` to create the project as inactive. By default, `Project.active` is not set, which means active. */
+  readonly active?: boolean;
+}
+
 /**
  * Creates a new project.
  * @param projectName - The new project name.
  * @param admin - The Project admin user.
+ * @param options - Optional project creation options.
  * @returns The new project, and associated data.  Profile and membership are returned if and only if an admin user is specified.
  */
 export async function createProject(
   projectName: string,
-  admin: User
+  admin: User,
+  options?: CreateProjectOptions
 ): Promise<{
   project: WithId<Project>;
   client: WithId<ClientApplication>;
@@ -115,7 +122,8 @@ export async function createProject(
 }>;
 export async function createProject(
   projectName: string,
-  admin?: User
+  admin?: User,
+  options?: CreateProjectOptions
 ): Promise<{
   project: WithId<Project>;
   client: WithId<ClientApplication>;
@@ -124,7 +132,8 @@ export async function createProject(
 }>;
 export async function createProject(
   projectName: string,
-  admin?: User
+  admin?: User,
+  options?: CreateProjectOptions
 ): Promise<{
   project: WithId<Project>;
   client: WithId<ClientApplication>;
@@ -142,7 +151,7 @@ export async function createProject(
       // Pre-generate the project ID so the default access policies (which reference the project via
       // meta.project) can be created first, then the Project can be created in a single write with its
       // default policies already set.
-      const projectId = txRepo.generateId();
+      const projectId = txRepo.generateId('Project');
 
       const defaultAccessPolicies = await createDefaultAccessPolicies(txRepo, projectId);
 
@@ -151,6 +160,7 @@ export async function createProject(
           resourceType: 'Project',
           id: projectId,
           name: projectName,
+          active: options?.active,
           owner: admin ? createReference(admin) : undefined,
           strictMode: true,
           features: config.defaultProjectFeatures,
@@ -180,7 +190,11 @@ export async function createProject(
           admin.lastName,
           admin.email
         );
-        const membership = await createProjectMembership(txRepo, admin, project, profile, { admin: true });
+        // Same default as an invited admin, so the owner's access is explicit rather than the absence of a policy
+        const membership = await createProjectMembership(txRepo, admin, project, profile, {
+          admin: true,
+          accessPolicy: getDefaultAccessPolicy(project, 'Admin'),
+        });
         return { project, profile, membership, client };
       }
       return { project, client };

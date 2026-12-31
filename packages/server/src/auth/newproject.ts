@@ -4,10 +4,11 @@ import { Operator, badRequest, getReferenceString } from '@medplum/core';
 import type { Login, Project, Reference, User } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { getConfig } from '../config/loader';
+import { extractEmailFromAddress } from '../email/utils';
 import { createProject } from '../fhir/operations/projectinit';
 import { sendOutcome } from '../fhir/outcomes';
 import { getGlobalSystemRepo } from '../fhir/repo';
-import { setLoginMembership } from '../oauth/utils';
+import { revokeLogin, setLoginMembership } from '../oauth/utils';
 import { makeValidationMiddleware, stringField } from '../util/validator';
 import { sendVerificationEmail } from './newuser';
 import { sendLoginResult } from './utils';
@@ -46,6 +47,11 @@ export async function newProjectHandler(req: Request, res: Response): Promise<vo
   const systemRepo = getGlobalSystemRepo();
   const login = await systemRepo.readResource<Login>('Login', req.body.login);
 
+  if (login.revoked) {
+    sendOutcome(res, badRequest('Login revoked'));
+    return;
+  }
+
   if (login.membership) {
     sendOutcome(res, badRequest('Login already has a membership'));
     return;
@@ -72,6 +78,21 @@ export async function newProjectHandler(req: Request, res: Response): Promise<vo
     return;
   }
 
+  const projectName = req.body.projectName;
+
+  if (config.newProjectsActiveByDefault === false) {
+    await createProject(projectName, user, { active: false });
+    // An inactive project cannot be logged into, so end the login here. Revoking it also prevents
+    // the same login from creating more projects.
+    await revokeLogin(systemRepo, login);
+    res.json({
+      login: login.id,
+      projectActivationRequired: true,
+      supportEmail: extractEmailFromAddress(config.supportEmail) ?? config.supportEmail,
+    });
+    return;
+  }
+
   // Determine whether this is the user's first project (before creating the new
   // one) so we only welcome first-time project owners.
   const existingProject = await systemRepo.searchOne<Project>({
@@ -80,7 +101,6 @@ export async function newProjectHandler(req: Request, res: Response): Promise<vo
   });
   const isFirstProject = !existingProject;
 
-  const projectName = req.body.projectName;
   const { project, membership } = await createProject(projectName, user);
   const updatedLogin = await setLoginMembership(login, membership);
 

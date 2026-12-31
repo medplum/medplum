@@ -69,6 +69,7 @@ import { MedplumKeyValueClient } from './keyvalue';
 import {
   OperationOutcomeError,
   badRequest,
+  isNotFound,
   isOk,
   isOperationOutcome,
   normalizeOperationOutcome,
@@ -478,13 +479,11 @@ export type FetchLike = (url: string, options?: any) => Promise<any>;
  */
 export type ResourceArray<T extends Resource = Resource> = T[] & { bundle: Bundle<T> };
 
-export interface CreatePdfFunction {
-  (
-    docDefinition: TDocumentDefinitions,
-    tableLayouts?: Record<string, CustomTableLayout>,
-    fonts?: TFontDictionary
-  ): Promise<any>;
-}
+export type CreatePdfFunction = (
+  docDefinition: TDocumentDefinitions,
+  tableLayouts?: Record<string, CustomTableLayout>,
+  fonts?: TFontDictionary
+) => Promise<any>;
 
 export interface BaseLoginRequest {
   readonly projectId?: string;
@@ -542,6 +541,10 @@ export interface GoogleLoginRequest extends BaseLoginRequest {
 export interface LoginAuthenticationResponse {
   readonly login: string;
   readonly emailVerificationRequired?: boolean;
+  /** True if the new project was created, but must be activated by an administrator before it can be used. */
+  readonly projectActivationRequired?: boolean;
+  /** The email address to contact for help, returned when project activation is required. */
+  readonly supportEmail?: string;
   readonly mfaEnrollRequired?: boolean;
   readonly mfaRequired?: boolean;
   readonly enrollQrCode?: string;
@@ -1374,7 +1377,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns Promise to the response content.
    */
-  get<T = any>(url: URL | string, options: MedplumRequestOptions = {}): ReadablePromise<T> {
+  get<T = unknown>(url: URL | string, options: MedplumRequestOptions = {}): ReadablePromise<T> {
     url = url.toString();
     const cached = this.getCacheEntry(url, options);
     if (cached) {
@@ -1424,7 +1427,12 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns Promise to the response content.
    */
-  post<T = any>(url: URL | string, body?: any, contentType?: string, options: MedplumRequestOptions = {}): Promise<T> {
+  post<T = unknown>(
+    url: URL | string,
+    body?: any,
+    contentType?: string,
+    options: MedplumRequestOptions = {}
+  ): Promise<T> {
     url = url.toString();
     this.setRequestBody(options, body);
     if (contentType) {
@@ -1448,7 +1456,12 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns Promise to the response content.
    */
-  put(url: URL | string, body: any, contentType?: string, options: MedplumRequestOptions = {}): Promise<any> {
+  put<T = unknown>(
+    url: URL | string,
+    body: any,
+    contentType?: string,
+    options: MedplumRequestOptions = {}
+  ): Promise<T> {
     url = url.toString();
     this.setRequestBody(options, body);
     if (contentType) {
@@ -1471,7 +1484,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns Promise to the response content.
    */
-  patch(url: URL | string, operations: PatchOperation[], options: MedplumRequestOptions = {}): Promise<any> {
+  patch<T = unknown>(url: URL | string, operations: PatchOperation[], options: MedplumRequestOptions = {}): Promise<T> {
     url = url.toString();
     this.setRequestBody(options, operations);
     this.setRequestContentType(options, ContentType.JSON_PATCH);
@@ -1492,7 +1505,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns Promise to the response content.
    */
-  delete(url: URL | string, options: MedplumRequestOptions = {}): Promise<any> {
+  delete<T = unknown>(url: URL | string, options: MedplumRequestOptions = {}): Promise<T> {
     url = url.toString();
     this.invalidateUrl(url);
     options.method = 'DELETE';
@@ -1660,6 +1673,10 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
 
   /**
    * Initiates sign in with an external identity provider.
+   *
+   * The Medplum server builds the identity provider authorize URL from its own identity provider configuration and
+   * issues the `state`. `authorizeUrl`, `clientId`, `redirectUri` and `pkceEnabled` are only used with servers that
+   * do not support `auth/external/start`.
    * @param authorizeUrl - The external authorization URL.
    * @param clientId - The external client ID.
    * @param redirectUri - The external identity provider redirect URI.
@@ -1674,13 +1691,23 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     baseLogin: BaseLoginRequest,
     pkceEnabled = true
   ): Promise<void> {
-    let loginRequest = baseLogin;
-    if (pkceEnabled) {
-      loginRequest = await this.ensureCodeChallenge(baseLogin);
+    const loginRequest = await this.ensureCodeChallenge(baseLogin);
+    let url: string;
+    try {
+      url = (await this.post<{ url: string }>('auth/external/start', loginRequest)).url;
+    } catch (err) {
+      if (!(err instanceof OperationOutcomeError && isNotFound(err.outcome))) {
+        throw err;
+      }
+      url = this.getExternalAuthRedirectUri(
+        authorizeUrl,
+        clientId,
+        redirectUri,
+        pkceEnabled ? loginRequest : baseLogin,
+        pkceEnabled
+      );
     }
-    locationUtils.assign(
-      this.getExternalAuthRedirectUri(authorizeUrl, clientId, redirectUri, loginRequest, pkceEnabled)
-    );
+    locationUtils.assign(url);
   }
 
   /**
@@ -1720,6 +1747,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param pkceEnabled - Whether `PKCE` should be enabled for this external auth request. Defaults to `true`.
    * @returns The external identity provider redirect URI.
    * @category Authentication
+   * @deprecated Use `signInWithExternalAuth`, which has the Medplum server issue the `state`.
    */
   getExternalAuthRedirectUri(
     authorizeUrl: string,
@@ -2173,7 +2201,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
       }
     }`.replaceAll(/\s+/g, ' ');
 
-        const response = (await this.graphql(query)) as SchemaGraphQLResponse;
+        const response = await this.graphql<SchemaGraphQLResponse>(query);
 
         indexStructureDefinitionBundle(response.data.StructureDefinitionList);
 
@@ -2373,7 +2401,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     }
     this.invalidateSearches(resource.resourceType);
     const url = this.fhirUrl(encodePathSegment(resource.resourceType));
-    const result = await this.post(url, resource, undefined, options);
+    const result = await this.post<WithId<T>>(url, resource, undefined, options);
     this.dispatchResourceModified({
       resourceType: resource.resourceType,
       operation: 'create',
@@ -2409,11 +2437,9 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * console.log(result.id);
    * ```
    *
-   * This method is syntactic sugar for:
-   *
-   * ```typescript
-   * return searchOne(resourceType, query) ?? createResource(resource);
-   * ```
+   * This method sends a conditional create request with an `If-None-Exist` header.
+   * The server checks for an existing match as part of the create request;
+   * the client does not perform a separate search followed by a create.
    *
    * The query parameter only contains the search parameters (what would be in the URL following the "?").
    *
@@ -2461,13 +2487,10 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     // Build conditional update URL, e.g. `PUT /ResourceType?search-param=value`
     const url = this.fhirSearchUrl(resource.resourceType, query);
 
-    let result = await this.put(url, resource, undefined, options);
+    let result = await this.put<WithId<T> | undefined>(url, resource, undefined, options);
     const wasModified = result !== undefined;
-    if (!result) {
-      // On 304 not modified, result will be undefined
-      // Return the user input instead
-      result = resource;
-    }
+    // On 304 Not Modified there is no body: return the user input instead
+    result ??= resource as WithId<T>;
     this.cacheResource(result, options);
     this.invalidateUrl(this.fhirResourceUrl(resource.resourceType, resource.id as string, '_history'));
     this.invalidateSearches(resource.resourceType);
@@ -2650,32 +2673,32 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     }
 
     if (onProgress) {
-      return this.uploadwithProgress(url, data, contentType, onProgress, requestOptions);
+      return this.uploadwithProgress<WithId<Binary>>(url, data, contentType, onProgress, requestOptions);
     }
-    return this.post(url, data, contentType, requestOptions);
+    return this.post<WithId<Binary>>(url, data, contentType, requestOptions);
   }
 
-  uploadwithProgress(
+  uploadwithProgress<T = unknown>(
     url: URL,
     data: BinarySource,
     contentType: string,
     onProgress: (e: ProgressEvent) => void,
     options?: MedplumRequestOptions
-  ): Promise<any> {
-    return new Promise((resolve, reject) => {
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
 
       // Ensure the 'abort' event listener is removed from the signal to prevent memory leaks,
       // especially in scenarios where there is a long-lived signal across multiple requests.
       const handleSignalAbort = (): void => xhr.abort();
       options?.signal?.addEventListener('abort', handleSignalAbort);
-      const sendResult = (result: any): void => {
+      const sendResult = (result: unknown): void => {
         options?.signal?.removeEventListener('abort', handleSignalAbort);
 
         if (result instanceof Error) {
           reject(result);
         } else {
-          resolve(result);
+          resolve(result as T);
         }
       };
 
@@ -2852,13 +2875,15 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     if (!resource.id) {
       throw new Error('Missing id');
     }
-    let result = await this.put(this.fhirResourceUrl(resource.resourceType, resource.id), resource, undefined, options);
+    let result = await this.put<WithId<T> | undefined>(
+      this.fhirResourceUrl(resource.resourceType, resource.id),
+      resource,
+      undefined,
+      options
+    );
     const wasModified = result !== undefined;
-    if (!result) {
-      // On 304 not modified, result will be undefined
-      // Return the user input instead
-      result = resource;
-    }
+    // On 304 Not Modified there is no body: return the user input instead
+    result ??= resource as WithId<T>;
     this.cacheResource(result, options);
     this.invalidateUrl(this.fhirResourceUrl(resource.resourceType, resource.id, '_history'));
     this.invalidateSearches(resource.resourceType);
@@ -2904,7 +2929,11 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     operations: PatchOperation[],
     options?: MedplumRequestOptions
   ): Promise<WithId<ExtractResource<RT>>> {
-    const result = await this.patch(this.fhirResourceUrl(resourceType, id), operations, options);
+    const result = await this.patch<WithId<ExtractResource<RT>>>(
+      this.fhirResourceUrl(resourceType, id),
+      operations,
+      options
+    );
     this.cacheResource(result, options);
     this.invalidateUrl(this.fhirResourceUrl(resourceType, id, '_history'));
     this.invalidateSearches(resourceType);
@@ -2929,7 +2958,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns The result of the delete operation.
    */
-  async deleteResource(resourceType: ResourceType, id: string, options?: MedplumRequestOptions): Promise<any> {
+  async deleteResource(resourceType: ResourceType, id: string, options?: MedplumRequestOptions): Promise<unknown> {
     this.deleteCacheEntry(this.fhirResourceUrl(resourceType, id).toString());
     this.invalidateSearches(resourceType);
     const result = await this.delete(this.fhirResourceUrl(resourceType, id), options);
@@ -3090,7 +3119,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * Example:
    *
    * ```typescript
-   * const result = await medplum.graphql(`{
+   * const result = await medplum.graphql<{ data: { Patient: Patient } }>(`{
    *   Patient(id: "123") {
    *     resourceType
    *     id
@@ -3106,7 +3135,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * Advanced queries such as named operations and variable substitution are supported:
    *
    * ```typescript
-   * const result = await medplum.graphql(
+   * const result = await medplum.graphql<{ data: { Patient: Patient } }>(
    *   `query GetPatientById($patientId: ID!) {
    *     Patient(id: $patientId) {
    *       resourceType
@@ -3132,13 +3161,13 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns The GraphQL result.
    */
-  graphql(
+  graphql<T = unknown>(
     query: string,
     operationName?: string | null,
-    variables?: any,
+    variables?: unknown,
     options?: MedplumRequestOptions
-  ): Promise<any> {
-    return this.post(this.fhirUrl('$graphql'), { query, operationName, variables }, ContentType.JSON, options);
+  ): Promise<T> {
+    return this.post<T>(this.fhirUrl('$graphql'), { query, operationName, variables }, ContentType.JSON, options);
   }
 
   /**
@@ -3296,8 +3325,8 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
     }
 
     this.profilePromise = new Promise((resolve, reject) => {
-      this.get('auth/me', { cache: 'no-cache' })
-        .then((result: SessionDetails) => {
+      this.get<SessionDetails>('auth/me', { cache: 'no-cache' })
+        .then((result) => {
           this.profilePromise = undefined;
           const profileChanged = this.sessionDetails?.profile?.id !== result.profile.id;
           this.sessionDetails = result;
@@ -3308,7 +3337,11 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
           resolve(result.profile);
           this.dispatchEvent({ type: 'profileRefreshed' });
         })
-        .catch(reject);
+        .catch((err) => {
+          this.profilePromise = undefined;
+          this.dispatchEvent({ type: 'change' });
+          reject(err);
+        });
     });
 
     this.dispatchEvent({ type: 'profileRefreshing' });
@@ -3850,9 +3883,7 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
   }
 
   private async fetchWithRetry(url: string, options: MedplumRequestOptions): Promise<Response> {
-    if (!url.startsWith('http')) {
-      url = concatUrls(this.baseUrl, url);
-    }
+    url = concatUrls(this.baseUrl, url);
 
     // Previously default for maxRetries was 3, but we will interpret maxRetries literally and not count first attempt
     // Default of 2 matches old behavior with the new semantics
@@ -4021,21 +4052,30 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
       return;
     }
 
-    // Build the batch request
-    const batch: Bundle = {
-      resourceType: 'Bundle',
-      type: 'batch',
-      entry: entries.map((e): BundleEntry => ({
-        request: {
-          method: e.method,
-          url: e.url,
-        },
-        resource: e.options.body ? (JSON.parse(e.options.body as string) as Resource) : undefined,
-      })),
-    };
+    let response: Bundle;
+    try {
+      // Build the batch request
+      const batch: Bundle = {
+        resourceType: 'Bundle',
+        type: 'batch',
+        entry: entries.map((e): BundleEntry => ({
+          request: {
+            method: e.method,
+            url: e.url,
+          },
+          resource: e.options.body ? (JSON.parse(e.options.body as string) as Resource) : undefined,
+        })),
+      };
 
-    // Execute the batch request
-    const response = await this.post(this.fhirBaseUrl, batch);
+      // Execute the batch request
+      response = await this.post<Bundle>(this.fhirBaseUrl, batch);
+    } catch (err) {
+      const error = new OperationOutcomeError(normalizeOperationOutcome(err));
+      for (const entry of entries) {
+        entry.reject(error);
+      }
+      return;
+    }
 
     // Process the response
     for (let i = 0; i < entries.length; i++) {
@@ -4059,17 +4099,16 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @returns True if the URL should receive credentials
    */
   private isInternalUrl(url: string): boolean {
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      return true; // Relative URLs are internal
-    }
-
     try {
-      const target = new URL(url);
+      // Resolve exactly as fetchWithRetry does, so this checks the URL that is actually requested.
+      // Compare parsed origins, not raw strings: the URL parser normalizes scheme case, whitespace,
+      // and slashes, so inputs such as "HTTPS://host" or "http:/host" resolve to another origin.
+      const target = new URL(concatUrls(this.baseUrl, url));
+      const base = new URL(this.baseUrl);
       return (
-        url.startsWith(this.baseUrl) ||
-        url.startsWith(this.fhirBaseUrl) ||
-        (target.origin === new URL(this.baseUrl).origin &&
-          ensureTrailingSlash(target.pathname).startsWith(ensureTrailingSlash(new URL(this.baseUrl).pathname)))
+        target.href.startsWith(this.fhirBaseUrl) ||
+        (target.origin === base.origin &&
+          ensureTrailingSlash(target.pathname).startsWith(ensureTrailingSlash(base.pathname)))
       );
     } catch {
       return false; // Treat unparseable URLs as external

@@ -323,6 +323,8 @@ OBX|9|ST|TR_EXPECTEDVALUES^TR_EXPECTEDVALUES^99ROC^S_OTHER^Other·Supplemental^I
     expect(obx.getComponent(18, 1, 0, 1)).toStrictEqual('2037-06');
     expect(obx.getComponent(18, 2, 0, 0)).toStrictEqual('ROCHE');
     expect(obx.getComponent(18, 2, 0, 1)).toStrictEqual('ROCHE');
+    expect(obx.getField(18).getComponent(1, undefined, 3)).toStrictEqual('');
+    expect(obx.getComponent(18, 2, 0, 3)).toStrictEqual('');
   });
 
   test('MSH segment replacement rules', () => {
@@ -594,6 +596,35 @@ describe('Date time parsing', () => {
     ['20240115093045.5+0130', '2024-01-15T08:00:45.500Z'],
   ])('DTM precision %s', (hl7Date, expectedResult) => {
     expect(parseHl7DateTime(hl7Date)).toBe(expectedResult);
+  });
+
+  test.each([
+    'abc',
+    '""',
+    ' ',
+    '202',
+    '00000000',
+    '20241301',
+    '20240100',
+    '20240230',
+    '20230229',
+    '2024011524',
+    '202401150960',
+    '20240115093060',
+    '2024-01-15',
+    '20240115093045+05',
+    '20240115093045-abcd',
+    '20240115093045.',
+    '20240115093045.abc',
+    '20240115093045.5e3',
+    '20240115093045.1.2',
+  ])('Undefined for invalid DTM %s', (hl7Date) => {
+    expect(parseHl7DateTime(hl7Date)).toBeUndefined();
+  });
+
+  test('Accepts a leap day and surrounding spaces', () => {
+    expect(parseHl7DateTime('20240229')).toBe('2024-02-29T00:00:00.000Z');
+    expect(parseHl7DateTime(' 20240115093045 ')).toBe('2024-01-15T09:30:45.000Z');
   });
 });
 

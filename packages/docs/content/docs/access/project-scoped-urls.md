@@ -82,26 +82,36 @@ Discovery documents fetched from a project-scoped URL advertise only project-sco
 | SMART configuration          | `/projects/{projectId}/.well-known/smart-configuration`      |
 | OAuth protected resource     | `/projects/{projectId}/.well-known/oauth-protected-resource` |
 
+The CapabilityStatement at `/projects/{projectId}/fhir/R4/metadata` advertises the project-scoped FHIR base URL, OAuth endpoints, and FHIRcast `hub.url` only when the caller is authenticated in the project. All other callers receive the public CapabilityStatement, which advertises root URLs. Clients that need the project's OAuth endpoints before signing in should use one of the documents above.
+
+When FHIRcast scopes are granted, the project's token endpoint returns the project-scoped `hub.url`.
+
 The OpenID configuration advertises project-scoped `issuer`, `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint`, `introspection_endpoint`, `registration_endpoint`, and `jwks_uri` values.
 
-### Subscription WebSockets enforce the project
+### WebSockets enforce the project
 
-A subscription WebSocket opened on a project-scoped URL must bind to a subscription in the same project. If the subscription belongs to a different project, Medplum sends a `403 Forbidden` outcome and does not bind the subscription.
+Medplum applies the same check to these WebSockets when they are opened on a project-scoped URL:
+
+- **Subscriptions**: the caller and the subscription must both belong to the project. Otherwise, Medplum sends a `403 Forbidden` outcome and does not bind the subscription.
+- **AI realtime**: the access token's login must belong to the project. A token issued by Medplum must also come from the same project-scoped URL. [External JWTs](#external-jwts-can-be-scoped-to-a-project) are accepted as they are for HTTP requests.
+- **FHIRcast**: the endpoint must belong to a FHIRcast subscription in the project. Otherwise, Medplum denies the connection.
+
+When `$get-ws-binding-token` is requested through a project-scoped URL, the `websocket-url` it returns is also project-scoped, and the token can only be used on a WebSocket opened there. If the subscription belongs to a different project, such as a linked one, the request returns `403 Forbidden`; use the root URL instead. A FHIRcast subscription requested through a project-scoped URL likewise returns a project-scoped `hub.channel.endpoint`.
 
 ### External JWTs can be scoped to a project
 
-Some external systems issue JWTs that identify the issuer but carry no Medplum project, user, or profile. On a project-scoped URL, Medplum can accept these tokens directly as bearer tokens by matching the token issuer to a `ClientApplication` in that project. Use a dedicated `ClientApplication` whose `identityProvider` sets only `issuer`, `jwksUrl`, and `audience`.
+Some external systems issue JWTs that identify the issuer but carry no Medplum project, user, or profile. On a project-scoped URL, Medplum can accept these tokens directly as bearer tokens by matching the token issuer to a `ClientApplication` in that project. Use a dedicated `ClientApplication` whose `identityProvider` sets only `issuer`, `jwksUrl`, and `audiences`.
 
 This lookup only runs on project-scoped URLs and is designed to fail closed:
 
-- Only clients whose identity provider sets exactly `issuer`, `jwksUrl`, and `audience` are matched. Clients with other identity provider settings are not used for bearer tokens.
+- Only clients whose identity provider sets `issuer`, `jwksUrl`, and at least one audience (`audiences`, or the deprecated `audience`), and nothing else, are matched. Clients with other identity provider settings are not used for bearer tokens.
 - The JWT signature is verified against the `jwksUrl` configured on the client's identity provider.
-- The JWT `iss` claim must match the identity provider's configured `issuer`, and the `aud` claim must match its `audience`.
+- The JWT `iss` claim must match the identity provider's configured `issuer`, and the `aud` claim must contain at least one of its `audiences`. Matching is exact string comparison.
 - The client lookup is constrained to the project named in the URL.
 - Exactly one matching `ClientApplication` in the project is required. Zero or multiple matches are rejected.
 - The request authenticates as the client's existing `ProjectMembership`. A token never creates a membership or grants access by itself.
 
-Server-wide `externalAuthProviders` are checked first, as described in [Direct External Authentication](/docs/auth/direct-external-auth). If one matches the token issuer, it verifies the token instead of the client's `jwksUrl`, but the token's `aud` claim must still match the client's `audience`.
+Server-wide `externalAuthProviders` are checked first, as described in [Direct External Authentication](/docs/auth/direct-external-auth). If one matches the token issuer, it verifies the token instead of the client's `jwksUrl`, but the token's `aud` claim must still contain one of the client's `audiences`.
 
 ## What Project-Scoped URLs Do Not Do
 

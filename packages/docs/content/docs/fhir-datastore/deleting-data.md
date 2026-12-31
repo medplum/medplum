@@ -5,28 +5,26 @@ toc_max_heading_level: 5
 weight: 50
 ---
 
-The management of healthcare information relies heavily on the effective and secure handling of data. A critical aspect of FHIR data store management is the `delete` operation, which ensures the removal of outdated or erroneous records as necessary. This article will provide an overview of the deleting data in Medplum, including the differences between "soft delete" and "hard delete" methods. Understanding these distinctions is essential for making informed decisions when dealing with sensitive healthcare data.
+The FHIR [`delete`](https://hl7.org/fhir/R4/http.html#delete) operation preserves previous versions so you can [restore the resource](#restoring-data). Use [`$expunge`](#expunge-operation) to permanently erase the resource and its previous versions.
 
 ## Delete Operation
 
-The FHIR [`delete`](https://hl7.org/fhir/http.html#delete) operation performs a "soft" or "logical" delete. This means that data is not permanently removed from the database.
-
-The delete interaction removes an existing resource. The interaction is performed by an HTTP `DELETE` request as shown:
+Send an HTTP `DELETE` request to soft-delete a resource.
 
 ```
 DELETE [base]/[resourceType]/[id]
 ```
 
-For example, suppose a [`Patient`](/docs/api/fhir/resources/patient) resource with ID 123 is created (via an HTTP `POST /Patient`) and subsequently deleted (via an HTTP `DELETE Patient/123`). This will cause a second version of the `Patient/123` resource to be created with version `Patient/123/\_history/2` that is marked as deleted.
+For example, `DELETE Patient/123` marks the patient as deleted and removes it from default search results.
 
-Internally, Medplum stores a minimal tombstone in the `_History` table for delete versions. The tombstone includes `resourceType`, `id`, and `meta` fields such as `versionId`, `lastUpdated`, `author`, `project`, and `meta.deleted: true`. This tombstone is used for auditing and data warehouse sync. It is **not** returned as the `resource` body when reading history; delete history entries still return HTTP 410 with an `OperationOutcome` as required by the FHIR specification.
+If you have [access to deleted resources](/docs/access/access-policies#access-to-deleted-resources), `GET Patient/123` returns `410 Gone`. With the corresponding [FHIR permissions](/docs/access/access-policies#fhir-interactions), you can still read earlier versions.
 
-This patient will no longer appear in search results, and attempts to read the resource (using an HTTP `GET Patient/123`) will fail with an "HTTP 410 Gone" response.
+- Use `GET Patient/123/_history` to list the patient's history.
+- Use `GET Patient/123/_history/<versionId>` to read a specific version from before the deletion.
 
-However, the original content of the resource is not destroyed. It can still be found using two FHIR operations:
+If your policy hides deleted resources, all three requests return `404 Not Found`. Trying to restore the patient or delete it again also returns `404 Not Found`.
 
-- Reading resource history: `GET Patient/123/_history`
-- Reading a resource version: `GET Patient/123/_history/1`
+For auditing and data warehouse sync, Medplum stores a minimal record of the deletion (a tombstone) in the `_History` table. It includes `resourceType`, `id`, and metadata such as `versionId`, `lastUpdated`, `author`, `project`, and `meta.deleted: true`. In a history response, the delete entry contains status `410` and an `OperationOutcome` without a resource body.
 
 ### Preventing Conflicting Deletes
 
@@ -79,64 +77,32 @@ If you expunge a [`Project`](/docs/api/fhir/medplum/project), it will be _perman
 
 {{< /warning >}}
 
-### Restoring Data
+## Restoring Data
 
-Sometimes you may want to restore data that has been accidentally deleted. The following script looks at the history of a resource and restores it if it is currently deleted.
+To restore a soft-deleted resource, send a `PUT` request with the last version before deletion. You need [access to deleted resources](/docs/access/access-policies#access-to-deleted-resources) and two [FHIR permissions](/docs/access/access-policies#fhir-interactions).
+
+- `update` on the last version before deletion
+- `create` on the restored resource
+
+Omit `If-Match`. A deleted resource has no current version to match, so sending the header returns `412 Precondition Failed`. Medplum sets `meta.lastUpdated` to the time of restoration.
+
+This example also requires `history` access. It checks the two most recent history entries. If the latest entry has status `410`, the example restores the preceding version.
 
 ```typescript
-import { MedplumClient } from '@medplum/core';
-import type { Resource } from '@medplum/fhirtypes';
+import type { MedplumClient } from '@medplum/core';
+import type { Resource, ResourceType } from '@medplum/fhirtypes';
 
 async function restoreDeletedResource(
   medplum: MedplumClient,
-  resourceType: string,
+  resourceType: ResourceType,
   resourceId: string
 ): Promise<Resource | undefined> {
-  try {
-    // Get the history of the resource
-    const history = await medplum.readHistory(resourceType as Resource['resourceType'], resourceId);
-
-    if (!history || !history.entry || history.entry.length === 0) {
-      console.log(`No history found for ${resourceType}/${resourceId}`);
-      return undefined;
-    }
-
-    // Check if the resource was deleted (410 status with deleted OperationOutcome)
-    const isDeleted = history.entry.some(
-      (entry) =>
-        entry.response?.status === '410' && entry.response?.outcome?.issue?.some((issue) => issue.code === 'deleted')
-    );
-
-    if (isDeleted) {
-      console.log(`Found deleted resource ${resourceType}/${resourceId}`);
-
-      // Get the most recent non-deleted version
-      const latestVersion = history.entry.find((entry) => entry.response?.status === '200' && entry.resource)?.resource;
-
-      if (!latestVersion) {
-        console.log('Could not find a version to restore');
-        return undefined;
-      }
-
-      // Create a new version of the resource
-      const restoredMeta = { ...latestVersion.meta };
-      delete restoredMeta.deleted;
-      const restoredResource = {
-        ...latestVersion,
-        meta: restoredMeta,
-      };
-
-      // Update the resource
-      const result = await medplum.updateResource(restoredResource);
-      console.log(`Successfully restored ${resourceType}/${resourceId}`);
-      return result;
-    } else {
-      console.log(`Resource ${resourceType}/${resourceId} is not deleted`);
-      return undefined;
-    }
-  } catch (error) {
-    console.error('Error restoring resource:', error);
-    throw error;
+  const history = await medplum.readHistory(resourceType, resourceId, { count: 2 }, { cache: 'no-cache' });
+  const [latest, previous] = history.entry ?? [];
+  if (latest?.response?.status !== '410' || !previous?.resource) {
+    return undefined;
   }
+
+  return medplum.updateResource(previous.resource);
 }
 ```

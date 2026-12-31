@@ -131,6 +131,35 @@ describe('SMART on FHIR', () => {
       expect(applySmartScopes(clinicalPolicy, authStateFor('openid'))).toMatchObject(clinicalPolicy);
     });
 
+    test('Only allow token search parameters without a modifier', () => {
+      for (const scope of [
+        'user/Patient.rs?_deleted=false',
+        'user/Patient.rs?_filter=name co "x"',
+        'user/Observation.rs?subject.name=x',
+        'user/Observation.rs?subject:Patient.name=x',
+        'user/Observation.rs?value-quantity=gt5',
+        'user/Observation.rs?code:text=x',
+        'user/Patient.rs?birthdate:not=2000-01-01',
+        'user/Patient.rs?birthdate=2000-01-01',
+        'user/Patient.rs?name=smith',
+        'user/Patient.rs?gender:not=male',
+        'user/Observation.rs?subject=Patient/123',
+        'user/Observation.rs?code:missing=false',
+        'user/Observation.rs?unknown=x',
+        'user/*.rs?_id=x',
+      ]) {
+        expect(() => applySmartScopes(clinicalPolicy, authStateFor(scope))).toThrow(
+          'Unsupported search parameter in SMART scope'
+        );
+      }
+      expect(
+        applySmartScopes(
+          clinicalPolicy,
+          authStateFor('user/Observation.rs?category=laboratory&code=http://loinc.org|1234-5')
+        ).resource
+      ).toHaveLength(1);
+    });
+
     test('Project admin resource types are only covered by scopes that name them', () => {
       const startAccessPolicy: PopulatedAccessPolicy = {
         resourceType: 'AccessPolicy',
@@ -225,6 +254,24 @@ describe('SMART on FHIR', () => {
       for (const interaction of Object.values(AccessPolicyInteraction)) {
         expect(accessPolicySupportsInteraction(result, interaction, 'Patient')).toBe(expected.includes(interaction));
       }
+    });
+
+    test('ImagingStudy scopes also cover the DICOMweb resource types', () => {
+      const policy: PopulatedAccessPolicy = {
+        resourceType: 'AccessPolicy',
+        resource: [{ resourceType: 'ImagingStudy' }, { resourceType: 'DicomStudy' }, { resourceType: 'Observation' }],
+      };
+      const types = (scope: string, accessPolicy = policy): string[] =>
+        applySmartScopes(accessPolicy, authStateFor(scope)).resource.map((r) => r.resourceType);
+
+      // Limited to the access policy
+      expect(types('system/ImagingStudy.rs')).toStrictEqual(['ImagingStudy', 'DicomStudy']);
+      expect(
+        types('user/ImagingStudy.r', { resourceType: 'AccessPolicy', resource: [{ resourceType: '*' }] })
+      ).toStrictEqual(['ImagingStudy', 'DicomStudy', 'DicomSeries', 'DicomInstance']);
+
+      // Search parameters are defined for ImagingStudy only
+      expect(types('system/ImagingStudy.rs?status=available')).toStrictEqual(['ImagingStudy']);
     });
 
     test('Scope letters cannot widen a readonly entry', () => {

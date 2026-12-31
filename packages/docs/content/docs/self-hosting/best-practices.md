@@ -46,7 +46,7 @@ We strongly recommend treating direct database manipulation as a last resort, no
 
 ### Plan for PostgreSQL Major Version Upgrades
 
-PostgreSQL major version upgrades (e.g., 14 → 15 → 16) require manual intervention and planning. AWS does not automatically perform major version upgrades for RDS.
+PostgreSQL major version upgrades require manual intervention and planning. AWS does not automatically perform major version upgrades for RDS.
 
 - **Schedule regular upgrades**: Don't let your PostgreSQL version fall too far behind. Running an unsupported version limits your options during incidents.
 - **Test in staging first**: Major version upgrades can surface compatibility issues. Always test your upgrade path in a non-production environment.

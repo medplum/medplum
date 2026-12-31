@@ -64,4 +64,8 @@ describe('isValidCronString', () => {
   ])('rejects %j', (cronString) => {
     expect(isValidCronString(cronString)).toBe(false);
   });
+
+  test.each([12345, ['0 0 * * *'], { cron: '0 0 * * *' }])('rejects non-string %j without throwing', (cronString) => {
+    expect(isValidCronString(cronString as unknown as string)).toBe(false);
+  });
 });

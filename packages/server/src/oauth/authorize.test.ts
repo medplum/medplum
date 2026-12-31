@@ -202,6 +202,48 @@ describe('OAuth Authorize', () => {
     expect(location.searchParams.get('error')).toStrictEqual('invalid_request');
   });
 
+  test('Launch from another project', async () => {
+    const { project: otherProject, repo: otherRepo } = await createTestProject({ withRepo: true });
+    const launch = await otherRepo.getSystemRepo().createResource<SmartAppLaunch>({
+      resourceType: 'SmartAppLaunch',
+      meta: { project: otherProject.id },
+    });
+    const params = new URLSearchParams({
+      response_type: 'code',
+      client_id: client.id,
+      redirect_uri: client.redirectUris?.[0] as string,
+      scope: 'openid',
+      code_challenge: 'xyz',
+      code_challenge_method: 'plain',
+      launch: launch.id,
+    });
+    const res = await request(app).get('/oauth2/authorize?' + params.toString());
+    expect(res).toHaveStatus(302);
+    const location = new URL(res.headers.location);
+    expect(location.searchParams.get('error')).toStrictEqual('invalid_request');
+    expect(location.searchParams.get('error_description')).toStrictEqual('Invalid launch');
+  });
+
+  test('Launch from client project', async () => {
+    const launch = await systemRepo.createResource<SmartAppLaunch>({
+      resourceType: 'SmartAppLaunch',
+      meta: { project: project.id },
+    });
+    const params = new URLSearchParams({
+      response_type: 'code',
+      client_id: client.id,
+      redirect_uri: client.redirectUris?.[0] as string,
+      scope: 'openid',
+      code_challenge: 'xyz',
+      code_challenge_method: 'plain',
+      launch: launch.id,
+    });
+    const res = await request(app).get('/oauth2/authorize?' + params.toString());
+    expect(res).toHaveStatus(302);
+    const location = new URL(res.headers.location);
+    expect(location.searchParams.get('error')).toBeNull();
+  });
+
   test('Malformed audience', async () => {
     const params = new URLSearchParams({
       response_type: 'code',
@@ -616,6 +658,49 @@ describe('OAuth Authorize', () => {
     expect(location2.host).toBe('example.com');
     expect(location2.searchParams.get('error')).toBeNull();
     expect(location2.searchParams.get('code')).not.toBeNull();
+  });
+
+  test('max_age cannot extend the default limit', async () => {
+    const res1 = await request(app).post('/auth/login').type('json').send({
+      clientId: client.id,
+      email,
+      password,
+      scope: 'openid',
+      codeChallenge: 'xyz',
+      codeChallengeMethod: 'plain',
+    });
+    expect(res1).toHaveStatus(200);
+    const res2 = await request(app).post('/oauth2/token').type('form').send({
+      grant_type: 'authorization_code',
+      code: res1.body.code,
+      code_verifier: 'xyz',
+    });
+    expect(res2).toHaveStatus(200);
+
+    // Age the login past the default limit of one hour
+    const login = await systemRepo.searchOne<Login>({
+      resourceType: 'Login',
+      filters: [{ code: 'code', operator: Operator.EQUALS, value: res1.body.code }],
+    });
+    assert(login);
+    await systemRepo.updateResource<Login>({ ...login, authTime: new Date(Date.now() - 7200_000).toISOString() });
+
+    for (const maxAge of ['999999999', 'x']) {
+      const params = new URLSearchParams({
+        response_type: 'code',
+        client_id: client.id,
+        redirect_uri: client.redirectUris?.[0] as string,
+        scope: 'openid',
+        code_challenge: 'xyz',
+        code_challenge_method: 'plain',
+        id_token_hint: res2.body.id_token,
+        prompt: 'none',
+        max_age: maxAge,
+      });
+      const res = await request(app).get('/oauth2/authorize?' + params.toString());
+      expect(res).toHaveStatus(302);
+      expect(new URL(res.headers.location).searchParams.get('error')).toBe('login_required');
+    }
   });
 
   test('Invalid id_token_hint', async () => {

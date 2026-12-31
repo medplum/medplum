@@ -27,21 +27,21 @@ Creating, updating and embedding FHIR Questionnaires for both patients and pract
 
 flowchart BT
 
-   Q[<table><thead><tr><th>Questionnaire</th></tr></thead><tbody><tr><td>ICA Assessment</td></tr></tbody></table>]
+   Q[<b>Questionnaire</b><br/>ICA Assessment]
    subgraph p1 [<i>Patient 1</i>]
-  QR1[<table><thead><tr><th>QuestionnaireResponse</th></tr></thead><tbody><tr><td>Homer Simpsons' Response</td></tr></tbody></table>]
-  Obs11[<table><thead><tr><th>Observation</th></tr></thead><tbody><tr><td>Heart Rate: 150 bpm</td></tr></tbody></table>] -->|basedOn| QR1
-  Obs12[<table><thead><tr><th>Observation</th></tr></thead><tbody><tr><td>BMI: 300</td></tr></tbody></table>] -->|basedOn| QR1
-  RA11[<table><thead><tr><th>RiskAssessment</th></tr></thead><tbody><tr><td>Future Fall Risk: 80%</td></tr></tbody></table>] -->|basedOn| QR1
-  condition1[<table><thead><tr><th>Condition</th></tr></thead><tbody><tr><td>Hypertension</td></tr></tbody></table>] -->|evidence.detail| QR1
+  QR1[<b>QuestionnaireResponse</b><br/>Homer Simpsons' Response]
+  Obs11[<b>Observation</b><br/>Heart Rate: 150 bpm] -->|basedOn| QR1
+  Obs12[<b>Observation</b><br/>BMI: 300] -->|basedOn| QR1
+  RA11[<b>RiskAssessment</b><br/>Future Fall Risk: 80%] -->|basedOn| QR1
+  condition1[<b>Condition</b><br/>Hypertension] -->|evidence.detail| QR1
   end
 
   subgraph p2 [<i>Patient 2</i>]
-  QR2[<table><thead><tr><th>QuestionnaireResponse</th></tr></thead><tbody><tr><td>Rick Sanchez's Response</td></tr></tbody></table>]
-  Obs21[<table><thead><tr><th>Observation</th></tr></thead><tbody><tr><td>Heart Rate: 190 bpm</td></tr></tbody></table>] -->|basedOn| QR2
-  Obs22[<table><thead><tr><th>Observation</th></tr></thead><tbody><tr><td>BMI: 110 </td></tr></tbody></table>] -->|basedOn| QR2
-  RA21[<table><thead><tr><th>RiskAssessment</th></tr></thead><tbody><tr><td>Future Fall Risk: 20%</td></tr></tbody></table>] -->|basedOn| QR2
-  condition2[<table><thead><tr><th>Condition</th></tr></thead><tbody><tr><td>Diabetes</td></tr></tbody></table>] -->|evidence.detail| QR2
+  QR2[<b>QuestionnaireResponse</b><br/>Rick Sanchez's Response]
+  Obs21[<b>Observation</b><br/>Heart Rate: 190 bpm] -->|basedOn| QR2
+  Obs22[<b>Observation</b><br/>BMI: 110] -->|basedOn| QR2
+  RA21[<b>RiskAssessment</b><br/>Future Fall Risk: 20%] -->|basedOn| QR2
+  condition2[<b>Condition</b><br/>Diabetes] -->|evidence.detail| QR2
   end
 
   QR1 --> Q

@@ -78,6 +78,14 @@ While Medplum `AccessPolicies` use the [FHIR search syntax](/docs/search), it do
 
 {{< /warning >}}
 
+### Access to Deleted Resources
+
+If any `resource` entry in your access policy uses `criteria` or the deprecated `compartment` field, Medplum hides deleted resources of **all types**. For example, a filter on `Subscription` also hides deleted `Patient` resources. Deletion clears the search fields Medplum needs to evaluate these filters.
+
+Medplum checks your combined policies, including filters from [SMART scopes](/docs/access/smart-scopes). It ignores entries for project administration resources such as `ProjectMembership`. Super admins are exempt.
+
+When Medplum hides a deleted resource, [reads, restores, and repeat deletes](/docs/fhir-datastore/deleting-data#delete-operation) return `404 Not Found`. This includes reads of its history and previous versions. Searches with [`_deleted=true`](/docs/search/advanced-search-parameters#_deleted) return no results.
+
 ### Read-only Access
 
 The following access policy grants read-only access to the [`Patient`](/docs/api/fhir/resources/patient) resource type:
@@ -153,6 +161,7 @@ The `interaction` array can contain any of the supported interaction types:
 Some FHIR interactions are used in concert by the server, and so should be considered together:
 
 - [Upserts](/docs/fhir-datastore/working-with-fhir#upsert) require `search` to identify existing resources, in addition to both `create` and `update`
+- [Restoring a resource](/docs/fhir-datastore/deleting-data#restoring-data) with `PUT` requires [access to deleted resources](#access-to-deleted-resources), `update` access to the last version before deletion, and `create` access to the restored resource
 - `search` access may be required as part of a `create` or `update` if the resource contains any [Conditional references](/docs/migration/convert-to-fhir#linking-data-using-conditional-references), in order to resolve references to individual resources
 - `read` access to referenced resource types is required in `create` and `update` interactions, if [`Project.checkReferencesOnWrite`](/docs/api/fhir/medplum/project) is set
 - `history` and `vread` are often specified together, to grant access to the entire [version history](/docs/fhir-datastore/resource-history) of resources
@@ -576,7 +585,11 @@ Limit that user with resource `criteria` and a parameter on their [`ProjectMembe
 }
 ```
 
-The default Patient and RelatedPerson policies follow this shape for the clinical resource types in the FHIR Patient compartment. `Patient` is matched by id. `Communication` is matched on `sender` and `recipient`, because those are the references that place it in the FHIR Patient compartment. The other clinical types are matched with `_compartment=%patient`, as `Observation` and `Condition` are above.
+The default Patient and RelatedPerson policies follow this shape for the clinical resource types in the FHIR Patient compartment. `Patient` is matched by id. `Communication` is matched on `sender` and `recipient`, with the limits described below. The other clinical types are matched with `_compartment=%patient`, as `Observation` and `Condition` are above.
+
+A resource that a patient or caregiver creates or updates can reference only the patient as a Patient in the elements that place it in the FHIR Patient compartment. For example, every Patient in an `Observation`'s `subject` and `performer`, or a `Task`'s `for` and `focus`, must be the patient. `Appointment` (`participant.actor`), `Coverage` (`policyHolder`, `subscriber`, `beneficiary` and `payor`) and `CareTeam` (`subject` and `participant.member`) can name other Patients, such as a policy holder, so an update can keep any Patient the record already references in those elements. Any other Patient must be the patient, and a new record can reference only the patient. A patient or caregiver can't change a `Patient`'s `link`, such as the links added when duplicate records are merged; changes to it are not saved, and the rest of the record can still be updated. These rules are part of the default policies for new projects. Existing projects can copy the entries into their Patient and RelatedPerson policies.
+
+On a `Communication` the patient received, they can only set `received` and move `status` to `completed`, which marks a message read or closes a thread. On a thread they received, the `sent` time can also be set to any time that is not in the future, so inboxes can track new replies, and `extension` can be updated, so per-participant read state can be recorded on the thread. Changes to other fields of a received `Communication` are not saved. A caregiver sends messages as their own `RelatedPerson` and must name the patient on each one. They can read messages the patient sent, but can change them only as a recipient would, and only when the patient is also a recipient. Messages sent by either one cannot name any other Patient.
 
 `RelatedPerson` records are read-only in both policies, so a patient or caregiver cannot add a contact or change which Patient one points at. The one exception is that a caregiver can update their own `RelatedPerson` profile, as long as its `patient` stays the same.
 
@@ -712,7 +725,7 @@ When you [invite a user](/docs/app/invite) without specifying an access policy, 
 
 {{< note title="Deploying Bots with a ClientApplication" >}}
 
-Because the `ClientApplication` default makes `Bot` read-only, a client with that policy cannot save or deploy Bots, for example with `medplum bot save` or `medplum bot deploy` (`Bot/$deploy` returns `403 Forbidden`). This applies to the default client of new projects. To deploy Bots from the CLI or a CI/CD pipeline, use a ClientApplication whose access policy grants write access to `Bot`.
+The `ClientApplication` default access policy makes `Bot` read-only, so clients with that policy, including the default client in new projects, cannot save or deploy Bots. Saving requires write access to `Bot`. The `$deploy` operation additionally requires project-administrator or super-administrator status. For CLI or CI/CD deployments, set `admin: true` on the deployment client's `ProjectMembership` and assign it an `AccessPolicy` that grants write access to `Bot`.
 
 {{< /note >}}
 

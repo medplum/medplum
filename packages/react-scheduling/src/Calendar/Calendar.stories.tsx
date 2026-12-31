@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { createReference } from '@medplum/core';
+import { createReference, toAppointmentSiteReference } from '@medplum/core';
 import type { Appointment, Slot } from '@medplum/fhirtypes';
 import { DrAliceSmith, DrAliceSmithSchedule, HomerSimpson } from '@medplum/mock';
 import type { Meta } from '@storybook/react';
 import type { JSX } from 'react';
 import { withMockedDate } from '../stories/decorators';
+import { MainClinic } from '../stories/scheduling';
 import { Calendar } from './Calendar';
 
 export default {
@@ -67,6 +68,7 @@ export const Basic = (): JSX.Element => {
       start: '2020-05-05T17:00:00Z',
       end: '2020-05-05T18:00:00Z',
       slot: [createReference(slots[0]), createReference(slots[1])],
+      supportingInformation: [toAppointmentSiteReference(MainClinic)],
       participant: [
         {
           status: 'accepted',
@@ -86,6 +88,7 @@ export const Basic = (): JSX.Element => {
       start: '2020-05-08T16:00:00Z',
       end: '2020-05-08T17:00:00Z',
       slot: [],
+      supportingInformation: [toAppointmentSiteReference(MainClinic)],
       participant: [
         {
           status: 'tentative',
@@ -106,6 +109,7 @@ export const Basic = (): JSX.Element => {
       start: '2020-05-04T16:30:00Z',
       end: '2020-05-04T17:15:00Z',
       slot: [],
+      supportingInformation: [toAppointmentSiteReference(MainClinic)],
       participant: [
         {
           status: 'tentative',
@@ -126,6 +130,7 @@ export const Basic = (): JSX.Element => {
       start: '2020-05-05T16:00:00Z',
       end: '2020-05-05T16:45:00Z',
       slot: [],
+      supportingInformation: [toAppointmentSiteReference(MainClinic)],
       participant: [
         {
           status: 'accepted',
@@ -146,6 +151,7 @@ export const Basic = (): JSX.Element => {
       start: '2020-05-06T15:30:00Z',
       end: '2020-05-05T16:30:00Z',
       slot: [],
+      supportingInformation: [toAppointmentSiteReference(MainClinic)],
       participant: [
         {
           status: 'accepted',

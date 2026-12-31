@@ -40,7 +40,7 @@ function Fields(props: {
 
   return (
     <Document>
-      <Stack maw={480}>
+      <Stack maw={480} gap="sm">
         <AppointmentActorSelections
           value={value}
           service={props.service}

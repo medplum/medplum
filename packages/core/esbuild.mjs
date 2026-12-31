@@ -24,7 +24,7 @@ const options = {
   platform: 'node',
   loader: { '.ts': 'ts' },
   resolveExtensions: ['.ts'],
-  target: 'es2021',
+  target: 'es2022',
   tsconfig: 'tsconfig.json',
   minify: true,
   sourcemap: true,

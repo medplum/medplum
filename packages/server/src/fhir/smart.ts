@@ -12,6 +12,7 @@ import {
   ContentType,
   deepClone,
   EMPTY,
+  getSearchParameters,
   OAuthGrantType,
   OAuthSigningAlgorithm,
   OAuthTokenAuthMethod,
@@ -28,8 +29,9 @@ import { getProjectScopedUrl } from '../util/url';
 import type { PopulatedAccessPolicy } from './accesspolicy';
 
 export const SMART_SCOPES_SUPPORTED = [
-  'patient/*.rs',
+  'patient/*.cruds',
   'user/*.cruds',
+  'system/*.cruds',
   'openid',
   'fhirUser',
   'launch',
@@ -41,6 +43,13 @@ export const SMART_SCOPES_SUPPORTED = [
 const smartScopeFormat = /^(patient|user|system)\/(\w+|\*)\.(read|write|c?r?u?d?s?|\*)$/;
 
 const missingPatientContext = 'Missing patient context for patient/ scope';
+
+/**
+ * Resource types whose access is granted by `ImagingStudy` scopes.
+ * There are no SMART scopes for DICOM, so an `ImagingStudy` scope also covers the DICOMweb resources that hold
+ * the study's content, as narrowed by the access policy.
+ */
+const imagingStudyScopedResourceTypes = ['DicomStudy', 'DicomSeries', 'DicomInstance'];
 
 // `Type/id`, with the FHIR id format; excludes search syntax such as `,` (OR) and `\` (escape)
 const literalReferenceFormat = /^[A-Z][A-Za-z]*\/[A-Za-z0-9\-.]{1,64}$/;
@@ -106,6 +115,8 @@ export function smartConfigurationHandler(req: Request, res: Response): void {
         'permission-patient',
         'permission-user',
         'sso-openid-connect',
+        // SMART Imaging Access: https://build.fhir.org/ig/argonautproject/smart-imaging/en/
+        'smart-imaging-access',
       ],
       code_challenge_methods_supported: ['S256'],
     });
@@ -205,9 +216,52 @@ export function applySmartScopes(accessPolicy: PopulatedAccessPolicy, authState:
     // `patient/` scopes are scoped to a single patient compartment, which cannot be resolved without a context
     throw new OperationOutcomeError(badRequest(missingPatientContext));
   }
+  checkScopeParams(smartScopes);
 
   // Build an access policy that is the intersection of the existing access policy and the SMART scopes
-  return intersectSmartScopes(accessPolicy, smartScopes, context);
+  return intersectSmartScopes(accessPolicy, addImagingStudyScopedTypes(smartScopes), context);
+}
+
+/**
+ * Rejects SMART scope search parameters other than `token` parameters without a modifier.
+ * Scope parameters are added to access policy criteria, which are evaluated both in the database and in memory;
+ * this is the subset known to give consistent results.
+ * @param scopes - The parsed SMART scopes.
+ */
+function checkScopeParams(scopes: SmartScope[]): void {
+  for (const s of scopes) {
+    if (!s.params) {
+      continue;
+    }
+    const searchParams = s.resourceType === '*' ? undefined : getSearchParameters(s.resourceType);
+    for (const [key] of s.params) {
+      const [code, modifier = ''] = splitN(key, ':', 2);
+      // The database evaluates `_deleted` itself and the in-memory check does not, even if it is ever registered
+      const searchParam = code === '_deleted' ? undefined : searchParams?.[code];
+      if (searchParam?.type !== 'token' || modifier) {
+        throw new OperationOutcomeError(badRequest(`Unsupported search parameter in SMART scope: ${key}`));
+      }
+    }
+  }
+}
+
+/**
+ * Adds a scope for each resource type that `ImagingStudy` scopes grant access to.
+ * Scopes with search parameters are not added, because the parameters are defined for `ImagingStudy` only.
+ * @param scopes - The parsed SMART scopes.
+ * @returns The scopes, plus the added scopes.
+ */
+function addImagingStudyScopedTypes(scopes: SmartScope[]): SmartScope[] {
+  let expanded: SmartScope[] | undefined;
+  for (const s of scopes) {
+    if (s.resourceType === 'ImagingStudy' && !s.params) {
+      expanded ??= scopes.slice();
+      for (const resourceType of imagingStudyScopedResourceTypes) {
+        expanded.push({ ...s, resourceType });
+      }
+    }
+  }
+  return expanded ?? scopes;
 }
 
 /**

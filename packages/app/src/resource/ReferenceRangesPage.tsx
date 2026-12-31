@@ -12,7 +12,7 @@ import { cleanResource } from './utils';
 export function ReferenceRangesPage(): JSX.Element | null {
   const medplum = useMedplum();
   const { resourceType, id } = useParams() as { resourceType: ResourceType; id: string };
-  const resource = useResource({ reference: resourceType + '/' + id });
+  const [resource] = useResource({ reference: resourceType + '/' + id });
 
   const handleSubmit = useCallback(
     (newResource: Resource): void => {

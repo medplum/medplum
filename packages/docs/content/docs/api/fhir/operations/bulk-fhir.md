@@ -62,6 +62,17 @@ An export can also be performed for all resources in a Project by making a `GET`
 
 {{< code-example file="packages/examples/src/api/fhir/operations/bulk-fhir.py" language="py" lineNumbers="true" >}}
 
+## Deleting an Export
+
+Export files are kept until you delete the export. Once you have downloaded them, send a `DELETE` request to the status URL:
+
+```bash
+curl -X DELETE 'https://api.medplum.com/fhir/R4/bulkdata/export/<JOB_ID>' \
+  -H 'Authorization: Bearer <ACCESS_TOKEN>'
+```
+
+This permanently deletes the export's files, and the status URL then returns `404`. A `DELETE` sent while the export is still running cancels it, and its files are deleted when it stops. Deleting an export updates its `AsyncJob`, so your AccessPolicy must grant write access to `AsyncJob`.
+
 ## Related Reading
 
 - [Reporting and Analytics](/docs/analytics) overview

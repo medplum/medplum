@@ -7,9 +7,11 @@ import {
   isDefined,
   MEDPLUM_VERSION,
   parseSearchRequest,
+  SCHEDULING_UNAVAILABLE_REASON_SYSTEM,
   SchedulingBookedByOperationURI,
   SchedulingParametersURI,
   SchedulingSlotCapacityURI,
+  TIME_UNAVAILABLE_CODE,
   TimezoneExtensionURI,
   toServiceTypeCodeableConcepts,
 } from '@medplum/core';
@@ -33,7 +35,7 @@ import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import type { SystemRepository } from '../../fhir/repo';
 import type { TestProjectResult } from '../../test.setup';
-import { addTestUser, createTestProject } from '../../test.setup';
+import { addTestClient, addTestUser, createTestProject } from '../../test.setup';
 import type {
   SchedulingParametersExtension,
   SchedulingParametersExtensionExtension,
@@ -772,7 +774,16 @@ describe('Appointment/$book', () => {
 
     expect(response.body).toMatchObject({
       resourceType: 'OperationOutcome',
-      issue: [{ severity: 'error', code: 'invalid', details: { text: 'Requested time slot is not available' } }],
+      issue: [
+        {
+          severity: 'error',
+          code: 'invalid',
+          details: {
+            coding: [{ system: SCHEDULING_UNAVAILABLE_REASON_SYSTEM, code: TIME_UNAVAILABLE_CODE }],
+            text: 'Requested time slot is not available',
+          },
+        },
+      ],
     });
     expect(response).toHaveStatus(400);
 
@@ -1886,6 +1897,50 @@ describe('Appointment/$book', () => {
     expect(alignedResponse).toHaveStatus(201);
   });
 
+  test("with alignmentAnchor 'availability-start', books the times $find offers and no others", async () => {
+    const extension = makeSchedulingExtension({ service: officeVisitService });
+    extension.extension.push({ url: 'alignmentAnchor', valueCode: 'availability-start' });
+    const schedule = await makeSchedule({ actor: practitioner1, extension: [extension] });
+    const tuesdayAt = (time: string): string => new Date(`2026-01-27T${time}:00.000-05:00`).toISOString();
+    // Touches no hours, so it starts its own grid at 5:20pm
+    await systemRepo.createResource<Slot>({
+      resourceType: 'Slot',
+      meta: { project: project.project.id },
+      schedule: createReference(schedule),
+      status: 'free',
+      start: tuesdayAt('17:20'),
+      end: tuesdayAt('19:00'),
+    });
+
+    const findResponse = await request
+      .get('/fhir/R4/Appointment/$find')
+      .set('Authorization', `Bearer ${project.accessToken}`)
+      .query({
+        start: tuesdayAt('15:00'),
+        end: tuesdayAt('19:00'),
+        'service-type-reference': `HealthcareService/${officeVisitService.id}`,
+        schedule: `Schedule/${schedule.id}`,
+      });
+    expect(findResponse).toHaveStatus(200);
+    const proposals = (findResponse.body as Bundle<Appointment>).entry?.map((entry) => entry.resource as Appointment);
+    expect(proposals?.map((proposal) => proposal.start)).toEqual(['15:00', '16:00', '17:20'].map(tuesdayAt));
+
+    const book = (appointment: Appointment): ReturnType<typeof request.post> =>
+      request
+        .post('/fhir/R4/Appointment/$book')
+        .set('Authorization', `Bearer ${project.accessToken}`)
+        .send({ resourceType: 'Parameters', parameter: [{ name: 'appointment', resource: appointment }] });
+
+    // 6pm is free, but not on the free Slot's grid
+    const [start, end] = [tuesdayAt('18:00'), tuesdayAt('19:00')];
+    const offGrid = { ...proposals?.[2], start, end, contained: [{ ...proposals?.[2].contained?.[0], start, end }] };
+    const offGridResponse = await book(offGrid as Appointment);
+    expect(offGridResponse).toHaveStatus(400);
+    expect(offGridResponse.body.issue[0].details.text).toBe('Slot start time is not aligned to the scheduling grid');
+
+    expect(await book(proposals?.[2] as Appointment)).toHaveStatus(201);
+  });
+
   describe('when HealthcareService.type has multiple codes', () => {
     const initialConsult = { coding: [{ system: 'https://example.com/visit-type', code: 'initial-consult' }] };
     const telehealth = { coding: [{ system: 'https://example.com/modality', code: 'telehealth' }] };
@@ -2837,8 +2892,7 @@ describe('scheduling flow integration test', () => {
 
     // The documented tenant pattern: what the user creates goes in the tenant's account,
     // and their rules only match resources in it.
-    const { accessToken, profile } = await addTestUser(project.project, {
-      resourceType: 'Practitioner',
+    const { accessToken, client } = await addTestClient(project.project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
         compartment: createReference(tenant),
@@ -2896,7 +2950,7 @@ describe('scheduling flow integration test', () => {
     expect(slots).toHaveLength(1);
     const slot = await systemRepo.readResource<Slot>('Slot', slots[0].id as string);
     expect(slot.meta?.accounts).toStrictEqual([{ reference: getReferenceString(tenant) }]);
-    expect(slot.meta?.author?.reference).toBe(getReferenceString(profile));
+    expect(slot.meta?.author?.reference).toBe(getReferenceString(client));
   });
 
   test('booking a slot as a patient who cannot read Schedule.actor', async () => {

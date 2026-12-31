@@ -26,6 +26,7 @@ export interface CdsService {
   readonly description?: string;
   readonly usageRequirements?: string;
   readonly prefetch?: Record<string, string>;
+  readonly extension?: Record<string, unknown>;
 }
 
 /**
@@ -45,6 +46,7 @@ export interface CdsRequest {
   readonly hookInstance: string;
   readonly context: Record<string, unknown>;
   readonly prefetch?: Record<string, unknown>;
+  readonly extension?: Record<string, unknown>;
 }
 
 /**

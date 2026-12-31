@@ -872,7 +872,7 @@ describe('Set Password', () => {
     expect(res.body.issue[0].details.text).toBe('Password must be no more than 72 characters');
   });
 
-  test('Not found', async () => {
+  test('Unknown request', async () => {
     const res = await request(app)
       .post('/auth/setpassword')
       .type('json')
@@ -881,6 +881,7 @@ describe('Set Password', () => {
         secret: generateSecret(16),
         password: 'my-new-password',
       });
-    expect(res).toHaveStatus(404);
+    expect(res).toHaveStatus(400);
+    expect(res.body.issue[0].details.text).toBe('Incorrect secret');
   });
 });

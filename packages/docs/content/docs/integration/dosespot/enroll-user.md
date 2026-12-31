@@ -107,7 +107,7 @@ If EPCS is needed, the Practitioner must have one or more DEA number identifiers
 }
 ```
 
-If a prescriber has DEA numbers for multiple states, add multiple identifier entries:
+If a prescriber has DEA numbers for multiple states, add multiple identifier entries. To also record each registration's state and expiration date in a standard way, see [DEA Registrations](/docs/administration/provider-directory/provider-credentials#dea-registrations).
 
 ```json
 "identifier": [

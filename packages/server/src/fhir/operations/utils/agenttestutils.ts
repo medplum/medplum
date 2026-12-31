@@ -24,7 +24,8 @@ import type { MessageEvent } from 'ws';
 import { WebSocket } from 'ws';
 import { globalLogger } from '../../../logger';
 import * as pubsub from '../../../pubsub';
-import { addTestUser, createTestProject } from '../../../test.setup';
+import { addTestClient, createTestProject } from '../../../test.setup';
+import type { Repository } from '../../repo';
 
 let serverPort: number | undefined;
 const agentWsMap = new Map<string, WebSocket>();
@@ -176,16 +177,19 @@ export interface AgentAccessFixture {
   adminToken: string;
   writableAgent: WithId<Agent>;
   readonlyAgent: WithId<Agent>;
-  /** Tokens for users in the Agents' project who can only read Agents: a read-only AccessPolicy, then a `user/Agent.read` scope. */
+  /** Tokens for clients in the Agents' project who can only read Agents: a read-only AccessPolicy, then a `user/Agent.read` scope. */
   readonlyTokens: string[];
   /** Token for an admin of a project that links to the Agents' project. */
   linkedProjectToken: string;
-  /** Token for a user who can update `writableAgent` but only read `readonlyAgent`. */
+  /** Repository of the project that links to the Agents' project. */
+  linkedProjectRepo: Repository;
+  /** Token for a client who can update `writableAgent` but only read `readonlyAgent`. */
   mixedToken: string;
 }
 
 export async function createAgentAccessFixture(): Promise<AgentAccessFixture> {
   const { project, repo, accessToken } = await createTestProject({
+    project: { exportedResourceType: ['Agent'] },
     membership: { admin: true },
     withRepo: true,
     withAccessToken: true,
@@ -194,13 +198,13 @@ export async function createAgentAccessFixture(): Promise<AgentAccessFixture> {
   const writableAgent = await repo.createResource<Agent>({ resourceType: 'Agent', name: 'Writable', status: 'active' });
   const readonlyAgent = await repo.createResource<Agent>({ resourceType: 'Agent', name: 'Readonly', status: 'active' });
 
-  // Create these sequentially: concurrent writes into one project under SERIALIZABLE
-  // transactions can conflict and exhaust their retries.
-  const readonlyPolicyUser = await addTestUser(project, {
+  // Clients instead of invited users: each invite runs SERIALIZABLE conditional creates, which abort
+  // with 40001 when other test files invite users at the same time.
+  const readonlyPolicyClient = await addTestClient(project, {
     accessPolicy: { resourceType: 'AccessPolicy', resource: [{ resourceType: 'Agent', readonly: true }] },
   });
-  const readScopeUser = await addTestUser(project, { scope: 'openid user/Agent.read' });
-  const mixedUser = await addTestUser(project, {
+  const readScopeClient = await addTestClient(project, { scope: 'openid user/Agent.read' });
+  const mixedClient = await addTestClient(project, {
     accessPolicy: {
       resourceType: 'AccessPolicy',
       resource: [
@@ -213,15 +217,18 @@ export async function createAgentAccessFixture(): Promise<AgentAccessFixture> {
     project: { link: [{ project: createReference(project) }] },
     membership: { admin: true },
     withAccessToken: true,
+    withRepo: true,
+    extendedMode: false,
   });
 
   return {
     adminToken: accessToken,
     writableAgent,
     readonlyAgent,
-    readonlyTokens: [readonlyPolicyUser.accessToken, readScopeUser.accessToken],
+    readonlyTokens: [readonlyPolicyClient.accessToken, readScopeClient.accessToken],
     linkedProjectToken: linkedProject.accessToken,
-    mixedToken: mixedUser.accessToken,
+    linkedProjectRepo: linkedProject.repo,
+    mixedToken: mixedClient.accessToken,
   };
 }
 
@@ -255,22 +262,18 @@ export async function expectAgentOperationRequiresUpdate<
       }
     }
 
-    // Linked projects grant read access only
+    // Agents of linked projects are readable, but operations only find Agents in the caller's own project
     expect(await get(`Agent/${readonlyAgent.id}`, linkedProjectToken)).toHaveStatus(200);
     expect(await get(`Agent/${readonlyAgent.id}/$${code}`, linkedProjectToken)).toHaveStatus(403);
     let res = await get(`Agent/$${code}`, linkedProjectToken);
-    expect(res).toHaveStatus(200);
-    let bundle = res.body as Bundle<Parameters>;
-    expect(bundle.entry).toHaveLength(2);
-    expectBundleToContainOutcome(bundle, writableAgent, forbidden);
-    expectBundleToContainOutcome(bundle, readonlyAgent, forbidden);
+    expect(res).toHaveStatus(400);
     expect(agentChannels()).toEqual([]);
 
     expect(await get(`Agent/${readonlyAgent.id}/$${code}`, mixedToken)).toHaveStatus(403);
     expect(await get(`Agent/${writableAgent.id}/$${code}`, mixedToken)).toHaveStatus(200);
     res = await get(`Agent/$${code}`, mixedToken);
     expect(res).toHaveStatus(200);
-    bundle = res.body as Bundle<Parameters>;
+    const bundle = res.body as Bundle<Parameters>;
     expect(bundle.entry).toHaveLength(2);
     expectBundleToContainOutcome(bundle, writableAgent, allOk);
     expectBundleToContainOutcome(bundle, readonlyAgent, forbidden);

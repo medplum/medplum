@@ -326,7 +326,7 @@ export function ActorPage(props: ActorPageProps): JSX.Element {
 
       <SaveFailureAlert
         failure={failure}
-        conflictTitle={`${conflictSubject} changed since you opened it`}
+        conflictSubject={conflictSubject}
         reloading={reloading}
         onReload={handleReload}
       />

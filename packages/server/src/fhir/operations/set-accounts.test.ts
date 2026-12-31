@@ -677,7 +677,10 @@ describe('Patient Set Accounts Operation', () => {
   });
 
   test('Does not propagate to resources in linked Projects', async () => {
-    const { project: linkedProject, repo: linkedRepo } = await createTestProject({ withRepo: true });
+    const { project: linkedProject, repo: linkedRepo } = await createTestProject({
+      withRepo: true,
+      project: { exportedResourceType: ['Observation'] },
+    });
     const { accessToken, repo } = await createTestProject({
       withAccessToken: true,
       withRepo: true,

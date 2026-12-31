@@ -52,7 +52,7 @@ describe('AppsPage', () => {
     });
 
     await waitFor(() => {
-      expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining('launch='), '_blank');
+      expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining('launch='), '_blank', 'noopener,noreferrer');
     });
   });
 
@@ -70,7 +70,7 @@ describe('AppsPage', () => {
     });
 
     await waitFor(() => {
-      expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining('launch='), '_blank');
+      expect(mockOpen).toHaveBeenCalledWith(expect.stringContaining('launch='), '_blank', 'noopener,noreferrer');
     });
   });
 

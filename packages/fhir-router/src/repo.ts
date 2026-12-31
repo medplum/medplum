@@ -107,9 +107,10 @@ export abstract class FhirRepository {
    * Generates a new unique ID for a resource.
    *
    * See: https://www.hl7.org/fhir/R4/resource.html#id
+   * @param resourceType - The resource type the ID is for; implementations may vary the ID format by type.
    * @returns The ID string.
    */
-  abstract generateId(): string;
+  abstract generateId(resourceType: ResourceType): string;
 
   /**
    * Reads a FHIR resource by ID.

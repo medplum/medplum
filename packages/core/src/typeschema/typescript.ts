@@ -168,7 +168,7 @@ function writeInterfaceProperty(
 ): void {
   for (const typeScriptProperty of getTypeScriptProperties(property, path, fhirType, options)) {
     b.newLine();
-    generateJavadoc(b, property.description);
+    generateJavadoc(b, property.description, typeScriptProperty.deprecated);
     b.append(
       typeScriptProperty.name + (typeScriptProperty.required ? '' : '?') + ': ' + typeScriptProperty.typeName + ';'
     );
@@ -256,7 +256,7 @@ function getTypeScriptProperties(
   path: string,
   fhirType: InternalTypeSchema,
   options: GeneratorContext
-): { name: string; typeName: string; required?: boolean }[] {
+): { name: string; typeName: string; required?: boolean; deprecated?: boolean }[] {
   const required = property.min > 0;
   const typeName = fhirType.name;
   // In profiles, types that cannot be resolved fall back to the base type's property, e.g. Patient['gender']
@@ -273,13 +273,14 @@ function getTypeScriptProperties(
   const result = [];
   if (name.endsWith('[x]')) {
     const baseName = name.replace('[x]', '');
-    const propertyTypes = property.type as ElementDefinitionType[];
+    const propertyTypes = property.type;
     for (const propertyType of propertyTypes) {
       const code = propertyType.code;
       const propertyName = baseName + capitalize(code);
       result.push({
         name: propertyName,
         typeName: getTypeScriptTypeForProperty(property, propertyType, path, options, getBaseProperty(propertyName)),
+        deprecated: propertyType.deprecated,
       });
     }
   } else {
@@ -293,17 +294,21 @@ function getTypeScriptProperties(
   return result;
 }
 
-function generateJavadoc(b: FileBuilder, text: string | undefined): void {
-  if (!text) {
+function generateJavadoc(b: FileBuilder, text: string | undefined, deprecated?: boolean): void {
+  if (!text && !deprecated) {
     return;
   }
 
   b.append('/**');
 
-  for (const textLine of text.split('\n')) {
+  for (const textLine of text ? text.split('\n') : []) {
     for (const javadocLine of wordWrap(textLine, 70)) {
       b.appendNoWrap(' ' + ('* ' + escapeHtml(javadocLine)).trim());
     }
+  }
+
+  if (deprecated) {
+    b.append(' * @deprecated');
   }
 
   b.append(' */');

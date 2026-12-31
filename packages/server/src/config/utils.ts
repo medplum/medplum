@@ -38,8 +38,9 @@ export function addDefaults(config: MedplumServerConfig): ServerConfig {
   config.shutdownTimeoutMilliseconds ??= 30_000;
   config.accurateCountThreshold ??= 1_000_000;
   config.maxSearchOffset ??= 10_000;
+  config.bulkExportTransactionTimeMarginMs ??= 60_000;
   config.defaultBotRuntimeVersion ??= 'awslambda';
-  config.storeBotInput ??= true;
+  config.storeBotInput ??= false;
   config.defaultProjectFeatures ??= [];
   config.defaultProjectSystemSetting ??= [];
   config.emailProvider ||= config.smtp ? 'smtp' : 'awsses';
@@ -120,6 +121,7 @@ type DefaultConfigKeys =
   | 'shutdownTimeoutMilliseconds'
   | 'accurateCountThreshold'
   | 'maxSearchOffset'
+  | 'bulkExportTransactionTimeMarginMs'
   | 'base64BinaryMaxBytes'
   | 'inlineAttachmentsMaxTotalBytes'
   | 'defaultBotRuntimeVersion'
@@ -152,6 +154,7 @@ const integerKeys = new Set([
   'maxBotLogLengthForLogs',
   'maxBotLogLengthForResource',
   'maxSearchOffset',
+  'bulkExportTransactionTimeMarginMs',
   'inlineAttachmentsMaxTotalBytes',
   'mfaAuthenticatorWindow',
   'port',
@@ -205,6 +208,7 @@ export function isFloatConfig(_key: string): boolean {
 
 const booleanKeys = new Set([
   'allowProjectSmtp',
+  'aiGatewayEnabled',
   'allowUnsafeOutbound',
   'autoDownloadEnabled',
   'cacheResourcesOnWrite',
@@ -221,6 +225,7 @@ const booleanKeys = new Set([
   'logAuditEvents',
   'mcpEnabled',
   'newProjectRegistrationEnabled',
+  'newProjectsActiveByDefault',
   'registerEnabled',
   'requireVerifiedEmailForProjectCreation',
   'serverScopedSubscriptionsEnabled',
@@ -259,6 +264,7 @@ const objectKeys = new Set([
   'workers',
   'workers.enabled',
   'workers.bullmq',
+  'bullmq.limiter',
 ]);
 
 export function isObjectConfig(key: string): boolean {

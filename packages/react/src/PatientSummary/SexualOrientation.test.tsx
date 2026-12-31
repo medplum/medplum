@@ -24,6 +24,7 @@ describe('PatientSummary - SexualOrientation', () => {
       vi.runOnlyPendingTimers();
     });
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   test('Renders empty', async () => {
@@ -49,6 +50,7 @@ describe('PatientSummary - SexualOrientation', () => {
   });
 
   test('Edit status', async () => {
+    const create = vi.spyOn(medplum, 'createResource');
     await setup(<SexualOrientation patient={HomerSimpson} />);
 
     await act(async () => {
@@ -58,8 +60,16 @@ describe('PatientSummary - SexualOrientation', () => {
     // Click "Save" button
     const saveButton = await screen.findByText('Save');
     await act(async () => {
+      fireEvent.click(screen.getByLabelText('Heterosexual'));
       fireEvent.click(saveButton);
     });
+
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resourceType: 'Observation',
+        meta: { profile: ['http://hl7.org/fhir/us/core/StructureDefinition/us-core-observation-sexual-orientation'] },
+      })
+    );
   });
 
   test('Click on resource', async () => {

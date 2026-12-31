@@ -37,6 +37,7 @@ These pages implement the decision guide's token exchange and On-Behalf-Of optio
 | Exchange an external user token, then call Medplum from the client           | [Token Exchange: in the client](/docs/auth/token-exchange#client-held-medplum-tokens) |
 | Exchange an external user token and keep Medplum calls in your backend       | [Token Exchange: on the server](/docs/auth/token-exchange#server-held-medplum-tokens) |
 | Have a privileged application delegate individual requests to a user          | [On-Behalf-Of Delegation](/docs/auth/on-behalf-of)                                                 |
+| Secure your own server between users and Medplum                             | [Server-to-Server Communication](/docs/auth/server-to-server-communication)                        |
 | Create a one-time code after user authentication and consent have occurred    | [Pre-Authorized Code](/docs/auth/pre-authorized-code)                                              |
 | Accept external JWTs directly on a self-hosted Medplum server                 | [Direct External Authentication](/docs/auth/direct-external-auth)                                  |
 

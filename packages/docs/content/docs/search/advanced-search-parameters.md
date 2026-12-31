@@ -260,7 +260,9 @@ The `_sort` parameter allows you to sort the results of your search based on dif
 
 ## \_deleted
 
-The `_deleted` parameter allows you to search for resources that have been soft-deleted. By default, Medplum filters out deleted resources.
+By default, Medplum excludes deleted resources from search results. Use `_deleted=true` to find soft-deleted resources.
+
+Without [access to deleted resources](/docs/access/access-policies#access-to-deleted-resources), the search succeeds but returns no results.
 
 {{< warning title="Mixing `_deleted` with other parameters" >}}
 
