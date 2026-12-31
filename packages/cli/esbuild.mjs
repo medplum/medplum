@@ -26,6 +26,7 @@ const options = {
     '@aws-sdk/client-ssm',
     '@aws-sdk/client-sts',
     '@medplum/core',
+    '@medplum/package-types',
     'commander',
     'fast-glob',
     'iconv-lite',

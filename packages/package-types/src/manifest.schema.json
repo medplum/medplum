@@ -1,0 +1,373 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Medplum package manifest",
+  "description": "Describes one version of a Medplum marketplace package. `medplum package validate` also checks what a schema cannot, such as references between bots.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "package",
+    "displayName",
+    "vendor",
+    "version",
+    "majorVersion",
+    "type",
+    "channel",
+    "compatibility",
+    "artifacts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "description": "Path or URL of this schema, for editors. The CLI ignores it." },
+    "schemaVersion": { "const": 1, "description": "Version of the manifest format." },
+    "package": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Package id: a lowercase slug, unique on the server."
+    },
+    "displayName": { "type": "string", "minLength": 1, "description": "Name shown to people who install the package." },
+    "vendor": { "type": "string", "minLength": 1, "description": "Who makes the package." },
+    "version": { "type": "string", "description": "Semantic version of this release, such as 1.2.0." },
+    "majorVersion": { "type": "integer", "description": "The major part of `version`." },
+    "type": {
+      "enum": ["bot-integration", "reference-data", "mixed"],
+      "description": "`bot-integration` ships bots, `reference-data` ships data, and `mixed` ships both."
+    },
+    "channel": { "enum": ["stable", "beta", "canary", "end-of-life"], "description": "Release channel." },
+    "compatibility": { "$ref": "#/definitions/compatibility" },
+    "configQuestionnaire": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path, relative to the package directory, to the FHIR Questionnaire an installer fills in."
+    },
+    "documentation": { "$ref": "#/definitions/documentation" },
+    "envConstants": { "$ref": "#/definitions/envConstants" },
+    "hooks": { "$ref": "#/definitions/hooks" },
+    "migrations": {
+      "type": "array",
+      "description": "Migrations in ascending version order.",
+      "items": { "$ref": "#/definitions/migration" }
+    },
+    "artifacts": { "type": "object", "description": "What the package ships." }
+  },
+  "if": { "required": ["type"], "properties": { "type": { "const": "reference-data" } } },
+  "then": { "properties": { "artifacts": { "$ref": "#/definitions/referenceDataArtifacts" } } },
+  "else": { "properties": { "artifacts": { "$ref": "#/definitions/botIntegrationArtifacts" } } },
+  "definitions": {
+    "compatibility": {
+      "type": "object",
+      "required": ["minMedplumVersion"],
+      "additionalProperties": false,
+      "properties": {
+        "minMedplumVersion": { "type": "string", "description": "Oldest Medplum version the package works with." },
+        "acceptsWireShapes": {
+          "type": "array",
+          "description": "Request shapes the package's operations accept.",
+          "items": { "enum": ["parameters", "plain-json"] }
+        },
+        "dropsLegacyExecuteBot": {
+          "type": "boolean",
+          "description": "Whether upgrading to this version needs the installer's explicit agreement."
+        }
+      }
+    },
+    "documentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contract": { "type": "string", "description": "Link to the documentation of what callers can rely on." },
+        "wireShapes": { "type": "string", "description": "Link to the documentation of request and response shapes." }
+      }
+    },
+    "envConstants": {
+      "type": "object",
+      "description": "Constants that differ per Medplum environment but not per customer.",
+      "required": ["local", "staging", "production"],
+      "additionalProperties": false,
+      "properties": {
+        "local": { "$ref": "#/definitions/constants" },
+        "staging": { "$ref": "#/definitions/constants" },
+        "production": { "$ref": "#/definitions/constants" }
+      }
+    },
+    "constants": { "type": "object", "additionalProperties": { "type": "string" } },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "postInstall": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identifier of the impl bot to run once the install Bundle has been applied."
+        }
+      }
+    },
+    "migration": {
+      "type": "object",
+      "required": ["version", "file"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "type": "string", "description": "Package version this migration moves to." },
+        "file": { "type": "string", "minLength": 1, "description": "Path, relative to the package directory." }
+      }
+    },
+    "botIntegrationArtifacts": {
+      "type": "object",
+      "required": ["consumer", "impl"],
+      "additionalProperties": false,
+      "properties": {
+        "consumer": { "$ref": "#/definitions/consumerArtifacts" },
+        "impl": { "$ref": "#/definitions/implArtifacts" },
+        "data": { "$ref": "#/definitions/dataArtifacts" }
+      }
+    },
+    "referenceDataArtifacts": {
+      "type": "object",
+      "required": ["data"],
+      "additionalProperties": false,
+      "properties": {
+        "data": { "$ref": "#/definitions/dataArtifacts" },
+        "impl": { "$ref": "#/definitions/implArtifacts" }
+      }
+    },
+    "dataArtifacts": {
+      "type": "object",
+      "required": ["bundles"],
+      "additionalProperties": false,
+      "properties": {
+        "bundles": {
+          "type": "array",
+          "description": "Paths, relative to the package directory, to FHIR transaction Bundles to install.",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "consumerArtifacts": {
+      "type": "object",
+      "description": "How callers reach the package's impl bots.",
+      "additionalProperties": false,
+      "properties": {
+        "linkedBots": {
+          "type": "array",
+          "description": "Impl bots that callers run directly, with nothing written to the customer project.",
+          "items": { "$ref": "#/definitions/linkedBot" }
+        },
+        "webhookBots": {
+          "type": "array",
+          "description": "Bots in the customer project that outside systems call.",
+          "items": { "$ref": "#/definitions/webhookBot" }
+        },
+        "proxyBots": {
+          "type": "array",
+          "description": "Bots in the customer project that pass calls on to an impl bot.",
+          "items": { "$ref": "#/definitions/proxyBot" }
+        },
+        "clientApplications": {
+          "type": "array",
+          "description": "Credentials for the outside systems that call the webhook bots.",
+          "items": { "$ref": "#/definitions/clientApplication" }
+        },
+        "operations": {
+          "type": "array",
+          "description": "FHIR operations backed by an impl bot.",
+          "items": { "$ref": "#/definitions/operation" }
+        }
+      }
+    },
+    "linkedBot": {
+      "type": "object",
+      "required": ["identifier"],
+      "additionalProperties": false,
+      "properties": {
+        "identifier": { "type": "string", "description": "Identifier of the impl bot, without a version." },
+        "description": { "type": "string" }
+      }
+    },
+    "webhookBot": {
+      "type": "object",
+      "required": ["identifier", "delegatesTo", "runAsUser"],
+      "additionalProperties": false,
+      "properties": {
+        "identifier": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identifier of the bot in the customer project."
+        },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "delegatesTo": { "type": "string", "description": "Identifier of the impl bot, without a version." },
+        "runAsUser": { "const": false, "description": "Always false: an incoming webhook has no calling user." },
+        "accessPolicy": { "$ref": "#/definitions/botAccessPolicy" },
+        "admin": { "type": "boolean", "description": "Not supported: package bots never have project-admin rights." },
+        "adminReason": { "type": "string" }
+      }
+    },
+    "proxyBot": {
+      "type": "object",
+      "required": ["identifier", "delegatesTo"],
+      "additionalProperties": false,
+      "properties": {
+        "identifier": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identifier of the bot in the customer project."
+        },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "delegatesTo": { "type": "string", "description": "Identifier of the impl bot, without a version." },
+        "runAsUser": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether the bot runs with its caller's access. If false, it has its own membership."
+        },
+        "accessPolicy": { "$ref": "#/definitions/botAccessPolicy" },
+        "admin": { "type": "boolean", "description": "Not supported: package bots never have project-admin rights." },
+        "adminReason": { "type": "string" }
+      }
+    },
+    "botAccessPolicy": {
+      "type": "object",
+      "description": "What a bot that runs as itself may access. It replaces the project's default Bot access policy and may not be broader. It must allow `search` on `Bot`.",
+      "required": ["resource"],
+      "additionalProperties": false,
+      "properties": {
+        "resource": { "type": "array", "items": { "$ref": "#/definitions/botAccessPolicyResource" } }
+      }
+    },
+    "botAccessPolicyResource": {
+      "type": "object",
+      "required": ["resourceType"],
+      "additionalProperties": false,
+      "properties": {
+        "resourceType": { "type": "string", "minLength": 1 },
+        "interaction": {
+          "type": "array",
+          "description": "What the bot may do. If left out, `readonly` decides.",
+          "items": { "enum": ["create", "read", "update", "delete", "search", "history", "vread"] }
+        },
+        "readonly": { "type": "boolean", "description": "Ignored when `interaction` is set." },
+        "criteria": {
+          "type": "string",
+          "description": "Search that a resource has to match, such as `Patient?active=true`."
+        },
+        "hiddenFields": { "type": "array", "items": { "type": "string" } },
+        "readonlyFields": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "clientApplication": {
+      "type": "object",
+      "required": ["identifier", "name", "bindings"],
+      "additionalProperties": false,
+      "properties": {
+        "identifier": {
+          "type": "string",
+          "description": "Name for this client within the manifest. It is not published."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique within the package: an install finds a client by its name."
+        },
+        "description": { "type": "string" },
+        "bindings": {
+          "type": "array",
+          "description": "Identifiers of the webhook bots the client may run.",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "operation": {
+      "type": "object",
+      "required": ["code", "delegatesTo"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "description": "Operation name, without the `$`." },
+        "delegatesTo": { "type": "string", "description": "Identifier of the impl bot, without a version." },
+        "resource": {
+          "type": "array",
+          "description": "Resource types the operation is defined on. At least one is needed.",
+          "items": { "type": "string" }
+        },
+        "url": { "type": "string" },
+        "title": { "type": "string" },
+        "system": { "type": "boolean" },
+        "type": { "type": "boolean" },
+        "instance": { "type": "boolean" },
+        "parameter": {
+          "type": "array",
+          "description": "As `OperationDefinition.parameter`.",
+          "items": { "$ref": "#/definitions/operationParameter" }
+        }
+      }
+    },
+    "operationParameter": {
+      "type": "object",
+      "description": "As `OperationDefinition.parameter`. Fields not listed here are passed through.",
+      "required": ["name", "use", "min", "max"],
+      "properties": {
+        "name": { "type": "string" },
+        "use": { "enum": ["in", "out"] },
+        "min": { "type": "integer" },
+        "max": { "type": "string" },
+        "type": { "type": "string" },
+        "documentation": { "type": "string" },
+        "part": { "type": "array", "items": { "$ref": "#/definitions/operationParameter" } }
+      }
+    },
+    "implArtifacts": {
+      "type": "object",
+      "description": "Bots that hold the package's code, in a project shared by every customer.",
+      "required": ["bots"],
+      "additionalProperties": false,
+      "properties": {
+        "runtime": {
+          "$ref": "#/definitions/botRuntimeMatrix",
+          "description": "Runtime of every impl bot that does not set its own."
+        },
+        "bots": { "type": "array", "items": { "$ref": "#/definitions/implBot" } }
+      }
+    },
+    "implBot": {
+      "type": "object",
+      "required": ["identifier", "file"],
+      "additionalProperties": false,
+      "properties": {
+        "identifier": { "type": "string", "minLength": 1, "description": "Identifier of the bot, without a version." },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path, relative to the package directory, to the bot's compiled JavaScript."
+        },
+        "runtime": {
+          "$ref": "#/definitions/botRuntimeMatrix",
+          "description": "Replaces `artifacts.impl.runtime` for this bot."
+        },
+        "streamingEnabled": { "type": "boolean" },
+        "runAsUser": { "type": "boolean", "description": "Can only be true: an impl bot always runs as its caller." },
+        "internal": { "type": "boolean", "description": "Whether only other bots in the package call this bot." },
+        "admin": { "type": "boolean", "description": "Not supported: package bots never have project-admin rights." },
+        "adminReason": { "type": "string" }
+      }
+    },
+    "botRuntimeMatrix": {
+      "type": "object",
+      "required": ["local", "staging", "production"],
+      "additionalProperties": false,
+      "properties": {
+        "local": { "$ref": "#/definitions/botRuntime" },
+        "staging": { "$ref": "#/definitions/botRuntime" },
+        "production": { "$ref": "#/definitions/botRuntime" }
+      }
+    },
+    "botRuntime": {
+      "type": "object",
+      "required": ["runtimeVersion"],
+      "additionalProperties": false,
+      "properties": {
+        "runtimeVersion": { "enum": ["awslambda", "vmcontext", "fission"] },
+        "timeout": { "type": "integer", "minimum": 1, "description": "Seconds before a run is stopped." }
+      }
+    }
+  }
+}

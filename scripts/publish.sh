@@ -22,6 +22,7 @@ PACKAGES=(
   "health-gorilla-react"
   "hl7"
   "mock"
+  "package-types"
   "react"
   "react-hooks"
   "react-scheduling"
