@@ -3592,6 +3592,32 @@ describe('Client', () => {
     expect(practitioner).toBeDefined();
   });
 
+  test('Auto batch rejects all requests when the batch fails and allows subsequent requests', async () => {
+    const fetch = mockFetch(200, { resourceType: 'Patient', id: '456' });
+    fetch.mockResolvedValueOnce(mockFetchResponse(404, notFound));
+    const medplum = new MedplumClient({ fetch, autoBatchTime: 1 });
+
+    await Promise.all([
+      expect(medplum.readResource('Patient', '123')).rejects.toMatchObject({ outcome: notFound }),
+      expect(medplum.readResource('Practitioner', '123')).rejects.toMatchObject({ outcome: notFound }),
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await expect(medplum.readResource('Patient', '456')).resolves.toMatchObject({ id: '456' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('Auto batch rejects all requests when building the batch fails', async () => {
+    const fetch = mockFetch(200, {});
+    const medplum = new MedplumClient({ fetch, autoBatchTime: 1 });
+
+    await Promise.all([
+      expect(medplum.get(medplum.fhirUrl('Patient'), { body: '{' })).rejects.toBeInstanceOf(OperationOutcomeError),
+      expect(medplum.readResource('Practitioner', '123')).rejects.toBeInstanceOf(OperationOutcomeError),
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   test('Auto batch error', async () => {
     const medplum = new MedplumClient({
       fetch: mockFetch(200, {
