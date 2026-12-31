@@ -24,6 +24,7 @@ describe('PatientSummary - SexualOrientation', () => {
       vi.runOnlyPendingTimers();
     });
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   test('Renders empty', async () => {
@@ -69,7 +70,6 @@ describe('PatientSummary - SexualOrientation', () => {
         meta: { profile: ['http://hl7.org/fhir/us/core/StructureDefinition/us-core-observation-sexual-orientation'] },
       })
     );
-    create.mockRestore();
   });
 
   test('Click on resource', async () => {
