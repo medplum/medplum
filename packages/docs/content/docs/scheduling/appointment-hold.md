@@ -100,6 +100,7 @@ curl -X POST 'https://api.medplum.com/fhir/R4/Appointment/$hold' \
 - Each referenced Schedule must have exactly **one actor**
 - Each actor must have a timezone defined via the `http://hl7.org/fhir/StructureDefinition/timezone` extension
 - The requested time must match a valid slot duration from the Schedule's `SchedulingParameters`
+- Each `busy` Slot must start on the [alignment grid](/docs/scheduling/defining-availability#alignment-grid), on a whole minute. The default grid is every hour, on the hour in UTC. Buffer Slots don't need to start on the grid
 - No existing busy Slots may overlap the requested time window (including buffer windows)
 - The `serviceType` attribute must reference the HealthcareService you are trying to schedule via the `https://medplum.com/fhir/service-type-reference` extension
 - The input `Appointment` must not already contain `slot` references (these are set by `$hold`)
@@ -310,7 +311,7 @@ identifier finds them all:
 
 `$hold` performs the following steps atomically inside a database transaction, ensuring safety when concurrent scheduling requests are received.
 
-1. Validates that each proposed Slot's start/end matches a valid slot duration defined in the Schedule's `SchedulingParameters`
+1. Validates that each proposed Slot's start/end matches a valid slot duration defined in the Schedule's `SchedulingParameters`, and that each `busy` Slot starts on the alignment grid
 2. Loads existing Slots in the time window (including buffer margins) for each Schedule
 3. Checks that no existing busy Slot overlaps the requested time
 4. Verifies the requested time falls within the Schedule's defined availability windows or existing slots with status `free`
@@ -344,6 +345,10 @@ Returned when the requested time overlaps an existing busy Slot or falls outside
   ]
 }
 ```
+
+### Start Not on the Alignment Grid
+
+Returned when a `busy` Slot starts off the Schedule's alignment grid, even if the time is otherwise free. See [`$book`'s error](/docs/scheduling/appointment-book#start-not-on-the-alignment-grid) for its shape and how to resolve it.
 
 ### Mismatched Slot Times
 

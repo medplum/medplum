@@ -189,6 +189,7 @@ For multi-resource bookings, include multiple Slot resources in `Appointment.con
 - Each referenced Schedule must have exactly **one actor**
 - Each actor must have a timezone defined via the `http://hl7.org/fhir/StructureDefinition/timezone` extension
 - The requested time must match a valid slot duration from the Schedule's `SchedulingParameters`
+- Each `busy` Slot must start on the [alignment grid](/docs/scheduling/defining-availability#alignment-grid), on a whole minute. The default grid is every hour, on the hour in UTC. Buffer Slots don't need to start on the grid
 - The requested time must have fewer slots than the requested `slotCapacity`. All existing slots overlapping the requested time must be below their maximum `slotCapacity`. See [Overbooking](/docs/scheduling/defining-availability#overbooking)
 - The `serviceType` attribute must reference the HealthcareService you are trying to schedule via the `https://medplum.com/fhir/service-type-reference` extension
 - The input `Appointment` must not already contain `slot` references (these are set by `$book`)
@@ -308,7 +309,7 @@ To find every occurrence of a series later, search by its identifier:
 
 `$book` performs the following steps atomically inside a database transaction, ensuring safety when concurrent booking requests are received.
 
-1. Validates that each proposed Slot's start/end matches a valid slot duration defined in the Schedule's `SchedulingParameters`
+1. Validates that each proposed Slot's start/end matches a valid slot duration defined in the Schedule's `SchedulingParameters`, and that each `busy` Slot starts on the alignment grid
 2. Loads existing Slots in the time window (including buffer margins) for each Schedule
 3. Checks that the requested time has spare capacity under the strictest applicable limit — the requested `slotCapacity` and the tolerance of every `busy`/`busy-tentative` booking already overlapping it (at the default capacity of 1, any overlapping busy Slot blocks it), and no `busy-unavailable` block or buffer conflicts
 4. Verifies the requested time falls within the Schedule's defined availability windows or existing slots with status `free`
@@ -340,6 +341,26 @@ Because these steps run inside a `SERIALIZABLE` transaction, two requests racing
   ]
 }
 ```
+
+### Start Not on the Alignment Grid
+
+Returned when a `busy` Slot starts off the Schedule's [alignment grid](/docs/scheduling/defining-availability#alignment-grid), even if the time is otherwise free. Choose a start time returned by [`$find`](/docs/scheduling/appointment-find).
+
+```json
+{
+  "resourceType": "OperationOutcome",
+  "issue": [
+    {
+      "severity": "error",
+      "code": "invalid",
+      "details": { "text": "Slot start time is not aligned to the scheduling grid" },
+      "expression": ["Parameters.appointment.contained[0]"]
+    }
+  ]
+}
+```
+
+For a [recurring series](#booking-a-recurring-series), `details.text` starts with the occurrence that failed, as in `Appointment 3 of 3 (<start>): Slot start time is not aligned to the scheduling grid`.
 
 ### Mismatched Slot Times
 

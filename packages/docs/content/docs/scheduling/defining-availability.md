@@ -92,7 +92,7 @@ When using scheduling APIs to interact with multiple `Schedule` resources at onc
 
 ### Alignment grid
 
-Medplum Scheduling APIs generate possible appointments by projecting a repeating daily grid. These parameters control that grid:
+Medplum Scheduling APIs generate possible appointments by projecting a repeating daily grid. [`$find`](/docs/scheduling/appointment-find) offers only start times on the grid, and [`$book`](/docs/scheduling/appointment-book), [`$hold`](/docs/scheduling/appointment-hold), and [`$reschedule`](/docs/scheduling/appointment-reschedule) reject any other start time. These parameters control that grid:
 
 | Parameter           | Description                            | Default    |
 | ------------------- | -------------------------------------- | ---------- |
