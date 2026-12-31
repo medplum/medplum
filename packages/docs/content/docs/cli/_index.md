@@ -437,7 +437,27 @@ npx medplum bot deploy hello-world
 
 `package` includes commands for building and publishing Medplum marketplace packages.
 
-A package is described by a `manifest.ts` in the package directory, which default-exports a `manifest` const built with `defineManifest` from [`@medplum/package-types`](https://www.npmjs.com/package/@medplum/package-types). The manifest declares the bots the package implements, how consumers reach them, and any reference data it ships.
+A package is described by a `manifest.json` in the package directory. The manifest declares the bots the package implements, how consumers reach them, and any reference data it ships.
+
+[`@medplum/package-types`](https://www.npmjs.com/package/@medplum/package-types), which the CLI installs, includes a JSON Schema for the manifest. Point `$schema` at it, and your editor completes and checks the fields as you type:
+
+```json
+{
+  "$schema": "./node_modules/@medplum/package-types/dist/manifest.schema.json",
+  "schemaVersion": 1,
+  "package": "example-terminology",
+  "displayName": "Example Terminology",
+  "vendor": "Example Vendor",
+  "version": "1.0.0",
+  "majorVersion": 1,
+  "type": "reference-data",
+  "channel": "stable",
+  "compatibility": { "minMedplumVersion": "5.3.1" },
+  "artifacts": {
+    "data": { "bundles": ["./data/value-sets.json"] }
+  }
+}
+```
 
 {{< warning >}}
 
@@ -447,7 +467,7 @@ The `package` commands are in beta, and likely to change.
 
 #### validate
 
-Validates a manifest without contacting a server. The CLI reads `manifest.ts` without executing it, so the module must be declarative: the manifest may be built from object and array literals (with spreads), strings, template literals, numbers, booleans, `null`, and top-level `const`s built the same way, wrapped in `defineManifest` imported from `@medplum/package-types`; other imports must be `import type`. Function calls, re-exports from other modules, and any other top-level statement are reported as errors. It then checks the manifest's semantics (semver shape, identifier uniqueness, runtime matrix completeness, and every consumer-to-impl cross reference).
+Validates `manifest.json` without contacting a server. It checks the fields against the schema first, and reports any that are unknown, missing or of the wrong type. It then checks what they mean: semver shape, identifier uniqueness, a runtime for every bot, and every consumer-to-impl cross reference.
 
 ```bash
 medplum package validate [packageDir]

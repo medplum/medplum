@@ -3,6 +3,6 @@
 export * from './build';
 export * from './constants';
 export * from './load-manifest';
-export * from './manifest-source';
+export * from './schema';
 export * from './types';
 export * from './validate';

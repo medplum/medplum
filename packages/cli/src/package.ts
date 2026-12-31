@@ -2,14 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getReferenceString } from '@medplum/core';
 import type { PackageManifest, TargetEnv, ValidationIssue } from '@medplum/package-types';
-import {
-  buildPackage,
-  evaluateManifestSource,
-  resolveWithinPackage,
-  validateManifestObject,
-} from '@medplum/package-types';
+import { buildPackage, loadManifest, MANIFEST_FILE } from '@medplum/package-types';
 import { Option } from 'commander';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { publishPackage } from './package-publish';
 import { createMedplumClient } from './util/client';
@@ -41,43 +36,18 @@ function printIssues(issues: ValidationIssue[]): void {
   }
 }
 
-function manifestPathFor(packageDir: string): string {
-  const path = resolveWithinPackage(packageDir, 'manifest.ts', 'manifest');
-  if (!existsSync(path)) {
-    throw new Error(`No manifest.ts found at ${path}`);
-  }
-  return path;
-}
-
 /**
- * Reads a manifest module statically. It is never executed: `publish` holds
- * super-admin credentials, and a manifest is the package author's input.
- * @param manifestPath - Absolute path to the package's `manifest.ts`.
- * @returns The manifest, plus any issues raised while reading it.
- */
-function readManifestSource(manifestPath: string): { manifest: PackageManifest; issues: ValidationIssue[] } {
-  const { manifest, issues } = evaluateManifestSource(readFileSync(manifestPath, 'utf8'), manifestPath);
-  if (!manifest) {
-    printIssues(issues);
-    throw new Error('Manifest module could not be read as a declarative manifest.');
-  }
-  return { manifest, issues };
-}
-
-/**
- * Loads a manifest and requires it to pass both source and semantic validation.
- * @param packageDir - Directory containing the package's `manifest.ts`.
+ * Loads a manifest and requires it to pass validation.
+ * @param packageDir - Directory containing the package's `manifest.json`.
  * @returns The validated manifest.
  */
 function loadValidManifest(packageDir: string): PackageManifest {
-  const { manifest, issues } = readManifestSource(manifestPathFor(packageDir));
-  const semantic = validateManifestObject(manifest);
-  const all = [...issues, ...semantic.issues];
-  for (const warning of all.filter((x) => x.severity === 'warning')) {
+  const { manifest, issues } = loadManifest(packageDir);
+  for (const warning of issues.filter((x) => x.severity === 'warning')) {
     console.warn(`  WARNING [${warning.code}] ${warning.message}`);
   }
-  const errors = all.filter((x) => x.severity === 'error');
-  if (errors.length > 0) {
+  if (!manifest) {
+    const errors = issues.filter((x) => x.severity === 'error');
     printIssues(errors);
     throw new Error(`Manifest has ${errors.length} validation error(s); aborting.`);
   }
@@ -86,33 +56,28 @@ function loadValidManifest(packageDir: string): PackageManifest {
 
 packageValidateCommand
   .description('Validate a package manifest without contacting a server')
-  .argument('[packageDir]', 'Package directory containing manifest.ts', '.')
+  .argument('[packageDir]', 'Package directory containing manifest.json', '.')
   .option('--existing-versions <versions>', 'Comma-separated versions already published, to reject a version collision')
   .action(async (packageDir, options) => {
-    const manifestPath = manifestPathFor(packageDir);
-    console.log(`Validating ${manifestPath}`);
+    console.log(`Validating ${resolve(packageDir, MANIFEST_FILE)}`);
 
     const existingVersions = String(options.existingVersions ?? '')
       .split(',')
       .filter(Boolean);
+    const { ok, issues } = loadManifest(packageDir, { existingVersions });
+    printIssues(issues);
 
-    const { manifest, issues } = readManifestSource(manifestPath);
-    const semantic = validateManifestObject(manifest, { existingVersions });
-
-    const all = [...issues, ...semantic.issues];
-    printIssues(all);
-
-    const errors = all.filter((x) => x.severity === 'error').length;
-    const warnings = all.filter((x) => x.severity === 'warning').length;
-    console.log(`\n${semantic.ok ? 'PASS' : 'FAIL'} — ${errors} error(s), ${warnings} warning(s)`);
-    if (!semantic.ok) {
+    const errors = issues.filter((x) => x.severity === 'error').length;
+    const warnings = issues.length - errors;
+    console.log(`\n${ok ? 'PASS' : 'FAIL'} — ${errors} error(s), ${warnings} warning(s)`);
+    if (!ok) {
       throw new Error(`Manifest has ${errors} validation error(s).`);
     }
   });
 
 packageBuildCommand
   .description('Compile a package manifest into an install Bundle and impl Bot specs')
-  .argument('[packageDir]', 'Package directory containing manifest.ts', '.')
+  .argument('[packageDir]', 'Package directory containing manifest.json', '.')
   .addOption(targetOption())
   .option('-o, --out <dir>', 'Output directory (defaults to <packageDir>/dist/package/<target>)')
   .action(async (packageDir, options) => {
@@ -149,7 +114,7 @@ packageBuildCommand
 
 packagePublishCommand
   .description('Publish a package to a Medplum server (requires super-admin credentials)')
-  .argument('[packageDir]', 'Package directory containing manifest.ts', '.')
+  .argument('[packageDir]', 'Package directory containing manifest.json', '.')
   .addOption(targetOption())
   // Dry-run is the default. Publishing deploys bot code into a shared impl project
   // and registers an immutable release, so the writes are opt-in rather than opt-out.

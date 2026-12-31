@@ -33,7 +33,7 @@ import {
 } from './constants';
 import { DENIED_INSTALL_RESOURCE_TYPES } from './reserved-types';
 import type { BotAccessPolicy, BotRuntime, Hooks, ImplBot, PackageManifest, TargetEnv } from './types';
-import { getImplBots, hasConsumerArtifacts, implVersioning } from './types';
+import { getImplBotRuntime, getImplBots, hasConsumerArtifacts, implVersioning } from './types';
 
 export interface BuildOptions {
   target: TargetEnv;
@@ -216,7 +216,7 @@ export function buildPackage(manifest: PackageManifest, options: BuildOptions): 
   const implVersionTag = versioning === 'identifier' ? version : undefined;
   const declaredImplBots = getImplBots(manifest);
   const implBots: Bot[] = declaredImplBots.map((bot) =>
-    buildImplBot(bot, packageId, version, target, identifierSystem, implVersionTag)
+    buildImplBot(manifest, bot, target, identifierSystem, implVersionTag)
   );
 
   const ctx: EntryContext = { packageId, version, target, identifierSystem, implVersionTag };
@@ -623,17 +623,19 @@ export function resolveWithinPackage(packageDir: string, relativePath: string, f
 }
 
 function buildImplBot(
+  manifest: PackageManifest,
   bot: ImplBot,
-  packageId: string,
-  version: string,
   target: TargetEnv,
   identifierSystem: string,
   versionTag: string | undefined
 ): Bot {
-  const runtime = bot.runtime[target];
+  const runtime = getImplBotRuntime(manifest, bot)?.[target];
+  if (!runtime) {
+    throw new Error(`Impl bot "${bot.identifier}" has no runtime for ${target}.`);
+  }
   return {
     resourceType: 'Bot',
-    meta: { tag: implTag(packageId, version) },
+    meta: { tag: implTag(manifest.package, manifest.version) },
     identifier: [{ system: identifierSystem, value: implIdentifierFor(bot.identifier, versionTag) }],
     name: bot.name ?? bot.identifier,
     description: bot.description,

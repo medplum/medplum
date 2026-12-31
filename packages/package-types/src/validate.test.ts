@@ -120,7 +120,6 @@ describe('validateManifestObject', () => {
 
   it('refuses an impl bot that runs as itself, whatever exposes it', () => {
     // It has no membership in the customer project, so the server would refuse every call.
-    // A manifest is not type-checked, so the type alone does not prevent this.
     const m = baseManifest();
     m.artifacts.impl.bots[0].runAsUser = false as unknown as true;
     expect(errorCodes(m)).toEqual(['impl-run-as-user']);
@@ -349,16 +348,18 @@ describe('validateManifestObject', () => {
     expect(errorCodes(m)).toContain('impl-identifier-duplicate');
   });
 
-  it('flags a missing runtime target', () => {
+  it('requires a runtime on the bot or on the package', () => {
     const m = baseManifest();
-    m.artifacts.impl.bots = [
-      {
-        identifier: 'demo-impl',
-        file: 'dist/bots/demo-impl.js',
-        runtime: { local: { runtimeVersion: 'vmcontext' } } as BotManifest['artifacts']['impl']['bots'][0]['runtime'],
-      },
-    ];
-    expect(errorCodes(m)).toContain('runtime-incomplete');
+    m.artifacts.impl = { bots: [{ identifier: 'demo-impl', file: 'dist/bots/demo-impl.js' }] };
+    expect(errorCodes(m)).toEqual(['runtime-missing']);
+    m.artifacts.impl.runtime = RUNTIME;
+    expect(errorCodes(m)).toEqual([]);
+  });
+
+  it('checks the fields first, and what they mean only once they are right', () => {
+    const m = baseManifest({ majorVersion: 2 });
+    expect(errorCodes({ ...m, chanel: 'stable' } as PackageManifest)).toEqual(['field-unknown']);
+    expect(errorCodes(m)).toEqual(['major-mismatch']);
   });
 
   it('flags version collision against the registry', () => {
@@ -505,12 +506,12 @@ describe('bot access policies', () => {
     [
       'an unknown interaction',
       { resource: [{ resourceType: 'Patient', interaction: ['patch' as 'update'] }] },
-      'access-policy-interaction-unknown',
+      'field-invalid',
     ],
     [
       'a field the policy does not support',
       { resource: [{ resourceType: 'Patient', readonly: true, compartment: { reference: 'Patient/1' } } as never] },
-      'access-policy-field-unknown',
+      'field-unknown',
     ],
     ['Subscription', { resource: [{ resourceType: 'Subscription' }] }, 'access-policy-refused-type'],
     [
@@ -518,7 +519,7 @@ describe('bot access policies', () => {
       { resource: [{ resourceType: 'Patient', interaction: [] }] },
       'access-policy-interaction-empty',
     ],
-    ['an entry without a type', { resource: [{ readonly: true } as never] }, 'access-policy-type-missing'],
+    ['an entry without a type', { resource: [{ readonly: true } as never] }, 'field-missing'],
   ])('refuses %s', (_, { resource }, code) => {
     // Every policy but the empty one also has the entry they all need, so only the one fault is reported.
     const accessPolicy = { resource: resource.length > 0 ? [...resource, searchBots] : [] };

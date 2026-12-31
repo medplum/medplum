@@ -179,6 +179,35 @@ describe('buildPackage', () => {
     expect(local.implBots[0].runtimeVersion).toBe('vmcontext');
   });
 
+  it('gives an impl bot the package runtime unless it sets its own', () => {
+    const shared: PackageManifest = {
+      ...dataManifest,
+      artifacts: {
+        data: { bundles: [] },
+        impl: {
+          runtime: {
+            local: { runtimeVersion: 'vmcontext' },
+            staging: { runtimeVersion: 'awslambda', timeout: 60 },
+            production: { runtimeVersion: 'awslambda', timeout: 60 },
+          },
+          bots: [
+            { identifier: 'demo-impl', file: 'dist/bots/demo-impl.js' },
+            {
+              identifier: 'demo-slow',
+              file: 'dist/bots/demo-slow.js',
+              runtime: {
+                local: { runtimeVersion: 'vmcontext' },
+                staging: { runtimeVersion: 'awslambda', timeout: 840 },
+                production: { runtimeVersion: 'awslambda', timeout: 840 },
+              },
+            },
+          ],
+        },
+      },
+    };
+    expect(buildPackage(shared, { target: 'staging' }).implBots.map((bot) => bot.timeout)).toEqual([60, 840]);
+  });
+
   it('defaults an impl bot name to its identifier and runAsUser to true', () => {
     const [implBot, hookBot] = buildPackage(manifest, { target: 'staging' }).implBots;
     expect(implBot.name).toBe('demo-impl');

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Bot } from '@medplum/fhirtypes';
-import type { BotRuntime, DataArtifacts, Hooks, ImplBot, PackageManifest, WebhookBot } from './types';
-import { defineManifest, hasConsumerArtifacts, implVersioning } from './types';
+import type { BotRuntime, ImplBot, PackageManifest, WebhookBot } from './types';
+import { hasConsumerArtifacts, implVersioning } from './types';
 
 const fullRuntime = {
   local: { runtimeVersion: 'vmcontext' },
@@ -53,11 +53,6 @@ const dataManifest: PackageManifest = {
 };
 
 describe('PackageManifest types', () => {
-  it('accepts a valid manifest via annotation and defineManifest', () => {
-    const m = defineManifest(validManifest);
-    expect(m.package).toBe('demo');
-  });
-
   it('narrows consumer artifacts via hasConsumerArtifacts', () => {
     expect(hasConsumerArtifacts(validManifest)).toBe(true);
     if (hasConsumerArtifacts(validManifest)) {
@@ -82,23 +77,6 @@ describe('PackageManifest types', () => {
     expect(m).toBeDefined();
   });
 
-  it('rejects an ndjson data payload while the import engine is unimplemented', () => {
-    // Same rationale as `preUninstall`: `$install` reads the release content as a
-    // single Bundle, so a declared value would publish and then never be applied.
-    // @ts-expect-error ndjson is reserved until the asset-import engine lands
-    const data: DataArtifacts = { bundles: ['data/seed.json'], ndjson: ['data/big.ndjson'] };
-    expect(data).toBeDefined();
-  });
-
-  it('rejects a preUninstall hook while uninstall is unimplemented', () => {
-    // Reserved as `never` on purpose: nothing carries a teardown hook to the server
-    // and nothing invokes it, so a declared value would validate, publish, and then
-    // silently never run. A compile error is the honest signal.
-    // @ts-expect-error preUninstall is reserved until the uninstall operation exists
-    const hooks: Hooks = { postInstall: 'demo-post-install', preUninstall: 'demo-pre-uninstall' };
-    expect(hooks).toBeDefined();
-  });
-
   it('rejects admin without adminReason', () => {
     // @ts-expect-error admin:true requires adminReason
     const bot: ImplBot = { identifier: 'demo-impl', file: 'dist/bots/demo-impl.js', admin: true, runtime: fullRuntime };
@@ -119,24 +97,6 @@ describe('PackageManifest types', () => {
     // @ts-expect-error webhook proxies must set runAsUser:false
     const wb: WebhookBot = { identifier: 'demo-webhook', delegatesTo: 'demo-impl', runAsUser: true };
     expect(wb).toBeDefined();
-  });
-
-  it('rejects a populated library field (deferred to Step 2)', () => {
-    const m: PackageManifest = {
-      ...validManifest,
-      // @ts-expect-error library is accepted only as undefined in schema v1
-      library: { name: 'demo-lib' },
-    };
-    expect(m).toBeDefined();
-  });
-
-  it('rejects an unsupported schemaVersion', () => {
-    const m: PackageManifest = {
-      ...validManifest,
-      // @ts-expect-error schemaVersion must be the literal 1
-      schemaVersion: 2,
-    };
-    expect(m).toBeDefined();
   });
 });
 
@@ -174,7 +134,7 @@ describe('fhirtypes derivation', () => {
   });
 
   it('leaves operation resource optional, as it is on OperationDefinition', () => {
-    // The manifest no longer requires it at compile time; `operation-resource-missing`
+    // Neither the type nor the schema requires it; `operation-resource-missing`
     // is what rejects an operation defined on nothing.
     const m: PackageManifest = {
       ...validManifest,

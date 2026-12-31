@@ -5,7 +5,7 @@
 /* global console */
 
 import esbuild from 'esbuild';
-import { writeFileSync } from 'node:fs';
+import { copyFileSync, writeFileSync } from 'node:fs';
 
 const options = {
   entryPoints: ['./src/index.ts'],
@@ -20,8 +20,11 @@ const options = {
   minifyIdentifiers: false,
   minifySyntax: true,
   sourcemap: true,
-  external: ['@medplum/fhirtypes', 'typescript'],
+  external: ['@medplum/fhirtypes', 'ajv'],
 };
+
+// Published on its own too, for a manifest's `$schema` to point at.
+copyFileSync('./src/manifest.schema.json', './dist/manifest.schema.json');
 
 esbuild
   .build({

@@ -1,25 +1,37 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { readFile } from 'node:fs/promises';
-import { basename, dirname, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolveWithinPackage } from './build';
-import { evaluateManifestSource } from './manifest-source';
 import type { PackageManifest } from './types';
+import type { SemanticValidationOptions, ValidationResult } from './validate';
+import { validateManifestObject } from './validate';
+
+/** Name of the manifest file in a package directory. */
+export const MANIFEST_FILE = 'manifest.json';
+
+export interface LoadedManifest extends ValidationResult {
+  /** The manifest. Present only when there are no errors. */
+  manifest?: PackageManifest;
+}
 
 /**
- * Reads the manifest a `manifest.ts` declares, without executing the module.
- *
- * See {@link evaluateManifestSource} for what a manifest module may contain.
- * @param manifestPath - Path to the `manifest.ts`.
- * @returns The manifest object.
+ * Reads and validates the `manifest.json` in a package directory.
+ * @param packageDir - The package directory.
+ * @param options - Optional validation options (e.g. registry versions).
+ * @returns The issues found, and the manifest when none of them is an error.
  */
-export async function loadManifest(manifestPath: string): Promise<PackageManifest> {
-  const abs = resolve(manifestPath);
-  resolveWithinPackage(dirname(abs), basename(abs), 'manifest');
-  const { manifest, issues } = evaluateManifestSource(await readFile(abs, 'utf8'), abs);
-  if (!manifest) {
-    const errors = issues.filter((issue) => issue.severity === 'error').map((issue) => `  ${issue.message}`);
-    throw new Error(`Manifest at ${abs} could not be read:\n${errors.join('\n')}`);
+export function loadManifest(packageDir: string, options?: SemanticValidationOptions): LoadedManifest {
+  const path = resolveWithinPackage(packageDir, MANIFEST_FILE, 'manifest');
+  if (!existsSync(path)) {
+    throw new Error(`No ${MANIFEST_FILE} found at ${path}`);
   }
-  return manifest;
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (err) {
+    const message = `${MANIFEST_FILE} is not valid JSON: ${(err as Error).message}`;
+    return { ok: false, issues: [{ severity: 'error', code: 'manifest-json', message }] };
+  }
+  const result = validateManifestObject(manifest, options);
+  return result.ok ? { ...result, manifest: manifest as PackageManifest } : result;
 }

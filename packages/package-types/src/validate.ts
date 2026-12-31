@@ -6,8 +6,9 @@ import {
   PROJECT_ADMIN_RESOURCE_TYPES,
   PROTECTED_RESOURCE_TYPES,
 } from './reserved-types';
+import { checkManifestSchema } from './schema';
 import type { BotAccessPolicy, BotAccessPolicyResource, ImplBot, PackageManifest } from './types';
-import { getImplBots, hasConsumerArtifacts } from './types';
+import { getImplBotRuntime, getImplBots, hasConsumerArtifacts } from './types';
 
 export interface ValidationIssue {
   severity: 'error' | 'warning';
@@ -155,19 +156,22 @@ function stemsAlign(fileStem: string, identifierStemValue: string): boolean {
 }
 
 /**
- * Validates the semantic invariants TypeScript cannot express on a loaded
- * manifest object: semver shape, major match, identifier uniqueness, runtime
- * matrix completeness, `delegatesTo`/`bindings` cross-references, consumer bot
- * access policies, env-constant key symmetry, strictly ascending `migrations`,
- * and (optionally) version uniqueness against the registry.
- * @param manifest - The loaded manifest object.
+ * Validates a manifest: first its fields against the schema, then what a schema
+ * cannot express, namely semver shape, major match, identifier uniqueness,
+ * `delegatesTo`/`bindings` cross-references, consumer bot access policies,
+ * env-constant key symmetry, strictly ascending `migrations`, and (optionally)
+ * version uniqueness against the registry.
+ * @param value - The parsed manifest.
  * @param options - Optional semantic-validation options (e.g. registry versions).
  * @returns The validation result with any issues found.
  */
-export function validateManifestObject(
-  manifest: PackageManifest,
-  options: SemanticValidationOptions = {}
-): ValidationResult {
+export function validateManifestObject(value: unknown, options: SemanticValidationOptions = {}): ValidationResult {
+  // The checks below rely on the types, so they only run on a manifest that has them.
+  const schemaIssues = checkManifestSchema(value);
+  if (schemaIssues.length > 0) {
+    return { ok: false, issues: schemaIssues };
+  }
+  const manifest = value as PackageManifest;
   const issues: ValidationIssue[] = [];
 
   checkIdentity(manifest, options, issues);
@@ -203,14 +207,8 @@ interface SemanticContext {
   linkedIdentifiers: Set<string>;
 }
 
-// schemaVersion, semver shape, major agreement, registry collision, package slug.
+// Semver shape, major agreement, registry collision, package slug.
 function checkIdentity(manifest: PackageManifest, options: SemanticValidationOptions, issues: ValidationIssue[]): void {
-  if (manifest.schemaVersion !== 1) {
-    issues.push(
-      err('schema-version', `Unsupported schemaVersion ${String(manifest.schemaVersion)}; only 1 is supported.`)
-    );
-  }
-
   const semver = parseSemver(manifest.version);
   if (!semver) {
     issues.push(err('version-semver', `version "${manifest.version}" is not valid semver.`, 'version'));
@@ -253,11 +251,6 @@ function checkData(manifest: PackageManifest, issues: ValidationIssue[]): void {
       )
     );
   }
-  for (const [i, path] of dataBundles.entries()) {
-    if (!path) {
-      issues.push(err('data-file-missing', 'data bundle entry is empty.', `artifacts.data.bundles[${i}]`));
-    }
-  }
 }
 
 // Indexes the impl bots and reports identifier problems. Runs before every other
@@ -274,10 +267,6 @@ function collectImplBots(manifest: PackageManifest, issues: ValidationIssue[]): 
 
   for (const [i, bot] of implBots.entries()) {
     const path = `artifacts.impl.bots[${i}]`;
-    if (!bot.identifier) {
-      issues.push(err('impl-identifier-missing', 'impl bot is missing an identifier.', path));
-      continue;
-    }
     if (implIdentifiers.has(bot.identifier)) {
       issues.push(err('impl-identifier-duplicate', `duplicate impl identifier "${bot.identifier}".`, path));
     }
@@ -299,25 +288,24 @@ function collectImplBots(manifest: PackageManifest, issues: ValidationIssue[]): 
   };
 }
 
-// Per-bot checks that do not depend on the consumer section: file path, runtime
-// matrix completeness, admin justification, and running as the caller.
+// Per-bot checks that do not depend on the consumer section: file name, having a
+// runtime, not asking for admin, and running as the caller.
 function checkImplBots(ctx: SemanticContext): void {
   for (const [i, bot] of ctx.implBots.entries()) {
-    if (!bot.identifier) {
-      continue;
-    }
     const path = `artifacts.impl.bots[${i}]`;
     checkImplBotFile(ctx, bot, path);
 
-    for (const env of TARGET_ENVS) {
-      if (!bot.runtime?.[env]) {
-        ctx.issues.push(
-          err('runtime-incomplete', `impl bot "${bot.identifier}" is missing runtime for "${env}".`, `${path}.runtime`)
-        );
-      }
+    if (!getImplBotRuntime(ctx.manifest, bot)) {
+      ctx.issues.push(
+        err(
+          'runtime-missing',
+          `impl bot "${bot.identifier}" has no runtime. Set artifacts.impl.runtime for every impl bot, or runtime on this one.`,
+          `${path}.runtime`
+        )
+      );
     }
     checkAdminReason(ctx.issues, bot, `impl bot "${bot.identifier}"`, `${path}.adminReason`);
-    // The type allows only true, but the CLI reads a manifest without type-checking it.
+    // The type allows only true, but the schema lets false through to this message.
     if ((bot.runAsUser as boolean | undefined) === false) {
       ctx.issues.push(
         err(
@@ -331,10 +319,6 @@ function checkImplBots(ctx: SemanticContext): void {
 }
 
 function checkImplBotFile(ctx: SemanticContext, bot: ImplBot, path: string): void {
-  if (!bot.file) {
-    ctx.issues.push(err('impl-file-missing', `impl bot "${bot.identifier}" is missing a file path.`, `${path}.file`));
-    return;
-  }
   // Skipped for linked bots: their identifier is the name callers already use,
   // chosen for the capability rather than for the module that implements it, so
   // a divergence from the file basename is the design and not drift.
@@ -510,15 +494,6 @@ function checkProxyBots(ctx: SemanticContext, consumer: ConsumerArtifacts, proxy
 }
 
 const READ_INTERACTIONS = new Set(['read', 'vread', 'history', 'search']);
-const POLICY_INTERACTIONS = new Set([...READ_INTERACTIONS, 'create', 'update', 'delete']);
-const POLICY_RESOURCE_FIELDS = new Set([
-  'resourceType',
-  'readonly',
-  'interaction',
-  'criteria',
-  'hiddenFields',
-  'readonlyFields',
-]);
 const ADMIN_RESOURCE_TYPES = new Set([...PROJECT_ADMIN_RESOURCE_TYPES, ...PROTECTED_RESOURCE_TYPES]);
 const DENIED_INSTALL_TYPES = new Set(DENIED_INSTALL_RESOURCE_TYPES);
 
@@ -551,10 +526,7 @@ function checkBotAccessPolicy(
       )
     );
   }
-  for (const key of Object.keys(policy).filter((k) => k !== 'resource')) {
-    ctx.issues.push(err('access-policy-field-unknown', `${label} accessPolicy has unsupported field "${key}".`, path));
-  }
-  if (!Array.isArray(policy.resource) || policy.resource.length === 0) {
+  if (policy.resource.length === 0) {
     ctx.issues.push(
       err('access-policy-empty', `${label} accessPolicy must list at least one resource.`, `${path}.resource`)
     );
@@ -584,13 +556,6 @@ function checkBotAccessPolicyResource(
   const refuse = (code: string, message: string): void => {
     ctx.issues.push(err(code, `${label} accessPolicy ${message}`, path));
   };
-  if (!type) {
-    refuse('access-policy-type-missing', 'has an entry without a resourceType.');
-    return;
-  }
-  for (const key of Object.keys(entry).filter((k) => !POLICY_RESOURCE_FIELDS.has(k))) {
-    refuse('access-policy-field-unknown', `entry for ${type} has unsupported field "${key}".`);
-  }
   if (type === '*') {
     refuse('access-policy-wildcard', 'may not use resourceType "*"; list each resource type the bot needs.');
   } else if (ADMIN_RESOURCE_TYPES.has(type)) {
@@ -603,9 +568,6 @@ function checkBotAccessPolicyResource(
       'access-policy-interaction-empty',
       `entry for ${type} has an empty interaction list, which grants nothing; list the interactions, or remove the entry.`
     );
-  }
-  for (const interaction of (entry.interaction ?? []).filter((x) => !POLICY_INTERACTIONS.has(x))) {
-    refuse('access-policy-interaction-unknown', `entry for ${type} has unknown interaction "${interaction}".`);
   }
   // A bot that can write Bots can change the code other bots run.
   if (type === 'Bot' && !isReadOnly(entry)) {
@@ -670,7 +632,7 @@ function checkClientApplications(
       );
     }
     names.add(ca.name);
-    if (!ca.bindings?.length) {
+    if (ca.bindings.length === 0) {
       ctx.issues.push(
         err(
           'client-without-binding',
@@ -814,9 +776,6 @@ function checkMigrations(manifest: PackageManifest, issues: ValidationIssue[]): 
           `migrations[${i}].version`
         )
       );
-    }
-    if (!m.file) {
-      issues.push(err('migration-file-missing', `migrations[${i}] is missing a file path.`, `migrations[${i}].file`));
     }
   }
   for (let i = 1; i < migrations.length; i++) {

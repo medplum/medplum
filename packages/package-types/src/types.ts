@@ -3,16 +3,10 @@
 import type { AccessPolicyResource, Bot, ClientApplication, OperationDefinition } from '@medplum/fhirtypes';
 
 /**
- * Marketplace package manifest types.
+ * Types of a marketplace package manifest, the `manifest.json` in a package directory.
  *
- * A package is authored as a TypeScript module exporting exactly one binding:
- *
- *   import type { PackageManifest } from '@medplum/package-types';
- *   export const manifest: PackageManifest = { ...literal... };
- *
- * The discriminated unions here encode invariants the build/validator would
- * otherwise have to enforce at runtime, so an invalid manifest is a compile
- * error before CI ever runs `medplum package validate`.
+ * `manifest.schema.json` describes the same fields for editors and for
+ * `medplum package validate`; `schema.test.ts` keeps the two in step.
  *
  * Fields that end up verbatim on a FHIR resource are derived from
  * `@medplum/fhirtypes` rather than redeclared, so the manifest cannot drift from
@@ -20,7 +14,7 @@ import type { AccessPolicyResource, Bot, ClientApplication, OperationDefinition 
  * identifiers, file paths, `delegatesTo` edges, admin grants — is declared here.
  */
 
-/** Deployment targets a single `manifest.ts` is compiled against. */
+/** Deployment targets a single `manifest.json` is compiled against. */
 export type TargetEnv = 'local' | 'staging' | 'production';
 
 /** Top-level package kind. Drives the shape of `artifacts`. */
@@ -45,8 +39,7 @@ export interface BotRuntime extends Pick<Bot, 'timeout'> {
 }
 
 /**
- * Per-env bot runtime matrix. `Record<TargetEnv, …>` forces every target to be
- * present, so a missing entry is a compile error (RFC §Environments).
+ * Per-env bot runtime matrix, with every target present.
  */
 export type BotRuntimeMatrix = Record<TargetEnv, BotRuntime>;
 
@@ -59,7 +52,7 @@ export type EnvConstants = Record<TargetEnv, Record<string, string>>;
 
 /**
  * Admin-grant discriminator, kept so a manifest that asks for admin fails
- * validation with a clear error instead of a type error.
+ * validation with an error that says why.
  *
  * Package bots never run with project-admin rights: the server issues their
  * tokens without admin, even for a caller or membership that has it. So
@@ -218,8 +211,8 @@ export type ImplBot = Pick<Bot, 'name' | 'description' | 'streamingEnabled'> & {
   runAsUser?: true;
   /** Path (relative to the package dir) to the compiled bot JS. */
   file: string;
-  /** Per-env runtime selection; all three targets required. */
-  runtime: BotRuntimeMatrix;
+  /** Per-env runtime selection. Replaces {@link ImplArtifacts.runtime} for this bot. */
+  runtime?: BotRuntimeMatrix;
   /**
    * Declares the bot has no customer-facing entry point on purpose — it is only
    * ever invoked by other bots in the package. Without this, the validator
@@ -249,6 +242,8 @@ export interface ConsumerArtifacts {
 
 /** Impl-project (published, additive) artifacts. */
 export interface ImplArtifacts {
+  /** Runtime of every impl bot that does not set its own. */
+  runtime?: BotRuntimeMatrix;
   bots: ImplBot[];
 }
 
@@ -267,14 +262,6 @@ export interface DataArtifacts {
    * idempotent; the build adds the package install tag and nothing else.
    */
   bundles: string[];
-  /**
-   * Reserved. `$install` reads the release's content as a single FHIR Bundle, so
-   * there is nothing on the server that would stream an NDJSON payload — a
-   * declared value would validate, publish, and then never be applied. Typed as
-   * `never` so declaring one is a compile error rather than a silent no-op.
-   * Becomes `string[]` when the asset-import engine lands.
-   */
-  ndjson?: never;
 }
 
 /** Artifacts for `bot-integration` / `mixed` packages. */
@@ -328,15 +315,6 @@ export interface Hooks {
    * `OperationOutcome` it returns is the result of the install.
    */
   postInstall?: string;
-  /**
-   * Reserved. `$uninstall` does not exist yet, so there is nothing to carry a
-   * teardown hook to the server and nothing to invoke it — a declared value would
-   * validate, publish, and then never run, which is worse than not being offered.
-   * Typed as `never` so declaring one is a compile error instead of a silent no-op.
-   * Becomes `string` when the uninstall operation lands, alongside the
-   * `PackageRelease` extension it needs.
-   */
-  preUninstall?: never;
 }
 
 /**
@@ -353,6 +331,8 @@ export interface MigrationRef {
 
 /** Fields common to every package type. */
 export interface PackageManifestBase {
+  /** Path or URL of the JSON Schema, for editors. */
+  $schema?: string;
   /** Manifest grammar version. Only `1` in v1. */
   schemaVersion: 1;
   /** Package identifier value → `Package.identifier`. */
@@ -371,11 +351,6 @@ export interface PackageManifestBase {
   envConstants?: EnvConstants;
   hooks?: Hooks;
   migrations?: MigrationRef[];
-  /**
-   * Library extraction is deferred. Schema v1 accepts only `undefined`;
-   * specifying a value is a compile error.
-   */
-  library?: undefined;
 }
 
 /**
@@ -386,19 +361,6 @@ export interface PackageManifestBase {
 export type PackageManifest =
   | (PackageManifestBase & { type: 'bot-integration' | 'mixed'; artifacts: BotIntegrationArtifacts })
   | (PackageManifestBase & { type: 'reference-data'; artifacts: ReferenceDataArtifacts });
-
-/**
- * `const`-inferring identity helper. Authoring with `defineManifest({ … })`
- * preserves literal types (so tooling/tests can read the exact impl identifier
- * union), while `const manifest: PackageManifest = { … }` remains valid. Cross-
- * reference integrity (`delegatesTo` → impl identifier, ClientApp `bindings` →
- * webhook bot identifier) is enforced by the validator at build time.
- * @param manifest - The package manifest literal.
- * @returns The same manifest, with literal types preserved.
- */
-export function defineManifest<const M extends PackageManifest>(manifest: M): M {
-  return manifest;
-}
 
 /**
  * Narrows a manifest to one that carries a consumer contract.
@@ -418,6 +380,16 @@ export function hasConsumerArtifacts(
  */
 export function getImplBots(manifest: PackageManifest): ImplBot[] {
   return manifest.artifacts.impl?.bots ?? [];
+}
+
+/**
+ * Returns the runtime an impl bot is published with: its own, or else the package's default.
+ * @param manifest - The package manifest.
+ * @param bot - One of its impl bots.
+ * @returns The runtime matrix, or undefined if neither is set, which fails validation.
+ */
+export function getImplBotRuntime(manifest: PackageManifest, bot: ImplBot): BotRuntimeMatrix | undefined {
+  return bot.runtime ?? manifest.artifacts.impl?.runtime;
 }
 
 /**

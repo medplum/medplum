@@ -42,7 +42,7 @@ import { existsSync, readFileSync } from 'node:fs';
 /**
  * Marketplace package publisher.
  *
- * Compiles a package `manifest.ts` with `@medplum/package-types` and pushes the
+ * Compiles a package `manifest.json` with `@medplum/package-types` and pushes the
  * result to a Medplum server, following the shared-impl topology:
  *
  *   1. Validate + build the manifest for the target env (pure; no network).

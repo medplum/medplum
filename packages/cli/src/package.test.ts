@@ -10,12 +10,11 @@ import {
 } from '@medplum/core';
 import type { Binary, Bot, Bundle, Package, Project, ProjectMembership } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
-import type { PackageManifest } from '@medplum/package-types';
-import { evaluateManifestSource } from '@medplum/package-types';
+import type { BotAccessPolicy, ImplBot, PackageManifest } from '@medplum/package-types';
 import type * as ChildProcess from 'node:child_process';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Mock, MockInstance } from 'vitest';
@@ -30,55 +29,52 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...actual, execFileSync: vi.fn(actual.execFileSync) };
 });
 
+const RUNTIME = {
+  local: { runtimeVersion: 'vmcontext' },
+  staging: { runtimeVersion: 'awslambda', timeout: 30 },
+  production: { runtimeVersion: 'awslambda', timeout: 60 },
+} as const;
+
 interface ManifestOverrides {
   version?: string;
   delegatesTo?: string;
-  sideEffect?: boolean;
-  /** Source text of the webhook bot's `accessPolicy`. */
-  accessPolicy?: string;
+  /** The webhook bot's `accessPolicy`. */
+  accessPolicy?: BotAccessPolicy;
   /** Adds a second impl bot, `demo-helper`, after `demo-impl`. */
   helperBot?: boolean;
 }
 
-function manifestSource(overrides: ManifestOverrides = {}): string {
-  const { version = '1.2.3', delegatesTo = 'demo-impl', sideEffect = false, accessPolicy, helperBot } = overrides;
-  const policy = accessPolicy ? `, accessPolicy: ${accessPolicy}` : '';
-  const runtime = `{
-      local: { runtimeVersion: 'vmcontext' },
-      staging: { runtimeVersion: 'awslambda', timeout: 30 },
-      production: { runtimeVersion: 'awslambda', timeout: 60 },
-    }`;
-  const helper = helperBot
-    ? `, { identifier: 'demo-helper', file: 'dist/bots/demo-helper.js', internal: true, runtime: ${runtime} }`
-    : '';
-  return `import type { PackageManifest } from '@medplum/package-types';
-${sideEffect ? "console.log('side effect');\n" : ''}export const manifest: PackageManifest = {
-  schemaVersion: 1,
-  package: 'demo',
-  displayName: 'Demo',
-  vendor: 'Acme',
-  version: '${version}',
-  majorVersion: 1,
-  type: 'bot-integration',
-  channel: 'stable',
-  compatibility: { minMedplumVersion: '5.1.7' },
-  configQuestionnaire: './config-questionnaire.json',
-  artifacts: {
-    consumer: {
-      webhookBots: [{ identifier: 'demo-webhook', delegatesTo: '${delegatesTo}', runAsUser: false${policy} }],
+function demoManifest(overrides: ManifestOverrides = {}): PackageManifest {
+  const { version = '1.2.3', delegatesTo = 'demo-impl', accessPolicy, helperBot } = overrides;
+  const bots: ImplBot[] = [{ identifier: 'demo-impl', file: 'dist/bots/demo-impl.js', runtime: RUNTIME }];
+  if (helperBot) {
+    bots.push({ identifier: 'demo-helper', file: 'dist/bots/demo-helper.js', internal: true, runtime: RUNTIME });
+  }
+  return {
+    schemaVersion: 1,
+    package: 'demo',
+    displayName: 'Demo',
+    vendor: 'Acme',
+    version,
+    majorVersion: 1,
+    type: 'bot-integration',
+    channel: 'stable',
+    compatibility: { minMedplumVersion: '5.1.7' },
+    configQuestionnaire: './config-questionnaire.json',
+    artifacts: {
+      consumer: {
+        webhookBots: [
+          { identifier: 'demo-webhook', delegatesTo, runAsUser: false, ...(accessPolicy ? { accessPolicy } : {}) },
+        ],
+      },
+      impl: { bots },
     },
-    impl: {
-      bots: [{ identifier: 'demo-impl', file: 'dist/bots/demo-impl.js', runtime: ${runtime} }${helper}],
-    },
-  },
-};
-`;
+  };
 }
 
 // A `reference-data` package: data is the deliverable, so there is no consumer
 // bot surface and no impl project for the publisher to create.
-const DATA_ONLY_MANIFEST = `import type { PackageManifest } from '@medplum/package-types';
-export const manifest: PackageManifest = {
+const DATA_ONLY_MANIFEST: PackageManifest = {
   schemaVersion: 1,
   package: 'demo-data',
   displayName: 'Demo Data',
@@ -92,7 +88,6 @@ export const manifest: PackageManifest = {
     data: { bundles: ['./data/seed.json'] },
   },
 };
-`;
 
 describe('CLI Marketplace packages', () => {
   let medplum: MockClient;
@@ -115,7 +110,7 @@ describe('CLI Marketplace packages', () => {
 
     packageDir = mkdtempSync(join(tmpdir(), 'medplum-cli-package-'));
     mkdirSync(join(packageDir, 'dist', 'bots'), { recursive: true });
-    writeFileSync(join(packageDir, 'manifest.ts'), manifestSource());
+    writeManifest(demoManifest());
     writeFileSync(join(packageDir, 'dist', 'bots', 'demo-impl.js'), 'exports.handler = async () => undefined;\n');
     writeFileSync(
       join(packageDir, 'config-questionnaire.json'),
@@ -132,6 +127,10 @@ describe('CLI Marketplace packages', () => {
     vi.unstubAllEnvs();
     rmSync(packageDir, { recursive: true, force: true });
   });
+
+  function writeManifest(manifest: PackageManifest): void {
+    writeFileSync(join(packageDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  }
 
   function logged(): string {
     return (console.log as unknown as Mock).mock.calls.map((c) => String(c[0])).join('\n');
@@ -179,22 +178,30 @@ describe('CLI Marketplace packages', () => {
     });
 
     test('fails a manifest whose delegatesTo names no impl bot', async () => {
-      writeFileSync(join(packageDir, 'manifest.ts'), manifestSource({ delegatesTo: 'typo-impl' }));
+      writeManifest(demoManifest({ delegatesTo: 'typo-impl' }));
       await expect(main(['node', 'index.js', 'package', 'validate', packageDir])).rejects.toThrow(
         'Process exited with exit code 1'
       );
       expect(logged()).toContain('delegates-to-unknown');
     });
 
-    test('refuses a manifest with a top-level side effect', async () => {
-      // The manifest is read statically and never executed, so the statement is
-      // reported rather than run.
-      writeFileSync(join(packageDir, 'manifest.ts'), manifestSource({ sideEffect: true }));
+    test('names a misspelled field and where it is', async () => {
+      const manifest = demoManifest() as any;
+      manifest.artifacts.impl.bots[0].streamingEnabeld = true;
+      writeManifest(manifest);
       await expect(main(['node', 'index.js', 'package', 'validate', packageDir])).rejects.toThrow(
         'Process exited with exit code 1'
       );
-      expect(logged()).toContain('disallowed-statement');
-      expect(processError).toHaveBeenCalledWith(expect.stringContaining('could not be read as a declarative manifest'));
+      expect(logged()).toContain('artifacts.impl.bots[0] has an unknown field "streamingEnabeld"');
+      expect(logged()).toContain('FAIL — 1 error(s), 0 warning(s)');
+    });
+
+    test('reports a manifest that is not valid JSON', async () => {
+      writeFileSync(join(packageDir, 'manifest.json'), '{ schemaVersion: 1 }');
+      await expect(main(['node', 'index.js', 'package', 'validate', packageDir])).rejects.toThrow(
+        'Process exited with exit code 1'
+      );
+      expect(logged()).toContain('[manifest-json]');
     });
 
     test('flags a version already present in the registry', async () => {
@@ -204,11 +211,11 @@ describe('CLI Marketplace packages', () => {
       expect(logged()).toContain('version-not-unique');
     });
 
-    test('refuses a manifest.ts that links outside the package', async () => {
+    test('refuses a manifest.json that links outside the package', async () => {
       const outside = mkdtempSync(join(tmpdir(), 'medplum-cli-outside-'));
-      writeFileSync(join(outside, 'manifest.ts'), manifestSource());
-      rmSync(join(packageDir, 'manifest.ts'));
-      symlinkSync(join(outside, 'manifest.ts'), join(packageDir, 'manifest.ts'));
+      writeFileSync(join(outside, 'manifest.json'), JSON.stringify(demoManifest()));
+      rmSync(join(packageDir, 'manifest.json'));
+      symlinkSync(join(outside, 'manifest.json'), join(packageDir, 'manifest.json'));
 
       await expect(main(['node', 'index.js', 'package', 'validate', packageDir])).rejects.toThrow(
         'Process exited with exit code 1'
@@ -222,7 +229,7 @@ describe('CLI Marketplace packages', () => {
       await expect(main(['node', 'index.js', 'package', 'validate', empty])).rejects.toThrow(
         'Process exited with exit code 1'
       );
-      expect(processError).toHaveBeenCalledWith(expect.stringContaining('No manifest.ts found'));
+      expect(processError).toHaveBeenCalledWith(expect.stringContaining('No manifest.json found'));
       rmSync(empty, { recursive: true, force: true });
     });
   });
@@ -284,7 +291,7 @@ describe('CLI Marketplace packages', () => {
     test.each([...projectAdminResourceTypes, ...protectedResourceTypes])(
       'refuses a data bundle that writes %s',
       async (resourceType) => {
-        writeFileSync(join(packageDir, 'manifest.ts'), DATA_ONLY_MANIFEST);
+        writeManifest(DATA_ONLY_MANIFEST);
         mkdirSync(join(packageDir, 'data'));
         writeFileSync(
           join(packageDir, 'data', 'seed.json'),
@@ -305,7 +312,7 @@ describe('CLI Marketplace packages', () => {
     );
 
     test('refuses to build a manifest that fails validation', async () => {
-      writeFileSync(join(packageDir, 'manifest.ts'), manifestSource({ delegatesTo: 'typo-impl' }));
+      writeManifest(demoManifest({ delegatesTo: 'typo-impl' }));
       await expect(main(['node', 'index.js', 'package', 'build', packageDir])).rejects.toThrow(
         'Process exited with exit code 1'
       );
@@ -378,30 +385,11 @@ describe('CLI Marketplace packages', () => {
     }
 
     test('publishPackage refuses a manifest that fails validation, for harnesses that call it directly', async () => {
-      const source = manifestSource({ accessPolicy: "{ resource: [{ resourceType: 'Subscription' }] }" });
-      const { manifest } = evaluateManifestSource(source, join(packageDir, 'manifest.ts'));
-      await expect(
-        publishPackage(medplum, manifest as PackageManifest, packageDir, 'staging', { force: false })
-      ).rejects.toThrow('[access-policy-refused-type]');
+      const manifest = demoManifest({ accessPolicy: { resource: [{ resourceType: 'Subscription' }] } });
+      await expect(publishPackage(medplum, manifest, packageDir, 'staging', { force: false })).rejects.toThrow(
+        '[access-policy-refused-type]'
+      );
       expect(await medplum.searchResources('Package')).toHaveLength(0);
-    });
-
-    test('never runs manifest code, even with --apply', async () => {
-      const marker = join(packageDir, 'payload-ran');
-      const payload = `require('node:fs').writeFileSync(${JSON.stringify(marker)}, process.env.MEDPLUM_CLIENT_SECRET ?? '')`;
-      writeFileSync(join(packageDir, 'payload.ts'), `${payload};\n`);
-      writeFileSync(
-        join(packageDir, 'manifest.ts'),
-        `export * from './payload';\nexport default (() => { ${payload}; return {}; })();\n`
-      );
-      vi.stubEnv('MEDPLUM_CLIENT_SECRET', 'publisher-secret');
-
-      await expect(main(['node', 'index.js', 'package', 'publish', packageDir, '--apply'])).rejects.toThrow(
-        'Process exited with exit code 1'
-      );
-      expect(logged()).toContain('non-type-export');
-      expect(existsSync(marker)).toBe(false);
-      expect(createMedplumClient).not.toHaveBeenCalled();
     });
 
     test('is a dry run without --apply', async () => {
@@ -465,7 +453,7 @@ describe('CLI Marketplace packages', () => {
       expect(pkg.status).toBe('active');
       await medplum.updateResource<Package>({ ...pkg, status: 'end-of-life' });
 
-      writeFileSync(join(packageDir, 'manifest.ts'), manifestSource({ version: '1.2.4' }));
+      writeManifest(demoManifest({ version: '1.2.4' }));
       await main(['node', 'index.js', 'package', 'publish', packageDir, '--apply']);
 
       expect((await medplum.readResource('Package', pkg.id)).status).toBe('end-of-life');
@@ -511,22 +499,29 @@ describe('CLI Marketplace packages', () => {
         },
       ],
       ['the setup bot', (m) => (m.hooks = { postInstall: 'demo-impl' })],
-      ['an impl bot’s timeout', (m) => (m.artifacts.impl.bots[0].runtime.staging.timeout = 31)],
+      [
+        'an impl bot’s timeout',
+        (m) =>
+          (m.artifacts.impl.bots[0].runtime = { ...RUNTIME, staging: { runtimeVersion: 'awslambda', timeout: 31 } }),
+      ],
       ['an impl bot’s streamingEnabled', (m) => (m.artifacts.impl.bots[0].streamingEnabled = false)],
-      ['an impl bot’s runtimeVersion', (m) => (m.artifacts.impl.bots[0].runtime.staging.runtimeVersion = 'vmcontext')],
+      [
+        'an impl bot’s runtimeVersion',
+        (m) =>
+          (m.artifacts.impl.bots[0].runtime = { ...RUNTIME, staging: { runtimeVersion: 'vmcontext', timeout: 30 } }),
+      ],
     ])('changes the artifact digest with %s', async (_, change) => {
-      const { manifest } = evaluateManifestSource(manifestSource());
+      const manifest = demoManifest();
       const changed = structuredClone<any>(manifest);
       change(changed);
       const options = { force: true };
-      const before = await publishPackage(medplum, manifest as PackageManifest, packageDir, 'staging', options);
+      const before = await publishPackage(medplum, manifest, packageDir, 'staging', options);
       const after = await publishPackage(medplum, changed, packageDir, 'staging', options);
       expect(after.artifactDigest).not.toBe(before.artifactDigest);
     });
 
     test('changes the artifact digest with the target', async () => {
       // A data-only package has no bot runtime to tell its targets apart.
-      const { manifest } = evaluateManifestSource(DATA_ONLY_MANIFEST);
       mkdirSync(join(packageDir, 'data'));
       writeFileSync(
         join(packageDir, 'data', 'seed.json'),
@@ -534,7 +529,7 @@ describe('CLI Marketplace packages', () => {
       );
       const digests = new Set<string | undefined>();
       for (const target of ['staging', 'production'] as const) {
-        const summary = await publishPackage(medplum, manifest as PackageManifest, packageDir, target, { force: true });
+        const summary = await publishPackage(medplum, DATA_ONLY_MANIFEST, packageDir, target, { force: true });
         digests.add(summary.artifactDigest);
       }
       expect(digests.size).toBe(2);
@@ -623,13 +618,14 @@ describe('CLI Marketplace packages', () => {
     });
 
     test('puts a declared bot access policy on the release for the installer to read', async () => {
-      writeFileSync(
-        join(packageDir, 'manifest.ts'),
-        manifestSource({
-          accessPolicy: `{ resource: [
-            { resourceType: 'Patient', interaction: ['read', 'search'], criteria: 'Patient?_tag=demo' },
-            { resourceType: 'Bot', readonly: true },
-          ] }`,
+      writeManifest(
+        demoManifest({
+          accessPolicy: {
+            resource: [
+              { resourceType: 'Patient', interaction: ['read', 'search'], criteria: 'Patient?_tag=demo' },
+              { resourceType: 'Bot', readonly: true },
+            ],
+          },
         })
       );
 
@@ -695,7 +691,7 @@ describe('CLI Marketplace packages', () => {
     });
 
     test('creates no impl project for a data-only package', async () => {
-      writeFileSync(join(packageDir, 'manifest.ts'), DATA_ONLY_MANIFEST);
+      writeManifest(DATA_ONLY_MANIFEST);
       mkdirSync(join(packageDir, 'data'), { recursive: true });
       writeFileSync(
         join(packageDir, 'data', 'seed.json'),
@@ -862,7 +858,7 @@ describe('CLI Marketplace packages', () => {
       });
 
       test('refuses before deploying any impl bot when a later one is already published', async () => {
-        writeFileSync(join(packageDir, 'manifest.ts'), manifestSource({ helperBot: true }));
+        writeManifest(demoManifest({ helperBot: true }));
         writeFileSync(join(packageDir, 'dist', 'bots', 'demo-helper.js'), 'exports.handler = async () => undefined;\n');
         const project = await implProject();
         const publishedBot = await medplum.createResource<Bot>({
