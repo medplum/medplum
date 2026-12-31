@@ -748,7 +748,7 @@ export class Hl7Field {
    * @returns The string value of the specified component.
    */
   getComponent(component: number, subcomponent?: number, repetition = 0): string {
-    let value = this.components[repetition][component - 1] ?? '';
+    let value = this.components[repetition]?.[component - 1] ?? '';
 
     if (subcomponent !== undefined) {
       value = value.split(this.context.subcomponentSeparator)[subcomponent] ?? '';

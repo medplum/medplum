@@ -323,6 +323,8 @@ OBX|9|ST|TR_EXPECTEDVALUES^TR_EXPECTEDVALUES^99ROC^S_OTHER^Other·Supplemental^I
     expect(obx.getComponent(18, 1, 0, 1)).toStrictEqual('2037-06');
     expect(obx.getComponent(18, 2, 0, 0)).toStrictEqual('ROCHE');
     expect(obx.getComponent(18, 2, 0, 1)).toStrictEqual('ROCHE');
+    expect(obx.getField(18).getComponent(1, undefined, 3)).toStrictEqual('');
+    expect(obx.getComponent(18, 2, 0, 3)).toStrictEqual('');
   });
 
   test('MSH segment replacement rules', () => {
