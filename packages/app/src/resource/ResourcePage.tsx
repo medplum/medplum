@@ -4,6 +4,7 @@ import { Button, Paper, ScrollArea, Title } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
 import { getReferenceString, isGone, isOk, normalizeErrorString } from '@medplum/core';
 import type { Resource, ResourceType, ServiceRequest } from '@medplum/fhirtypes';
+import type { TabDefinition } from '@medplum/react';
 import {
   Document,
   InfoBarSkeleton,
@@ -25,7 +26,7 @@ import { cleanResource } from './utils';
 
 const MEMBERSHIP_PROFILE_TYPES = ['Bot', 'ClientApplication', 'Patient', 'Practitioner', 'RelatedPerson'];
 
-function getTabs(resourceType: string, options: { isAdmin: boolean }): string[] {
+function getTabs(resourceType: string, options: { isAdmin: boolean; isSuperAdmin: boolean }): TabDefinition[] {
   const result = ['Timeline'];
 
   if (resourceType === 'Bot') {
@@ -80,7 +81,16 @@ function getTabs(resourceType: string, options: { isAdmin: boolean }): string[] 
     result.push('Accounts', 'Export');
   }
 
-  return result;
+  const tabs: TabDefinition[] = [];
+  for (const label of result) {
+    tabs.push({ label, value: label.toLowerCase() });
+  }
+
+  if (options.isSuperAdmin && resourceType === 'Project') {
+    tabs.push({ label: 'Security Health Check (Alpha)', value: 'security' });
+  }
+
+  return tabs;
 }
 
 export function ResourcePage(): JSX.Element | null {
@@ -90,8 +100,9 @@ export function ResourcePage(): JSX.Element | null {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshKey makes a new reference so useResource reads it again
   const reference = useMemo(() => ({ reference: resourceType + '/' + id }), [resourceType, id, refreshKey]);
   const [value, { outcome }] = useResource(reference);
-  const isAdmin = medplum.isProjectAdmin() || medplum.isSuperAdmin();
-  const tabs = getTabs(resourceType, { isAdmin });
+  const isSuperAdmin = medplum.isSuperAdmin();
+  const isAdmin = medplum.isProjectAdmin() || isSuperAdmin;
+  const tabs = getTabs(resourceType, { isAdmin, isSuperAdmin });
 
   async function restoreResource(): Promise<void> {
     const historyBundle = await medplum.readHistory(resourceType, id);

@@ -41,9 +41,10 @@ export interface SecurityCheckState {
 /**
  * Loads the project's memberships, access policies, staff users and clients, runs the security checks,
  * and saves each result as a report.
+ * @param projectId - The project to check.
  * @returns The loading state, findings, admin and client lists, and a reload callback.
  */
-export function useSecurityCheckData(): SecurityCheckState {
+export function useSecurityCheckData(projectId: string): SecurityCheckState {
   const medplum = useMedplum();
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<SecurityCheckResult>();
@@ -52,7 +53,7 @@ export function useSecurityCheckData(): SecurityCheckState {
 
   useEffect(() => {
     let cancelled = false;
-    loadOrRunSecurityCheck(medplum, runCount === 0)
+    loadOrRunSecurityCheck(medplum, projectId, runCount === 0)
       .then(async ({ result: r, saved }) => {
         if (cancelled) {
           return;
@@ -60,7 +61,7 @@ export function useSecurityCheckData(): SecurityCheckState {
         setResult(r);
         setLoading(false);
         if (!saved) {
-          await saveSecurityReport(medplum, r).catch(console.error);
+          await saveSecurityReport(medplum, projectId, r).catch(console.error);
         }
       })
       .catch((err) => {
@@ -72,7 +73,7 @@ export function useSecurityCheckData(): SecurityCheckState {
     return () => {
       cancelled = true;
     };
-  }, [medplum, runCount]);
+  }, [medplum, projectId, runCount]);
 
   const reload = useCallback(() => {
     setLoading(true);
@@ -86,15 +87,17 @@ export function useSecurityCheckData(): SecurityCheckState {
 /**
  * Returns the last saved report when `preferSaved` is set and one exists, otherwise runs a new check.
  * @param medplum - The Medplum client.
+ * @param projectId - The project to check.
  * @param preferSaved - Whether to load the last saved report instead of running a new check.
  * @returns The result, and whether it came from a saved report.
  */
 async function loadOrRunSecurityCheck(
   medplum: MedplumClient,
+  projectId: string,
   preferSaved: boolean
 ): Promise<{ result: SecurityCheckResult; saved: boolean }> {
   if (preferSaved) {
-    const saved = await loadLatestSecurityReport(medplum).catch((err) => {
+    const saved = await loadLatestSecurityReport(medplum, projectId).catch((err) => {
       console.error(err);
       return undefined;
     });
@@ -102,13 +105,14 @@ async function loadOrRunSecurityCheck(
       return { result: saved, saved: true };
     }
   }
-  return { result: await runSecurityCheck(medplum), saved: false };
+  return { result: await runSecurityCheck(medplum, projectId), saved: false };
 }
 
-async function runSecurityCheck(medplum: MedplumClient): Promise<SecurityCheckResult> {
-  const projectId = getProjectId(medplum);
+async function runSecurityCheck(medplum: MedplumClient, projectId: string): Promise<SecurityCheckResult> {
+  const isCurrentProject = projectId === getProjectId(medplum);
+  // The admin endpoint returns the current project whichever ID is requested
   const [projectResult, projectResource, otherMemberships, projectPolicies, clients, bots] = await Promise.all([
-    medplum.get<{ project: Project }>(`admin/projects/${projectId}`, NO_CACHE),
+    isCurrentProject ? medplum.get<{ project: Project }>(`admin/projects/${projectId}`, NO_CACHE) : undefined,
     medplum.readResource('Project', projectId, NO_CACHE),
     searchAll(medplum, 'ProjectMembership', { project: `Project/${projectId}`, 'profile-type:not': 'Patient' }),
     searchAll(medplum, 'AccessPolicy', { _project: projectId }),
@@ -134,7 +138,7 @@ async function runSecurityCheck(medplum: MedplumClient): Promise<SecurityCheckRe
   const linkedPolicies = await searchByIds(medplum, 'AccessPolicy', getMissingPolicyIds(memberships, projectPolicies));
 
   const input: SecurityCheckInput = {
-    project: projectResult.project,
+    project: projectResult?.project ?? projectResource,
     memberships,
     accessPolicies: [...projectPolicies, ...linkedPolicies],
     users,
@@ -142,11 +146,28 @@ async function runSecurityCheck(medplum: MedplumClient): Promise<SecurityCheckRe
     names: getProfileNames(memberships, clients, bots, users),
     now: new Date(),
   };
-  return {
+  const result: SecurityCheckResult = {
     checkedAt: input.now,
     findings: analyzeProjectSecurity(input),
     admins: listAdmins(memberships, projectResource.owner, input.names),
     clients: listClients(input),
+  };
+  return isCurrentProject ? result : linkToResourcePages(result, projectId);
+}
+
+// The /admin pages only show the current project
+function linkToResourcePages(result: SecurityCheckResult, projectId: string): SecurityCheckResult {
+  const adminPages: Record<string, string> = {
+    '/admin/users': `/ProjectMembership?project=Project/${projectId}`,
+    '/admin/settings': `/Project/${projectId}/edit`,
+  };
+  const replaceLink = (link: string): string =>
+    adminPages[link] ?? link.replace(/^\/admin\/(users|clients|bots)\//, '/ProjectMembership/');
+  return {
+    ...result,
+    findings: result.findings.map((f) => ({ ...f, link: f.link && replaceLink(f.link) })),
+    admins: result.admins.map((a) => ({ ...a, link: replaceLink(a.link) })),
+    clients: result.clients.map((c) => ({ ...c, link: replaceLink(c.link) })),
   };
 }
 

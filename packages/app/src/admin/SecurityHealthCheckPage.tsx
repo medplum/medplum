@@ -15,11 +15,12 @@ import {
   Title,
 } from '@mantine/core';
 import { formatDateTime } from '@medplum/core';
-import { ReferenceDisplay } from '@medplum/react';
+import { ReferenceDisplay, useMedplum } from '@medplum/react';
 import { IconRefresh, IconShieldCheck } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import { getProjectId } from '../utils';
 import type { AdminEntry, ClientEntry, SecurityFinding, SecuritySeverity } from './security/checks';
 import { isAdminFinding, SECRET_MAX_AGE_DAYS, SEVERITY_ORDER } from './security/checks';
 import { useSecurityCheckData } from './security/useSecurityCheckData';
@@ -38,8 +39,14 @@ const SEVERITY_LABELS: Record<SecuritySeverity, string> = {
   low: 'Low',
 };
 
-export function SecurityHealthCheckPage(): JSX.Element {
-  const { loading, result, error, reload } = useSecurityCheckData();
+/** `projectId` defaults to the current project. */
+export interface SecurityHealthCheckPageProps {
+  readonly projectId?: string;
+}
+
+export function SecurityHealthCheckPage(props: SecurityHealthCheckPageProps): JSX.Element {
+  const medplum = useMedplum();
+  const { loading, result, error, reload } = useSecurityCheckData(props.projectId ?? getProjectId(medplum));
 
   return (
     <Stack>

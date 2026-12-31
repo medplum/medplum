@@ -2,13 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient, WithId } from '@medplum/core';
 import { createReference, generateId } from '@medplum/core';
-import type { DocumentReference, Practitioner, Reference } from '@medplum/fhirtypes';
+import type { DocumentReference, Identifier, Practitioner, Reference } from '@medplum/fhirtypes';
 import { getProjectId } from '../../utils';
 import type { AdminEntry, ClientEntry, SecurityFinding } from './checks';
 import type { SecurityCheckResult } from './useSecurityCheckData';
 
 export const SECURITY_REPORT_TYPE_TEXT = 'Security health check report';
 export const SECURITY_REPORT_IDENTIFIER_SYSTEM = 'https://medplum.com/fhir/security-health-check-report';
+
+/** For reports on a project other than the current one. The identifier value is the checked project's ID. */
+export const OTHER_PROJECT_SECURITY_REPORT_IDENTIFIER_SYSTEM =
+  'https://medplum.com/fhir/other-project-security-health-check-report';
 
 /**
  * Contents of a saved report's JSON attachment.
@@ -22,17 +26,20 @@ interface SavedSecurityReport {
 
 /**
  * Saves a snapshot of a security health check as a DocumentReference with a JSON attachment.
- * The attachment Binary uses the Project as its security context, so only members who can read the Project can read it.
+ * The attachment Binary uses the checked Project as its security context, so only members who can read that Project
+ * can read it. The server skips this check for super admins.
  * The DocumentReference holds no findings, because its readers are not limited the same way.
+ * It is saved in the current project, even when another project was checked.
  * @param medplum - The Medplum client.
+ * @param projectId - The checked project.
  * @param result - The security check result shown on the page.
  * @returns The created DocumentReference.
  */
 export async function saveSecurityReport(
   medplum: MedplumClient,
+  projectId: string,
   result: SecurityCheckResult
 ): Promise<WithId<DocumentReference>> {
-  const projectId = getProjectId(medplum);
   const profile = medplum.getProfile();
   const author = profile ? (createReference(profile) as Reference<Practitioner>) : undefined;
   const savedAt = new Date().toISOString();
@@ -59,7 +66,7 @@ export async function saveSecurityReport(
   return medplum.createResource<DocumentReference>({
     resourceType: 'DocumentReference',
     status: 'current',
-    identifier: [{ system: SECURITY_REPORT_IDENTIFIER_SYSTEM, value: generateId() }],
+    identifier: [getReportIdentifier(medplum, projectId)],
     type: { text: SECURITY_REPORT_TYPE_TEXT },
     date: savedAt,
     author: author ? [author] : undefined,
@@ -68,14 +75,23 @@ export async function saveSecurityReport(
 }
 
 /**
- * Loads the most recently saved security health check report for the current project.
+ * Loads the most recently saved security health check report for a project.
  * @param medplum - The Medplum client.
+ * @param projectId - The checked project.
  * @returns The saved result, or undefined when no report has been saved.
  */
-export async function loadLatestSecurityReport(medplum: MedplumClient): Promise<SecurityCheckResult | undefined> {
+export async function loadLatestSecurityReport(
+  medplum: MedplumClient,
+  projectId: string
+): Promise<SecurityCheckResult | undefined> {
+  const currentProjectId = getProjectId(medplum);
+  const identifier =
+    projectId === currentProjectId
+      ? `${SECURITY_REPORT_IDENTIFIER_SYSTEM}|`
+      : `${OTHER_PROJECT_SECURITY_REPORT_IDENTIFIER_SYSTEM}|${projectId}`;
   const doc = await medplum.searchOne(
     'DocumentReference',
-    { identifier: `${SECURITY_REPORT_IDENTIFIER_SYSTEM}|`, _project: getProjectId(medplum), _sort: '-date' },
+    { identifier, _project: currentProjectId, _sort: '-date' },
     { cache: 'no-cache' }
   );
   const url = doc?.content[0]?.attachment.url;
@@ -90,4 +106,10 @@ export async function loadLatestSecurityReport(medplum: MedplumClient): Promise<
     clients: report.clients,
     admins: report.admins,
   };
+}
+
+function getReportIdentifier(medplum: MedplumClient, projectId: string): Identifier {
+  return projectId === getProjectId(medplum)
+    ? { system: SECURITY_REPORT_IDENTIFIER_SYSTEM, value: generateId() }
+    : { system: OTHER_PROJECT_SECURITY_REPORT_IDENTIFIER_SYSTEM, value: projectId };
 }

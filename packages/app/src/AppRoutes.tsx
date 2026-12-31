@@ -53,6 +53,7 @@ import { JsonPage } from './resource/JsonPage';
 import { MembershipPage } from './resource/MembershipPage';
 import { PreviewPage } from './resource/PreviewPage';
 import { ProfilesPage } from './resource/ProfilesPage';
+import { ProjectSecurityPage } from './resource/ProjectSecurityPage';
 import { QuestionnaireBotsPage } from './resource/QuestionnaireBotsPage';
 import { QuestionnaireResponsePage } from './resource/QuestionnaireResponsePage';
 import { ReferenceRangesPage } from './resource/ReferenceRangesPage';
@@ -148,6 +149,7 @@ export function AppRoutes(): JSX.Element {
           <Route path="responses" element={<QuestionnaireResponsePage />} />
           <Route path="report" element={<ReportPage />} />
           <Route path="ranges" element={<ReferenceRangesPage />} />
+          <Route path="security" element={<ProjectSecurityPage />} />
           <Route path="subscriptions" element={<SubscriptionsPage />} />
           <Route path="timeline" element={<TimelinePage />} />
           <Route path="tools" element={<ToolsPage />} />
