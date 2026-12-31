@@ -38,7 +38,7 @@ import cx from 'clsx';
 import type { JSX, ReactNode } from 'react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { getPatientParticipant } from '../actors';
-import { MonthPickerButton } from '../MonthPickerButton/MonthPickerButton';
+import { DatePickerButton } from '../DatePickerButton/DatePickerButton';
 import type { CalendarRangeInfo, CalendarSelection, DateTimeRange } from '../types';
 import { AppointmentPatientName } from './AppointmentPatientName';
 import classes from './CalendarBase.module.css';
@@ -183,6 +183,10 @@ const VIEW_OPTIONS = [
   { label: 'Day', value: 'timeGridDay' },
 ] as const;
 
+function isWeekend(date: Date): boolean {
+  return date.getDay() === 0 || date.getDay() === 6;
+}
+
 function slotTitle(slot: Slot): string {
   if (slot.status === 'free') {
     return 'Available';
@@ -310,7 +314,7 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
           return;
         }
         // Weekdays has no column for a weekend day, so show the whole week instead.
-        if (controller.view?.type === 'timeGridWeekdays' && (date.getDay() === 0 || date.getDay() === 6)) {
+        if (controller.view?.type === 'timeGridWeekdays' && isWeekend(date)) {
           controller.changeView('timeGridWeek');
         }
         controller.gotoDate(date);
@@ -319,6 +323,25 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
     }),
     [controller]
   );
+
+  // Weekdays shows a picked weekend day's week but moves its own date off the weekend, so the picker
+  // marks the day picked for as long as it is in the period on show.
+  const [pickedDay, setPickedDay] = useState<Date>();
+  const view = controller.view;
+  const markedDay =
+    pickedDay && view && pickedDay >= view.currentStart && pickedDay < view.currentEnd
+      ? pickedDay
+      : (controller.getDate() ?? new Date());
+
+  function showMonth(month: Date): void {
+    // Weekdays has no column for a weekend 1st, and a Saturday's week falls in the month
+    // before, so go to the month's first weekday.
+    if (viewType === 'timeGridWeekdays' && isWeekend(month)) {
+      controller.gotoDate(new Date(month.getFullYear(), month.getMonth(), month.getDay() === 6 ? 3 : 2));
+    } else {
+      controller.gotoDate(month);
+    }
+  }
 
   const {
     onRangeChange,
@@ -564,22 +587,19 @@ export const CalendarBase = forwardRef<CalendarHandle, CalendarBaseProps>(functi
             </ActionIcon>
           </Group>
           <Group>
-            <MonthPickerButton
+            <DatePickerButton
               size="compact-md"
               label={
                 <Text component="span" fz="h4" fw={700} lh="h4">
                   {controller.view?.title}
                 </Text>
               }
-              date={controller.getDate() ?? new Date()}
-              onChange={(month) => {
-                // Weekdays has no column for a weekend 1st, and a Saturday's week falls in the month
-                // before, so go to the month's first weekday.
-                if (viewType === 'timeGridWeekdays' && (month.getDay() === 0 || month.getDay() === 6)) {
-                  controller.gotoDate(new Date(month.getFullYear(), month.getMonth(), month.getDay() === 6 ? 3 : 2));
-                } else {
-                  controller.gotoDate(month);
-                }
+              date={markedDay}
+              onChangeMonth={showMonth}
+              // Month, Week and Weekdays go to the month or week holding the day; Day and 4 Day start on it.
+              onPickDay={(day) => {
+                setPickedDay(day);
+                controller.gotoDate(day);
               }}
             />
             {loading && <Loader size="sm" />}

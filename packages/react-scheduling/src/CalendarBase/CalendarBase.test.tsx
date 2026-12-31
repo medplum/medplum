@@ -305,6 +305,42 @@ describe('CalendarBase', () => {
       expect(range.end.getTime()).toBeGreaterThan(target.getTime());
     });
 
+    test('jumps to the day picked from the title', async () => {
+      const onRangeChange = vi.fn();
+      setup({ eventSources: [], onRangeChange, initialView: 'timeGridDay' });
+      const day = now.getDate() === 15 ? 16 : 15;
+      const target = new Date(now.getFullYear(), now.getMonth(), day);
+
+      await userEvent.click(screen.getByRole('button', { name: /\d{4}/ }));
+      await userEvent.click(
+        screen.getByRole('button', { name: target.toLocaleDateString('en-US', { dateStyle: 'full' }) })
+      );
+
+      expect(onRangeChange.mock.lastCall?.[0].start.getTime()).toBe(target.getTime());
+      expect(screen.getByLabelText('View')).toHaveValue('timeGridDay');
+    });
+
+    test.each([
+      ['dayGridMonth', 'Saturday, June 6, 2026', { start: new Date(2026, 5, 1), end: new Date(2026, 6, 1) }],
+      ['timeGridWeek', 'Wednesday, May 27, 2026', { start: new Date(2026, 4, 24), end: new Date(2026, 4, 31) }],
+      // Weekdays has no weekend columns, so a Saturday or Sunday shows the weekdays of its week.
+      ['timeGridWeekdays', 'Saturday, May 30, 2026', { start: new Date(2026, 4, 24), end: new Date(2026, 4, 31) }],
+      ['timeGridWeekdays', 'Sunday, May 24, 2026', { start: new Date(2026, 4, 24), end: new Date(2026, 4, 31) }],
+    ] as const)(
+      '%s shows the period holding %s, picked and marked in the title picker',
+      async (initialView, day, period) => {
+        const onRangeChange = vi.fn();
+        setup({ eventSources: [], onRangeChange, initialView, initialDate: '2026-05-13' });
+
+        await userEvent.click(screen.getByRole('button', { name: 'May 2026' }));
+        await userEvent.click(screen.getByRole('button', { name: day }));
+
+        expect(onRangeChange.mock.lastCall?.[1].period).toStrictEqual(period);
+        expect(screen.getByLabelText('View')).toHaveValue(initialView);
+        expect(screen.getByRole('button', { name: day })).toHaveAttribute('aria-pressed', 'true');
+      }
+    );
+
     test('navigates to previous period when clicking prev button', async () => {
       const onRangeChange = vi.fn();
       setup({ eventSources: [], onRangeChange });
