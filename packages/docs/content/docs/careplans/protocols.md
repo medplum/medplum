@@ -119,19 +119,27 @@ You can nest actions to create phases or groups, and define rules for how users 
 
 ### Conditional Actions
 
-You can define if/else logic or prerequisites using expressions (like CQL or FHIRPath) to determine if a step should occur.
+Use FHIRPath `applicability` conditions to decide which top-level actions create Tasks. Medplum's [`$apply` operation](/docs/api/fhir/operations/plandefinition-apply#action-applicability) evaluates the conditions in order and skips an action as soon as an expression returns `false` or an empty collection. An unsupported language such as CQL causes the operation to return HTTP 400.
+
+This example checks for a birth date before calculating the patient's age.
 
 ```json
 {
   "resourceType": "PlanDefinition",
   "status": "active",
   "action": [{
-    "title": "Administer Medication",
+    "title": "Send adult intake form",
     "condition": [{
       "kind": "applicability",
       "expression": {
         "language": "text/fhirpath",
-        "expression": "%patient.birthDate <= today() - 18 years"
+        "expression": "%patient.birthDate.exists()"
+      }
+    }, {
+      "kind": "applicability",
+      "expression": {
+        "language": "text/fhirpath",
+        "expression": "between(%patient.birthDate, today(), 'years') >= 18"
       }
     }]
   }]
@@ -195,13 +203,13 @@ To actually start a workflow for a specific patient, you instantiate the `PlanDe
 
 When you invoke the `$apply` operation, Medplum processes the PlanDefinition and:
 
-1. **Creates Tasks** for each action in the PlanDefinition
+1. **Creates Tasks** for each applicable top-level action in the PlanDefinition.
 2. **Resolves ActivityDefinitions & Questionnaires** to generate the appropriate underlying resources (like `ServiceRequest`).
 3. **Creates a RequestGroup** containing all the generated actions.
 4. **Creates a CarePlan** that wraps the RequestGroup.
 
 {{< info title="Note on Medplum Support" >}}
-The FHIR standard allows for very complex workflow modeling, including hierarchical actions, conditional logic, and dynamic values. While you can author and store these complex `PlanDefinition` resources in Medplum today, the Medplum [`$apply` operation](/docs/api/fhir/operations/plandefinition-apply) currently implements a focused subset of these capabilities (primarily generating sequential Tasks and resolving ActivityDefinitions). Full execution support for hierarchical and conditional logic is under active development.
+Medplum supports authoring and storing hierarchical plans. At execution time, `$apply` processes only top-level actions. Nested actions and referenced PlanDefinitions are not expanded.
 {{< /info >}}
 
 ### Action Definition Processing
