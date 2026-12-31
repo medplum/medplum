@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { LOINC, SNOMED } from '@medplum/core';
-import { OID_CVX_CODE_SYSTEM, OID_SNOMED_CT_CODE_SYSTEM } from './oids';
+import { OID_CVX_CODE_SYSTEM, OID_OBSERVATION_INTERPRETATION_CODE_SYSTEM, OID_SNOMED_CT_CODE_SYSTEM } from './oids';
 import {
   EnumMapper,
   mapCcdaCodeToCodeableConcept,
@@ -203,6 +203,12 @@ test('imports the canonical CVX system and accepts both CVX URLs on export', () 
   expect(mapCcdaSystemToFhir(OID_CVX_CODE_SYSTEM)).toBe('http://hl7.org/fhir/sid/cvx');
   expect(mapFhirSystemToCcda('http://hl7.org/fhir/sid/cvx')).toBe(OID_CVX_CODE_SYSTEM);
   expect(mapFhirSystemToCcda('http://nucc.org/cvx')).toBe(OID_CVX_CODE_SYSTEM);
+});
+
+test('maps the observation interpretation system in both directions', () => {
+  const system = 'http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation';
+  expect(mapCcdaSystemToFhir(OID_OBSERVATION_INTERPRETATION_CODE_SYSTEM)).toBe(system);
+  expect(mapFhirSystemToCcda(system)).toBe(OID_OBSERVATION_INTERPRETATION_CODE_SYSTEM);
 });
 
 describe('ICD-10-CM', () => {

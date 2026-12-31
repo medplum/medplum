@@ -79,20 +79,23 @@ describe('convertCcdaToFhir', () => {
     expect(observation.interpretation).toEqual([{ coding: [{ system, code }] }]);
   });
 
-  test('preserves result interpretations in document order', () => {
-    const observation = importObservation(OID_RESULT_OBSERVATION, flag('H') + flag('HH'));
-    expect(observation.interpretation).toEqual([
-      { coding: [{ system, code: 'H' }] },
-      { coding: [{ system, code: 'HH' }] },
-    ]);
-  });
+  describe.each([OID_RESULT_OBSERVATION, OID_VITAL_SIGNS_OBSERVATION])('template %s', (templateId) => {
+    test('preserves interpretations in document order', () => {
+      const observation = importObservation(templateId, flag('H') + flag('HH'));
+      expect(observation.interpretation).toEqual([
+        { coding: [{ system, code: 'H' }] },
+        { coding: [{ system, code: 'HH' }] },
+      ]);
+    });
 
-  test.each([
-    [OID_RESULT_OBSERVATION, ''],
-    [OID_RESULT_OBSERVATION, `<referenceRange><observationRange>${flag('N')}</observationRange></referenceRange>`],
-    [OID_VITAL_SIGNS_OBSERVATION, flag('H')],
-  ])('omits interpretation for template %s with %s', (templateId, elements) => {
-    expect(importObservation(templateId, elements).interpretation).toBeUndefined();
+    test('omits interpretation when no flag is present', () => {
+      expect(importObservation(templateId, '').interpretation).toBeUndefined();
+    });
+
+    test('ignores interpretation codes on reference ranges', () => {
+      const range = `<referenceRange><observationRange>${flag('N')}</observationRange></referenceRange>`;
+      expect(importObservation(templateId, range).interpretation).toBeUndefined();
+    });
   });
 
   function importObservation(templateId: string, elements: string): Observation {
