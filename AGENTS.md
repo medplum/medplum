@@ -37,3 +37,15 @@ requested; routine fixes do not require a new application plan.
   `packages/docs/content/docs/contributing/dco.md`).
 - Prefer plain `for`/`for...of` loops over chained array methods such as `.map()`, `.filter()`, and `.reduce()`.
 - Write code, scripts, and tooling in TypeScript on Node.js; avoid Python unless the task requires it.
+
+### Core utilities
+
+Before writing a type guard or a reference or error helper, check `@medplum/core`. Common ones:
+
+- `isString(x)`, not `typeof x === 'string'`
+- `isResource(x, 'Patient')`, not hand-rolled `typeof`, `null`, and `resourceType` checks
+- `isReference(x)`, not `'reference' in x`
+- `createReference(resource)`, not ``{ reference: `${resource.resourceType}/${resource.id}` }``
+- `getReferenceString(resource)`, not `` `${resource.resourceType}/${resource.id}` ``
+- `resolveId(reference)`, not `reference.split('/')[1]`
+- `normalizeErrorString(err)`, not `err instanceof Error ? err.message : String(err)`
