@@ -66,6 +66,7 @@ import {
   OID_REASON_FOR_REFERRAL,
   OID_RESULT_OBSERVATION,
   OID_SNOMED_CT_CODE_SYSTEM,
+  OID_VITAL_SIGNS_OBSERVATION,
 } from './oids';
 import { sanitizeNullFlavors } from './sanitize';
 import {
@@ -1291,16 +1292,19 @@ class CcdaToFhirConverter {
       return undefined;
     }
 
+    const isResult = observation.templateId?.some((id) => id['@_root'] === OID_RESULT_OBSERVATION);
+    const isVitalSign = observation.templateId?.some((id) => id['@_root'] === OID_VITAL_SIGNS_OBSERVATION);
     const result: Observation = {
       resourceType: 'Observation',
       id: this.mapId(observation.id),
       identifier: this.mapIdentifiers(observation.id),
-      status: observation.templateId?.some((id) => id['@_root'] === OID_RESULT_OBSERVATION)
+      status: isResult
         ? RESULT_OBSERVATION_STATUS_MAPPER.mapCcdaToFhirWithDefault(observation.statusCode?.['@_code'], 'final')
         : 'final',
       category: this.mapObservationTemplateIdToObservationCategory(observation.templateId),
       code,
       subject: createReference(this.patient as Patient),
+      interpretation: isResult || isVitalSign ? this.mapInterpretations(observation.interpretationCode) : undefined,
       referenceRange: this.mapReferenceRangeArray(observation.referenceRange),
       performer: observation.author
         ?.map((author) => this.mapAuthorToReference(author))
@@ -1387,6 +1391,17 @@ class CcdaToFhirConverter {
     }
 
     return Array.from(result.values());
+  }
+
+  private mapInterpretations(codes: CcdaCode[] | undefined): CodeableConcept[] | undefined {
+    const interpretations: CodeableConcept[] = [];
+    for (const code of codes ?? EMPTY) {
+      const concept = this.mapCode(code);
+      if (concept) {
+        interpretations.push(concept);
+      }
+    }
+    return interpretations.length ? interpretations : undefined;
   }
 
   private mapReferenceRangeArray(

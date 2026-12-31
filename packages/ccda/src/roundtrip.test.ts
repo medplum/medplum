@@ -67,6 +67,38 @@ describe('convertCcdaToFhir', () => {
     [OID_RESULT_OBSERVATION, undefined, 'final'],
     [OID_VITAL_SIGNS_OBSERVATION, 'active', 'final'],
   ])('should import observation template %s with status %s as %s', (templateId, status, expected) => {
+    const observation = importObservation(templateId, status ? `<statusCode code="${status}"/>` : '');
+    expect(observation).toMatchObject({ status: expected });
+  });
+
+  const flag = (code: string): string => `<interpretationCode code="${code}" codeSystem="2.16.840.1.113883.5.83"/>`;
+  const system = 'http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation';
+
+  test.each(['N', 'H', 'L', 'HH', 'LL'])('imports result interpretation %s', (code) => {
+    const observation = importObservation(OID_RESULT_OBSERVATION, flag(code));
+    expect(observation.interpretation).toEqual([{ coding: [{ system, code }] }]);
+  });
+
+  describe.each([OID_RESULT_OBSERVATION, OID_VITAL_SIGNS_OBSERVATION])('template %s', (templateId) => {
+    test('preserves interpretations in document order', () => {
+      const observation = importObservation(templateId, flag('H') + flag('HH'));
+      expect(observation.interpretation).toEqual([
+        { coding: [{ system, code: 'H' }] },
+        { coding: [{ system, code: 'HH' }] },
+      ]);
+    });
+
+    test('omits interpretation when no flag is present', () => {
+      expect(importObservation(templateId, '').interpretation).toBeUndefined();
+    });
+
+    test('ignores interpretation codes on reference ranges', () => {
+      const range = `<referenceRange><observationRange>${flag('N')}</observationRange></referenceRange>`;
+      expect(importObservation(templateId, range).interpretation).toBeUndefined();
+    });
+  });
+
+  function importObservation(templateId: string, elements: string): Observation {
     const xml = `<ClinicalDocument xmlns="urn:hl7-org:v3">
       <recordTarget><patientRole><patient><name><given>Test</given></name></patient></patientRole></recordTarget>
       <component><structuredBody><component><section>
@@ -76,16 +108,20 @@ describe('convertCcdaToFhir', () => {
             <templateId root="1.2.3"/>
             <templateId root="${templateId}" extension="2015-08-01"/>
             <code code="5803-2" codeSystem="${OID_LOINC_CODE_SYSTEM}"/>
-            ${status ? `<statusCode code="${status}"/>` : ''}
+            ${elements}
           </observation>
         </entry>
       </section></component></structuredBody></component>
     </ClinicalDocument>`;
 
     const bundle = convertCcdaToFhir(convertXmlToCcda(xml));
-    const observation = bundle.entry?.find((e) => e.resource?.resourceType === 'Observation')?.resource;
-    expect(observation).toMatchObject({ status: expected });
-  });
+    for (const { resource } of bundle.entry ?? []) {
+      if (resource?.resourceType === 'Observation') {
+        return resource;
+      }
+    }
+    throw new Error('Missing observation');
+  }
 
   test.each([
     ['<value xsi:type="REAL" value="1.1"/>', { value: 1.1 }],

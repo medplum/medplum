@@ -216,6 +216,7 @@ export interface CcdaObservation {
   entryRelationship?: CcdaEntryRelationship[];
   author?: CcdaAuthor[];
   text?: CcdaText;
+  interpretationCode?: CcdaCode[];
   referenceRange?: CcdaReferenceRange[];
 }
 
