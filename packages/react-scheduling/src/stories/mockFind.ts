@@ -2,13 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient } from '@medplum/core';
 import { RecurrenceTemplateExtensionURI } from '@medplum/core';
-import type { Appointment, Bundle, HealthcareService, Schedule } from '@medplum/fhirtypes';
+import type {
+  Appointment,
+  Bundle,
+  HealthcareService,
+  HealthcareServiceAvailableTime,
+  Schedule,
+} from '@medplum/fhirtypes';
 import { getServiceDurationMinutes } from '../AppointmentFinder/AppointmentServiceSelect.utils';
+import { getEffectiveAvailability } from '../availability';
+import {
+  DAY_DISPLAY_ORDER,
+  toWeeklyAvailability,
+} from '../ScheduleAvailabilityEditor/ScheduleAvailabilityEditor.utils';
 import { buildFindBundle, buildProposedAppointment } from './scheduling';
 
-/** Clinic hours the stub offers times within, as local hours of the day. */
-const OPENS_AT = 9;
-const CLOSES_AT = 17;
+/** Hours on a calendar whose visit type sets none, which scheduling reads as open around the clock. */
+const ALWAYS_AVAILABLE: HealthcareServiceAvailableTime[] = [
+  { daysOfWeek: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], allDay: true },
+];
 
 /** Fallback visit length for a service that configures none. */
 const DEFAULT_DURATION_MINUTES = 30;
@@ -23,9 +35,10 @@ export interface FindStubOptions {
 /**
  * Answers `Appointment/$find` against the resources a MockClient already holds.
  *
- * `MockClient` has no scheduling operations. This intersects nothing and checks no
- * availability: it lays times on the alignment grid through the range asked for, on
- * the schedules asked for.
+ * `MockClient` has no scheduling operations. This checks no bookings: it lays times a visit's length
+ * apart through the hours every schedule asked for follows, as `getEffectiveAvailability` reads them
+ * on the viewer's clock. Like the server, it reads a visit type that sets no hours as open around the
+ * clock. Unlike it, it spaces times by the visit's length rather than the alignment interval.
  *
  * @param medplum - The client to patch. Other requests are passed through.
  * @param options - Whether to offer anything.
@@ -67,13 +80,14 @@ async function findTimes(medplum: MedplumClient, url: URL, options: FindStubOpti
   );
   const service = await medplum.readReference<HealthcareService>({ reference: serviceReference });
   const durationMinutes = getServiceDurationMinutes(service) ?? DEFAULT_DURATION_MINUTES;
+  const hours = schedules.map((schedule) => getEffectiveAvailability(service, schedule) ?? ALWAYS_AVAILABLE);
 
   // `$find` answers an intersected set of schedules with one appointment carrying
   // every actor, so the stub does the same.
   const actorReferences = schedules.map((schedule) => schedule.actor[0]);
 
   const appointments: Appointment[] = [];
-  for (const slotStart of enumerateSlots(start, end, durationMinutes)) {
+  for (const slotStart of enumerateSlots(start, end, durationMinutes, hours)) {
     if (appointments.length >= count) {
       break;
     }
@@ -101,13 +115,21 @@ async function findTimes(medplum: MedplumClient, url: URL, options: FindStubOpti
 }
 
 /**
- * Walks the clinic's open hours through a range, a visit's length at a time.
+ * Walks the hours every schedule follows through a range, a visit's length at a time from the start of each
+ * window the first schedule opens.
  * @param start - First instant the search covers.
  * @param end - Last instant the search covers.
  * @param durationMinutes - How long one visit runs.
+ * @param hours - The hours each schedule follows.
  * @yields Each time a visit could start at.
  */
-function* enumerateSlots(start: Date, end: Date, durationMinutes: number): Generator<Date> {
+function* enumerateSlots(
+  start: Date,
+  end: Date,
+  durationMinutes: number,
+  hours: HealthcareServiceAvailableTime[][]
+): Generator<Date> {
+  const weeklyBySchedule = hours.map(toWeeklyAvailability);
   const first = new Date(start);
   first.setHours(0, 0, 0, 0);
 
@@ -117,15 +139,20 @@ function* enumerateSlots(start: Date, end: Date, durationMinutes: number): Gener
     if (day > end) {
       return;
     }
-    const weekday = day.getDay();
-    if (weekday === 0 || weekday === 6) {
-      continue;
-    }
-    for (let minute = OPENS_AT * 60; minute + durationMinutes <= CLOSES_AT * 60; minute += durationMinutes) {
-      const slot = new Date(day);
-      slot.setHours(0, minute, 0, 0);
-      if (slot >= start && slot <= end) {
-        yield slot;
+    const windowsBySchedule = weeklyBySchedule.map((weekly) => {
+      const hoursThatDay = weekly[DAY_DISPLAY_ORDER[day.getDay()]];
+      return hoursThatDay.available ? hoursThatDay.ranges : [];
+    });
+    for (const { start: opens, end: closes } of windowsBySchedule[0] ?? []) {
+      for (let minute = opens; minute + durationMinutes <= closes; minute += durationMinutes) {
+        const fitsEverySchedule = windowsBySchedule.every((windows) =>
+          windows.some((window) => window.start <= minute && minute + durationMinutes <= window.end)
+        );
+        const slot = new Date(day);
+        slot.setHours(0, minute, 0, 0);
+        if (fitsEverySchedule && slot >= start && slot <= end) {
+          yield slot;
+        }
       }
     }
   }
