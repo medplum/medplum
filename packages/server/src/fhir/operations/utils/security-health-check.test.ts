@@ -5,6 +5,7 @@ import type { SecretRotation, SecurityCheckInput } from './security-health-check
 import {
   analyzeProjectSecurity,
   getWildcardPolicyIds,
+  listAdmins,
   listClients,
   MAX_FINDINGS_PER_CHECK,
 } from './security-health-check';
@@ -54,6 +55,7 @@ function projectInput(
     project,
     memberships,
     accessPolicies: [policy('a1')],
+    unreadablePolicies: new Set(),
     users,
     secretRotations: new Map(),
     names: new Map(),
@@ -61,6 +63,7 @@ function projectInput(
     patientsWithoutPolicy: NO_PATIENTS,
     patientsWithWildcardPolicy: NO_PATIENTS,
     patientsWithUnresolvedPolicy: NO_PATIENTS,
+    uncheckedAreas: [],
     now: NOW,
   };
 }
@@ -176,6 +179,20 @@ describe('security health check', () => {
     const input = makeInput(clientMembership({ accessPolicy: { reference: 'AccessPolicy/other' } }), []);
     expect(listClients(input)[0]).toMatchObject({ hasPolicy: true, policiesResolved: false, canWriteBots: false });
     expect(findingCodes(input)).toEqual(['policy-unresolved']);
+  });
+
+  test("linked project's policy that the caller cannot read", () => {
+    const linked = { reference: 'AccessPolicy/linked' };
+    const input: SecurityCheckInput = {
+      ...makeInput(clientMembership({ accessPolicy: linked }), []),
+      unreadablePolicies: new Set([linked.reference]),
+    };
+    expect(listClients(input)[0]).toMatchObject({ policiesResolved: false, ipRestricted: false });
+    expect(findingCodes(input)).toEqual([]);
+
+    const deleted = { policy: { reference: 'AccessPolicy/deleted' } };
+    const partlyDeleted = clientMembership({ accessPolicy: linked, access: [deleted] });
+    expect(findingCodes({ ...input, memberships: [partlyDeleted] })).toEqual(['policy-unresolved']);
   });
 
   test('Bot write with one policy that cannot be loaded', () => {
@@ -360,6 +377,25 @@ describe('security health check', () => {
     [8, 3, true],
   ])('%i staff with %i admins', (count, adminCount, flagged) => {
     expect(findingCodes(projectInput(staffMembers(count, adminCount)))).toEqual(flagged ? ['staff-admins'] : []);
+  });
+
+  test('admin list', () => {
+    const memberships = [
+      member('b1', 'Bot/b1', { admin: true }),
+      member('s1', 'Practitioner/pr1', { admin: true }),
+      member('s2', 'Practitioner/pr2', { admin: true }),
+      member('s3', 'Practitioner/pr3'),
+    ];
+    const input = {
+      ...projectInput(memberships, [], { resourceType: 'Project', id: 'p1', owner: { reference: 'User/s2' } }),
+      patientAdmins: [member('pt1', 'Patient/pt1', { admin: true })],
+    };
+    expect(listAdmins(input).map((a) => [a.membership.reference, a.owner])).toEqual([
+      ['ProjectMembership/s2', true],
+      ['ProjectMembership/b1', false],
+      ['ProjectMembership/pt1', false],
+      ['ProjectMembership/s1', false],
+    ]);
   });
 
   const lock: Project['setting'] = [{ name: 'allowedPractitionerEmailDomain', valueString: 'example.org' }];
