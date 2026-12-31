@@ -254,6 +254,7 @@ function addDayFilter(definition: SearchRequest, field: string, delta: number): 
 
   const endTime = new Date(startTime.getTime());
   endTime.setDate(endTime.getDate() + 1);
+  endTime.setHours(0, 0, 0, 0);
   endTime.setTime(endTime.getTime() - 1);
 
   return addDateFilterBetween(definition, field, startTime, endTime);
