@@ -67,8 +67,13 @@ async function getAuthorRepo(subscription: Subscription, project: WithId<Project
   const otherMemberships = await systemRepo.searchResources<ProjectMembership>({
     resourceType: 'ProjectMembership',
     filters: [{ code: 'profile', operator: Operator.EQUALS, value: author.reference }],
+    sortRules: [{ code: '_lastUpdated' }],
   });
-  const otherProjects = await systemRepo.readReferences<Project>(otherMemberships.map((m) => m.project));
+  const projectReferences: Reference<Project>[] = [];
+  for (const other of otherMemberships) {
+    projectReferences.push(other.project);
+  }
+  const otherProjects = await systemRepo.readReferences<Project>(projectReferences);
   for (const [i, otherProject] of otherProjects.entries()) {
     if (otherProject instanceof Error || !otherProject.superAdmin) {
       continue;

@@ -220,7 +220,7 @@ describe('Subscription author read access', () => {
       const stale = await createTestProject({ superAdmin: true, withClient: true, withRepo: true });
       const subscription = await subscribe(stale.repo, 'User', { meta: { project: project.id } });
       await change(stale.project, stale.membership);
-      // Created last, so that the lookup reaches the stale membership first
+      // Created last, because the lookup tries the oldest membership first
       const { project: activeProject } = await createTestProject({ superAdmin: true });
       await systemRepo.createResource<ProjectMembership>({
         resourceType: 'ProjectMembership',
