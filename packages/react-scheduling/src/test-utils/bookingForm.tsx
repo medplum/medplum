@@ -340,14 +340,6 @@ export async function chooseRepeat(label: string): Promise<void> {
   });
 }
 
-/** Asks for the next couple of days under the ones already on screen. */
-export async function showMoreDays(): Promise<void> {
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: /show more days/i }));
-  });
-  await settleAutocomplete();
-}
-
 /**
  * Picks the first time on offer, by position: times are read at the site, whose
  * timezone is not the runner's.

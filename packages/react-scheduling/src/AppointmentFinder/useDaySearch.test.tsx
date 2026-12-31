@@ -52,7 +52,7 @@ function Harness(props: {
   });
   return (
     <div>
-      <div data-testid="loading">{search.loadingFirstDays || search.loadingMoreDays ? 'loading' : 'idle'}</div>
+      <div data-testid="loading">{search.loading ? 'loading' : 'idle'}</div>
       <div data-testid="searched">{search.searchedCombinationCount}</div>
       <div data-testid="total">{search.totalCombinationCount}</div>
       <div data-testid="more">{search.hasMoreCombinations ? 'yes' : 'no'}</div>
@@ -60,9 +60,6 @@ function Harness(props: {
       <div data-testid="range">{search.searchRangeCoverage ?? 'none'}</div>
       <button type="button" onClick={search.searchMoreCombinations}>
         Search more options
-      </button>
-      <button type="button" onClick={search.showMoreDays}>
-        Show more days
       </button>
     </div>
   );
@@ -172,69 +169,6 @@ describe('useDaySearch combination rounds', () => {
     expect(schedulesAsked(get)).toHaveLength(9);
     expect(screen.getByTestId('searched')).toHaveTextContent('9');
     expect(screen.getByTestId('more')).toHaveTextContent('no');
-  });
-
-  test('Taking in another round keeps the days reached into, and asks about them again', async () => {
-    const get = respond();
-    const combinations = Array.from({ length: 9 }, (_, index) => combinationOf(index));
-
-    render(<Harness combinations={combinations} />, medplumWrapper);
-    await settle();
-    // Read the two stretches off the requests rather than naming days: the search opens
-    // on today whenever the day it was handed has already gone by.
-    const [opened] = daysAsked(get);
-    get.mockClear();
-
-    await click('Show more days');
-    const [extension] = daysAsked(get);
-    get.mockClear();
-
-    await click('Search more options');
-
-    // Widening the actors is not narrowing the days: the stretch paged into stays, and
-    // the whole of it goes out as one window. Asked about the newest days alone, the
-    // added combinations would never be searched over the earlier ones, which would go
-    // on showing the narrower round's times with no sign that they were narrower.
-    const asked = daysAsked(get);
-    const wholeStretch = `${opened.split('/')[0]}/${extension.split('/')[1]}`;
-    expect(asked).toHaveLength(9);
-    expect(new Set(asked)).toStrictEqual(new Set([wholeStretch]));
-  });
-
-  test('Taking in another round asks about the days first picked when every day is too many for a series', async () => {
-    const get = respond();
-    const combinations = Array.from({ length: 9 }, (_, index) => combinationOf(index));
-
-    render(<Harness combinations={combinations} occurrenceCount={3} />, medplumWrapper);
-    await settle();
-    const [opened] = daysAsked(get);
-
-    // A day and four more stretches of two: nine days, past the week a series is searched over.
-    for (let press = 0; press < 4; press++) {
-      await click('Show more days');
-    }
-    get.mockClear();
-
-    await click('Search more options');
-
-    // Asked as one window they would be refused, and the search left with nothing to offer.
-    expect(screen.getByTestId('window-error')).toBeEmptyDOMElement();
-    expect(new Set(daysAsked(get))).toStrictEqual(new Set([opened]));
-    expect(screen.getByTestId('searched')).toHaveTextContent('9');
-  });
-
-  test('Reaching further into the days keeps the round it is searching', async () => {
-    const get = respond();
-    const combinations = Array.from({ length: 9 }, (_, index) => combinationOf(index));
-
-    render(<Harness combinations={combinations} />, medplumWrapper);
-    await settle();
-    get.mockClear();
-
-    await click('Show more days');
-
-    expect(get).toHaveBeenCalledTimes(6);
-    expect(screen.getByTestId('searched')).toHaveTextContent('6');
   });
 });
 
