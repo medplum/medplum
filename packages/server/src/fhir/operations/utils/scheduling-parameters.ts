@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { DayOfWeek, WithId } from '@medplum/core';
+import type { AvailabilitySource, DayOfWeek, WithId } from '@medplum/core';
 import {
   badRequest,
   createReference,
+  isAvailabilitySource,
   isDayOfWeek,
   isDefined,
   OperationOutcomeError,
@@ -101,6 +102,7 @@ type SchedulingParametersAvailability = {
 };
 
 type BaseSchedulingParameters = {
+  // Empty under `slots-only`, which offers only free Slots
   availability: SchedulingParametersAvailability[];
   bufferBefore: number; // minutes
   bufferAfter: number; // minutes
@@ -369,6 +371,39 @@ function extractAlignmentAnchor(ext: WithPath<Extension>): AlignmentAnchor {
   return value;
 }
 
+// Reads the source an `availability` sub-extension may hold, at most one across all of a resource's.
+function extractAvailabilitySource(availabilityExts: WithPath<Extension>[]): AvailabilitySource | undefined {
+  const ext = atMostOne(
+    availabilityExts.flatMap((availability) => getExtensions(availability, 'availabilitySource')),
+    'availability.availabilitySource'
+  );
+  if (!ext) {
+    return undefined;
+  }
+  assertExtensionCode(ext);
+  if (!isAvailabilitySource(ext.valueCode)) {
+    throw new OperationOutcomeError(badRequest(`Invalid availability source '${ext.valueCode}'`, getPath(ext)));
+  }
+  return ext.valueCode;
+}
+
+// A Schedule's own availability: its hours, none under `slots-only`, or undefined to follow the HealthcareService.
+function extractScheduleAvailability(
+  availabilityExts: WithPath<Extension>[]
+): SchedulingParametersAvailability[] | undefined {
+  const hours = availabilityExts.flatMap(extractAvailabilityR4);
+  const source = extractAvailabilitySource(availabilityExts);
+  if (source === 'slots-only') {
+    return [];
+  }
+  if (source === 'recurring' && !hours.length) {
+    throw new OperationOutcomeError(
+      badRequest("Availability source 'recurring' requires availableTime with hours", getPath(availabilityExts[0]))
+    );
+  }
+  return hours.length ? hours : undefined;
+}
+
 function extractSlotCapacity(ext: WithPath<Extension>): number {
   assertExtensionPositiveInt(ext);
   return ext.valuePositiveInt;
@@ -389,7 +424,7 @@ export function getHealthcareServiceSchedulingParameters(
   let result: LayeredDict<ServiceSchedulingParameters> = LayeredDict.from(defaultsLayer);
 
   // HealthcareService stores availability in a native field, read it from there.
-  // Note: explicitly setting this field to an empty array makes this default to "never" available.
+  // FHIR allows no empty array here; to offer no weekly hours, set the `slots-only` availability source.
   if (healthcareService.availableTime) {
     result = result.addLayer(
       withPath(
@@ -430,8 +465,16 @@ export function getHealthcareServiceSchedulingParameters(
   // `service` sub-extension not allowed in HealthcareService; implied by resource
   exactlyZero(getExtensions(extension, 'service'), 'service', healthcareService.resourceType);
 
-  // `availability` sub-extension not allowed in HealthcareService; use `HealthcareService.availableTime` instead
-  exactlyZero(getExtensions(extension, 'availability'), 'availability', healthcareService.resourceType);
+  // A HealthcareService's hours live in `HealthcareService.availableTime`; its `availability` sub-extension may
+  // only say where open time comes from
+  const availabilityExts = getExtensions(extension, 'availability');
+  exactlyZero(
+    availabilityExts.flatMap((ext) => getExtensions(ext, 'availableTime')),
+    'availability.availableTime',
+    healthcareService.resourceType
+  );
+  // Under `slots-only`, scheduling ignores the hours in `availableTime`; they stay for readers outside scheduling
+  const slotsOnly = extractAvailabilitySource(availabilityExts) === 'slots-only';
 
   if (timezoneExt) {
     assertValidTimezone(timezoneExt);
@@ -453,6 +496,7 @@ export function getHealthcareServiceSchedulingParameters(
         ...(alignmentAnchorExt && { alignmentAnchor: extractAlignmentAnchor(alignmentAnchorExt) }),
         ...(timezoneExt && { timezone: timezoneExt.valueCode }),
         ...(slotCapacityExt && { slotCapacity: extractSlotCapacity(slotCapacityExt) }),
+        ...(slotsOnly && { availability: [] }),
       },
       getPath(extension)
     )
@@ -520,11 +564,11 @@ export function getScheduleSchedulingParameters(
   // The "availability" sub-extension uses format that mirrors
   // `HealthcareService.availableTime` attribute. When Medplum moves to FHIR
   // R5+, this can use the native `Availability` Metadata type instead.
-  const availabilityExt = getExtensions(extension, 'availability');
+  const availability = extractScheduleAvailability(getExtensions(extension, 'availability'));
 
   const layer = withPath(
     {
-      ...(availabilityExt.length && { availability: availabilityExt.flatMap(extractAvailabilityR4) }),
+      ...(availability && { availability }),
       ...(durationExt && { duration: extensionDurationToMinutes(durationExt) }),
       ...(bufferBeforeExt && { bufferBefore: extensionDurationToMinutes(bufferBeforeExt) }),
       ...(bufferAfterExt && { bufferAfter: extensionDurationToMinutes(bufferAfterExt) }),
