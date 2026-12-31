@@ -259,9 +259,10 @@ export function isOrganizationArray(value: unknown): value is Organization[] {
   if (!Array.isArray(value)) {
     return false;
   }
-  if (value.length > 0) {
-    const first = value[0];
-    return typeof first === 'object' && first !== null && first.resourceType === 'Organization';
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null || item.resourceType !== 'Organization') {
+      return false;
+    }
   }
   return true;
 }
