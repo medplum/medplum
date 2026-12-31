@@ -52,7 +52,7 @@ jobs:
               jq -e --argjson number "$PR_NUMBER" 'length < 100 and all(.number != $number)' > /dev/null ||
               fail "Cannot isolate PR #$PR_NUMBER from its parent commit; review the merge history."
           fi
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name) || latest=''
           release=$(git tag --contains "$sha" --list "$latest")
           gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" |
             jq -s --arg release "$release" '{releaseContainingChange: $release, comments: [.[][] |
