@@ -25,7 +25,16 @@ export type DefaultAccessPolicyProfileType = ProjectDefaultAccessPolicies['profi
 /** Content of a default access policy, before it is saved to a project. */
 export type DefaultAccessPolicy = Pick<AccessPolicy, 'name' | 'compartment' | 'resource'>;
 
-const CLIENT_SECRET_FIELDS = ['secret', 'retiringSecret'];
+// `identityProvider` holds the credentials for an external login provider, so the whole element is hidden
+const CLIENT_SECRET_FIELDS = ['secret', 'retiringSecret', 'identityProvider'];
+const ENDPOINT_SECRET_FIELDS = ['header'];
+const SHARED_LINK_SECRET_FIELDS = ['passcodeHash'];
+const SUBSCRIPTION_SECRET_FIELDS = ['channel.header'];
+/**
+ * Delivery settings on a subscription the user does not administer. `extension` configures delivery, including
+ * values the server sends to the destination, and entries are matched by URL rather than by field path.
+ */
+const MANAGED_SUBSCRIPTION_SECRET_FIELDS = [...SUBSCRIPTION_SECRET_FIELDS, 'extension'];
 
 /** Knowledge, terminology, and conformance resources managed by admins rather than front-line users. */
 // Content such as Bot code lives in Binaries, so replacing one in place would bypass the access rules of the
@@ -41,6 +50,79 @@ const PRACTITIONER_READONLY_RESOURCE_TYPES: ResourceType[] = [
   'StructureDefinition',
   'CodeSystem',
 ];
+
+const VERSION_INTERACTIONS: AccessPolicyInteraction[] = [
+  AccessPolicyInteraction.HISTORY,
+  AccessPolicyInteraction.VREAD,
+];
+
+/** Resource types without hidden fields whose previous versions are also kept from front-line users. */
+const PRACTITIONER_CURRENT_VERSION_ONLY_RESOURCE_TYPES: ResourceType[] = ['Binary', 'Bot'];
+
+function withoutVersionInteractions(entry: AccessPolicyResource): AccessPolicyResource {
+  const { readonly, ...rest } = entry;
+  const granted = rest.interaction ?? (readonly ? readInteractions : Object.values(AccessPolicyInteraction));
+  const interaction: AccessPolicyInteraction[] = [];
+  for (const candidate of granted) {
+    if (!VERSION_INTERACTIONS.includes(candidate)) {
+      interaction.push(candidate);
+    }
+  }
+  return { ...rest, interaction };
+}
+
+function grantsVersionInteractions(entry: AccessPolicyResource): boolean {
+  return !entry.interaction || entry.interaction.includes(AccessPolicyInteraction.HISTORY);
+}
+
+/**
+ * Limits some resource types to their current version: every type with hidden fields, and `resourceTypes`.
+ *
+ * Permissions are additive, so a wildcard entry would grant the previous versions back, without the hidden fields
+ * of the entry it bypasses. Wildcards are limited too, and each other type they covered gets its own read entry.
+ * @param entries - The access policy entries.
+ * @param resourceTypes - More resource types to limit to the current version.
+ * @returns The entries, where the limited types have no interactions that read previous versions.
+ */
+function currentVersionOnly(entries: AccessPolicyResource[], resourceTypes: ResourceType[]): AccessPolicyResource[] {
+  const limited = new Set<string>(resourceTypes);
+  for (const entry of entries) {
+    if (entry.hiddenFields) {
+      limited.add(entry.resourceType);
+    }
+  }
+
+  const result: AccessPolicyResource[] = [];
+  const keepsVersions = new Set<string>();
+  let wildcard = false;
+  for (const entry of entries) {
+    if (entry.resourceType === '*') {
+      wildcard = true;
+      result.push(withoutVersionInteractions(entry));
+    } else if (limited.has(entry.resourceType)) {
+      result.push(withoutVersionInteractions(entry));
+    } else {
+      if (grantsVersionInteractions(entry)) {
+        keepsVersions.add(entry.resourceType);
+      }
+      result.push(entry);
+    }
+  }
+
+  if (wildcard) {
+    // '*' never matches project admin types
+    for (const resourceType of getResourceTypes()) {
+      if (
+        !limited.has(resourceType) &&
+        !keepsVersions.has(resourceType) &&
+        !projectAdminResourceTypes.includes(resourceType)
+      ) {
+        result.push({ resourceType, interaction: readInteractions });
+      }
+    }
+  }
+  return result;
+}
 
 function fhirPath(expression: string): Expression {
   return { language: 'text/fhirpath', expression };
@@ -157,18 +239,48 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
   }),
   Practitioner: () => ({
     name: 'Default Practitioner Access Policy',
-    resource: writableExcept({
-      readonly: [...PRACTITIONER_READONLY_RESOURCE_TYPES, 'Bot', 'ClientApplication'],
-      createOnly: CREATE_ONLY_RESOURCE_TYPES,
-      hiddenFields: { ClientApplication: CLIENT_SECRET_FIELDS },
-    }),
+    // Agent, Endpoint and Subscription configure delivery out of the project rather than hold clinical data, and
+    // Agent `$upgrade` and `$reload-config` act on the on-site agent. Front-line users read them, admins set them.
+    resource: currentVersionOnly(
+      [
+        // `useSubscription` creates and deletes these as the user, and the caller sets its own extensions, such as the
+        // supported interactions.
+        {
+          resourceType: 'Subscription',
+          criteria: 'Subscription?type=websocket&author=%profile',
+          hiddenFields: SUBSCRIPTION_SECRET_FIELDS,
+        },
+        ...writableExcept({
+          readonly: [
+            ...PRACTITIONER_READONLY_RESOURCE_TYPES,
+            'Agent',
+            'Bot',
+            'ClientApplication',
+            'Endpoint',
+            'Subscription',
+          ],
+          createOnly: CREATE_ONLY_RESOURCE_TYPES,
+          hiddenFields: {
+            ClientApplication: CLIENT_SECRET_FIELDS,
+            // Outbound credentials on a delivery channel, e.g. an `Authorization: Bearer` header
+            Endpoint: ENDPOINT_SECRET_FIELDS,
+            SmartHealthLink: SHARED_LINK_SECRET_FIELDS,
+            Subscription: MANAGED_SUBSCRIPTION_SECRET_FIELDS,
+          },
+        }),
+      ],
+      PRACTITIONER_CURRENT_VERSION_ONLY_RESOURCE_TYPES
+    ),
   }),
   Bot: () => ({
     name: 'Default Bot Access Policy',
     resource: writableExcept({
       readonly: ['AccessPolicy', 'Bot', 'ClientApplication'],
       createOnly: CREATE_ONLY_RESOURCE_TYPES,
-      hiddenFields: { ClientApplication: CLIENT_SECRET_FIELDS },
+      hiddenFields: {
+        ClientApplication: CLIENT_SECRET_FIELDS,
+        SmartHealthLink: SHARED_LINK_SECRET_FIELDS,
+      },
     }),
   }),
   ClientApplication: () => ({
@@ -176,7 +288,10 @@ export const DEFAULT_ACCESS_POLICIES: Readonly<Record<DefaultAccessPolicyProfile
     resource: writableExcept({
       readonly: ['AccessPolicy', 'Bot', 'ClientApplication'],
       createOnly: CREATE_ONLY_RESOURCE_TYPES,
-      hiddenFields: { ClientApplication: CLIENT_SECRET_FIELDS },
+      hiddenFields: {
+        ClientApplication: CLIENT_SECRET_FIELDS,
+        SmartHealthLink: SHARED_LINK_SECRET_FIELDS,
+      },
     }),
   }),
 };

@@ -25,6 +25,7 @@ import type {
   Condition,
   Cron,
   Device,
+  Extension,
   Login,
   Observation,
   Organization,
@@ -2424,6 +2425,73 @@ describe('AccessPolicy', () => {
       );
       await expect(repo.deleteResource('RelatedPerson', self.id)).rejects.toThrow('Forbidden');
       await expect(repo.updateResource({ ...other, active: false })).rejects.toThrow('Forbidden');
+    }));
+
+  test('Default Practitioner policy limits Subscription writes to own WebSocket subscriptions', () =>
+    withTestContext(async () => {
+      const adminRepo = getRepository({ projects: [testProject], strictMode: true, extendedMode: true });
+      const practitioner = await adminRepo.createResource<Practitioner>({ resourceType: 'Practitioner' });
+      const accessPolicy = await adminRepo.createResource<AccessPolicy>({
+        resourceType: 'AccessPolicy',
+        ...DEFAULT_ACCESS_POLICIES.Practitioner(),
+      });
+      const membership = await systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        user: { reference: 'User/' + randomUUID() },
+        project: createReference(testProject),
+        profile: createReference(practitioner),
+        accessPolicy: createReference(accessPolicy),
+      });
+      const repo = await getRepoForLogin({
+        login: { resourceType: 'Login' } as Login,
+        membership,
+        project: testProject,
+        userConfig: {} as UserConfiguration,
+      });
+
+      const supportedInteraction: Extension = {
+        url: 'https://medplum.com/fhir/StructureDefinition/subscription-supported-interaction',
+        valueCode: 'create',
+      };
+      const webSocket: Subscription = {
+        resourceType: 'Subscription',
+        status: 'active',
+        reason: 'test',
+        criteria: 'Communication',
+        channel: { type: 'websocket' },
+        extension: [supportedInteraction],
+      };
+      const restHook: Subscription = {
+        ...webSocket,
+        channel: { type: 'rest-hook', endpoint: 'https://example.com/', header: ['Authorization: Bearer secret'] },
+        extension: [supportedInteraction, { url: 'https://example.com/delivery-config', valueString: 'xyz' }],
+      };
+
+      const own = await repo.createResource(webSocket);
+      await expect(repo.readResource('Subscription', own.id)).resolves.toMatchObject({
+        id: own.id,
+        extension: [supportedInteraction],
+      });
+      await expect(repo.updateResource({ ...own, criteria: 'Task' })).resolves.toMatchObject({ criteria: 'Task' });
+      await expect(repo.readHistory('Practitioner', practitioner.id)).resolves.toMatchObject({ total: 1 });
+      await expect(repo.readHistory('Subscription', own.id)).rejects.toThrow('Forbidden');
+      await expect(repo.readVersion('Subscription', own.id, own.meta?.versionId as string)).rejects.toThrow(
+        'Forbidden'
+      );
+      await expect(repo.updateResource({ ...own, channel: restHook.channel })).rejects.toThrow('Forbidden');
+      await expect(repo.deleteResource('Subscription', own.id)).resolves.toBeUndefined();
+
+      await expect(repo.createResource(restHook)).rejects.toThrow('Forbidden');
+      const adminRestHook = await adminRepo.createResource(restHook);
+      const readRestHook = await repo.readResource<Subscription>('Subscription', adminRestHook.id);
+      expect(readRestHook.channel).toStrictEqual({ type: 'rest-hook', endpoint: 'https://example.com/' });
+      expect(readRestHook.extension).toBeUndefined();
+      await expect(repo.updateResource({ ...readRestHook, channel: webSocket.channel })).rejects.toThrow('Forbidden');
+      await expect(repo.deleteResource('Subscription', adminRestHook.id)).rejects.toThrow('Forbidden');
+
+      const adminWebSocket = await adminRepo.createResource(webSocket);
+      await expect(repo.updateResource({ ...adminWebSocket, criteria: 'Task' })).rejects.toThrow('Forbidden');
+      await expect(repo.deleteResource('Subscription', adminWebSocket.id)).rejects.toThrow('Forbidden');
     }));
 
   // Logs in with a default policy, with `patient` as the policy's %patient

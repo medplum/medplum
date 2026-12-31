@@ -714,18 +714,54 @@ New projects are created with a set of **default access policies**, one per prof
 
 | Profile type        | Default policy grants                                                                                                                                                                                                                                            |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Practitioner`      | Read/write access to all resource types, **except** read-only access to a curated set of knowledge, terminology, and conformance resource types, plus read-only `Bot` and `ClientApplication` with `ClientApplication` secrets hidden, and create-only `Binary`. |
+| `Practitioner`      | Read/write access to all resource types, **except** read-only access to a curated set of knowledge, terminology, and conformance resource types, plus read-only `Agent`, `Bot`, `ClientApplication`, `Endpoint`, and `Subscription` with credential fields hidden, writable WebSocket `Subscription` resources of their own, and create-only `Binary`. No `history` or `vread` on the types with hidden fields, `Binary`, or `Bot`. |
 | `Admin`             | Full read/write access to all resource types (equivalent to having no access policy).                                                                                                                                                                            |
 | `Patient`           | Access scoped to the Patient's own FHIR compartment. `%patient` is the Patient profile. `RelatedPerson` records are read-only. See [Patient access](#patient-access).                                                                                            |
 | `RelatedPerson`     | Access scoped to the associated Patient's FHIR compartment. The invite stores that Patient on the membership. `RelatedPerson` records are read-only, except the caregiver's own profile. See [Caregiver access](#caregiver-access).                              |
-| `Bot`               | Read/write access to all resource types, **except** read-only access to `AccessPolicy`, `Bot`, and `ClientApplication`, create-only `Binary`, and no access to `ClientApplication` secrets.                                                                      |
-| `ClientApplication` | Read/write access to all resource types, **except** read-only access to `AccessPolicy`, `Bot`, and `ClientApplication`, create-only `Binary`, and no access to `ClientApplication` secrets.                                                                      |
+| `Bot`               | Read/write access to all resource types, **except** read-only access to `AccessPolicy`, `Bot`, and `ClientApplication`, create-only `Binary`, and credential fields hidden.                                                                      |
+| `ClientApplication` | Read/write access to all resource types, **except** read-only access to `AccessPolicy`, `Bot`, and `ClientApplication`, create-only `Binary`, and credential fields hidden.                                                                      |
 
 When you [invite a user](/docs/app/invite) without specifying an access policy, Medplum applies the matching default for that profile type. Practitioners invited with the **admin** flag receive the `Admin` default; all other practitioners receive the `Practitioner` default. Likewise, when you [create a Bot](/docs/bots/bot-basics) or [create a ClientApplication](/docs/auth/client-credentials) without specifying an access policy, it receives the `Bot` or `ClientApplication` default. This includes the default client created with each new project.
 
 {{< note title="Deploying Bots with a ClientApplication" >}}
 
 The `ClientApplication` default access policy makes `Bot` read-only, so clients with that policy, including the default client in new projects, cannot save or deploy Bots. Saving requires write access to `Bot`. The `$deploy` operation additionally requires project-administrator or super-administrator status. For CLI or CI/CD deployments, set `admin: true` on the deployment client's `ProjectMembership` and assign it an `AccessPolicy` that grants write access to `Bot`.
+
+{{< /note >}}
+
+{{< note title="Hidden credential fields" >}}
+
+The defaults hide the fields that carry credentials. A hidden field is not readable, and a write preserves the stored value rather than overwriting it:
+
+| Field                                                              | Hidden in                                               |
+| ------------------------------------------------------------------ | --------------------------------------------------------- |
+| `ClientApplication.secret`, `.retiringSecret`, `.identityProvider` | `Practitioner`, `Bot`, `ClientApplication`               |
+| `SmartHealthLink.passcodeHash`                                     | every default except `Admin`                             |
+| `Endpoint.header`                                                  | `Practitioner`                                           |
+| `Subscription.channel.header`                                      | `Practitioner`                                           |
+| `Subscription.extension`                                           | `Practitioner`, except the user's own WebSocket subscriptions |
+
+Passcodes and client secrets are set by the operations that issue them, which run as the system, so hiding these fields does not stop a user from creating the resource.
+
+{{< /note >}}
+
+{{< note title="Delivery configuration" >}}
+
+The `Practitioner` default makes `Agent`, `Endpoint`, and `Subscription` read-only: these configure delivery out of the project rather than hold clinical data. Credentials carried on them are hidden as well, including the extensions of subscriptions the user does not administer, which configure what the server sends to the destination.
+
+The one exception is a user's own WebSocket subscriptions, which they can create, update, and delete, so that [`useSubscription`](/docs/react/use-subscription) works for practitioners. Those are delivered over the user's own connection. To let practitioners configure outbound delivery, give them an access policy that grants write access to these types.
+
+{{< /note >}}
+
+{{< note title="Defaults apply when the project is created" >}}
+
+These policies are saved as `AccessPolicy` resources in the project at creation, so changes to Medplum's defaults do not change projects that already exist. To adopt a change, edit the project's existing default policies, or create new ones and point `Project.defaultAccessPolicies` at them.
+
+{{< /note >}}
+
+{{< note title="Current versions only" >}}
+
+The `Practitioner` default leaves `history` and `vread` out of the resource types that carry credentials or code: `Binary`, `Bot`, `ClientApplication`, `Endpoint`, `SmartHealthLink`, and `Subscription`. Practitioners read the current version of these and get `403 Forbidden` for their [version history](/docs/fhir-datastore/resource-history), including the history and blame views of the Medplum App. Every other type they can read keeps its version history. To let practitioners read previous versions of these types, give them an access policy whose entries include `history` and `vread`.
 
 {{< /note >}}
 

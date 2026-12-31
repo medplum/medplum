@@ -100,14 +100,17 @@ describe('Default access policies', () => {
       others: 'write',
       except: {
         ActivityDefinition: 'read',
+        Agent: 'read',
         Binary: 'create',
         Bot: 'read',
         ClientApplication: 'read',
         CodeSystem: 'read',
+        Endpoint: 'read',
         MedicationKnowledge: 'read',
         ObservationDefinition: 'read',
         PlanDefinition: 'read',
         StructureDefinition: 'read',
+        // Subscription is writable only for the user's own WebSocket subscriptions; see accesspolicy.test.ts
         ValueSet: 'read',
       },
     },
@@ -125,29 +128,82 @@ describe('Default access policies', () => {
     }
   });
 
-  // Intentionally exhaustive instead of partial: changing a hidden fields must be reflected here
-  const expectedHiddenFields: Record<DefaultAccessPolicyProfileType, Partial<Record<ResourceType, string[]>>> = {
-    Patient: { SmartHealthLink: ['passcodeHash'] },
-    RelatedPerson: { SmartHealthLink: ['passcodeHash'] },
-    Admin: {},
-    Practitioner: { ClientApplication: ['secret', 'retiringSecret'] },
-    Bot: { ClientApplication: ['secret', 'retiringSecret'] },
-    ClientApplication: { ClientApplication: ['secret', 'retiringSecret'] },
+  // Resource types a profile type can read, but only in their current version
+  const expectedCurrentVersionOnly: Record<DefaultAccessPolicyProfileType, ResourceType[]> = {
+    Patient: [],
+    RelatedPerson: [],
+    Admin: [],
+    Practitioner: ['Binary', 'Bot', 'ClientApplication', 'Endpoint', 'SmartHealthLink', 'Subscription'],
+    Bot: [],
+    ClientApplication: [],
+  };
+
+  test.each(Object.entries(expectedCurrentVersionOnly))(
+    '%s default previous version access',
+    (profileType, limited) => {
+      const policy = buildPolicy(profileType as DefaultAccessPolicyProfileType);
+      for (const resourceType of getResourceTypes()) {
+        if (!accessPolicySupportsInteraction(policy, AccessPolicyInteraction.READ, resourceType)) {
+          continue;
+        }
+        for (const interaction of [AccessPolicyInteraction.HISTORY, AccessPolicyInteraction.VREAD]) {
+          expect([
+            resourceType,
+            interaction,
+            accessPolicySupportsInteraction(policy, interaction, resourceType),
+          ]).toStrictEqual([resourceType, interaction, !limited.includes(resourceType)]);
+        }
+      }
+    }
+  );
+
+  // Intentionally exhaustive instead of partial: changing a hidden field must be reflected here.
+  // A resource type may appear more than once, in policy order; the entries are listed in that order.
+  const expectedHiddenFields: Record<DefaultAccessPolicyProfileType, [ResourceType, string[]][]> = {
+    Patient: [['SmartHealthLink', ['passcodeHash']]],
+    RelatedPerson: [['SmartHealthLink', ['passcodeHash']]],
+    Admin: [],
+    Practitioner: [
+      ['Subscription', ['channel.header']],
+      ['ClientApplication', ['secret', 'retiringSecret', 'identityProvider']],
+      ['Endpoint', ['header']],
+      ['SmartHealthLink', ['passcodeHash']],
+      ['Subscription', ['channel.header', 'extension']],
+    ],
+    Bot: [
+      ['ClientApplication', ['secret', 'retiringSecret', 'identityProvider']],
+      ['SmartHealthLink', ['passcodeHash']],
+    ],
+    ClientApplication: [
+      ['ClientApplication', ['secret', 'retiringSecret', 'identityProvider']],
+      ['SmartHealthLink', ['passcodeHash']],
+    ],
   };
 
   test.each(Object.entries(expectedHiddenFields))('%s default hidden fields', (profileType, expected) => {
     const policy = buildPolicy(profileType as DefaultAccessPolicyProfileType);
-    const declared = Object.fromEntries(
-      (policy.resource ?? [])
-        .filter((entry) => entry.hiddenFields)
-        .map((entry) => [entry.resourceType, entry.hiddenFields])
-    );
+    const declared = (policy.resource ?? [])
+      .filter((entry) => entry.hiddenFields)
+      .map((entry) => [entry.resourceType, entry.hiddenFields]);
     expect(declared).toStrictEqual(expected);
 
-    // Hidden fields come from the first entry matching the interaction, so updates must also match an entry with them,
-    // or new values would be saved over them
-    for (const [resourceType, fields] of Object.entries(declared)) {
-      for (const interaction of [AccessPolicyInteraction.READ, AccessPolicyInteraction.UPDATE]) {
+    // Hidden fields come from the first entry matching the interaction, so every interaction that returns the
+    // resource must match an entry with them, and updates must too, or new values would be saved over them.
+    // Later entries for a type are reached by criteria alone.
+    const firstEntryFields = new Map<string, string[]>();
+    for (const [resourceType, fields] of expected) {
+      if (!firstEntryFields.has(resourceType)) {
+        firstEntryFields.set(resourceType, fields);
+      }
+    }
+    for (const [resourceType, fields] of firstEntryFields) {
+      for (const interaction of [
+        AccessPolicyInteraction.READ,
+        AccessPolicyInteraction.VREAD,
+        AccessPolicyInteraction.HISTORY,
+        AccessPolicyInteraction.SEARCH,
+        AccessPolicyInteraction.UPDATE,
+      ]) {
         if (accessPolicySupportsInteraction(policy, interaction, resourceType as ResourceType)) {
           expect([
             resourceType,
