@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { AttachmentDisplay } from '../AttachmentDisplay/AttachmentDisplay';
 import { DiagnosticReportDisplay } from '../DiagnosticReportDisplay/DiagnosticReportDisplay';
 import { resolveDerivedFromAttachments, resolvePresentedFormAttachments } from './documentReference';
+import { LabDetectedIssueAlert } from './LabDetectedIssueAlert';
 import classes from './LabReportContent.module.css';
 
 interface LabReportContentProps {
@@ -15,9 +16,9 @@ interface LabReportContentProps {
 }
 
 /**
- * Renders the content of a lab report: the presented form documents (e.g. the
- * lab's PDF) followed by the structured report results. Shared between the
- * standalone result view and the order's Report tab.
+ * Renders the content of a lab report: any lab-integration issue warnings (e.g. an unsolicited
+ * result), the presented form documents (e.g. the lab's PDF), then the structured report results.
+ * Shared between the standalone result view and the order's Report tab.
  * @param props - The DiagnosticReport to render.
  * @returns The lab report content.
  */
@@ -77,6 +78,8 @@ export function LabReportContent(props: LabReportContentProps): JSX.Element {
 
   return (
     <Stack gap="sm" mb="xl">
+      <LabDetectedIssueAlert report={report} />
+
       {/* Results PDF */}
       {labDocumentAttachments.length > 0 && (
         <Stack gap="lg" mb="xl">
