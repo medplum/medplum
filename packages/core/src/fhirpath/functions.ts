@@ -1414,7 +1414,7 @@ export const functions: Record<string, FhirPathFunction> = {
    */
   replace: (context: AtomContext, input: TypedValue[], patternAtom: Atom, substitionAtom: Atom): TypedValue[] => {
     return applyStringFunc(
-      (str, pattern, substition) => str.replaceAll(pattern as string, substition as string),
+      (str, pattern, substition) => str.replaceAll(pattern as string, () => substition as string),
       context,
       input,
       patternAtom,
