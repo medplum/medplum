@@ -511,11 +511,14 @@ class CcdaToFhirConverter {
       allergy.code = allergen;
     }
 
-    const reactionObservations = observation.entryRelationship?.find(
-      (rel) => rel['@_typeCode'] === 'MFST'
-    )?.observation;
-    if (reactionObservations) {
-      allergy.reaction = reactionObservations.map((ro) => this.processReaction(ro));
+    for (const rel of observation.entryRelationship ?? []) {
+      if (rel['@_typeCode'] !== 'MFST') {
+        continue;
+      }
+      for (const reaction of rel.observation ?? []) {
+        allergy.reaction ??= [];
+        allergy.reaction.push(this.processReaction(reaction));
+      }
     }
 
     allergy.asserter = this.mapAuthorToReference(observation.author?.[0]);

@@ -19,7 +19,7 @@ import {
   mapCodeableConceptToCcdaCode,
   mapCodeableConceptToCcdaValue,
 } from '../../systems';
-import type { CcdaEntry, CcdaValue } from '../../types';
+import type { CcdaEntry, CcdaEntryRelationship, CcdaValue } from '../../types';
 import type { FhirToCcdaConverter } from '../convert';
 import {
   createTextFromExtensions,
@@ -36,7 +36,6 @@ import {
  * @returns The C-CDA allergy entry.
  */
 export function createAllergyEntry(converter: FhirToCcdaConverter, allergy: AllergyIntolerance): CcdaEntry {
-  const reaction = allergy.reaction?.[0];
   return {
     act: [
       {
@@ -119,80 +118,74 @@ export function createAllergyEntry(converter: FhirToCcdaConverter, allergy: Alle
                     },
                   },
                 ],
-                entryRelationship: reaction
-                  ? [
+                entryRelationship:
+                  allergy.reaction?.map((reaction): CcdaEntryRelationship => ({
+                    '@_typeCode': 'MFST',
+                    '@_inversionInd': 'true',
+                    observation: [
                       {
-                        '@_typeCode': 'MFST',
-                        '@_inversionInd': 'true',
-                        observation: [
+                        '@_classCode': 'OBS',
+                        '@_moodCode': 'EVN',
+                        templateId: [
                           {
-                            '@_classCode': 'OBS',
-                            '@_moodCode': 'EVN',
-                            templateId: [
+                            '@_root': OID_REACTION_OBSERVATION,
+                          },
+                          {
+                            '@_root': OID_REACTION_OBSERVATION,
+                            '@_extension': '2014-06-09',
+                          },
+                        ],
+                        id: mapIdentifiers(reaction.id, undefined),
+                        code: {
+                          '@_code': 'ASSERTION',
+                          '@_codeSystem': OID_ACT_CODE_CODE_SYSTEM,
+                        },
+                        statusCode: {
+                          '@_code': 'completed',
+                        },
+                        effectiveTime: mapEffectiveDate(allergy.onsetDateTime, allergy.onsetPeriod),
+                        value: mapCodeableConceptToCcdaValue(reaction.manifestation?.[0]),
+                        text: createTextFromExtensions(reaction.manifestation?.[0]?.extension),
+                        entryRelationship: [
+                          {
+                            '@_typeCode': 'SUBJ',
+                            '@_inversionInd': 'true',
+                            observation: [
                               {
-                                '@_root': OID_REACTION_OBSERVATION,
-                              },
-                              {
-                                '@_root': OID_REACTION_OBSERVATION,
-                                '@_extension': '2014-06-09',
-                              },
-                            ],
-                            id: mapIdentifiers(reaction.id, undefined),
-                            code: {
-                              '@_code': 'ASSERTION',
-                              '@_codeSystem': OID_ACT_CODE_CODE_SYSTEM,
-                            },
-                            statusCode: {
-                              '@_code': 'completed',
-                            },
-                            effectiveTime: mapEffectiveDate(allergy.onsetDateTime, allergy.onsetPeriod),
-                            value: mapCodeableConceptToCcdaValue(reaction.manifestation?.[0]),
-                            text: createTextFromExtensions(reaction.manifestation?.[0]?.extension),
-                            entryRelationship: [
-                              {
-                                '@_typeCode': 'SUBJ',
-                                '@_inversionInd': 'true',
-                                observation: [
+                                '@_classCode': 'OBS',
+                                '@_moodCode': 'EVN',
+                                templateId: [
                                   {
-                                    '@_classCode': 'OBS',
-                                    '@_moodCode': 'EVN',
-                                    templateId: [
-                                      {
-                                        '@_root': OID_SEVERITY_OBSERVATION,
-                                      },
-                                      {
-                                        '@_root': OID_SEVERITY_OBSERVATION,
-                                        '@_extension': '2014-06-09',
-                                      },
-                                    ],
-                                    code: {
-                                      '@_code': 'SEV',
-                                      '@_codeSystem': OID_ACT_CODE_CODE_SYSTEM,
-                                      '@_codeSystemName': 'ActCode',
-                                    },
-                                    statusCode: {
-                                      '@_code': 'completed',
-                                    },
-                                    value: {
-                                      '@_xsi:type': 'CD',
-                                      '@_code': ALLERGY_SEVERITY_MAPPER.mapFhirToCcdaWithDefault(
-                                        reaction.severity,
-                                        'M'
-                                      ),
-                                      '@_displayName': reaction.severity ? capitalize(reaction.severity) : undefined,
-                                      '@_codeSystem': OID_SNOMED_CT_CODE_SYSTEM,
-                                      '@_codeSystemName': 'SNOMED CT',
-                                    },
-                                    text: createTextFromExtensions(reaction.extension),
+                                    '@_root': OID_SEVERITY_OBSERVATION,
+                                  },
+                                  {
+                                    '@_root': OID_SEVERITY_OBSERVATION,
+                                    '@_extension': '2014-06-09',
                                   },
                                 ],
+                                code: {
+                                  '@_code': 'SEV',
+                                  '@_codeSystem': OID_ACT_CODE_CODE_SYSTEM,
+                                  '@_codeSystemName': 'ActCode',
+                                },
+                                statusCode: {
+                                  '@_code': 'completed',
+                                },
+                                value: {
+                                  '@_xsi:type': 'CD',
+                                  '@_code': ALLERGY_SEVERITY_MAPPER.mapFhirToCcdaWithDefault(reaction.severity, 'M'),
+                                  '@_displayName': reaction.severity ? capitalize(reaction.severity) : undefined,
+                                  '@_codeSystem': OID_SNOMED_CT_CODE_SYSTEM,
+                                  '@_codeSystemName': 'SNOMED CT',
+                                },
+                                text: createTextFromExtensions(reaction.extension),
                               },
                             ],
                           },
                         ],
                       },
-                    ]
-                  : [],
+                    ],
+                  })) ?? [],
               },
             ],
           },
