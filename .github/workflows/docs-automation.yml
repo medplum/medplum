@@ -52,6 +52,12 @@ jobs:
               jq -e --argjson number "$PR_NUMBER" 'length < 100 and all(.number != $number)' > /dev/null ||
               fail "Cannot isolate PR #$PR_NUMBER from its parent commit; review the merge history."
           fi
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          release=$(git tag --contains "$sha" --list "$latest")
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" |
+            jq -s --arg release "$release" '{releaseContainingChange: $release, comments: [.[][] |
+              select(.user.type == "User" and (.author_association | IN("MEMBER", "OWNER", "COLLABORATOR"))) |
+              {url: .html_url, body}]}' > .docs-run/discussion.json
           git diff --no-ext-diff --no-textconv "${parents[1]}" "$sha" > .docs-run/source.diff
           echo "base=$base" >> "$GITHUB_OUTPUT"
       - name: Classify and draft
@@ -148,7 +154,9 @@ jobs:
         if: always()
         with:
           name: docs-review-${{ inputs.pr_number }}
-          path: .docs-run/
+          path: |
+            .docs-run/
+            !.docs-run/discussion.json
           include-hidden-files: true
           retention-days: 14
 
