@@ -89,4 +89,22 @@ describe('Markdown', () => {
 
     expect(screen.getByText('retired').tagName).toBe('DEL');
   });
+
+  test('Fades in only the words after the offset, and never splits code', () => {
+    const { container } = render(<Markdown fadeFrom={4}>{'Old **new** word `a b`'}</Markdown>);
+
+    const faded = [...container.querySelectorAll('[class*=fadeWord]')].map((el) => el.textContent);
+    expect(faded).toEqual(['new', 'word']);
+    expect(container).toHaveTextContent('Old new word a b');
+    expect(screen.getByText('a b').tagName).toBe('CODE');
+  });
+
+  test('Keeps list items on screen when a blank line makes the list loose', () => {
+    const { rerender } = render(<Markdown fadeFrom={0}>{'1. Alpha'}</Markdown>);
+    const word = screen.getByText('Alpha');
+
+    rerender(<Markdown fadeFrom={0}>{'1. Alpha\n\n2. Beta'}</Markdown>);
+    expect(screen.getByText('Beta')).toBeInTheDocument();
+    expect(word).toBeInTheDocument();
+  });
 });

@@ -173,6 +173,7 @@ describe('SpacesInbox', () => {
       expect(screen.getByText('GET')).toBeInTheDocument();
       expect(screen.getByText('CALL')).toBeInTheDocument();
       expect(screen.getByText('Unable to parse tool call')).toBeInTheDocument();
+      expect(screen.queryByText(/"resourceType"/)).not.toBeInTheDocument();
       await user.click(screen.getByText('Response'));
       expect(screen.getByText(/"resourceType": "Patient"/)).toBeInTheDocument();
       expect(screen.getByText('▲')).toBeInTheDocument();
@@ -323,6 +324,25 @@ describe('SpacesInbox', () => {
     });
   });
 
+  describe('Streaming', () => {
+    test('finishes a streamed reply in place, showing its cards once the text is revealed', async () => {
+      const question: Message = { role: 'user', content: 'Find patients' };
+      const sending = conversation([question], { status: 'sending' });
+      const { rerender } = setup(sending);
+      const row = screen.getByText('Thinking...').closest('[class*=messageWrapper]') as HTMLElement;
+
+      rerender(inbox({ ...sending, streamingContent: 'Found **three pat' }));
+      await waitFor(() => expect(row).toHaveTextContent(/^Found three$/));
+
+      const resources = [{ reference: 'Patient/p-1' }, { reference: 'Patient/p-2' }, { reference: 'Patient/p-3' }];
+      rerender(inbox(conversation([question, { role: 'assistant', content: 'Found **three** patients', resources }])));
+      expect(screen.queryByText('3 results')).not.toBeInTheDocument();
+      expect(await screen.findByText('3 results')).toBeInTheDocument();
+      expect(row).toBeInTheDocument();
+      expect(row).toHaveTextContent('Found three patients');
+    });
+  });
+
   describe('Component generation', () => {
     test('streams the generated component into the preview panel and keeps it as a card', async () => {
       const user = userEvent.setup();
@@ -360,8 +380,8 @@ describe('SpacesInbox', () => {
         )
       );
 
-      expect(screen.getByText('View Component')).toBeInTheDocument();
-      expect(screen.getByText('Here is your chart')).toBeInTheDocument();
+      expect(await screen.findByText('View Component')).toBeInTheDocument();
+      expect(await screen.findByText('Here is your chart')).toBeInTheDocument();
       expect(screen.queryByText('Generating component...')).not.toBeInTheDocument();
       expect(screen.getByText('Component Preview')).toBeInTheDocument();
       expect(await screen.findByText('Generated chart')).toBeInTheDocument();
