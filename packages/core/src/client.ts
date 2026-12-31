@@ -3063,8 +3063,19 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
    * @param options - Optional fetch options.
    * @returns The FHIR batch/transaction response bundle.
    */
-  executeBatch(bundle: Bundle, options?: MedplumRequestOptions): Promise<Bundle> {
-    return this.post(this.fhirBaseUrl, bundle, undefined, options);
+  async executeBatch(bundle: Bundle, options?: MedplumRequestOptions): Promise<Bundle> {
+    try {
+      return await this.post<Bundle>(this.fhirBaseUrl, bundle, undefined, options);
+    } finally {
+      // Invalidate even on failure, because a batch can be partially applied
+      for (const entry of bundle.entry ?? EMPTY) {
+        const method = entry.request?.method;
+        if (method && method !== 'GET' && method !== 'HEAD') {
+          this.invalidateAll();
+          break;
+        }
+      }
+    }
   }
 
   /**

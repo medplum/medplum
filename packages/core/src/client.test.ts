@@ -3136,6 +3136,31 @@ describe('Client', () => {
         })
       );
     });
+
+    test('Execute batch with writes invalidates the cache', async () => {
+      const fetch = mockFetch(200, (_url: string, options?: any) => ({
+        resourceType: 'Bundle',
+        type: options?.method === 'POST' ? 'batch-response' : 'searchset',
+      }));
+      const client = new MedplumClient({ fetch, cacheTime: 60000 });
+
+      await client.search('Patient', 'name=Smith');
+      await client.executeBatch({
+        resourceType: 'Bundle',
+        type: 'batch',
+        entry: [{ request: { method: 'GET', url: 'Patient' } }],
+      });
+      await client.search('Patient', 'name=Smith');
+      expect(fetch).toHaveBeenCalledTimes(2);
+
+      await client.executeBatch({
+        resourceType: 'Bundle',
+        type: 'batch',
+        entry: [{ resource: { resourceType: 'Patient' }, request: { method: 'POST', url: 'Patient' } }],
+      });
+      await client.search('Patient', 'name=Smith');
+      expect(fetch).toHaveBeenCalledTimes(4);
+    });
   });
 
   test('Send email', async () => {
