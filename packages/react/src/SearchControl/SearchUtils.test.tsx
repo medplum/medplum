@@ -206,6 +206,21 @@ describe('SearchUtils', () => {
     });
   });
 
+  test.each([
+    ['yesterday', new Date(2026, 8, 7, 12), addYesterdayFilter],
+    ['today', new Date(2026, 8, 6, 12), addTodayFilter],
+    ['tomorrow', new Date(2026, 8, 5, 12), addTomorrowFilter],
+  ])('Add %s filter for the day Santiago skips midnight', (_, now, addDayFilter) => {
+    vi.useFakeTimers({ now });
+    try {
+      const { filters } = addDayFilter({ resourceType: 'Patient' }, '_lastUpdated');
+      expect(filters?.[0].value).toBe(new Date(2026, 8, 6).toISOString());
+      expect(filters?.[1].value).toBe(new Date(2026, 8, 6, 23, 59, 59, 999).toISOString());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('Add last month filter', () => {
     expect(addLastMonthFilter({ resourceType: 'Patient' }, '_lastUpdated')).toMatchObject({
       resourceType: 'Patient',
