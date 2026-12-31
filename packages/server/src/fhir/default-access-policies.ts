@@ -61,6 +61,16 @@ function noNewPatientReferenced(paths: string[]): Expression {
   );
 }
 
+// A type in the patient's compartment. `paths` are the elements that place it in a Patient compartment, and every
+// Patient a write references in them must be the patient.
+function patientOnlyResource(resourceType: ResourceType, paths: string): AccessPolicyResource {
+  return {
+    resourceType,
+    criteria: `${resourceType}?_compartment=%patient`,
+    writeConstraint: [onlyPatientReferenced(paths)],
+  };
+}
+
 // Messages the user sends, which may not name any other Patient
 function sentCommunication(criteria: string): AccessPolicyResource {
   return {
@@ -290,61 +300,29 @@ function patientCompartmentResources(communication: AccessPolicyResource[]): Acc
     // Links to other Patient records, such as those added when duplicates are merged, are managed by staff. A patient
     // can still update the rest of their record while it has links.
     { resourceType: 'Patient', criteria: 'Patient?_id=%patient.id', readonlyFields: ['link'] },
-    {
-      resourceType: 'AllergyIntolerance',
-      criteria: 'AllergyIntolerance?_compartment=%patient',
-      writeConstraint: [onlyPatientReferenced('patient | recorder | asserter')],
-    },
+    patientOnlyResource('AllergyIntolerance', 'patient | recorder | asserter'),
     {
       resourceType: 'Appointment',
       criteria: 'Appointment?_compartment=%patient',
       writeConstraint: [appointmentPatients],
     },
-    {
-      resourceType: 'CarePlan',
-      criteria: 'CarePlan?_compartment=%patient',
-      writeConstraint: [onlyPatientReferenced('subject | activity.detail.performer')],
-    },
+    patientOnlyResource('CarePlan', 'subject | activity.detail.performer'),
     { resourceType: 'CareTeam', criteria: 'CareTeam?_compartment=%patient', writeConstraint: [carePatients] },
     ...communication,
-    {
-      resourceType: 'Condition',
-      criteria: 'Condition?_compartment=%patient',
-      writeConstraint: [onlyPatientReferenced('subject | asserter')],
-    },
+    patientOnlyResource('Condition', 'subject | asserter'),
     { resourceType: 'Coverage', criteria: 'Coverage?_compartment=%patient', writeConstraint: [coveragePatients] },
-    { resourceType: 'DiagnosticReport', criteria: 'DiagnosticReport?_compartment=%patient' },
-    {
-      resourceType: 'DocumentReference',
-      criteria: 'DocumentReference?_compartment=%patient',
-      writeConstraint: [onlyPatientReferenced('subject | author')],
-    },
-    { resourceType: 'Encounter', criteria: 'Encounter?_compartment=%patient' },
-    { resourceType: 'Goal', criteria: 'Goal?_compartment=%patient' },
-    { resourceType: 'Immunization', criteria: 'Immunization?_compartment=%patient' },
-    { resourceType: 'MedicationRequest', criteria: 'MedicationRequest?_compartment=%patient' },
-    { resourceType: 'MedicationStatement', criteria: 'MedicationStatement?_compartment=%patient' },
-    {
-      resourceType: 'Observation',
-      criteria: 'Observation?_compartment=%patient',
-      writeConstraint: [onlyPatientReferenced('subject | performer')],
-    },
-    {
-      resourceType: 'Procedure',
-      criteria: 'Procedure?_compartment=%patient',
-      writeConstraint: [onlyPatientReferenced('subject | performer.actor')],
-    },
-    {
-      resourceType: 'QuestionnaireResponse',
-      criteria: 'QuestionnaireResponse?_compartment=%patient',
-      writeConstraint: [onlyPatientReferenced('subject | author')],
-    },
+    patientOnlyResource('DiagnosticReport', 'subject'),
+    patientOnlyResource('DocumentReference', 'subject | author'),
+    patientOnlyResource('Encounter', 'subject'),
+    patientOnlyResource('Goal', 'subject'),
+    patientOnlyResource('Immunization', 'patient'),
+    patientOnlyResource('MedicationRequest', 'subject'),
+    patientOnlyResource('MedicationStatement', 'subject'),
+    patientOnlyResource('Observation', 'subject | performer'),
+    patientOnlyResource('Procedure', 'subject | performer.actor'),
+    patientOnlyResource('QuestionnaireResponse', 'subject | author'),
     { resourceType: 'RelatedPerson', criteria: 'RelatedPerson?_compartment=%patient', readonly: true },
-    {
-      resourceType: 'ServiceRequest',
-      criteria: 'ServiceRequest?_compartment=%patient',
-      writeConstraint: [onlyPatientReferenced('subject | performer')],
-    },
+    patientOnlyResource('ServiceRequest', 'subject | performer'),
     {
       // Links are created by $generate-smart-health-link, which sets the server-managed fields itself. These fields
       // are removed from a direct create, and without update a revoked link can't be reactivated. Delete revokes.
@@ -354,10 +332,6 @@ function patientCompartmentResources(communication: AccessPolicyResource[]): Acc
       hiddenFields: ['passcodeHash'],
       readonlyFields: ['status', 'mode', 'url', 'flag', 'expiresAt', 'passcodeFailures', 'file'],
     },
-    {
-      resourceType: 'Task',
-      criteria: 'Task?_compartment=%patient',
-      writeConstraint: [onlyPatientReferenced('for | focus')],
-    },
+    patientOnlyResource('Task', 'for | focus'),
   ];
 }
