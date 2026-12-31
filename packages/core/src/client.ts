@@ -4052,21 +4052,30 @@ export class MedplumClient extends TypedEventTarget<MedplumClientEventMap> {
       return;
     }
 
-    // Build the batch request
-    const batch: Bundle = {
-      resourceType: 'Bundle',
-      type: 'batch',
-      entry: entries.map((e): BundleEntry => ({
-        request: {
-          method: e.method,
-          url: e.url,
-        },
-        resource: e.options.body ? (JSON.parse(e.options.body as string) as Resource) : undefined,
-      })),
-    };
+    let response: Bundle;
+    try {
+      // Build the batch request
+      const batch: Bundle = {
+        resourceType: 'Bundle',
+        type: 'batch',
+        entry: entries.map((e): BundleEntry => ({
+          request: {
+            method: e.method,
+            url: e.url,
+          },
+          resource: e.options.body ? (JSON.parse(e.options.body as string) as Resource) : undefined,
+        })),
+      };
 
-    // Execute the batch request
-    const response = await this.post<Bundle>(this.fhirBaseUrl, batch);
+      // Execute the batch request
+      response = await this.post<Bundle>(this.fhirBaseUrl, batch);
+    } catch (err) {
+      const error = new OperationOutcomeError(normalizeOperationOutcome(err));
+      for (const entry of entries) {
+        entry.reject(error);
+      }
+      return;
+    }
 
     // Process the response
     for (let i = 0; i < entries.length; i++) {
