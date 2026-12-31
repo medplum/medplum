@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { stringify } from '@medplum/core';
-import type { Bundle, Procedure, Resource } from '@medplum/fhirtypes';
+import type { AllergyIntolerance, Bundle, Procedure, Resource } from '@medplum/fhirtypes';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { convertCcdaToFhir } from './ccda-to-fhir';
@@ -152,6 +152,28 @@ describe('convertCcdaToFhir', () => {
 });
 
 describe('convertFhirToCcda', () => {
+  test('preserves multiple allergy reactions and their severities in order', () => {
+    const bundle = JSON.parse(readFileSync(join(testDataFolder, 'AllergyToEgg.json'), 'utf8')) as Bundle;
+    const allergy = bundle.entry?.find((e) => e.resource?.resourceType === 'AllergyIntolerance')
+      ?.resource as AllergyIntolerance;
+    allergy.reaction?.push({
+      manifestation: [{ coding: [{ system: 'http://snomed.info/sct', code: '39579001', display: 'Anaphylaxis' }] }],
+      severity: 'severe',
+    });
+
+    const xml = convertCcdaToXml(convertFhirToCcda(bundle));
+    expect(xml.match(/typeCode="MFST"/g)).toHaveLength(2);
+
+    const result = convertCcdaToFhir(convertXmlToCcda(xml));
+    const imported = result.entry?.find((e) => e.resource?.resourceType === 'AllergyIntolerance')?.resource;
+    expect(imported).toMatchObject({
+      reaction: [
+        { manifestation: [{ coding: [{ code: '247472004' }] }], severity: 'moderate' },
+        { manifestation: [{ coding: [{ code: '39579001' }] }], severity: 'severe' },
+      ],
+    });
+  });
+
   test.each(testData)('should convert %s FHIR to CCDA', (name) => {
     const bundle = JSON.parse(readFileSync(join(testDataFolder, `${name}.json`), 'utf8')) as Bundle;
     const result = normalizeCcda(convertFhirToCcda(bundle));
