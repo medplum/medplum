@@ -74,6 +74,7 @@ const ARRAY_PATHS = [
   // Observation paths
   'observation.participant',
   'observation.entryRelationship',
+  'observation.interpretationCode',
   'observation.referenceRange',
 
   'consumable.manufacturedProduct',

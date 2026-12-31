@@ -56,6 +56,7 @@ import {
   OID_MEDICATION_FREE_TEXT_SIG,
   OID_MEDICATIONS_SECTION_ENTRIES_REQUIRED,
   OID_NOTES_SECTION,
+  OID_OBSERVATION_INTERPRETATION_CODE_SYSTEM,
   OID_PAYERS_SECTION,
   OID_PLAN_OF_CARE_SECTION,
   OID_PROBLEMS_SECTION_ENTRIES_OPTIONAL,
@@ -92,6 +93,7 @@ import {
   mapCcdaSystemToFhir,
   MEDICATION_STATUS_MAPPER,
   OBSERVATION_CATEGORY_MAPPER,
+  OBSERVATION_INTERPRETATION_CODE_SYSTEM,
   PARTICIPATION_CODE_SYSTEM,
   PROBLEM_STATUS_MAPPER,
   PROCEDURE_STATUS_MAPPER,
@@ -1291,16 +1293,18 @@ class CcdaToFhirConverter {
       return undefined;
     }
 
+    const isResult = observation.templateId?.some((id) => id['@_root'] === OID_RESULT_OBSERVATION);
     const result: Observation = {
       resourceType: 'Observation',
       id: this.mapId(observation.id),
       identifier: this.mapIdentifiers(observation.id),
-      status: observation.templateId?.some((id) => id['@_root'] === OID_RESULT_OBSERVATION)
+      status: isResult
         ? RESULT_OBSERVATION_STATUS_MAPPER.mapCcdaToFhirWithDefault(observation.statusCode?.['@_code'], 'final')
         : 'final',
       category: this.mapObservationTemplateIdToObservationCategory(observation.templateId),
       code,
       subject: createReference(this.patient as Patient),
+      interpretation: isResult ? this.mapResultInterpretations(observation.interpretationCode) : undefined,
       referenceRange: this.mapReferenceRangeArray(observation.referenceRange),
       performer: observation.author
         ?.map((author) => this.mapAuthorToReference(author))
@@ -1383,6 +1387,23 @@ class CcdaToFhirConverter {
     }
 
     return Array.from(result.values());
+  }
+
+  private mapResultInterpretations(codes: CcdaCode[] | undefined): CodeableConcept[] | undefined {
+    const interpretations: CodeableConcept[] = [];
+    for (const code of codes ?? EMPTY) {
+      const concept = this.mapCode(code);
+      if (!concept) {
+        continue;
+      }
+      for (const coding of concept.coding ?? EMPTY) {
+        if (coding.system === `urn:oid:${OID_OBSERVATION_INTERPRETATION_CODE_SYSTEM}`) {
+          coding.system = OBSERVATION_INTERPRETATION_CODE_SYSTEM;
+        }
+      }
+      interpretations.push(concept);
+    }
+    return interpretations.length ? interpretations : undefined;
   }
 
   private mapReferenceRangeArray(
