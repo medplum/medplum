@@ -2,74 +2,98 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { NavbarMenu } from '@medplum/react';
 import {
+  IconAdjustmentsHorizontal,
+  IconApps,
   IconArrowBarLeft,
-  IconBook2,
+  IconBriefcase,
   IconBuildingBank,
   IconBuildingHospital,
+  IconCalendarCog,
   IconListCheck,
+  IconReceipt2,
+  IconReportMoney,
+  IconShieldLock,
   IconStethoscope,
   IconUserCircle,
+  IconUsers,
 } from '@tabler/icons-react';
+import classes from './settingsMenus.module.css';
 
-export const SETTINGS_BASE_URL = '/Settings';
-export const ELIGIBILITY_SETTINGS_URL = `${SETTINGS_BASE_URL}/Eligibility`;
-export const BILLING_SETTINGS_BASE_URL = `${SETTINGS_BASE_URL}/Billing`;
+export const SETTINGS_PATH = '/settings';
 
 /**
- * The navbar menus of the settings area: a link back to the app, then one group per settings category.
- * @param accountUrl - The signed-in user's profile under `/Settings`, e.g. `/Settings/Practitioner/123`.
- * @param hasBilling - Whether the project has the billing feature.
+ * Whether a pathname is inside settings. Routes match case-insensitively, so the legacy `/Settings/Billing`
+ * URLs land here too.
+ * @param pathname - The current location pathname.
+ * @returns True when the pathname is a settings page.
+ */
+export function isSettingsPath(pathname: string): boolean {
+  const lower = pathname.toLowerCase();
+  return lower === SETTINGS_PATH || lower.startsWith(`${SETTINGS_PATH}/`);
+}
+
+export interface SettingsMenuOptions {
+  /** Where "Back to app" returns to: the last page visited outside settings. */
+  readonly returnHref: string;
+  readonly hasBilling: boolean;
+}
+
+/**
+ * The navbar shown in place of the app navigation while on a settings page.
+ * @param options - The return link and which feature-gated sections to show.
  * @returns The settings navbar menus.
  */
-export function getSettingsMenus(accountUrl: string, hasBilling: boolean): NavbarMenu[] {
-  const menus: NavbarMenu[] = [
-    { links: [{ icon: <IconArrowBarLeft />, label: 'Back to app', href: '/' }] },
-    { title: 'Personal', links: [{ icon: <IconUserCircle />, label: 'Account', href: accountUrl }] },
+export function getSettingsMenus(options: SettingsMenuOptions): NavbarMenu[] {
+  return [
     {
-      title: 'Eligibility',
-      links: [{ icon: <IconListCheck />, label: 'Service Types', href: ELIGIBILITY_SETTINGS_URL }],
+      links: [
+        { icon: <IconArrowBarLeft className={classes.backIcon} />, label: 'Back to app', href: options.returnHref },
+      ],
     },
-  ];
-  if (hasBilling) {
-    menus.push({
-      title: 'Candid Billing',
+    {
+      title: 'Personal',
+      links: [
+        { icon: <IconUserCircle />, label: 'Account', href: `${SETTINGS_PATH}/account` },
+        { icon: <IconAdjustmentsHorizontal />, label: 'Preferences', href: `${SETTINGS_PATH}/preferences` },
+        { icon: <IconShieldLock />, label: 'Security', href: `${SETTINGS_PATH}/security` },
+      ],
+    },
+    {
+      title: 'Project',
+      links: [
+        { icon: <IconBriefcase />, label: 'General', href: `${SETTINGS_PATH}/project` },
+        { icon: <IconUsers />, label: 'Members', href: `${SETTINGS_PATH}/members` },
+        { icon: <IconApps />, label: 'Integrations', href: `${SETTINGS_PATH}/integrations` },
+      ],
+    },
+    {
+      title: 'Billing',
+      links: [
+        ...(options.hasBilling
+          ? [
+              {
+                icon: <IconBuildingHospital />,
+                label: 'Organizations',
+                href: `${SETTINGS_PATH}/billing/organizations`,
+              },
+              { icon: <IconStethoscope />, label: 'Practitioners', href: `${SETTINGS_PATH}/billing/practitioners` },
+              { icon: <IconBuildingBank />, label: 'Payers', href: `${SETTINGS_PATH}/billing/payers` },
+              { icon: <IconListCheck />, label: 'Eligibility', href: `${SETTINGS_PATH}/billing/eligibility` },
+            ]
+          : []),
+        { icon: <IconReceipt2 />, label: 'Charge Items', href: `${SETTINGS_PATH}/billing/charge-items` },
+        { icon: <IconReportMoney />, label: 'Fee Schedules', href: `${SETTINGS_PATH}/billing/fee-schedules` },
+      ],
+    },
+    {
+      title: 'Schedule',
       links: [
         {
-          icon: <IconBuildingHospital />,
-          label: 'Billing Organizations',
-          href: `${BILLING_SETTINGS_BASE_URL}/Organizations`,
+          icon: <IconCalendarCog />,
+          label: 'Visit Service Types',
+          href: `${SETTINGS_PATH}/schedule/visit-service-types`,
         },
-        {
-          icon: <IconStethoscope />,
-          label: 'Billing Practitioners',
-          href: `${BILLING_SETTINGS_BASE_URL}/Practitioners`,
-        },
-        {
-          icon: <IconBuildingBank />,
-          label: 'Enrolled Payers',
-          href: `${BILLING_SETTINGS_BASE_URL}/Payers/Organization`,
-        },
-        { icon: <IconBook2 />, label: 'Payer Directory', href: `${BILLING_SETTINGS_BASE_URL}/Directory` },
       ],
-    });
-  }
-  return menus;
-}
-
-/**
- * The navbar only highlights a link whose href is exactly the pathname, so a pathname below a settings link (an
- * open resource or a tab) resolves to that link.
- * @param pathname - The current pathname.
- * @param menus - The settings navbar menus.
- * @returns The href of the settings link the pathname is under, or the pathname itself.
- */
-export function getSettingsNavbarPathname(pathname: string, menus: NavbarMenu[]): string {
-  const links = menus.flatMap((menu) => menu.links ?? []);
-  return links.find((link) => isUnder(pathname, link.href))?.href ?? pathname;
-}
-
-function isUnder(pathname: string, base: string): boolean {
-  const lower = pathname.toLowerCase();
-  const baseLower = base.toLowerCase();
-  return lower === baseLower || lower.startsWith(`${baseLower}/`);
+    },
+  ];
 }

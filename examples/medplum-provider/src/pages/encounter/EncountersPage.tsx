@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { Box, Text } from '@mantine/core';
-import type { MedplumClient, SearchRequest, WithId } from '@medplum/core';
+import type { Filter, MedplumClient, SearchRequest, WithId } from '@medplum/core';
 import { DEFAULT_SEARCH_COUNT, formatSearchQuery, Operator, parseSearchRequest } from '@medplum/core';
 import type { Encounter } from '@medplum/fhirtypes';
 import { ResourceBoard } from '@medplum/react';
@@ -11,11 +11,50 @@ import { useLocation, useNavigate, useParams } from 'react-router';
 import { EncounterChart } from '../../components/encounter/EncounterChart';
 import { showErrorNotification } from '../../utils/notifications';
 import { EncounterListItem } from './EncounterListItem';
+import { VisitStatusFilterMenu } from './VisitStatusFilterMenu';
+import { UPCOMING_VISIT_STATUSES } from './VisitStatusFilterMenu.utils';
 
 // The fields the list items render. _fields from the URL is deliberately not honored:
 // legacy Visits-tab URLs carry a _fields set that omits type/participant, which would
 // strip the title and practitioner from every row on a real server.
 const ENCOUNTER_LIST_FIELDS = ['_lastUpdated', 'period', 'status', 'type', 'participant'];
+
+type VisitTab = 'upcoming' | 'finished';
+
+/**
+ * The list's tab, from its status filter: Finished shows finished visits, Upcoming every other status.
+ * @param filters - The search filters from the URL.
+ * @returns The active tab.
+ */
+function getVisitTab(filters: Filter[] | undefined): VisitTab {
+  const finished = filters?.some(
+    (f) => f.code === 'status' && f.operator === Operator.EQUALS && f.value === 'finished'
+  );
+  return finished ? 'finished' : 'upcoming';
+}
+
+/**
+ * The statuses picked in the Upcoming tab's filter, from its status filter.
+ * @param filters - The search filters from the URL.
+ * @returns The picked statuses; empty when the tab shows every status but finished.
+ */
+function getSelectedStatuses(filters: Filter[] | undefined): Encounter['status'][] {
+  const filter = filters?.find((f) => f.code === 'status' && f.operator === Operator.EQUALS);
+  return (filter?.value.split(',') ?? []).filter(
+    (status): status is Encounter['status'] =>
+      status !== 'finished' && UPCOMING_VISIT_STATUSES.includes(status as Encounter['status'])
+  );
+}
+
+function getStatusFilter(tab: VisitTab, selected: Encounter['status'][]): Filter {
+  if (tab === 'finished') {
+    return { code: 'status', operator: Operator.EQUALS, value: 'finished' };
+  }
+  if (selected.length > 0) {
+    return { code: 'status', operator: Operator.EQUALS, value: selected.join(',') };
+  }
+  return { code: 'status', operator: Operator.NOT, value: 'finished' };
+}
 
 export function EncountersPage(): JSX.Element {
   const navigate = useNavigate();
@@ -30,10 +69,11 @@ export function EncountersPage(): JSX.Element {
   // the route path, never trusted from the query string.
   const search = useMemo<SearchRequest>(() => {
     const parsed = parseSearchRequest(`Encounter${location.search}`);
-    const extraFilters = (parsed.filters ?? []).filter((f) => f.code !== 'patient');
+    const statusFilter = getStatusFilter(getVisitTab(parsed.filters), getSelectedStatuses(parsed.filters));
+    const extraFilters = (parsed.filters ?? []).filter((f) => f.code !== 'patient' && f.code !== 'status');
     return {
       resourceType: 'Encounter',
-      filters: [{ code: 'patient', operator: Operator.EQUALS, value: patientId }, ...extraFilters],
+      filters: [{ code: 'patient', operator: Operator.EQUALS, value: patientId }, statusFilter, ...extraFilters],
       sortRules:
         parsed.sortRules && parsed.sortRules.length > 0
           ? parsed.sortRules
@@ -78,12 +118,50 @@ export function EncountersPage(): JSX.Element {
     []
   );
 
+  const listUri = `/Patient/${patientId}/Encounter`;
+  const activeTab = getVisitTab(search.filters);
+  const selectedStatuses = activeTab === 'upcoming' ? getSelectedStatuses(search.filters) : [];
+
+  const setSelectedStatuses = (statuses: Encounter['status'][]): void => {
+    const filters = (search.filters ?? []).filter((f) => f.code !== 'status');
+    const query = formatSearchQuery({
+      ...search,
+      filters: [...filters, getStatusFilter('upcoming', statuses)],
+      offset: 0,
+    });
+    navigate(`${listUri}${query}`)?.catch(console.error);
+  };
+
+  const toggleStatus = (status: Encounter['status']): void => {
+    setSelectedStatuses(
+      selectedStatuses.includes(status)
+        ? selectedStatuses.filter((s) => s !== status)
+        : UPCOMING_VISIT_STATUSES.filter((s) => s === status || selectedStatuses.includes(s))
+    );
+  };
+
+  const tabs = [
+    { value: 'upcoming', label: 'Upcoming', uri: `${listUri}?status:not=finished` },
+    { value: 'finished', label: 'Finished', uri: `${listUri}?status=finished` },
+  ];
+
   return (
     <ResourceBoard<Encounter>
       search={search}
       selectedId={encounterId}
       resolveSelected={resolveSelected}
-      headerText="Visits"
+      tabs={tabs}
+      activeTab={activeTab}
+      headerActions={
+        activeTab === 'upcoming' ? (
+          <VisitStatusFilterMenu
+            statuses={UPCOMING_VISIT_STATUSES}
+            selected={selectedStatuses}
+            onToggle={toggleStatus}
+            onClear={() => setSelectedStatuses([])}
+          />
+        ) : undefined
+      }
       renderItem={(encounter) => (
         <EncounterListItem
           encounter={encounter}

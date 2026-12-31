@@ -1,0 +1,27 @@
+.card {
+  border-color: light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-4));
+  border-radius: calc(var(--mantine-radius-md) * 1.5);
+}
+
+/* The header and a closing button sit lg from the content, which is md apart. */
+.header {
+  margin-bottom: calc(var(--mantine-spacing-lg) - var(--mantine-spacing-md));
+}
+
+.footer {
+  margin-top: calc(var(--mantine-spacing-lg) - var(--mantine-spacing-md));
+}
+
+/* Two fields side by side, stacking when the section is narrow. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--mantine-spacing-md) var(--mantine-spacing-sm);
+}
+
+/* An IDs card: two to a row, since IDs are long. */
+.idGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--mantine-spacing-md) var(--mantine-spacing-xl);
+}

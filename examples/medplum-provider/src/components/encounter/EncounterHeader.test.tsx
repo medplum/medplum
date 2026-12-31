@@ -4,13 +4,13 @@ import type { WithId } from '@medplum/core';
 import type { Encounter, Practitioner } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
-import { screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { render } from '../../test-utils/render';
 import { ChartNoteStatus } from '../../types/encounter';
-import { EncounterHeader } from './EncounterHeader';
+import { EncounterHeader, EncounterTitle } from './EncounterHeader';
 
 const mockEncounter: WithId<Encounter> = {
   resourceType: 'Encounter',
@@ -46,11 +46,24 @@ describe('EncounterHeader', () => {
     );
   };
 
-  test('renders encounter title and details', () => {
-    setup({ practitioner: mockPractitioner });
+  test('leaves the title to the first tab, so the tabs sit right under the bar', () => {
+    setup();
 
-    expect(screen.getByText('Visit')).toBeInTheDocument();
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Notes & Tasks' })).toBeInTheDocument();
+  });
+
+  test('EncounterTitle shows the visit name, date and practitioner', () => {
+    render(<EncounterTitle encounter={mockEncounter} practitioner={mockPractitioner} />);
+
+    expect(screen.getByRole('heading', { name: 'Visit' })).toBeInTheDocument();
     expect(screen.getByText(/Dr\. Test/)).toBeInTheDocument();
+  });
+
+  test('EncounterTitle leaves out a missing date, and falls back to an unknown provider', () => {
+    render(<EncounterTitle encounter={{ ...mockEncounter, period: undefined }} />);
+
+    expect(screen.getByText('Unknown Provider')).toBeInTheDocument();
   });
 
   test('displays status button', () => {
@@ -167,11 +180,11 @@ describe('EncounterHeader', () => {
     const onTabChange = vi.fn();
     setup({ onTabChange });
 
-    const detailsTab = screen.getByText('Details & Billing');
+    const detailsTab = screen.getByText('Billing & Details');
     await user.click(detailsTab);
 
     await waitFor(() => {
-      expect(onTabChange).toHaveBeenCalledWith('details');
+      expect(onTabChange).toHaveBeenCalledWith('billing');
     });
   });
 
@@ -195,7 +208,7 @@ describe('EncounterHeader', () => {
     setup({ encounter: finishedEncounter, chartNoteStatus: ChartNoteStatus.Unsigned });
 
     const signButtons = screen.getAllByRole('button');
-    const signButton = signButtons.find((btn) => btn.querySelector('svg') && !btn.textContent?.trim());
+    const signButton = signButtons.find((btn) => (btn.getAttribute('aria-label') ?? '').startsWith('Sign'));
     if (signButton) {
       await user.click(signButton);
     }
@@ -215,7 +228,7 @@ describe('EncounterHeader', () => {
     setup({ encounter: finishedEncounter, chartNoteStatus: ChartNoteStatus.Unsigned, onSign });
 
     const signButtons = screen.getAllByRole('button');
-    const signButton = signButtons.find((btn) => btn.querySelector('svg') && !btn.textContent?.trim());
+    const signButton = signButtons.find((btn) => (btn.getAttribute('aria-label') ?? '').startsWith('Sign'));
     if (signButton) {
       await user.click(signButton);
     }
@@ -251,24 +264,6 @@ describe('EncounterHeader', () => {
   test('displays correct status for cancelled encounters', () => {
     setup({ encounter: { ...mockEncounter, status: 'cancelled' } });
     expect(screen.getByText('Cancelled')).toBeInTheDocument();
-  });
-
-  test('renders with practitioner name', () => {
-    setup({ practitioner: mockPractitioner });
-
-    expect(screen.getByText(/Dr\. Test/)).toBeInTheDocument();
-  });
-
-  test('renders detail without date when encounter has no period', () => {
-    setup({ encounter: { ...mockEncounter, period: undefined }, practitioner: mockPractitioner });
-
-    expect(screen.getByText('Dr. Test')).toBeInTheDocument();
-  });
-
-  test('renders with unknown provider when practitioner is not provided', () => {
-    setup({ practitioner: undefined });
-
-    expect(screen.getByText(/Unknown Provider/)).toBeInTheDocument();
   });
 
   const openStatusMenu = async (
@@ -399,7 +394,7 @@ describe('EncounterHeader', () => {
     setup({ encounter: { ...mockEncounter, status: 'finished' }, chartNoteStatus: ChartNoteStatus.Signed });
 
     const signButtons = screen.getAllByRole('button');
-    const signButton = signButtons.find((btn) => btn.querySelector('svg') && !btn.textContent?.trim());
+    const signButton = signButtons.find((btn) => (btn.getAttribute('aria-label') ?? '').startsWith('Sign'));
     expect(signButton).toBeDefined();
     await user.click(signButton as HTMLElement);
 
@@ -413,7 +408,7 @@ describe('EncounterHeader', () => {
     setup({ encounter: { ...mockEncounter, status: 'finished' }, chartNoteStatus: ChartNoteStatus.SignedAndLocked });
 
     const signButtons = screen.getAllByRole('button');
-    const signButton = signButtons.find((btn) => btn.querySelector('svg') && !btn.textContent?.trim());
+    const signButton = signButtons.find((btn) => (btn.getAttribute('aria-label') ?? '').startsWith('Sign'));
     expect(signButton).toBeDefined();
     await user.click(signButton as HTMLElement);
 
@@ -429,5 +424,27 @@ describe('EncounterHeader', () => {
     await waitFor(() => {
       expect(screen.getByText('Insurance')).toBeInTheDocument();
     });
+  });
+
+  test('shadows the tabs only once they scroll under the bar', () => {
+    setup();
+    // The bar, the sentinel, then the sticky tabs wrapper.
+    const tabs = screen.getByRole('tablist').parentElement?.parentElement as HTMLElement;
+    const sentinel = tabs.previousElementSibling as HTMLElement;
+    const bar = sentinel.previousElementSibling as HTMLElement;
+    expect(bar).toContainElement(screen.getByRole('button', { name: 'Insurance Eligibility' }));
+    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({ bottom: 57 } as DOMRect);
+    const sentinelRect = vi.spyOn(sentinel, 'getBoundingClientRect').mockReturnValue({ top: 200 } as DOMRect);
+
+    act(() => {
+      fireEvent.scroll(document);
+    });
+    expect(tabs).not.toHaveAttribute('data-stuck');
+
+    sentinelRect.mockReturnValue({ top: 20 } as DOMRect);
+    act(() => {
+      fireEvent.scroll(document);
+    });
+    expect(tabs).toHaveAttribute('data-stuck');
   });
 });

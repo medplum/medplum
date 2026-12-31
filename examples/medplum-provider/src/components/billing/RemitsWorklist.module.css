@@ -1,0 +1,12 @@
+/* A remittance's claims all fit on one page, so SearchControl's page buttons are hidden. */
+.claims :global(.mantine-Center-root:has(> .mantine-Pagination-root)) {
+  display: none;
+}
+
+/* A posting error is a card like the rest, outlined in red and flat. */
+.errorCard {
+  border-color: light-dark(var(--mantine-color-red-3), var(--mantine-color-red-9));
+  --paper-shadow: none;
+  box-shadow: none;
+  margin-bottom: 22px;
+}
