@@ -29,7 +29,7 @@ import type {
   User,
 } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
-import { body, oneOf } from 'express-validator';
+import { oneOf } from 'express-validator';
 import { pwnedPassword } from 'hibp';
 import type Mail from 'nodemailer/lib/mailer';
 import { hasExternalAuth } from '../auth/method';
