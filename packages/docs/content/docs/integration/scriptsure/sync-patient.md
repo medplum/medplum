@@ -93,6 +93,8 @@ Active `MedicationRequest` resources with `intent: 'order'` or `intent: 'plan'` 
 
 When a pushed `MedicationRequest` later becomes `stopped`, `completed`, `cancelled`, or `entered-in-error`, the next sync marks it Discontinued in ScriptSure, so it no longer appears in the current medication list or in interaction checks. The `MedicationRequest` is tagged `https://scriptsure.com/medication-status|discontinued` and is not sent again. Setting it back to `active` does not re-add it to ScriptSure; sync returns a `medication-not-synced` warning with reason `remote-discontinued` instead.
 
+In a project with several practices, only a sync in the practice that pushed the medication discontinues it. A sync in another practice sends nothing and returns a `medication-not-synced` warning with reason `other-practice` until a sync in the owning practice runs.
+
 ```json
 {
   "resourceType": "MedicationRequest",
