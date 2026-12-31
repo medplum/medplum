@@ -16,10 +16,17 @@ import {
   setPrimaryProvider,
   toAppointmentSiteReference,
 } from '@medplum/core';
-import type { Appointment, CodeableConcept, HealthcareService, Parameters, Schedule, Slot } from '@medplum/fhirtypes';
+import type {
+  Appointment,
+  CodeableConcept,
+  HealthcareService,
+  Parameters,
+  Patient,
+  Schedule,
+  Slot,
+} from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import type { RenderResult } from '@testing-library/react';
-import type { JSX } from 'react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { APPOINTMENT_CANCELLATION_REASON_CODE_SYSTEM } from '../../constants';
 import { installCancelStub } from '../../stories/mockCancel';
@@ -50,6 +57,7 @@ import {
   medicalNecessityBox,
 } from '../../test-utils/bookingForm';
 import { act, fireEvent, renderWithMedplum, screen, userEvent, waitFor } from '../../test-utils/render';
+import type { AppointmentDetailsProps } from './AppointmentDetails';
 import { AppointmentDetails } from './AppointmentDetails';
 
 const SERVICE: WithId<HealthcareService> = {
@@ -187,7 +195,10 @@ beforeEach(async () => {
 });
 
 function renderDetails(appointment: WithId<Appointment>, onCancelled?: (a: WithId<Appointment>) => void): RenderResult {
-  return renderWithMedplum(<AppointmentDetails appointment={appointment} onCancelled={onCancelled} />, medplum);
+  return renderWithMedplum(
+    <AppointmentDetails appointment={appointment} onCancelled={onCancelled} onReschedule={vi.fn()} />,
+    medplum
+  );
 }
 
 /**
@@ -237,7 +248,10 @@ describe('AppointmentDetails', () => {
     expect(screen.getByText('Confirmed')).toBeInTheDocument();
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save Changes' })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const edit = await screen.findByRole('button', { name: 'Edit' });
+    await act(async () => {
+      fireEvent.click(edit);
+    });
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeInTheDocument();
     expect(screen.getByText('Miles Cooper')).toBeInTheDocument();
     expect(cancelButton()).not.toBeInTheDocument();
@@ -246,9 +260,9 @@ describe('AppointmentDetails', () => {
   test('describes the appointment', async () => {
     renderDetails(BOOKED_APPOINTMENT);
 
-    expect(screen.getByText('booked')).toBeInTheDocument();
+    expect(screen.getByText('Status').nextElementSibling).toHaveTextContent('booked');
     expect(await screen.findByText('Miles Cooper')).toBeInTheDocument();
-    expect(screen.getByText('Ultrasound Imaging')).toBeInTheDocument();
+    expect(await screen.findByText('Ultrasound Imaging')).toBeInTheDocument();
     expect(screen.getByText('Bring prior films')).toBeInTheDocument();
     // Everyone but the patient, named from their own resources rather than the references' displays.
     expect(await screen.findByText('Dr. Maya Rivera')).toBeInTheDocument();
@@ -349,8 +363,19 @@ describe('AppointmentDetails', () => {
       participant: [{ status: 'accepted', actor: createReference(ElderJordanPatient) }],
     });
 
-    expect(await screen.findByText('MRN-0041')).toBeInTheDocument();
+    expect(await screen.findByText('100041')).toBeInTheDocument();
     expect(screen.getByText('MRN')).toBeInTheDocument();
+  });
+
+  test('marks a patient who has died', async () => {
+    const patient = await medplum.createResource<Patient>({
+      resourceType: 'Patient',
+      name: [{ given: ['Lee'], family: 'Whitfield' }],
+      deceasedBoolean: true,
+    });
+    renderDetails({ ...BOOKED_APPOINTMENT, participant: [{ status: 'accepted', actor: createReference(patient) }] });
+
+    expect(await screen.findByText('Lee Whitfield (deceased)')).toBeInTheDocument();
   });
 
   test('names the primary provider apart from the other providers, rooms, and devices', async () => {
@@ -460,8 +485,18 @@ describe('AppointmentDetails', () => {
 
     await openCancellation();
 
-    expect(screen.getByPlaceholderText('Search reasons')).toBeInTheDocument();
-    expect(screen.queryByText('Bring prior films')).not.toBeInTheDocument();
+    // The visit being called off is described first, and the reason asked under it, at
+    // the foot where Cancel Appointment was.
+    const reason = screen.getByPlaceholderText('Search reasons');
+    const notes = screen.getByText('Bring prior films');
+    expect(notes.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cancelButton()).not.toBeInTheDocument();
+    // The way back sits last, under the button that goes through with it.
+    const back = screen.getByRole('button', { name: 'Back to Appointment Details' });
+    expect(screen.getByRole('heading', { name: 'Cancel this appointment' })).toBeInTheDocument();
+    expect(
+      (confirmButton() as HTMLElement).compareDocumentPosition(back) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   test('offers no cancellation until a reason is chosen', async () => {
@@ -606,20 +641,11 @@ describe('AppointmentDetails', () => {
     expect(screen.getByText('Patient: Feeling Better')).toBeInTheDocument();
   });
 
-  test('offers no cancellation for an appointment $cancel would refuse', async () => {
-    renderDetails({ ...BOOKED_APPOINTMENT, status: 'cancelled' });
+  test.each(['cancelled', 'fulfilled'] as const)('offers no cancellation for a %s appointment', async (status) => {
+    renderDetails({ ...BOOKED_APPOINTMENT, status });
     await screen.findByText('Miles Cooper');
 
-    expect(cancelButton()).toHaveAttribute('disabled');
-    expect(screen.getByText('This appointment is cancelled.')).toBeInTheDocument();
-  });
-
-  test('says why an appointment already seen cannot be cancelled', async () => {
-    renderDetails({ ...BOOKED_APPOINTMENT, status: 'fulfilled' });
-    await screen.findByText('Miles Cooper');
-
-    expect(cancelButton()).toHaveAttribute('disabled');
-    expect(screen.getByText("An appointment in 'fulfilled' status cannot be cancelled.")).toBeInTheDocument();
+    expect(cancelButton()).not.toBeInTheDocument();
   });
 
   test('links to the visit in the external system', async () => {
@@ -642,11 +668,21 @@ describe('AppointmentDetails', () => {
     }
   );
 
-  test('offers to reschedule a visit $reschedule would accept', async () => {
-    renderDetails(BOOKED_APPOINTMENT);
+  test('asks the host to reschedule a visit $reschedule would accept', async () => {
+    const onReschedule = vi.fn();
+    renderWithMedplum(<AppointmentDetails appointment={BOOKED_APPOINTMENT} onReschedule={onReschedule} />, medplum);
     await screen.findByText('Miles Cooper');
 
-    expect(rescheduleButton()).toBeInTheDocument();
+    await userEvent.click(rescheduleButton() as HTMLElement);
+
+    expect(onReschedule).toHaveBeenCalledTimes(1);
+  });
+
+  test('offers no reschedule to a host that gives no way to open one', async () => {
+    renderWithMedplum(<AppointmentDetails appointment={BOOKED_APPOINTMENT} />, medplum);
+    await screen.findByText('Miles Cooper');
+
+    expect(rescheduleButton()).not.toBeInTheDocument();
   });
 
   test('offers no reschedule for a visit $reschedule would refuse', async () => {
@@ -654,38 +690,6 @@ describe('AppointmentDetails', () => {
     await screen.findByText('Miles Cooper');
 
     expect(rescheduleButton()).not.toBeInTheDocument();
-  });
-
-  test('takes back the room the reschedule form was given when the view is left', async () => {
-    // A host widens itself to lay the times beside the form; leaving the view takes the
-    // form away, so the width goes back with it whether or not a search was open.
-    const onToggleTimeFinder = vi.fn();
-    renderWithMedplum(
-      <AppointmentDetails appointment={BOOKED_APPOINTMENT} onToggleTimeFinder={onToggleTimeFinder} />,
-      medplum
-    );
-
-    await userEvent.click(rescheduleButton() as HTMLElement);
-    await userEvent.click(await screen.findByRole('button', { name: 'Back' }));
-
-    expect(onToggleTimeFinder).toHaveBeenLastCalledWith(false);
-  });
-
-  test('swaps the details for the form that moves the visit, and back again', async () => {
-    // The two are one view: the same visit, described and then moved. A host showing
-    // this in a panel of its own titles it for the details, so the form says what it is.
-    renderDetails(BOOKED_APPOINTMENT);
-
-    await userEvent.click(rescheduleButton() as HTMLElement);
-
-    expect(screen.getByRole('heading', { name: 'Reschedule appointment' })).toBeInTheDocument();
-    expect(await screen.findByRole('textbox', { name: /visit type/i })).toHaveValue('Ultrasound Imaging');
-    expect(cancelButton()).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
-
-    expect(screen.getByText('Bring prior films')).toBeInTheDocument();
-    expect(cancelButton()).toBeInTheDocument();
   });
 });
 
@@ -705,17 +709,6 @@ describe('AppointmentDetails more than 12 hours after it ended', () => {
     expect(rescheduleButton()).not.toBeInTheDocument();
     expect(cancelButton()).not.toBeInTheDocument();
   });
-
-  test('lets a reschedule opened before the cutoff finish', async () => {
-    const details = (): JSX.Element => <AppointmentDetails appointment={BOOKED_APPOINTMENT} />;
-    const { rerender } = renderWithMedplum(details(), medplum);
-    await userEvent.click(rescheduleButton() as HTMLElement);
-
-    vi.setSystemTime(LATER);
-    rerender(details());
-
-    expect(screen.getByRole('heading', { name: 'Reschedule appointment' })).toBeInTheDocument();
-  });
 });
 
 describe('AppointmentDetails editing', () => {
@@ -723,7 +716,8 @@ describe('AppointmentDetails editing', () => {
 
   async function renderEditable(
     appointment: WithId<Appointment>,
-    onUpdated?: (a: WithId<Appointment>) => void
+    onUpdated?: (a: WithId<Appointment>) => void,
+    props?: Partial<AppointmentDetailsProps>
   ): Promise<void> {
     installValueSetStub(medplum, AuthorizationValueSets);
     renderWithMedplum(
@@ -732,14 +726,25 @@ describe('AppointmentDetails editing', () => {
         procedureBinding={PROCEDURE_VALUE_SET}
         diagnosisBinding={DIAGNOSIS_VALUE_SET}
         onUpdated={onUpdated}
+        {...props}
       />,
       medplum
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const edit = await screen.findByRole('button', { name: 'Edit' });
+    await act(async () => {
+      fireEvent.click(edit);
+    });
+    await settleAutocomplete();
   }
 
   function saveButton(): HTMLElement {
     return screen.getByRole('button', { name: 'Save Changes' });
+  }
+
+  /** Swaps the procedure code on file for another: a row takes one code, so the first comes out. */
+  async function replaceProcedureCode(): Promise<void> {
+    await removePill(codePill(ProcedureCodes[0]));
+    await enterCode(/procedure code/i, ProcedureCodes[1]);
   }
 
   async function clickSave(): Promise<void> {
@@ -749,10 +754,21 @@ describe('AppointmentDetails editing', () => {
     await settleAutocomplete();
   }
 
+  /**
+   * Reads the `If-Match` an update was sent with. The client fills the method, body, and its own
+   * headers into the options it is given, so the options are not compared whole.
+   * @param call - The arguments `updateResource` was called with.
+   * @returns The `If-Match` header, or undefined when none was sent.
+   */
+  function ifMatchSent(call: unknown[]): string | undefined {
+    const options = call[1] as { headers?: Record<string, string> } | undefined;
+    return options?.headers?.['If-Match'];
+  }
+
   test('asks for what the visit type asked for, filled with what is on file', async () => {
     await renderEditable(AUTHORIZED_APPOINTMENT);
 
-    expect(await screen.findByRole('searchbox', { name: /procedure code/i })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Procedure codes' })).toBeInTheDocument();
     expect(hasPill(codePill(ProcedureCodes[0]))).toBe(true);
     expect(hasPill(codePill(DiagnosisCodes[0]))).toBe(true);
     expect(medicalNecessityBox()).toBeChecked();
@@ -783,7 +799,7 @@ describe('AppointmentDetails editing', () => {
 
   test('offers no save until something changes, nor while a required field is empty', async () => {
     await renderEditable(AUTHORIZED_APPOINTMENT);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     expect(saveButton()).toBeDisabled();
 
@@ -800,7 +816,7 @@ describe('AppointmentDetails editing', () => {
     const onUpdated = vi.fn();
     await medplum.createResource(AUTHORIZED_APPOINTMENT);
     await renderEditable(AUTHORIZED_APPOINTMENT, onUpdated);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     await addRow('procedure');
     await enterCode(/procedure 2/i, ProcedureCodes[1]);
@@ -834,7 +850,7 @@ describe('AppointmentDetails editing', () => {
     };
     await medplum.createResource(appointment);
     await renderEditable(appointment);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     expect(hasPill('INF-1')).toBe(true);
     expect(saveButton()).toBeDisabled();
@@ -858,7 +874,7 @@ describe('AppointmentDetails editing', () => {
     };
     await medplum.createResource(appointment);
     await renderEditable(appointment);
-    await screen.findByRole('searchbox', { name: /procedure 1/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     await removePill('INF-1');
     await act(async () => {
@@ -878,7 +894,7 @@ describe('AppointmentDetails editing', () => {
     };
     await medplum.createResource(unconfirmed);
     await renderEditable(unconfirmed);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     expect(medicalNecessityBox()).not.toBeChecked();
     // Required, as at booking.
@@ -894,8 +910,8 @@ describe('AppointmentDetails editing', () => {
 
   test('offers no save once medical necessity is unticked', async () => {
     await renderEditable(AUTHORIZED_APPOINTMENT);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
-    await enterCode(/procedure code/i, ProcedureCodes[1]);
+    await screen.findByRole('group', { name: 'Procedure codes' });
+    await replaceProcedureCode();
     expect(saveButton()).toBeEnabled();
     expect(screen.queryByText('Before you can save')).not.toBeInTheDocument();
 
@@ -928,7 +944,7 @@ describe('AppointmentDetails editing', () => {
     await medplum.createResource(appointment);
     await renderEditable(appointment);
 
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
     expect(screen.queryByRole('searchbox', { name: /diagnosis code/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: /medical necessity/i })).not.toBeInTheDocument();
 
@@ -951,7 +967,7 @@ describe('AppointmentDetails editing', () => {
     };
     await medplum.createResource(bare);
     await renderEditable(bare);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
     expect(hasPill(codePill(ProcedureCodes[0]))).toBe(false);
     expect(medicalNecessityBox()).not.toBeChecked();
@@ -993,18 +1009,38 @@ describe('AppointmentDetails editing', () => {
     expect((await medplum.readResource('Appointment', BOOKED_APPOINTMENT.id)).comment).toBeUndefined();
   });
 
+  test('caps the notes, holding back a save until notes already past the cap are shortened', async () => {
+    // 'Bring prior films' is 17 characters.
+    await renderEditable(BOOKED_APPOINTMENT, undefined, { commentMaxLength: 10 });
+
+    const notes = screen.getByRole('textbox', { name: 'Notes' });
+    expect(notes).toHaveAttribute('maxlength', '10');
+    expect(screen.getByText('17/10')).toBeInTheDocument();
+    expect(screen.getByText('Notes are limited to 10 characters.')).toBeInTheDocument();
+
+    fireEvent.change(notes, { target: { value: 'Bring prior films!' } });
+    expect(saveButton()).toBeDisabled();
+
+    fireEvent.change(notes, { target: { value: 'Films' } });
+    expect(screen.getByText('5/10')).toBeInTheDocument();
+    expect(screen.queryByText('Notes are limited to 10 characters.')).not.toBeInTheDocument();
+    await clickSave();
+    expect((await medplum.readResource('Appointment', BOOKED_APPOINTMENT.id)).comment).toBe('Films');
+  });
+
   test('discards unsaved changes when editing is cancelled', async () => {
     const update = vi.spyOn(medplum, 'updateResource');
     await renderEditable(AUTHORIZED_APPOINTMENT);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
-    await enterCode(/procedure code/i, ProcedureCodes[1]);
+    await screen.findByRole('group', { name: 'Procedure codes' });
+    await replaceProcedureCode();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('heading', { name: 'Edit appointment' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Appointment Details' }));
     expect(screen.queryByRole('button', { name: 'Save Changes' })).not.toBeInTheDocument();
     expect(update).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
     expect(hasPill(codePill(ProcedureCodes[1]))).toBe(false);
     expect(saveButton()).toBeDisabled();
   });
@@ -1012,13 +1048,94 @@ describe('AppointmentDetails editing', () => {
   test('shows a refused save and keeps what was entered', async () => {
     vi.spyOn(medplum, 'updateResource').mockRejectedValue(new Error('Precondition failed'));
     await renderEditable(AUTHORIZED_APPOINTMENT);
-    await screen.findByRole('searchbox', { name: /procedure code/i });
+    await screen.findByRole('group', { name: 'Procedure codes' });
 
-    await enterCode(/procedure code/i, ProcedureCodes[1]);
+    await replaceProcedureCode();
     await clickSave();
 
     expect(await screen.findByText('Precondition failed')).toBeInTheDocument();
     expect(hasPill(codePill(ProcedureCodes[1]))).toBe(true);
     expect(saveButton()).toBeEnabled();
+  });
+
+  test('saves on condition that the appointment is still the version it loaded', async () => {
+    const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
+    const update = vi.spyOn(medplum, 'updateResource');
+    await renderEditable(loaded);
+    await screen.findByRole('group', { name: 'Procedure codes' });
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
+    await clickSave();
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(ifMatchSent(update.mock.calls[0])).toBe(`W/"${loaded.meta?.versionId}"`);
+  });
+
+  /**
+   * Saves notes onto an appointment someone else saved after the form loaded it.
+   * @returns The appointment as the form loaded it, and as the other writer left it.
+   */
+  async function saveOverNewerVersion(): Promise<{ loaded: WithId<Appointment>; written: WithId<Appointment> }> {
+    const loaded = await medplum.createResource(AUTHORIZED_APPOINTMENT);
+    await renderEditable(loaded);
+    await screen.findByRole('group', { name: 'Procedure codes' });
+
+    // As an integration writes back its external system's identifier, seconds after booking.
+    const written = await medplum.updateResource({
+      ...loaded,
+      identifier: [{ system: 'https://external.example.com/appointment-id', value: 'ext-123' }],
+    });
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Bring referral' } });
+    await clickSave();
+    expect(await screen.findByText('This appointment changed since you opened it')).toBeInTheDocument();
+    return { loaded, written };
+  }
+
+  async function clickReload(): Promise<void> {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    });
+  }
+
+  test('writes nothing over a version saved elsewhere after it loaded, and reloads to that version', async () => {
+    const { loaded, written } = await saveOverNewerVersion();
+    const notify = vi.spyOn(medplum, 'notifyResourceModified');
+
+    const stored = await medplum.readResource('Appointment', loaded.id, { cache: 'no-cache' });
+    expect(stored.meta?.versionId).toBe(written.meta?.versionId);
+    // Saving again would be refused again, so Reload is the only way on.
+    expect(saveButton()).toBeDisabled();
+
+    await clickReload();
+
+    expect(notify).toHaveBeenCalledWith({
+      resourceType: 'Appointment',
+      operation: 'update',
+      id: loaded.id,
+      resource: stored,
+    });
+    expect(screen.queryByRole('textbox', { name: 'Notes' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+  });
+
+  test('reloading an appointment deleted elsewhere reports it deleted', async () => {
+    const { loaded } = await saveOverNewerVersion();
+    await medplum.deleteResource('Appointment', loaded.id);
+    const notify = vi.spyOn(medplum, 'notifyResourceModified');
+
+    await clickReload();
+
+    expect(notify).toHaveBeenCalledWith({ resourceType: 'Appointment', operation: 'delete', id: loaded.id });
+  });
+
+  test('keeps the edits open when the reload fails', async () => {
+    await saveOverNewerVersion();
+    vi.spyOn(medplum, 'readResource').mockRejectedValueOnce(new Error('Network unavailable'));
+
+    await clickReload();
+
+    expect(await screen.findByText('Network unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveValue('Bring referral');
   });
 });

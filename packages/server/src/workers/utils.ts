@@ -3,7 +3,16 @@
 import type { WithId } from '@medplum/core';
 import { getExtension } from '@medplum/core';
 import type { AsyncJob, Parameters, Subscription } from '@medplum/fhirtypes';
-import type { ConnectionOptions, Job, Processor, Queue, QueueOptions, Worker, WorkerOptions } from 'bullmq';
+import type {
+  ConnectionOptions,
+  Job,
+  Processor,
+  Queue,
+  QueueOptions,
+  Worker,
+  WorkerListener,
+  WorkerOptions,
+} from 'bullmq';
 import { DelayedError, UnrecoverableError } from 'bullmq';
 import * as semver from 'semver';
 import type { MedplumBullmqConfig, WorkerName } from '../config/types';
@@ -106,6 +115,7 @@ export interface QueueRegistry {
   add(name: string, queue: Queue, worker: Worker | undefined): void;
   get<T>(name: string): Queue<T> | undefined;
   isClosing(name: string): boolean | undefined;
+  runAll(): void;
   closeAll(): Promise<void>;
 }
 
@@ -138,6 +148,12 @@ export class DefaultQueueRegistry implements QueueRegistry {
 
   get<T>(name: string): Queue<T> | undefined {
     return this.queues.find((q) => q.name === name)?.queue as Queue<T> | undefined;
+  }
+
+  runAll(): void {
+    for (const entry of this.queues) {
+      entry.worker?.run().catch((err) => globalLogger.error('Worker run failed', err));
+    }
   }
 
   async closeAll(): Promise<void> {
@@ -178,53 +194,80 @@ function getFinishedJobFieldsForLogging(job: Job): Record<string, string | numbe
     attemptsStarted: job.attemptsStarted,
   };
 }
+
+/** The worker events that {@link addVerboseQueueLogging} can log. */
+export type VerboseQueueEvent = 'active' | 'completed' | 'failed' | 'stalled' | 'error' | 'closing' | 'closed';
+
+const ALL_VERBOSE_QUEUE_EVENTS: readonly VerboseQueueEvent[] = [
+  'active',
+  'completed',
+  'failed',
+  'stalled',
+  'error',
+  'closing',
+  'closed',
+];
+
+/**
+ * Logs a worker's events at info level.
+ * @param queue - The queue the worker processes.
+ * @param worker - The worker whose events are logged.
+ * @param getJobDataLoggingFields - Extra fields to log from each job's data.
+ * @param events - The events to log; defaults to all. High-volume queues whose processor writes its
+ * own per-job summary line should omit `active` and `completed`.
+ */
 export function addVerboseQueueLogging<TDataType>(
   queue: Queue,
   worker: Worker,
-  getJobDataLoggingFields?: (job: Job<TDataType>) => Record<string, string | number | boolean | undefined>
+  getJobDataLoggingFields?: (job: Job<TDataType>) => Record<string, string | number | boolean | undefined>,
+  events: readonly VerboseQueueEvent[] = ALL_VERBOSE_QUEUE_EVENTS
 ): void {
-  worker.on('active', (job, prev) => {
-    globalLogger.info(`${queue.name} worker: active`, {
-      jobId: job.id,
-      attemptsMade: job.attemptsMade,
-      attemptsStarted: job.attemptsStarted,
-      ...getJobDataLoggingFields?.(job),
-      prev,
-    });
-  });
-  worker.on('closing', async (message) => {
-    globalLogger.info(`${queue.name} worker: closing`, { message });
-  });
-  worker.on('closed', async () => {
-    globalLogger.info(`${queue.name} worker: closed`);
-  });
-  worker.on('completed', async (job, result, prev) => {
-    globalLogger.info(`${queue.name} worker: completed`, {
-      ...getFinishedJobFieldsForLogging(job),
-      ...getJobDataLoggingFields?.(job),
-      result,
-      prev,
-    });
-  });
-
-  worker.on('error', (failedReason) =>
-    globalLogger.info(`${queue.name} worker: error`, {
-      error: failedReason instanceof Error ? failedReason.message : String(failedReason),
-      stack: failedReason instanceof Error ? failedReason.stack : undefined,
-    })
-  );
-  worker.on('failed', (job, error, prev) =>
-    globalLogger.info(`${queue.name} worker: failed`, {
-      ...(job && getFinishedJobFieldsForLogging(job)),
-      ...(job && getJobDataLoggingFields?.(job)),
-      prev,
-      error: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? error.stack : undefined,
-    })
-  );
-  worker.on('stalled', (jobId, prev) => {
-    globalLogger.info(`${queue.name} worker: stalled`, { jobId, prev });
-  });
+  const listeners: { [E in VerboseQueueEvent]: WorkerListener<TDataType>[E] } = {
+    active: (job, prev) => {
+      globalLogger.info(`${queue.name} worker: active`, {
+        jobId: job.id,
+        attemptsMade: job.attemptsMade,
+        attemptsStarted: job.attemptsStarted,
+        ...getJobDataLoggingFields?.(job),
+        prev,
+      });
+    },
+    completed: (job, result, prev) => {
+      globalLogger.info(`${queue.name} worker: completed`, {
+        ...getFinishedJobFieldsForLogging(job),
+        ...getJobDataLoggingFields?.(job),
+        result,
+        prev,
+      });
+    },
+    closing: (message) => {
+      globalLogger.info(`${queue.name} worker: closing`, { message });
+    },
+    closed: () => {
+      globalLogger.info(`${queue.name} worker: closed`);
+    },
+    error: (failedReason) => {
+      globalLogger.info(`${queue.name} worker: error`, {
+        error: failedReason instanceof Error ? failedReason.message : String(failedReason),
+        stack: failedReason instanceof Error ? failedReason.stack : undefined,
+      });
+    },
+    failed: (job, error, prev) => {
+      globalLogger.info(`${queue.name} worker: failed`, {
+        ...(job && getFinishedJobFieldsForLogging(job)),
+        ...(job && getJobDataLoggingFields?.(job)),
+        prev,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
+    },
+    stalled: (jobId, prev) => {
+      globalLogger.info(`${queue.name} worker: stalled`, { jobId, prev });
+    },
+  };
+  for (const event of events) {
+    worker.on(event, listeners[event]);
+  }
 }
 
 /**
@@ -293,29 +336,61 @@ export function trackJobMetrics<TData, TResult, TName extends string>(
 }
 
 /**
- * Applies the configured global concurrency limit to a queue.
+ * Applies the configured global concurrency and rate limits to a queue.
  *
- * Global concurrency is a queue-level property persisted in Redis, so it must be set imperatively
- * rather than through queue/worker constructor options. When `globalConcurrency` is configured, the
- * limit is set; when it is omitted, any previously-set limit is removed so that clearing the config
- * takes effect on the next startup.
+ * Both limits are queue-level properties persisted in Redis and enforced across every worker for the
+ * queue, so they must be set imperatively rather than through queue/worker constructor options. Each
+ * configured limit is set; each omitted limit is removed so that clearing the config takes effect on
+ * the next startup.
  *
- * If the underlying Redis command fails, the error is allowed to propagate: it is unsafe to start
- * the workers without the configured global concurrency applied, so the caller should let startup
- * fail rather than run with the wrong limit.
- * @param queue - The queue to apply the limit to.
+ * The config is validated before anything is written to Redis. If it is invalid, or an underlying
+ * Redis command fails, the error is allowed to propagate: it is unsafe to start the workers without
+ * the configured limits applied, so the caller should let startup fail rather than run with the wrong
+ * limits.
+ * @param queue - The queue to apply the limits to.
  * @param config - The merged BullMQ config for the queue's worker, if any.
  */
-export async function applyGlobalConcurrency(
+export async function applyGlobalQueueLimits(
   queue: Queue,
   config: Partial<MedplumBullmqConfig> | undefined
 ): Promise<void> {
-  const globalConcurrency = config?.globalConcurrency;
+  // Config may come from JSON, where an explicit `null` means "unset", same as `undefined`
+  const globalConcurrency = config?.globalConcurrency ?? undefined;
+  const limiter = config?.limiter ?? undefined;
+  validateGlobalQueueLimits(queue.name, globalConcurrency, limiter);
+
   if (globalConcurrency === undefined) {
     await queue.removeGlobalConcurrency();
   } else {
     await queue.setGlobalConcurrency(globalConcurrency);
   }
+
+  if (limiter === undefined) {
+    await queue.removeGlobalRateLimit();
+  } else {
+    await queue.setGlobalRateLimit(limiter.max, limiter.duration);
+  }
+}
+
+function validateGlobalQueueLimits(
+  queueName: string,
+  globalConcurrency: unknown,
+  limiter: MedplumBullmqConfig['limiter']
+): void {
+  if (globalConcurrency !== undefined && !isPositiveInteger(globalConcurrency)) {
+    throw new Error(
+      `Invalid globalConcurrency for ${queueName}: expected a positive integer, got ${JSON.stringify(globalConcurrency)}`
+    );
+  }
+  if (limiter !== undefined && (!isPositiveInteger(limiter?.max) || !isPositiveInteger(limiter?.duration))) {
+    throw new Error(
+      `Invalid limiter for ${queueName}: expected { max, duration } as positive integers, got ${JSON.stringify(limiter)}`
+    );
+  }
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
 }
 
 export async function moveToDelayedAndThrow(job: Job, reason: string): Promise<never> {
@@ -364,6 +439,9 @@ export function getMedplumBullmqConfig(
  * default queue options (for the shared `connection`), the global `bullmq` server config,
  * worker-specific defaults from code, and the per-worker `workers.bullmq.<workerName>` server
  * config.
+ *
+ * `limiter` is omitted: it is applied to the queue by {@link applyGlobalQueueLimits}, and a worker
+ * `limiter` would override the queue's rate limit `duration` with this server's value.
  * @param config - The server config.
  * @param workerName - The worker to build the config for.
  * @param queueOptions - The queue options for this worker, typically returned by
@@ -379,10 +457,11 @@ export function getWorkerBullmqConfig(
   queueOptions: QueueOptions,
   workerDefaults?: Partial<MedplumBullmqConfig>
 ): WorkerOptions {
+  const { limiter: _limiter, ...bullmqConfig } = getMedplumBullmqConfig(config, workerName, workerDefaults);
   // `queueOptions.defaultJobOptions` field and potentially others is not a valid `WorkerOptions`
   // property. It rides along as an inert excess key on the returned object (harmless, since `Worker`
   // ignores unrecognized options)
-  return { ...queueOptions, ...getMedplumBullmqConfig(config, workerName, workerDefaults) };
+  return { ...queueOptions, ...bullmqConfig, autorun: false };
 }
 
 export function getBullmqRedisConnectionOptions(config: ServerConfig): ConnectionOptions {

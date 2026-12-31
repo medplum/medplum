@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
 import {
+  allServiceTypesCodeableConcept,
   getExtension,
   getPrimaryProvider,
   getReferenceString,
@@ -245,6 +246,16 @@ describe('writeElevatedReschedule', () => {
       'length'
     );
     expect(create).not.toHaveBeenCalled();
+  });
+
+  test('moves the appointment onto a schedule that offers every visit type without naming this one', async () => {
+    const offersAll = await medplum.updateResource({
+      ...ExamRoomBSchedule,
+      serviceType: [allServiceTypesCodeableConcept()],
+    });
+    const result = await writeElevatedReschedule(medplum, existing, proposal([DrRiveraSchedule, offersAll]));
+    expect(result.appointments[0].participant).toContainEqual(expect.objectContaining({ actor: offersAll.actor[0] }));
+    expect(result.slots.map((slot) => slot.schedule.reference)).toContain(getReferenceString(offersAll));
   });
 
   test.each([

@@ -19,7 +19,7 @@ export interface ThreadListItemProps {
 // hover/selected chrome, so this renders just the link and its contents.
 export const ThreadListItem = (props: ThreadListItemProps): JSX.Element => {
   const { topic, lastCommunication, getThreadUri } = props;
-  const patientResource = useResource(topic.subject as Reference<Patient>);
+  const [patientResource] = useResource(topic.subject as Reference<Patient>);
   const patientName = formatHumanName(patientResource?.name?.[0]);
   const lastMsg = lastCommunication?.payload?.[0]?.contentString;
   const trimmedMsg = lastMsg?.length && lastMsg.length > 100 ? lastMsg.slice(0, 100) + '...' : lastMsg;

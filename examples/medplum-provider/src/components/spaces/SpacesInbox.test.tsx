@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { MantineProvider } from '@mantine/core';
 import type { Communication } from '@medplum/fhirtypes';
 import { HomerSimpson, MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import userEvent from '@testing-library/user-event';
 import type { JSX } from 'react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { render } from '../../test-utils/render';
 import { fhirRequestToolCall } from '../../test-utils/spaces';
 import type { Message } from '../../types/spaces';
 import type { SpacesInboxProps } from './SpacesInbox';
@@ -84,9 +84,7 @@ describe('SpacesInbox', () => {
   const inbox = (props: SpacesInboxProps): JSX.Element => (
     <MemoryRouter>
       <MedplumProvider medplum={medplum}>
-        <MantineProvider>
-          <SpacesInbox {...props} />
-        </MantineProvider>
+        <SpacesInbox {...props} />
       </MedplumProvider>
     </MemoryRouter>
   );
@@ -211,7 +209,11 @@ describe('SpacesInbox', () => {
 
     test('renders resource boxes and opens and closes the resource panel', async () => {
       const user = userEvent.setup();
-      setup(conversation([{ role: 'assistant', content: 'Found patient', resources: ['Patient/patient-123'] }]));
+      setup(
+        conversation([
+          { role: 'assistant', content: 'Found patient', resources: [{ reference: 'Patient/patient-123' }] },
+        ])
+      );
 
       const resourceBox = await screen.findByTestId('resource-box');
       expect(within(resourceBox).getByText('Patient/patient-123')).toBeInTheDocument();
@@ -226,7 +228,7 @@ describe('SpacesInbox', () => {
 
     test('opens the results list, drills into a result, navigates back, and closes each panel', async () => {
       const user = userEvent.setup();
-      const resources = ['Patient/p-1', 'Patient/p-2', 'Patient/p-3'];
+      const resources = [{ reference: 'Patient/p-1' }, { reference: 'Patient/p-2' }, { reference: 'Patient/p-3' }];
       setup(conversation([{ role: 'assistant', content: 'Found three', resources }]));
 
       await user.click(screen.getByText('3 results'));
@@ -242,7 +244,11 @@ describe('SpacesInbox', () => {
     test('opens a persisted component, drills into one of its resources, returns, and closes', async () => {
       const user = userEvent.setup();
       const componentCode = 'function Widget() {\n  return <Text>Widget rendered</Text>;\n}';
-      setup(conversation([{ role: 'assistant', content: 'Here you go', componentCode, resources: ['Patient/p-1'] }]));
+      setup(
+        conversation([
+          { role: 'assistant', content: 'Here you go', componentCode, resources: [{ reference: 'Patient/p-1' }] },
+        ])
+      );
 
       await user.click(screen.getByText('View Component'));
       expect(screen.getByText('Component Preview')).toBeInTheDocument();
@@ -251,6 +257,7 @@ describe('SpacesInbox', () => {
       expect(screen.getByText('Resource Details')).toBeInTheDocument();
       await goBackFromDetails(user);
       expect(screen.getByText('Component Preview')).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Resources' })).toHaveAttribute('aria-selected', 'true');
       await closePanel(user, 'Component Preview');
       expect(screen.queryByText('Component Preview')).not.toBeInTheDocument();
     });
@@ -341,9 +348,14 @@ describe('SpacesInbox', () => {
           conversation(
             [
               { role: 'user', content: 'Chart patients' },
-              { role: 'assistant', content: 'Here is your chart', componentCode: code, resources: ['Patient/p-1'] },
+              {
+                role: 'assistant',
+                content: 'Here is your chart',
+                componentCode: code,
+                resources: [{ reference: 'Patient/p-1' }],
+              },
             ],
-            { generatedComponent: { code, resources: ['Patient/p-1'] } }
+            { generatedComponent: { code, resources: [{ reference: 'Patient/p-1' }] } }
           )
         )
       );

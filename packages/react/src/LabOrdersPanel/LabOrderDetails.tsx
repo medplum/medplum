@@ -7,7 +7,6 @@ import { formatDate, formatHumanName, normalizeErrorString } from '@medplum/core
 import type {
   CarePlan,
   DiagnosticReport,
-  DocumentReference,
   MedicationRequest,
   QuestionnaireResponse,
   Reference,
@@ -18,7 +17,8 @@ import { IconCheck, IconChevronDown, IconClipboardCheck, IconFlask, IconSend } f
 import type { JSX, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import classes from '../ListWithDetailPane/ListWithDetailPane.module.css';
-import { fetchLabOrderRequisitionDocuments, getHealthGorillaRequisitionId } from './documentReference';
+import type { LabOrderDocuments } from './documentReference';
+import { EMPTY_LAB_ORDER_DOCUMENTS, fetchLabOrderDocuments } from './documentReference';
 import { LabDetailLayout } from './LabDetailLayout';
 import { LabDocumentSection } from './LabDocumentSection';
 import {
@@ -48,24 +48,29 @@ interface ProgressStep {
 export function LabOrderDetails(props: LabOrderDetailsProps): JSX.Element {
   const { order, onChange, onResume, selectedReport } = props;
   const medplum = useMedplum();
-  const patient = useResource(order.subject);
-  const requester = useResource(order.requester);
-  const selectedReportResource = useResource(selectedReport);
+  const [patient] = useResource(order.subject);
+  const [requester] = useResource(order.requester);
+  const [selectedReportResource] = useResource(selectedReport);
   const [diagnosticReports, setDiagnosticReports] = useState<DiagnosticReport[]>([]);
-  const [labOrderRequisitionDocs, setLabOrderRequisitionDocs] = useState<DocumentReference[]>([]);
+  const [reportsFetched, setReportsFetched] = useState(false);
+  const [orderDocs, setOrderDocs] = useState<LabOrderDocuments>(EMPTY_LAB_ORDER_DOCUMENTS);
   const [loadingDocs, setLoadingDocs] = useState(false);
-  const [specimenLabelDocs, setSpecimenLabelDocs] = useState<DocumentReference[]>([]);
-  const [loadingSpecimenDocs, setLoadingSpecimenDocs] = useState(false);
+  const { requisition: labOrderRequisitionDocs, specimenLabel: specimenLabelDocs, abn: abnDocs } = orderDocs;
   const [questionnaireResponse, setQuestionnaireResponse] = useState<QuestionnaireResponse | null>(null);
   const [loadingQuestionnaire, setLoadingQuestionnaire] = useState(false);
+  // Default to the Report tab whenever the caller explicitly selected a report (e.g. clicked one
+  // from a results list) or the order is fully completed - in every other case there's nothing
+  // to show there yet, so default to tracking progress instead. This is only the *initial* tab;
+  // availability of the Report tab itself is governed separately, by whether a report exists (see
+  // primaryReport below) rather than by order status, since a report can exist well before the
+  // order it belongs to is marked completed (e.g. a preliminary or partial result).
   const [activeDetailTab, setActiveDetailTab] = useState<'report' | 'progress' | 'order'>(
-    order.status !== 'completed' ? 'progress' : 'report'
+    selectedReport || order.status === 'completed' ? 'report' : 'progress'
   );
 
   const canRevoke = order.status === 'draft' || order.status === 'active' || order.status === 'on-hold';
   const isDraft = order.status === 'draft';
   const hideProgress = isDraft || order.status === 'revoked';
-  const detailTab = hideProgress ? 'order' : activeDetailTab;
 
   const handleRevoke = useCallback(async (): Promise<void> => {
     try {
@@ -93,6 +98,7 @@ export function LabOrderDetails(props: LabOrderDetailsProps): JSX.Element {
         _count: '1',
       });
       setDiagnosticReports(reports);
+      setReportsFetched(true);
     };
 
     fetchReports().catch((err) => showNotification({ color: 'red', message: normalizeErrorString(err) }));
@@ -103,6 +109,25 @@ export function LabOrderDetails(props: LabOrderDetailsProps): JSX.Element {
   // recently updated report.
   const latestReport = diagnosticReports.length > 0 ? diagnosticReports[0] : undefined;
   const primaryReport = selectedReport ? selectedReportResource : latestReport;
+  // While this is true, we don't yet know whether a report exists - keep the Report tab visible
+  // (with a loader) rather than flipping it away only to potentially flip it back once the fetch
+  // resolves, and don't bounce the user off the Report tab just because it isn't resolved yet.
+  const isLoadingPrimaryReport = selectedReport ? selectedReportResource === undefined : !reportsFetched;
+
+  // The tab actually shown, derived from the requested tab plus two corrections:
+  // - once loading finishes with no report found, a request for 'report' has nothing to show, so
+  //   fall back to a tab that does (e.g. a completed order whose report search came back empty);
+  // - 'progress' is requested but genuinely hidden (hideProgress), so fall back to 'order'. This
+  //   never overrides a 'report' request on a draft/revoked order - the report tab's own
+  //   availability is governed separately, by whether a report exists (see primaryReport above),
+  //   so a draft or revoked order with a report (e.g. a preliminary result opened from Completed)
+  //   must still be able to select and view it instead of being stuck on Order Details.
+  let detailTab: 'report' | 'progress' | 'order' = activeDetailTab;
+  if (!isLoadingPrimaryReport && !primaryReport && activeDetailTab === 'report') {
+    detailTab = hideProgress ? 'order' : 'progress';
+  } else if (hideProgress && activeDetailTab === 'progress') {
+    detailTab = 'order';
+  }
 
   // Progress tracker logic
   const getProgressSteps = useMemo((): ProgressStep[] => {
@@ -189,78 +214,38 @@ export function LabOrderDetails(props: LabOrderDetailsProps): JSX.Element {
     return 'gray.2';
   };
 
-  // Fetch Lab Order Requisition documents when order changes
+  // Fetch the order's requisition, specimen label, and ABN documents when order changes
   useEffect(() => {
+    let cancelled = false;
+
     const fetchDocuments = async (): Promise<void> => {
       if (!order.id) {
-        setLabOrderRequisitionDocs([]);
         return;
       }
       setLoadingDocs(true);
-      setLabOrderRequisitionDocs([]); // Clear previous documents immediately
 
       try {
-        const docs = await fetchLabOrderRequisitionDocuments(medplum, order);
-        setLabOrderRequisitionDocs(docs);
+        const docs = await fetchLabOrderDocuments(medplum, order);
+        if (!cancelled) {
+          setOrderDocs(docs);
+        }
       } catch (error) {
-        console.error('Error fetching lab order requisition documents:', error);
-        setLabOrderRequisitionDocs([]);
+        console.error('Error fetching lab order documents:', error);
       } finally {
-        setLoadingDocs(false);
+        if (!cancelled) {
+          setLoadingDocs(false);
+        }
       }
     };
 
     fetchDocuments().catch(console.error);
 
-    // Cleanup function to clear documents when component unmounts or order changes
+    // `cancelled` guards against a response for a previous order overwriting the current one's state.
+    // This matters most for the ABN, a signed Medicare document tied to one specific order.
     return () => {
-      setLabOrderRequisitionDocs([]);
+      cancelled = true;
+      setOrderDocs(EMPTY_LAB_ORDER_DOCUMENTS);
       setLoadingDocs(false);
-    };
-  }, [medplum, order]);
-
-  // Fetch Specimen Label documents when order changes
-  useEffect(() => {
-    const fetchSpecimenLabelDocuments = async (): Promise<void> => {
-      if (!order.id) {
-        setSpecimenLabelDocs([]);
-        return;
-      }
-      setLoadingSpecimenDocs(true);
-      setSpecimenLabelDocs([]); // Clear previous documents immediately
-
-      try {
-        // Extract Health Gorilla Requisition ID from ServiceRequest (same as requisition docs)
-        const healthGorillaRequisitionId = getHealthGorillaRequisitionId(order);
-
-        if (!healthGorillaRequisitionId) {
-          setSpecimenLabelDocs([]);
-          return;
-        }
-
-        // Search for DocumentReference with category "SpecimenLabel" using the same identifier pattern
-        const searchParams = new URLSearchParams({
-          category: 'SpecimenLabel',
-          identifier: `https://www.healthgorilla.com|${healthGorillaRequisitionId}`,
-          _sort: '-_lastUpdated',
-        });
-
-        const searchResult = await medplum.searchResources('DocumentReference', searchParams, { cache: 'no-cache' });
-        setSpecimenLabelDocs(searchResult);
-      } catch (error) {
-        console.error('Error fetching specimen label documents:', error);
-        setSpecimenLabelDocs([]);
-      } finally {
-        setLoadingSpecimenDocs(false);
-      }
-    };
-
-    fetchSpecimenLabelDocuments().catch(console.error);
-
-    // Cleanup function to clear documents when component unmounts or order changes
-    return () => {
-      setSpecimenLabelDocs([]);
-      setLoadingSpecimenDocs(false);
     };
   }, [medplum, order]);
 
@@ -345,11 +330,8 @@ export function LabOrderDetails(props: LabOrderDetailsProps): JSX.Element {
             className={classes.pillTabs}
           >
             <Tabs.List>
-              {!hideProgress && (
-                <Tabs.Tab value={order.status !== 'completed' ? 'progress' : 'report'}>
-                  {order.status !== 'completed' ? 'Progress Tracker' : 'Report'}
-                </Tabs.Tab>
-              )}
+              {(isLoadingPrimaryReport || primaryReport) && <Tabs.Tab value="report">Report</Tabs.Tab>}
+              {!hideProgress && <Tabs.Tab value="progress">Progress Tracker</Tabs.Tab>}
               <Tabs.Tab value="order">Order Details</Tabs.Tab>
             </Tabs.List>
           </Tabs>
@@ -574,11 +556,18 @@ export function LabOrderDetails(props: LabOrderDetailsProps): JSX.Element {
           <Divider />
           <LabDocumentSection
             title="Specimen Label"
-            loading={loadingSpecimenDocs}
+            loading={loadingDocs}
             loadingText="Loading specimen label documents..."
             emptyText="No specimen label documents found."
             docs={specimenLabelDocs}
           />
+
+          {abnDocs.length > 0 && (
+            <>
+              <Divider />
+              <LabDocumentSection title="Advance Beneficiary Notice (ABN)" loading={false} docs={abnDocs} />
+            </>
+          )}
         </Stack>
       )}
 
@@ -648,7 +637,14 @@ export function LabOrderDetails(props: LabOrderDetailsProps): JSX.Element {
       )}
 
       {/* Report Tab Content - for completed items */}
-      {detailTab === 'report' && primaryReport && <LabReportContent report={primaryReport} />}
+      {detailTab === 'report' && isLoadingPrimaryReport && (
+        <Group justify="center" p="xl">
+          <Loader size="sm" />
+        </Group>
+      )}
+      {detailTab === 'report' && !isLoadingPrimaryReport && primaryReport && (
+        <LabReportContent report={primaryReport} />
+      )}
     </LabDetailLayout>
   );
 }

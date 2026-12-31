@@ -323,6 +323,8 @@ OBX|9|ST|TR_EXPECTEDVALUES^TR_EXPECTEDVALUES^99ROC^S_OTHER^Other·Supplemental^I
     expect(obx.getComponent(18, 1, 0, 1)).toStrictEqual('2037-06');
     expect(obx.getComponent(18, 2, 0, 0)).toStrictEqual('ROCHE');
     expect(obx.getComponent(18, 2, 0, 1)).toStrictEqual('ROCHE');
+    expect(obx.getField(18).getComponent(1, undefined, 3)).toStrictEqual('');
+    expect(obx.getComponent(18, 2, 0, 3)).toStrictEqual('');
   });
 
   test('MSH segment replacement rules', () => {
@@ -572,6 +574,58 @@ describe('Date time parsing', () => {
     const expectedResult = '2023-05-08T12:30:04.000Z';
     expect(parseHl7DateTime(hl7Date)).toBe(expectedResult);
   });
+
+  test.each([
+    ['2024', '2024-01-01T00:00:00.000Z'],
+    ['2024-0500', '2024-01-01T05:00:00.000Z'],
+    ['202401', '2024-01-01T00:00:00.000Z'],
+    ['202401-0500', '2024-01-01T05:00:00.000Z'],
+    ['20240115', '2024-01-15T00:00:00.000Z'],
+    ['20240115-0500', '2024-01-15T05:00:00.000Z'],
+    ['2024011509', '2024-01-15T09:00:00.000Z'],
+    ['2024011509-0500', '2024-01-15T14:00:00.000Z'],
+    ['202401150930', '2024-01-15T09:30:00.000Z'],
+    ['202401150930-0500', '2024-01-15T14:30:00.000Z'],
+    ['20240115093045', '2024-01-15T09:30:45.000Z'],
+    ['20240115093045-0500', '2024-01-15T14:30:45.000Z'],
+    ['20240115093045.5', '2024-01-15T09:30:45.500Z'],
+    ['20240115093045.05', '2024-01-15T09:30:45.050Z'],
+    ['20240115093045.123', '2024-01-15T09:30:45.123Z'],
+    ['20240115093045.1234', '2024-01-15T09:30:45.123Z'],
+    ['20240115093045.5-0500', '2024-01-15T14:30:45.500Z'],
+    ['20240115093045.5+0130', '2024-01-15T08:00:45.500Z'],
+  ])('DTM precision %s', (hl7Date, expectedResult) => {
+    expect(parseHl7DateTime(hl7Date)).toBe(expectedResult);
+  });
+
+  test.each([
+    'abc',
+    '""',
+    ' ',
+    '202',
+    '00000000',
+    '20241301',
+    '20240100',
+    '20240230',
+    '20230229',
+    '2024011524',
+    '202401150960',
+    '20240115093060',
+    '2024-01-15',
+    '20240115093045+05',
+    '20240115093045-abcd',
+    '20240115093045.',
+    '20240115093045.abc',
+    '20240115093045.5e3',
+    '20240115093045.1.2',
+  ])('Undefined for invalid DTM %s', (hl7Date) => {
+    expect(parseHl7DateTime(hl7Date)).toBeUndefined();
+  });
+
+  test('Accepts a leap day and surrounding spaces', () => {
+    expect(parseHl7DateTime('20240229')).toBe('2024-02-29T00:00:00.000Z');
+    expect(parseHl7DateTime(' 20240115093045 ')).toBe('2024-01-15T09:30:45.000Z');
+  });
 });
 
 describe('Date time formatting', () => {
@@ -591,6 +645,16 @@ describe('Date time formatting', () => {
     const isoDateTime = '2023-05-08T10:30:04.123Z';
     const expectedResult = '20230508103004.123';
     expect(formatHl7DateTime(isoDateTime)).toBe(expectedResult);
+  });
+
+  test.each([
+    ['2023-05-08T10:30:04.050Z', '20230508103004.050'],
+    ['2023-05-08T10:30:04.005Z', '20230508103004.005'],
+    ['2023-05-08T10:30:04.500Z', '20230508103004.500'],
+  ])('Pads milliseconds %s', (isoDateTime, expectedResult) => {
+    const formatted = formatHl7DateTime(isoDateTime);
+    expect(formatted).toBe(expectedResult);
+    expect(parseHl7DateTime(formatted)).toBe(isoDateTime);
   });
 });
 

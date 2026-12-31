@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { ContentType, Operator } from '@medplum/core';
+import { ContentType, Operator, parseJsonObject } from '@medplum/core';
 import type { Bot } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
 import { executeBot } from '../bots/execute';
-import { getBotDefaultHeaders, sendBotResponse } from '../bots/utils';
-import { getAuthenticatedContext } from '../context';
+import { getBotDefaultHeaders, getBotRequestHeaders, sendBotResponse } from '../bots/utils';
+import { getAuthenticatedContext, requireNotSuperAdmin } from '../context';
 import { authenticateRequest } from '../oauth/middleware';
 
 // CDS Hooks
@@ -16,7 +16,8 @@ export const cdsRouter = Router().use(authenticateRequest);
 
 // Discovery: https://cds-hooks.hl7.org/#discovery
 cdsRouter.get('/', async (req: Request, res: Response) => {
-  const { repo } = getAuthenticatedContext();
+  // Clients call the services they discover, and a super admin would discover those of every project
+  const { repo } = requireNotSuperAdmin();
 
   // The CDS Hooks spec does not define pagination for discovery
   // Most servers will have under 10 CDS services, so we set a high max count.
@@ -39,6 +40,8 @@ cdsRouter.get('/', async (req: Request, res: Response) => {
       prefetch: bot.cdsService?.prefetch
         ? Object.fromEntries(bot.cdsService.prefetch.map(({ key, query }) => [key, query]))
         : undefined,
+      // Validated as a JSON object on write (bot-2); parsed defensively in case it was written before that
+      extension: bot.cdsService?.extensionJson ? parseJsonObject(bot.cdsService.extensionJson) : undefined,
     })),
   };
 
@@ -68,10 +71,12 @@ cdsRouter.post('/:id', async (req: Request, res: Response) => {
     bot,
     runAs: ctx.membership,
     runAsProject: ctx.project,
+    callerLogin: ctx.login,
+    entryPoint: 'cds',
     requester: ctx.membership.profile,
     input: req.body,
     contentType: ContentType.JSON,
-    headers: req.headers,
+    headers: getBotRequestHeaders(req),
     traceId: ctx.traceId,
     defaultHeaders: getBotDefaultHeaders(req, bot),
   });

@@ -26,9 +26,9 @@ import { useEligibilityServiceTypes } from '../../hooks/useEligibilityServiceTyp
 import { BILLING_ORGANIZATION_IDENTIFIER_VALUE, MEDPLUM_PROVIDER_IDENTIFIER_SYSTEM } from '../../utils/billing';
 import { isSelfPayCoverage } from '../../utils/coverage';
 import { buildEligibilityServiceTypeItems, pickServiceTypes } from '../../utils/eligibility';
+import { getBotErrorMessage } from '../../utils/errors';
 import { showErrorNotification } from '../../utils/notifications';
 import { EligibilityServiceTypeSelect } from './EligibilityServiceTypeSelect';
-import { getErrorMessage } from './utils';
 
 /**
  * Props for CheckEligibilityModal.
@@ -66,7 +66,7 @@ export function CheckEligibilityModal(props: CheckEligibilityModalProps): JSX.El
   const [chosenCodes, setChosenCodes] = useState<string[]>();
   const [submitting, setSubmitting] = useState(false);
 
-  const defaultCoverage = useResource<Coverage>(
+  const [defaultCoverage] = useResource<Coverage>(
     defaultCoverageId ? { reference: `Coverage/${defaultCoverageId}` } : undefined
   );
   const [activeCoverages] = useSearchResources(
@@ -135,7 +135,7 @@ export function CheckEligibilityModal(props: CheckEligibilityModalProps): JSX.El
       try {
         await medplum.post(medplum.fhirUrl('CoverageEligibilityRequest', savedRequest.id, '$submit'));
       } catch (err) {
-        showErrorNotification(getErrorMessage(err));
+        showErrorNotification(getBotErrorMessage(err));
       }
       onCreated(savedRequest);
       handleClose();

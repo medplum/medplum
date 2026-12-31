@@ -740,7 +740,7 @@ export function OrderMedicationPage(props: Readonly<OrderMedicationPageProps>): 
       (patientId ? { reference: `Patient/${patientId}` } : undefined)
     );
   }, [patientProp, patientId, replacementMedicationRequest]);
-  const loadedPatient = useResource<Patient>(patientReference);
+  const [loadedPatient] = useResource<Patient>(patientReference);
   const [patientSelection, setPatientSelection] = useState<{ value: Patient | undefined }>();
   const patient = patientSelection ? patientSelection.value : (patientProp ?? loadedPatient);
   const setPatient = useCallback((value: Patient | undefined): void => {
@@ -764,7 +764,7 @@ export function OrderMedicationPage(props: Readonly<OrderMedicationPageProps>): 
     }
     return undefined;
   }, [profile, profilePractitionerReference, replacementRequesterReference]);
-  const loadedRequester = useResource<Practitioner>(requesterReference);
+  const [loadedRequester] = useResource<Practitioner>(requesterReference);
   const defaultRequester =
     replacementRequesterReference?.reference === profilePractitionerReference
       ? profilePractitioner
@@ -791,9 +791,10 @@ export function OrderMedicationPage(props: Readonly<OrderMedicationPageProps>): 
   const [writtenDateYmd, setWrittenDateYmd] = useState(() =>
     dateToYmd(replacementMedicationRequest?.authoredOn, todayYmd())
   );
-  const [fillDateYmd, setFillDateYmd] = useState(() =>
-    dateToYmd(replacementMedicationRequest?.dispenseRequest?.validityPeriod?.end)
-  );
+  const [fillDateYmd, setFillDateYmd] = useState(() => {
+    const fill = dateToYmd(replacementMedicationRequest?.dispenseRequest?.validityPeriod?.start);
+    return fill === dateToYmd(replacementMedicationRequest?.authoredOn) ? '' : fill;
+  });
   const [notesPharmacist, setNotesPharmacist] = useState(replacementMedicationRequest?.note?.[0]?.text ?? '');
   const [patientInstruction, setPatientInstruction] = useState(
     replacementMedicationRequest?.dosageInstruction?.[0]?.patientInstruction ?? ''
@@ -829,9 +830,9 @@ export function OrderMedicationPage(props: Readonly<OrderMedicationPageProps>): 
     () => narrowReference<Organization>(replacementMedicationRequest?.dispenseRequest?.performer, 'Organization'),
     [replacementMedicationRequest]
   );
-  const loadedPrimaryCondition = useResource<Condition>(primaryConditionReference);
-  const loadedCoverage = useResource<Coverage>(coverageReference);
-  const loadedPharmacy = useResource<Organization>(pharmacyReference);
+  const [loadedPrimaryCondition] = useResource<Condition>(primaryConditionReference);
+  const [loadedCoverage] = useResource<Coverage>(coverageReference);
+  const [loadedPharmacy] = useResource<Organization>(pharmacyReference);
   const [primaryConditionSelection, setPrimaryConditionSelection] = useState<{
     value: Condition | undefined;
   }>();
@@ -1090,10 +1091,7 @@ export function OrderMedicationPage(props: Readonly<OrderMedicationPageProps>): 
           system: 'http://unitsofmeasure.org',
           code: 'd',
         },
-        validityPeriod: {
-          start: writtenDateYmd,
-          ...(fillDateYmd.trim() ? { end: fillDateYmd.trim() } : {}),
-        },
+        validityPeriod: { start: fillDateYmd.trim() || writtenDateYmd },
         performer: pharmacyOrg?.id ? createReference(pharmacyOrg) : undefined,
       },
     };

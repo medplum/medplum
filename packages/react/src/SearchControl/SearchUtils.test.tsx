@@ -206,6 +206,21 @@ describe('SearchUtils', () => {
     });
   });
 
+  test.each([
+    ['yesterday', new Date(2026, 8, 7, 12), addYesterdayFilter],
+    ['today', new Date(2026, 8, 6, 12), addTodayFilter],
+    ['tomorrow', new Date(2026, 8, 5, 12), addTomorrowFilter],
+  ])('Add %s filter for the day Santiago skips midnight', (_, now, addDayFilter) => {
+    vi.useFakeTimers({ now });
+    try {
+      const { filters } = addDayFilter({ resourceType: 'Patient' }, '_lastUpdated');
+      expect(filters?.[0].value).toBe(new Date(2026, 8, 6).toISOString());
+      expect(filters?.[1].value).toBe(new Date(2026, 8, 6, 23, 59, 59, 999).toISOString());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('Add last month filter', () => {
     expect(addLastMonthFilter({ resourceType: 'Patient' }, '_lastUpdated')).toMatchObject({
       resourceType: 'Patient',
@@ -252,6 +267,26 @@ describe('SearchUtils', () => {
         },
       ],
     });
+  });
+
+  test.each([
+    ['next', new Date(2027, 0, 31, 12), addNextMonthFilter, new Date(2027, 1, 1), new Date(2027, 2, 1)],
+    ['this', new Date(2027, 0, 31, 12), addThisMonthFilter, new Date(2027, 0, 1), new Date(2027, 1, 1)],
+    ['last', new Date(2027, 2, 31, 12), addLastMonthFilter, new Date(2027, 1, 1), new Date(2027, 2, 1)],
+  ])('Add %s month filter on the last day of a month', (_, now, addMonthFilter, start, nextStart) => {
+    vi.useFakeTimers({ now });
+    try {
+      expect(addMonthFilter({ resourceType: 'Patient' }, 'birthdate').filters).toEqual([
+        { code: 'birthdate', operator: Operator.GREATER_THAN_OR_EQUALS, value: start.toISOString() },
+        {
+          code: 'birthdate',
+          operator: Operator.LESS_THAN_OR_EQUALS,
+          value: new Date(nextStart.getTime() - 1).toISOString(),
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('Add year to date filter', () => {

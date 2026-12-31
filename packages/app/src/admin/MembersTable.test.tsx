@@ -3,7 +3,9 @@
 import { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
 import { MemoryRouter } from 'react-router';
+import type { MockInstance } from 'vitest';
 import { act, fireEvent, render, renderAppRoutes, screen, waitFor } from '../test-utils/render';
+import { SEARCH_DEBOUNCE_MS } from './memberSearch';
 import { MemberTable } from './MembersTable';
 
 const medplum = new MockClient();
@@ -12,7 +14,22 @@ async function setup(url: string): Promise<void> {
   renderAppRoutes(medplum, url);
 }
 
+function getLastSearchParams(searchSpy: MockInstance<MockClient['search']>): URLSearchParams {
+  return new URLSearchParams(searchSpy.mock.calls.at(-1)?.[1] as string);
+}
+
+async function typeSearch(input: HTMLElement, value: string): Promise<void> {
+  await act(async () => {
+    fireEvent.change(input, { target: { value } });
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+  });
+}
+
 describe('MemberTable (Users page)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeAll(() => {
     medplum.setActiveLoginOverride({
       accessToken: '123',
@@ -114,6 +131,43 @@ describe('MemberTable (Users page)', () => {
     });
   });
 
+  test('Search box searches by name or email, follows the profile type, and clears', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const searchSpy = vi.spyOn(medplum, 'search');
+    await setup('/admin/users');
+    const input = await screen.findByPlaceholderText('Search by name or email');
+    await screen.findAllByTestId('search-control-row');
+    expect(getLastSearchParams(searchSpy).get('_filter')).toBeNull();
+
+    const callCount = searchSpy.mock.calls.length;
+    await typeSearch(input, '  ');
+    expect(searchSpy).toHaveBeenCalledTimes(callCount);
+
+    await typeSearch(input, 'alice');
+    await waitFor(() =>
+      expect(getLastSearchParams(searchSpy).get('_filter')).toBe(
+        'profile:Patient.name co "alice" or profile:Practitioner.name co "alice" or ' +
+          'profile:RelatedPerson.name co "alice" or user:User.email co "alice"'
+      )
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getAllByText('Practitioner')[0]);
+    });
+    await waitFor(() =>
+      expect(getLastSearchParams(searchSpy).get('_filter')).toBe(
+        'profile:Practitioner.name co "alice" or user:User.email co "alice"'
+      )
+    );
+    expect(getLastSearchParams(searchSpy).get('profile-type')).toBe('Practitioner');
+
+    await typeSearch(input, '');
+    await waitFor(() => expect(getLastSearchParams(searchSpy).get('_filter')).toBeNull());
+    expect(getLastSearchParams(searchSpy).get('profile-type')).toBe('Practitioner');
+
+    searchSpy.mockRestore();
+  });
+
   // Fresh, isolated client whose Project/123 allows the given MFA methods. Used to
   // avoid cross-test caching of the shared `admin/projects/123` response.
   async function setupMfaClient(allowedMfaMethods: string): Promise<MockClient> {
@@ -170,7 +224,7 @@ describe('MemberTable (Users page)', () => {
     batchSpy.mockRestore();
   });
 
-  test('Does not show MFA enrollment columns when showMfaEnrollment is not set', async () => {
+  test('Does not show MFA enrollment columns or the search box when those props are not set', async () => {
     const batchSpy = vi.spyOn(medplum, 'executeBatch');
     render(
       <MedplumProvider medplum={medplum}>
@@ -183,6 +237,7 @@ describe('MemberTable (Users page)', () => {
     await screen.findAllByTestId('search-control-row');
     expect(screen.queryByText('MFA: Authenticator')).not.toBeInTheDocument();
     expect(screen.queryByText('MFA: Email')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Search by name or email')).not.toBeInTheDocument();
     // No member Users are fetched when the columns are disabled.
     expect(batchSpy).not.toHaveBeenCalled();
     batchSpy.mockRestore();

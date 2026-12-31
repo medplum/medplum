@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { readJson } from '@medplum/definitions';
-import type { Bundle, Practitioner } from '@medplum/fhirtypes';
+import type { Bundle, Patient, Practitioner } from '@medplum/fhirtypes';
 import { HTTP_HL7_ORG, LOINC, SNOMED, UCUM } from '../constants';
 import type { TypedValue } from '../types';
 import { PropertyType } from '../types';
@@ -1004,7 +1004,7 @@ describe('FHIRPath Test Suite', () => {
     });
 
     test('testIntegerBooleanNotTrue', () => {
-      expect(evalFhirPath('(0).not() = true', patient)).toStrictEqual([true]);
+      expect(evalFhirPath('(0).not() = false', patient)).toStrictEqual([true]);
     });
 
     test('testIntegerBooleanNotFalse', () => {
@@ -1542,7 +1542,7 @@ describe('FHIRPath Test Suite', () => {
       expect(evalFhirPath('Questionnaire.descendants().linkId.isDistinct()', questionnaire)).toStrictEqual([true]);
     });
 
-    test.skip('testDistinct3', () => {
+    test('testDistinct3', () => {
       expect(
         evalFhirPath('Questionnaire.descendants().linkId.select(substring(0,1)).isDistinct().not()', questionnaire)
       ).toStrictEqual([true]);
@@ -1552,11 +1552,11 @@ describe('FHIRPath Test Suite', () => {
       expect(evalFhirPath('(1 | 2 | 3).distinct()', patient)).toStrictEqual([1, 2, 3]);
     });
 
-    test.skip('testDistinct5', () => {
+    test('testDistinct5', () => {
       expect(evalFhirPath('Questionnaire.descendants().linkId.distinct().count()', questionnaire)).toStrictEqual([10]);
     });
 
-    test.skip('testDistinct6', () => {
+    test('testDistinct6', () => {
       expect(
         evalFhirPath('Questionnaire.descendants().linkId.select(substring(0,1)).distinct().count()', questionnaire)
       ).toStrictEqual([2]);
@@ -1638,7 +1638,7 @@ describe('FHIRPath Test Suite', () => {
     });
   });
 
-  describe.skip('testRepeat', () => {
+  describe('testRepeat', () => {
     test('testRepeat1', () => {
       expect(evalFhirPath('ValueSet.expansion.repeat(contains).count() = 10', valueset)).toStrictEqual([true]);
     });
@@ -1656,7 +1656,7 @@ describe('FHIRPath Test Suite', () => {
     });
   });
 
-  describe.skip('testAggregate', () => {
+  describe('testAggregate', () => {
     test('testAggregate1', () => {
       expect(evalFhirPath('(1|2|3|4|5|6|7|8|9).aggregate($this+$total, 0) = 45', patient)).toStrictEqual([true]);
     });
@@ -3200,6 +3200,253 @@ describe('FHIRPath Test Suite', () => {
     });
   });
 
+  describe('testAdditionalStringFunctions', () => {
+    test('testEncodeDecode', () => {
+      expect(evalFhirPath("'test'.encode('base64')", patient)).toStrictEqual(['dGVzdA==']);
+      expect(evalFhirPath("'test'.encode('hex')", patient)).toStrictEqual(['74657374']);
+      expect(evalFhirPath("'subjects?_d'.encode('urlbase64')", patient)).toStrictEqual(['c3ViamVjdHM_X2Q=']);
+      expect(evalFhirPath("'dGVzdA=='.decode('base64')", patient)).toStrictEqual(['test']);
+      expect(evalFhirPath("'74657374'.decode('hex')", patient)).toStrictEqual(['test']);
+      expect(evalFhirPath("'c3ViamVjdHM_X2Q='.decode('urlbase64')", patient)).toStrictEqual(['subjects?_d']);
+    });
+
+    test('testEscapeUnescape', () => {
+      expect(evalFhirPath(`'"1<2"'.escape('html')`, patient)).toStrictEqual(['&quot;1&lt;2&quot;']);
+      expect(evalFhirPath(`'"1<2"'.escape('json')`, patient)).toStrictEqual(['\\"1<2\\"']);
+      expect(evalFhirPath("'&quot;1&lt;2&quot;'.unescape('html')", patient)).toStrictEqual(['"1<2"']);
+      expect(evalFhirPath(`'\\\\"1<2\\\\"'.unescape('json')`, patient)).toStrictEqual(['"1<2"']);
+      expect(evalFhirPath(`'\\"1<2\\"'.unescape('json')`, patient)).toStrictEqual(['"1<2"']);
+      expect(evalFhirPath(`'\\\\u0041B'.unescape('json')`, patient)).toStrictEqual(['AB']);
+    });
+
+    test('testTrimSplit', () => {
+      expect(evalFhirPath("'  a b  '.trim()", patient)).toStrictEqual(['a b']);
+      expect(evalFhirPath("'A,B,C'.split(',')", patient)).toStrictEqual(['A', 'B', 'C']);
+    });
+  });
+
+  describe('testChildren', () => {
+    const dataAbsent = { url: 'http://hl7.org/fhir/StructureDefinition/data-absent-reason', valueCode: 'unknown' };
+
+    test('primitive id and extensions are its children', () => {
+      const resource = { resourceType: 'Patient', gender: 'male', _gender: { id: 'x', extension: [dataAbsent] } };
+      expect(evalFhirPath('Patient.gender.children().count()', resource)).toStrictEqual([2]);
+      expect(evalFhirPath('Patient.descendants().ofType(Extension).valueCode', resource)).toStrictEqual(['unknown']);
+    });
+
+    test('extension-only primitive is a child', () => {
+      const resource = { resourceType: 'Patient', _birthDate: { extension: [dataAbsent] } };
+      expect(evalFhirPath('Patient.children().extension.valueCode', resource)).toStrictEqual(['unknown']);
+    });
+  });
+
+  describe('testRepeatLimits', () => {
+    test('runaway projections throw', () => {
+      expect(() => evalFhirPath("'a'.repeat($this & 'a')", patient)).toThrow('repeat() exceeded 100 iterations');
+      expect(() => evalFhirPath("'a'.repeat(($this & 'a') | ($this & 'b'))", patient)).toThrow(
+        'repeat() exceeded 100000 results'
+      );
+    });
+
+    test('large expansions complete', () => {
+      const contains = Array.from({ length: 1001 }, (_, i) => ({ code: `c${i}`, contains: [{ code: `c${i}.1` }] }));
+      const valueSet = { resourceType: 'ValueSet', status: 'active', expansion: { timestamp: '2026-01-01', contains } };
+      expect(evalFhirPath('ValueSet.expansion.repeat(contains).count()', valueSet)).toStrictEqual([2002]);
+    });
+
+    test('bounded projections complete', () => {
+      expect(evalFhirPath('(1).repeat(iif($this < 50, $this + 1, {})).count()', patient)).toStrictEqual([49]);
+    });
+  });
+
+  describe('testCorrectness', () => {
+    test('complex values compare by content', () => {
+      const resource = {
+        resourceType: 'Patient',
+        name: [
+          { family: 'Smith', given: ['John'] },
+          { given: ['John'], family: 'Smith' },
+          { family: 'SMITH', given: ['John'] },
+        ],
+      };
+      expect(evalFhirPath('Patient.name[0] = Patient.name[1]', resource)).toStrictEqual([true]);
+      expect(evalFhirPath('Patient.name[0] = Patient.name[2]', resource)).toStrictEqual([false]);
+      expect(evalFhirPath('Patient.name[0] ~ Patient.name[2]', resource)).toStrictEqual([true]);
+      expect(evalFhirPath('Patient.name.distinct().count()', resource)).toStrictEqual([2]);
+      expect(evalFhirPath('Patient.name[0].intersect(Patient.name[1]).count()', resource)).toStrictEqual([1]);
+      expect(evalFhirPath('Patient.name.exclude(Patient.name[0]).count()', resource)).toStrictEqual([1]);
+    });
+
+    test('quantity equality', () => {
+      expect(evalFhirPath("1 'mg' = 1 'cm'", patient)).toStrictEqual([]);
+      expect(evalFhirPath("(1 'mg' | 1 'cm').count()", patient)).toStrictEqual([2]);
+      expect(evalFhirPath("(1 'mg' | 1 'mg').count()", patient)).toStrictEqual([1]);
+      expect(evalFhirPath("1 day = 1 'd'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1 year = 1 'a'", patient)).toStrictEqual([]);
+      expect(evalFhirPath("1 year ~ 1 'a'", patient)).toStrictEqual([true]);
+    });
+
+    test('quantity unit conversion', () => {
+      expect(evalFhirPath("4.0 'g' = 4000 'mg'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1 'kg' <= 999 'g'", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("1 'kg' < 2 'm'", patient)).toStrictEqual([]);
+      expect(evalFhirPath("1 'mg' > 0", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("4 'g' ~ 4040 'mg'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("4040 'mg' ~ 4 'g'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1.5 'g' ~ 1451 'mg'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1.5 'g' ~ 2400 'mg'", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("1 'g' ~ 1 '[lb_av]'", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("450 'g' ~ 1 '[lb_av]'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("3 'm' + 3 'cm'", patient)).toStrictEqual([{ value: 303, unit: 'cm' }]);
+      expect(evalFhirPath("1 'g/L' + 1 'mg/dL'", patient)).toStrictEqual([{ value: 101, unit: 'mg/dL' }]);
+      expect(
+        evalFhirPath("Observation.value + 1 'g'", {
+          resourceType: 'Observation',
+          valueQuantity: { value: 1, unit: 'milligram', system: 'http://unitsofmeasure.org', code: 'mg' },
+        })
+      ).toStrictEqual([{ value: 1001, unit: 'mg' }]);
+      expect(evalFhirPath("5 '%' + 1", patient)).toStrictEqual([{ value: 105, unit: '%' }]);
+      expect(evalFhirPath('(1 year + 6 months) = 18 months', patient)).toStrictEqual([true]);
+      expect(evalFhirPath('1 year < 2 months', patient)).toStrictEqual([]);
+      expect(evalFhirPath("(2 'cm' * 2 'm') = 0.04 'm2'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("120 'mm[Hg]' > 15 'kPa'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("5 '[lb_av]' < 3 'kg'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1 'cm'.comparable(1 '[in_i]')", patient)).toStrictEqual([true]);
+      expect(evalFhirPath("1 'cm'.comparable(1 's')", patient)).toStrictEqual([false]);
+    });
+
+    test('quantity results keep only the unit', () => {
+      const observation = {
+        resourceType: 'Observation',
+        valueQuantity: { value: 3, unit: 'mg', comparator: '<', id: 'q1' },
+      };
+      expect(evalFhirPath('2 - Observation.value', observation)).toStrictEqual([{ value: -1, unit: 'mg' }]);
+    });
+
+    test('quantity arithmetic', () => {
+      expect(evalFhirPath("1 'mg' + 1 'cm'", patient)).toStrictEqual([]);
+      expect(evalFhirPath('(4 days + 1 day).value', patient)).toStrictEqual([5]);
+      expect(evalFhirPath("(1 + 1 'mg').unit", patient)).toStrictEqual(['mg']);
+      expect(evalFhirPath("(6 'mg' / 2 'mg').unit", patient)).toStrictEqual(['1']);
+      expect(evalFhirPath("(2 'cm' * 2 'cm').unit", patient)).toStrictEqual(['cm.cm']);
+      expect(evalFhirPath("1 'kg' < 2 'kg'", patient)).toStrictEqual([true]);
+      expect(() => evalFhirPath("1 'mg' div 2", patient)).toThrow('not defined for quantities');
+      expect(() => evalFhirPath("1 'mg' + 'a'", patient)).toThrow();
+    });
+
+    test('toQuantity keeps the unit', () => {
+      expect(evalFhirPath("'3 \\'mg\\''.toQuantity().unit", patient)).toStrictEqual(['mg']);
+      expect(evalFhirPath("'4 days'.toQuantity().unit", patient)).toStrictEqual(['{days}']);
+      expect(evalFhirPath("'1 wk'.convertsToQuantity()", patient)).toStrictEqual([false]);
+    });
+
+    test('hasValue is false for complex and extension-only values', () => {
+      const resource = { resourceType: 'Patient', name: [{ given: ['A'] }], _birthDate: { id: 'x' } };
+      expect(evalFhirPath('Patient.name.hasValue()', resource)).toStrictEqual([false]);
+      expect(evalFhirPath('Patient.birthDate.hasValue()', resource)).toStrictEqual([false]);
+      expect(evalFhirPath('Patient.name.given.hasValue()', resource)).toStrictEqual([true]);
+    });
+  });
+
+  describe('testEdgeCases', () => {
+    test('non-Boolean singletons evaluate to true', () => {
+      expect(evalFhirPath("('a').not()", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("true and 'foo'", patient)).toStrictEqual([true]);
+      expect(evalFhirPath('(1 | 0).where($this).count()', patient)).toStrictEqual([2]);
+      expect(evalFhirPath('{}.not()', patient)).toStrictEqual([]);
+    });
+
+    test('comments', () => {
+      expect(evalFhirPath('// line comment\n2+2', patient)).toStrictEqual([4]);
+      expect(evalFhirPath('2 + 2 /* block\ncomment */ + 2', patient)).toStrictEqual([6]);
+      expect(evalFhirPath('2 // comment\n/ 2', patient)).toStrictEqual([1]);
+      expect(() => evalFhirPath('2 + 2 /* not finished', patient)).toThrow();
+    });
+
+    test('non-finite arithmetic is empty', () => {
+      expect(evalFhirPath('1 / 0', patient)).toStrictEqual([]);
+      expect(evalFhirPath('5 div 0', patient)).toStrictEqual([]);
+      expect(evalFhirPath('5 mod 0', patient)).toStrictEqual([]);
+      expect(evalFhirPath('(-1).sqrt()', patient)).toStrictEqual([]);
+      expect(evalFhirPath("'a' + 'b'", patient)).toStrictEqual(['ab']);
+    });
+
+    test('empty arguments', () => {
+      expect(evalFhirPath('(0 | 1 | 2).skip({})', patient)).toStrictEqual([]);
+      expect(evalFhirPath('(0 | 1 | 2).take({})', patient)).toStrictEqual([]);
+      expect(evalFhirPath("'abc'.indexOf({})", patient)).toStrictEqual([]);
+      expect(evalFhirPath("'abc'.replace('b', {})", patient)).toStrictEqual([]);
+      expect(evalFhirPath("'abcdefg'.substring(3, {})", patient)).toStrictEqual(['defg']);
+    });
+
+    test('substring and replaceMatches', () => {
+      expect(evalFhirPath("'abcdefg'.substring(3, 0)", patient)).toStrictEqual(['']);
+      expect(evalFhirPath("'abcdefg'.substring(3, -1)", patient)).toStrictEqual(['']);
+      expect(evalFhirPath("'abc'.replaceMatches('', 'x')", patient)).toStrictEqual(['abc']);
+    });
+
+    test('matchesFull', () => {
+      expect(evalFhirPath("'Library|4.0.1'.matchesFull('Library')", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("'Library|4.0.1'.matchesFull('.*Library.*')", patient)).toStrictEqual([true]);
+    });
+
+    test('sort', () => {
+      expect(evalFhirPath('(3 | 1 | 2).sort()', patient)).toStrictEqual([1, 2, 3]);
+      expect(evalFhirPath("('a' | 'c' | 'b').sort(-$this)", patient)).toStrictEqual(['c', 'b', 'a']);
+      expect(evalFhirPath('Patient.name.sort(-family, -given.first()).use', patient)).toStrictEqual([
+        'usual',
+        'maiden',
+        'official',
+      ]);
+    });
+
+    test('date arithmetic', () => {
+      expect(evalFhirPath('@1973-12-25 + 7 days', patient)).toStrictEqual(['1974-01-01']);
+      expect(evalFhirPath('@1973-12-25 + 7.7 days', patient)).toStrictEqual(['1974-01-01']);
+      expect(evalFhirPath("@1973-12-25 + 1 'wk'", patient)).toStrictEqual(['1974-01-01']);
+      expect(evalFhirPath('@1974-12-25 - 1 month', patient)).toStrictEqual(['1974-11-25']);
+      expect(evalFhirPath('@2015-01-31 + 1 month', patient)).toStrictEqual(['2015-02-28']);
+      expect(evalFhirPath('@2014 + 18 months', patient)).toStrictEqual(['2015']);
+      expect(evalFhirPath('@2014 - 18 months', patient)).toStrictEqual(['2013']);
+      expect(evalFhirPath('@2014 - 1 day', patient)).toStrictEqual(['2014']);
+      expect(evalFhirPath('@2014-03 - 1 day', patient)).toStrictEqual(['2014-03']);
+      expect(evalFhirPath('@2014-03-05 - 1 hour', patient)).toStrictEqual(['2014-03-05']);
+      expect(evalFhirPath('@2015-02-04T10:00:00Z + 1 hour = @2015-02-04T11:00:00Z', patient)).toStrictEqual([true]);
+      expect(evalFhirPath('@2015-02-04T10:00:00Z - 1 day = @2015-02-03T10:00:00Z', patient)).toStrictEqual([true]);
+      expect(() => evalFhirPath("@1973-12-25 + 1 'a'", patient)).toThrow();
+      expect(() => evalFhirPath("@1974-12-25 - 1 'cm'", patient)).toThrow();
+      expect(() => evalFhirPath('@1974-12-25 + 7', patient)).toThrow();
+      expect(() => evalFhirPath('@T10:00 + 1 hour', patient)).toThrow();
+      expect(evalFhirPath('@T10:00 < @T11:00', patient)).toStrictEqual([true]);
+    });
+
+    test('toDate', () => {
+      expect(evalFhirPath("'2015-02-04'.toDate()", patient)).toStrictEqual(['2015-02-04']);
+      expect(evalFhirPath("'2015-02-04T14:34'.toDate()", patient)).toStrictEqual([]);
+      expect(evalFhirPath("'2015-02-30'.convertsToDate()", patient)).toStrictEqual([false]);
+      expect(evalFhirPath("'2015-13'.convertsToDate()", patient)).toStrictEqual([false]);
+      expect(
+        evalFhirPath('birthDate.toDate()', {
+          resourceType: 'Patient',
+          birthDate: '1974-12-25',
+          _birthDate: { id: 'x' },
+        })
+      ).toStrictEqual(['1974-12-25']);
+    });
+
+    test('join and matches', () => {
+      expect(evalFhirPath("name.prefix.join(',')", { resourceType: 'Patient' })).toStrictEqual([]);
+      expect(evalFhirPath("'A\nB'.matches('A.*B')", patient)).toStrictEqual([true]);
+    });
+
+    test('environment constants', () => {
+      expect(evalFhirPath('%loinc', patient)).toStrictEqual(['http://loinc.org']);
+      expect(evalFhirPath('%`ext-patient-birthTime`', patient)).toStrictEqual([
+        'http://hl7.org/fhir/StructureDefinition/patient-birthTime',
+      ]);
+    });
+  });
+
   describe('testConcatenate', () => {
     test('testConcatenate1', () => {
       expect(evalFhirPath("'a' & 'b' = 'ab'", patient)).toStrictEqual([true]);
@@ -3516,6 +3763,36 @@ describe('FHIRPath Test Suite', () => {
           patient
         )
       ).toStrictEqual([true]);
+    });
+
+    test('extension on any item in the collection', () => {
+      const url = 'https://example.com/fhir/StructureDefinition/verified';
+      const extension = [{ url, valueBoolean: true }];
+      const patient: Patient = {
+        resourceType: 'Patient',
+        telecom: [
+          { system: 'phone', value: '555-0100' },
+          { system: 'email', value: 'alice@example.com', extension },
+        ],
+      };
+      expect(evalFhirPath(`telecom.extension('${url}')`, patient)).toStrictEqual(extension);
+      expect(evalFhirPath(`telecom.extension('${url}')`, patient)).toStrictEqual(
+        evalFhirPath(`telecom.extension.where(url = '${url}')`, patient)
+      );
+      expect(evalFhirPath(`telecom.extension('${url}').empty()`, patient)).toStrictEqual([false]);
+    });
+
+    test('repeated extension', () => {
+      const url = 'https://example.com/fhir/StructureDefinition/flag';
+      const patient: Patient = {
+        resourceType: 'Patient',
+        extension: [
+          { url, valueBoolean: false },
+          { url, valueBoolean: true },
+        ],
+      };
+      expect(evalFhirPath(`extension('${url}').value`, patient)).toStrictEqual([false, true]);
+      expect(evalFhirPath(`extension('${url}').where(value = true).empty()`, patient)).toStrictEqual([false]);
     });
 
     test('davinci', () => {

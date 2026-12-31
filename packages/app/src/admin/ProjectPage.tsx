@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { Paper, ScrollArea } from '@mantine/core';
+import type { Project } from '@medplum/fhirtypes';
 import type { TabDefinition } from '@medplum/react';
 import { Container, InfoBar, LinkTabs, Panel, useMedplum } from '@medplum/react';
 import type { JSX } from 'react';
@@ -17,12 +18,16 @@ const tabs: TabDefinition[] = [
   { label: 'Settings', value: 'settings' },
   { label: 'Sites', value: 'sites' },
   { label: 'Rate Limits', value: 'rate-limits' },
+  { label: 'Security Health Check (Alpha)', value: 'security' },
 ];
 
 export function ProjectPage(): JSX.Element {
   const medplum = useMedplum();
   const projectId = getProjectId(medplum);
-  const result = useMemo(() => medplum.get('admin/projects/' + projectId).read(), [medplum, projectId]);
+  const result = useMemo(
+    () => medplum.get<{ project: Project }>('admin/projects/' + projectId).read(),
+    [medplum, projectId]
+  );
 
   return (
     <>

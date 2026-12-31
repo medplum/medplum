@@ -1,11 +1,17 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { stringify } from '@medplum/core';
-import type { Bundle, Resource } from '@medplum/fhirtypes';
+import type { AllergyIntolerance, Bundle, Procedure, Resource } from '@medplum/fhirtypes';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { convertCcdaToFhir } from './ccda-to-fhir';
 import { convertFhirToCcda } from './fhir-to-ccda/convert';
+import {
+  OID_LOINC_CODE_SYSTEM,
+  OID_RESULT_OBSERVATION,
+  OID_RESULTS_SECTION_ENTRIES_REQUIRED,
+  OID_VITAL_SIGNS_OBSERVATION,
+} from './oids';
 import type { Ccda } from './types';
 import { convertCcdaToXml, convertXmlToCcda } from './xml';
 
@@ -50,6 +56,37 @@ describe('convertCcdaToFhir', () => {
     expect(bundle).toEqual(expected);
   });
 
+  test.each([
+    [OID_RESULT_OBSERVATION, 'completed', 'final'],
+    [OID_RESULT_OBSERVATION, 'active', 'registered'],
+    [OID_RESULT_OBSERVATION, 'aborted', 'cancelled'],
+    [OID_RESULT_OBSERVATION, 'cancelled', 'cancelled'],
+    [OID_RESULT_OBSERVATION, 'held', 'registered'],
+    [OID_RESULT_OBSERVATION, 'suspended', 'registered'],
+    [OID_RESULT_OBSERVATION, 'unexpected', 'final'],
+    [OID_RESULT_OBSERVATION, undefined, 'final'],
+    [OID_VITAL_SIGNS_OBSERVATION, 'active', 'final'],
+  ])('should import observation template %s with status %s as %s', (templateId, status, expected) => {
+    const xml = `<ClinicalDocument xmlns="urn:hl7-org:v3">
+      <recordTarget><patientRole><patient><name><given>Test</given></name></patient></patientRole></recordTarget>
+      <component><structuredBody><component><section>
+        <templateId root="${OID_RESULTS_SECTION_ENTRIES_REQUIRED}"/>
+        <entry>
+          <observation classCode="OBS" moodCode="EVN">
+            <templateId root="1.2.3"/>
+            <templateId root="${templateId}" extension="2015-08-01"/>
+            <code code="5803-2" codeSystem="${OID_LOINC_CODE_SYSTEM}"/>
+            ${status ? `<statusCode code="${status}"/>` : ''}
+          </observation>
+        </entry>
+      </section></component></structuredBody></component>
+    </ClinicalDocument>`;
+
+    const bundle = convertCcdaToFhir(convertXmlToCcda(xml));
+    const observation = bundle.entry?.find((e) => e.resource?.resourceType === 'Observation')?.resource;
+    expect(observation).toMatchObject({ status: expected });
+  });
+
   test('unrecognized act element', () => {
     // Start with a valid CCDA XML file
     const ccda = convertXmlToCcda(readFileSync(join(testDataFolder, 'ProcedureSectionActEntry.xml'), 'utf8'));
@@ -79,9 +116,64 @@ describe('convertCcdaToFhir', () => {
     const bundle = convertCcdaToFhir(ccda, { ignoreUnsupportedSections: true });
     expect(bundle).toBeDefined();
   });
+
+  test.each([
+    ['completed', 'true', 'not-done'],
+    ['completed', 'false', 'completed'],
+    ['completed', undefined, 'completed'],
+    ['nullified', 'true', 'entered-in-error'],
+  ])('maps a %s immunization with negationInd=%s to %s', (statusCode, negationInd, status) => {
+    const xml = readFileSync(join(testDataFolder, 'ImmunizationInfluenza.xml'), 'utf8')
+      .replace('negationInd="false"', negationInd ? `negationInd="${negationInd}"` : '')
+      .replace('<statusCode code="completed"', `<statusCode code="${statusCode}"`);
+    const bundle = convertCcdaToFhir(convertXmlToCcda(xml));
+    const immunization = bundle.entry?.find((e) => e.resource?.resourceType === 'Immunization')?.resource;
+    expect(immunization).toMatchObject({
+      status,
+      vaccineCode: { coding: [{ system: 'http://hl7.org/fhir/sid/cvx', code: '88' }] },
+      occurrenceDateTime: '2010-08-15',
+    });
+  });
+
+  test.each([
+    ['ProcedureSectionActEntry', 'cancelled', 'not-done'],
+    ['ProcedureSectionActEntry', 'active', 'in-progress'],
+    ['ProcedureSectionProcedureEntry', 'cancelled', 'not-done'],
+    ['ProcedureSectionProcedureEntry', 'active', 'in-progress'],
+  ])('maps %s statusCode %s to Procedure status %s', (name, ccdaStatus, fhirStatus) => {
+    const xml = readFileSync(join(testDataFolder, `${name}.xml`), 'utf8').replace(
+      '<statusCode code="completed" />',
+      `<statusCode code="${ccdaStatus}" />`
+    );
+    const bundle = convertCcdaToFhir(convertXmlToCcda(xml));
+    const procedure = bundle.entry?.find((e) => e.resource?.resourceType === 'Procedure')?.resource as Procedure;
+    expect(procedure.status).toBe(fhirStatus);
+  });
 });
 
 describe('convertFhirToCcda', () => {
+  test('preserves multiple allergy reactions and their severities in order', () => {
+    const bundle = JSON.parse(readFileSync(join(testDataFolder, 'AllergyToEgg.json'), 'utf8')) as Bundle;
+    const allergy = bundle.entry?.find((e) => e.resource?.resourceType === 'AllergyIntolerance')
+      ?.resource as AllergyIntolerance;
+    allergy.reaction?.push({
+      manifestation: [{ coding: [{ system: 'http://snomed.info/sct', code: '39579001', display: 'Anaphylaxis' }] }],
+      severity: 'severe',
+    });
+
+    const xml = convertCcdaToXml(convertFhirToCcda(bundle));
+    expect(xml.match(/typeCode="MFST"/g)).toHaveLength(2);
+
+    const result = convertCcdaToFhir(convertXmlToCcda(xml));
+    const imported = result.entry?.find((e) => e.resource?.resourceType === 'AllergyIntolerance')?.resource;
+    expect(imported).toMatchObject({
+      reaction: [
+        { manifestation: [{ coding: [{ code: '247472004' }] }], severity: 'moderate' },
+        { manifestation: [{ coding: [{ code: '39579001' }] }], severity: 'severe' },
+      ],
+    });
+  });
+
   test.each(testData)('should convert %s FHIR to CCDA', (name) => {
     const bundle = JSON.parse(readFileSync(join(testDataFolder, `${name}.json`), 'utf8')) as Bundle;
     const result = normalizeCcda(convertFhirToCcda(bundle));

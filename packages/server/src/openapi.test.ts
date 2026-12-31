@@ -45,9 +45,23 @@ describe('OpenAPI', () => {
     expect(res.body.paths['/fhir/R4'].post.operationId).toBe('batch');
     expect(res.body.paths['/fhir/R4/{resourceType}/$validate'].post.operationId).toBe('validateResource');
 
+    expect(create.responses['201'].headers.RateLimit).toBeDefined();
+    expect(create.responses['429'].$ref).toBe('#/components/responses/TooManyRequests');
+
     const resourceTypeParam = res.body.components.parameters.resourceType;
     expect(resourceTypeParam.schema.enum).toContain('Patient');
     expect(resourceTypeParam.schema.enum).not.toContain('HumanName');
+  });
+
+  test('Pagination', async () => {
+    const res = await request(app).get('/openapi.json');
+    expect(res).toHaveStatus(200);
+
+    const search = res.body.paths['/fhir/R4/{resourceType}'].get;
+    for (const name of ['count', 'offset', 'cursor']) {
+      expect(search.parameters).toContainEqual({ $ref: '#/components/parameters/' + name });
+      expect(res.body.components.parameters[name].name).toBe('_' + name);
+    }
   });
 
   test('Security schemes', async () => {
@@ -58,7 +72,7 @@ describe('OpenAPI', () => {
     expect(oauth2.type).toBe('oauth2');
     expect(oauth2.flows.authorizationCode.authorizationUrl).toMatch(/\/oauth2\/authorize$/);
     expect(oauth2.flows.clientCredentials.tokenUrl).toMatch(/\/oauth2\/token$/);
-    expect(oauth2.flows.authorizationCode.scopes['patient/*.rs']).toBeDefined();
+    expect(oauth2.flows.authorizationCode.scopes['patient/*.cruds']).toBeDefined();
 
     // Each scheme is a separate alternative
     expect(res.body.security).toContainEqual({ BearerAuth: [] });

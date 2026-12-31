@@ -8,16 +8,17 @@ import { ResourceName } from '@medplum/react';
 import { IconRepeat } from '@tabler/icons-react';
 import cx from 'clsx';
 import type { JSX } from 'react';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { getNonPatientActors } from '../actors';
-import { formatZonedTime } from '../AppointmentFinder/AppointmentFinder.times';
 import { AppointmentStatusBadge } from '../AppointmentStatusBadge';
 import { ServiceTypeDisplay } from '../ServiceTypeDisplay';
 import { partitionServiceTypes } from '../serviceTypes';
+import { formatZonedTimeRange, getOwnTimezone } from '../timezones';
 // Its own sheet: importing CalendarBase's here would load it ahead of FullCalendar's theme,
 // which its rules are written to override.
 import classes from './AppointmentEvent.module.css';
 import { AppointmentPatientName } from './AppointmentPatientName';
+import { EventClickEffectContext } from './EventClickEffect';
 
 export interface AppointmentEventProps {
   readonly appointment: Appointment;
@@ -29,7 +30,8 @@ export interface AppointmentEventProps {
 
 /**
  * An appointment event, titled by its service type over its patient (beside it, when the event is
- * too short for two lines), with a card naming everyone it is held on while it is hovered.
+ * too short for two lines), with a card naming everyone it is held on while it is hovered. The card stays
+ * away where a click would pick the time behind the event, so it doesn't cover the time being picked.
  *
  * The event is drawn on one calendar only, so the card is where the rest of them are named.
  *
@@ -46,15 +48,16 @@ export function AppointmentEvent(props: AppointmentEventProps): JSX.Element {
   const recurring = getExtension(appointment, RecurrenceIdExtensionURI) !== undefined;
   // Each card is mounted only while its event is hovered: a card per event costs about twice
   // what drawing the event does, on every render, and most events are never hovered.
-  const [opened, setOpened] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const clickEffect = useContext(EventClickEffectContext);
 
   return (
     <div
       className={classes.eventContent}
       data-time-grid={inTimeGrid || undefined}
       data-one-line={oneLine || undefined}
-      onMouseEnter={() => setOpened(true)}
-      onMouseLeave={() => setOpened(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
     >
       {inTimeGrid ? (
         <div className={cx(info.timeClass, classes.patient)}>
@@ -68,7 +71,7 @@ export function AppointmentEvent(props: AppointmentEventProps): JSX.Element {
         {/* With no service type, a placeholder holds the title's place, so the patient stays under it. */}
         {hasServiceType ? <ServiceTypeDisplay appointment={appointment} inherit /> : 'Appointment (no service type)'}
       </div>
-      {opened && (
+      {hovered && clickEffect !== 'pick' && (
         <Popover opened shadow="md" position="right-start">
           <Popover.Target>
             {/* Spans the event, so the card is placed beside it. */}
@@ -77,6 +80,11 @@ export function AppointmentEvent(props: AppointmentEventProps): JSX.Element {
           {/* A floor on the width so most cards come out the same size. */}
           <Popover.Dropdown miw={260}>
             <AppointmentCard appointment={appointment} label={label} info={info} />
+            {clickEffect === 'none' && info.isInteractive && (
+              <Text size="xs" c="dimmed" mt="xs">
+                Double-click to open
+              </Text>
+            )}
           </Popover.Dropdown>
         </Popover>
       )}
@@ -95,7 +103,8 @@ function AppointmentCard(props: AppointmentEventProps): JSX.Element {
   const primary = getPrimaryProvider(appointment);
   const { start, end } = info.event;
   const hasServiceType = !!partitionServiceTypes(appointment).visitType;
-  const times = start && end && `${formatZonedTime(start)} – ${formatZonedTime(end)}`;
+  // Told on the clock of the zone the appointment names, while the grid draws it on the viewer's.
+  const times = start && end && formatZonedTimeRange(start, end, getOwnTimezone(appointment));
 
   return (
     <Stack gap={4}>

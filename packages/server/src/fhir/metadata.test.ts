@@ -4,7 +4,7 @@ import type { CapabilityStatementRestResource } from '@medplum/fhirtypes';
 import { afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { loadTestConfig } from '../config/loader';
 import type { ServerConfig } from '../config/utils';
-import { buildCapabilityStatement } from './metadata';
+import { buildCapabilityStatement, getCapabilityStatement } from './metadata';
 import { loadStructureDefinitions } from './structure';
 
 describe('CapabilityStatement', () => {
@@ -35,6 +35,26 @@ describe('CapabilityStatement', () => {
     expect(patient?.searchParam?.length).toBeGreaterThan(0);
     expect(patient?.supportedProfile?.length).toBeGreaterThan(0);
     expect(getResource('Claim')).toBeDefined();
+    expect(getResource('Questionnaire')?.operation).toContainEqual({
+      name: 'assemble',
+      definition: 'http://hl7.org/fhir/uv/sdc/OperationDefinition/Questionnaire-assemble',
+    });
+  });
+
+  test.each([
+    ['CodeSystem', ['lookup', 'validate-code', 'subsumes']],
+    ['ValueSet', ['expand', 'validate-code']],
+    ['ConceptMap', ['translate']],
+  ])('Terminology service capabilities for %s', (type, operations) => {
+    // See: https://hl7.org/fhir/R4/terminology-service.html#4.6.1
+    const resource = getResource(type);
+    expect(resource?.interaction?.map((i) => i.code)).toEqual(expect.arrayContaining(['read', 'search-type']));
+    expect(resource?.searchParam?.map((p) => p.name)).toEqual(
+      expect.arrayContaining(['url', 'version', 'name', 'title', 'status'])
+    );
+    expect(resource?.operation).toStrictEqual(
+      operations.map((name) => ({ name, definition: `http://hl7.org/fhir/OperationDefinition/${type}-${name}` }))
+    );
   });
 
   test('Include resource types', () => {
@@ -131,6 +151,18 @@ describe('CapabilityStatement', () => {
     // Generated fields are preserved
     expect(stmt.fhirVersion).toStrictEqual('4.0.1');
     expect(stmt.rest?.[0].mode).toStrictEqual('server');
+  });
+
+  test('Statements are cached per project', () => {
+    const root = getCapabilityStatement('/fhir/R4/metadata');
+    const project1 = getCapabilityStatement('/projects/1/fhir/R4/metadata');
+    const project2 = getCapabilityStatement('/projects/2/fhir/R4/metadata');
+    expect(project1.url).toBe(`${config.baseUrl}projects/1/fhir/R4/metadata`);
+    expect(project2.url).toBe(`${config.baseUrl}projects/2/fhir/R4/metadata`);
+
+    expect(getCapabilityStatement('/fhir/R4/metadata')).toBe(root);
+    expect(getCapabilityStatement('/api/projects/1/fhir/R4/metadata?_format=json')).toBe(project1);
+    expect(getCapabilityStatement('/projects/2/fhir/R4/metadata')).toBe(project2);
   });
 
   test('Overlay does not leak into subsequent builds', () => {

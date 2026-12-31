@@ -11,7 +11,7 @@ import type { RegisterResponse } from '../auth/register';
 import { registerNew } from '../auth/register';
 import { loadTestConfig } from '../config/loader';
 import { getGlobalSystemRepo } from '../fhir/repo';
-import { addTestUser, setupRecaptchaMock, withTestContext } from '../test.setup';
+import { addTestClient, setupRecaptchaMock, withTestContext } from '../test.setup';
 import { inviteUser } from './invite';
 
 const fetchMock = vi.spyOn(globalThis, 'fetch');
@@ -98,6 +98,8 @@ describe('Project Admin routes', () => {
     expect(res4.body.resourceType).toStrictEqual('ProjectMembership');
     expect(res4.body.id).toBeDefined();
     expect(res4.body.meta.project).toStrictEqual(project.id);
+    const practitionerDefault = project.defaultAccessPolicies?.find((p) => p.profileType === 'Practitioner');
+    expect(res4.body.accessPolicy).toStrictEqual(practitionerDefault?.accessPolicy);
 
     // Try a naughty request using a different resource type
     const res5 = await request(app)
@@ -139,6 +141,8 @@ describe('Project Admin routes', () => {
       .set('Authorization', 'Bearer ' + accessToken);
     expect(res8).toHaveStatus(200);
     expect(res8.body.admin).toBe(true);
+    // Promoting to admin does not change the access policy
+    expect(res8.body.accessPolicy).toStrictEqual(practitionerDefault?.accessPolicy);
   });
 
   test('Get project access denied', async () => {
@@ -152,7 +156,7 @@ describe('Project Admin routes', () => {
       })
     );
 
-    const bobRegistration = await addTestUser(aliceRegistration.project, {
+    const bobRegistration = await addTestClient(aliceRegistration.project, {
       accessPolicy: { resourceType: 'AccessPolicy' },
     });
 
@@ -627,7 +631,7 @@ describe('Project Admin routes', () => {
 
   test('Set password access denied', async () => {
     // Create test user in project
-    const testProjectUser = await addTestUser(testProjectAdmin.project, {
+    const testProjectUser = await addTestClient(testProjectAdmin.project, {
       accessPolicy: {
         resourceType: 'AccessPolicy',
       },
@@ -891,7 +895,7 @@ describe('Project Admin routes', () => {
     const membershipId = inviteRes.body.id as string;
 
     // Add a non-admin member to the same project and use their token
-    const nonAdminUser = await withTestContext(() => addTestUser(project));
+    const nonAdminUser = await withTestContext(() => addTestClient(project));
 
     const resetRes = await request(app)
       .post(`/admin/projects/${project.id}/members/${membershipId}/mfa/reset`)
@@ -1136,7 +1140,7 @@ describe('Project Admin routes', () => {
     expect(inviteRes).toHaveStatus(200);
     const membershipId = inviteRes.body.id as string;
 
-    const nonAdminUser = await withTestContext(() => addTestUser(project));
+    const nonAdminUser = await withTestContext(() => addTestClient(project));
 
     const resetRes = await request(app)
       .post(`/admin/projects/${project.id}/members/${membershipId}/resetpassword`)
@@ -1175,5 +1179,82 @@ describe('Project Admin routes', () => {
       .set('Authorization', 'Bearer ' + accessToken)
       .send();
     expect(resetRes).toHaveStatus(403);
+  });
+
+  test('Delete project-scoped member ignores memberships in other projects', async () => {
+    const { project, accessToken } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Alice',
+        lastName: 'Smith',
+        projectName: 'Owner project',
+        email: `alice${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+    const { user, membership } = await withTestContext(() =>
+      inviteUser({
+        project,
+        resourceType: 'Patient',
+        firstName: 'John',
+        lastName: 'Patient',
+        email: `patient${randomUUID()}@example.com`,
+        sendEmail: false,
+      })
+    );
+
+    const other = await withTestContext(() =>
+      registerNew({
+        firstName: 'Mallory',
+        lastName: 'Smith',
+        projectName: 'Other project',
+        email: `mallory${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+    const systemRepo = getGlobalSystemRepo();
+    await withTestContext(() =>
+      systemRepo.createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(other.project),
+        user: createReference(user),
+        profile: createReference(other.profile),
+      })
+    );
+
+    const res = await request(app)
+      .delete(`/admin/projects/${project.id}/members/${membership.id}`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(200);
+    await expect(systemRepo.readResource<User>('User', user.id)).rejects.toThrow();
+  });
+
+  test.each([
+    ['delete', '', 200],
+    ['post', '/mfa/reset', 403],
+    ['post', '/resetpassword', 403],
+  ] as const)('%s member%s does not reveal whether membership user exists', async (method, route, status) => {
+    const { project, profile, accessToken } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Alice',
+        lastName: 'Smith',
+        projectName: 'Dangling user project',
+        email: `alice${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+    const membership = await withTestContext(() =>
+      getGlobalSystemRepo().createResource<ProjectMembership>({
+        resourceType: 'ProjectMembership',
+        project: createReference(project),
+        user: { reference: `User/${randomUUID()}` },
+        profile: createReference(profile),
+      })
+    );
+
+    const url = `/admin/projects/${project.id}/members/${membership.id}${route}`;
+    const res = await (method === 'delete' ? request(app).delete(url) : request(app).post(url))
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send();
+    expect(res).toHaveStatus(status);
   });
 });

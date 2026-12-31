@@ -34,9 +34,9 @@ export interface EncounterChartHook {
 
 export function useEncounterChart(encounter: WithId<Encounter> | Reference<Encounter> | undefined): EncounterChartHook {
   const medplum = useMedplum();
-  const encounterResource = useResource(encounter);
+  const [encounterResource] = useResource(encounter);
   const patientReference = encounterResource?.subject as Reference<Patient> | undefined;
-  const patientResource = useResource(patientReference);
+  const [patientResource] = useResource(patientReference);
   const [encounterState, setEncounter] = useState(encounterResource);
   const [practitioner, setPractitioner] = useState<WithId<Practitioner> | undefined>();
   const [tasks, setTasks] = useState<WithId<Task>[]>([]);

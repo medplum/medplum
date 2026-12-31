@@ -3,13 +3,13 @@
 import { Operator, badRequest, getReferenceString } from '@medplum/core';
 import type { Login, Project, Reference, User } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
-import { body } from 'express-validator';
 import { getConfig } from '../config/loader';
+import { extractEmailFromAddress } from '../email/utils';
 import { createProject } from '../fhir/operations/projectinit';
 import { sendOutcome } from '../fhir/outcomes';
 import { getGlobalSystemRepo } from '../fhir/repo';
-import { setLoginMembership } from '../oauth/utils';
-import { makeValidationMiddleware } from '../util/validator';
+import { revokeLogin, setLoginMembership } from '../oauth/utils';
+import { makeValidationMiddleware, stringField } from '../util/validator';
 import { sendVerificationEmail } from './newuser';
 import { sendLoginResult } from './utils';
 import { sendWelcomeEmail } from './welcomeemail';
@@ -20,8 +20,8 @@ export interface NewProjectRequest {
 }
 
 export const newProjectValidator = makeValidationMiddleware([
-  body('login').isUUID().withMessage('Login ID is required.'),
-  body('projectName').isLength({ min: 4, max: 72 }).withMessage('Project name must be between 4 and 72 characters'),
+  stringField('login', 'Login ID is required.').isUUID(),
+  stringField('projectName', 'Project name must be between 4 and 72 characters').isLength({ min: 4, max: 72 }),
 ]);
 
 /**
@@ -46,6 +46,11 @@ export async function newProjectHandler(req: Request, res: Response): Promise<vo
 
   const systemRepo = getGlobalSystemRepo();
   const login = await systemRepo.readResource<Login>('Login', req.body.login);
+
+  if (login.revoked) {
+    sendOutcome(res, badRequest('Login revoked'));
+    return;
+  }
 
   if (login.membership) {
     sendOutcome(res, badRequest('Login already has a membership'));
@@ -73,6 +78,21 @@ export async function newProjectHandler(req: Request, res: Response): Promise<vo
     return;
   }
 
+  const projectName = req.body.projectName;
+
+  if (config.newProjectsActiveByDefault === false) {
+    await createProject(projectName, user, { active: false });
+    // An inactive project cannot be logged into, so end the login here. Revoking it also prevents
+    // the same login from creating more projects.
+    await revokeLogin(systemRepo, login);
+    res.json({
+      login: login.id,
+      projectActivationRequired: true,
+      supportEmail: extractEmailFromAddress(config.supportEmail) ?? config.supportEmail,
+    });
+    return;
+  }
+
   // Determine whether this is the user's first project (before creating the new
   // one) so we only welcome first-time project owners.
   const existingProject = await systemRepo.searchOne<Project>({
@@ -81,7 +101,6 @@ export async function newProjectHandler(req: Request, res: Response): Promise<vo
   });
   const isFirstProject = !existingProject;
 
-  const projectName = req.body.projectName;
   const { project, membership } = await createProject(projectName, user);
   const updatedLogin = await setLoginMembership(login, membership);
 

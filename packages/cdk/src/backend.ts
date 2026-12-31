@@ -59,7 +59,8 @@ export class BackEnd extends Construct {
   mtlsDnsRecord?: route53.ARecord;
   regionParameter: ssm.StringParameter;
   databaseSecretsParameter: ssm.StringParameter;
-  databaseProxyEndpointParameter?: ssm.StringParameter;
+  databaseHostParameter?: ssm.StringParameter;
+  databaseSslRequireParameter?: ssm.StringParameter;
   redisSecretsParameter: ssm.StringParameter;
   botLambdaRoleParameter: ssm.StringParameter;
   workersParameter?: ssm.StringParameter;
@@ -95,6 +96,23 @@ export class BackEnd extends Construct {
             trafficType: ec2.FlowLogTrafficType.ALL,
           },
         },
+      });
+    }
+
+    // Private subnets only: public subnets don't route through NAT, so the endpoint would only
+    // change the source IP their S3 requests arrive from.
+    if (config.s3GatewayEndpointEnabled) {
+      this.vpc.addGatewayEndpoint('S3GatewayEndpoint', {
+        service: ec2.GatewayVpcEndpointAwsService.S3,
+        subnets: [{ subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS }],
+      });
+    }
+
+    // Private DNS makes every client in the VPC resolve these services to the endpoints.
+    for (const service of config.vpcInterfaceEndpoints ?? []) {
+      this.vpc.addInterfaceEndpoint(`${service}InterfaceEndpoint`, {
+        service: new ec2.InterfaceVpcEndpointAwsService(service),
+        subnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
       });
     }
 
@@ -466,6 +484,23 @@ export class BackEnd extends Construct {
       );
     }
 
+    if (config.bedrockEnabled) {
+      // Every model: which projects may use Bedrock is set per project, by the aiProvider system setting.
+      // https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html
+      // The OpenAI-format Responses API also checks InvokeModel on a Bedrock project, such as project/default.
+      this.taskRolePolicies.addStatements(
+        new iam.PolicyStatement({
+          effect: iam.Effect.ALLOW,
+          actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+          resources: [
+            'arn:aws:bedrock:*::foundation-model/*',
+            `arn:aws:bedrock:*:${accountNumber}:inference-profile/*`,
+            `arn:aws:bedrock:*:${accountNumber}:project/*`,
+          ],
+        })
+      );
+    }
+
     // Task Role
     this.taskRole = new iam.Role(this, 'TaskExecutionRole', {
       assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
@@ -544,6 +579,7 @@ export class BackEnd extends Construct {
       securityGroups: [this.fargateSecurityGroup],
       healthCheckGracePeriod: Duration.minutes(5),
       minHealthyPercent: 100, // 50% is the default
+      circuitBreaker: { enable: true, rollback: true },
     });
 
     // Add autoscaling
@@ -567,6 +603,7 @@ export class BackEnd extends Construct {
 
     // Load Balancer
     const loadBalancingAlgorithm = resolveLoadBalancingAlgorithmType(config.loadBalancerAlgorithm);
+    const sslPolicy = (config.loadBalancerSslPolicy as elbv2.SslPolicy | undefined) ?? elbv2.SslPolicy.RECOMMENDED_TLS;
 
     this.loadBalancer = this.createLoadBalancer(
       config.stackName,
@@ -574,10 +611,10 @@ export class BackEnd extends Construct {
       config.apiPort,
       config.apiInternetFacing !== false,
       config.apiSslCertArn,
+      sslPolicy,
       config.loadBalancerLoggingPrefix,
       config.apiWafIpSetArn,
-      config.wafLogGroupName,
-      config.wafLogGroupCreate,
+      config,
       undefined,
       loadBalancingAlgorithm
     );
@@ -590,10 +627,10 @@ export class BackEnd extends Construct {
         config.apiPort,
         config.mtlsInternetFacing !== false,
         config.mtlsSslCertArn,
+        sslPolicy,
         config.loadBalancerLoggingPrefix,
         config.mtlsWafIpSetArn,
-        config.wafLogGroupName,
-        config.wafLogGroupCreate,
+        config,
         { mutualAuthenticationMode: elbv2.MutualAuthenticationMode.PASS_THROUGH },
         loadBalancingAlgorithm
       );
@@ -678,11 +715,18 @@ export class BackEnd extends Construct {
     });
 
     if (this.rdsProxy) {
-      this.databaseProxyEndpointParameter = new ssm.StringParameter(this, 'DatabaseProxyEndpointParameter', {
+      // Override the cluster host from DatabaseSecrets so the server connects through the proxy
+      this.databaseHostParameter = new ssm.StringParameter(this, 'DatabaseHostParameter', {
         tier: ssm.ParameterTier.STANDARD,
-        parameterName: `/medplum/${name}/databaseProxyEndpoint`,
-        description: 'Database proxy endpoint',
-        stringValue: this.rdsProxy?.endpoint,
+        parameterName: `/medplum/${name}/database.host`,
+        description: 'Database host (RDS Proxy endpoint)',
+        stringValue: this.rdsProxy.endpoint,
+      });
+      this.databaseSslRequireParameter = new ssm.StringParameter(this, 'DatabaseSslRequireParameter', {
+        tier: ssm.ParameterTier.STANDARD,
+        parameterName: `/medplum/${name}/database.ssl.require`,
+        description: 'Require SSL for the RDS Proxy connection',
+        stringValue: 'true',
       });
     }
 
@@ -910,6 +954,7 @@ export class BackEnd extends Construct {
       securityGroups: [this.fargateSecurityGroup],
       healthCheckGracePeriod: Duration.minutes(5),
       minHealthyPercent: 100, // 50% is the default
+      circuitBreaker: { enable: true, rollback: true },
     });
 
     // Add dependencies - same as primary service
@@ -991,10 +1036,10 @@ export class BackEnd extends Construct {
    * @param port - The port for the target group health checks and Fargate container (default: config.apiPort).
    * @param internetFacing - Whether the load balancer is internet-facing (default: config.apiInternetFacing).
    * @param certificateArn - The ARN of the SSL certificate for the HTTPS listener.
+   * @param sslPolicy - The ELB security policy for the HTTPS listener.
    * @param loadBalancerLoggingPrefix - Optional prefix for load balancer access log object keys.
    * @param wafIpSetArn - Optional WAF IP set ARN.
-   * @param wafLogGroupName - Optional WAF log group name.
-   * @param wafLogGroupCreate - Optional WAF log group create flag.
+   * @param config - The infra config.
    * @param mutualAuthentication - Optional mutual authentication configuration for the HTTPS listener.
    * @param loadBalancingAlgorithmType - Optional target group load balancing algorithm.
    * @returns The created Application Load Balancer.
@@ -1005,10 +1050,10 @@ export class BackEnd extends Construct {
     port: number,
     internetFacing: boolean,
     certificateArn: string,
+    sslPolicy: elbv2.SslPolicy,
     loadBalancerLoggingPrefix: string | undefined,
     wafIpSetArn: string | undefined,
-    wafLogGroupName: string | undefined,
-    wafLogGroupCreate: boolean | undefined,
+    config: MedplumInfraConfig,
     mutualAuthentication?: elbv2.MutualAuthentication,
     loadBalancingAlgorithmType?: elbv2.TargetGroupLoadBalancingAlgorithmType
   ): elbv2.ApplicationLoadBalancer {
@@ -1041,7 +1086,7 @@ export class BackEnd extends Construct {
     loadBalancer.addListener(`${namePrefix}HttpsListener`, {
       port: 443,
       certificates: [{ certificateArn }],
-      sslPolicy: elbv2.SslPolicy.RECOMMENDED_TLS,
+      sslPolicy,
       defaultAction: elbv2.ListenerAction.forward([targetGroup]),
       mutualAuthentication,
     });
@@ -1053,8 +1098,7 @@ export class BackEnd extends Construct {
       `${stackName}-${namePrefix}BackEndWAF`,
       'REGIONAL',
       wafIpSetArn,
-      wafLogGroupName,
-      wafLogGroupCreate
+      config
     );
 
     // Create an association between the load balancer and the WAF

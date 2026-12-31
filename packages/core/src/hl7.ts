@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isValidDateParts } from './calendar';
+
 export const AckCode = {
   /** AA - Application Accept */
   AA: 'AA',
@@ -746,7 +748,7 @@ export class Hl7Field {
    * @returns The string value of the specified component.
    */
   getComponent(component: number, subcomponent?: number, repetition = 0): string {
-    let value = this.components[repetition][component - 1] ?? '';
+    let value = this.components[repetition]?.[component - 1] ?? '';
 
     if (subcomponent !== undefined) {
       value = value.split(this.context.subcomponentSeparator)[subcomponent] ?? '';
@@ -849,28 +851,42 @@ export interface Hl7DateParseOptions {
  *
  * @param hl7DateTime - Date/time string.
  * @param options - Optional parsing options.
- * @returns The date in ISO-8601 format.
+ * @returns The date in ISO-8601 format, or undefined if the input is not a valid date/time.
  */
 export function parseHl7DateTime(hl7DateTime: string | undefined, options?: Hl7DateParseOptions): string | undefined {
   if (!hl7DateTime) {
     return undefined;
   }
 
-  const year = parseIntOrDefault(hl7DateTime.slice(0, 4), 0);
-  const month = parseIntOrDefault(hl7DateTime.slice(4, 6), 1) - 1; // Months are 0-indexed in JavaScript Date
-  const day = parseIntOrDefault(hl7DateTime.slice(6, 8), 1); // Default to first day of month
-  const hour = parseIntOrDefault(hl7DateTime.slice(8, 10), 0);
-  const minute = parseIntOrDefault(hl7DateTime.slice(10, 12), 0);
-  const second = parseIntOrDefault(hl7DateTime.slice(12, 14), 0);
+  const value = hl7DateTime.trim();
 
-  let millisecond = 0;
-  if (hl7DateTime.includes('.')) {
-    millisecond = parseIntOrDefault(hl7DateTime.slice(15, 19), 0);
+  // Split off the optional +/-ZZZZ suffix so it does not shift the fixed-position fields
+  const offsetIndex = value.search(/[+-]/);
+  const dateTime = offsetIndex === -1 ? value : value.slice(0, offsetIndex);
+  const offsetStr = offsetIndex === -1 ? options?.tzOffset : value.slice(offsetIndex);
+  const [main, fraction] = dateTime.split('.');
+
+  // Anything else, such as the HL7 null value `""`, must not turn into a date
+  if (!/^\d{4,14}(\.\d+)?$/.test(dateTime) || (offsetStr && !/^[+-]\d{2}:?\d{2}$/.test(offsetStr))) {
+    return undefined;
+  }
+
+  const year = parseIntOrDefault(main.slice(0, 4), 0);
+  const month = parseIntOrDefault(main.slice(4, 6), 1) - 1; // Months are 0-indexed in JavaScript Date
+  const day = parseIntOrDefault(main.slice(6, 8), 1); // Default to first day of month
+  const hour = parseIntOrDefault(main.slice(8, 10), 0);
+  const minute = parseIntOrDefault(main.slice(10, 12), 0);
+  const second = parseIntOrDefault(main.slice(12, 14), 0);
+  const millisecond = fraction ? Math.round((Number(`0.${fraction}`) || 0) * 1000) : 0;
+
+  // Date.UTC would roll an out of range part over into the next one, and reads years 0-99 as 1900-1999
+  if (year < 100 || !isValidDateParts(year, month + 1, day) || hour > 23 || minute > 59 || second > 59) {
+    return undefined;
   }
 
   let date = new Date(Date.UTC(year, month, day, hour, minute, second, millisecond));
 
-  const tzOffset = parseTimeZoneOffset(hl7DateTime, options?.tzOffset);
+  const tzOffset = parseTimeZoneOffset(offsetStr);
   if (tzOffset !== 0) {
     date = new Date(date.getTime() - tzOffset);
   }
@@ -891,23 +907,10 @@ function parseIntOrDefault(str: string, defaultValue: number): number {
 
 /**
  * Returns the timezone offset in milliseconds.
- * @param hl7DateTime - The HL7 date/time string.
- * @param defaultOffset - Optional default timezone offset.
+ * @param offsetStr - The timezone offset string, such as "-0500" or "+02:00".
  * @returns The timezone offset in milliseconds.
  */
-function parseTimeZoneOffset(hl7DateTime: string, defaultOffset?: string): number {
-  let offsetStr = defaultOffset;
-
-  const plusIndex = hl7DateTime.indexOf('+');
-  if (plusIndex !== -1) {
-    offsetStr = hl7DateTime.slice(plusIndex);
-  }
-
-  const minusIndex = hl7DateTime.indexOf('-');
-  if (minusIndex !== -1) {
-    offsetStr = hl7DateTime.slice(minusIndex);
-  }
-
+function parseTimeZoneOffset(offsetStr: string | undefined): number {
   if (!offsetStr) {
     return 0;
   }
@@ -938,7 +941,7 @@ export function formatHl7DateTime(isoDate: Date | string): string {
 
   const milliseconds = date.getUTCMilliseconds();
   if (milliseconds > 0) {
-    result += '.' + milliseconds.toString();
+    result += '.' + milliseconds.toString().padStart(3, '0');
   }
 
   return result;

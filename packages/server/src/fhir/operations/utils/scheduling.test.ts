@@ -6,13 +6,16 @@ import type { HealthcareService, Practitioner, Project, Schedule, Slot } from '@
 import type { Interval } from '../../../util/date';
 import { LayeredDict } from '../../../util/layereddict';
 import { withPath } from '../../../util/withpath';
-import type { Repository } from '../../repo';
+import { Repository } from '../../repo';
+import type { AnchoredAlignment } from './alignment';
+import { findAlignedSlotTimes, isAlignedToGrid } from './alignment';
 import {
   applyExistingSlots,
-  eachDayOfInterval,
+  assertScheduleReference,
+  availabilityStartAlignment,
+  getSlotWriterRepo,
   intersectIntervals,
   intervalsExceedingCapacity,
-  isAlignedToGrid,
   normalizeIntervals,
   pairWithOverlaps,
   removeAvailability,
@@ -69,6 +72,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -104,6 +108,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -116,6 +121,16 @@ describe('resolveAvailability', () => {
     expect(resolveAvailability(schedulingParameters, range, 'America/New_York')).toEqual([
       // Mon Dec 1, 3:20pm ET - Tue Dec 2, 1:20am ET
       { start: new Date('2025-12-01T20:20:00.000Z'), end: new Date('2025-12-02T06:20:00.000Z') },
+    ]);
+
+    // A range starting after midnight still includes the hours carried over from Monday
+    const tuesday = {
+      start: new Date('2025-12-02T00:00:00.000-05:00'),
+      end: new Date('2025-12-03T00:00:00.000-05:00'),
+    };
+    expect(resolveAvailability(schedulingParameters, tuesday, 'America/New_York')).toEqual([
+      // Tue Dec 2, 12am ET - 1:20am ET
+      { start: new Date('2025-12-02T05:00:00.000Z'), end: new Date('2025-12-02T06:20:00.000Z') },
     ]);
   });
 
@@ -134,6 +149,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -166,6 +182,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -196,6 +213,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -227,6 +245,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -257,6 +276,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -297,6 +317,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -341,6 +362,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -373,6 +395,7 @@ describe('resolveAvailability', () => {
       alignmentInterval: 60,
       alignmentOffset: 0,
       alignmentTimezone: 'America/New_York',
+      alignmentAnchor: 'midnight',
       service: createReference(service),
       slotCapacity: 1,
     });
@@ -1031,85 +1054,238 @@ describe('applyExistingSlots', () => {
   });
 });
 
-describe('eachDayOfInterval', () => {
-  test('starts each day at its first instant, including after a day with no midnight', () => {
-    // Havana springs forward at midnight on 2026-03-08, so that day starts at 1am.
-    const days = eachDayOfInterval(
-      { start: new Date('2026-03-07T12:00:00-05:00'), end: new Date('2026-03-10T00:30:00-04:00') },
-      'America/Havana'
-    );
-    expect(days.map((day) => day.toString())).toEqual([
-      '2026-03-07T00:00:00-05:00[America/Havana]',
-      '2026-03-08T01:00:00-04:00[America/Havana]',
-      '2026-03-09T00:00:00-04:00[America/Havana]',
-      '2026-03-10T00:00:00-04:00[America/Havana]',
-    ]);
+describe('assertScheduleReference', () => {
+  test('accepts only Schedule/<id>', () => {
+    const id = generateId();
+    expect(() => assertScheduleReference({ reference: `Schedule/${id}` }, 'path')).not.toThrow();
+
+    for (const reference of [
+      undefined,
+      `Schedule/${id}/_history/1`,
+      `Schedule/${id}/_history`,
+      `Schedule/${id}/`,
+      'Schedule/',
+      'Schedule?identifier=abc',
+      `Slot/${id}`,
+    ]) {
+      expect(() => assertScheduleReference({ reference }, 'path')).toThrow(
+        'Invalid schedule reference; expected Schedule/<id>'
+      );
+    }
   });
 });
 
-describe('isAlignedToGrid', () => {
-  const opts = { interval: 60, offset: 0, timezone: 'Etc/UTC' };
+describe('availabilityStartAlignment', () => {
+  // Monday, December 1 2025, in UTC
+  const at = (time: string, date = '2025-12-01'): Date => new Date(`${date}T${time}:00.000Z`);
+  type Time = `${number}:${number}`;
+  const hours = (start: Time, end: Time): SchedulingParameters['availability'][number] => ({
+    dayOfWeek: ['mon', 'tue'],
+    availableStartTime: `${start}:00`,
+    availableEndTime: `${end}:00`,
+  });
+  const free = (start: Date, end: Date): Slot => makeSlots(schedule, [{ start, end }], 'free')[0];
 
-  test('returns true for a date exactly on the hourly grid', () => {
-    expect(isAlignedToGrid(new Date('2025-12-01T09:00:00Z'), opts)).toBe(true);
+  type GridOptions = {
+    availability?: SchedulingParameters['availability'];
+    slots?: Slot[];
+    interval: number;
+    bufferBefore?: number;
+    range?: Interval;
+    timezone?: string;
+  };
+  const allMonday = { start: at('00:00'), end: at('00:00', '2025-12-02') };
+
+  const alignmentFor = (options: GridOptions): AnchoredAlignment =>
+    availabilityStartAlignment({
+      parameters: LayeredDict.from(
+        withPath(
+          {
+            availability: options.availability ?? [hours('00:00', '00:00')],
+            duration: 60,
+            bufferBefore: options.bufferBefore ?? 0,
+            bufferAfter: 0,
+            alignmentInterval: options.interval,
+            alignmentOffset: 0,
+            alignmentTimezone: 'Etc/UTC',
+            alignmentAnchor: 'availability-start',
+            service: createReference(service),
+            slotCapacity: 1,
+            timezone: options.timezone ?? 'Etc/UTC',
+          } satisfies SchedulingParameters & { timezone: string },
+          'test'
+        )
+      ),
+      slots: options.slots ?? [],
+      range: options.range ?? allMonday,
+    });
+
+  const gridStarts = (options: GridOptions): string =>
+    findAlignedSlotTimes(options.range ?? allMonday, { alignment: alignmentFor(options), durationMinutes: 0 })
+      .map(({ start }) =>
+        start.toLocaleTimeString('en-GB', { timeZone: options.timezone ?? 'UTC', hour: '2-digit', minute: '2-digit' })
+      )
+      .join(' ');
+
+  test('starts a grid at each entry of recurring hours', () => {
+    const morningAndAfternoon = [hours('08:30', '12:00'), hours('13:00', '15:00')];
+    expect(gridStarts({ availability: morningAndAfternoon, interval: 60 })).toBe('08:30 09:30 10:30 11:30 13:00 14:00');
+    // Times outside every entry are off the grid
+    expect(isAlignedToGrid(at('12:30'), alignmentFor({ availability: morningAndAfternoon, interval: 60 }))).toBe(false);
+    expect(gridStarts({ availability: morningAndAfternoon, interval: 60, bufferBefore: 10 })).toBe(
+      '08:40 09:40 10:40 11:40 13:10 14:10'
+    );
+
+    // Overlapping hours keep the earlier entry's grid until it ends, and touching hours each start their own
+    expect(gridStarts({ availability: [hours('09:00', '13:00'), hours('12:30', '16:00')], interval: 60 })).toBe(
+      '09:00 10:00 11:00 12:00 13:30 14:30 15:30'
+    );
+    expect(gridStarts({ availability: [hours('09:00', '12:00'), hours('12:00', '15:00')], interval: 120 })).toBe(
+      '09:00 11:00 12:00 14:00'
+    );
   });
 
-  test('returns false for a date not on the grid', () => {
-    expect(isAlignedToGrid(new Date('2025-12-01T09:37:00Z'), opts)).toBe(false);
-  });
+  test('continues the grid of the hours a free Slot touches', () => {
+    const morning = [hours('09:00', '12:00')];
+    expect(gridStarts({ availability: morning, slots: [free(at('08:00'), at('09:00'))], interval: 45 })).toBe(
+      '08:15 09:00 09:45 10:30 11:15'
+    );
+    expect(gridStarts({ availability: morning, slots: [free(at('12:00'), at('13:00'))], interval: 45 })).toBe(
+      '09:00 09:45 10:30 11:15 12:00 12:45'
+    );
 
-  test('returns false for a date with non-zero seconds', () => {
-    expect(isAlignedToGrid(new Date('2025-12-01T09:00:30Z'), opts)).toBe(false);
-  });
+    // Free time inside the hours never moves their grid
+    expect(gridStarts({ availability: morning, slots: [free(at('08:30'), at('10:00'))], interval: 60 })).toBe(
+      '09:00 10:00 11:00'
+    );
 
-  test('returns false for a date with non-zero milliseconds', () => {
-    expect(isAlignedToGrid(new Date('2025-12-01T09:00:00.500Z'), opts)).toBe(false);
-  });
-
-  test('respects alignmentOffset', () => {
-    const withOffset = { interval: 20, offset: 5, timezone: 'Etc/UTC' };
-    expect(isAlignedToGrid(new Date('2025-12-01T09:05:00Z'), withOffset)).toBe(true);
-    expect(isAlignedToGrid(new Date('2025-12-01T09:25:00Z'), withOffset)).toBe(true);
-    expect(isAlignedToGrid(new Date('2025-12-01T09:00:00Z'), withOffset)).toBe(false);
-    expect(isAlignedToGrid(new Date('2025-12-01T09:10:00Z'), withOffset)).toBe(false);
-  });
-
-  test('anchors to local midnight for non-UTC timezones', () => {
-    // America/Chicago in December is CST (UTC-6); local midnight = 06:00 UTC.
-    // With 50-min alignment, the Chicago and UTC grids differ (360 % 50 = 10).
-    // 09:20 UTC = 03:20 CST = 200 min since local midnight; 200 % 50 = 0 — on the Chicago grid
+    // A free Slot bridging two entries continues the earlier one's grid, until the later one starts
+    const morningAndAfternoon = [hours('08:30', '12:00'), hours('13:00', '15:00')];
     expect(
-      isAlignedToGrid(new Date('2025-12-01T09:20:00Z'), {
-        interval: 50,
-        offset: 0,
-        timezone: 'America/Chicago',
-      })
-    ).toBe(true);
-    // 09:10 UTC = 03:10 CST = 190 min since local midnight; 190 % 50 = 40 — not on the Chicago grid
-    expect(
-      isAlignedToGrid(new Date('2025-12-01T09:10:00Z'), {
-        interval: 50,
-        offset: 0,
-        timezone: 'America/Chicago',
-      })
-    ).toBe(false);
+      gridStarts({ availability: morningAndAfternoon, slots: [free(at('12:00'), at('13:00'))], interval: 60 })
+    ).toBe('08:30 09:30 10:30 11:30 12:30 13:00 14:00');
   });
 
-  test('re-anchors the grid at local midnight for slots spanning midnight', () => {
-    // America/Chicago in December is CST (UTC-6); local midnight = 06:00 UTC.
-    // With 50-min alignment, the last grid point on Dec 1 is 23:20 CST = 05:20 UTC Dec 2
-    // (1400 min since Dec 1 midnight; 1400 % 50 = 0).
-    const lastSlotDec1 = new Date('2025-12-02T05:20:00Z');
-    expect(isAlignedToGrid(lastSlotDec1, { interval: 50, offset: 0, timezone: 'America/Chicago' })).toBe(true);
+  test('starts a grid at a free Slot touching no hours', () => {
+    const morning = [hours('09:00', '12:00')];
+    expect(gridStarts({ availability: morning, slots: [free(at('15:10'), at('16:00'))], interval: 30 })).toBe(
+      '09:00 09:30 10:00 10:30 11:00 11:30 15:10 15:40'
+    );
 
-    // Naïve continuation past Dec 1's grid would land at 00:10 CST Dec 2 = 06:10 UTC Dec 2
-    // (10 min since Dec 2 midnight; 10 % 50 = 10) — not on the re-anchored Dec 2 grid.
-    const naiveContinuation = new Date('2025-12-02T06:10:00Z');
-    expect(isAlignedToGrid(naiveContinuation, { interval: 50, offset: 0, timezone: 'America/Chicago' })).toBe(false);
+    // Each free Slot is judged alone, so one touching the hours only through another starts its own grid
+    const chain = [free(at('08:00'), at('08:30')), free(at('08:30'), at('09:00'))];
+    expect(gridStarts({ availability: morning, slots: chain, interval: 45 })).toBe('08:00 09:00 09:45 10:30 11:15');
 
-    // The actual first slot on Dec 2 is 00:00 CST = 06:00 UTC Dec 2
-    // (0 min since Dec 2 midnight; 0 % 50 = 0).
-    const firstSlotDec2 = new Date('2025-12-02T06:00:00Z');
-    expect(isAlignedToGrid(firstSlotDec2, { interval: 50, offset: 0, timezone: 'America/Chicago' })).toBe(true);
+    // Grid times are whole minutes, so a free Slot starting mid-minute starts its grid at the next one
+    const midMinute = [free(new Date('2025-12-01T15:10:13.482Z'), at('16:00'))];
+    const alignment = alignmentFor({ availability: morning, slots: midMinute, interval: 30 });
+    const times = findAlignedSlotTimes({ start: at('15:00'), end: at('16:00') }, { alignment, durationMinutes: 0 });
+    expect(times.map(({ start }) => start.toISOString())).toEqual([
+      '2025-12-01T15:11:00.000Z',
+      '2025-12-01T15:41:00.000Z',
+    ]);
+    expect(times.every(({ start }) => isAlignedToGrid(start, alignment))).toBe(true);
+  });
+
+  test('gives the same grid whatever the range or the order of the Slots', () => {
+    // A free Slot from Monday noon to Tuesday noon continues Monday's 9:00 grid
+    const availability = [{ ...hours('09:00', '17:00'), dayOfWeek: ['mon' as const] }];
+    const slots = [free(at('12:00'), at('12:00', '2025-12-02'))];
+    const tuesday = { start: at('00:00', '2025-12-02'), end: at('12:00', '2025-12-02') };
+    const narrow = gridStarts({ availability, slots, interval: 35, range: tuesday });
+    expect(narrow).toMatch(/^00:10 /);
+
+    const wide = gridStarts({ availability, slots, interval: 35, range: { start: at('00:00'), end: tuesday.end } });
+    expect(wide.slice(-narrow.length)).toBe(narrow);
+
+    // A free Slot ending at midnight continues, counting backward, the grid of hours starting then
+    const earlyTuesday = [{ ...hours('00:00', '06:00'), dayOfWeek: ['tue' as const] }];
+    const evening = { start: at('19:00'), end: at('23:00') };
+    const toMidnight = [free(at('19:00'), at('00:00', '2025-12-02'))];
+    expect(gridStarts({ availability: earlyTuesday, slots: toMidnight, interval: 45, range: evening })).toMatch(
+      /^19:30 /
+    );
+
+    // Free Slots starting together claim their shared time in a fixed order, longest first
+    const evenings = [hours('20:00', '22:00')];
+    const short = free(at('17:00'), at('18:00'));
+    const long = free(at('17:00'), at('20:00'));
+    const expected = '17:20 18:00 18:40 19:20 20:00 20:40 21:20';
+    expect(gridStarts({ availability: evenings, slots: [short, long], interval: 40 })).toBe(expected);
+    expect(gridStarts({ availability: evenings, slots: [long, short], interval: 40 })).toBe(expected);
+  });
+
+  test('finds the hours a free Slot continues, however long ago it started', () => {
+    // Started inside the hours of Monday, January 3 2000, so it continues their 9:00 grid
+    const century = [free(new Date('2000-01-03T10:20:00Z'), new Date('2099-12-28T00:00:00Z'))];
+    const afternoon = { start: at('13:00'), end: at('16:00') };
+    const options = { availability: [hours('09:00', '12:00')], slots: century, interval: 60, range: afternoon };
+    const started = performance.now();
+    expect(gridStarts(options)).toBe('13:00 14:00 15:00');
+    // Looking up hours across the whole century would take seconds
+    expect(performance.now() - started).toBeLessThan(1000);
+
+    // The grid covers only the range, not the rest of the Slot's century
+    const { regions } = alignmentFor(options);
+    expect(regions.every((region) => region.start >= afternoon.start && region.end <= afternoon.end)).toBe(true);
+  });
+
+  test("keeps an overnight entry's grid until it ends", () => {
+    // Monday's overnight hours keep their grid until Tuesday's hours take over at 6:00
+    const overnight = [{ ...hours('22:00', '06:00'), dayOfWeek: ['mon' as const] }, hours('05:00', '09:00')];
+    const tuesday = { start: at('00:00', '2025-12-02'), end: at('09:00', '2025-12-02') };
+    expect(gridStarts({ availability: overnight, interval: 45, range: tuesday })).toBe(
+      '00:15 01:00 01:45 02:30 03:15 04:00 04:45 05:30 06:30 07:15 08:00 08:45'
+    );
+
+    // Round-the-clock hours restart the grid at each midnight
+    const earlyTuesday = { start: tuesday.start, end: at('02:00', '2025-12-02') };
+    expect(gridStarts({ interval: 35, range: earlyTuesday })).toBe('00:00 00:35 01:10 01:45');
+  });
+
+  test('counts elapsed time through a DST change', () => {
+    const night = [{ ...hours('22:30', '04:30'), dayOfWeek: ['sat' as const] }];
+    const range = { start: new Date('2026-03-07T22:00:00-05:00'), end: new Date('2026-03-08T05:00:00-04:00') };
+    // 2am doesn't happen, so the visit after 1:30 starts 45 minutes later at 3:15
+    expect(gridStarts({ availability: night, interval: 45, timezone: 'America/New_York', range })).toBe(
+      '22:30 23:15 00:00 00:45 01:30 03:15 04:00'
+    );
+  });
+});
+
+describe('getSlotWriterRepo', () => {
+  test('hides only Patient identities when a client acts on behalf of a user', () => {
+    const client = { reference: 'ClientApplication/client' };
+    const patient = { reference: 'Patient/patient' };
+    const onBehalfOfPatient = getSlotWriterRepo(
+      new Repository({
+        routing: { kind: 'global-only' },
+        author: client,
+        onBehalfOf: patient,
+        accessPolicy: { resourceType: 'AccessPolicy', compartment: patient },
+      })
+    ).getConfig();
+    expect(onBehalfOfPatient.author).toStrictEqual(client);
+    expect(onBehalfOfPatient.onBehalfOf).toBeUndefined();
+    expect(onBehalfOfPatient.accessPolicy?.compartment).toBeUndefined();
+
+    const practitioner = { reference: 'Practitioner/practitioner' };
+    const onBehalfOfPractitioner = getSlotWriterRepo(
+      new Repository({ routing: { kind: 'global-only' }, author: client, onBehalfOf: practitioner })
+    ).getConfig();
+    expect(onBehalfOfPractitioner.onBehalfOf).toStrictEqual(practitioner);
+  });
+
+  test('hides a RelatedPerson booking for a patient', () => {
+    const relatedPerson = { reference: 'RelatedPerson/caregiver' };
+    const config = getSlotWriterRepo(
+      new Repository({
+        routing: { kind: 'global-only' },
+        author: relatedPerson,
+        accessPolicy: { resourceType: 'AccessPolicy', compartment: relatedPerson },
+      })
+    ).getConfig();
+    expect(config.author).toStrictEqual({ reference: 'system' });
+    expect(config.accessPolicy?.compartment).toBeUndefined();
   });
 });

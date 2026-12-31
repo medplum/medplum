@@ -355,6 +355,22 @@ test('Format timing', () => {
   ).toStrictEqual('2 times per 3 hours');
 });
 
+test('Format timing ranges', () => {
+  expect(formatTiming({ repeat: { frequency: 1, period: 4, periodMax: 6, periodUnit: 'h' } })).toStrictEqual(
+    'Once per 4-6 hours'
+  );
+  expect(formatTiming({ repeat: { frequency: 1, frequencyMax: 2, period: 1, periodUnit: 'd' } })).toStrictEqual(
+    '1-2 times per day'
+  );
+  expect(formatTiming({ repeat: { frequencyMax: 3, period: 1, periodUnit: 'd' } })).toStrictEqual('1-3 times per day');
+  expect(
+    formatTiming({ repeat: { frequency: 2, frequencyMax: 3, period: 1, periodMax: 2, periodUnit: 'wk' } })
+  ).toStrictEqual('2-3 times per 1-2 weeks');
+  expect(
+    formatTiming({ repeat: { frequency: 1, frequencyMax: 1, period: 1, periodMax: 1, periodUnit: 'd' } })
+  ).toStrictEqual('Daily');
+});
+
 test('Format Range', () => {
   expect(formatRange(undefined)).toBe('');
   expect(formatRange({})).toBe('');
@@ -423,6 +439,8 @@ test('Format CodeableConcept', () => {
   expect(formatCodeableConcept({})).toBe('');
   expect(formatCodeableConcept({ text: 'foo' })).toBe('foo');
   expect(formatCodeableConcept({ coding: [{ display: 'foo' }] })).toBe('foo');
+  expect(formatCodeableConcept({ coding: [{}, {}] })).toBe('');
+  expect(formatCodeableConcept({ coding: [{}, { display: 'foo' }, {}, { code: 'bar' }] })).toBe('foo, bar');
 });
 
 test('Format Coding', () => {

@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { ContentType } from '@medplum/core';
-import type { BulkDataExport } from '@medplum/fhirtypes';
+import type { WithId } from '@medplum/core';
+import { ContentType, getReferenceString } from '@medplum/core';
+import type { AsyncJob, Binary, BulkDataExport } from '@medplum/fhirtypes';
 import express from 'express';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
+import { getBinaryStorage } from '../storage/loader';
 import { createTestProject } from '../test.setup';
 import type { Repository } from './repo';
 
@@ -76,6 +78,49 @@ describe('Binary', () => {
       .set('Content-Type', ContentType.FHIR_JSON)
       .set('X-Medplum', 'extended');
     expect(initRes).toHaveStatus(404);
+  });
+
+  test('Deleting a completed export expunges its files', async () => {
+    const job = await repo.createResource<AsyncJob>({
+      resourceType: 'AsyncJob',
+      status: 'active',
+      request: 'foo',
+      requestTime: new Date().toISOString(),
+    });
+    const createBinary = (securityContext?: string): Promise<WithId<Binary>> =>
+      repo.createResource<Binary>({
+        resourceType: 'Binary',
+        contentType: ContentType.TEXT,
+        data: Buffer.from('export').toString('base64'),
+        securityContext: securityContext ? { reference: securityContext } : undefined,
+      });
+    const exportFile = await createBinary(getReferenceString(job));
+    // A manifest can name any Binary, but only the export's own files may be deleted
+    const otherBinary = await createBinary();
+    await repo.updateResource<AsyncJob>({
+      ...job,
+      status: 'completed',
+      output: {
+        resourceType: 'Parameters',
+        parameter: [exportFile, otherBinary].map((binary) => ({
+          name: 'output',
+          part: [
+            { name: 'type', valueCode: 'Patient' },
+            { name: 'url', valueUri: getReferenceString(binary) },
+          ],
+        })),
+      },
+    });
+
+    const deleteRes = await request(app)
+      .delete('/fhir/R4/bulkdata/export/' + job.id)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(deleteRes).toHaveStatus(202);
+
+    await expect(repo.readResource('Binary', exportFile.id)).rejects.toThrow('Not found');
+    await expect(getBinaryStorage().readBinary(exportFile)).rejects.toThrow();
+    await expect(repo.readResource('Binary', otherBinary.id)).resolves.toBeDefined();
+    await expect(getBinaryStorage().readBinary(otherBinary)).resolves.toBeDefined();
   });
 
   test('Failed export returns 400 with OperationOutcome', async () => {

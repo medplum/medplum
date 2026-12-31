@@ -3,7 +3,7 @@
 import type { AnchorProps } from '@mantine/core';
 import { Anchor } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
-import { ensureTrailingSlash, normalizeErrorString } from '@medplum/core';
+import { ensureTrailingSlash, locationUtils, normalizeErrorString } from '@medplum/core';
 import type { ClientApplication, Encounter, Patient, Reference, SmartAppLaunch } from '@medplum/fhirtypes';
 import { useMedplum, useResource } from '@medplum/react-hooks';
 import type { JSX, ReactNode } from 'react';
@@ -19,8 +19,8 @@ export interface SmartAppLaunchLinkProps extends AnchorProps {
 export function SmartAppLaunchLink(props: Readonly<SmartAppLaunchLinkProps>): JSX.Element | null {
   const medplum = useMedplum();
   const { client, patient, encounter, children, ...rest } = props;
-  const patientResource = useResource(patient);
-  const encounterResource = useResource(encounter);
+  const [patientResource] = useResource(patient);
+  const [encounterResource] = useResource(encounter);
 
   function launchApp(): void {
     const launchUrl = parseLaunchUrl(client.launchUri);
@@ -74,7 +74,7 @@ export function SmartAppLaunchLink(props: Readonly<SmartAppLaunchLinkProps>): JS
       .then((result) => {
         launchUrl.searchParams.set('iss', ensureTrailingSlash(medplum.fhirUrl().toString()));
         launchUrl.searchParams.set('launch', result.id);
-        window.open(launchUrl.toString(), '_blank');
+        locationUtils.openInNewTab(launchUrl.toString());
       })
       .catch((err) => showNotification({ color: 'red', message: normalizeErrorString(err), autoClose: false }));
   }

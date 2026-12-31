@@ -57,13 +57,9 @@ export const locks = {
 };
 
 export async function initDatabase(serverConfig: ServerConfig): Promise<void> {
-  globalPools.pool = initPool(GLOBAL_SHARD_ID, serverConfig.database, serverConfig.databaseProxyEndpoint);
+  globalPools.pool = initPool(GLOBAL_SHARD_ID, serverConfig.database);
   if (serverConfig.readonlyDatabase) {
-    globalPools.readonlyPool = initPool(
-      GLOBAL_SHARD_ID,
-      serverConfig.readonlyDatabase,
-      serverConfig.readonlyDatabaseProxyEndpoint
-    );
+    globalPools.readonlyPool = initPool(GLOBAL_SHARD_ID, serverConfig.readonlyDatabase);
   }
 
   const migrationPools: [shardId: string, pools: Pool][] = [];
@@ -72,9 +68,8 @@ export async function initDatabase(serverConfig: ServerConfig): Promise<void> {
   }
 
   for (const shardConfig of getAllShardsExceptGlobal()) {
-    const shardPool = initPool(shardConfig.id, shardConfig.database, undefined);
-    const readonlyShardPool =
-      shardConfig.readonlyDatabase && initPool(shardConfig.id, shardConfig.readonlyDatabase, undefined);
+    const shardPool = initPool(shardConfig.id, shardConfig.database);
+    const readonlyShardPool = shardConfig.readonlyDatabase && initPool(shardConfig.id, shardConfig.readonlyDatabase);
 
     shardPools[shardConfig.id] = {
       pool: shardPool,
@@ -103,12 +98,8 @@ export async function initDatabase(serverConfig: ServerConfig): Promise<void> {
   }
 }
 
-function initPoolConfig(
-  config: MedplumDatabaseConfig,
-  proxyEndpoint: string | undefined,
-  applicationName = 'medplum-server'
-): PoolConfig {
-  const poolConfig = {
+function initPoolConfig(config: MedplumDatabaseConfig, applicationName = 'medplum-server'): PoolConfig {
+  return {
     host: config.host,
     port: config.port,
     database: config.dbname,
@@ -125,26 +116,24 @@ function initPoolConfig(
       ? undefined
       : `-c statement_timeout=${config.queryTimeout ?? DEFAULT_STATEMENT_TIMEOUT} -c default_transaction_isolation=${DEFAULT_TRANSACTION_ISOLATION} -c idle_in_transaction_session_timeout=${DEFAULT_IDLE_IN_TRANSACTION_SESSION_TIMEOUT}`,
   };
-
-  if (proxyEndpoint) {
-    poolConfig.host = proxyEndpoint;
-    // require SSL when using a proxy endpoint
-    poolConfig.ssl = typeof poolConfig.ssl === 'object' ? poolConfig.ssl : {};
-    poolConfig.ssl.require = true;
-  }
-
-  return poolConfig;
 }
 
-function initPool(shardId: string, config: MedplumDatabaseConfig, proxyEndpoint: string | undefined): Pool {
-  const pool = new Pool(initPoolConfig(config, proxyEndpoint));
+function logDatabaseConnectionError(err: Error): void {
+  globalLogger.error('Database connection error', err);
+}
+
+function initPool(shardId: string, config: MedplumDatabaseConfig): Pool {
+  const pool = new Pool(initPoolConfig(config));
   setConnectionShardId(pool, shardId);
   // 'connect' fires once per new client, before it is handed out by either connect() or query()
   pool.on('connect', (client) => setConnectionShardId(client, shardId));
 
-  pool.on('error', (err) => {
-    globalLogger.error('Database connection error', err);
-  });
+  // pg-pool removes its idle error listener while a client is checked out, so attach one for the
+  // checkout window to prevent socket errors (e.g. ECONNRESET) from becoming uncaught exceptions.
+  pool.on('acquire', (client) => client.on('error', logDatabaseConnectionError));
+  pool.on('release', (_err, client) => client.off('error', logDatabaseConnectionError));
+
+  pool.on('error', logDatabaseConnectionError);
 
   return pool;
 }

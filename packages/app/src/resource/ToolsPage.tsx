@@ -25,7 +25,7 @@ import {
   isValidMedplumSemver,
   normalizeErrorString,
 } from '@medplum/core';
-import type { Agent, Bundle, Parameters, Reference } from '@medplum/fhirtypes';
+import type { Agent, Parameters, Reference } from '@medplum/fhirtypes';
 import type { AsyncAutocompleteOption } from '@medplum/react';
 import { AsyncAutocomplete, Document, Form, Loading, ResourceName, StatusBadge, useMedplum } from '@medplum/react';
 import { IconCheck, IconRouter } from '@tabler/icons-react';
@@ -288,8 +288,8 @@ export function ToolsPage(): JSX.Element | null {
   const handleStatus = useCallback(() => {
     setLoadingStatus(true);
     medplum
-      .get(medplum.fhirUrl('Agent', id, '$status'), { cache: 'reload' })
-      .then((result: Parameters) => {
+      .get<Parameters>(medplum.fhirUrl('Agent', id, '$status'), { cache: 'reload' })
+      .then((result) => {
         setStatus(result.parameter?.find((p) => p.name === 'status')?.valueCode);
         setLastUpdated(result.parameter?.find((p) => p.name === 'lastUpdated')?.valueInstant);
         const version = result.parameter?.find((p) => p.name === 'version')?.valueString;
@@ -324,7 +324,7 @@ export function ToolsPage(): JSX.Element | null {
     setReloadingConfig(true);
     medplum
       .get(medplum.fhirUrl('Agent', id, '$reload-config'), { cache: 'reload' })
-      .then((_result: Bundle<Parameters>) => {
+      .then(() => {
         showSuccess('Agent config reloaded successfully.');
       })
       .catch((err) => showError(normalizeErrorString(err)))
@@ -339,7 +339,7 @@ export function ToolsPage(): JSX.Element | null {
       upgradeUrl.searchParams.set('version', targetVersion);
       medplum
         .get(upgradeUrl, { cache: 'reload' })
-        .then((_result: Bundle<Parameters>) => {
+        .then(() => {
           showSuccess('Agent upgraded successfully.');
         })
         .catch((err) => showError(normalizeErrorString(err)))
@@ -357,8 +357,8 @@ export function ToolsPage(): JSX.Element | null {
         url.searchParams.set('before', before);
       }
       medplum
-        .get(url, { cache: 'reload' })
-        .then((result: Parameters) => {
+        .get<Parameters>(url, { cache: 'reload' })
+        .then((result) => {
           const pageLogs = result?.parameter?.find((param) => param.name === 'logs')?.valueString;
           const hasMore = result?.parameter?.find((param) => param.name === 'hasMore')?.valueBoolean ?? false;
           const nextBefore = result?.parameter?.find((param) => param.name === 'nextBefore')?.valueString;
@@ -395,8 +395,8 @@ export function ToolsPage(): JSX.Element | null {
   const handleFetchStats = useCallback(() => {
     setFetchingStats(true);
     medplum
-      .get(medplum.fhirUrl('Agent', id, '$stats'), { cache: 'reload' })
-      .then((result: Parameters) => {
+      .get<Parameters>(medplum.fhirUrl('Agent', id, '$stats'), { cache: 'reload' })
+      .then((result) => {
         const valueString = result.parameter?.find((p) => p.name === 'stats')?.valueString;
         if (valueString) {
           try {

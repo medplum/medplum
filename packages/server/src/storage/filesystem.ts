@@ -9,7 +9,6 @@ import { pipeline } from 'node:stream';
 import { getLogger } from '../logger';
 import type { PresignedUrlOptions } from './base';
 import { BaseBinaryStorage } from './base';
-import { generatePresignedUrl } from './presign';
 import type { BinarySource } from './types';
 import { checkFileMetadata } from './utils';
 
@@ -77,7 +76,14 @@ export class FileSystemStorage extends BaseBinaryStorage {
     const sourcePath = this.getPath(sourceKey);
     const destinationPath = this.getPath(destinationKey);
     await this.ensureDirForFileExists(destinationPath);
-    await copyFile(sourcePath, destinationPath);
+    try {
+      await copyFile(sourcePath, destinationPath);
+    } catch (err) {
+      // The destination directory exists, so ENOENT means the source is missing
+      if (!(err instanceof Error && 'code' in err && err.code === 'ENOENT')) {
+        throw err;
+      }
+    }
   }
 
   async deleteFile(key: string): Promise<void> {
@@ -85,8 +91,9 @@ export class FileSystemStorage extends BaseBinaryStorage {
     await rm(this.getPath(key), { force: true });
   }
 
-  async getPresignedUrl(binary: Binary, opts?: PresignedUrlOptions): Promise<string> {
-    return generatePresignedUrl(binary, opts);
+  async getPresignedUrl(_binary: Binary, _opts?: PresignedUrlOptions): Promise<string> {
+    // The built-in storage route needs the Binary's project, which only the repository can supply
+    throw new Error('Use getPresignedUrl from storage/loader for file system storage');
   }
 
   private async ensureDirForFileExists(filePath: string): Promise<void> {

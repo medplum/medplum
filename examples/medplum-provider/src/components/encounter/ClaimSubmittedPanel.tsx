@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { Badge, Box, Button, Card, Divider, Flex, Group, Loader, Stack, Text, Tooltip } from '@mantine/core';
-import { formatDateTime } from '@medplum/core';
+import { formatDateTime, locationUtils } from '@medplum/core';
 import type { ClaimResponse, Reference } from '@medplum/fhirtypes';
 import { useMedplum, useResource, useSearchOne } from '@medplum/react';
 import { IconExternalLink } from '@tabler/icons-react';
@@ -24,7 +24,7 @@ export interface ClaimSubmittedPanelProps {
 export const ClaimSubmittedPanel = (props: ClaimSubmittedPanelProps): JSX.Element | null => {
   const { claimResponse, exportMenu } = props;
   const medplum = useMedplum();
-  const claimResponseResource = useResource(claimResponse);
+  const [claimResponseResource] = useResource(claimResponse);
   // Only look up the bot; if it isn't deployed in this project the button never renders.
   const [candidUrlBot] = useSearchOne('Bot', {
     identifier: `${CANDID_CLAIM_URL_BOT_IDENTIFIER.system}|${CANDID_CLAIM_URL_BOT_IDENTIFIER.value}`,
@@ -128,7 +128,7 @@ export const ClaimSubmittedPanel = (props: ClaimSubmittedPanelProps): JSX.Elemen
               <Button
                 variant="outline"
                 rightSection={<IconExternalLink size={14} />}
-                onClick={() => window.open(candidClaimUrl, '_blank')}
+                onClick={() => locationUtils.openInNewTab(candidClaimUrl)}
               >
                 View Claim on Candid
               </Button>

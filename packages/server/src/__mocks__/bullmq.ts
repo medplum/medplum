@@ -19,10 +19,13 @@ export class Queue {
   getActiveCount = vi.fn().mockResolvedValue(0) as Mock;
   setGlobalConcurrency = vi.fn().mockResolvedValue(0) as Mock;
   removeGlobalConcurrency = vi.fn().mockResolvedValue(0) as Mock;
+  setGlobalRateLimit = vi.fn().mockResolvedValue(0) as Mock;
+  removeGlobalRateLimit = vi.fn().mockResolvedValue(0) as Mock;
 }
 export const Worker = vi.fn().mockImplementation(function Worker() {
   return {
     on: vi.fn().mockReturnThis(),
+    run: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined),
   };
 }) as Mock;

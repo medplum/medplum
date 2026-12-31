@@ -31,6 +31,17 @@ export function getProjectIdFromUrl(url: string): string | undefined {
 }
 
 /**
+ * Checks a project against the project in a request URL, as `authenticateRequest` does for the caller of HTTP requests.
+ * @param url - The HTTP or WebSocket upgrade request URL.
+ * @param projectId - The project of the caller, or of the resource being accessed.
+ * @returns True if the URL is not project scoped, or is scoped to the given project.
+ */
+export function isProjectAllowedByUrl(url: string | undefined, projectId: string | undefined): boolean {
+  const urlProjectId = getProjectIdFromUrl(url ?? '');
+  return !urlProjectId || urlProjectId === projectId;
+}
+
+/**
  * Removes the optional `/api` and `/projects/{projectId}` mount prefixes from a request URL.
  * @param url - Request URL, optionally including a query string.
  * @returns The normalized request path.
@@ -197,6 +208,17 @@ export function isUnsafeIpAddress(address: string): boolean {
     return true;
   }
   return parsedAddress.range() !== 'unicast';
+}
+
+/**
+ * Returns true if the remote address matches the rule value.
+ * @param remoteAddress - The login remote address.
+ * @param ruleValue - The IP Access Rule value.
+ * @returns True if the remote address matches the rule value; otherwise false.
+ */
+export function matchesIpAccessRule(remoteAddress: string, ruleValue: string): boolean {
+  const prefix = ruleValue.endsWith('.') ? ruleValue : ruleValue + '.';
+  return ruleValue === '*' || ruleValue === remoteAddress || remoteAddress.startsWith(prefix);
 }
 
 function stripIpv6Brackets(hostname: string): string {

@@ -70,7 +70,8 @@ describe('Config', () => {
 
     const config = await loadConfig('env');
     expect(config).toBeDefined();
-    expect(config.baseUrl).toStrictEqual('http://localhost:3000');
+    expect(config.baseUrl).toStrictEqual('http://localhost:3000/');
+    expect(config.issuer).toStrictEqual('http://localhost:3000');
     expect(config.port).toStrictEqual(3000);
     expect(config.database.port).toStrictEqual(5432);
     expect(config.redis.tls).toStrictEqual({});
@@ -120,7 +121,7 @@ describe('Config', () => {
     setEnv('BASE_URL', 'also-ignored');
 
     const config = await loadConfig('env');
-    expect(config.baseUrl).toStrictEqual('http://localhost:3000');
+    expect(config.baseUrl).toStrictEqual('http://localhost:3000/');
     expect((config as unknown as Record<string, unknown>)['something']).toBeUndefined();
   });
 
@@ -248,10 +249,12 @@ describe('Config', () => {
   test('Env config bullmq prefix', async () => {
     setEnv('MEDPLUM_BASE_URL', 'http://localhost:3000');
     setEnv('MEDPLUM_BULLMQ_CONCURRENCY', '10');
+    setEnv('MEDPLUM_BULLMQ_LIMITER', '{"max":2,"duration":1000}');
 
     const config = await loadConfig('env');
     expect(config.bullmq).toBeDefined();
     expect(config.bullmq?.concurrency).toStrictEqual(10);
+    expect(config.bullmq?.limiter).toStrictEqual({ max: 2, duration: 1000 });
   });
 
   test('Env config fission prefix', async () => {
@@ -351,7 +354,7 @@ describe('Config', () => {
     const mockConfig = { baseUrl: 'http://aws.example.com', database: {}, redis: {} };
     const loadAwsConfigSpy = vi.spyOn(awsConfigModule, 'loadAwsConfig').mockResolvedValue(mockConfig as never);
     const config = await loadConfig('aws:my-ssm-path');
-    expect(config.baseUrl).toStrictEqual('http://aws.example.com');
+    expect(config.baseUrl).toStrictEqual('http://aws.example.com/');
     loadAwsConfigSpy.mockRestore();
   });
 
@@ -359,7 +362,7 @@ describe('Config', () => {
     const mockConfig = { baseUrl: 'http://gcp.example.com', database: {}, redis: {} };
     const loadGcpConfigSpy = vi.spyOn(gcpConfigModule, 'loadGcpConfig').mockResolvedValue(mockConfig as never);
     const config = await loadConfig('gcp:my-project');
-    expect(config.baseUrl).toStrictEqual('http://gcp.example.com');
+    expect(config.baseUrl).toStrictEqual('http://gcp.example.com/');
     loadGcpConfigSpy.mockRestore();
   });
 
@@ -367,8 +370,23 @@ describe('Config', () => {
     const mockConfig = { baseUrl: 'http://azure.example.com', database: {}, redis: {} };
     const loadAzureConfigSpy = vi.spyOn(azureConfigModule, 'loadAzureConfig').mockResolvedValue(mockConfig as never);
     const config = await loadConfig('azure:my-vault');
-    expect(config.baseUrl).toStrictEqual('http://azure.example.com');
+    expect(config.baseUrl).toStrictEqual('http://azure.example.com/');
     loadAzureConfigSpy.mockRestore();
+  });
+
+  test('Env config with trailing slash keeps the same issuer', async () => {
+    setEnv('MEDPLUM_BASE_URL', 'http://localhost:3000/');
+    const config = await loadConfig('env');
+    expect(config.baseUrl).toStrictEqual('http://localhost:3000/');
+    expect(config.issuer).toStrictEqual('http://localhost:3000/');
+  });
+
+  test('Env config with explicit issuer', async () => {
+    setEnv('MEDPLUM_BASE_URL', 'http://localhost:3000');
+    setEnv('MEDPLUM_ISSUER', 'https://issuer.example.com/');
+    const config = await loadConfig('env');
+    expect(config.baseUrl).toStrictEqual('http://localhost:3000/');
+    expect(config.issuer).toStrictEqual('https://issuer.example.com/');
   });
 
   test('Env config workers prefix', async () => {

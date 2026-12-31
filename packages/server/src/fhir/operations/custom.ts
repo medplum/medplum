@@ -6,13 +6,21 @@ import {
   getExtension,
   isOperationOutcome,
   isResource,
+  isString,
   normalizeOperationOutcome,
   Operator,
 } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { Bot, OperationDefinition, Reference, ResourceType } from '@medplum/fhirtypes';
 import { executeBot } from '../../bots/execute';
-import { getBotBodyInput, getBotDefaultHeaders, getBotProjectMembership, isBinaryWithoutData } from '../../bots/utils';
+import {
+  getBotBodyInput,
+  getBotDefaultHeaders,
+  getBotProjectMembership,
+  getBotRequestHeaders,
+  isBinaryWithoutData,
+} from '../../bots/utils';
+import { r4ProjectId } from '../../constants';
 import { getAuthenticatedContext } from '../../context';
 import type { Repository } from '../repo';
 import { searchUnique } from '../searchunique';
@@ -31,16 +39,23 @@ export async function tryCustomOperation(
     return undefined;
   }
 
+  // Operations are found by code, which a super admin would resolve in every project. Every "not found" on a
+  // FHIR route is retried here, so answer as for an unknown operation rather than with forbidden.
+  if (repo.isSuperAdmin()) {
+    return undefined;
+  }
+
   // Search for the OperationDefinition resource
   const operationCode = operationPart.substring(1); // Remove the '$' prefix
-  const operation = await searchUnique<OperationDefinition>(
-    repo,
-    {
-      resourceType: 'OperationDefinition',
-      filters: [{ code: 'code', operator: Operator.EXACT, value: operationCode }],
-    },
-    'Find custom OperationDefinition by code'
-  );
+  const operation = await searchUnique<OperationDefinition>(repo, {
+    resourceType: 'OperationDefinition',
+    filters: [
+      { code: 'code', operator: Operator.EXACT, value: operationCode },
+      // Base FHIR spec OperationDefinitions live in the R4 project, never have a Bot implementation,
+      // and some share a code (e.g. CodeSystem and ValueSet $validate-code), which would match multiple
+      { code: '_project', operator: Operator.NOT, value: r4ProjectId },
+    ],
+  });
   if (!operation) {
     // No operation definition found
     return undefined;
@@ -86,14 +101,17 @@ export async function tryCustomOperation(
   }
 
   // Execute the bot
+  const runAs = await getBotProjectMembership(ctx, bot);
   const result = await executeBot({
     bot,
-    runAs: await getBotProjectMembership(ctx, bot),
+    runAs,
+    callerLogin: runAs.id === ctx.membership.id ? ctx.login : undefined,
+    entryPoint: 'custom-operation',
     runAsProject: ctx.project,
     requester: ctx.membership.profile,
     input,
     contentType: req.headers?.['content-type'] as string,
-    headers: req.headers,
+    headers: getBotRequestHeaders(req),
     traceId: ctx.traceId,
     defaultHeaders: getBotDefaultHeaders(req, bot),
   });
@@ -107,8 +125,15 @@ export async function tryCustomOperation(
   }
 
   if (!result.success) {
-    // On error, the return value is the OperationOutcome
-    return [badRequest(result.logResult), result.returnValue];
+    const returnValue = result.returnValue;
+    if (isOperationOutcome(returnValue)) {
+      return [badRequest(result.logResult), returnValue];
+    }
+    // Lambda reports an unhandled error as { errorType, errorMessage }; prefer that over the full bot log
+    if (isString(returnValue?.errorMessage)) {
+      return [badRequest(returnValue.errorMessage)];
+    }
+    return [badRequest(result.logResult)];
   }
 
   if (isResource(result.returnValue, 'Parameters')) {

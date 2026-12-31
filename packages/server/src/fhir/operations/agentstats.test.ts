@@ -13,7 +13,12 @@ import { initApp, shutdownApp } from '../../app';
 import { loadTestConfig } from '../../config/loader';
 import { initTestAuth } from '../../test.setup';
 import type { MockAgentResponseHandle } from './utils/agenttestutils';
-import { cleanupMockAgents, configMockAgents, mockAgentResponse } from './utils/agenttestutils';
+import {
+  cleanupMockAgents,
+  configMockAgents,
+  createAgentAccessFixture,
+  mockAgentResponse,
+} from './utils/agenttestutils';
 
 const NUM_DEFAULT_AGENTS = 2;
 
@@ -134,6 +139,85 @@ describe('Agent/$stats', () => {
     });
 
     cleanup();
+  });
+
+  test('Read access to the Agent is sufficient', async () => {
+    const { adminToken, writableAgent, readonlyAgent, readonlyTokens } = await createAgentAccessFixture();
+    const stats = makeStats();
+    const handles = await Promise.all(
+      [writableAgent, readonlyAgent].map((agent) =>
+        mockAgentResponse<AgentStatsRequest, AgentStatsResponse>(agent, adminToken, 'agent:stats:request', {
+          type: 'agent:stats:response',
+          statusCode: 200,
+          stats,
+        })
+      )
+    );
+
+    for (const token of readonlyTokens) {
+      let res = await request(app)
+        .get(`/fhir/R4/Agent/${readonlyAgent.id}/$stats`)
+        .set('Authorization', 'Bearer ' + token);
+      expect(res).toHaveStatus(200);
+
+      res = await request(app)
+        .get('/fhir/R4/Agent/$stats')
+        .set('Authorization', 'Bearer ' + token);
+      expect(res).toHaveStatus(200);
+      expectBundleToContainStatsEntry(res.body as Bundle<Parameters>, writableAgent, stats);
+      expectBundleToContainStatsEntry(res.body as Bundle<Parameters>, readonlyAgent, stats);
+    }
+
+    for (const handle of handles) {
+      handle.cleanup();
+    }
+  });
+
+  test("Only runs on Agents in the caller's own project", async () => {
+    const { adminToken, readonlyAgent, linkedProjectToken, linkedProjectRepo } = await createAgentAccessFixture();
+    const ownAgent = await linkedProjectRepo.createResource<Agent>({
+      resourceType: 'Agent',
+      name: 'Own',
+      status: 'active',
+    });
+    const stats = makeStats();
+    const response: AgentStatsResponse = { type: 'agent:stats:response', statusCode: 200, stats };
+    const handles = await Promise.all([
+      mockAgentResponse<AgentStatsRequest, AgentStatsResponse>(
+        readonlyAgent,
+        adminToken,
+        'agent:stats:request',
+        response
+      ),
+      mockAgentResponse<AgentStatsRequest, AgentStatsResponse>(
+        ownAgent,
+        linkedProjectToken,
+        'agent:stats:request',
+        response
+      ),
+    ]);
+    const get = (path: string): request.Test =>
+      request(app)
+        .get(`/fhir/R4/${path}`)
+        .set('Authorization', 'Bearer ' + linkedProjectToken);
+
+    try {
+      // The Agent of the linked project is readable, but not operated
+      expect(await get(`Agent/${readonlyAgent.id}`)).toHaveStatus(200);
+      expect(await get(`Agent/${readonlyAgent.id}/$stats`)).toHaveStatus(403);
+      expect(await get(`Agent/$stats?_id=${readonlyAgent.id}`)).toHaveStatus(400);
+
+      // A search returns only the Agents of the caller's own project
+      const res = await get(`Agent/$stats?_id=${readonlyAgent.id},${ownAgent.id}`);
+      expect(res).toHaveStatus(200);
+      const bundle = res.body as Bundle<Parameters>;
+      expect(bundle.entry).toHaveLength(1);
+      expectBundleToContainStatsEntry(bundle, ownAgent, stats);
+    } finally {
+      for (const handle of handles) {
+        handle.cleanup();
+      }
+    }
   });
 });
 

@@ -124,11 +124,11 @@ export function formatHumanName(name: HumanName | undefined, options?: HumanName
 
   const builder = [];
 
-  if (name.prefix && options?.prefix !== false) {
+  if (Array.isArray(name.prefix) && options?.prefix !== false) {
     builder.push(...name.prefix);
   }
 
-  if (name.given) {
+  if (Array.isArray(name.given)) {
     builder.push(...name.given);
   }
 
@@ -136,7 +136,7 @@ export function formatHumanName(name: HumanName | undefined, options?: HumanName
     builder.push(name.family);
   }
 
-  if (name.suffix && options?.suffix !== false) {
+  if (Array.isArray(name.suffix) && options?.suffix !== false) {
     builder.push(...name.suffix);
   }
 
@@ -370,8 +370,8 @@ function formatTimingRepeat(builder: string[], repeat: TimingRepeat | undefined)
     return;
   }
 
-  const frequency = repeat.frequency ?? 1;
-  const period = repeat.period ?? 1;
+  const frequency = formatTimingRange(repeat.frequency ?? 1, repeat.frequencyMax);
+  const period = formatTimingRange(repeat.period, repeat.periodMax);
   const periodUnit = repeat.periodUnit;
 
   if (frequency === 1 && period === 1) {
@@ -397,6 +397,10 @@ function formatTimingRepeat(builder: string[], repeat: TimingRepeat | undefined)
   if (repeat.timeOfDay) {
     builder.push('at ' + repeat.timeOfDay.map((t) => formatWallTime(t)).join(', '));
   }
+}
+
+function formatTimingRange(min: number | undefined, max: number | undefined): number | string {
+  return min !== undefined && max !== undefined && max > min ? `${min}-${max}` : (min ?? 1);
 }
 
 /**
@@ -503,8 +507,11 @@ export function formatCodeableConcept(codeableConcept: CodeableConcept | undefin
   if (textStr) {
     return textStr;
   }
-  if (codeableConcept.coding) {
-    return codeableConcept.coding.map((c) => formatCoding(c)).join(', ');
+  if (Array.isArray(codeableConcept.coding)) {
+    return codeableConcept.coding
+      .map((c) => formatCoding(c))
+      .filter(Boolean)
+      .join(', ');
   }
   return '';
 }

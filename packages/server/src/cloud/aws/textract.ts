@@ -6,7 +6,17 @@ import {
   StartDocumentTextDetectionCommand,
   TextractClient,
 } from '@aws-sdk/client-textract';
-import { ContentType, allOk, badRequest, createReference, getReferenceString, sleep } from '@medplum/core';
+import type { Operation } from '@medplum/core';
+import {
+  AccessPolicyInteraction,
+  ContentType,
+  allOk,
+  badRequest,
+  createReference,
+  forbidden,
+  getReferenceString,
+  sleep,
+} from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { Binary, DocumentReference, Media, Reference, Resource } from '@medplum/fhirtypes';
 import { Readable } from 'node:stream';
@@ -59,6 +69,17 @@ export async function awsTextractHandler(req: FhirRequest): Promise<FhirResponse
     inputBinary = await repo.readReference<Binary>({ reference: attachment.url });
     subject = inputDocRef.subject;
     source = createReference(inputDocRef);
+  }
+
+  // Linking updates the document, so check update access before running Textract. A caller who can read but
+  // not update the document gets a 403 up front instead of a 200 with no link, and no Textract job or outputs.
+  const options = req.body as undefined | { comprehend?: boolean; linkResults?: boolean };
+  if (
+    options?.linkResults === true &&
+    resourceType === 'DocumentReference' &&
+    !(await repo.canPerformInteractionById(AccessPolicyInteraction.UPDATE, 'DocumentReference', id))
+  ) {
+    return [forbidden];
   }
 
   // Output files share the input file's securityContext, or else reference the source resource
@@ -119,46 +140,82 @@ export async function awsTextractHandler(req: FhirRequest): Promise<FhirResponse
     getLogger().error('Error getting text detection:', err);
   }
 
-  const mediaProps: Partial<Media> = {
-    subject: subject,
-  };
+  const saveOutput = (result: unknown, filename: string): Promise<Media> =>
+    createBinaryAndMedia(
+      repo,
+      JSON.stringify(result, null, 2),
+      filename,
+      { subject, partOf: [source] },
+      securityContext
+    );
 
-  await createBinaryAndMedia(
-    repo,
-    JSON.stringify(textractResult, null, 2),
-    ContentType.JSON,
-    'textract.json',
-    mediaProps,
-    securityContext
-  );
+  const outputs = [await saveOutput(textractResult, 'textract.json')];
 
-  const options = req.body as undefined | { comprehend?: boolean };
   if (options?.comprehend && textractResult?.Blocks) {
-    const lines = textractResult.Blocks.map((b) => b.Text ?? '');
+    const lines = textractResult.Blocks.filter((b) => b.BlockType === 'LINE').map((b) => b.Text ?? '');
     const text = lines.join('\n');
     const comprehendMedicalClient = new ComprehendMedicalClient({ region: awsRegion });
     const comprehendResult = await comprehendMedicalClient.send(new DetectEntitiesV2Command({ Text: text }));
-    await createBinaryAndMedia(
-      repo,
-      JSON.stringify(comprehendResult, null, 2),
-      ContentType.JSON,
-      'comprehend.json',
-      mediaProps,
-      securityContext
-    );
+    outputs.push(await saveOutput(comprehendResult, 'comprehend.json'));
+  }
+
+  // Opt-in, and only for a literal true: linking updates the caller's document, which can fire Subscriptions
+  // on DocumentReference updates; one that runs $aws-textract again would loop. Skip when Textract did not
+  // produce a result.
+  const textractSucceeded = !!textractResult && textractResult.JobStatus !== 'FAILED';
+  if (options?.linkResults === true && resourceType === 'DocumentReference' && textractSucceeded) {
+    // The outputs are already saved, so a failed link should not fail the whole operation
+    try {
+      await linkOutputsToDocument(repo, id, outputs);
+    } catch (err) {
+      getLogger().warn('Failed to link Textract outputs to DocumentReference', {
+        documentReference: id,
+        outputs: outputs.map((media) => getReferenceString(media)),
+        error: err,
+      });
+    }
   }
 
   return [allOk, textractResult as unknown as Resource];
 }
 
+/**
+ * Appends the output Media to the source document's `context.related`.
+ * The read and the patch run in one transaction, so the patch is built from the current document.
+ * If another write to the document commits in between, the transaction fails with a serialization
+ * error and `withTransaction` retries it, so a JSON Patch `add` on `context` or `context.related`
+ * never replaces entries written concurrently.
+ * @param repo - The caller's repository.
+ * @param id - The source DocumentReference ID.
+ * @param outputs - The output Media to link.
+ */
+async function linkOutputsToDocument(repo: Repository, id: string, outputs: Media[]): Promise<void> {
+  const refs = outputs.map((media) => createReference(media));
+  await repo.withTransaction(
+    async (txRepo) => {
+      const doc = await txRepo.readResource<DocumentReference>('DocumentReference', id);
+      let ops: Operation[];
+      if (!doc.context) {
+        ops = [{ op: 'add', path: '/context', value: { related: refs } }];
+      } else if (!doc.context.related) {
+        ops = [{ op: 'add', path: '/context/related', value: refs }];
+      } else {
+        ops = refs.map((ref) => ({ op: 'add', path: '/context/related/-', value: ref }));
+      }
+      await txRepo.patchResource('DocumentReference', id, ops);
+    },
+    { resourceTypes: 'DocumentReference', source: 'awsTextract.linkOutputsToDocument' }
+  );
+}
+
 async function createBinaryAndMedia(
   repo: Repository,
   content: string,
-  contentType: string,
   filename: string,
   mediaProps: Partial<Media>,
   securityContext: Reference
 ): Promise<Media> {
+  const contentType = ContentType.JSON;
   const binary = await repo.createResource<Binary>({
     resourceType: 'Binary',
     contentType,
@@ -173,6 +230,7 @@ async function createBinaryAndMedia(
     content: {
       contentType,
       url: getReferenceString(binary),
+      title: filename,
     },
     ...mediaProps,
   });

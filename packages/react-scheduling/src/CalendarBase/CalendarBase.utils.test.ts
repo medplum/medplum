@@ -3,7 +3,12 @@
 import { createReference } from '@medplum/core';
 import type { Appointment, Slot } from '@medplum/fhirtypes';
 import { DrAliceSmith, DrAliceSmithSchedule } from '@medplum/mock';
-import { availableTimeToBusinessHoursEntry, filterBookedSlots } from './CalendarBase.utils';
+import {
+  availableTimeToBusinessHoursEntry,
+  filterBookedSlots,
+  overlapsAny,
+  splitAtMidnight,
+} from './CalendarBase.utils';
 
 describe('availableTimeToBusinessHoursEntry', () => {
   test('converts a simple weekday range', () => {
@@ -141,5 +146,42 @@ describe('filterBookedSlots', () => {
     ];
 
     expect(filterBookedSlots(slots, appointments)).toEqual([slots[0], slots[2]]);
+  });
+});
+
+describe('overlapsAny', () => {
+  const at = (hour: number): Date => new Date(2030, 0, 2, hour);
+  const others = [
+    { start: at(9), end: at(11) },
+    { start: at(14), end: at(16) },
+  ];
+
+  test.each([
+    ['inside one', 9, 10, true],
+    ['around one', 13, 17, true],
+    ['over the start of one', 13, 15, true],
+    ['over the end of one', 10, 12, true],
+    ['touching both, between them', 11, 14, false],
+    ['clear of both', 17, 18, false],
+  ])('%s', (_name, start, end, expected) => {
+    expect(overlapsAny({ start: at(start), end: at(end) }, others)).toBe(expected);
+  });
+});
+
+describe('splitAtMidnight', () => {
+  test('cuts a range at every midnight it crosses, and not at one it ends on', () => {
+    const at = (day: number, hour: number): Date => new Date(2030, 0, day, hour);
+    expect(
+      splitAtMidnight([
+        { start: at(2, 20), end: at(5, 4) },
+        { start: at(6, 9), end: at(7, 0) },
+      ])
+    ).toEqual([
+      { start: at(2, 20), end: at(3, 0) },
+      { start: at(3, 0), end: at(4, 0) },
+      { start: at(4, 0), end: at(5, 0) },
+      { start: at(5, 0), end: at(5, 4) },
+      { start: at(6, 9), end: at(7, 0) },
+    ]);
   });
 });

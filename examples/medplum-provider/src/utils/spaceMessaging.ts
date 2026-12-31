@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient } from '@medplum/core';
 import { getDisplayString, getReferenceString, isNotFound, OperationOutcomeError } from '@medplum/core';
-import type { Bundle, Communication, Identifier, Resource, ResourceType } from '@medplum/fhirtypes';
+import type { Bundle, Communication, Identifier, Reference, Resource } from '@medplum/fhirtypes';
 import type { Message } from '../types/spaces';
 import type { ReasoningEffort } from './spaceModels';
 import { createConversationTopic, saveMessage } from './spacePersistence';
@@ -38,7 +38,7 @@ interface FhirRequestArgs {
 
 export interface ExecuteToolCallsResult {
   messages: Message[];
-  resourceRefs: string[];
+  resourceRefs: Reference[];
 }
 
 async function executeFhirRequest(medplum: MedplumClient, args: FhirRequestArgs): Promise<Resource> {
@@ -57,21 +57,21 @@ async function executeFhirRequest(medplum: MedplumClient, args: FhirRequestArgs)
   }
 }
 
-function extractResourceRefs(result: Resource | Bundle): string[] {
-  const refs: string[] = [];
+function extractResourceRefs(result: Resource | Bundle): Reference[] {
+  const refs: Reference[] = [];
   if (result.resourceType === 'Bundle' && result.entry) {
     for (const entry of result.entry) {
       if (entry.resource) {
         const ref = getReferenceString(entry.resource);
         if (ref) {
-          refs.push(ref);
+          refs.push({ reference: ref });
         }
       }
     }
   } else {
     const ref = getReferenceString(result);
     if (ref) {
-      refs.push(ref);
+      refs.push({ reference: ref });
     }
   }
   return refs;
@@ -119,15 +119,14 @@ export class StreamingCodeExtractor {
   }
 }
 
-export async function collectFhirData(medplum: MedplumClient, refs: string[]): Promise<Resource[]> {
+export async function collectFhirData(medplum: MedplumClient, refs: Reference[]): Promise<Resource[]> {
   const results = await Promise.all(
     refs.map(async (ref) => {
       try {
-        const [resourceType, id] = ref.split('/');
-        return await medplum.readResource(resourceType as ResourceType, id);
+        return await medplum.readReference(ref);
       } catch (error) {
         if (!(error instanceof OperationOutcomeError && isNotFound(error.outcome))) {
-          console.error(`Failed to fetch ${ref}:`, error);
+          console.error(`Failed to fetch ${ref.reference}:`, error);
         }
         return undefined;
       }
@@ -159,7 +158,7 @@ export async function executeToolCalls(
   onFhirRequest?: (request: string) => void
 ): Promise<ExecuteToolCallsResult> {
   const messages: Message[] = [];
-  const resourceRefs: string[] = [];
+  const resourceRefs: Reference[] = [];
 
   for (const toolCall of toolCalls) {
     if (toolCall.function.name === 'fhir_request') {
@@ -204,18 +203,33 @@ export async function executeToolCalls(
   return { messages, resourceRefs };
 }
 
+type ApiMessage = Pick<Message, 'role' | 'content' | 'tool_calls' | 'tool_call_id'> & { assistant_content?: string };
+
+/**
+ * Claude's full reply behind an assistant message, thinking included, as the opaque string the
+ * bot returned. Claude rejects thinking replayed under another system prompt or an edited
+ * history, so this goes only to the bot that returned it, within the same turn, and is never saved.
+ */
+type AssistantContents = ReadonlyMap<Message, string>;
+
 /**
  * Strip display-only fields that should not be sent to the AI API
  * @param messages - The messages to strip
+ * @param assistantContents - Claude's full replies to send back with their messages
  * @returns Messages with only API-relevant fields
  */
-function toApiMessages(messages: Message[]): Pick<Message, 'role' | 'content' | 'tool_calls' | 'tool_call_id'>[] {
-  return messages.map(({ role, content, tool_calls, tool_call_id }) => ({
-    role,
-    content,
-    ...(tool_calls !== undefined && { tool_calls }),
-    ...(tool_call_id !== undefined && { tool_call_id }),
-  }));
+function toApiMessages(messages: Message[], assistantContents?: AssistantContents): ApiMessage[] {
+  return messages.map((message) => {
+    const { role, content, tool_calls, tool_call_id } = message;
+    const assistantContent = assistantContents?.get(message);
+    return {
+      role,
+      content,
+      ...(tool_calls !== undefined && { tool_calls }),
+      ...(tool_call_id !== undefined && { tool_call_id }),
+      ...(assistantContent !== undefined && { assistant_content: assistantContent }),
+    };
+  });
 }
 
 /**
@@ -240,12 +254,13 @@ export async function sendToBot(
   botId: Identifier,
   messages: Message[],
   model: string,
-  reasoningEffort: ReasoningEffort
-): Promise<{ content?: string; toolCalls?: ToolCall[]; visualize?: boolean }> {
+  reasoningEffort: ReasoningEffort,
+  assistantContents?: AssistantContents
+): Promise<{ content?: string; toolCalls?: ToolCall[]; visualize?: boolean; assistantContent?: string }> {
   const response = await medplum.executeBot(await resolveBotId(medplum, botId), {
     resourceType: 'Parameters',
     parameter: [
-      { name: 'messages', valueString: JSON.stringify(toApiMessages(messages)) },
+      { name: 'messages', valueString: JSON.stringify(toApiMessages(messages, assistantContents)) },
       { name: 'model', valueString: model },
       { name: 'reasoning_effort', valueString: reasoningEffort },
     ],
@@ -255,8 +270,11 @@ export async function sendToBot(
   const toolCallsStr = response.parameter?.find((p: { name: string }) => p.name === 'tool_calls')?.valueString;
   const toolCalls = toolCallsStr ? JSON.parse(toolCallsStr) : undefined;
   const visualize = response.parameter?.find((p: { name: string }) => p.name === 'visualize')?.valueBoolean;
+  const assistantContent = response.parameter?.find(
+    (p: { name: string }) => p.name === 'assistant_content'
+  )?.valueString;
 
-  return { content, toolCalls, visualize };
+  return { content, toolCalls, visualize, assistantContent };
 }
 
 export interface StreamingResult {
@@ -454,13 +472,21 @@ export async function processMessage(options: ProcessMessageOptions): Promise<Pr
     });
   }
 
-  const allResourceRefs: string[] = [];
+  const allResourceRefs: Reference[] = [];
+  const assistantContents = new Map<Message, string>();
   let visualize = false;
   let content: string | undefined;
   let loopCompleted = false;
 
   for (let iteration = 0; iteration < MAX_AGENT_ITERATIONS; iteration++) {
-    const translatorResponse = await sendToBot(medplum, fhirRequestToolsId, next, model, reasoningEffort);
+    const translatorResponse = await sendToBot(
+      medplum,
+      fhirRequestToolsId,
+      next,
+      model,
+      reasoningEffort,
+      assistantContents
+    );
 
     // No tool calls = bot is done, has final answer
     if (!translatorResponse.toolCalls || translatorResponse.toolCalls.length === 0) {
@@ -478,6 +504,9 @@ export async function processMessage(options: ProcessMessageOptions): Promise<Pr
       content: null,
       tool_calls: translatorResponse.toolCalls,
     };
+    if (translatorResponse.assistantContent) {
+      assistantContents.set(assistantMessageWithToolCalls, translatorResponse.assistantContent);
+    }
     next.push(assistantMessageWithToolCalls);
     events.onProgress?.([...next]);
 
@@ -540,11 +569,11 @@ export async function processMessage(options: ProcessMessageOptions): Promise<Pr
     componentCode = result.code;
   }
 
-  const uniqueRefs = allResourceRefs.length > 0 ? [...new Set(allResourceRefs)] : undefined;
+  const uniqueRefs = [...new Map(allResourceRefs.map((ref) => [ref.reference, ref])).values()];
   const assistantMessage: Message = {
     role: 'assistant',
     content: content || 'I received your message but was unable to generate a response. Please try again.',
-    resources: uniqueRefs,
+    resources: uniqueRefs.length > 0 ? uniqueRefs : undefined,
     componentCode,
   };
 

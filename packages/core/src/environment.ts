@@ -39,15 +39,64 @@ export function getBuffer(): typeof Buffer | undefined {
   return typeof Buffer !== 'undefined' ? Buffer : undefined;
 }
 
+const NEW_TAB_PROTOCOLS = ['http:', 'https:', 'blob:'];
+
+// Custom schemes stay allowed for native app redirects such as OAuth callbacks
+const BLOCKED_ASSIGN_PROTOCOLS = ['javascript:', 'data:', 'vbscript:'];
+
+/**
+ * Returns the URL's protocol, resolving relative URLs against the current location.
+ * Parsing normalizes case and whitespace, so callers can compare against lowercase protocols.
+ * @param url - The URL to parse.
+ * @returns The lowercase protocol including the trailing colon, or undefined if the URL is invalid.
+ */
+function getProtocol(url: string): string | undefined {
+  try {
+    return new URL(url, globalThis.location.href).protocol;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Location helpers that can be mocked alongside the rest of this module.
- * Centralizes `location` access to work around JSDOM 23+ behavior in test environments.
+ * Centralizes `location` and `window.open` access, so every navigation goes through the same URL checks.
+ * Lint rules disallow calling `window.open` and `location.assign` directly.
  */
 export const locationUtils = {
+  /**
+   * Navigates the current window to the URL.
+   * @param url - The URL to navigate to. May be relative to the current location.
+   * @throws Error if the URL is invalid or uses a javascript, data, or vbscript scheme.
+   */
   assign(url: string): void {
     if (isBrowserEnvironment()) {
+      const protocol = getProtocol(url);
+      if (!protocol || BLOCKED_ASSIGN_PROTOCOLS.includes(protocol)) {
+        throw new Error('Unsupported URL');
+      }
+      // eslint-disable-next-line no-restricted-syntax -- the one allowed caller
       globalThis.location.assign(url);
     }
+  },
+
+  /**
+   * Opens the URL in a new tab with `noopener` and `noreferrer`.
+   * Only http, https, and blob URLs are opened.
+   * @param url - The URL to open. May be relative to the current location.
+   * @returns True if the URL was opened; false if it was missing, invalid, or used another scheme.
+   */
+  openInNewTab(url: string | undefined): boolean {
+    if (!url || !isBrowserEnvironment()) {
+      return false;
+    }
+    const protocol = getProtocol(url);
+    if (!protocol || !NEW_TAB_PROTOCOLS.includes(protocol)) {
+      return false;
+    }
+    // eslint-disable-next-line no-restricted-properties -- the one allowed caller
+    globalThis.open(url, '_blank', 'noopener,noreferrer');
+    return true;
   },
 
   reload(): void {

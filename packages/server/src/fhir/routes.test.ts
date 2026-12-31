@@ -1,18 +1,28 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { ContentType, getReferenceString } from '@medplum/core';
-import type { Bundle, Meta, Organization, Parameters, Patient, Reference } from '@medplum/fhirtypes';
+import { ContentType, encodeBase64, getReferenceString } from '@medplum/core';
+import type {
+  Bundle,
+  CapabilityStatement,
+  Meta,
+  Organization,
+  Parameters,
+  Patient,
+  Reference,
+} from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import request from 'supertest';
-import type { MockInstance } from 'vitest';
+import type { Mock, MockInstance } from 'vitest';
 import { vi } from 'vitest';
 import { initApp, shutdownApp } from '../app';
 import { registerNew } from '../auth/register';
-import { loadTestConfig } from '../config/loader';
+import { getConfig, loadTestConfig } from '../config/loader';
 import { DatabaseMode, getDatabasePool } from '../database';
-import { addTestUser, bundleContains, createTestProject, initTestAuth, withTestContext } from '../test.setup';
+import { generateAccessToken } from '../oauth/keys';
+import { addTestClient, bundleContains, createTestProject, initTestAuth, withTestContext } from '../test.setup';
+import { getSubscriptionQueue } from '../workers/subscription';
 
 const app = express();
 let accessToken: string;
@@ -91,12 +101,107 @@ describe('FHIR Routes', () => {
     expect(res.body.resourceType).toStrictEqual('CapabilityStatement');
   });
 
+  test.each(['', '/api'])(
+    'CapabilityStatement at %s/projects/{id} is project-scoped for its members',
+    async (prefix) => {
+      const { baseUrl } = getConfig();
+      const { project, client, login } = await createTestProject({ withClient: true, withAccessToken: true });
+      const other = await createTestProject({ withClient: true, withAccessToken: true });
+      const issuer = `${getConfig().issuer}projects/${project.id}/`;
+      const bearerTokens: string[] = [];
+      for (const caller of [{ client, login }, other]) {
+        const claims = {
+          login_id: caller.login.id,
+          sub: caller.client.id,
+          username: caller.client.id,
+          scope: 'openid',
+          profile: getReferenceString(caller.client),
+        };
+        bearerTokens.push('Bearer ' + (await generateAccessToken(claims, { issuer })));
+      }
+      const [memberToken, otherProjectToken] = bearerTokens;
+      const basicAuth = 'Basic ' + encodeBase64(`${client.id}:${client.secret}`);
+      const projectPath = `${prefix}/projects/${project.id}`;
+      for (const [path, authorization, expectedBaseUrl] of [
+        [projectPath, basicAuth, `${baseUrl}projects/${project.id}/`],
+        [projectPath, memberToken, `${baseUrl}projects/${project.id}/`],
+        // Authenticates on this URL, but as a member of another project
+        [projectPath, otherProjectToken, baseUrl],
+        [projectPath, undefined, baseUrl],
+        [projectPath, 'Bearer invalid', baseUrl],
+        [`${prefix}/projects/${randomUUID()}`, basicAuth, baseUrl],
+        [prefix, basicAuth, baseUrl],
+      ] as const) {
+        const req = request(app).get(`${path}/fhir/R4/metadata`);
+        const res = await (authorization ? req.set('Authorization', authorization) : req);
+        expect(res).toHaveStatus(200);
+        const { url, implementation, rest } = res.body as CapabilityStatement;
+        expect(url).toBe(`${expectedBaseUrl}fhir/R4/metadata`);
+        expect(implementation?.url).toBe(`${expectedBaseUrl}fhir/R4/`);
+        expect(rest?.[0].extension?.[0].extension).toStrictEqual([
+          { url: 'hub.url', valueUrl: `${expectedBaseUrl}fhircast/STU3` },
+        ]);
+        expect(rest?.[0].security?.extension?.[0].extension).toStrictEqual([
+          { url: 'authorize', valueUri: `${expectedBaseUrl}oauth2/authorize` },
+          { url: 'token', valueUri: `${expectedBaseUrl}oauth2/token` },
+          { url: 'introspect', valueUri: `${expectedBaseUrl}oauth2/introspect` },
+        ]);
+      }
+    }
+  );
+
   test('Get CapabilityStatement authenticated', async () => {
     const res = await request(app)
       .get(`/fhir/R4/metadata`)
       .set('Authorization', 'Bearer ' + accessToken);
     expect(res).toHaveStatus(200);
     expect(res.body.resourceType).toStrictEqual('CapabilityStatement');
+  });
+
+  test('Get TerminologyCapabilities anonymously', async () => {
+    const res = await request(app).get(`/fhir/R4/metadata?mode=terminology`);
+    expect(res).toHaveStatus(200);
+    expect(res.body).toMatchObject({
+      resourceType: 'TerminologyCapabilities',
+      kind: 'instance',
+      status: 'active',
+      name: 'MedplumTerminologyCapabilities',
+    });
+    expect(res.body.codeSystem).toBeUndefined();
+  });
+
+  test('Get TerminologyCapabilities authenticated', async () => {
+    const url = 'http://example.com/CodeSystem/' + randomUUID();
+    const versionlessUrl = 'http://example.com/CodeSystem/' + randomUUID();
+    const retiredUrl = 'http://example.com/CodeSystem/' + randomUUID();
+    const codeSystems = [
+      { url, version: '2.0.0', status: 'active' },
+      { url, version: '1.0.0', status: 'active' },
+      { url, status: 'active' },
+      { url: versionlessUrl, status: 'active' },
+      { url: retiredUrl, version: '1.0.0', status: 'retired' },
+    ];
+    for (const codeSystem of codeSystems) {
+      const res = await request(app)
+        .post(`/fhir/R4/CodeSystem`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .send({ resourceType: 'CodeSystem', content: 'not-present', ...codeSystem });
+      expect(res).toHaveStatus(201);
+    }
+
+    const res = await request(app)
+      .get(`/fhir/R4/metadata?mode=terminology`)
+      .set('Authorization', 'Bearer ' + accessToken);
+    expect(res).toHaveStatus(200);
+    const codeSystem = res.body.codeSystem as { uri: string }[];
+    expect(codeSystem).toContainEqual({ uri: url, version: [{ code: '1.0.0' }, { code: '2.0.0' }] });
+    expect(codeSystem).toContainEqual({ uri: versionlessUrl });
+    expect(codeSystem.find((cs) => cs.uri === retiredUrl)).toBeUndefined();
+
+    const anonymousRes = await request(app).get(`/fhir/R4/metadata?mode=terminology`);
+    expect(anonymousRes).toHaveStatus(200);
+    expect(anonymousRes.body.codeSystem).toBeUndefined();
   });
 
   test('Get versions anonymously', async () => {
@@ -116,7 +221,8 @@ describe('FHIR Routes', () => {
       expect.arrayContaining(['authorization_code', 'refresh_token', 'client_credentials'])
     );
     expect(res.body.token_endpoint).toMatch(/\/oauth2\/token$/);
-    expect(res.body.capabilities).toBeDefined();
+    expect(res.body.capabilities).toContain('smart-imaging-access');
+    expect(res.body.scopes_supported).toContain('system/*.cruds');
     expect(res.body.code_challenge_methods_supported).toEqual(expect.arrayContaining(['S256']));
 
     // Additional fields
@@ -726,6 +832,30 @@ describe('FHIR Routes', () => {
     }
   });
 
+  test('searchOnReaderResourceTypes only routes listed resource types to reader', async () => {
+    const token = await initTestAuth({
+      project: { systemSetting: [{ name: 'searchOnReaderResourceTypes', valueString: 'AuditEvent, Provenance' }] },
+    });
+
+    for (const [url, expectReader] of [
+      ['/fhir/R4/AuditEvent?type=rest', true],
+      ['/fhir/R4/Provenance?agent=Practitioner/123', true],
+      ['/fhir/R4/Patient?name=Alice', false],
+    ] as const) {
+      const { readerSpy, writerSpy, restore } = spyOnDatabasePools(shardId);
+      try {
+        const res = await request(app)
+          .get(url)
+          .set('Authorization', 'Bearer ' + token);
+        expect(res).toHaveStatus(200);
+        expect(readerSpy).toHaveBeenCalledTimes(expectReader ? 1 : 0);
+        expect(writerSpy).toHaveBeenCalledTimes(expectReader ? 0 : 1);
+      } finally {
+        restore();
+      }
+    }
+  });
+
   test('readonlyBatchOnReader only routes read-only batches to reader', async () => {
     const token = await initTestAuth({
       project: { systemSetting: [{ name: 'readonlyBatchOnReader', valueBoolean: true }] },
@@ -898,6 +1028,80 @@ describe('FHIR Routes', () => {
       .set('Authorization', 'Bearer ' + accessToken)
       .send({ subscription: 'Subscription/123' });
     expect(res3).toHaveStatus(200);
+
+    // Resend a specific version
+    const res4 = await request(app)
+      .post(`/fhir/R4/${getReferenceString(profile)}/_history/${profile.meta?.versionId}/$resend`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ interaction: 'create' });
+    expect(res4).toHaveStatus(200);
+
+    // Resend an unknown version
+    const res5 = await request(app)
+      .post(`/fhir/R4/${getReferenceString(profile)}/_history/${randomUUID()}/$resend`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({});
+    expect(res5).toHaveStatus(404);
+  });
+
+  test('Resend specific version queues subscription job', async () => {
+    const { accessToken } = await withTestContext(() =>
+      registerNew({
+        firstName: 'Alice',
+        lastName: 'Smith',
+        projectName: 'Alice Project',
+        email: `alice${randomUUID()}@example.com`,
+        password: 'password!@#',
+      })
+    );
+
+    // No X-Medplum: extended header, like a normal API client
+    const subRes = await request(app)
+      .post(`/fhir/R4/Subscription`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({
+        resourceType: 'Subscription',
+        reason: 'test',
+        status: 'active',
+        criteria: 'Patient',
+        channel: { type: 'rest-hook', endpoint: 'https://example.com/subscription' },
+      });
+    expect(subRes).toHaveStatus(201);
+
+    const patientRes = await request(app)
+      .post(`/fhir/R4/Patient`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .send({ resourceType: 'Patient', name: [{ family: 'Smith' }] });
+    expect(patientRes).toHaveStatus(201);
+    const patient = patientRes.body as WithId<Patient>;
+
+    const add = getSubscriptionQueue()?.add as Mock;
+    add.mockClear();
+
+    const res = await request(app)
+      .post(`/fhir/R4/Patient/${patient.id}/_history/${patient.meta?.versionId}/$resend`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ interaction: 'create', subscription: `Subscription/${subRes.body.id}` });
+    expect(res).toHaveStatus(200);
+    expect(add).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        subscriptionId: subRes.body.id,
+        id: patient.id,
+        versionId: patient.meta?.versionId,
+        interaction: 'create',
+      })
+    );
+  });
+
+  test('Resend specific version access denied', async () => {
+    const res = await request(app)
+      .post(`/fhir/R4/Patient/${patientId}/_history/${patientVersionId}/$resend`)
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({});
+    expect(res).toHaveStatus(403);
   });
 
   test('ProjectMembership with null access policy', async () =>
@@ -909,7 +1113,7 @@ describe('FHIR Routes', () => {
       });
       expect(adminRegistration).toBeDefined();
 
-      const normalRegistration = await addTestUser(adminRegistration.project);
+      const normalRegistration = await addTestClient(adminRegistration.project);
       expect(normalRegistration).toBeDefined();
 
       const membership = normalRegistration.membership;

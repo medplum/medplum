@@ -1,21 +1,22 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { badRequest, createReference, forbidden, notFound, OperationOutcomeError } from '@medplum/core';
+import { badRequest, createReference, forbidden, OperationOutcomeError } from '@medplum/core';
 import type { ClientApplication, Login } from '@medplum/fhirtypes';
 import type { Request, Response } from 'express';
 import { body } from 'express-validator';
 import { createHash, randomUUID } from 'node:crypto';
 import { getAuthenticatedContext } from '../context';
+import { readResourceInProjects } from '../fhir/accesspolicy';
 import { parseSmartScopeString } from '../fhir/smart';
 import { generateSecret } from '../oauth/keys';
 import { isNonSmartScopeSubset, isSmartScopeSubset } from '../oauth/utils';
-import { makeValidationMiddleware } from '../util/validator';
+import { makeValidationMiddleware, stringField } from '../util/validator';
 
 export const DEFAULT_PRE_AUTH_CODE_TTL = 60 * 60; // 1 hour
 export const MAX_PRE_AUTH_CODE_TTL = 7 * 24 * 60 * 60; // 7 days
 
 export const preAuthorizeValidator = makeValidationMiddleware([
-  body('clientId').isUUID().withMessage('Client ID is required'),
+  stringField('clientId', 'Client ID is required').isUUID(),
   body('scope').optional().isString().withMessage('Scope must be a string'),
   body('nonce').optional().isString().withMessage('Nonce must be a string'),
   body('expiresIn')
@@ -49,19 +50,16 @@ export async function preAuthorizeHandler(req: Request, res: Response): Promise<
   }
 
   // X-Medplum-On-Behalf-Of rebuilds the request repo as the target membership's AccessPolicy.
-  // Resolve ClientApplication with the admin/system repo so minting does not require the target
-  // user to be able to read ClientApplication (e.g. RelatedPerson magic-link flows).
-  const systemRepo = repo.getSystemRepo();
-  const client = await systemRepo.readResource<ClientApplication>('ClientApplication', req.body.clientId);
-  if (client.meta?.project !== project.id) {
-    throw new OperationOutcomeError(notFound);
-  }
+  // Resolve ClientApplication with a repo scoped to the project, so minting does not require the target
+  // user to be able to read ClientApplication (e.g. RelatedPerson magic-link flows), and another
+  // project's client is not found.
+  const client = await readResourceInProjects<ClientApplication>([project], 'ClientApplication', req.body.clientId);
 
   const preAuthorizedCode = generateSecret(128);
   const preAuthorizedCodeHash = createHash('sha256').update(preAuthorizedCode).digest('hex');
   const expiresIn = req.body.expiresIn ?? DEFAULT_PRE_AUTH_CODE_TTL;
   const expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
-  await systemRepo.createResource<Login>({
+  await repo.getSystemRepo().createResource<Login>({
     resourceType: 'Login',
     authMethod: 'pre-authorized',
     project: createReference(project),

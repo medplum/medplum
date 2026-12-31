@@ -110,7 +110,7 @@ export class Hl7ClientPool {
     if (this.keepAlive) {
       return;
     }
-    for (const client of this.clients) {
+    for (const client of [...this.clients]) {
       // If the last time the client was used was more than CLIENT_RELEASE_COUNTDOWN_MS milliseconds ago,
       // and there are no pending messages, call closeAndRemoveClient
       if (
@@ -176,19 +176,13 @@ export class Hl7ClientPool {
 
     this.stopAutoClientGc();
 
-    const closePromises = this.clients.map((client) => client.close());
+    const closePromises = this.clients.splice(0).map((client) => client.close());
 
     this.closingPromise = new Promise<void>((resolve, reject) => {
       Promise.all(closePromises)
         .then(() => resolve())
         .catch(reject);
     });
-
-    // Remove any clients that didn't get cleaned up by close listener
-    // This is especially for when this method is called in the same tick as a client is created
-    for (const client of this.clients) {
-      this.removeClient(client);
-    }
 
     // We wait for the closing promise to resolve
     await this.closingPromise;
@@ -227,7 +221,7 @@ export class Hl7ClientPool {
 
     // If we can't create a new client, try to get the next one
     // We use a naive round-robin strategy for getting the next client
-    const client = this.clients[this.nextClientIdx];
+    const client = this.clients[this.nextClientIdx % this.clients.length];
     this.nextClientIdx = (this.nextClientIdx + 1) % this.clients.length;
     this.lastUsedTimestamps.set(client, Date.now());
     return client;

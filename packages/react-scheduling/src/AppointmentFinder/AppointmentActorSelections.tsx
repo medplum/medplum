@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { ActionIcon, Box, Button, Group, Input, Stack, Text } from '@mantine/core';
+import { ActionIcon, Box, Group, Input, Stack, Text } from '@mantine/core';
 import type { WithId } from '@medplum/core';
 import type { HealthcareService, Location, Reference } from '@medplum/fhirtypes';
-import { IconPlus, IconX } from '@tabler/icons-react';
+import { IconX } from '@tabler/icons-react';
 import type { JSX } from 'react';
 import { useCallback } from 'react';
 import type { BookableActorType } from '../actors';
-import { BOOKABLE_ACTOR_TYPES, getActorTypeLabel } from '../actors';
+import { getActorTypeLabel } from '../actors';
+import { TourTarget } from '../TourTarget';
+import { AddRowButton } from './AddRowButton';
 import { AppointmentActorSelect } from './AppointmentActorSelect';
 import type { ActorRequirement, ActorSelections, ScheduleCandidate } from './AppointmentFinder.schedules';
 import { createActorRequirement } from './AppointmentFinder.schedules';
@@ -52,20 +54,27 @@ export function AppointmentActorSelections(props: AppointmentActorSelectionsProp
     [onChange, value]
   );
 
+  function rowsFor(actorType: BookableActorType): JSX.Element {
+    return (
+      <ActorTypeRows
+        actorType={actorType}
+        requirements={value[actorType]}
+        service={service}
+        serviceFacility={serviceFacility}
+        disabled={disabled}
+        error={errors?.[actorType]}
+        onChange={changeRequirements}
+      />
+    );
+  }
+
   return (
     <>
-      {BOOKABLE_ACTOR_TYPES.map((actorType) => (
-        <ActorTypeRows
-          key={actorType}
-          actorType={actorType}
-          requirements={value[actorType]}
-          service={service}
-          serviceFacility={serviceFacility}
-          disabled={disabled}
-          error={errors?.[actorType]}
-          onChange={changeRequirements}
-        />
-      ))}
+      <TourTarget id="booking-provider">{rowsFor('Practitioner')}</TourTarget>
+      <TourTarget id="booking-room-and-device">
+        {rowsFor('Location')}
+        {rowsFor('Device')}
+      </TourTarget>
     </>
   );
 }
@@ -135,16 +144,11 @@ function ActorTypeRows(props: ActorTypeRowsProps): JSX.Element {
       ))}
 
       {canAddAnother && (
-        <Button
-          variant="subtle"
-          size="compact-sm"
-          leftSection={<IconPlus size={14} stroke={1.8} />}
+        <AddRowButton
+          label={`Add another ${lowercaseLabel}`}
           disabled={disabled}
-          style={{ alignSelf: 'flex-start' }}
           onClick={() => change([...rows, createActorRequirement()])}
-        >
-          Add another {lowercaseLabel}
-        </Button>
+        />
       )}
 
       {error && (

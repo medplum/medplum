@@ -26,7 +26,7 @@ export function LabResults(): JSX.Element {
             <InfoButton key={report.id} onClick={() => navigate(`./${report.id}`)?.catch(console.error)}>
               <div>
                 <Text fw={500} mb={4}>
-                  {formatDate(report.meta?.lastUpdated as string)}
+                  {formatDate(report.meta?.lastUpdated)}
                 </Text>
                 <Text>{report.code?.text}</Text>
               </div>

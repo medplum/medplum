@@ -1,16 +1,16 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { MantineProvider } from '@mantine/core';
 import { Notifications, notifications } from '@mantine/notifications';
 import type { WithId } from '@medplum/core';
 import { HTTP_HL7_ORG, sleep } from '@medplum/core';
 import type { Condition, Encounter, Patient, ValueSetExpansionContains } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { render } from '../../test-utils/render';
 import { ConditionList } from './ConditionList';
 
 const mockPatient: WithId<Patient> = {
@@ -77,11 +77,10 @@ function mockValueSetExpand(medplum: MockClient): void {
 
 async function submitCholeraDiagnosis(user: UserEvent): Promise<void> {
   await user.click(screen.getByRole('button', { name: 'Add Diagnosis' }));
+  await user.click(await screen.findByRole('tab', { name: 'New Diagnosis' }));
   await user.type(await screen.findByRole('searchbox', { name: 'ICD-10 Code' }), 'cholera');
   await user.click(await screen.findByText('Cholera, unspecified'));
-  await user.type(await screen.findByRole('searchbox', { name: 'Status' }), 'active');
-  await user.click(await screen.findByText('Active'));
-  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add Diagnosis' }));
 }
 
 /**
@@ -99,7 +98,7 @@ async function selectRank(user: UserEvent, select: HTMLElement, rank: string): P
 }
 
 function findRemoveButtons(): HTMLElement[] {
-  return screen.getAllByRole('button', { hidden: true }).filter((btn) => btn.querySelector('svg'));
+  return screen.getAllByRole('button', { name: 'Remove diagnosis', hidden: true });
 }
 
 describe('ConditionList', () => {
@@ -114,24 +113,22 @@ describe('ConditionList', () => {
   const setup = (props: Partial<Parameters<typeof ConditionList>[0]> = {}): ReturnType<typeof render> => {
     return render(
       <MedplumProvider medplum={medplum}>
-        <MantineProvider>
-          <Notifications />
-          <ConditionList
-            patient={mockPatient}
-            encounter={mockEncounter}
-            conditions={[]}
-            setConditions={vi.fn()}
-            onDiagnosisChange={vi.fn()}
-            {...props}
-          />
-        </MantineProvider>
+        <Notifications />
+        <ConditionList
+          patient={mockPatient}
+          encounter={mockEncounter}
+          conditions={[]}
+          setConditions={vi.fn()}
+          onDiagnosisChange={vi.fn()}
+          {...props}
+        />
       </MedplumProvider>
     );
   };
 
   test('renders diagnosis section', () => {
     setup();
-    expect(screen.getByText('Diagnosis')).toBeInTheDocument();
+    expect(screen.getByText(/^Diagnoses \(/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add Diagnosis' })).toBeInTheDocument();
   });
 
@@ -167,12 +164,10 @@ describe('ConditionList', () => {
     setup();
 
     await user.click(screen.getByRole('button', { name: 'Add Diagnosis' }));
+    await user.click(await screen.findByRole('tab', { name: 'New Diagnosis' }));
 
-    await waitFor(() => {
-      expect(screen.getByText('ICD-10 Code')).toBeInTheDocument();
-      expect(screen.getByText('Status')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
-    });
+    expect(screen.getByText('ICD-10 Code')).toBeInTheDocument();
+    expect(screen.getByText('Status')).toBeInTheDocument();
   });
 
   test('removes condition', async () => {
@@ -180,7 +175,8 @@ describe('ConditionList', () => {
     const onDiagnosisChange = vi.fn();
     const user = userEvent.setup();
 
-    vi.spyOn(medplum, 'deleteResource').mockResolvedValue({});
+    const deleteSpy = vi.spyOn(medplum, 'deleteResource');
+    const patchSpy = vi.spyOn(medplum, 'patchResource');
 
     setup({
       conditions: [mockCondition],
@@ -191,33 +187,94 @@ describe('ConditionList', () => {
     await user.click(findRemoveButtons()[0]);
 
     await waitFor(() => {
-      expect(medplum.deleteResource).toHaveBeenCalledWith('Condition', 'condition-123');
       expect(setConditions).toHaveBeenCalledWith([]);
       expect(onDiagnosisChange).toHaveBeenCalledWith([]);
     });
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(patchSpy).not.toHaveBeenCalled();
+  });
+
+  test('marks a condition created on this encounter as entered-in-error when removed', async () => {
+    medplum = new MockClient({ seedDefaultData: false });
+    const encounter = await medplum.createResource<Encounter>({ ...mockEncounter, diagnosis: undefined });
+    const created = await medplum.createResource<Condition>({
+      ...mockCondition,
+      encounter: { reference: `Encounter/${encounter.id}` },
+      clinicalStatus: { coding: [{ code: 'active' }] },
+    });
+    const setConditions = vi.fn();
+    setup({ encounter, conditions: [created], setConditions });
+
+    await userEvent.setup().click(findRemoveButtons()[0]);
+
+    expect(setConditions).toHaveBeenCalledWith([]);
+    await waitFor(async () => {
+      const updated = await medplum.readResource('Condition', created.id, { cache: 'no-cache' });
+      expect(updated.verificationStatus?.coding?.[0]?.code).toBe('entered-in-error');
+      expect(updated.clinicalStatus).toBeUndefined();
+    });
+    expect(await screen.findByText('Also removed from the problem list')).toBeInTheDocument();
+  });
+
+  test('retires a condition from its latest server copy when the local copy is stale', async () => {
+    medplum = new MockClient({ seedDefaultData: false });
+    const encounter = await medplum.createResource<Encounter>({ ...mockEncounter, diagnosis: undefined });
+    const created = await medplum.createResource<Condition>({
+      ...mockCondition,
+      encounter: { reference: `Encounter/${encounter.id}` },
+    });
+    const stale: WithId<Condition> = {
+      ...created,
+      verificationStatus: { coding: [{ code: 'confirmed' }] },
+      clinicalStatus: { coding: [{ code: 'active' }] },
+    };
+    setup({ encounter, conditions: [stale] });
+
+    await userEvent.setup().click(findRemoveButtons()[0]);
+
+    expect(await screen.findByText('Also removed from the problem list')).toBeInTheDocument();
+    const updated = await medplum.readResource('Condition', created.id, { cache: 'no-cache' });
+    expect(updated.verificationStatus?.coding?.[0]?.code).toBe('entered-in-error');
+    expect(updated.clinicalStatus).toBeUndefined();
+  });
+
+  test('only unlinks a condition created on this encounter that another encounter uses', async () => {
+    medplum = new MockClient({ seedDefaultData: false });
+    const encounter = await medplum.createResource<Encounter>({ ...mockEncounter, diagnosis: undefined });
+    const created = await medplum.createResource<Condition>({
+      ...mockCondition,
+      encounter: { reference: `Encounter/${encounter.id}` },
+    });
+    await medplum.createResource<Encounter>({
+      ...mockEncounter,
+      id: undefined,
+      diagnosis: [{ condition: { reference: `Condition/${created.id}` } }],
+    });
+    const searchSpy = vi.spyOn(medplum, 'searchResources');
+    const patchSpy = vi.spyOn(medplum, 'patchResource');
+    const setConditions = vi.fn();
+    setup({ encounter, conditions: [created], setConditions });
+
+    await userEvent.setup().click(findRemoveButtons()[0]);
+
+    expect(setConditions).toHaveBeenCalledWith([]);
+    await waitFor(() => expect(searchSpy).toHaveBeenCalled());
+    await act(async () => {
+      await searchSpy.mock.results[0].value;
+    });
+    expect(patchSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText('Also removed from the problem list')).not.toBeInTheDocument();
   });
 
   test('reindexes remaining diagnosis ranks after removing a condition', async () => {
     const setConditions = vi.fn();
     const onDiagnosisChange = vi.fn();
-    vi.spyOn(medplum, 'deleteResource').mockResolvedValue({});
     const conditions = [mockCondition, hypertension, diabetes];
     const diagnosis = conditions.map((c, i) => ({ condition: { reference: `Condition/${c.id}` }, rank: i + 1 }));
     setup({ encounter: { ...mockEncounter, diagnosis }, conditions, setConditions, onDiagnosisChange });
     await userEvent.setup().click(findRemoveButtons()[0]);
     await waitFor(() => expect(setConditions).toHaveBeenCalledWith([hypertension, diabetes]));
     expect(onDiagnosisChange).toHaveBeenCalledWith([diagnosis[1], diagnosis[2]].map((d, i) => ({ ...d, rank: i + 1 })));
-  });
-
-  test('shows an error notification when deleting a condition fails', async () => {
-    const setConditions = vi.fn();
-    const onDiagnosisChange = vi.fn();
-    vi.spyOn(medplum, 'deleteResource').mockRejectedValue(new Error('Delete failed'));
-    setup({ conditions: [mockCondition], setConditions, onDiagnosisChange });
-    await userEvent.setup().click(findRemoveButtons()[0]);
-    expect(await screen.findByText('Delete failed')).toBeInTheDocument();
-    expect(setConditions).not.toHaveBeenCalled();
-    expect(onDiagnosisChange).not.toHaveBeenCalled();
   });
 
   test('displays rank selects for multiple conditions', () => {
@@ -275,7 +332,7 @@ describe('ConditionList', () => {
     const show = vi.spyOn(notifications, 'show');
     const setConditions = vi.fn();
     setup({ encounter: undefined as unknown as Encounter, setConditions });
-    expect(screen.getByText('Diagnosis')).toBeInTheDocument();
+    expect(screen.getByText(/^Diagnoses \(/)).toBeInTheDocument();
     await act(() => sleep(0));
     expect(readReference).not.toHaveBeenCalled();
     expect(setConditions).not.toHaveBeenCalled();
@@ -338,7 +395,80 @@ describe('ConditionList', () => {
       ]);
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+    expect(screen.queryByText(/Linked existing diagnosis/)).not.toBeInTheDocument();
   }, 15000);
+
+  test('links the patient existing condition with the same code unchanged', async () => {
+    const setConditions = vi.fn();
+    const onDiagnosisChange = vi.fn();
+    const existing = await medplum.createResource<Condition>({
+      resourceType: 'Condition',
+      subject: { reference: 'Patient/patient-123' },
+      clinicalStatus: { coding: [{ code: 'resolved' }] },
+      abatementDateTime: '2025-01-01',
+      code: { coding: [{ code: 'A00.9', display: 'Cholera, unspecified' }] },
+    });
+    const createSpy = vi.spyOn(medplum, 'createResource');
+    const patchSpy = vi.spyOn(medplum, 'patchResource');
+    mockValueSetExpand(medplum);
+    setup({ conditions: [mockCondition], setConditions, onDiagnosisChange });
+    await submitCholeraDiagnosis(userEvent.setup());
+
+    await waitFor(() => expect(setConditions).toHaveBeenCalled(), { timeout: 10000 });
+    expect(setConditions).toHaveBeenCalledWith([mockCondition, existing]);
+    expect(onDiagnosisChange).toHaveBeenCalledWith([
+      { condition: { reference: 'Condition/condition-123' }, rank: 1 },
+      { condition: { reference: `Condition/${existing.id}` }, rank: 2 },
+    ]);
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(patchSpy).not.toHaveBeenCalled();
+    expect(await screen.findByText('Linked existing diagnosis A00.9 (Resolved)')).toBeInTheDocument();
+  }, 15000);
+
+  test('does not add a diagnosis code already on the encounter', async () => {
+    const setConditions = vi.fn();
+    const onDiagnosisChange = vi.fn();
+    const cholera: WithId<Condition> = { ...mockCondition, code: { coding: [{ code: 'A00.9' }] } };
+    const createSpy = vi.spyOn(medplum, 'createResource');
+    mockValueSetExpand(medplum);
+    setup({ conditions: [cholera], setConditions, onDiagnosisChange });
+    await submitCholeraDiagnosis(userEvent.setup());
+
+    expect(
+      await screen.findByText('This diagnosis is already on the encounter', {}, { timeout: 10000 })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(setConditions).not.toHaveBeenCalled();
+    expect(onDiagnosisChange).not.toHaveBeenCalled();
+  }, 15000);
+
+  test('links an existing patient condition picked from the existing tab', async () => {
+    const user = userEvent.setup();
+    const setConditions = vi.fn();
+    const onDiagnosisChange = vi.fn();
+    medplum = new MockClient({ seedDefaultData: false });
+    const asthma = await medplum.createResource<Condition>({
+      resourceType: 'Condition',
+      subject: { reference: 'Patient/patient-123' },
+      clinicalStatus: { coding: [{ code: 'active' }] },
+      code: { coding: [{ system: 'http://hl7.org/fhir/sid/icd-10-cm', code: 'J45.909', display: 'Asthma' }] },
+    });
+    const createSpy = vi.spyOn(medplum, 'createResource');
+    setup({ conditions: [mockCondition], setConditions, onDiagnosisChange });
+
+    await user.click(screen.getByRole('button', { name: 'Add Diagnosis' }));
+    await user.click(await screen.findByRole('radio', { name: 'J45.909 Asthma' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add Diagnosis' }));
+
+    expect(setConditions).toHaveBeenCalledWith([mockCondition, asthma]);
+    expect(onDiagnosisChange).toHaveBeenCalledWith([
+      { condition: { reference: 'Condition/condition-123' }, rank: 1 },
+      { condition: { reference: `Condition/${asthma.id}` }, rank: 2 },
+    ]);
+    expect(createSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
 
   test('shows an error notification and closes the modal when creating a condition fails', async () => {
     const setConditions = vi.fn();

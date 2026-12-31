@@ -16,8 +16,10 @@ import {
   RiveraImagingHeldSlots,
   SchedulingFixtures,
 } from '../stories/scheduling';
-import type { AppointmentReschedule } from './AppointmentRescheduleForm';
+import type { AppointmentReschedule, AppointmentRescheduleFormProps } from './AppointmentRescheduleForm';
 import { AppointmentRescheduleForm } from './AppointmentRescheduleForm';
+import type { RescheduleDraftOptions } from './useRescheduleDraft';
+import { useRescheduleDraft } from './useRescheduleDraft';
 
 const STORY_FIXTURES = [
   ...SchedulingFixtures,
@@ -77,7 +79,7 @@ export const Basic = (): JSX.Element => {
 
   return (
     <Document>
-      <AppointmentRescheduleForm appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
+      <RescheduleStory appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
     </Document>
   );
 };
@@ -95,7 +97,7 @@ export const PendingVisit = (): JSX.Element => {
 
   return (
     <Document>
-      <AppointmentRescheduleForm appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
+      <RescheduleStory appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
     </Document>
   );
 };
@@ -111,7 +113,7 @@ PendingVisit.decorators = [withFixtures([...PendingHeldSlots, PendingAppointment
  */
 export const NoAvailability = (): JSX.Element => (
   <Document>
-    <AppointmentRescheduleForm appointment={RiveraImagingAppointment} onRescheduled={() => undefined} />
+    <RescheduleStory appointment={RiveraImagingAppointment} onRescheduled={() => undefined} />
   </Document>
 );
 NoAvailability.decorators = [withFindStub({ empty: true })];
@@ -129,6 +131,20 @@ function reportReschedule(
     console.info('Rescheduled', moved.id, `onto ${reschedule.slots.length} slot(s)`);
     setAppointment(moved);
   };
+}
+
+/**
+ * Mounts the form over the draft `useRescheduleDraft` opens on the visit, as a host does.
+ * @param props - The form's props, and whether a time may be typed.
+ * @returns The form.
+ */
+function RescheduleStory(
+  props: Omit<AppointmentRescheduleFormProps, 'defaults' | 'draft'> &
+    Pick<RescheduleDraftOptions, 'canBypassSchedulingRules'>
+): JSX.Element {
+  const { canBypassSchedulingRules, ...formProps } = props;
+  const reschedule = useRescheduleDraft({ appointment: props.appointment, canBypassSchedulingRules });
+  return <AppointmentRescheduleForm {...formProps} {...reschedule} />;
 }
 
 /**
@@ -152,7 +168,7 @@ export const ManualOverride = (): JSX.Element => {
         </Alert>
       )}
       {appointment && (
-        <AppointmentRescheduleForm
+        <RescheduleStory
           appointment={appointment}
           canBypassSchedulingRules
           onRescheduled={(result) => {

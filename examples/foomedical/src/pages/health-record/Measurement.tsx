@@ -119,7 +119,7 @@ export function Measurement(): JSX.Element | null {
           <Table.Tbody>
             {observations.map((obs) => (
               <Table.Tr key={obs.id}>
-                <Table.Td>{formatDateTime(obs.effectiveDateTime as string)}</Table.Td>
+                <Table.Td>{formatDateTime(obs.effectiveDateTime)}</Table.Td>
                 <Table.Td>{formatObservationValue(obs)}</Table.Td>
               </Table.Tr>
             ))}

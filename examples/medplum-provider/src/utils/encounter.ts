@@ -362,7 +362,16 @@ export async function addDiagnosesToEncounter(
   ]);
 }
 
-async function findExistingPatientCondition(
+/**
+ * Finds the patient's existing Condition with the diagnosis code, ignoring entered-in-error and refuted records.
+ * Prefers the most recently updated active, recurrence, or relapse Condition, then the most recently updated of any status.
+ *
+ * @param medplum - The Medplum client.
+ * @param encounter - The encounter whose subject owns the Condition.
+ * @param diagnosis - The diagnosis code to match (first coding).
+ * @returns The matching Condition, or undefined when none exists.
+ */
+export async function findExistingPatientCondition(
   medplum: MedplumClient,
   encounter: Encounter,
   diagnosis: CodeableConcept
@@ -372,16 +381,19 @@ async function findExistingPatientCondition(
     return undefined;
   }
 
-  const matches = await medplum.searchResources(
-    'Condition',
-    {
-      subject: encounter.subject.reference,
-      code: coding.system ? `${coding.system}|${coding.code}` : coding.code,
-    },
-    { cache: 'no-cache' }
+  const query = {
+    subject: encounter.subject.reference,
+    code: coding.system ? `${coding.system}|${coding.code}` : coding.code,
+    'verification-status:not': 'entered-in-error,refuted',
+    _sort: '-_lastUpdated',
+  };
+  return (
+    (await medplum.searchOne(
+      'Condition',
+      { ...query, 'clinical-status': 'active,recurrence,relapse' },
+      { cache: 'no-cache' }
+    )) ?? (await medplum.searchOne('Condition', query, { cache: 'no-cache' }))
   );
-
-  return matches.find((condition) => !condition.verificationStatus?.coding?.some((c) => c.code === 'entered-in-error'));
 }
 
 export function encounterUrl(encounter: WithId<Encounter>): string {
