@@ -557,6 +557,16 @@ describe('FHIRPath functions', () => {
   });
 
   test('replace', () => {
+    for (const substitution of ['$$', '$&', "$'", '$`', '$1']) {
+      expect(
+        functions.replace(
+          context,
+          [toTypedValue('a-b')],
+          new LiteralAtom(toTypedValue('-')),
+          new LiteralAtom(toTypedValue(substitution))
+        )
+      ).toStrictEqual([toTypedValue(`a${substitution}b`)]);
+    }
     expect(
       functions.replace(
         context,
