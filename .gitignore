@@ -39,6 +39,9 @@ tsconfig.build.tsbuildinfo
 # Tarballs
 *.tar.gz
 
+# GeoIP databases (scripts/download-geoip.sh)
+packages/server/geoip/
+
 # Deb files
 *.deb
 
@@ -58,6 +61,7 @@ tsconfig.build.tsbuildinfo
 *.p12
 
 # Agent artifacts
+.docs-run/
 packages/agent/agent.properties
 packages/agent/src/.*-audit.json
 packages/agent/*agent-*-linux*
@@ -112,6 +116,9 @@ playwright/.cache/
 !.claude/skills/
 CLAUDE.md
 AGENTS.md
+# Share root guidance while keeping local instructions in subdirectories ignored.
+!/AGENTS.md
+!/CLAUDE.md
 
 # 0x profiling data
 *.0x

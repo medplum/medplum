@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { MantineProvider } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import type { Questionnaire, QuestionnaireResponse, Reference, Task } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { SAVE_TIMEOUT_MS } from '../../config/constants';
+import { render } from '../../test-utils/render';
 import { TaskInputNote } from './TaskInputNote';
 
 describe('TaskInputNote', () => {
@@ -27,9 +27,7 @@ describe('TaskInputNote', () => {
   ): ReturnType<typeof render> => {
     return render(
       <MedplumProvider medplum={medplum}>
-        <MantineProvider>
-          <TaskInputNote task={task} {...props} />
-        </MantineProvider>
+        <TaskInputNote task={task} {...props} />
       </MedplumProvider>
     );
   };
@@ -226,6 +224,34 @@ describe('TaskInputNote', () => {
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1), debounced);
     expect(updateSpy.mock.calls[0][0]).toMatchObject({ resourceType: 'QuestionnaireResponse', id: 'qr-note' });
     expect(onTaskChange).not.toHaveBeenCalled();
+  });
+
+  test('shows an empty form when switching to another task of the same questionnaire', async () => {
+    await medplum.createResource(questionnaireFixture);
+    await medplum.createResource<QuestionnaireResponse>({
+      resourceType: 'QuestionnaireResponse',
+      id: 'qr-a',
+      status: 'in-progress',
+      questionnaire: 'Questionnaire/q-note',
+      item: [{ linkId: 'q1', answer: [{ valueString: 'Severe: penicillin' }] }],
+    });
+    const taskA: Task = {
+      ...questionnaireTask,
+      id: 'task-a',
+      output: [
+        { type: { text: 'QuestionnaireResponse' }, valueReference: { reference: 'QuestionnaireResponse/qr-a' } },
+      ],
+    };
+
+    const { rerender } = setup(taskA);
+    expect(await screen.findByDisplayValue('Severe: penicillin')).toBeInTheDocument();
+
+    rerender(
+      <MedplumProvider medplum={medplum}>
+        <TaskInputNote task={{ ...questionnaireTask, id: 'task-b' }} />
+      </MedplumProvider>
+    );
+    expect(await screen.findByLabelText('Note Question')).toHaveValue('');
   });
 
   test('shows an error notification when saving the questionnaire response fails', async () => {

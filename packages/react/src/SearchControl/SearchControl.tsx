@@ -27,9 +27,7 @@ import { useMedplum } from '@medplum/react-hooks';
 import {
   IconArrowDown,
   IconArrowUp,
-  IconColumns,
   IconDots,
-  IconFilter,
   IconLibraryPlus,
   IconPlus,
   IconReload,
@@ -41,9 +39,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Container } from '../Container/Container';
 import { Modal } from '../Modal/Modal';
 import { OperationOutcomeAlert } from '../OperationOutcomeAlert/OperationOutcomeAlert';
+import { SearchColumnEditor } from '../SearchColumnEditor/SearchColumnEditor';
 import { SearchExportDialog } from '../SearchExportDialog/SearchExportDialog';
-import { SearchFieldEditor } from '../SearchFieldEditor/SearchFieldEditor';
-import { SearchFilterEditor } from '../SearchFilterEditor/SearchFilterEditor';
+import { SearchFilterPopover } from '../SearchFilterEditor/SearchFilterPopover';
 import { SearchFilterValueDialog } from '../SearchFilterValueDialog/SearchFilterValueDialog';
 import { SearchFilterValueDisplay } from '../SearchFilterValueDisplay/SearchFilterValueDisplay';
 import { SearchPopupMenu } from '../SearchPopupMenu/SearchPopupMenu';
@@ -102,6 +100,8 @@ export interface SearchControlProps {
   readonly hideToolbar?: boolean;
   /** Hides the per-column filter description row under the column headers. */
   readonly hideFilters?: boolean;
+  /** Columns the Columns popover's Reset Default restores; defaults to `id` and `_lastUpdated`. */
+  readonly defaultFields?: readonly string[];
   readonly onLoad?: (e: SearchLoadEvent) => void;
   readonly onChange?: (e: SearchChangeEvent) => void;
   readonly onClick?: (e: SearchClickEvent) => void;
@@ -125,8 +125,6 @@ interface SearchControlState {
   readonly deleteConfirmVisible?: boolean;
   readonly deleting?: boolean;
   readonly dialogOpenTime?: number;
-  readonly fieldEditorVisible: boolean;
-  readonly filterEditorVisible: boolean;
   readonly filterDialogVisible: boolean;
   readonly filterDialogFilter?: Filter;
   readonly filterDialogSearchParam?: SearchParameter;
@@ -154,8 +152,6 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
   const [state, setState] = useState<SearchControlState>({
     selected: {},
     exportDialogVisible: false,
-    fieldEditorVisible: false,
-    filterEditorVisible: false,
     filterDialogVisible: false,
   });
   const [activeRowId, setActiveRowId] = useState<string>();
@@ -338,26 +334,12 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
       {!props.hideToolbar && (
         <Group justify="space-between" pb="md" className={classes.toolbar}>
           <Group gap="xs">
-            <Button
-              className={classes.toolbarButton}
-              size="compact-md"
-              variant="subtle"
-              color="gray"
-              leftSection={<IconColumns size={16} />}
-              onClick={() => setState((s) => ({ ...s, fieldEditorVisible: true, dialogOpenTime: Date.now() }))}
-            >
-              Fields
-            </Button>
-            <Button
-              className={classes.toolbarButton}
-              size="compact-md"
-              variant="subtle"
-              color="gray"
-              leftSection={<IconFilter size={16} />}
-              onClick={() => setState((s) => ({ ...s, filterEditorVisible: true, dialogOpenTime: Date.now() }))}
-            >
-              Filters
-            </Button>
+            <SearchColumnEditor
+              search={memoizedSearch}
+              defaultFields={props.defaultFields}
+              onChange={emitSearchChange}
+            />
+            <SearchFilterPopover search={memoizedSearch} onChange={emitSearchChange} />
             <SearchSortEditor search={memoizedSearch} onChange={emitSearchChange} />
             {lastResult && (
               <Text size="xs" fw={500} c="dimmed" ml={4} data-testid="count-display">
@@ -603,26 +585,6 @@ export function SearchControl(props: SearchControlProps): JSX.Element {
           />
         </Center>
       )}
-      <SearchFieldEditor
-        key={`search-field-editor-${state.dialogOpenTime}`}
-        search={memoizedSearch}
-        visible={state.fieldEditorVisible}
-        onOk={(result) => {
-          emitSearchChange(result);
-          setState((s) => ({ ...s, fieldEditorVisible: false }));
-        }}
-        onCancel={() => setState((s) => ({ ...s, fieldEditorVisible: false }))}
-      />
-      <SearchFilterEditor
-        key={`search-filter-editor-${state.dialogOpenTime}`}
-        search={memoizedSearch}
-        visible={state.filterEditorVisible}
-        onOk={(result) => {
-          emitSearchChange(result);
-          setState((s) => ({ ...s, filterEditorVisible: false }));
-        }}
-        onCancel={() => setState((s) => ({ ...s, filterEditorVisible: false }))}
-      />
       <SearchExportDialog
         key={`search-export-dialog-${state.dialogOpenTime}`}
         visible={state.exportDialogVisible}

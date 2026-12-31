@@ -4,8 +4,9 @@ import { sleep } from '@medplum/core';
 import type { PoolClient, PoolConfig } from 'pg';
 import { Pool } from 'pg';
 import * as semver from 'semver';
-import type { MedplumDatabaseConfig, MedplumDatabaseSslConfig } from './config/types';
+import type { MedplumDatabaseConfig } from './config/types';
 import type { ServerConfig } from './config/utils';
+import { getAllShardsExceptGlobal, GLOBAL_SHARD_ID } from './fhir/sharding';
 import { globalLogger } from './logger';
 import { getPostDeployVersion, getPreDeployVersion } from './migration-sql';
 import {
@@ -15,6 +16,7 @@ import {
   getPreDeployMigration,
 } from './migrations/migration-utils';
 import { getPreDeployMigrationVersions, MigrationVersion } from './migrations/migration-versions';
+import { getConnectionShardId, setConnectionShardId } from './sharding/connection-shard-id';
 import { getServerVersion } from './util/version';
 
 export const DatabaseMode = {
@@ -23,19 +25,31 @@ export const DatabaseMode = {
 } as const;
 export type DatabaseMode = (typeof DatabaseMode)[keyof typeof DatabaseMode];
 
-let pool: Pool | undefined;
-let readonlyPool: Pool | undefined;
+type ShardPools = { pool: Pool | undefined; readonlyPool: Pool | undefined };
+const globalPools: ShardPools = { pool: undefined, readonlyPool: undefined };
+const shardPools: Record<string, ShardPools> = {};
 
-export function getDatabasePool(mode: DatabaseMode): Pool {
-  if (!pool) {
-    throw new Error('Database not setup');
+export function getDatabasePool(mode: DatabaseMode, shardId: string): Pool {
+  let pools: ShardPools | undefined;
+  if (shardId === GLOBAL_SHARD_ID) {
+    pools = globalPools;
+  } else if (Object.hasOwn(shardPools, shardId)) {
+    pools = shardPools[shardId];
   }
 
-  if (mode === DatabaseMode.READER && readonlyPool) {
-    return readonlyPool;
+  if (!pools?.pool) {
+    if (shardId === GLOBAL_SHARD_ID) {
+      throw new Error('Database not setup');
+    } else {
+      throw new Error(`Database not set up for shard ${shardId}`);
+    }
   }
 
-  return pool;
+  if (mode === DatabaseMode.READER && pools.readonlyPool) {
+    return pools.readonlyPool;
+  }
+
+  return pools.pool;
 }
 
 export const locks = {
@@ -43,23 +57,49 @@ export const locks = {
 };
 
 export async function initDatabase(serverConfig: ServerConfig): Promise<void> {
-  pool = await initPool(serverConfig.database, serverConfig.databaseProxyEndpoint);
-
-  if (serverConfig.database.runMigrations !== false) {
-    await runMigrations(pool);
+  globalPools.pool = initPool(GLOBAL_SHARD_ID, serverConfig.database);
+  if (serverConfig.readonlyDatabase) {
+    globalPools.readonlyPool = initPool(GLOBAL_SHARD_ID, serverConfig.readonlyDatabase);
   }
 
-  if (serverConfig.readonlyDatabase) {
-    readonlyPool = await initPool(serverConfig.readonlyDatabase, serverConfig.readonlyDatabaseProxyEndpoint);
+  const migrationPools: [shardId: string, pools: Pool][] = [];
+  if (serverConfig.database.runMigrations !== false) {
+    migrationPools.push([GLOBAL_SHARD_ID, globalPools.pool]);
+  }
+
+  for (const shardConfig of getAllShardsExceptGlobal()) {
+    const shardPool = initPool(shardConfig.id, shardConfig.database);
+    const readonlyShardPool = shardConfig.readonlyDatabase && initPool(shardConfig.id, shardConfig.readonlyDatabase);
+
+    shardPools[shardConfig.id] = {
+      pool: shardPool,
+      readonlyPool: readonlyShardPool,
+    };
+
+    if (shardConfig.database.runMigrations !== false) {
+      migrationPools.push([shardConfig.id, shardPool]);
+    }
+  }
+
+  // use allSettled to not interrupt the migration process for other shards if one fails
+  const migrationResults = await Promise.allSettled(
+    migrationPools.map(([shardId, pool]) => runMigrations(shardId, pool))
+  );
+  let migrationReasonToThrow: unknown;
+  for (const result of migrationResults) {
+    if (result.status === 'rejected') {
+      globalLogger.error('Database pre-deploy migration error', { reason: result.reason });
+      // arbitrarily choose the first rejection reason to throw later
+      migrationReasonToThrow ??= result.reason;
+    }
+  }
+  if (migrationReasonToThrow) {
+    throw migrationReasonToThrow;
   }
 }
 
-function initPoolConfig(
-  config: MedplumDatabaseConfig,
-  proxyEndpoint: string | undefined,
-  applicationName = 'medplum-server'
-): PoolConfig {
-  const poolConfig: PoolConfig = {
+function initPoolConfig(config: MedplumDatabaseConfig, applicationName = 'medplum-server'): PoolConfig {
+  return {
     host: config.host,
     port: config.port,
     database: config.dbname,
@@ -76,25 +116,24 @@ function initPoolConfig(
       ? undefined
       : `-c statement_timeout=${config.queryTimeout ?? DEFAULT_STATEMENT_TIMEOUT} -c default_transaction_isolation=${DEFAULT_TRANSACTION_ISOLATION} -c idle_in_transaction_session_timeout=${DEFAULT_IDLE_IN_TRANSACTION_SESSION_TIMEOUT}`,
   };
-
-  if (proxyEndpoint) {
-    poolConfig.host = proxyEndpoint;
-    // require SSL when using a proxy endpoint
-    poolConfig.ssl = typeof poolConfig.ssl === 'object' ? poolConfig.ssl : {};
-    (poolConfig.ssl as MedplumDatabaseSslConfig).require = true;
-  }
-
-  return poolConfig;
 }
 
-async function initPool(config: MedplumDatabaseConfig, proxyEndpoint: string | undefined): Promise<Pool> {
-  const poolConfig = initPoolConfig(config, proxyEndpoint);
+function logDatabaseConnectionError(err: Error): void {
+  globalLogger.error('Database connection error', err);
+}
 
-  const pool = new Pool(poolConfig);
+function initPool(shardId: string, config: MedplumDatabaseConfig): Pool {
+  const pool = new Pool(initPoolConfig(config));
+  setConnectionShardId(pool, shardId);
+  // 'connect' fires once per new client, before it is handed out by either connect() or query()
+  pool.on('connect', (client) => setConnectionShardId(client, shardId));
 
-  pool.on('error', (err) => {
-    globalLogger.error('Database connection error', err);
-  });
+  // pg-pool removes its idle error listener while a client is checked out, so attach one for the
+  // checkout window to prevent socket errors (e.g. ECONNRESET) from becoming uncaught exceptions.
+  pool.on('acquire', (client) => client.on('error', logDatabaseConnectionError));
+  pool.on('release', (_err, client) => client.off('error', logDatabaseConnectionError));
+
+  pool.on('error', logDatabaseConnectionError);
 
   return pool;
 }
@@ -125,30 +164,68 @@ export function getDefaultStatementTimeout(config: MedplumDatabaseConfig): numbe
   return config.queryTimeout ?? DEFAULT_STATEMENT_TIMEOUT;
 }
 
+/**
+ * Closes every database pool. A pool that fails to close is logged rather than thrown, so the
+ * remaining pools (and the rest of shutdown) still get closed.
+ */
 export async function closeDatabase(): Promise<void> {
-  if (pool) {
-    await pool.end();
-    pool = undefined;
+  async function closePool(shardId: string, pools: ShardPools, key: keyof ShardPools): Promise<void> {
+    const pool = pools[key];
+    if (!pool) {
+      return;
+    }
+    // Clear before ending: pg rejects a second end() on the same pool, so a failed pool cannot be retried
+    pools[key] = undefined;
+    const poolStats = {
+      shardId,
+      pool: key,
+      totalCount: pool.totalCount,
+      idleCount: pool.idleCount,
+      waitingCount: pool.waitingCount,
+    };
+    globalLogger.info('Closing database pool', poolStats);
+    try {
+      await pool.end();
+    } catch (err: unknown) {
+      globalLogger.error('Error closing database pool', { ...poolStats, err });
+    }
   }
 
-  if (readonlyPool) {
-    await readonlyPool.end();
-    readonlyPool = undefined;
-  }
+  const allPools: [shardId: string, pools: ShardPools][] = [
+    [GLOBAL_SHARD_ID, globalPools],
+    ...Object.entries(shardPools),
+  ];
+  await Promise.allSettled(
+    allPools.flatMap(([shardId, pools]) => [
+      closePool(shardId, pools, 'pool'),
+      closePool(shardId, pools, 'readonlyPool'),
+    ])
+  );
 }
 
-async function runMigrations(pool: Pool): Promise<void> {
+/**
+ * Runs pre-deploy migrations against a single shard's database.
+ *
+ * The migration lock ID is intentionally the same constant for every shard: Postgres scopes advisory
+ * locks to the current database, so shards in separate databases never contend, while two configs that
+ * point at the same database (or servers mid-deploy) still serialize against each other.
+ *
+ * @param shardId - The shard being migrated; used for logging.
+ * @param pool - The writer pool for the shard.
+ * @returns A promise that resolves when the migrations have completed successfully.
+ */
+async function runMigrations(shardId: string, pool: Pool): Promise<void> {
   return withPoolClient(async (client) => {
     let hasLock = false;
     try {
       hasLock = await acquireAdvisoryLock(client, locks.migration);
       if (!hasLock) {
-        throw new Error('Failed to acquire migration lock');
+        throw new Error(`Failed to acquire migration lock for shard ${shardId}`);
       }
       await client.query(`SET statement_timeout TO 0`); // Disable timeout for migrations AFTER getting lock
       await migrate(client);
-    } catch (err: any) {
-      globalLogger.error('Database schema migration error', err);
+    } catch (err: unknown) {
+      globalLogger.error('Database schema migration error', { shardId, err });
       throw err;
     } finally {
       if (hasLock) {
@@ -261,7 +338,11 @@ async function runAllPendingPreDeployMigrations(client: PoolClient, currentVersi
     if (migration) {
       const start = Date.now();
       await migration.run(client);
-      globalLogger.info('Database pre-deploy migration', { version: `v${i}`, duration: `${Date.now() - start} ms` });
+      globalLogger.info('Database pre-deploy migration', {
+        shardId: getConnectionShardId(client),
+        version: `v${i}`,
+        duration: `${Date.now() - start} ms`,
+      });
       await client.query('UPDATE "DatabaseMigration" SET "version"=$1 WHERE "id" = 1', [i]);
     }
   }
@@ -274,20 +355,21 @@ async function runAllPendingPreDeployMigrations(client: PoolClient, currentVersi
  * to the pool. {@link closeDatabase} later ends the pools completely.
  */
 export function prepareDatabasePoolsForShutdown(): void {
-  try {
-    if (pool) {
-      preparePoolForShutdown(pool, DatabaseMode.WRITER);
+  function preparePool(pool: Pool | undefined, mode: DatabaseMode, shardId: string): void {
+    try {
+      if (pool) {
+        preparePoolForShutdown(pool, mode);
+      }
+    } catch (err) {
+      globalLogger.error('Error purging idle pool connections', { err, shardId });
     }
-  } catch (err) {
-    globalLogger.error('Error purging idle pool connections', { err });
   }
 
-  try {
-    if (readonlyPool) {
-      preparePoolForShutdown(readonlyPool, DatabaseMode.READER);
-    }
-  } catch (err) {
-    globalLogger.error('Error purging idle pool connections', { err });
+  preparePool(globalPools.pool, DatabaseMode.WRITER, GLOBAL_SHARD_ID);
+  preparePool(globalPools.readonlyPool, DatabaseMode.READER, GLOBAL_SHARD_ID);
+  for (const [shardId, pools] of Object.entries(shardPools)) {
+    preparePool(pools.pool, DatabaseMode.WRITER, shardId);
+    preparePool(pools.readonlyPool, DatabaseMode.READER, shardId);
   }
 }
 

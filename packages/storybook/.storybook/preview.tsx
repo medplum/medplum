@@ -1,4 +1,4 @@
-import { MantineProvider, useMantineColorScheme } from '@mantine/core';
+import { MantineProvider } from '@mantine/core';
 import '@mantine/core/styles.css';
 import { Notifications } from '@mantine/notifications';
 import '@mantine/notifications/styles.css';
@@ -7,11 +7,9 @@ import { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react-hooks';
 import '@medplum/react/styles.css';
 import type { Decorator } from '@storybook/react';
-import { DARK_MODE_EVENT_NAME } from '@vueless/storybook-dark-mode';
-import { useEffect } from 'react';
 import { BrowserRouter } from 'react-router';
 import { useFakeTimers } from 'sinon';
-import { addons } from 'storybook/preview-api';
+import { useMemo } from 'storybook/preview-api';
 import { withSchedulingHeader } from '../src/decorators';
 import { themePresetMap, themePresets } from './themes';
 
@@ -34,16 +32,24 @@ export const parameters = {
   },
 };
 
+export const initialGlobals = {
+  theme: 'medplumDefault',
+  colorScheme: 'light',
+};
+
 export const globalTypes = {
   theme: {
     name: 'Theme',
     description: 'Mantine theme preset',
-    defaultValue: 'medplumDefault',
     toolbar: {
       icon: 'paintbrush',
       items: themePresets.map((preset) => ({ value: preset.id, title: preset.name })),
       dynamicTitle: true,
     },
+  },
+  colorScheme: {
+    name: 'Color scheme',
+    description: 'Mantine color scheme, toggled by the tool registered in manager.tsx',
   },
 };
 
@@ -59,39 +65,27 @@ medplum.get('/').then(() => {
   clock.restore();
 });
 
-function ColorSchemeWrapper({ children }: { children: React.ReactNode }) {
-  const { setColorScheme } = useMantineColorScheme();
-  useEffect(() => {
-    const channel = addons.getChannel();
-    const handleDarkMode = (darkMode: boolean): void => {
-      setColorScheme(darkMode ? 'dark' : 'light');
-    };
-    channel.on(DARK_MODE_EVENT_NAME, handleDarkMode);
-    return () => channel.off(DARK_MODE_EVENT_NAME, handleDarkMode);
-  }, [setColorScheme]);
-  return <>{children}</>;
-}
-
 export const decorators: Decorator[] = [
   withSchedulingHeader,
-  (Story, ctx) => (
-    <BrowserRouter>
-      <MedplumProvider
-        medplum={ctx.parameters.skipDefaultSeeding ? new MockClient({ seedDefaultData: false }) : medplum}
-      >
-        <Story />
-      </MedplumProvider>
-    </BrowserRouter>
-  ),
-  (Story) => (
-    <ColorSchemeWrapper>
-      <Story />
-    </ColorSchemeWrapper>
-  ),
-  (Story, context: { globals: { theme?: string } }) => {
+  (Story, ctx) => {
+    // Kept for the story's lifetime: a client made per render would come back empty
+    // every time a control changed, with whatever the story had stored gone.
+    const client = useMemo(
+      () => (ctx.parameters.skipDefaultSeeding ? new MockClient({ seedDefaultData: false }) : medplum),
+      [ctx.parameters.skipDefaultSeeding]
+    );
+    return (
+      <BrowserRouter>
+        <MedplumProvider medplum={client}>
+          <Story />
+        </MedplumProvider>
+      </BrowserRouter>
+    );
+  },
+  (Story, context: { globals: { theme?: string; colorScheme?: 'light' | 'dark' } }) => {
     const selectedTheme = themePresetMap[context.globals.theme ?? 'medplumDefault'] ?? themePresetMap.medplumDefault;
     return (
-      <MantineProvider theme={selectedTheme}>
+      <MantineProvider theme={selectedTheme} forceColorScheme={context.globals.colorScheme ?? 'light'}>
         <Notifications />
         <Story />
       </MantineProvider>

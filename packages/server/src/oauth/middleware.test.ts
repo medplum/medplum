@@ -75,10 +75,40 @@ describe('Auth middleware', () => {
     expect(res).toHaveStatus(401);
   });
 
+  test('Inactive project', async () => {
+    const { project, client, accessToken } = await createTestProject({ withClient: true, withAccessToken: true });
+    const bearer = 'Bearer ' + accessToken;
+    const basic = 'Basic ' + Buffer.from(client.id + ':' + client.secret).toString('base64');
+
+    await withTestContext(() => systemRepo.updateResource({ ...project, active: false }));
+    for (const auth of [bearer, basic]) {
+      const res = await request(app).get('/fhir/R4/Patient').set('Authorization', auth);
+      expect(res).toHaveStatus(401);
+    }
+
+    // Existing tokens work again once the project is reactivated
+    await withTestContext(() => systemRepo.updateResource({ ...project, active: true }));
+    const res = await request(app).get('/fhir/R4/Patient').set('Authorization', bearer);
+    expect(res).toHaveStatus(200);
+  });
+
   test('No auth header', async () => {
     const res = await request(app).get('/fhir/R4/Patient');
-    expect(res.header['www-authenticate']).toBe(`Bearer realm="${getConfig().baseUrl}"`);
+    expect(res.header['www-authenticate']).toBe(
+      `Bearer realm="${getConfig().baseUrl}", resource_metadata="${getConfig().baseUrl}.well-known/oauth-protected-resource/fhir/R4/Patient"`
+    );
     expect(res).toHaveStatus(401);
+  });
+
+  test('No auth header on project-scoped URL', async () => {
+    const { baseUrl } = getConfig();
+    const projectId = randomUUID();
+    const expected = `Bearer realm="${baseUrl}", resource_metadata="${baseUrl}projects/${projectId}/.well-known/oauth-protected-resource/fhir/R4/Patient"`;
+    for (const prefix of ['', '/api']) {
+      const res = await request(app).get(`${prefix}/projects/${projectId}/fhir/R4/Patient?_count=1`);
+      expect(res).toHaveStatus(401);
+      expect(res.header['www-authenticate']).toBe(expected);
+    }
   });
 
   test('No auth header with magic param', async () => {
@@ -100,7 +130,14 @@ describe('Auth middleware', () => {
   test('Invalid bearer token', async () => {
     const res = await request(app).get('/fhir/R4/Patient').set('Authorization', 'Bearer foo');
     expect(res).toHaveStatus(401);
-    expect(res.header['www-authenticate']).toBe(`Bearer realm="${getConfig().baseUrl}"`);
+    expect(res.header['www-authenticate']).toBe(
+      `Bearer realm="${getConfig().baseUrl}", resource_metadata="${getConfig().baseUrl}.well-known/oauth-protected-resource/fhir/R4/Patient"`
+    );
+  });
+
+  test('Bearer token with invalid JSON payload', async () => {
+    const res = await request(app).get('/fhir/R4/Patient').set('Authorization', 'Bearer eyJhbGciOiJIUzI1NiJ9.dWk.sig');
+    expect(res).toHaveStatus(401);
   });
 
   test('Basic auth empty string', async () => {

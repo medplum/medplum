@@ -15,7 +15,7 @@ export interface PatientHeaderProps {
 }
 
 export function PatientHeader(props: PatientHeaderProps): JSX.Element | null {
-  const patient = useResource(props.patient);
+  const [patient] = useResource(props.patient);
   if (!patient) {
     return null;
   }

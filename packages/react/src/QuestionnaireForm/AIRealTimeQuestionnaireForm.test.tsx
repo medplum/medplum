@@ -230,11 +230,11 @@ describe('AIRealTimeQuestionnaireForm', () => {
     expect(onTranscript).toHaveBeenCalledWith('hello world', 'hello world');
   });
 
-  test('Accumulates multiple transcript chunks before flushing', async () => {
+  test('Accumulates multiple transcript chunks while the user is speaking', async () => {
     const onTranscript = vi.fn();
     await setup({ onTranscript });
     await act(async () => {
-      whisper.setStatus('listening');
+      whisper.setStatus('speech_started');
     });
     await act(async () => {
       whisper.emitTranscript('hello');
@@ -308,7 +308,7 @@ describe('AIRealTimeQuestionnaireForm', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Start Dictation' }));
     });
     await act(async () => {
-      whisper.setStatus('listening');
+      whisper.setStatus('speech_started');
     });
     await act(async () => {
       whisper.emitTranscript('final words');
@@ -319,10 +319,45 @@ describe('AIRealTimeQuestionnaireForm', () => {
     await act(async () => {});
 
     expect(stopMock).toHaveBeenCalledTimes(1);
-    expect(executeBotSpy).toHaveBeenCalledTimes(1);
-    expect(executeBotSpy.mock.calls[0][1].parameter.find((p: any) => p.name === 'transcript').valueString).toBe(
+    expect(executeBotSpy).toHaveBeenCalledTimes(2);
+    expect(executeBotSpy.mock.calls[0][1].parameter).toEqual([
+      { name: 'warmup', valueBoolean: true },
+      { name: 'questionnaire', valueString: JSON.stringify(sampleQuestionnaire) },
+    ]);
+    expect(executeBotSpy.mock.calls[1][1].parameter.find((p: any) => p.name === 'transcript').valueString).toBe(
       'final words'
     );
+  });
+
+  test('Flushes as soon as the transcript arrives after speech stops', async () => {
+    const { executeBotSpy } = await setup();
+    executeBotSpy.mockResolvedValue(buildBotResponse({ resourceType: 'QuestionnaireResponse', status: 'in-progress' }));
+
+    await act(async () => {
+      whisper.setStatus('speech_started');
+    });
+    await act(async () => {
+      whisper.setStatus('speech_stopped');
+    });
+    await act(async () => {
+      whisper.emitTranscript('my name is Homer');
+    });
+
+    expect(executeBotSpy).toHaveBeenCalledTimes(1);
+    expect(executeBotSpy.mock.calls[0][1].parameter.find((p: any) => p.name === 'transcript').valueString).toBe(
+      'my name is Homer'
+    );
+  });
+
+  test('Warmup failure does not block dictation', async () => {
+    const { executeBotSpy } = await setup();
+    executeBotSpy.mockRejectedValueOnce(new Error('cold'));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start Dictation' }));
+    });
+
+    expect(startMock).toHaveBeenCalledTimes(1);
   });
 
   test('Does not execute the bot when there is no transcript', async () => {

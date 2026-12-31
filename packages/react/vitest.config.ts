@@ -3,7 +3,6 @@
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
-import { medplumAliases } from '../../aliases.mjs';
 
 export default defineConfig({
   plugins: [
@@ -25,16 +24,18 @@ export default defineConfig({
     },
   ],
   resolve: {
-    alias: {
-      ...medplumAliases,
-      signature_pad: resolve(import.meta.dirname, 'src/test-mocks/signature_pad.ts'),
-    },
+    alias: [
+      { find: /^@medplum\/([\w-]+)$/, replacement: resolve(import.meta.dirname, '../$1/src') },
+      { find: 'signature_pad', replacement: resolve(import.meta.dirname, 'src/test-mocks/signature_pad.ts') },
+    ],
   },
   test: {
     name: '@medplum/react',
-    maxWorkers: process.env.TEST_MAX_WORKERS ?? '50%',
+    maxWorkers: process.env.TEST_MAX_WORKERS ?? '75%',
     globals: true,
     environment: 'jsdom',
+    // Node 26 defines a localStorage global that hides jsdom's (vitest#10867); remove with Vitest 5 (#11478)
+    execArgv: ['--no-experimental-webstorage'],
     environmentOptions: {
       jsdom: {
         /* Base URL for relative links and window.location in component tests. */

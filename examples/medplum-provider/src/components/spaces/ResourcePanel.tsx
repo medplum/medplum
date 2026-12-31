@@ -5,6 +5,8 @@ import type { Patient, Reference, Resource } from '@medplum/fhirtypes';
 import {
   createPharmaciesSection,
   getDefaultSections,
+  LabOrderDetails,
+  LabResultDetails,
   PatientSummary,
   ResourceTable,
   useResource,
@@ -12,8 +14,6 @@ import {
 import type { JSX } from 'react';
 import { usePatientActionsMenu } from '../../pages/patient/usePatientActionsMenu';
 import { EncounterChart } from '../encounter/EncounterChart';
-import { LabOrderDetails } from '../labs/LabOrderDetails';
-import { LabResultDetails } from '../labs/LabResultDetails';
 import { usePharmacyDialog } from '../pharmacy/usePharmacyDialog';
 import { TaskDetailPanel } from '../tasks/TaskDetailPanel';
 
@@ -23,7 +23,7 @@ interface ResourcePanelProps<T extends Resource = Resource> {
 
 export function ResourcePanel<T extends Resource = Resource>(props: ResourcePanelProps<T>): JSX.Element | null {
   const { resource } = props;
-  const displayResource = useResource(resource);
+  const [displayResource] = useResource(resource);
   const PharmacyDialogComponent = usePharmacyDialog();
   const patientForActions = displayResource?.resourceType === 'Patient' ? (displayResource as Patient) : undefined;
   const { headerMenuItems, actionsModals, openEditModal } = usePatientActionsMenu(patientForActions);

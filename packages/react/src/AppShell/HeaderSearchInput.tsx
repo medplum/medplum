@@ -43,7 +43,7 @@ export function HeaderSearchInput(props: HeaderSearchInputProps): JSX.Element {
     async (input: string, signal: AbortSignal): Promise<HeaderSearchTypes[]> => {
       const query = buildGraphQLQuery(input);
       const options = { signal };
-      const response = (await medplum.graphql(query, undefined, undefined, options)) as SearchGraphQLResponse;
+      const response = await medplum.graphql<SearchGraphQLResponse>(query, undefined, undefined, options);
       return getResourcesFromResponse(response, input);
     },
     [medplum]

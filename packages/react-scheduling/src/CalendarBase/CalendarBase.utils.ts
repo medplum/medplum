@@ -3,8 +3,12 @@
 import type { BusinessHoursInput } from '@fullcalendar/react';
 import { EMPTY, getReferenceString } from '@medplum/core';
 import type { Appointment, HealthcareServiceAvailableTime, Slot } from '@medplum/fhirtypes';
+import type { DateTimeRange } from '../types';
 
 const DayIndexer = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+/** How long one row of the time grid runs, which is also what a click on the grid selects. */
+export const SLOT_DURATION_MINUTES = 30;
 
 export function availableTimeToBusinessHoursEntry(availableTime: HealthcareServiceAvailableTime): BusinessHoursInput[] {
   const startTime = availableTime.allDay ? '00:00:00' : availableTime.availableStartTime;
@@ -65,5 +69,46 @@ export function filterBookedSlots(slots: Slot[], appointments: Appointment[]): S
       }
     }
     return true;
+  });
+}
+
+/**
+ * Checks whether a time range overlaps at least one of the others. Back-to-back ranges don't overlap: 9:00–10:00
+ * and 10:00–11:00, for example.
+ * @param range - The range to check.
+ * @param others - The ranges to check it against.
+ * @returns True if it overlaps any of them; false if it overlaps none, or there are none.
+ */
+export function overlapsAny(range: DateTimeRange, others: readonly DateTimeRange[]): boolean {
+  return others.some((other) => range.start < other.end && other.start < range.end);
+}
+
+/**
+ * Finds the row of the time grid holding an instant, which is what a click there selects.
+ * @param instant - The instant, on a whole minute.
+ * @returns The row's start and end.
+ */
+export function getGridRow(instant: Date): DateTimeRange {
+  // Counted back from the instant rather than set by the clock, which reads the same twice when it goes back an hour.
+  const start = instant.getTime() - (instant.getMinutes() % SLOT_DURATION_MINUTES) * 60_000;
+  return { start: new Date(start), end: new Date(start + SLOT_DURATION_MINUTES * 60_000) };
+}
+
+/**
+ * Cuts ranges at each local midnight they cross, into one piece per day.
+ * @param ranges - The ranges to cut.
+ * @returns The pieces, in order.
+ */
+export function splitAtMidnight(ranges: readonly DateTimeRange[]): DateTimeRange[] {
+  return ranges.flatMap(({ start, end }) => {
+    const pieces: DateTimeRange[] = [];
+    let pieceStart = start;
+    while (pieceStart < end) {
+      const midnight = new Date(pieceStart.getFullYear(), pieceStart.getMonth(), pieceStart.getDate() + 1);
+      const pieceEnd = midnight < end ? midnight : end;
+      pieces.push({ start: pieceStart, end: pieceEnd });
+      pieceStart = pieceEnd;
+    }
+    return pieces;
   });
 }

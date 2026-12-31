@@ -3,17 +3,19 @@
 import { getStatus, OperationOutcomeError } from '@medplum/core';
 import type { Bot, ProjectMembership } from '@medplum/fhirtypes';
 import { json } from 'body-parser';
-import type { ErrorRequestHandler } from 'express';
+import type { ErrorRequestHandler, Response } from 'express';
 import express from 'express';
 import request from 'supertest';
 import { vi } from 'vitest';
 import * as bots from '../bots/execute';
 import { buildLambdaPayload } from '../cloud/aws/execute';
 import { loadTestConfig } from '../config/loader';
+import * as accesspolicy from '../fhir/accesspolicy';
 import * as repo from '../fhir/repo';
+import { setRawBody } from '../response-locals';
 import { webhookHandler } from './routes';
 
-const bot: Bot = { resourceType: 'Bot', id: 'test-bot', publicWebhook: true };
+const bot: Bot = { resourceType: 'Bot', id: 'test-bot', meta: { project: 'test-project' }, publicWebhook: true };
 const membership: ProjectMembership = {
   resourceType: 'ProjectMembership',
   project: { reference: 'Project/test-project' },
@@ -26,8 +28,8 @@ app.use(
   json({
     type: 'application/json',
     limit: '10mb',
-    verify: (req, _res, buf) => {
-      (req as any).rawBody = buf;
+    verify: (_req, res, buf) => {
+      setRawBody(res as Response, buf);
     },
   })
 );
@@ -46,9 +48,10 @@ beforeEach(() => {
   vi.spyOn(repo, 'getGlobalSystemRepo').mockReturnValue({
     readResource: vi.fn().mockResolvedValue(membership),
   } as unknown as repo.SystemRepository);
-  vi.spyOn(repo, 'getProjectSystemRepo').mockResolvedValue({
-    readReference: vi.fn().mockResolvedValue(bot),
-  } as unknown as repo.SystemRepository);
+  vi.spyOn(accesspolicy, 'getRepoForProject').mockResolvedValue({
+    readCompleteResource: vi.fn().mockResolvedValue(bot),
+    [Symbol.dispose]: vi.fn(),
+  } as unknown as repo.Repository);
   vi.spyOn(bots, 'executeBot').mockImplementation(async ({ input }) => ({
     success: true,
     logResult: '',

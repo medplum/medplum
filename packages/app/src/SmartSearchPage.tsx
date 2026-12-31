@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import { locationUtils } from '@medplum/core';
 import type { FhirPathTableField } from '@medplum/react';
 import { MemoizedFhirPathTable } from '@medplum/react';
 import type { JSX } from 'react';
@@ -31,7 +32,7 @@ export function SmartSearchPage(): JSX.Element | null {
       query={query}
       fields={fields}
       onClick={(e) => navigate(`/${resourceType}/${e.resource.id}`)?.catch(console.error)}
-      onAuxClick={(e) => window.open(`/${resourceType}/${e.resource.id}`, '_blank')}
+      onAuxClick={(e) => locationUtils.openInNewTab(`/${resourceType}/${e.resource.id}`)}
       onBulk={(ids: string[]) => {
         navigate(`/bulk/${resourceType}?ids=${ids.join(',')}`)?.catch(console.error);
       }}

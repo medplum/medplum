@@ -1,11 +1,20 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { allOk, badRequest, isResourceType, normalizeErrorString, resolveId } from '@medplum/core';
+import {
+  allOk,
+  badRequest,
+  forbidden,
+  getWebSocketUrl,
+  isResourceType,
+  normalizeErrorString,
+  resolveId,
+} from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
 import type { OperationDefinition, Subscription } from '@medplum/fhirtypes';
 import { getConfig } from '../../config/loader';
 import { getAuthenticatedContext } from '../../context';
 import { generateAccessToken } from '../../oauth/keys';
+import { getProjectScopedUrl, isProjectAllowedByUrl } from '../../util/url';
 import { buildOutputParameters } from './utils/parameters';
 
 const ONE_HOUR = 60 * 60 * 1000;
@@ -14,6 +23,16 @@ export type AdditionalWsBindingClaims = {
   subscription_id: string;
   membership_id: string;
 };
+
+/**
+ * Returns the audience of WebSocket binding tokens, which is the WebSocket subscriptions endpoint.
+ * General access tokens are audienced to the issuer, so binding tokens are rejected everywhere else.
+ * @param requestUrl - The URL of the incoming request, whose project scope the endpoint shares.
+ * @returns The WebSocket subscriptions URL.
+ */
+export function getWsBindingTokenAudience(requestUrl = ''): string {
+  return getWebSocketUrl(getProjectScopedUrl(requestUrl, getConfig().baseUrl), 'ws/subscriptions-r4');
+}
 
 // Source (for backport version): https://build.fhir.org/ig/HL7/fhir-subscription-backport-ig/OperationDefinition-backport-subscription-get-ws-binding-token.json.html
 // R5 definition: https://build.fhir.org/operation-subscription-get-ws-binding-token.json.html
@@ -140,8 +159,12 @@ const operation: OperationDefinition = {
  * @returns The FHIR response.
  */
 export async function getWsBindingTokenHandler(req: FhirRequest): Promise<FhirResponse> {
-  const { login, profile, repo, project, membership } = getAuthenticatedContext();
-  const { baseUrl } = getConfig();
+  const { authState, login, profile, repo, project, membership, requestUrl } = getAuthenticatedContext();
+
+  // The token is issued for the caller's own login, which cannot represent an On-Behalf-Of member
+  if (authState.onBehalfOfMembership) {
+    return [forbidden];
+  }
 
   if (!project.features?.includes('websocket-subscriptions')) {
     return [badRequest('WebSocket subscriptions not enabled for current project')];
@@ -157,9 +180,16 @@ export async function getWsBindingTokenHandler(req: FhirRequest): Promise<FhirRe
 
   let subscription: Subscription;
   try {
-    subscription = await repo.readResource<Subscription>('Subscription', subscriptionId);
+    // Extended mode for meta.project
+    const extendedRepo = repo.withOverrideConfig({ extendedMode: true });
+    subscription = await extendedRepo.readResource<Subscription>('Subscription', subscriptionId);
   } catch (err: unknown) {
     return [badRequest(`Error reading subscription: ${normalizeErrorString(err)}`)];
+  }
+
+  // A project-scoped WebSocket URL refuses to bind a subscription of another project, such as a linked one
+  if (!isProjectAllowedByUrl(requestUrl, subscription.meta?.project)) {
+    return [forbidden];
   }
 
   if (subscription.channel?.type !== 'websocket') {
@@ -180,6 +210,7 @@ export async function getWsBindingTokenHandler(req: FhirRequest): Promise<FhirRe
     ];
   }
 
+  const webSocketUrl = getWsBindingTokenAudience(requestUrl);
   const token = await generateAccessToken(
     {
       client_id: clientId,
@@ -188,6 +219,7 @@ export async function getWsBindingTokenHandler(req: FhirRequest): Promise<FhirRe
       username: userId,
       scope: login.scope as string,
       profile: profile.reference as string,
+      aud: webSocketUrl,
     },
     {
       additionalClaims: {
@@ -202,7 +234,7 @@ export async function getWsBindingTokenHandler(req: FhirRequest): Promise<FhirRe
     token,
     expiration: new Date(Date.now() + ONE_HOUR).toISOString(),
     subscription: subscriptionId,
-    'websocket-url': `${baseUrl.replace('http://', 'ws://').replace('https://', 'wss://')}ws/subscriptions-r4`,
+    'websocket-url': webSocketUrl,
   };
 
   return [allOk, buildOutputParameters(operation, output)];

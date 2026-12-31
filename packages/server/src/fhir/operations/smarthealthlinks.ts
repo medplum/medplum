@@ -5,13 +5,16 @@ import type {
   ResolveSmartHealthLinkParams,
   SmartHealthLinkManifestFile,
   SmartHealthLinkPayload,
+  WithId,
 } from '@medplum/core';
 import {
+  AccessPolicyInteraction,
   allOk,
   badRequest,
   concatUrls,
   ContentType,
   encodeSmartHealthLink,
+  forbidden,
   getSmartHealthLinkId,
   isGone,
   isNotFound,
@@ -46,6 +49,14 @@ import { buildOutputParameters, parseInputParameters } from './utils/parameters'
 
 const EXTERNAL_SMART_HEALTH_LINK_FETCH_TIMEOUT_MS = 5000;
 const MAX_EXTERNAL_SMART_HEALTH_LINK_PAYLOAD_BYTES = 10 * 1024 * 1024;
+
+// The SHL spec requires a lifetime limit on incorrect passcodes; reaching it revokes the link
+export const SMART_HEALTH_LINK_PASSCODE_ATTEMPT_LIMIT = 10;
+
+interface SmartHealthLinkValidationError {
+  error: string;
+  remainingAttempts?: number;
+}
 
 interface ResolvedSmartHealthLink {
   manifest?: Record<string, unknown>;
@@ -123,14 +134,6 @@ export async function generateSmartHealthLinkHandler(req: FhirRequest): Promise<
       throw new OperationOutcomeError(badRequest('Passcode is not supported for direct SMART Health Links'));
     }
   }
-  const bundle = await getPatientEverything(ctx.repo, patient, {
-    _count: 1000,
-    _type: params._type
-      ?.split(',')
-      .map((s) => s.trim() as Resource['resourceType'])
-      .filter(Boolean),
-  });
-  const key = base64url.encode(randomBytes(32));
   const id = randomUUID();
   const url = concatUrls(getConfig().baseUrl, `/shl/${id}/${mode === 'direct' ? 'payload' : 'manifest'}`);
   let flag: string | undefined;
@@ -139,6 +142,32 @@ export async function generateSmartHealthLinkHandler(req: FhirRequest): Promise<
   } else if (params.passcode) {
     flag = 'P';
   }
+  const smartHealthLink: SmartHealthLink = {
+    resourceType: 'SmartHealthLink',
+    id,
+    meta: { project: ctx.project.id },
+    status: 'active',
+    mode,
+    subject: { reference: `Patient/${patient.id}` },
+    url,
+    label: params.label,
+    flag,
+    expiresAt: params.exp !== undefined ? new Date(params.exp * 1000).toISOString() : undefined,
+    file: [],
+  };
+  // The server sets fields such as file and passcodeHash, so the caller's policy decides only whether the link can be
+  // created, and the system repository writes it
+  if (!ctx.repo.canPerformInteraction(AccessPolicyInteraction.CREATE, smartHealthLink)) {
+    throw new OperationOutcomeError(forbidden);
+  }
+  const bundle = await getPatientEverything(ctx.repo, patient, {
+    _count: 1000,
+    _type: params._type
+      ?.split(',')
+      .map((s) => s.trim() as Resource['resourceType'])
+      .filter(Boolean),
+  });
+  const key = base64url.encode(randomBytes(32));
   const payload: SmartHealthLinkPayload = {
     url,
     key,
@@ -168,16 +197,7 @@ export async function generateSmartHealthLinkHandler(req: FhirRequest): Promise<
   await getBinaryStorage().writeBinary(binary, undefined, ContentType.JOSE, Readable.from(encryptedBundle));
   await ctx.systemRepo.createResource<SmartHealthLink>(
     {
-      resourceType: 'SmartHealthLink',
-      id,
-      meta: { project: ctx.project.id },
-      status: 'active',
-      mode,
-      subject: { reference: `Patient/${patient.id}` },
-      url,
-      label: params.label,
-      flag,
-      expiresAt: params.exp !== undefined ? new Date(params.exp * 1000).toISOString() : undefined,
+      ...smartHealthLink,
       passcodeHash: params.passcode ? await bcryptHashPassword(params.passcode) : undefined,
       file: [
         {
@@ -246,7 +266,8 @@ export async function smartHealthLinkManifestHandler(req: ExpressRequest, res: E
   const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : undefined;
   const outcome = await validateSmartHealthLink(smartHealthLink, passcode);
   if (outcome) {
-    res.status(400).json({ error: outcome });
+    // The SHL spec requires 401 with the remaining attempts for an incorrect passcode
+    res.status(outcome.remainingAttempts === undefined ? 400 : 401).json(outcome);
     return;
   }
   res
@@ -269,7 +290,7 @@ export async function smartHealthLinkPayloadHandler(req: ExpressRequest, res: Ex
   }
   const outcome = await validateSmartHealthLink(smartHealthLink);
   if (outcome) {
-    res.status(400).json({ error: outcome });
+    res.status(400).json(outcome);
     return;
   }
   const encrypted = await readSmartHealthLinkEncryptedFile(smartHealthLink);
@@ -286,14 +307,16 @@ async function resolveGeneratedSmartHealthLink(
   passcode?: string
 ): Promise<ResolvedSmartHealthLink> {
   const payload = parseSmartHealthLink(shlink);
-  const id = getSmartHealthLinkId(payload.url);
+  // Serve from the database only for links under this server's baseUrl; anything else is fetched from its origin
+  const isLocal = payload.url.startsWith(concatUrls(getConfig().baseUrl, '/shl/'));
+  const id = isLocal ? getSmartHealthLinkId(payload.url) : undefined;
   const smartHealthLink = id ? await readSmartHealthLink(id) : undefined;
   if (!smartHealthLink) {
     return resolveExternalSmartHealthLink(payload, recipient);
   }
   const outcome = await validateSmartHealthLink(smartHealthLink, passcode);
   if (outcome) {
-    throw new Error(outcome);
+    throw new Error(outcome.error);
   }
   if (smartHealthLink.mode === 'direct' && !recipient) {
     throw new Error('Expected recipient parameter');
@@ -311,7 +334,7 @@ async function resolveGeneratedSmartHealthLink(
     return {
       fhirResources,
       recipient,
-      sourceOrigin: new URL(smartHealthLink.url).origin,
+      sourceOrigin: new URL(payload.url).origin,
       expiresAt: smartHealthLink.expiresAt,
     };
   }
@@ -325,7 +348,7 @@ async function resolveGeneratedSmartHealthLink(
   return {
     manifest,
     fhirResources,
-    sourceOrigin: new URL(smartHealthLink.url).origin,
+    sourceOrigin: new URL(payload.url).origin,
     expiresAt: smartHealthLink.expiresAt,
   };
 }
@@ -427,24 +450,55 @@ async function buildSmartHealthLinkManifest(
 }
 
 async function validateSmartHealthLink(
-  smartHealthLink: SmartHealthLink,
+  smartHealthLink: WithId<SmartHealthLink>,
   passcode?: string
-): Promise<string | undefined> {
+): Promise<SmartHealthLinkValidationError | undefined> {
   if (smartHealthLink.status !== 'active') {
-    return 'SMART Health Link has been revoked';
+    return { error: 'SMART Health Link has been revoked' };
   }
   if (smartHealthLink.expiresAt !== undefined && new Date(smartHealthLink.expiresAt).getTime() <= Date.now()) {
-    return 'SMART Health Link has expired';
+    return { error: 'SMART Health Link has expired' };
   }
   if (smartHealthLink.flag?.includes('P')) {
-    if (!passcode || !smartHealthLink.passcodeHash || !(await bcrypt.compare(passcode, smartHealthLink.passcodeHash))) {
-      return 'Invalid SMART Health Link passcode';
-    }
+    return checkSmartHealthLinkPasscode(smartHealthLink, passcode);
   }
   return undefined;
 }
 
-async function readSmartHealthLink(id: string | undefined): Promise<SmartHealthLink | undefined> {
+async function checkSmartHealthLinkPasscode(
+  smartHealthLink: WithId<SmartHealthLink>,
+  passcode: string | undefined
+): Promise<SmartHealthLinkValidationError | undefined> {
+  if (passcode && smartHealthLink.passcodeHash && (await bcrypt.compare(passcode, smartHealthLink.passcodeHash))) {
+    // Concurrent guesses all pass the status check before any failure is recorded,
+    // so a correct guess must not be honored if those failures have since revoked the link
+    const current = await readSmartHealthLink(smartHealthLink.id);
+    return current?.status === 'active' ? undefined : { error: 'SMART Health Link has been revoked' };
+  }
+  const failures = await recordSmartHealthLinkPasscodeFailure(smartHealthLink.id);
+  return {
+    error: 'Invalid SMART Health Link passcode',
+    remainingAttempts: Math.max(SMART_HEALTH_LINK_PASSCODE_ATTEMPT_LIMIT - failures, 0),
+  };
+}
+
+async function recordSmartHealthLinkPasscodeFailure(id: string): Promise<number> {
+  return getGlobalSystemRepo().withTransaction(
+    async (txRepo) => {
+      const smartHealthLink = await txRepo.readResource<SmartHealthLink>('SmartHealthLink', id);
+      const failures = (smartHealthLink.passcodeFailures ?? 0) + 1;
+      await txRepo.updateResource<SmartHealthLink>({
+        ...smartHealthLink,
+        passcodeFailures: failures,
+        status: failures >= SMART_HEALTH_LINK_PASSCODE_ATTEMPT_LIMIT ? 'revoked' : smartHealthLink.status,
+      });
+      return failures;
+    },
+    { resourceTypes: ['SmartHealthLink'], source: 'recordSmartHealthLinkPasscodeFailure' }
+  );
+}
+
+async function readSmartHealthLink(id: string | undefined): Promise<WithId<SmartHealthLink> | undefined> {
   if (!id) {
     return undefined;
   }
@@ -485,7 +539,7 @@ async function readSmartHealthLinkEncryptedFile(
   try {
     const systemRepo = await getProjectSystemRepo(projectId);
     const binary = await systemRepo.readResource<Binary>('Binary', binaryReference.substring('Binary/'.length));
-    if (binary.meta?.project !== projectId) {
+    if (binary.meta?.project !== projectId || binary.contentType !== ContentType.JOSE) {
       return undefined;
     }
     const stream = await getBinaryStorage().readBinary(binary);

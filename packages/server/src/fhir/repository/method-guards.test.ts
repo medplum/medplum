@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { WithId } from '@medplum/core';
-import { createReference, Operator, parseSearchRequest } from '@medplum/core';
+import { AccessPolicyInteraction, createReference, Operator, parseSearchRequest } from '@medplum/core';
 import type { Patient } from '@medplum/fhirtypes';
 import { NIL } from 'uuid';
 import { initAppServices, shutdownApp } from '../../app';
@@ -42,6 +42,7 @@ const unguardedMembers = new Set<PropertyKey>([
   'removeHiddenFields',
   'generateId',
   'addDeletedFilter',
+  'canReadDeleted',
   'addSecurityFilters',
   'getSearchProjectIds',
   'isClosed',
@@ -55,6 +56,7 @@ const unguardedMembers = new Set<PropertyKey>([
  */
 const knownPrivateMembers = new Set<PropertyKey>([
   'resourceCap',
+  'fhirRateLimiter',
   'getProjectById',
   'readResourceImpl',
   'readResourceFromDatabase',
@@ -66,6 +68,8 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'handleStorage',
   'writeToDatabase',
   'checkExistingResource',
+  'readDeletedVersion',
+  'canUpdateExisting',
   'isNotModified',
   'getPermittedProjectIds',
   'addProjectFilters',
@@ -86,22 +90,29 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'isResourceWriteable',
   'isCacheOnly',
   'restoreReadonlyFields',
+  'removePolicyHiddenFields',
+  'logPostMetadataFieldMatch',
+  'logAccountsChange',
   'logEvent',
   'getCacheEntry',
   'getCacheEntries',
+  'cacheEntryOnShard',
   'setCacheEntry',
-  'deleteCacheEntry',
   'deleteCacheEntries',
   'createTransactionScopedRepo',
   'scopeFor',
   'connectionFor',
   'assertShardReachable',
   'callbackTarget',
+  'queueCacheWrite',
   'boundEntry',
   'inOwnTransaction',
-  'recordCacheAccess',
+  'recordCacheRead',
   'assertUsable',
   'authorizeBinarySecurityContext',
+  'canReadBinarySecurityContext',
+  'shouldAddBackgroundJobs',
+  'redactWriteResult',
 ]);
 
 interface MethodInvocation {
@@ -185,6 +196,11 @@ const guardedInvocations: MethodInvocation[] = [
       }),
   },
   { name: 'recordFhirQuota', kind: 'method', invoke: (repo) => repo.recordFhirQuota(1) },
+  {
+    name: 'withPrepaidFhirQuota',
+    kind: 'method',
+    invoke: (repo) => repo.withPrepaidFhirQuota(1, async () => undefined),
+  },
 
   // Reads
   {
@@ -212,6 +228,17 @@ const guardedInvocations: MethodInvocation[] = [
     kind: 'method',
     invoke: (repo) => repo.readVersion<Patient>('Patient', guardedPatient.id, NIL),
   },
+  {
+    name: 'readCompleteResource',
+    kind: 'method',
+    invoke: (repo) => repo.readCompleteResource<Patient>('Patient', guardedPatient.id),
+  },
+  {
+    name: 'canPerformInteractionById',
+    kind: 'method',
+    invoke: (repo) => repo.canPerformInteractionById(AccessPolicyInteraction.READ, 'Patient', guardedPatient.id),
+  },
+  { name: 'toCallerView', kind: 'method', invoke: (repo) => repo.toCallerView(guardedPatient) },
 
   // Writes
   {
@@ -240,6 +267,11 @@ const guardedInvocations: MethodInvocation[] = [
     invoke: (repo) => repo.reindexResource<Patient>('Patient', guardedPatient.id),
   },
   { name: 'reindexResources', kind: 'method', invoke: (repo) => repo.reindexResources<Patient>([]) },
+  {
+    name: 'restoreResourceVersions',
+    kind: 'method',
+    invoke: (repo) => repo.restoreResourceVersions('Patient', NIL, []),
+  },
   {
     name: 'resendSubscriptions',
     kind: 'method',

@@ -20,7 +20,7 @@ interface TaskActionsProps {
 }
 
 export function TaskActions(props: TaskActionsProps): JSX.Element {
-  const task = useResource(props.task);
+  const [task] = useResource(props.task);
 
   if (!task) {
     return <Loading />;

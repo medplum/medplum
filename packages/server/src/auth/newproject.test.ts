@@ -29,6 +29,8 @@ describe('New project', () => {
   beforeEach(async () => {
     getConfig().requireVerifiedEmailForProjectCreation = undefined;
     getConfig().registerEnabled = undefined;
+    getConfig().newProjectRegistrationEnabled = undefined;
+    getConfig().newProjectsActiveByDefault = undefined;
     fetchMock.mockClear();
     setupRecaptchaMock(true);
   });
@@ -455,6 +457,34 @@ describe('New project', () => {
     expect(res2).toHaveStatus(200);
   });
 
+  test('Login for an existing project', async () => {
+    const res1 = await request(app)
+      .post('/auth/newuser')
+      .type('json')
+      .send({
+        firstName: 'Alexander',
+        lastName: 'Hamilton',
+        email: `alex${randomUUID()}@example.com`,
+        password: 'password!@#',
+        recaptchaToken: 'xyz',
+        codeChallenge: 'xyz',
+        codeChallengeMethod: 'plain',
+      });
+    expect(res1).toHaveStatus(200);
+
+    // Simulate a login that was started for an existing project
+    await getGlobalSystemRepo().patchResource('Login', res1.body.login, [
+      { op: 'add', path: '/project', value: { reference: `Project/${randomUUID()}` } },
+    ]);
+
+    const res2 = await request(app).post('/auth/newproject').type('json').send({
+      login: res1.body.login,
+      projectName: 'Hamilton Project',
+    });
+    expect(res2).toHaveStatus(400);
+    expect(res2.body).toMatchObject(badRequest('Invalid project'));
+  });
+
   test('Register disabled', async () => {
     // Create the user while registration is still enabled
     const email = `alex${randomUUID()}@example.com`;
@@ -494,5 +524,93 @@ describe('New project', () => {
     });
     expect(res4).toHaveStatus(400);
     expect(res4.body).toMatchObject(badRequest('Registration is disabled'));
+  });
+
+  test('New project registration disabled', async () => {
+    // Create the user while new project registration is still enabled
+    const res1 = await request(app)
+      .post('/auth/newuser')
+      .type('json')
+      .send({
+        firstName: 'Alexander',
+        lastName: 'Hamilton',
+        email: `alex${randomUUID()}@example.com`,
+        password: 'password!@#',
+        recaptchaToken: 'xyz',
+        codeChallenge: 'xyz',
+        codeChallengeMethod: 'plain',
+      });
+    expect(res1).toHaveStatus(200);
+
+    getConfig().newProjectRegistrationEnabled = false;
+
+    const res2 = await request(app).post('/auth/newproject').type('json').send({
+      login: res1.body.login,
+      projectName: 'Hamilton Project',
+    });
+    expect(res2).toHaveStatus(400);
+    expect(res2.body).toMatchObject(badRequest('New project registration is disabled'));
+  });
+
+  test('New projects inactive by default', async () => {
+    getConfig().newProjectsActiveByDefault = false;
+    const sendEmailSpy = vi.spyOn(emailModule, 'sendEmail').mockResolvedValue(undefined);
+    try {
+      const email = `alex${randomUUID()}@example.com`;
+      const password = 'password!@#';
+      const projectName = `Hamilton Project ${randomUUID()}`;
+      const res1 = await request(app).post('/auth/newuser').type('json').send({
+        firstName: 'Alexander',
+        lastName: 'Hamilton',
+        email,
+        password,
+        recaptchaToken: 'xyz',
+        codeChallenge: 'xyz',
+        codeChallengeMethod: 'plain',
+      });
+      expect(res1).toHaveStatus(200);
+      sendEmailSpy.mockClear();
+
+      const res2 = await request(app)
+        .post('/auth/newproject')
+        .type('json')
+        .send({ login: res1.body.login, projectName });
+      expect(res2).toHaveStatus(200);
+      expect(res2.body).toStrictEqual({
+        login: res1.body.login,
+        projectActivationRequired: true,
+        supportEmail: expect.stringMatching(/^[^<>\s]+@[^<>\s]+$/),
+      });
+      expect(sendEmailSpy).not.toHaveBeenCalled();
+
+      // Resubmitting the same login must not create another project
+      const res3 = await request(app)
+        .post('/auth/newproject')
+        .type('json')
+        .send({ login: res1.body.login, projectName });
+      expect(res3).toHaveStatus(400);
+      expect(res3.body).toMatchObject(badRequest('Login revoked'));
+
+      const systemRepo = getGlobalSystemRepo();
+      const projects = await systemRepo.searchResources<Project>({
+        resourceType: 'Project',
+        filters: [{ code: 'name', operator: Operator.EXACT, value: projectName }],
+      });
+      expect(projects).toHaveLength(1);
+      expect(projects[0].active).toBe(false);
+
+      // Setting the flag is all it takes to let the owner in
+      const signIn = { email, password, codeChallenge: 'xyz', codeChallengeMethod: 'plain' };
+      const res4 = await request(app).post('/auth/login').type('json').send(signIn);
+      expect(res4).toHaveStatus(400);
+      expect(res4.body).toMatchObject(badRequest('Project not active'));
+
+      await systemRepo.updateResource<Project>({ ...projects[0], active: true });
+      const res5 = await request(app).post('/auth/login').type('json').send(signIn);
+      expect(res5).toHaveStatus(200);
+      expect(res5.body.code).toBeDefined();
+    } finally {
+      sendEmailSpy.mockRestore();
+    }
   });
 });

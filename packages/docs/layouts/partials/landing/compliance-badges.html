@@ -1,0 +1,15 @@
+{{- /* Compliance badge row. Params: badges (defaults to data/compliance.yml), variant ("products" for the products page) */ -}}
+{{- /* Badges are {id, label, image?, logoMaxHeight?}; a badge without an image uses the SOC 2 logo, matching ComplianceBadges.tsx */ -}}
+{{- $badges := .badges | default hugo.Data.compliance -}}
+<div class="compliance-badges{{ with .variant }} compliance-badges-{{ . }}{{ end }}" style="--compliance-cols: {{ len $badges }}">
+  {{ range $badges }}
+    <div class="compliance-badge">
+      <div class="compliance-badge-logo">
+        {{- $src := .image | default "/img/compliance/soc.png" }}
+        {{- $file := path.Join "static" $src }}
+        <img src="{{ $src }}" alt="{{ .label }}"{{ with partialCached "image-size" $file $file }} width="{{ .width }}" height="{{ .height }}"{{ end }} loading="lazy" {{ with .logoMaxHeight }}style="max-height: {{ . }}px"{{ end }} />
+      </div>
+      <span class="compliance-badge-label">{{ .label }}</span>
+    </div>
+  {{ end }}
+</div>

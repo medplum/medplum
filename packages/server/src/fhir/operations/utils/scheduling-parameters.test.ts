@@ -128,6 +128,7 @@ describe('getHealthcareServiceSchedulingParameters', () => {
               { url: 'alignmentInterval', valueDuration: { unit: 'min', value: 30 } },
               { url: 'alignmentOffset', valueDuration: { unit: 'min', value: 15 } },
               { url: 'alignmentTimezone', valueCode: 'America/Los_Angeles' },
+              { url: 'alignmentAnchor', valueCode: 'availability-start' },
               { url: 'timezone', valueCode: 'America/Phoenix' },
               { url: 'slotCapacity', valuePositiveInt: 2 },
             ],
@@ -155,6 +156,7 @@ describe('getHealthcareServiceSchedulingParameters', () => {
       alignmentInterval: 30,
       alignmentOffset: 15,
       alignmentTimezone: 'America/Los_Angeles',
+      alignmentAnchor: 'availability-start',
       duration: 120,
       service: { reference: 'HealthcareService/hs-12345' },
       timezone: 'America/Phoenix',
@@ -316,6 +318,22 @@ describe('getHealthcareServiceSchedulingParameters', () => {
     );
     expect(() => getHealthcareServiceSchedulingParameters(service)).toThrow('valuePositiveInt must be an integer >= 1');
   });
+
+  test('rejects an unknown alignmentAnchor', () => {
+    const service = withPath(
+      {
+        ...baseService,
+        extension: [
+          {
+            url: 'https://medplum.com/fhir/StructureDefinition/SchedulingParameters',
+            extension: [{ url: 'alignmentAnchor', valueCode: 'noon' }],
+          },
+        ],
+      },
+      'Path.HealthcareService'
+    );
+    expect(() => getHealthcareServiceSchedulingParameters(service)).toThrow("Invalid alignmentAnchor 'noon'");
+  });
 });
 
 describe('getScheduleSchedulingParameters', () => {
@@ -455,6 +473,7 @@ describe('getScheduleSchedulingParameters', () => {
               { url: 'alignmentInterval', valueDuration: { unit: 'min', value: 30 } },
               { url: 'alignmentOffset', valueDuration: { unit: 'min', value: 15 } },
               { url: 'alignmentTimezone', valueCode: 'America/Los_Angeles' },
+              { url: 'alignmentAnchor', valueCode: 'availability-start' },
               { url: 'timezone', valueCode: 'America/Phoenix' },
               { url: 'slotCapacity', valuePositiveInt: 4 },
             ],
@@ -477,6 +496,7 @@ describe('getScheduleSchedulingParameters', () => {
               { url: 'alignmentInterval', valueDuration: { unit: 'min', value: 45 } },
               { url: 'alignmentOffset', valueDuration: { unit: 'min', value: 5 } },
               { url: 'alignmentTimezone', valueCode: 'America/Chicago' },
+              { url: 'alignmentAnchor', valueCode: 'midnight' },
               { url: 'timezone', valueCode: 'America/New_York' },
               { url: 'slotCapacity', valuePositiveInt: 5 },
               {
@@ -530,6 +550,7 @@ describe('getScheduleSchedulingParameters', () => {
       alignmentInterval: 45,
       alignmentOffset: 5,
       alignmentTimezone: 'America/Chicago',
+      alignmentAnchor: 'midnight',
       duration: 180,
       service: { reference: 'HealthcareService/hs-12345' },
       timezone: 'America/New_York',

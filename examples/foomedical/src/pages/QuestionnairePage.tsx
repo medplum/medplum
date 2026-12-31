@@ -15,7 +15,7 @@ export function QuestionnairePage(): JSX.Element {
   const medplum = useMedplum();
   const { questionnaireId } = useParams();
 
-  const questionnaire = useResource<Questionnaire>({ reference: `Questionnaire/${questionnaireId}` });
+  const [questionnaire] = useResource<Questionnaire>({ reference: `Questionnaire/${questionnaireId}` });
 
   const handleOnSubmit = useCallback(
     (response: QuestionnaireResponse) => {

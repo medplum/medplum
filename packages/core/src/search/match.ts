@@ -3,11 +3,12 @@
 import type { Period, Resource, SearchParameter } from '@medplum/fhirtypes';
 import { LRUCache } from '../cache';
 import type { FhirPathAtom } from '../fhirpath/atoms';
-import { evalFhirPathTyped } from '../fhirpath/parse';
+import { evalFhirPathTyped, parseFhirPath } from '../fhirpath/parse';
 import { toPeriod, toTypedValue } from '../fhirpath/utils';
 import type { TypedValue } from '../types';
 import { globalSchema } from '../types';
-import { EMPTY } from '../utils';
+import { EMPTY, splitN } from '../utils';
+import { getParsedExpressionForResourceType } from './details';
 import type { SearchableToken } from './ir';
 import {
   convertToSearchableDates,
@@ -16,7 +17,7 @@ import {
   convertToSearchableTokens,
 } from './ir';
 import type { Filter, SearchRequest } from './search';
-import { Operator, splitSearchOnComma } from './search';
+import { expandCanonicalVersionFilter, Operator, splitSearchOnComma } from './search';
 
 /**
  * Determines if the resource matches the search request.
@@ -36,7 +37,26 @@ export function matchesSearchRequest(resource: Resource, searchRequest: SearchRe
   return true;
 }
 
-const searchExprCache = new LRUCache<FhirPathAtom>(1000);
+// Two level cache, because building a combined "type + expression" key on every lookup is about 10× slower
+const searchExprCache = new LRUCache<Map<string, FhirPathAtom>>(1000);
+
+function getSearchExpression(resourceType: string, searchParam: SearchParameter): FhirPathAtom {
+  const expression = searchParam.expression as string;
+  let byType = searchExprCache.get(expression);
+  if (!byType) {
+    byType = new Map();
+    searchExprCache.set(expression, byType);
+  }
+  let ast = byType.get(resourceType);
+  if (!ast) {
+    ast =
+      searchParam.type === 'composite'
+        ? parseFhirPath(expression)
+        : getParsedExpressionForResourceType(resourceType, expression);
+    byType.set(resourceType, ast);
+  }
+  return ast;
+}
 
 /**
  * Determines if the resource matches the search filter.
@@ -46,16 +66,20 @@ const searchExprCache = new LRUCache<FhirPathAtom>(1000);
  * @returns True if the resource satisfies the search filter.
  */
 function matchesSearchFilter(resource: Resource, searchRequest: SearchRequest, filter: Filter): boolean {
+  const canonical = expandCanonicalVersionFilter(searchRequest.resourceType, filter);
+  if (canonical) {
+    const matches = (f: Filter): boolean => matchesSearchFilter(resource, searchRequest, f);
+    return canonical.connective === 'or'
+      ? canonical.groups.some((group) => group.every(matches))
+      : canonical.groups.every((group) => group.some(matches));
+  }
   const searchParam = globalSchema.types[searchRequest.resourceType]?.searchParams?.[filter.code];
   if (!searchParam) {
     return false;
   }
-  const typedValues = evalFhirPathTyped(
-    searchParam.expression as string,
-    [toTypedValue(resource)],
-    undefined,
-    searchExprCache
-  );
+  const typedValues = evalFhirPathTyped(getSearchExpression(searchRequest.resourceType, searchParam), [
+    toTypedValue(resource),
+  ]);
   if (filter.operator === Operator.MISSING || filter.operator === Operator.PRESENT) {
     return matchesMissingOrPresent(typedValues, filter);
   }
@@ -118,6 +142,14 @@ function matchesReferenceFilter(searchParam: SearchParameter, typedValues: Typed
 function matchesTokenFilter(typedValues: TypedValue[], filter: Filter): boolean {
   const resourceValues = convertToSearchableTokens(typedValues);
   const filterValues = splitSearchOnComma(filter.value);
+  for (let i = 0; i < filterValues.length; i++) {
+    // As in database search: `_id` and `_project` use the id after the last '/', and other values are trimmed
+    const filterValue = filterValues[i];
+    filterValues[i] =
+      filter.code === '_id' || filter.code === '_project'
+        ? filterValue.slice(filterValue.lastIndexOf('/') + 1)
+        : filterValue.trim();
+  }
   const negated = isNegated(filter.operator);
   for (const resourceValue of resourceValues) {
     for (const filterValue of filterValues) {
@@ -133,22 +165,26 @@ function matchesTokenFilter(typedValues: TypedValue[], filter: Filter): boolean 
 }
 
 function matchesTokenValue(resourceValue: SearchableToken, filterValue: string): boolean {
+  // As in database search, stored values are trimmed
+  const resourceSystem = resourceValue.system?.trim().toLowerCase();
+  const resourceCode = resourceValue.value?.trim().toLowerCase();
   if (filterValue.includes('|')) {
-    const [system, value] = filterValue.split('|').map((s) => s.toLowerCase());
+    // As in database search, only the first '|' separates the system from the code
+    const [system, value] = splitN(filterValue, '|', 2).map((s) => s.toLowerCase());
     if (!system && !value) {
       return false;
     } else if (!system) {
       // [parameter]=|[code]: the value of [code] matches a Coding.code or Identifier.value, and the Coding/Identifier has no system property
-      return !resourceValue.system && resourceValue.value?.toLowerCase() === value;
+      return !resourceSystem && resourceCode === value;
     }
 
     // [parameter]=[system]|: any element where the value of [system] matches the system property of the Identifier or Coding
     // [parameter]=[system]|[code]: the value of [code] matches a Coding.code or Identifier.value, and the value of [system] matches the system property of the Identifier or Coding
-    return resourceValue.system?.toLowerCase() === system && (!value || resourceValue.value?.toLowerCase() === value);
+    return resourceSystem === system && (!value || resourceCode === value);
   }
 
   // [parameter]=[code]: the value of [code] matches a Coding.code or Identifier.value irrespective of the value of the system property
-  return resourceValue.value?.toLowerCase() === filterValue.toLowerCase();
+  return resourceCode === filterValue.toLowerCase();
 }
 
 function matchesStringFilter(typedValues: TypedValue[], filter: Filter): boolean {

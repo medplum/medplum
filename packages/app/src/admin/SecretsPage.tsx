@@ -4,7 +4,7 @@ import { Button, Title } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
 import type { InternalSchemaElement } from '@medplum/core';
 import { deepClone, getElementDefinition } from '@medplum/core';
-import type { ProjectSetting } from '@medplum/fhirtypes';
+import type { Project, ProjectSetting } from '@medplum/fhirtypes';
 import { ResourcePropertyInput, useMedplum } from '@medplum/react';
 import type { FormEvent, JSX } from 'react';
 import { useEffect, useState } from 'react';
@@ -13,7 +13,7 @@ import { getProjectId } from '../utils';
 export function SecretsPage(): JSX.Element {
   const medplum = useMedplum();
   const projectId = getProjectId(medplum);
-  const projectDetails = medplum.get(`admin/projects/${projectId}`).read();
+  const projectDetails = medplum.get<{ project: Project }>(`admin/projects/${projectId}`).read();
   const [schemaLoaded, setSchemaLoaded] = useState(false);
   const [secrets, setSecrets] = useState<ProjectSetting[] | undefined>();
 

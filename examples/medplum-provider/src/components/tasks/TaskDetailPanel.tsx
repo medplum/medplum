@@ -32,7 +32,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps): JSX.Element | null
   const { task: taskProp, onTaskChange, onDeleteTask } = props;
   const medplum = useMedplum();
   const PharmacyDialogComponent = usePharmacyDialog();
-  const resolvedTask = useResource(taskProp);
+  const [resolvedTask] = useResource(taskProp);
   const [task, setTask] = useState<Task | undefined>(resolvedTask);
   const [activeTab, setActiveTab] = useState('properties');
 
@@ -43,7 +43,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps): JSX.Element | null
   }, [resolvedTask]);
 
   const patientRef = task?.for as Reference<Patient>;
-  const selectedPatient = useResource<Patient>(patientRef);
+  const [selectedPatient] = useResource<Patient>(patientRef);
   const { headerMenuItems, actionsModals, openEditModal } = usePatientActionsMenu(selectedPatient);
 
   if (!task) {

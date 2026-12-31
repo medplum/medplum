@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { MedplumClient, MedplumClientEventMap } from '@medplum/core';
+import { locationUtils } from '@medplum/core';
 import type { JSX, ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import type { MedplumNavigateFunction } from './MedplumProvider.context';
@@ -74,5 +75,5 @@ export function MedplumProvider(props: MedplumProviderProps): JSX.Element {
  * @param path - The path to navigate to.
  */
 function defaultNavigate(path: string): void {
-  window.location.assign(path);
+  locationUtils.assign(path);
 }

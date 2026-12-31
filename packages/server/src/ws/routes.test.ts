@@ -35,18 +35,6 @@ describe('WebSockets', () => {
     await shutdownApp();
   });
 
-  test('Echo', () =>
-    withTestContext(async () => {
-      await request(server)
-        .ws('/ws/echo')
-        .sendText('foo')
-        .expectText('foo')
-        .sendText('bar')
-        .expectText('bar')
-        .close()
-        .expectClosed();
-    }));
-
   test('Invalid endpoint', () =>
     withTestContext(async () => {
       await request(server).ws('/foo').expectConnectionError();
@@ -112,7 +100,7 @@ describe('WebSocket shutdown', () => {
 
   test('Connected sockets are closed with 1001 Going Away on shutdown', async () => {
     const { port } = await initTestApp();
-    const ws = await connectWebSocket(port, '/ws/echo');
+    const ws = await connectWebSocket(port, '/ws/subscriptions-r4');
     const closePromise = new Promise<number>((resolve) => {
       ws.on('close', (code) => resolve(code));
     });
@@ -122,7 +110,7 @@ describe('WebSocket shutdown', () => {
 
   test('Shutdown resolves promptly when all sockets already closed', async () => {
     const { port } = await initTestApp();
-    const ws = await connectWebSocket(port, '/ws/echo');
+    const ws = await connectWebSocket(port, '/ws/subscriptions-r4');
     await new Promise<void>((resolve) => {
       ws.on('close', () => resolve());
       ws.close();
@@ -136,7 +124,7 @@ describe('WebSocket shutdown', () => {
 
   test('Unresponsive sockets are terminated after the timeout; upgrades are rejected while closing', async () => {
     const { port } = await initTestApp();
-    const rawSocket = await rawUpgrade(port, '/ws/echo');
+    const rawSocket = await rawUpgrade(port, '/ws/subscriptions-r4');
     const rawClosedPromise = new Promise<void>((resolve) => {
       rawSocket.on('close', () => resolve());
     });
@@ -145,7 +133,7 @@ describe('WebSocket shutdown', () => {
     const closePromise = closeWebSockets(1500);
 
     // While closing, new upgrade attempts must be rejected with 503
-    await expect(rawUpgrade(port, '/ws/echo')).rejects.toThrow('503');
+    await expect(rawUpgrade(port, '/ws/subscriptions-r4')).rejects.toThrow('503');
 
     // The unresponsive socket must be terminated when the timeout elapses
     await closePromise;
@@ -157,24 +145,24 @@ describe('WebSocket shutdown', () => {
   test('A handler that throws closes the socket with 1011 Internal Error', async () => {
     const { port } = await initTestApp();
     const errorSpy = vi.spyOn(globalLogger, 'error').mockImplementation(() => undefined);
-    // The echo handler grabs a Redis subscriber before its own try/catch, so a throw here
+    // The subscriptions handler gets its Redis client outside any try/catch, so a throw here
     // surfaces to the connection listener, which must close the socket with 1011
-    const subscriberSpy = vi.spyOn(redisModule, 'getPubSubRedisSubscriber').mockImplementation(() => {
+    const redisSpy = vi.spyOn(redisModule, 'getCacheRedis').mockImplementation(() => {
       throw new Error('Redis unavailable');
     });
 
     try {
-      const ws = new WebSocket(`ws://localhost:${port}/ws/echo`);
+      const ws = new WebSocket(`ws://localhost:${port}/ws/subscriptions-r4`);
       const code = await new Promise<number>((resolve) => {
         ws.on('close', (closeCode) => resolve(closeCode));
       });
       expect(code).toBe(1011);
       expect(errorSpy).toHaveBeenCalledWith(
         'WebSocket connection handler error',
-        expect.objectContaining({ path: 'echo' })
+        expect.objectContaining({ path: 'subscriptions-r4' })
       );
     } finally {
-      subscriberSpy.mockRestore();
+      redisSpy.mockRestore();
       errorSpy.mockRestore();
       await shutdownApp();
     }
@@ -183,19 +171,19 @@ describe('WebSocket shutdown', () => {
   test('A new app can serve WebSockets after a timed-out shutdown', async () => {
     // Leave a stuck socket behind so the previous shutdown takes the terminate path
     const first = await initTestApp();
-    await rawUpgrade(first.port, '/ws/echo');
+    await rawUpgrade(first.port, '/ws/subscriptions-r4');
     await closeWebSockets(500);
     await shutdownApp();
 
     // A fresh init must start from clean state -- connections must not be
     // rejected due to any leftover closing state
     const second = await initTestApp();
-    const ws = await connectWebSocket(second.port, '/ws/echo');
+    const ws = await connectWebSocket(second.port, '/ws/subscriptions-r4');
     const reply = new Promise<string>((resolve) => {
       ws.on('message', (data) => resolve((data as Buffer).toString('utf8')));
     });
-    ws.send('hello');
-    expect(await reply).toBe('hello');
+    ws.send(JSON.stringify({ type: 'ping' }));
+    expect(await reply).toBe(JSON.stringify({ type: 'pong' }));
     ws.close();
     await shutdownApp();
   });

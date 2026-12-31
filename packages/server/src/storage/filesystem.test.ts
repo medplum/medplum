@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ContentType } from '@medplum/core';
 import type { Binary } from '@medplum/fhirtypes';
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'stream';
 import { loadTestConfig } from '../config/loader';
 import { streamToString } from '../test.setup';
@@ -10,6 +11,13 @@ import { getBinaryStorage, initBinaryStorage } from './loader';
 describe('FileSystemStorage', () => {
   beforeAll(async () => {
     await loadTestConfig();
+  });
+
+  test('getPresignedUrl directs callers to the loader', async () => {
+    initBinaryStorage('file:binary');
+    await expect(getBinaryStorage().getPresignedUrl({ resourceType: 'Binary' } as Binary)).rejects.toThrow(
+      'Use getPresignedUrl from storage/loader'
+    );
   });
 
   test('Undefined binary storage', () => {
@@ -67,6 +75,15 @@ describe('FileSystemStorage', () => {
     await expect(storage.deleteFile(key)).resolves.toBeUndefined();
   });
 
+  test('copyFile skips a missing source', async () => {
+    initBinaryStorage('file:binary');
+    const storage = getBinaryStorage();
+
+    const destination = `binary/${randomUUID()}/destination`;
+    await expect(storage.copyFile(`binary/${randomUUID()}/source`, destination)).resolves.toBeUndefined();
+    await expect(storage.readFile(destination)).rejects.toThrow('File not found');
+  });
+
   test('Should throw an error when file is not found in readBinary()', async () => {
     initBinaryStorage('file:binary');
 
@@ -83,5 +100,24 @@ describe('FileSystemStorage', () => {
     } as Binary;
 
     await expect(storage.readBinary(binary)).rejects.toThrow('File not found');
+  });
+
+  test('Should throw an error when the key is outside of the base directory', async () => {
+    initBinaryStorage('file:binary');
+
+    const storage = getBinaryStorage();
+
+    const binary = {
+      resourceType: 'Binary',
+      id: '..',
+      meta: {
+        versionId: 'package.json',
+      },
+    } as Binary;
+
+    await expect(storage.readBinary(binary)).rejects.toThrow('Invalid storage key');
+    await expect(storage.writeFile('../outside.txt', ContentType.TEXT, 'foo')).rejects.toThrow('Invalid storage key');
+    await expect(storage.copyFile('binary/123/456', '../outside.txt')).rejects.toThrow('Invalid storage key');
+    await expect(storage.deleteFile('../outside.txt')).rejects.toThrow('Invalid storage key');
   });
 });

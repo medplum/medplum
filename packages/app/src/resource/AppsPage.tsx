@@ -9,7 +9,7 @@ import { useParams } from 'react-router';
 
 export function AppsPage(): JSX.Element | null {
   const { resourceType, id } = useParams() as { resourceType: ResourceType; id: string };
-  const resource = useResource({ reference: resourceType + '/' + id });
+  const [resource] = useResource({ reference: resourceType + '/' + id });
   const [questionnaires, questionnairesLoading] = useSearchResources('Questionnaire', 'subject-type=' + resourceType);
   const [clientApps, clientAppsLoading] = useSearchResources('ClientApplication', { _count: 1000 });
 

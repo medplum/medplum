@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as Mantine from '@mantine/core';
 import { Alert, Box, Code, ScrollArea, Stack, Tabs } from '@mantine/core';
+import type { Reference } from '@medplum/fhirtypes';
 import type { JSX, ReactNode } from 'react';
 import { Component, useState } from 'react';
 import { LiveError, LivePreview, LiveProvider } from 'react-live';
@@ -27,10 +28,13 @@ class ComponentErrorBoundary extends Component<{ children: ReactNode }, ErrorBou
   }
 }
 
+export type ComponentPreviewTab = 'preview' | 'code' | 'resources';
+
 interface ComponentPreviewProps {
   code: string;
-  resources?: string[];
-  onResourceClick?: (ref: string) => void;
+  resources?: Reference[];
+  initialTab?: ComponentPreviewTab;
+  onResourceClick?: (ref: Reference) => void;
 }
 
 /**
@@ -47,24 +51,45 @@ const scope = {
   MantineTooltip: Mantine.Tooltip,
 };
 
-function transformCode(code: string): string {
-  // Remove import statements
-  let transformed = code.replace(/^import\s+.*?;?\s*$/gm, '');
+/**
+ * Finds the component to render: the default export when it names one (directly, as a
+ * function declaration, or wrapped as in `memo(Foo)`), otherwise the last top-level
+ * PascalCase `function`/`const` declaration so helpers declared before the component
+ * are skipped. All-caps names are constants, not components.
+ * @param code - The generated source, before imports and exports are stripped.
+ * @returns The component name, or undefined when none can be identified.
+ */
+function findComponentName(code: string): string | undefined {
+  const defaultExport = code.match(/^export\s+default\s+(.+)$/m)?.[1];
+  if (defaultExport) {
+    const named =
+      defaultExport.match(/^function\s+([A-Za-z_$][\w$]*)/) ??
+      defaultExport.match(/^[A-Za-z_$][\w$]*\s*\(\s*([A-Za-z_$][\w$]*)\s*\)/) ??
+      defaultExport.match(/^([A-Za-z_$][\w$]*)\s*;?\s*$/);
+    if (named) {
+      return named[1];
+    }
+  }
+  const declarations = [...code.matchAll(/^(?:export\s+)?(?:function|const)\s+([A-Z][\w$]*)\b/gm)]
+    .map((m) => m[1])
+    .filter((name) => /[a-z]/.test(name));
+  return declarations.at(-1);
+}
 
-  // Remove export statements but keep the component definition
+function transformCode(code: string): string {
+  const componentName = findComponentName(code);
+
+  // Imports may span multiple lines
+  let transformed = code
+    .replace(/^import\s[\s\S]*?from\s+['"][^'"]+['"];?[ \t]*$/gm, '')
+    .replace(/^import\s+['"][^'"]+['"];?[ \t]*$/gm, '');
+
+  // Remove export statements but keep the component definition. A bare default export
+  // (`export default Foo`, `export default memo(Foo)`) goes entirely: the render call
+  // below names the component, and wrappers like memo are not in scope.
+  transformed = transformed.replace(/^export\s+default\s+(?!function\b|class\b).*$/gm, '');
   transformed = transformed.replace(/^export\s+default\s+/gm, '');
   transformed = transformed.replace(/^export\s+/gm, '');
-
-  // Find the component name (assumes format like "function ComponentName" or "const ComponentName")
-  const funcMatch = transformed.match(/function\s+(\w+)/);
-  const constMatch = transformed.match(/const\s+(\w+)\s*=\s*(?:\([^)]*\)|[^=]*)\s*=>/);
-
-  let componentName = '';
-  if (funcMatch) {
-    componentName = funcMatch[1];
-  } else if (constMatch) {
-    componentName = constMatch[1];
-  }
 
   // Add render call at the end if we found a component
   if (componentName) {
@@ -74,8 +99,9 @@ function transformCode(code: string): string {
   return transformed;
 }
 
-export function ComponentPreview({ code, resources, onResourceClick }: ComponentPreviewProps): JSX.Element {
-  const [activeTab, setActiveTab] = useState<string | null>('preview');
+export function ComponentPreview(props: ComponentPreviewProps): JSX.Element {
+  const { code, resources, initialTab = 'preview', onResourceClick } = props;
+  const [activeTab, setActiveTab] = useState<string | null>(initialTab);
 
   const transformedCode = transformCode(code);
 
@@ -91,7 +117,8 @@ export function ComponentPreview({ code, resources, onResourceClick }: Component
         <LiveProvider code={transformedCode} scope={scope} noInline>
           <Box p="md">
             <LiveError />
-            <ComponentErrorBoundary>
+            {/* Keyed on the code so a failure in one component does not stick to the next */}
+            <ComponentErrorBoundary key={code}>
               <LivePreview />
             </ComponentErrorBoundary>
           </Box>
@@ -110,7 +137,7 @@ export function ComponentPreview({ code, resources, onResourceClick }: Component
         <Tabs.Panel value="resources" pt="md">
           <Stack gap="xs">
             {resources.map((ref) => (
-              <ResourceBox key={ref} resourceReference={ref} onClick={onResourceClick ?? (() => undefined)} />
+              <ResourceBox key={ref.reference} reference={ref} onClick={onResourceClick ?? (() => undefined)} />
             ))}
           </Stack>
         </Tabs.Panel>

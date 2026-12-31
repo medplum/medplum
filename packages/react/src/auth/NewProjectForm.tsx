@@ -21,18 +21,42 @@ export interface NewProjectFormProps {
 export function NewProjectForm(props: NewProjectFormProps): JSX.Element {
   const medplum = useMedplum();
   const [outcome, setOutcome] = useState<OperationOutcome | undefined>();
+  const [pendingResponse, setPendingResponse] = useState<LoginAuthenticationResponse | undefined>();
   const issues = getIssuesForExpression(outcome, undefined);
+
+  if (pendingResponse) {
+    const { supportEmail } = pendingResponse;
+    return (
+      <Flex direction="column" align="center" justify="center">
+        <Logo size={32} />
+        <Title order={3} py="lg">
+          Project pending activation
+        </Title>
+        <Text ta="center">
+          Your project was created and is pending activation. You can sign in once it has been activated.
+        </Text>
+        {supportEmail && (
+          <Text ta="center" pt="sm">
+            Questions? Email <Anchor href={`mailto:${supportEmail}`}>{supportEmail}</Anchor>.
+          </Text>
+        )}
+      </Flex>
+    );
+  }
 
   return (
     <Form
       onSubmit={async (formData: Record<string, string>) => {
         try {
-          props.handleAuthResponse(
-            await medplum.startNewProject({
-              login: props.login,
-              projectName: formData.projectName,
-            })
-          );
+          const response = await medplum.startNewProject({
+            login: props.login,
+            projectName: formData.projectName,
+          });
+          if (response.projectActivationRequired) {
+            setPendingResponse(response);
+          } else {
+            props.handleAuthResponse(response);
+          }
         } catch (err) {
           setOutcome(normalizeOperationOutcome(err));
         }

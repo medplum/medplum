@@ -1,20 +1,25 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import { Alert } from '@mantine/core';
 import type { WithId } from '@medplum/core';
 import type { Appointment, Slot } from '@medplum/fhirtypes';
 import { Document } from '@medplum/react';
+import { useMedplum } from '@medplum/react-hooks';
 import type { Meta } from '@storybook/react';
 import type { JSX } from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { withFindStub, withFixtures, withMockedDate, withRescheduleStub } from '../stories/decorators';
 import {
+  ExamRoomBSchedule,
   ImagingBenchFixtures,
   RiveraImagingAppointment,
   RiveraImagingHeldSlots,
   SchedulingFixtures,
 } from '../stories/scheduling';
-import type { AppointmentReschedule } from './AppointmentRescheduleForm';
+import type { AppointmentReschedule, AppointmentRescheduleFormProps } from './AppointmentRescheduleForm';
 import { AppointmentRescheduleForm } from './AppointmentRescheduleForm';
+import type { RescheduleDraftOptions } from './useRescheduleDraft';
+import { useRescheduleDraft } from './useRescheduleDraft';
 
 const STORY_FIXTURES = [
   ...SchedulingFixtures,
@@ -74,7 +79,7 @@ export const Basic = (): JSX.Element => {
 
   return (
     <Document>
-      <AppointmentRescheduleForm appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
+      <RescheduleStory appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
     </Document>
   );
 };
@@ -92,7 +97,7 @@ export const PendingVisit = (): JSX.Element => {
 
   return (
     <Document>
-      <AppointmentRescheduleForm appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
+      <RescheduleStory appointment={appointment} onRescheduled={reportReschedule(setAppointment)} />
     </Document>
   );
 };
@@ -108,7 +113,7 @@ PendingVisit.decorators = [withFixtures([...PendingHeldSlots, PendingAppointment
  */
 export const NoAvailability = (): JSX.Element => (
   <Document>
-    <AppointmentRescheduleForm appointment={RiveraImagingAppointment} onRescheduled={() => undefined} />
+    <RescheduleStory appointment={RiveraImagingAppointment} onRescheduled={() => undefined} />
   </Document>
 );
 NoAvailability.decorators = [withFindStub({ empty: true })];
@@ -127,3 +132,61 @@ function reportReschedule(
     setAppointment(moved);
   };
 }
+
+/**
+ * Mounts the form over the draft `useRescheduleDraft` opens on the visit, as a host does.
+ * @param props - The form's props, and whether a time may be typed.
+ * @returns The form.
+ */
+function RescheduleStory(
+  props: Omit<AppointmentRescheduleFormProps, 'defaults' | 'draft'> &
+    Pick<RescheduleDraftOptions, 'canBypassSchedulingRules'>
+): JSX.Element {
+  const { canBypassSchedulingRules, ...formProps } = props;
+  const reschedule = useRescheduleDraft({ appointment: props.appointment, canBypassSchedulingRules });
+  return <AppointmentRescheduleForm {...formProps} {...reschedule} />;
+}
+
+/**
+ * Manual moves can overlap occupied time while keeping the stored appointment length.
+ * @returns The manual override story.
+ */
+export const ManualOverride = (): JSX.Element => {
+  const medplum = useMedplum();
+  const [appointment, setAppointment] = useState<WithId<Appointment>>();
+  const [written, setWritten] = useState<AppointmentReschedule>();
+  // Read back for `meta.versionId`, which the manual write's `ifMatch` needs.
+  useEffect(() => {
+    medplum.readResource('Appointment', RiveraImagingAppointment.id).then(setAppointment).catch(console.error);
+  }, [medplum]);
+  return (
+    <Document>
+      {written && (
+        <Alert color="green" title="Appointment rescheduled" mb="md">
+          Same appointment: {written.appointments[0].id}. Reserved {written.slots.length} replacement slots. Start:{' '}
+          {written.appointments[0].start}. End: {written.appointments[0].end}.
+        </Alert>
+      )}
+      {appointment && (
+        <RescheduleStory
+          appointment={appointment}
+          canBypassSchedulingRules
+          onRescheduled={(result) => {
+            setAppointment(result.appointments[0]);
+            setWritten(result);
+          }}
+        />
+      )}
+    </Document>
+  );
+};
+const ManualConflictSlot: Slot = {
+  resourceType: 'Slot',
+  id: 'manual-reschedule-conflict',
+  schedule: { reference: `Schedule/${ExamRoomBSchedule.id}` },
+  status: 'busy',
+  start: RiveraImagingAppointment.start as string,
+  end: RiveraImagingAppointment.end as string,
+};
+// Replace Exam Room A with B and enter May 5 at 13:00 Eastern to reassign into this occupied time.
+ManualOverride.decorators = [withFixtures([ManualConflictSlot]), withFindStub({ empty: true })];

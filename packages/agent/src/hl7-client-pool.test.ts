@@ -270,6 +270,32 @@ describe('Hl7ClientPool', () => {
       expect(closeMock).toHaveBeenCalledTimes(1);
     });
 
+    test('wraps the next client index when the pool shrinks', async () => {
+      const pool = new Hl7ClientPool({
+        host: 'localhost',
+        port,
+        keepAlive: true,
+        maxClients: 3,
+        log: new Logger(() => undefined),
+        heartbeatEmitter: new TypedEventTarget(),
+      });
+
+      const first = pool.getClient();
+      const second = pool.getClient();
+      const third = pool.getClient();
+      expect(pool.getClient()).toBe(first);
+      expect(pool.getClient()).toBe(second);
+
+      pool.releaseClient(third, true);
+      pool.setMaxClients(2);
+      expect(pool.getClient()).toBe(first);
+
+      pool.releaseClient(first, true);
+      pool.setMaxClients(1);
+      expect(pool.getClient()).toBe(second);
+      await pool.closeAll();
+    });
+
     test('getClient does not return undefined when next client was removed', async () => {
       const log = new Logger(() => undefined);
 
@@ -453,21 +479,21 @@ describe('Hl7ClientPool', () => {
       vi.useFakeTimers();
       vi.setSystemTime(0);
 
-      const closeMock = vi.fn().mockResolvedValue(undefined);
-      const client = createFakeClient({ closeMock });
-      pool.getClients().push(client);
+      const first = createFakeClient();
+      const second = createFakeClient();
+      pool.getClients().push(first, second);
+      pool.releaseClient(first);
+      pool.releaseClient(second);
 
-      pool.releaseClient(client);
-
-      // Client should still be in pool
-      expect(pool.size()).toBe(1);
-      expect(closeMock).not.toHaveBeenCalled();
+      expect(pool.size()).toBe(2);
+      expect(first.close).not.toHaveBeenCalled();
+      expect(second.close).not.toHaveBeenCalled();
 
       vi.setSystemTime(CLIENT_RELEASE_COUNTDOWN_MS + 1);
       pool.runClientGc();
 
-      // Client should have been closed
-      expect(closeMock).toHaveBeenCalledTimes(1);
+      expect(first.close).toHaveBeenCalledTimes(1);
+      expect(second.close).toHaveBeenCalledTimes(1);
       expect(pool.size()).toBe(0);
     });
 
@@ -693,7 +719,7 @@ describe('Hl7ClientPool', () => {
   });
 
   describe('closeAll', () => {
-    test('Closes all clients in pool', async () => {
+    test('Closes all clients even when they do not emit close events', async () => {
       const log = new Logger(() => undefined);
 
       const pool = new Hl7ClientPool({
@@ -706,15 +732,15 @@ describe('Hl7ClientPool', () => {
         messageTracker: new Hl7MessageTracker(),
       });
 
-      // Create 3 clients
-      pool.getClient();
-      pool.getClient();
-      pool.getClient();
-
+      const clients = [createFakeClient(), createFakeClient(), createFakeClient()];
+      pool.getClients().push(...clients);
       expect(pool.size()).toBe(3);
 
       await pool.closeAll();
 
+      for (const client of clients) {
+        expect(client.close).toHaveBeenCalledTimes(1);
+      }
       expect(pool.size()).toBe(0);
     });
 

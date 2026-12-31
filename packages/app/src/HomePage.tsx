@@ -3,13 +3,19 @@
 import { Divider, Paper, Title } from '@mantine/core';
 import { showNotification } from '@mantine/notifications';
 import type { SearchRequest } from '@medplum/core';
-import { formatSearchQuery, normalizeErrorString, parseSearchRequest } from '@medplum/core';
+import { formatSearchQuery, locationUtils, normalizeErrorString, parseSearchRequest } from '@medplum/core';
 import { exportJsonFile, Loading, SearchControl, useMedplum } from '@medplum/react';
 import type { JSX } from 'react';
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import classes from './HomePage.module.css';
-import { addSearchValues, getTransactionBundle, RESOURCE_TYPE_CREATION_PATHS, saveLastSearch } from './HomePage.utils';
+import {
+  addSearchValues,
+  getResourceTypeDefaultFields,
+  getTransactionBundle,
+  RESOURCE_TYPE_CREATION_PATHS,
+  saveLastSearch,
+} from './HomePage.utils';
 
 export function HomePage(): JSX.Element {
   const medplum = useMedplum();
@@ -52,8 +58,9 @@ export function HomePage(): JSX.Element {
       <SearchControl
         checkboxesEnabled={true}
         search={search}
+        defaultFields={getResourceTypeDefaultFields(search.resourceType)}
         onClick={(e) => navigate(`/${e.resource.resourceType}/${e.resource.id}`)?.catch(console.error)}
-        onAuxClick={(e) => window.open(`/${e.resource.resourceType}/${e.resource.id}`, '_blank')}
+        onAuxClick={(e) => locationUtils.openInNewTab(`/${e.resource.resourceType}/${e.resource.id}`)}
         onChange={(e) => {
           navigate(`/${search.resourceType}${formatSearchQuery(e.definition)}`)?.catch(console.error);
         }}
@@ -67,7 +74,7 @@ export function HomePage(): JSX.Element {
           medplum
             .download(url)
             .then((blob: Blob) => {
-              window.open(window.URL.createObjectURL(blob), '_blank');
+              locationUtils.openInNewTab(window.URL.createObjectURL(blob));
             })
             .catch((err) => showNotification({ color: 'red', message: normalizeErrorString(err), autoClose: false }));
         }}

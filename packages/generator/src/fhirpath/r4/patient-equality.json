@@ -1,0 +1,31 @@
+{
+  "resourceType": "Patient",
+  "id": "equality",
+  "text": {
+    "status": "generated",
+    "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\">Names for testing equality of complex values. name[0] is a subset of name[1]; name[1], name[2] and name[5] are the same; name[6] is a subset of name[7]; name[8] to name[12] each add one thing to name[1]</div>"
+  },
+  "name": [
+    { "family": "Smith" },
+    { "family": "Smith", "given": ["John"] },
+    { "family": "Smith", "given": ["John"] },
+    { "family": "Smith", "given": ["John", "Paul"] },
+    { "family": "Smith", "given": ["Paul", "John"] },
+    { "given": ["John"], "family": "Smith" },
+    { "family": "Smith", "given": ["John"], "period": { "start": "2020-01-01" } },
+    { "family": "Smith", "given": ["John"], "period": { "start": "2020-01-01", "end": "2021-01-01" } },
+    {
+      "family": "Smith",
+      "_family": { "extension": [{ "url": "http://example.org/ext", "valueString": "x" }] },
+      "given": ["John"]
+    },
+    { "id": "n9", "family": "Smith", "given": ["John"] },
+    { "extension": [{ "url": "http://example.org/ext", "valueString": "x" }], "family": "Smith", "given": ["John"] },
+    { "extension": [{ "url": "http://example.org/ext", "valueCode": "x" }], "family": "Smith", "given": ["John"] },
+    { "family": "SMITH", "given": ["John"] }
+  ],
+  "contact": [
+    { "name": { "family": "Jones" }, "telecom": [{ "system": "phone", "value": "1234" }] },
+    { "name": { "family": "Jones", "given": ["Ann"] }, "telecom": [{ "system": "phone", "value": "1234" }] }
+  ]
+}

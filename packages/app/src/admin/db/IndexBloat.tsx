@@ -84,8 +84,8 @@ export function IndexHealth(): JSX.Element {
   useEffect(() => {
     let active = true;
     medplum
-      .post('fhir/R4/$db-invalid-indexes', {})
-      .then((response: Parameters) => {
+      .post<Parameters>('fhir/R4/$db-invalid-indexes', {})
+      .then((response) => {
         if (active) {
           setInvalidIndexes(
             response.parameter
@@ -137,8 +137,8 @@ export function IndexHealth(): JSX.Element {
     setError(undefined);
     setLoading(true);
     medplum
-      .get(`fhir/R4/$db-index-bloat?${query}`, { cache: 'no-cache' })
-      .then((response: Parameters) => {
+      .get<Parameters>(`fhir/R4/$db-index-bloat?${query}`, { cache: 'no-cache' })
+      .then((response) => {
         setIndexes(
           response.parameter?.filter((parameter) => parameter.name === 'index').map(parseIndexBloatInfo) ?? []
         );

@@ -3,6 +3,7 @@
 
 import type { Extension, Organization, Patient, Reference } from '@medplum/fhirtypes';
 import { HTTP_HL7_ORG } from './constants';
+import { isResource } from './types';
 import { getReferenceString } from './utils';
 
 // Pharmacy extension URLs and systems
@@ -259,9 +260,10 @@ export function isOrganizationArray(value: unknown): value is Organization[] {
   if (!Array.isArray(value)) {
     return false;
   }
-  if (value.length > 0) {
-    const first = value[0];
-    return typeof first === 'object' && first !== null && first.resourceType === 'Organization';
+  for (const item of value) {
+    if (!isResource(item, 'Organization')) {
+      return false;
+    }
   }
   return true;
 }

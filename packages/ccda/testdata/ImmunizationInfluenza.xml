@@ -90,7 +90,7 @@
                                     <manufacturedMaterial>
                                         <code code="88" codeSystem="2.16.840.1.113883.12.292"
                                             displayName="influenza virus vaccine, unspecified formulation"
-                                            codeSystemName="CVX">
+                                            codeSystemName="Vaccine Administered Code Set (CVX)">
                                         </code>
                                         <lotNumberText>1</lotNumberText>
                                     </manufacturedMaterial>

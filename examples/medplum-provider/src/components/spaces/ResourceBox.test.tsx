@@ -1,21 +1,20 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
-import { MantineProvider } from '@mantine/core';
+import type { Patient } from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { MedplumProvider } from '@medplum/react';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
+import { render } from '../../test-utils/render';
 import { ResourceBox } from './ResourceBox';
 
 const onClick = vi.fn();
 
-function setup(medplum: MockClient, resourceReference: string): void {
+function setup(medplum: MockClient, reference: string): void {
   render(
     <MedplumProvider medplum={medplum}>
-      <MantineProvider>
-        <ResourceBox resourceReference={resourceReference} onClick={onClick} />
-      </MantineProvider>
+      <ResourceBox reference={{ reference }} onClick={onClick} />
     </MedplumProvider>
   );
 }
@@ -26,7 +25,7 @@ test('shows a loading state, then the loaded resource, and reports clicks with t
   const box = await screen.findByTestId('resource-box');
   expect(box).toHaveTextContent('Homer Simpson');
   await userEvent.click(box);
-  expect(onClick).toHaveBeenCalledWith('Patient/123');
+  expect(onClick).toHaveBeenCalledWith({ reference: 'Patient/123' });
 });
 
 test('reports an invalid reference without fetching, and shows the message when the fetch rejects', async () => {
@@ -37,4 +36,17 @@ test('reports an invalid reference without fetching, and shows the message when 
   expect(medplum.readReference).not.toHaveBeenCalled();
   setup(medplum, 'Patient/123');
   expect(await screen.findByText('Boom')).toBeInTheDocument();
+});
+
+test('renders a resource already in the client cache without reading it again', async () => {
+  const medplum = new MockClient({ seedDefaultData: false });
+  const patient = await medplum.createResource<Patient>({
+    resourceType: 'Patient',
+    name: [{ given: ['Ada'], family: 'Lovelace' }],
+  });
+  await medplum.readResource('Patient', patient.id);
+  const readReference = vi.spyOn(medplum, 'readReference');
+  setup(medplum, `Patient/${patient.id}`);
+  expect(screen.getByTestId('resource-box')).toHaveTextContent('Ada Lovelace');
+  expect(readReference).not.toHaveBeenCalled();
 });

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createReference, OperationOutcomeError, preconditionFailed } from '@medplum/core';
-import type { DicomInstance, DicomSeries, DicomStudy } from '@medplum/fhirtypes';
+import type { Binary, DicomInstance, DicomSeries, DicomStudy } from '@medplum/fhirtypes';
 import type { DcmjsDicomDict } from 'dcmjs';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
@@ -258,11 +258,14 @@ describe('DICOM utils', () => {
 describe('DICOM study aggregates', () => {
   const app = express();
   let repo: Repository;
+  let projectId: string;
 
   beforeAll(async () => {
     const config = await loadTestConfig();
     await initApp(app, config);
-    repo = (await createTestProject({ withRepo: true })).repo;
+    const testProject = await createTestProject({ withRepo: true });
+    repo = testProject.repo;
+    projectId = testProject.project.id;
   });
 
   afterAll(async () => {
@@ -284,6 +287,7 @@ describe('DICOM study aggregates', () => {
       seriesInstanceUid: randomUUID(),
       modality,
     });
+    const raw = await repo.createResource<Binary>({ resourceType: 'Binary', contentType: 'application/dicom' });
     for (let i = 0; i < instances; i++) {
       await repo.createResource<DicomInstance>({
         resourceType: 'DicomInstance',
@@ -291,7 +295,7 @@ describe('DICOM study aggregates', () => {
         series: createReference(series),
         sopInstanceUid: randomUUID(),
         sopClassUid: '1.2.3',
-        raw: { reference: 'Binary/123' },
+        raw: createReference(raw),
         metadata: '{}',
       });
     }
@@ -306,7 +310,7 @@ describe('DICOM study aggregates', () => {
       await addSeries(study, 'CT', 1); // Duplicate modality, counted once
       await addSeries(study, undefined, 1); // Missing modality is skipped, but the series still counts
 
-      await updateStudyAggregates(repo, study.id);
+      await updateStudyAggregates(repo, projectId, study.id);
 
       expect(await repo.readResource<DicomStudy>('DicomStudy', study.id)).toMatchObject({
         modalitiesInStudy: ['CT', 'PT'],
@@ -315,12 +319,47 @@ describe('DICOM study aggregates', () => {
       });
     }));
 
+  test('Counts every series once across pages', () =>
+    withTestContext(async () => {
+      const study = await createStudy();
+      const first = await addSeries(study, 'CT', 0);
+      for (let i = 0; i < 44; i++) {
+        await addSeries(study, i === 43 ? 'PT' : 'CT', 0);
+      }
+
+      // Use the smallest cursor page size, and update a series once its page is read
+      const search = repo.search.bind(repo);
+      let updated = false;
+      const searchSpy = vi.spyOn(repo, 'search').mockImplementation(async (searchRequest) => {
+        if (searchRequest.resourceType !== 'DicomSeries') {
+          return search(searchRequest);
+        }
+        const result = await search({ ...searchRequest, count: 20 });
+        if (!updated) {
+          updated = true;
+          await repo.updateResource<DicomSeries>({ ...first, seriesDescription: 'Updated' });
+        }
+        return result;
+      });
+
+      try {
+        await updateStudyAggregates(repo, projectId, study.id);
+      } finally {
+        searchSpy.mockRestore();
+      }
+
+      expect(await repo.readResource<DicomStudy>('DicomStudy', study.id)).toMatchObject({
+        modalitiesInStudy: ['CT', 'PT'],
+        numberOfStudyRelatedSeries: 45,
+      });
+    }));
+
   test('Leaves modalities absent when no series has one', () =>
     withTestContext(async () => {
       const study = await createStudy();
       await addSeries(study, undefined, 1);
 
-      await updateStudyAggregates(repo, study.id);
+      await updateStudyAggregates(repo, projectId, study.id);
 
       const result = await repo.readResource<DicomStudy>('DicomStudy', study.id);
       expect(result.modalitiesInStudy).toBeUndefined();
@@ -332,10 +371,10 @@ describe('DICOM study aggregates', () => {
       const study = await createStudy();
       await addSeries(study, 'CT', 1);
 
-      await updateStudyAggregates(repo, study.id);
+      await updateStudyAggregates(repo, projectId, study.id);
       const first = await repo.readResource<DicomStudy>('DicomStudy', study.id);
 
-      await updateStudyAggregates(repo, study.id);
+      await updateStudyAggregates(repo, projectId, study.id);
       const second = await repo.readResource<DicomStudy>('DicomStudy', study.id);
 
       expect(second.meta?.versionId).toBe(first.meta?.versionId);
@@ -350,7 +389,7 @@ describe('DICOM study aggregates', () => {
         .spyOn(repo, 'updateResource')
         .mockRejectedValueOnce(new OperationOutcomeError(preconditionFailed));
 
-      await updateStudyAggregates(repo, study.id);
+      await updateStudyAggregates(repo, projectId, study.id);
 
       expect(updateResource).toHaveBeenCalledTimes(2);
       expect(await repo.readResource<DicomStudy>('DicomStudy', study.id)).toMatchObject({
@@ -368,7 +407,7 @@ describe('DICOM study aggregates', () => {
         .spyOn(repo, 'updateResource')
         .mockRejectedValue(new OperationOutcomeError(preconditionFailed));
 
-      await expect(updateStudyAggregates(repo, study.id)).resolves.toBeUndefined();
+      await expect(updateStudyAggregates(repo, projectId, study.id)).resolves.toBeUndefined();
 
       expect(updateResource).toHaveBeenCalledTimes(3);
       updateResource.mockRestore();
@@ -381,7 +420,7 @@ describe('DICOM study aggregates', () => {
 
       const updateResource = vi.spyOn(repo, 'updateResource').mockRejectedValue(new Error('boom'));
 
-      await expect(updateStudyAggregates(repo, study.id)).rejects.toThrow('boom');
+      await expect(updateStudyAggregates(repo, projectId, study.id)).rejects.toThrow('boom');
 
       expect(updateResource).toHaveBeenCalledTimes(1);
       updateResource.mockRestore();
@@ -393,8 +432,8 @@ describe('DICOM study aggregates', () => {
       const ct = await addSeries(study, 'CT', 3);
       const pt = await addSeries(study, 'PT', 2);
 
-      await updateSeriesAggregates(repo, ct.id);
-      await updateSeriesAggregates(repo, pt.id);
+      await updateSeriesAggregates(repo, projectId, ct.id);
+      await updateSeriesAggregates(repo, projectId, pt.id);
 
       expect(await repo.readResource<DicomSeries>('DicomSeries', ct.id)).toMatchObject({
         numberOfSeriesRelatedInstances: 3,
@@ -409,10 +448,10 @@ describe('DICOM study aggregates', () => {
       const study = await createStudy();
       const series = await addSeries(study, 'CT', 2);
 
-      await updateSeriesAggregates(repo, series.id);
+      await updateSeriesAggregates(repo, projectId, series.id);
       const first = await repo.readResource<DicomSeries>('DicomSeries', series.id);
 
-      await updateSeriesAggregates(repo, series.id);
+      await updateSeriesAggregates(repo, projectId, series.id);
       const second = await repo.readResource<DicomSeries>('DicomSeries', series.id);
 
       expect(second.meta?.versionId).toBe(first.meta?.versionId);
@@ -427,7 +466,7 @@ describe('DICOM study aggregates', () => {
         .spyOn(repo, 'updateResource')
         .mockRejectedValueOnce(new OperationOutcomeError(preconditionFailed));
 
-      await updateSeriesAggregates(repo, series.id);
+      await updateSeriesAggregates(repo, projectId, series.id);
 
       expect(updateResource).toHaveBeenCalledTimes(2);
       expect(await repo.readResource<DicomSeries>('DicomSeries', series.id)).toMatchObject({

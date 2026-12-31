@@ -20,7 +20,7 @@ const config: StorybookConfig = {
     '../../react-scheduling/src/SchedulingConfigWorkspace/**/*.mdx',
     '../../react-scheduling/src/SchedulingConfigWorkspace/**/*.stories.@(ts|tsx)',
   ],
-  addons: ['@storybook/addon-links', '@storybook/addon-docs', '@vueless/storybook-dark-mode'],
+  addons: ['@storybook/addon-links', '@storybook/addon-docs'],
   staticDirs: ['../public'],
   framework: {
     name: '@storybook/react-vite',
@@ -41,6 +41,9 @@ const config: StorybookConfig = {
           'react',
           'react-dom',
         ],
+      },
+      build: {
+        cssTarget: ['chrome123', 'edge123', 'firefox120', 'safari17.5', 'ios17.5'], // Native `light-dark()` support
       },
     });
     if (configType === 'PRODUCTION') {
