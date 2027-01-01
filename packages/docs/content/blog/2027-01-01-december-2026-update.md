@@ -12,7 +12,7 @@ Another busy month at Medplum, here's what we have been up to.
 
 **The section we most want you to read this month is [Security: Review Your Project](#security-review-your-project).** There is a new Security Health Check in the Medplum App, and we are asking every customer to run it and to review their access policies and client credentials.
 
-December brought 247 commits from 21 contributors, with five releases, v5.2.19 through v5.3.1.
+December brought 278 commits from 30 contributors, with six releases, v5.2.19 through v5.3.2.
 
 All of this continues to drive forward our [2026 roadmap priorities](/blog/2026-roadmap).
 
@@ -30,7 +30,7 @@ This is an intense time for security across healthcare and the wider software ec
 - **Give every membership an access policy**: [Access policies](/docs/access/access-policies) allow you to ensure that minimal access is given to applications and staff members. It is crucial that all memberships have the appropriate low scoped policy
 - **Lock down and rotate client credentials**: A new guide to [server-to-server communication](/docs/auth/server-to-server-communication) covers the recommended setup for API clients, and the [IP access rules](/docs/access/ip-access-rules) page now explains how to restrict a client to known addresses. We recommend both for every `ClientApplication` that runs on infrastructure you control. For client authentication, we recommend mTLS, and the [mTLS guide](/docs/auth/mtls) walks through certificates, `ClientApplication` configuration, and load balancer setup. Make sure your integrations support TLS 1.3 and use current runtimes and libraries that support [post-quantum cryptography](/blog/post-quantum-cryptography)
 - **Read the Shared Responsibility Model**: The [Shared Responsibility Model](/docs/compliance/shared-responsibility-model) page describes what Medplum operates and what you configure, for Medplum Cloud, self-hosted Enterprise, and self-hosted Community
-- **If you self-host, stay current**: Releases carry security fixes. v5.3.1 is the current release, and the [versions policy](/docs/compliance/versions) describes how to upgrade one minor version at a time
+- **If you self-host, stay current**: Releases carry security fixes. v5.3.2 is the current release, and the [versions policy](/docs/compliance/versions) describes how to upgrade one minor version at a time
 
 _If you have questions, please reach out to your FDE, contact us on [Discord](https://discord.gg/medplum), or email [hello@medplum.com](mailto:hello@medplum.com)._
 
@@ -40,6 +40,7 @@ _If you have questions, please reach out to your FDE, contact us on [Discord](ht
 - **Multiple audiences per identity provider**: `IdentityProvider.audiences` accepts several audience values, for resource servers that have more than one identifier, such as CDS Hooks services. The single `audience` field still works and is deprecated
 - **Microsoft Entra object IDs**: External logins can be matched on the Entra `oid` claim, which is the same across app registrations, so users can be [provisioned by external ID](/docs/user-management/external-ids#microsoft-entra-id) before they first sign in ([Maddy Li](https://github.com/maddyli))
 - **Default access policies**: The default `Patient` and `RelatedPerson` policies are more specific about `Communication` updates and about `Patient` references on clinical resources ([Philip Knott](https://github.com/Filupnot)), and the project owner receives the default Admin access policy ([Ian Plunkett](https://github.com/ianplunkett))
+- **Approval for new projects**: With the [`newProjectsActiveByDefault`](/docs/self-hosting/server-config#newprojectsactivebydefault) server setting turned off, a project created through self-service registration starts inactive until a super admin activates it ([Maddy Li](https://github.com/maddyli))
 - **WAF settings in the CDK**: `wafBlockRules` switches AWS managed rule groups from count to block, `wafBlockedIpAddresses` blocks addresses through managed IP sets, and `wafLogFilterLabels` keeps WAF logging to blocked and labeled requests. See [CDK settings](/docs/self-hosting/aws-cdk-settings)
 - **Audit and logging**: `$expunge` records an `AuditEvent`, and `AuditEvent` ids are time-ordered v7 UUIDs
 
@@ -80,9 +81,10 @@ v5.3.0 adds server warnings for several upcoming breaking changes. If you self-h
 - **Existing conditions on an encounter**: An encounter can include the patient's existing conditions
 - **Lab order diagnoses on the claim**: Diagnoses on a lab order are linked to the claim lines
 - **Practice location on lab orders**: The lab order form takes an optional practice location
+- **Warnings on lab results that need review**: A lab report shows a warning when the result arrived unsolicited, matched no known patient, or matched more than one requisition. "Mark reviewed" records the review and keeps the warning visible as reviewed. See [receiving results](/docs/integration/health-gorilla/receiving-results#detected-issues)
 - **A Settings menu**: The app includes a Settings menu
 - **Patient summary**: Saving an allergy, problem, or goal keeps the clinical details that were not edited, including partial dates, encounter references, reaction details, and goal targets ([stayce](https://github.com/stayce))
-- **Smaller changes**: Faster voice dictation in the real-time questionnaire form, the patient set as subject on a `QuestionnaireResponse` saved from a task, the earliest fill date stored on the prescription, and navbar links that stay active on nested routes
+- **Smaller changes**: Faster voice dictation in the real-time questionnaire form, the patient set as subject on a `QuestionnaireResponse` saved from a task, the earliest fill date stored on the prescription, unreported (`DNR`) lab results hidden when the lab sends units with them, and navbar links that stay active on nested routes
 
 ### Platform and API
 
@@ -113,7 +115,7 @@ v5.3.0 adds server warnings for several upcoming breaking changes. If you self-h
 <img src="https://github.com/oleg-mp.png" alt="Oleg Rocklin" width="50" height="50" style="border-radius: 50%" /> **[Oleg Rocklin](https://github.com/oleg-mp)** and <img src="https://github.com/sanjana-medplum.png" alt="Sanjana Badhya" width="50" height="50" style="border-radius: 50%" /> **[Sanjana Badhya](https://github.com/sanjana-medplum)**
 
 - **Document intake**: `$aws-textract` outputs are linked to their source document and labeled by the tool that produced them, so a consumer can tell which document an output came from
-- **Provider lookup**: The NPPES lookup returns a FHIR `Bundle` of `Practitioner` and `PractitionerRole` resources, with NPI, name, practice address, and specialties, in place of raw JSON
+- **Provider lookup**: The NPPES lookup returns a FHIR `Bundle` of `Practitioner` and `PractitionerRole` resources, with NPI, name, practice address, and specialties, in place of raw JSON. A new [example app](https://github.com/medplum/medplum/tree/main/examples/medplum-nppes-lookup-demo) searches NPPES and refers a patient to the provider selected
 - **E-prescribing**: The SDK now identifies prescription drafts that have changed since they were first queued. Updated guides cover linking prescriber accounts and syncing discontinued medications
 - **CDS Hooks**: A Bot's CDS service can declare the CDS Hooks extension object ([Cody Ebberson](https://github.com/codyebberson))
 
@@ -125,16 +127,26 @@ v5.3.0 adds server warnings for several upcoming breaking changes. If you self-h
 - **[Server-to-Server Communication](/docs/auth/server-to-server-communication)**: Security best practices for API clients ([Finn Bergquist](https://github.com/finnbergquist))
 - **[IP Access Rules](/docs/access/ip-access-rules)**: How to use them ([Finn Bergquist](https://github.com/finnbergquist))
 - **[AI Gateway](/docs/ai/ai-gateway)** and **[`useResource`](/docs/react/use-resource)**: New reference pages
+- **[Matching Patients from Extracted Data](/docs/fhir-datastore/patient-deduplication/matching-extracted-data)**: How to file faxes, scans, and referrals to the right patient with `$match`, using demographics extracted by OCR or AI ([Maddy Li](https://github.com/maddyli))
 - **[Processing async bundles](/docs/fhir-datastore/processing-async-bundles)**: Completion time expectations for async bundles ([Darren Eam](https://github.com/deam65))
-- **Reference updates**: [Multiple DEA registrations](/docs/administration/provider-directory/provider-credentials) modeled as `Practitioner` qualifications ([Maddy Li](https://github.com/maddyli)), who can read and restore [deleted resources](/docs/fhir-datastore/deleting-data), pagination documented in the OpenAPI description, and a simpler DCO sign-off guide for contributors
+- **Reference updates**: [Multiple DEA registrations](/docs/administration/provider-directory/provider-credentials) modeled as `Practitioner` qualifications ([Maddy Li](https://github.com/maddyli)), who can read and restore [deleted resources](/docs/fhir-datastore/deleting-data), when a [presigned upload](/docs/api/fhir/operations/binary-presigned-url) creates a `Binary` version, `sendEmail: false` for [custom password reset emails](/docs/user-management/custom-emails) ([Aanish Sachdev](https://github.com/aanishs)), a corrected seed bundle in the [scheduling](/docs/scheduling) quickstart ([小卡塔克](https://github.com/Goldloli)), pagination documented in the OpenAPI description, and a simpler DCO sign-off guide for contributors
 
 ## Bug Fixes
 
 - C-CDA immunizations honor `negationInd`, CVX vaccine codes import with the FHIR system URI, and the ICD-10-CM system is preserved on import and export ([Marco Argentieri](https://github.com/yllaw))
+- C-CDA numeric `REAL` observation values import with their value ([Jack Przybyl](https://github.com/jacekprzybyl))
+- C-CDA lab results keep their status on import, observation quantities export with UCUM codes, and allergies keep every reaction on import and export ([Marco Argentieri](https://github.com/yllaw))
 - `formatTiming` shows frequency and period ranges, such as "1-2 times per day" ([Marco Argentieri](https://github.com/yllaw))
 - `formatSearchQuery` includes `_summary` ([Kruti Vijay](https://github.com/kvijay5))
 - Invalid HL7 date and time values return `undefined` ([Rajdeep Bandyopadhaya](https://github.com/rxxj25))
+- Reading an HL7 field repetition that is not present returns an empty string, and the Agent's HL7 connection pool handles clients that are removed ([Marco Argentieri](https://github.com/yllaw))
 - A custom operation Bot that fails without returning a resource returns a 400
+- `MedplumClient` clears cached reads and searches after an `executeBatch` that writes ([breken](https://github.com/breken-ai)), and requests queued for an automatic batch are rejected with the error when the batch fails ([Marco Argentieri](https://github.com/yllaw))
+- FHIRPath `replace()` inserts the substitution text literally, including `$` patterns ([Abedel Hamdan](https://github.com/ahamdan-dev))
+- `SearchControl` date filters: "Next Month" and "Last Month" select the right month on the last day of a month ([Marden Melo](https://github.com/marden-melo)), and the day filters end at local midnight on days when the clock changes ([Marco Argentieri](https://github.com/yllaw))
+- Sexual orientation saved from the patient summary carries the US Core profile ([Marco Argentieri](https://github.com/yllaw))
+- `usePharmacySearch` checks every entry in the pharmacy search response ([Lenin Mookiah](https://github.com/leninworld))
+- The server handles errors on database connections that are in use ([Joshua Kelly](https://github.com/jdjkelly))
 - `MedplumClient` falls back to in-memory storage when Node's `localStorage` is unusable ([Karl Pietrzak](https://github.com/The-Alchemist))
 
 ## From the Blog
@@ -153,6 +165,7 @@ Longer-form writing published this month:
 - [**v5.2.21**](https://github.com/medplum/medplum/releases/tag/v5.2.21): December 16
 - [**v5.3.0**](https://github.com/medplum/medplum/releases/tag/v5.3.0): December 17
 - [**v5.3.1**](https://github.com/medplum/medplum/releases/tag/v5.3.1): December 17
+- [**v5.3.2**](https://github.com/medplum/medplum/releases/tag/v5.3.2): December 30
 
 ## Progress Against the 2026 Roadmap
 
