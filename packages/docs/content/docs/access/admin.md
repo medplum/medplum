@@ -32,6 +32,58 @@ Project Admins have the following privileges:
 
 If you want to limit these privileges, you can apply Access Policies to your Admin users. See the [Access Policies docs](/docs/access/access-policies) for more details.
 
+Wildcard (`'*'`) entries never cover the admin resource types (`AccessPolicy`, `Cron`, `Package`, `PackageRelease`, `PackageInstallation`, `Project`, `ProjectMembership`, `User`, and `UserSecurityRequest`). Entries in an admin's access policy that name one of these types explicitly **narrow** the admin grant: a resource must satisfy both the admin grant (for example, belonging to the admin's own project) and the entry's `criteria`, `interaction`, `readonly`, `readonlyFields`, `hiddenFields`, and `writeConstraint`. Admin types with no explicit entry keep the full admin grant. Explicit entries from any of the membership's access policies apply.
+
+Each explicit entry narrows the admin grant on its own. For each request, the server uses the first entry, in policy order, that matches the resource and allows the interaction; later entries are not tried. On create, that entry's `readonlyFields`, `hiddenFields`, and `writeConstraint` apply. On update, `readonlyFields` and `hiddenFields` come from the first entry matching the stored version, and `writeConstraint` from the first entry matching the updated resource. If that entry's write constraint fails, the write is rejected even if a later entry would allow it. Give entries that allow the same interaction non-overlapping `criteria`.
+
+For example, this policy limits an admin to managing non-admin Practitioner memberships. New memberships always get one fixed access policy, and the admin cannot grant admin rights or change existing memberships' access policies. `AccessPolicy` is read-only, so the admin cannot widen their own policy:
+
+```json
+{
+  "resourceType": "AccessPolicy",
+  "name": "Limited Admin",
+  "resource": [
+    { "resourceType": "*" },
+    {
+      "resourceType": "ProjectMembership",
+      "criteria": "ProjectMembership?profile-type=Practitioner&admin:not=true",
+      "interaction": ["create"],
+      "writeConstraint": [
+        {
+          "language": "text/fhirpath",
+          "expression": "accessPolicy.reference = 'AccessPolicy/<practitioner-policy-id>' and access.empty()"
+        }
+      ]
+    },
+    {
+      "resourceType": "ProjectMembership",
+      "criteria": "ProjectMembership?profile-type=Practitioner&admin:not=true",
+      "interaction": ["read", "vread", "history", "search", "update", "delete"],
+      "readonlyFields": ["admin", "accessPolicy", "access"]
+    },
+    { "resourceType": "AccessPolicy", "readonly": true }
+  ]
+}
+```
+
+Replace `<practitioner-policy-id>` with the ID of the policy that new members should get, such as the project's `Practitioner` default. The first `ProjectMembership` entry allows only creates that set exactly that policy. The second entry allows the other interactions and keeps `admin`, `accessPolicy`, and `access` unchanged on update.
+
+An entry whose `compartment` has no single literal `reference` (such as `Patient/123`) grants nothing for that type.
+
+Use `admin:not=true` rather than `admin=false`: memberships created without an `admin` value, such as those from [invites](/docs/app/invite) that do not set it, do not match `admin=false`.
+
+An admin cannot create a resource that sets one of an explicit entry's `readonlyFields` or `hiddenFields` (other than `id` and `meta`). The fields are removed when the request body sets `meta.project` to the admin's project; otherwise, the create is rejected.
+
+**Do not rely on `readonlyFields` to protect `accessPolicy` and `access` when a `ProjectMembership` entry allows `create`.** Removing them leaves the new membership without an access policy, and a membership without an access policy has unrestricted access to non-admin resource types. Pin them with a create-only entry and a `writeConstraint`, as in the example above.
+
+**Known limitation:** some admin endpoints check only the `admin` flag and then bypass the access policy, so explicit entries do not restrict them:
+
+- Not restricted at all: [inviting users](/docs/app/invite), `POST /admin/projects/setpassword`, `User/$update-email`, [on-behalf-of](/docs/auth/on-behalf-of) requests, creating Bots and ClientApplications, the [SCIM Users](/docs/api/scim/users) endpoints, [`$expunge`](/docs/api/fhir/operations/expunge) of a single resource, and `GET /admin/projects/:projectId`, which returns the Project's `setting`, `secret`, and `site` even when an entry hides those fields from FHIR reads.
+- `PackageRelease/$install`: the `PackageRelease` and its Binary must be readable under the narrowed grant, but the `PackageInstallation` is written with system access, so `PackageInstallation` entries do not restrict it.
+- Reads of the `ProjectMembership` only: removing a member with a project-scoped User, `members/:id/mfa/reset`, and `members/:id/resetpassword`. The `ProjectMembership` must be readable under the narrowed grant, and read access is enough to perform these actions. The `User` is read and changed with system access, so `User` entries do not restrict them.
+- `User/$rescope`: the `User` must be updatable under the narrowed grant, so a read-only `User` entry blocks it. Its `readonlyFields` and `writeConstraint` are not applied, because the change is written with system access.
+- [`$expunge`](/docs/api/fhir/operations/expunge) with `everything=true`, and of a Project: for each resource type, only `search` access and the entry's `criteria` are applied. A read-only entry does not prevent expunging the matching resources. Deleted resources in the project are expunged whatever the `criteria`.
+
 {{< /note >}}
 
 ## Super Admin
