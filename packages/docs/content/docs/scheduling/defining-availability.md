@@ -74,7 +74,7 @@ When using scheduling APIs to interact with multiple `Schedule` resources at onc
 | `alignmentAnchor`   | Code                                                        | 'midnight'                                  | Where the alignment grid starts: `midnight`, or `availability-start` to count from the start of availability. See [`alignmentAnchor`](#alignmentanchor).                |                                                               | Recommended to prefer setting this on `HealthcareService` |
 | `service`           | `Reference(HealthcareService)`                              | *none*                                      | Pointer to the `HealthcareService` that these parameters  should override.                                                                                              | Not permitted                                                 | Required; parameters without it are ignored               |
 | `slotCapacity`      | positiveInt                                                 | 1 (no overbooking)                          | Maximum number of appointments that may occupy a time concurrently. A value above 1 enables [overbooking](#overbooking).                                                |                                                               |                                                           |
-| `availability`      | [Nested Extension](#availability-extension)                 | Always available                            | Weekly recurring availability windows. When set, appointments must fit inside these windows.                                                                            | Not permitted (use `HealthcareService.availableTime` instead) |                                                           |
+| `availability`      | [Nested Extension](#availability-extension)                 | Always available                            | Recurring availability windows: weekly, on [alternate weeks](#alternate-weeks), or on the [Nth weekday of the month](#nth-weekday-of-the-month). When set, appointments must fit inside these windows. | Not permitted (use `HealthcareService.availableTime` instead) |                                                           |
 
 <details>
 <summary>Example of the <code>SchedulingParameters</code> extension on a <code>HealthcareService</code></summary>
@@ -208,6 +208,9 @@ The `availability` sub-extension mirrors the FHIR R5+ [`Availability`](https://h
 | ↳ `allDay`            | `valueBoolean`| If `true`, window spans the full day                 | No         |
 | ↳ `availableStartTime`| `valueTime`   | Opening time (not allowed  when `allDay` is present) | No         |
 | ↳ `availableEndTime`  | `valueTime`   | Closing time (not allowed  when `allDay` is present) | No         |
+| ↳ `weekInterval`      | `valuePositiveInt` | `2` to repeat on [alternate weeks](#alternate-weeks) | No |
+| ↳ `weekOffset`        | `valueUnsignedInt` | With `weekInterval`: `0` or `1`, which of the alternate weeks (default `0`) | No |
+| ↳ `nthWeekOfMonth`    | `valueCode`   | `first`, `second`, `third`, `fourth` or `last`: repeat only on that [weekday of the month](#nth-weekday-of-the-month) | Yes |
 | `notAvailableTime`    | (nested)      | Typed for future use; not yet processed              | Yes        |
 
 {{< code-example file="packages/examples/src/scheduling/defining-availability.ts" language="ts" blocks="scheduleAvailability" >}}
@@ -225,6 +228,45 @@ A window is keyed to the day it **starts** on, and only that day needs to appear
 This reading is Medplum's convention. The FHIR specification does not define what an end time before a start time means, and imposes no invariant either way, so the data is valid FHIR but other systems may not interpret it the same way.
 
 {{< /note >}}
+
+#### Windows that repeat less often than weekly
+
+An `availableTime` entry repeats every week on its `daysOfWeek` unless it narrows which weeks it applies to, in one of two ways. An entry may use one of them, not both. Like the weekday, the week is that of the day a window **starts** on, read in the [scheduling timezone](#timezone-resolution).
+
+##### Alternate weeks
+
+`weekInterval: 2` repeats an entry every other week, and `weekOffset` (`0` or `1`) says which of the two weeks. Weeks are counted from Monday, 5 January 1970: a week whose count is even has offset `0`, and the week after it has offset `1`. For example, the week of Monday, 4 January 2027 has offset `0`, and the week of 11 January 2027 has offset `1`. To find a week's offset, divide the days between 1970-01-05 and its Monday by 7, and take the remainder of the result divided by 2.
+
+Medplum counts weeks this way, rather than by ISO week number, because ISO week numbers don't alternate across every new year. Years such as 2026 have 53 weeks, so ISO weeks 53 and 1 would both be odd.
+
+Entries that repeat weekly and on alternate weeks may sit side by side. This Schedule offers Monday to Thursday every week, and Fridays on alternate weeks:
+
+{{< code-example file="packages/examples/src/scheduling/defining-availability.ts" language="ts" blocks="alternatingWeeksSchedule" >}}
+
+##### Nth weekday of the month
+
+`nthWeekOfMonth` limits an entry to one occurrence of each of its weekdays in the month: `third` on a `thu` entry is the third Thursday. Days 1–7 of a month hold each weekday's `first` occurrence, days 8–14 its `second`, and so on. `last` is a weekday's final occurrence, whether that is its fourth or its fifth: a fifth occurrence matches only `last`.
+
+`nthWeekOfMonth` may repeat: `first` and `third` give the first and third Thursdays. The codes are those of the R5 [`week-of-month`](https://hl7.org/fhir/R5/valueset-week-of-month.html) value set.
+
+Entries add to each other, and none can take hours away from another, so a weekly Tuesday entry still applies on the first Tuesday. To give one occurrence of a weekday different hours from the rest, give it its own entry, and list the other occurrences on a second entry. This Schedule offers afternoons on the first Tuesday of each month and mornings on its other Tuesdays:
+
+{{< code-example file="packages/examples/src/scheduling/defining-availability.ts" language="ts" blocks="firstTuesdaySchedule" >}}
+
+The second entry lists `last` as well as `fourth`, because a month's fifth Tuesday matches only `last`. In a month with four Tuesdays, the fourth matches both, and is offered once. If the first Tuesday only adds hours, such as a longer day, a weekly Tuesday entry and a `first` entry are enough.
+
+##### On a HealthcareService
+
+The native `HealthcareService.availableTime` element can't hold these sub-extensions directly. Each entry instead carries one `https://medplum.com/fhir/StructureDefinition/SchedulingAvailableTimeWeeks` extension, holding the same `weekInterval`, `weekOffset` or `nthWeekOfMonth`:
+
+{{< code-example file="packages/examples/src/scheduling/defining-availability.ts" language="ts" blocks="nthWeekdayService" >}}
+
+{{< warning title="Weekly series and other readers" >}}
+
+- A [recurring series](/docs/scheduling/appointment-find#finding-a-recurring-series) repeats weekly, and each of its occurrences must be available. `$find` with `occurrence-count` therefore finds no series that relies on hours repeating less often than weekly.
+- These sub-extensions are Medplum's own. FHIR systems that don't know them read such an entry as repeating every week, and so do Medplum's React scheduling components for now. Saving hours with those components rewrites every entry and removes its week selection.
+
+{{< /warning >}}
 
 ## Service Level Availability
 
