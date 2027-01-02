@@ -113,6 +113,7 @@ const knownPrivateMembers = new Set<PropertyKey>([
   'canReadBinarySecurityContext',
   'shouldAddBackgroundJobs',
   'redactWriteResult',
+  'recordInteractionDuration',
 ]);
 
 interface MethodInvocation {
