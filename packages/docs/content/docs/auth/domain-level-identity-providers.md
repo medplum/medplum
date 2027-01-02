@@ -1,6 +1,6 @@
 ---
 id: domain-level-identity-providers
-title: Domain-level Identity Providers
+title: Domain-level Identity Providers (Any OIDC Provider)
 weight: 90
 docs_tags: [auth]
 ---
@@ -11,13 +11,29 @@ Once a DL-IDP is enabled for mydomain.com, any user that attempts to sign in wit
 
 This is **domain-based routing**: it selects the provider from the user's email domain. For an IDP selected by a particular application, see [application-based routing](/docs/auth/external-identity-providers#application-based-routing). The [authorization-code flow](/docs/auth/external-identity-providers#authorization-code-flow) describes how Medplum handles the external provider's callback.
 
-This guide demonstrates how to set up a DL-IDP, using Okta as an example provider.
+These steps work for any OpenID Connect (OIDC) provider, including Okta, Microsoft Entra ID, Auth0, and AWS Cognito. The walkthrough uses Okta as an example. For any other provider, the Medplum setup is the same; see [Using another OIDC provider](#other-oidc-providers) for what to substitute.
 
 {{< warning title="Note" >}}
 
 Setting up DL-IDPs on the Medplum Hosted instance requires an Enterprise account. If [self-hosting](/docs/self-hosting), setting it up requires super admin privileges.
 
 {{< /warning >}}
+
+## Using another OIDC provider {#other-oidc-providers}
+
+Follow the Okta example below with these substitutions:
+
+1. In your provider's admin console, register a web application that uses the authorization code flow. Set its redirect URI to the same callback URL shown in the Okta example.
+2. Create a client ID and client secret for that application.
+3. Get the provider's URLs from its OIDC discovery document, usually at `{issuer}/.well-known/openid-configuration`:
+
+| Medplum setting | Discovery document field | Microsoft Entra ID example                                           |
+| --------------- | ------------------------ | -------------------------------------------------------------------- |
+| Authorize URL   | `authorization_endpoint` | `https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/authorize` |
+| Token URL       | `token_endpoint`         | `https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token`     |
+| UserInfo URL    | `userinfo_endpoint`      | `https://graph.microsoft.com/oidc/userinfo`                          |
+
+The provider must return an `email` claim in its ID token, and the address must be on the configured domain. Then continue with [Medplum Setup](#medplum-setup), using your provider's values.
 
 ## Example: Setting up Okta as a Domain-level Identity Provider
 
@@ -68,7 +84,7 @@ On the next page, note the "Client ID" and "Client Secret", take note of those -
 
 ### Medplum Setup
 
-To configure Okta as an external authentication provider, you will need 5 pieces of data:
+To configure Okta, or any other OIDC provider, as an external authentication provider, you will need 5 pieces of data:
 
 - Authorize URL
 - Token URL
@@ -82,7 +98,7 @@ Okta uses separate domains per organization. You will need your organization's O
 
 The "baseUrl" could look something like this `https://dev-12345678.okta.com` or could be a named subdomain like `https://mydomain.okta.com`. Once you have obtained it, construct the Authorize, Token and UserInfo URLs as follows:
 
-- Authorize URL = $\{baseUrl\}/v1/authorize (e.g., "https://dev-12345678.okta.com/oauth2/v1/authorize")
+- Authorize URL = $\{baseUrl\}/oauth2/v1/authorize (e.g., "https://dev-12345678.okta.com/oauth2/v1/authorize")
 - Token URL = $\{baseUrl\}/oauth2/v1/token (e.g., "https://dev-12345678.okta.com/oauth2/v1/token")
 - UserInfo URL = $\{baseUrl\}/oauth2/v1/userinfo (e.g., "https://dev-12345678.okta.com/oauth2/v1/userinfo")
 
@@ -92,7 +108,7 @@ Create a [`DomainConfiguration`](/docs/api/fhir/medplum/domainconfiguration) res
 
 - Add the values for the five elements above
 - Leave "useSubject" **unchecked**
-- Set the `domain` field to the users' email domain (e.g. "mydomain.com") **in all lower-case**. Once the resource has been saved, all new authentication requests from that domain will use Okta authentication.
+- Set the `domain` field to the users' email domain (e.g. "mydomain.com") **in all lower-case**. Once the resource has been saved, all new authentication requests from that domain will use the configured provider.
 
 {{< warning title="Note" >}}
 

@@ -31,7 +31,7 @@ In this model, the Identity Provider is determined by the user's email address. 
 
 - **How it works:** You map an email domain (e.g., `hospital.com`) to an IDP. When a user enters their email, Medplum routes them to that IDP.
 - **Use Case:** You have enterprise customers who want their employees to log in with their corporate credentials (SSO), regardless of which app they are using.
-- **Setup:** See the [Domain-level Identity Providers](/docs/auth/domain-level-identity-providers) guide.
+- **Setup:** See the [Domain-level Identity Providers](/docs/auth/domain-level-identity-providers) guide, which applies to any OIDC provider.
 
 Account matching is separate from provider routing. Medplum can match users by email or by an external subject identifier; see [Using External IDs](/docs/user-management/external-ids) for provisioning and configuration.
 
