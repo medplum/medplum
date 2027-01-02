@@ -18,6 +18,30 @@ The following table shows the most commonly used code system for each clinical a
 | Vaccines                         | CVX                 | `http://hl7.org/fhir/sid/cvx`                 | Vaccine Administered                                            | `http://hl7.org/fhir/sid/cvx/vs`                 |
 | Allergies (food + environmental) | SNOMED CT           | `http://snomed.info/sct`                      | Substance and clinical concepts                                 | `http://snomed.info/sct/vs`                      |
 
+## UMLS Terminology Content
+
+Medplum's Managed Terminology (UMLS) service provides code systems and ValueSets derived from the [UMLS](https://www.nlm.nih.gov/research/umls/index.html) Metathesaurus, including SNOMED CT, ICD-10-CM, LOINC, and RxNorm. It is linked into your Project as a read-only shared project, so you can search and validate against these codes without importing them yourself. It is available on the [Premium and Enterprise plans](/pricing); self-hosted deployments require customer-provided terminology licenses. See [Project Linking](/docs/access/projects#project-linking) for how linked resources work.
+
+## Choosing a ValueSet
+
+1. **Start with the spec.** Each coded element in a FHIR profile declares a `binding` to a ValueSet in its `StructureDefinition`. Use the ValueSet URL from the profile you are implementing, not one you guess. For example, US Core binds `Condition.code` to `http://hl7.org/fhir/us/core/ValueSet/us-core-condition-code`.
+2. **Check the binding strength.** `required` means the value must come from the ValueSet. `extensible` means use a code from it when one fits, otherwise a code with the same meaning from another system. `preferred` is recommended, and `example` is illustrative only.
+3. **Expand to search for codes.** Use the [`ValueSet/$expand`](/docs/api/fhir/operations/valueset-expand) operation with a `filter` search term:
+
+```bash
+curl 'https://api.medplum.com/fhir/R4/ValueSet/$expand?url=http://hl7.org/fhir/us/core/ValueSet/us-core-condition-code&filter=diabetes' \
+  -H "Authorization: Bearer MY_ACCESS_TOKEN"
+```
+
+4. **Validate a code against the ValueSet.** Use the [`ValueSet/$validate-code`](/docs/api/fhir/operations/valueset-validate-code) operation to confirm a coding is in the set:
+
+```bash
+curl 'https://api.medplum.com/fhir/R4/ValueSet/$validate-code?url=http://hl7.org/fhir/us/core/ValueSet/us-core-condition-code&system=http://snomed.info/sct&code=44054006' \
+  -H "Authorization: Bearer MY_ACCESS_TOKEN"
+```
+
+If a ValueSet returns too many codes for a form field or typeahead, narrow it with a scoped ValueSet. See [Filtering Large Code Systems](/docs/terminology/filtering-large-code-systems).
+
 ## Use-case Specific ValueSets
 
 Each clinical area has predefined sets of codes that cover the most common scenarios you'll encounter. While each clinical area has a primary code system, healthcare applications often need to support multiple coding systems for different use cases.
