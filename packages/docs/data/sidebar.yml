@@ -344,6 +344,8 @@ items:
       - type: "doc"
         id: "docs/auth/domain-level-identity-providers"
       - type: "doc"
+        id: "docs/auth/require-external-login"
+      - type: "doc"
         id: "docs/auth/google-auth"
       - type: "header"
         value: "User Tokens and Delegation"
