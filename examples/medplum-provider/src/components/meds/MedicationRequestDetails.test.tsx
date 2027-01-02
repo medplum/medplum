@@ -116,7 +116,7 @@ describe('MedicationRequestDetails', () => {
     expect(screen.queryByText(/MedicationRequest\//)).not.toBeInTheDocument();
   });
 
-  test('Hides the ScriptSure button without a pending order or launch URL', () => {
+  test('Hides the ScriptSure button without a pending order', () => {
     setup(baseRequest);
 
     expect(screen.queryByRole('button', { name: /Open in ScriptSure/ })).not.toBeInTheDocument();
@@ -132,13 +132,13 @@ describe('MedicationRequestDetails', () => {
     expect(onOpenInScriptSure).toHaveBeenCalled();
   });
 
-  test('Shows the ScriptSure button for a stored launch URL', () => {
+  test('Ignores a legacy stored launch URL without a pending order id', () => {
     setup({
       ...baseRequest,
       extension: [{ url: extensions.iframeUrlExtension, valueString: 'https://scriptsure.example.com/launch' }],
     });
 
-    expect(screen.getByRole('button', { name: /Open in ScriptSure/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Open in ScriptSure/ })).not.toBeInTheDocument();
   });
 
   test('Summarizes pending e-Prescribing status and order id', () => {
