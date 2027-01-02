@@ -21,6 +21,7 @@ import type {
   ResourceType,
 } from '@medplum/fhirtypes';
 import type { Request } from 'express';
+import { getLogger } from '../../../logger';
 import { GLOBAL_SHARD_ID, isConfiguredShardId, isShardingEnabled } from '../../sharding';
 
 export function parseParameters<T>(input: T | Parameters): T {
@@ -59,7 +60,7 @@ export function parseInputParameters<T>(operation: OperationDefinition, req: Req
     if (!input.parameter) {
       return {} as T;
     }
-    validateResource(input as Parameters);
+    validateResource(input as Parameters, { logger: getLogger() });
     return parseParametersFromDefinitions(inputParameters, input.parameter) as T;
   } else {
     return Object.fromEntries(
@@ -252,7 +253,7 @@ export function buildOutputParameters(operation: OperationDefinition, output: ob
     }
   }
 
-  validateResource(response);
+  validateResource(response, { logger: getLogger() });
   return response;
 }
 

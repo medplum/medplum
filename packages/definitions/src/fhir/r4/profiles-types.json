@@ -26219,8 +26219,15 @@
             "key" : "ref-1",
             "severity" : "error",
             "human" : "SHALL have a contained resource if a local reference is provided",
-            "expression" : "reference.startsWith('#').not() or (reference.substring(1).trace('url') in %rootResource.contained.id.trace('ids'))",
-            "xpath" : "not(starts-with(f:reference/@value, '#')) or exists(ancestor::*[self::f:entry or self::f:parameter]/f:resource/f:*/f:contained/f:*[f:id/@value=substring-after(current()/f:reference/@value, '#')]|/*/f:contained/f:*[f:id/@value=substring-after(current()/f:reference/@value, '#')])"
+            "expression" : "reference.hasValue() implies (reference.startsWith('#').not() or (reference.substring(1).trace('url') in %rootResource.contained.id.trace('ids')) or (reference='#' and %rootResource!=%resource))",
+            "source" : "http://hl7.org/fhir/StructureDefinition/Reference"
+          },
+          {
+            "key" : "ref-2",
+            "severity" : "error",
+            "human" : "At least one of reference, identifier and display SHALL be present (unless an extension is provided).",
+            "expression" : "reference.exists() or identifier.exists() or display.exists() or extension.exists()",
+            "source" : "http://hl7.org/fhir/StructureDefinition/Reference"
           }],
           "isModifier" : false,
           "mapping" : [{
@@ -26324,7 +26331,7 @@
           "type" : [{
             "code" : "string"
           }],
-          "condition" : ["ref-1"],
+          "condition" : ["ref-2", "ref-1"],
           "constraint" : [{
             "key" : "ele-1",
             "severity" : "error",
@@ -26396,6 +26403,7 @@
           "type" : [{
             "code" : "Identifier"
           }],
+          "condition" : ["ref-2"],
           "constraint" : [{
             "key" : "ele-1",
             "severity" : "error",
@@ -26431,6 +26439,7 @@
           "type" : [{
             "code" : "string"
           }],
+          "condition" : ["ref-2"],
           "constraint" : [{
             "key" : "ele-1",
             "severity" : "error",
@@ -26468,8 +26477,15 @@
             "key" : "ref-1",
             "severity" : "error",
             "human" : "SHALL have a contained resource if a local reference is provided",
-            "expression" : "reference.startsWith('#').not() or (reference.substring(1).trace('url') in %rootResource.contained.id.trace('ids'))",
-            "xpath" : "not(starts-with(f:reference/@value, '#')) or exists(ancestor::*[self::f:entry or self::f:parameter]/f:resource/f:*/f:contained/f:*[f:id/@value=substring-after(current()/f:reference/@value, '#')]|/*/f:contained/f:*[f:id/@value=substring-after(current()/f:reference/@value, '#')])"
+            "expression" : "reference.hasValue() implies (reference.startsWith('#').not() or (reference.substring(1).trace('url') in %rootResource.contained.id.trace('ids')) or (reference='#' and %rootResource!=%resource))",
+            "source" : "http://hl7.org/fhir/StructureDefinition/Reference"
+          },
+          {
+            "key" : "ref-2",
+            "severity" : "error",
+            "human" : "At least one of reference, identifier and display SHALL be present (unless an extension is provided).",
+            "expression" : "reference.exists() or identifier.exists() or display.exists() or extension.exists()",
+            "source" : "http://hl7.org/fhir/StructureDefinition/Reference"
           }],
           "mapping" : [{
             "identity" : "rim",
@@ -26487,7 +26503,7 @@
           "type" : [{
             "code" : "string"
           }],
-          "condition" : ["ref-1"],
+          "condition" : ["ref-2", "ref-1"],
           "isSummary" : true,
           "mapping" : [{
             "identity" : "rim",
@@ -26531,6 +26547,7 @@
           "type" : [{
             "code" : "Identifier"
           }],
+          "condition" : ["ref-2"],
           "isSummary" : true,
           "mapping" : [{
             "identity" : "rim",
@@ -26552,6 +26569,7 @@
           "type" : [{
             "code" : "string"
           }],
+          "condition" : ["ref-2"],
           "isSummary" : true,
           "mapping" : [{
             "identity" : "rim",

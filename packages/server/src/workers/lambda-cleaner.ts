@@ -3,7 +3,7 @@
 import type { LambdaClient } from '@aws-sdk/client-lambda';
 import { ListFunctionsCommand } from '@aws-sdk/client-lambda';
 import type { WithId } from '@medplum/core';
-import { EMPTY } from '@medplum/core';
+import { EMPTY, UCUM } from '@medplum/core';
 import type { AsyncJob, Parameters, ParametersParameter } from '@medplum/fhirtypes';
 import type { Job } from 'bullmq';
 import { Queue, Worker } from 'bullmq';
@@ -164,7 +164,7 @@ function formatSummary(summary: LambdaCleanerSummary): Parameters {
     { name: 'versionsDeleted', valueInteger: stats.versionsDeleted },
     { name: 'versionsNotFound', valueInteger: stats.versionsNotFound },
     { name: 'versionsHasAlias', valueInteger: stats.versionsHasAlias },
-    { name: 'durationMs', valueQuantity: { value: stats.durationMs, code: 'ms' } },
+    { name: 'durationMs', valueQuantity: { value: stats.durationMs, unit: 'ms', system: UCUM, code: 'ms' } },
   ];
 
   return {

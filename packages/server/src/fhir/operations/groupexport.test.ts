@@ -406,7 +406,7 @@ describe('Group Export', () => {
       resourceType: 'Group',
       type: 'person',
       actual: true,
-      member: [{ entity: { reference: '' } }, { entity: { reference: `Patient/${patient.id}` } }],
+      member: [{ entity: { display: 'No reference' } }, { entity: { reference: `Patient/${patient.id}` } }],
     });
     await exporter.start('http://example.com');
     await groupExportResources(systemRepo, exporter, project, group);

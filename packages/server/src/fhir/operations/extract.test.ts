@@ -177,7 +177,9 @@ describe('QuestionnaireResponse/$extract', () => {
             { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/observation-category', code: 'vital-signs' }] },
           ],
           code: { coding: [{ system: 'http://loinc.org', code: '29463-7', display: 'Weight' }] },
-          subject: { _reference: { extension: [{ url: valueExtension, valueString: `%NewPatientId` }] } },
+          subject: {
+            _reference: { extension: [{ url: valueExtension, valueString: `%NewPatientId` }] },
+          },
           effectiveDateTime: '1900-01-01',
           _effectiveDateTime: { extension: [{ url: valueExtension, valueString: '%resource.authored' }] },
           _issued: { extension: [{ url: valueExtension, valueString: '%resource.authored' }] },
