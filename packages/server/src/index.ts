@@ -6,9 +6,12 @@ import { initApp, shutdownApp } from './app';
 import { loadConfig } from './config/loader';
 import { prepareDatabasePoolsForShutdown } from './database';
 import { exitAfterStdoutDrain, globalLogger } from './logger';
+import { installGlobalDispatcher } from './util/dispatcher';
 import { getServerVersion } from './util/version';
 
 export async function main(configName: string): Promise<void> {
+  installGlobalDispatcher();
+
   process.on('unhandledRejection', (err: any) => {
     globalLogger.error('Unhandled promise rejection', err);
   });
@@ -26,13 +29,6 @@ export async function main(configName: string): Promise<void> {
     if (err.message && typeof err.message === 'string' && err.message.includes('Unexpected end of input')) {
       // Workaround for OpenTelemetry bug: https://github.com/open-telemetry/opentelemetry-js/issues/5095
       // The otel library can throw this error on malformed X-Forwarded-For headers.
-      // We do *not* want to exit the process in this case.
-      return;
-    }
-
-    if (err.message && typeof err.message === 'string' && err.message.includes('assert(!this.paused)')) {
-      // Workaround for undici 7.x bug: the HTTP/1.1 parser asserts when the peer closes the socket while the parser
-      // is paused for backpressure. The response body still completes. Fixed in undici 8.x.
       // We do *not* want to exit the process in this case.
       return;
     }
