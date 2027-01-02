@@ -25,15 +25,8 @@ import type {
 import { HEALTH_GORILLA_SYSTEM, LabOrderValidationError, NPI_SYSTEM } from '@medplum/health-gorilla-core';
 import { HealthGorillaLabOrderProvider, useHealthGorillaLabOrder } from '@medplum/health-gorilla-react';
 import type { AsyncAutocompleteOption } from '@medplum/react';
-import {
-  AsyncAutocomplete,
-  DateTimeInput,
-  Modal,
-  ResourceInput,
-  useMedplum,
-  useResource,
-  ValueSetAutocomplete,
-} from '@medplum/react';
+import { AsyncAutocomplete, Modal, ResourceInput, useMedplum, useResource, ValueSetAutocomplete } from '@medplum/react';
+import { getBrowserTimezone } from '@medplum/react-scheduling';
 import type { JSX } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
@@ -45,6 +38,7 @@ import { getLabOrderDraftDefaults, saveLabOrderDraft } from '../../utils/labOrde
 import { showErrorNotification } from '../../utils/notifications';
 import { PerformingLabInput } from '../PerformingLabInput';
 import { CoverageInput } from './CoverageInput';
+import { SpecimenCollectionTimeInput } from './SpecimenCollectionTimeInput';
 import { TestMetadataCardInput } from './TestMetadataCardInput';
 
 async function sendLabOrderToHealthGorilla(medplum: MedplumClient, labOrder: ServiceRequest): Promise<void> {
@@ -121,6 +115,7 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
     setDiagnoses,
     updateBillingInformation,
     setSpecimenCollectedDateTime,
+    setSpecimenCollectedTimeZone,
     setOrderNotes,
     setPerformingLabAccountNumber,
     setPerformingLabPhysicianAccountNumber,
@@ -204,6 +199,7 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
     setPerformingLabPhysicianAccountNumber(draftDefaults.performingLabPhysicianAccountNumber);
     setOrderNotes(draftDefaults.orderNotes);
     setSpecimenCollectedDateTime(draftDefaults.specimenCollectedDateTime);
+    setSpecimenCollectedTimeZone(draftDefaults.specimenCollectedTimeZone ?? getBrowserTimezone());
   }, [
     draftDefaults,
     updateTestMetadata,
@@ -213,6 +209,7 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
     setPerformingLabPhysicianAccountNumber,
     setOrderNotes,
     setSpecimenCollectedDateTime,
+    setSpecimenCollectedTimeZone,
   ]);
 
   useEffect(() => {
@@ -456,12 +453,12 @@ function OrderLabsForm(props: OrderLabsModalProps & { onExitTransitionEnd: () =>
               defaultValue={draftDefaults?.orderNotes}
               onChange={(e) => setOrderNotes(e.currentTarget.value)}
             />
-            <DateTimeInput
-              label="Specimen collection time"
-              name=""
-              defaultValue={draftDefaults?.specimenCollectedDateTime?.toISOString()}
-              onChange={(isoDateTimeString) => {
-                setSpecimenCollectedDateTime(isoDateTimeString ? new Date(isoDateTimeString) : undefined);
+            <SpecimenCollectionTimeInput
+              defaultValue={draftDefaults?.specimenCollectedDateTime}
+              defaultTimeZone={draftDefaults?.specimenCollectedTimeZone}
+              onChange={(collected, timeZone) => {
+                setSpecimenCollectedDateTime(collected);
+                setSpecimenCollectedTimeZone(timeZone);
               }}
             />
             <Group>

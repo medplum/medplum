@@ -273,6 +273,7 @@ export function useHealthGorillaLabOrder(opts: UseHealthGorillaLabOrderOptions):
   });
   const [diagnoses, privateSetDiagnoses] = useState(INITIAL_DIAGNOSES);
   const [billingInformation, setBillingInformation] = useState(INITIAL_BILLING_INFORMATION);
+  const [specimenCollectedTimeZone, setSpecimenCollectedTimeZone] = useState<string | undefined>();
   const [orderNotes, privateSetOrderNotes] = useState<string | undefined>();
 
   const healthGorillaAutocomplete = useMemo(() => {
@@ -385,6 +386,7 @@ export function useHealthGorillaLabOrder(opts: UseHealthGorillaLabOrderOptions):
       diagnoses,
       billingInformation,
       specimenCollectedDateTime: testsAndMetadata.specimenCollectedDateTime,
+      specimenCollectedTimeZone,
       orderNotes,
     });
 
@@ -401,6 +403,7 @@ export function useHealthGorillaLabOrder(opts: UseHealthGorillaLabOrderOptions):
     testsAndMetadata.selectedTests,
     testsAndMetadata.testMetadata,
     testsAndMetadata.specimenCollectedDateTime,
+    specimenCollectedTimeZone,
     diagnoses,
     billingInformation,
     orderNotes,
@@ -508,6 +511,7 @@ export function useHealthGorillaLabOrder(opts: UseHealthGorillaLabOrderOptions):
       setSpecimenCollectedDateTime: (newDate: Date | undefined) => {
         dispatchTests({ type: 'specimenCollectionDateChange', newDate });
       },
+      setSpecimenCollectedTimeZone,
 
       setOrderNotes: (newOrderNotes: string | undefined) => {
         // || instead of ?? so that empty string becomes undefined
@@ -542,6 +546,7 @@ export function useHealthGorillaLabOrder(opts: UseHealthGorillaLabOrderOptions):
           diagnoses: state.diagnoses,
           billingInformation: state.billingInformation,
           specimenCollectedDateTime: state.specimenCollectedDateTime,
+          specimenCollectedTimeZone: state.specimenCollectedTimeZone,
           orderNotes: state.orderNotes,
         });
 

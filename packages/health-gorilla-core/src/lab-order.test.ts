@@ -8,7 +8,15 @@ import {
   indexStructureDefinitionBundle,
 } from '@medplum/core';
 import { readJson as readDefinitionsJson, SEARCH_PARAMETER_BUNDLE_FILES } from '@medplum/definitions';
-import type { Bundle, Organization, Patient, Practitioner, Questionnaire, SearchParameter } from '@medplum/fhirtypes';
+import type {
+  Bundle,
+  Organization,
+  Patient,
+  Practitioner,
+  Questionnaire,
+  SearchParameter,
+  Specimen,
+} from '@medplum/fhirtypes';
 import { MockClient } from '@medplum/mock';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
@@ -351,6 +359,32 @@ describe('createLabOrderBundle', () => {
       { url: MEDPLUM_HEALTH_GORILLA_LAB_ORDER_EXTENSION_URL_BILL_TO, valueString: 'customer-account' },
       { url: MEDPLUM_HEALTH_GORILLA_LAB_ORDER_EXTENSION_URL_PERFORMING_LAB_AN, valueString: '123456' },
     ]);
+  });
+
+  describe('specimen collectedDateTime time zone', () => {
+    test.each([
+      ['America/New_York', '2026-01-15T15:30:00Z', '2026-01-15T10:30:00-05:00'],
+      ['America/New_York', '2026-07-15T15:30:00Z', '2026-07-15T11:30:00-04:00'],
+      ['America/Chicago', '2026-01-16T03:15:00Z', '2026-01-15T21:15:00-06:00'],
+      ['Asia/Kolkata', '2026-01-15T20:00:00Z', '2026-01-16T01:30:00+05:30'],
+      ['Etc/UTC', '2026-01-15T15:30:00Z', '2026-01-15T15:30:00+00:00'],
+      [undefined, '2026-01-15T15:30:00.123Z', '2026-01-15T15:30:00.123Z'],
+      ['Not/AZone', '2026-01-15T15:30:00.000Z', '2026-01-15T15:30:00.000Z'],
+    ])('%s: %s -> %s', async (specimenCollectedTimeZone, instant, expected) => {
+      const bundle = createLabOrderBundle({
+        patient: { resourceType: 'Patient', id: 'patient-1' },
+        requester: { resourceType: 'Practitioner', id: 'practitioner-1' },
+        performingLab: { resourceType: 'Organization', id: 'lab-1' },
+        selectedTests: TEST_CODES.map((code) => ({ code })),
+        testMetadata: {},
+        billingInformation: { billTo: 'patient' },
+        specimenCollectedDateTime: new Date(instant),
+        specimenCollectedTimeZone,
+      });
+      const specimen = bundle.entry?.find((e) => e.resource?.resourceType === 'Specimen')?.resource as
+        Specimen | undefined;
+      expect(specimen?.collection?.collectedDateTime).toStrictEqual(expected);
+    });
   });
 
   test<TestContext>('requesting location', async (ctx) => {

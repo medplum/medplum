@@ -55,6 +55,7 @@ type HealthGorillaLabOrderState = {
   diagnoses: DiagnosisCodeableConcept[];
   billingInformation: BillingInformation;
   specimenCollectedDateTime: Date | undefined;
+  specimenCollectedTimeZone: string | undefined;
   orderNotes: string | undefined;
 };
 ```
@@ -99,25 +100,27 @@ const {
   setDiagnoses,
   updateBillingInformation,
   setSpecimenCollectedDateTime,
+  setSpecimenCollectedTimeZone,
   setOrderNotes,
   createOrderBundle,
 } = labOrderReturn;
 ```
 
-| Command                         | Purpose                                                                                                         |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `searchAvailableTests`          | Uses the `autocomplete` bot to fetch available lab tests from Health Gorilla's API based on search string       |
-| `searchAvailableLabs`           | Uses the `autocomplete` bot to fetch available diagnostic labs from Health Gorilla's API based on search string |
-| `setTests`                      | Updates selected tests in order state                                                                           |
-| `setDiagnoses`                  | Updates ICD-10 diagnosis codes in order state                                                                   |
-| `updateBillingInformation`      | Updates payment details (patient, insurance, customer account)                                                  |
-| `setSpecimenCollectedDateTime`  | Sets when specimens were/will be collected                                                                      |
-| `setOrderNotes`                 | Adds notes/instructions for the lab                                                                             |
-| `createOrderBundle`             | Creates FHIR resources for the complete order                                                                   |
-| `setPerformingLab`              | Sets which lab will process the tests                                                                           |
-| `setPerformingLabAccountNumber` | Overrides the practice-level lab account number for the order (see [Lab Account Numbers](#lab-account-numbers)) |
+| Command                                  | Purpose                                                                                                          |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `searchAvailableTests`                   | Uses the `autocomplete` bot to fetch available lab tests from Health Gorilla's API based on search string        |
+| `searchAvailableLabs`                    | Uses the `autocomplete` bot to fetch available diagnostic labs from Health Gorilla's API based on search string  |
+| `setTests`                               | Updates selected tests in order state                                                                            |
+| `setDiagnoses`                           | Updates ICD-10 diagnosis codes in order state                                                                    |
+| `updateBillingInformation`               | Updates payment details (patient, insurance, customer account)                                                   |
+| `setSpecimenCollectedDateTime`           | Sets when specimens were/will be collected                                                                       |
+| `setSpecimenCollectedTimeZone`           | Sets the IANA time zone specimens were collected in, so the lab receives the local collection time               |
+| `setOrderNotes`                          | Adds notes/instructions for the lab                                                                              |
+| `createOrderBundle`                      | Creates FHIR resources for the complete order                                                                    |
+| `setPerformingLab`                       | Sets which lab will process the tests                                                                            |
+| `setPerformingLabAccountNumber`          | Overrides the practice-level lab account number for the order (see [Lab Account Numbers](#lab-account-numbers))  |
 | `setPerformingLabPhysicianAccountNumber` | Overrides the physician-level lab account number for the order (see [Lab Account Numbers](#lab-account-numbers)) |
-| `validateOrder`                 | Checks order for required fields and valid data                                                                 |
+| `validateOrder`                          | Checks order for required fields and valid data                                                                  |
 
 #### Example
 
@@ -213,9 +216,12 @@ Billing Type:
   type="datetime-local"
   onChange={(e) => {
     setSpecimenCollectedDateTime(e.target.value ? new Date(e.target.value) : undefined);
+    setSpecimenCollectedTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
   }}
 />
 ```
+
+The collection time is printed on the requisition and sent to the lab as local time, and the lab uses it to determine whether a specimen has expired. If you create the `Specimen` yourself, include the collection site's UTC offset in `Specimen.collection.collectedDateTime` (e.g. `2026-01-15T09:00:00-06:00`) rather than sending UTC.
 
 Order Creation:
 

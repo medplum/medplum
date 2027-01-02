@@ -24,6 +24,7 @@ import {
   MEDPLUM_HEALTH_GORILLA_LAB_ORDER_EXTENSION_URL_PERFORMING_LAB_PHYSICIAN_AN,
   MEDPLUM_HEALTH_GORILLA_LAB_ORDER_PROFILE,
 } from './constants';
+import { formatDateTimeInTimeZone } from './time-zone';
 import type {
   BillingInformation,
   DiagnosisCodeableConcept,
@@ -61,6 +62,11 @@ export type LabOrderInputs = {
   diagnoses: DiagnosisCodeableConcept[];
   /** (optional) The collection date of the lab order. */
   specimenCollectedDateTime?: Date;
+  /**
+   * (optional) IANA time zone (e.g. `America/New_York`) used to write `specimenCollectedDateTime` as local time
+   * with a UTC offset. Without a valid time zone, the collection time is written in UTC.
+   */
+  specimenCollectedTimeZone?: string;
   /** The billing preferences for the order. */
   billingInformation: BillingInformation;
   /** (optional) An order note - any comments that should be included in the requisition. */
@@ -230,6 +236,7 @@ export function createLabOrderBundle(inputs: PartialLabOrderInputs): Bundle {
     testMetadata,
     diagnoses,
     specimenCollectedDateTime,
+    specimenCollectedTimeZone,
     billingInformation,
     orderNotes,
   } = inputs;
@@ -293,7 +300,9 @@ export function createLabOrderBundle(inputs: PartialLabOrderInputs): Bundle {
       resourceType: 'Specimen',
       id: tempId(),
       subject: subjectReference,
-      collection: { collectedDateTime: specimenCollectedDateTime.toISOString() },
+      collection: {
+        collectedDateTime: formatDateTimeInTimeZone(specimenCollectedDateTime, specimenCollectedTimeZone),
+      },
     };
     bundleEntry.push({
       fullUrl: specimen.id,

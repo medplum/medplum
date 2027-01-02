@@ -36,6 +36,7 @@ export * from './hooks/useSchedulingResources';
 // Helpers the components are built on, usable without them
 export * from './actors';
 export * from './availability';
+export { getTimezoneOptions, timezoneFilter } from './SchedulingParametersEditor/SchedulingParametersEditor.utils';
 export {
   formatDayHeading,
   formatTimezoneLabel,

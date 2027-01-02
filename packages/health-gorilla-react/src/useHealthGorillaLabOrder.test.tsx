@@ -17,6 +17,7 @@ import type {
   Practitioner,
   Reference,
   SearchParameter,
+  Specimen,
 } from '@medplum/fhirtypes';
 import type { DiagnosisCodeableConcept, LabOrganization, TestCoding } from '@medplum/health-gorilla-core';
 import { HEALTH_GORILLA_AUTHORIZED_BY_EXT, HEALTH_GORILLA_SYSTEM } from '@medplum/health-gorilla-core';
@@ -28,6 +29,7 @@ import { MemoryRouter } from 'react-router';
 import { vi } from 'vitest';
 import {
   getMockAutocompleteBot,
+  NO_AOE_TEST,
   QUERY_FOR_TEST_WITHOUT_AOE,
   REQUIRED_AOE_TEST,
   RWS_AOE_TEST,
@@ -252,6 +254,26 @@ describe('useHealthGorilla', () => {
     }
   );
 
+  test.each([
+    ['America/New_York', '2026-01-15T10:30:00-05:00'],
+    [undefined, '2026-01-15T15:30:00.000Z'],
+  ])('Specimen collectedDateTime with time zone %s', async (timeZone, expected) => {
+    const { result } = setup({ patient, requester });
+    await act(async () => {
+      result.current.addTest(NO_AOE_TEST);
+      result.current.setPerformingLab({ resourceType: 'Organization', id: 'Lab-123' });
+      result.current.updateBillingInformation({ billTo: 'patient' });
+      result.current.setSpecimenCollectedDateTime(new Date('2026-01-15T15:30:00Z'));
+      result.current.setSpecimenCollectedTimeZone(timeZone);
+    });
+
+    const { transactionResponse } = await result.current.createOrderBundle();
+
+    const specimen = transactionResponse.entry?.find((e) => e.resource?.resourceType === 'Specimen')?.resource as
+      Specimen | undefined;
+    expect(specimen?.collection?.collectedDateTime).toStrictEqual(expected);
+  });
+
   test('AOE required when specimen', async () => {
     const { result } = setup({ patient, requester });
     await act(async () => {
@@ -408,5 +430,6 @@ function getDefaultState(): HealthGorillaLabOrderState {
     diagnoses: [],
     orderNotes: undefined,
     specimenCollectedDateTime: undefined,
+    specimenCollectedTimeZone: undefined,
   });
 }
