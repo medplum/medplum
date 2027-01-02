@@ -58,4 +58,29 @@ describe('Async batch handler', () => {
     const jobData = await submitAsyncBatch();
     expect(jobData).toMatchObject<Partial<BatchJobData>>({ tracking: expect.any(Object) });
   });
+
+  test.each([
+    ['operation', { request: { method: 'POST', url: 'EncryptedSecret/123/$get-value' } }],
+    ['encoded with trailing slash', { request: { method: 'POST', url: 'EncryptedSecret/123/%24set-value/?x=1' } }],
+    [
+      'nested bundle',
+      {
+        request: { method: 'POST', url: '/' },
+        resource: {
+          resourceType: 'Bundle',
+          type: 'batch',
+          entry: [{ request: { method: 'POST', url: 'EncryptedSecret/123/$set-value' } }],
+        },
+      },
+    ],
+  ])('Rejects EncryptedSecret value operations: %s', async (_name, entry) => {
+    const { accessToken } = await createTestProject({ withAccessToken: true, project: { features: ['async-batch'] } });
+    const res = await request(app)
+      .post('/fhir/R4/')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .set('Content-Type', ContentType.FHIR_JSON)
+      .set('Prefer', 'respond-async')
+      .send({ resourceType: 'Bundle', type: 'batch', entry: [entry] });
+    expect(res).toHaveStatus(400);
+  });
 });

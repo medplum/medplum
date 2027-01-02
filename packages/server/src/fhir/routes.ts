@@ -58,6 +58,7 @@ import { dbInvalidIndexesHandler } from './operations/dbinvalidindexes';
 import { dbSchemaDiffHandler } from './operations/dbschemadiff';
 import { dbStatsHandler } from './operations/dbstats';
 import { deployHandler } from './operations/deploy';
+import { encryptedSecretGetValueHandler, encryptedSecretSetValueHandler } from './operations/encryptedsecret';
 import { evaluateMeasureHandler } from './operations/evaluatemeasure';
 import { executeHandler } from './operations/execute';
 import { expandOperator } from './operations/expand';
@@ -354,6 +355,9 @@ function initInternalFhirRouter(): FhirRouter {
   // Binary $scan operation
   router.add('POST', '/Binary/:id/$scan', binaryScanHandler);
 
+  router.add('POST', '/EncryptedSecret/:id/$set-value', encryptedSecretSetValueHandler);
+  router.add('POST', '/EncryptedSecret/:id/$get-value', encryptedSecretGetValueHandler);
+
   // Bot $init operation
   router.add('POST', '/Bot/$init', botInitHandler);
 
@@ -555,7 +559,8 @@ protectedRoutes.use('{*splat}', async function routeFhirRequest(req: Request, re
       : // Charge the whole Bundle once up front instead of once per entry
         await ctx.repo.withPrepaidFhirQuota(batchQuotaCost, () => router.handleRequest(request, ctx.repo));
 
-  if (isNotFound(result[0])) {
+  // A not found from a built-in operation is final: retrying it as a custom operation would hand its body to a Bot
+  if (isNotFound(result[0]) && router.find(request.method, request.url)?.data?.interaction !== 'operation') {
     const customOperationResponse = await tryCustomOperation(request, ctx.repo, getRawBody(res));
     if (customOperationResponse) {
       result = customOperationResponse;

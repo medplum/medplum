@@ -169,6 +169,31 @@ export function satisfiedAccessPolicies(
 }
 
 /**
+ * Checks that there is an access policy entry granting the given operation on the resource, returning that entry.
+ *
+ * Only entries that list the operation in `operation` are considered; interactions never imply an operation.
+ * @param resource - The resource the operation is invoked on.
+ * @param operation - The operation name, without the leading `$`, such as `get-value`.
+ * @param accessPolicy - The relevant access policy for the current user; undefined means a system or unrestricted context, which is granted every operation.
+ * @returns The satisfied access policy entry, or undefined if the access policy does not grant the operation.
+ */
+export function satisfiedAccessPolicyOperation(
+  resource: Resource,
+  operation: string,
+  accessPolicy: AccessPolicy | undefined
+): AccessPolicyResource | undefined {
+  if (!accessPolicy) {
+    return universalAccessPolicy;
+  }
+  return accessPolicy.resource?.find(
+    (policy) =>
+      policy.operation?.includes(operation) &&
+      matchesResourceType(policy, resource.resourceType) &&
+      matchesResourcePolicyFilters(resource, policy)
+  );
+}
+
+/**
  * Returns true if the resource satisfies the compartment and criteria of an access policy resource policy.
  * @param resource - The resource.
  * @param resourcePolicy - One per-resource policy section from the access policy.
@@ -201,6 +226,18 @@ function matchesResourcePolicyFilters(resource: Resource, resourcePolicy: Access
 }
 
 /**
+ * Returns true if an access policy entry applies to the resource type, either by name or by wildcard.
+ * @param policy - The AccessPolicy resource policy.
+ * @param resourceType - The candidate resource type.
+ * @returns True when the entry applies to the resource type.
+ */
+function matchesResourceType(policy: AccessPolicyResource, resourceType: string): boolean {
+  return (
+    policy.resourceType === resourceType || (policy.resourceType === '*' && wildcardMatchesResourceType(resourceType))
+  );
+}
+
+/**
  * Shallow check if the given interaction on a resource type matches the resource access policy.
  * Does not evaluate the policy's compartment or criteria.
  * @param policy - The AccessPolicy resource policy.
@@ -213,10 +250,7 @@ export function shallowMatchesResourcePolicy(
   resourceType: ResourceType,
   interaction: AccessPolicyInteraction
 ): boolean {
-  if (
-    policy.resourceType !== resourceType &&
-    (policy.resourceType !== '*' || !wildcardMatchesResourceType(resourceType))
-  ) {
+  if (!matchesResourceType(policy, resourceType)) {
     return false;
   }
 
