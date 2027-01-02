@@ -3,11 +3,13 @@
 import type { MedplumClient } from '@medplum/core';
 import {
   addProfileToResource,
+  badRequest,
   createReference,
   getReferenceString,
   HTTP_HL7_ORG,
   HTTP_TERMINOLOGY_HL7_ORG,
   LOINC,
+  OperationOutcomeError,
   SNOMED,
 } from '@medplum/core';
 import type {
@@ -577,25 +579,47 @@ export async function addPharmacy(
   );
 }
 
+interface CoverageDetails {
+  payor: Reference<Organization>;
+  subscriberId: string;
+  relationshipToSubscriber: Coding;
+  relatedPersonAnswers?: Record<string, QuestionnaireResponseItemAnswer>;
+}
+
 /**
- * Adds a Coverage resource
- *
- * @param medplum - The Medplum client
- * @param patient - The patient beneficiary of the coverage
- * @param answers - A list of objects where the keys are the linkIds of the fields used to set up a
- *                  coverage (see getGroupRepeatedAnswers)
+ * Checks the required answers in one coverage group before patient creation.
+ * @param answers - Answers from a single coverage-information group.
+ * @returns The validated coverage details and any related person answers.
  */
-export async function addCoverage(
-  medplum: MedplumClient,
-  patient: Patient,
-  answers: Record<string, QuestionnaireResponseItemAnswer>
-): Promise<void> {
-  const payor = answers['insurance-provider'].valueReference as Reference<Organization>;
-  const subscriberId = answers['subscriber-id'].valueString;
-  const relationshipToSubscriber = answers['relationship-to-subscriber'].valueCoding as Coding;
+export function getCoverageDetails(answers: Record<string, QuestionnaireResponseItemAnswer>): CoverageDetails {
+  const payor = answers['insurance-provider']?.valueReference as Reference<Organization> | undefined;
+  const subscriberId = answers['subscriber-id']?.valueString;
+  const relationshipToSubscriber = answers['relationship-to-subscriber']?.valueCoding;
+
+  if (!payor || !subscriberId || !relationshipToSubscriber) {
+    throw new OperationOutcomeError(
+      badRequest('Coverage requires an insurance provider, subscriber ID, and relationship to subscriber')
+    );
+  }
+
+  return {
+    payor,
+    subscriberId,
+    relationshipToSubscriber,
+    relatedPersonAnswers: answers['related-person'] as Record<string, QuestionnaireResponseItemAnswer> | undefined,
+  };
+}
+
+/**
+ * Adds coverage for the patient.
+ * @param medplum - The Medplum client.
+ * @param patient - The patient beneficiary of the coverage.
+ * @param coverage - The validated details for this coverage.
+ */
+export async function addCoverage(medplum: MedplumClient, patient: Patient, coverage: CoverageDetails): Promise<void> {
+  const { payor, subscriberId, relationshipToSubscriber, relatedPersonAnswers } = coverage;
 
   // Create RelatedPerson resource depending on the relationship to the subscriber
-  const relatedPersonAnswers = answers['related-person'] as Record<string, QuestionnaireResponseItemAnswer>;
   if (
     relationshipToSubscriber.code &&
     !['other', 'self', 'injured'].includes(relationshipToSubscriber.code) &&
@@ -623,7 +647,7 @@ export async function addCoverage(
       },
       status: 'active',
       beneficiary: createReference(patient),
-      subscriberId: subscriberId,
+      subscriberId,
       relationship: { coding: [relationshipToSubscriber] },
       payor: [payor],
     },
@@ -700,9 +724,9 @@ export function getGroupRepeatedAnswers(
   groupLinkId: string
 ): Record<string, QuestionnaireResponseItemAnswer>[] {
   // Find the questionnaire item based on groupLinkId
-  const questionnaireItem = findQuestionnaireItem(questionnaire.item, groupLinkId) as QuestionnaireItem;
+  const questionnaireItem = findQuestionnaireItem<QuestionnaireItem>(questionnaire.item, groupLinkId);
 
-  if (questionnaireItem.type !== 'group' || !questionnaireItem?.item) {
+  if (questionnaireItem?.type !== 'group' || !questionnaireItem.item) {
     return [];
   }
 
@@ -754,7 +778,11 @@ export function convertDateToDateTime(date: string | undefined): string | undefi
   if (!date) {
     return undefined;
   }
-  return new Date(date).toISOString();
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new OperationOutcomeError(badRequest(`Invalid date value: ${date}`));
+  }
+  return parsed.toISOString();
 }
 
 export function getHumanName(
