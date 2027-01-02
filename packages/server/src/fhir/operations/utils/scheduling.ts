@@ -151,10 +151,20 @@ export function resolveAvailability(
       .map((availability) => {
         const [sH, sM, sS] = availability.availableStartTime.split(':').map(Number);
         const [eH, eM, eS] = availability.availableEndTime.split(':').map(Number);
+        // An end at or before its start runs past midnight: overnight hours, and the all-day
+        // convention of `00:00:00` to `00:00:00`.
+        const runsPastMidnight = eH * 3600 + eM * 60 + eS <= sH * 3600 + sM * 60 + sS;
+        // Times are read as RFC 5545 section 3.3.5 reads a local time, which is Temporal's default:
+        // a time in a spring-forward gap uses the UTC offset from before the gap, so 02:30 in
+        // America/New_York becomes 03:30 EDT, and a time repeated on a fall-back day is its first
+        // occurrence.
         const start = dayStart.withPlainTime({ hour: sH, minute: sM, second: sS });
-        let end = dayStart.withPlainTime({ hour: eH, minute: eM, second: eS });
+        const endDay = runsPastMidnight ? dayStart.add({ days: 1 }) : dayStart;
+        const end = endDay.withPlainTime({ hour: eH, minute: eM, second: eS });
         if (end.epochMilliseconds <= start.epochMilliseconds) {
-          end = end.add({ days: 1 });
+          // Moving `start` out of a spring-forward gap can put it at or after `end` (e.g.
+          // 02:00-03:00 in America/New_York). Those hours are dropped that day.
+          return undefined;
         }
         const availableInterval = { start: new Date(start.epochMilliseconds), end: new Date(end.epochMilliseconds) };
         return intersectIntervals(availableInterval, interval);

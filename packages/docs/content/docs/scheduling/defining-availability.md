@@ -672,6 +672,13 @@ A few constraints trip people up most often when configuring availability:
 - **To book across multiple schedules at once**, `duration`, `alignmentInterval`, `alignmentOffset`, and `alignmentTimezone` must match across them. Prefer setting these only on the `HealthcareService`.
 - **Offering all service types does not set hours.** A Schedule carrying the `all` code is bookable around the clock for any service that has no `availableTime` of its own. See [Offering All Service Types](#offering-all-service-types).
 
+## Daylight Saving Time
+
+On the days the clocks change, `availableStartTime` and `availableEndTime` are read the way iCalendar reads a local time ([RFC 5545 section 3.3.5](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.5), which [section 3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10) applies to recurring times as corrected by [erratum 4271](https://errata.rfc-editor.org/eid4271/)):
+
+- **A time the clocks skip** is read with the UTC offset from before the change, so it lands later by the length of the skip. When `America/New_York` springs forward from 2am to 3am, a window from 2:30am to 9:30am runs from 3:30am to 9:30am, and one from 1:30am to 2:30am runs from 1:30am to 3:30am.
+- **A time that happens twice** is its first occurrence. When `America/New_York` falls back from 2am to 1am, a window from 1:30am to 6:30am starts at the first 1:30am and runs for six hours.
+
 ## Beta Status
 
 The Scheduling API is under active development. This [beta](/docs/compliance/alpha-beta) release of the scheduling API is expected to gain additional capabilities.
