@@ -7,6 +7,7 @@ import {
   EMPTY,
   getReferenceString,
   isNotFound,
+  isReference,
   isResource,
   isString,
   OperationOutcomeError,
@@ -25,6 +26,7 @@ import type {
   Project,
   ProjectMembership,
   ProjectMembershipAccess,
+  ProjectMembershipAccessParameter,
   Reference,
   Resource,
 } from '@medplum/fhirtypes';
@@ -37,6 +39,7 @@ import type { SystemRepository } from './repo';
 import { getGlobalSystemRepo, getProjectSystemRepo, Repository } from './repo';
 import { PLACEHOLDER_SHARD_ID } from './sharding';
 import { applySmartScopes, parseSmartScopes } from './smart';
+import { escapeRegexString } from './token-column';
 
 export type PopulatedAccessPolicy = AccessPolicy & { resource: AccessPolicyResource[] };
 
@@ -354,21 +357,151 @@ async function buildAccessPolicyResources(
     }
   }
 
-  const params = access.parameter || [];
+  const params = [...(access.parameter ?? EMPTY)];
   params.push({ name: 'profile', valueReference: profile });
   if (!params.some((p) => p.name === 'patient')) {
     params.push({ name: 'patient', valueReference: profile });
   }
-  let json = JSON.stringify(original);
+  return substituteParameters(original, params);
+}
+
+/**
+ * Replaces each `%name` and `%name.id` variable in the strings of an access policy with its parameter's value.
+ *
+ * A variable matches a whole parameter name only, so `%pat` never matches inside `%patient`. Values are inserted in
+ * one pass, into strings only, so a value is kept as literal text and never substituted into again.
+ * When a name repeats, the first parameter with a value is used.
+ * @param value - The access policy, or part of one.
+ * @param params - The parameters.
+ * @returns A copy of the value with the variables replaced.
+ */
+function substituteParameters<T>(value: T, params: ProjectMembershipAccessParameter[]): T {
+  const values = new Map<string, ParameterValue>();
+  const names: string[] = [];
   for (const param of params) {
-    if (param.valueString) {
-      json = json.replaceAll(`%${param.name}`, param.valueString);
-    } else if (param.valueReference) {
-      json = json.replaceAll(`%${param.name}.id`, resolveId(param.valueReference) as string);
-      json = json.replaceAll(`%${param.name}`, param.valueReference.reference as string);
+    if (values.has(param.name) || param.name.length > MAX_PARAMETER_NAME_LENGTH) {
+      continue;
     }
+    let value: ParameterValue;
+    if (param.valueString) {
+      value = { plain: param.valueString, id: param.valueString + '.id' };
+    } else if (isReference(param.valueReference) && param.valueReference.reference) {
+      value = { plain: param.valueReference.reference, id: resolveId(param.valueReference) };
+    } else {
+      continue;
+    }
+    values.set(param.name, value);
+    names.push(param.name);
   }
-  return JSON.parse(json) as AccessPolicy;
+  if (names.length === 0 || !value || typeof value !== 'object') {
+    return structuredClone(value);
+  }
+
+  let templates = policyTemplates.get(value);
+  if (!templates) {
+    templates = new Map();
+    policyTemplates.set(value, templates);
+  }
+  const key = JSON.stringify(names);
+  let template = templates.get(key);
+  if (!template) {
+    const escaped: string[] = [];
+    for (const name of names) {
+      escaped.push(escapeRegexString(name));
+    }
+    // Longest first, so that a name is preferred over a name it starts with
+    escaped.sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+    const variable = new RegExp(`%(${escaped.join('|')})(\\.id)?(?![A-Za-z0-9_])`);
+    // The policy, its rule list and each rule are always fresh. Deeper values without variables are shared with the
+    // fetched policy, so they must never be mutated.
+    const compiled = compileTemplate(value, variable, 3) as Template;
+    templates.set(key, compiled);
+    template = compiled;
+  }
+  return template(values) as T;
+}
+
+interface ParameterValue {
+  plain: string;
+  /** Undefined for a reference without an id, which leaves `%name.id` unreplaced */
+  id: string | undefined;
+}
+
+type Template = (values: Map<string, ParameterValue>) => unknown;
+
+/** Longer names are ignored, leaving their variables unreplaced: V8 limits a regular expression literal to 32767 characters. */
+const MAX_PARAMETER_NAME_LENGTH = 1024;
+
+/** Templates of each policy for each list of parameter names; every access entry with the policy reuses them. */
+const policyTemplates = new WeakMap<object, Map<string, Template>>();
+
+/**
+ * Compiles a JSON value into a function that copies it with variables filled in. Each string is split at its
+ * variables once, so filling it in only joins the pieces with the values.
+ * @param value - The JSON value.
+ * @param variable - Matches a variable, capturing its name and an optional `.id` suffix.
+ * @param copyDepth - How many levels to copy even without a variable.
+ * @returns The template, or undefined if the value is shared as is.
+ */
+function compileTemplate(value: unknown, variable: RegExp, copyDepth: number): Template | undefined {
+  if (typeof value === 'string') {
+    // [text, name, suffix, text, name, suffix, ..., text]
+    const pieces = value.includes('%') ? value.split(variable) : [value];
+    if (pieces.length === 1) {
+      return undefined;
+    }
+    return (values) => {
+      let result = pieces[0];
+      for (let i = 1; i < pieces.length; i += 3) {
+        const parameter = values.get(pieces[i]) as ParameterValue;
+        const replacement = pieces[i + 1] ? parameter.id : parameter.plain;
+        result += (replacement ?? '%' + pieces[i] + pieces[i + 1]) + pieces[i + 2];
+      }
+      return result;
+    };
+  }
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  if (Array.isArray(value)) {
+    const items: Template[] = new Array(value.length);
+    let hasVariable = false;
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i];
+      const template = compileTemplate(item, variable, copyDepth - 1);
+      hasVariable ||= template !== undefined;
+      items[i] = template ?? (() => item);
+    }
+    if (!hasVariable && copyDepth <= 0) {
+      return undefined;
+    }
+    return (values) => {
+      const result = new Array(items.length);
+      for (let i = 0; i < items.length; i++) {
+        result[i] = items[i](values);
+      }
+      return result;
+    };
+  }
+  const keys = Object.keys(value);
+  const items: Template[] = new Array(keys.length);
+  let hasVariable = false;
+  for (let i = 0; i < keys.length; i++) {
+    const item = (value as Record<string, unknown>)[keys[i]];
+    const template = compileTemplate(item, variable, copyDepth - 1);
+    hasVariable ||= template !== undefined;
+    items[i] = template ?? (() => item);
+  }
+  if (!hasVariable && copyDepth <= 0) {
+    return undefined;
+  }
+  return (values) => {
+    const result: Record<string, unknown> = {};
+    for (let i = 0; i < keys.length; i++) {
+      result[keys[i]] = items[i](values);
+    }
+    return result;
+  };
 }
 
 /**
